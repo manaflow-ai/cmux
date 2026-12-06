@@ -27,10 +27,10 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     @MainActor func testRestoreAtLaunchThenBackLight() { restoreAtLaunch("light") }
     @MainActor func testRestoreAtLaunchThenBackDark() { restoreAtLaunch("dark") }
 
-    /// A cmux link (or a tapped notification) to a workspace while Home shows: the tab switch and
-    /// the push in one update, into a Workspaces stack that never showed.
-    @MainActor func testLinkFromHomeThenBackLight() { linkFromHome("light") }
-    @MainActor func testLinkFromHomeThenBackDark() { linkFromHome("dark") }
+    /// A cmux link (or a tapped notification) to a workspace while the Chief tab shows: the tab
+    /// switch and the push in one update, into a Workspaces stack that never showed.
+    @MainActor func testLinkFromChiefThenBackLight() { linkFromChief("light") }
+    @MainActor func testLinkFromChiefThenBackDark() { linkFromChief("dark") }
 
     /// A link to another workspace while one is open: the open page goes and the new one is pushed.
     @MainActor
@@ -45,7 +45,7 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         backAndCheck(app, from: "ws-cmux", "over-open")
     }
 
-    /// The route lands while the main thread is busy for 3 s (`nav-route-stall`): Home, a stall,
+    /// The route lands while the main thread is busy for 3 s (`nav-route-stall`): the Chief tab, a stall,
     /// the route, more stall, then one late update.
     @MainActor func testRouteDuringAStallThenBack() { demo("nav-route-stall", "dark") }
     /// The route comes while a row's push still animates (`nav-route-mid-push`).
@@ -53,7 +53,7 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     /// The route comes while Back still animates (`nav-route-mid-pop`).
     @MainActor func testRouteWhileAPopAnimatesThenBack() { demo("nav-route-mid-pop", "dark") }
     /// New Task's one workspace opens from another tab (`startedTask`).
-    @MainActor func testNewTaskFromHomeThenBack() { demo("nav-route-new-task", "light") }
+    @MainActor func testNewTaskFromChiefThenBack() { demo("nav-route-new-task", "light") }
 
     /// The relaunch on a busy Mac (500 stress workspaces changing 8 times a second), as Aziz's
     /// account has: the same restore and Back, and the main thread measured from launch to the
@@ -108,25 +108,23 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         assertRootBar(app, "busy-no-restore-root")
     }
 
-    /// Home's Chief is opened by a notification the same way (`open(target: .chief)`, `nav-route-chief`)
-    /// from the Workspaces tab, and hides the bar: Back leaves Home with its bar.
+    /// A notification about the main Chief (`open(target: .chief)`, `nav-route-chief`) from the
+    /// Workspaces tab: it switches to the Chief tab and lands on its root, the main Chief's
+    /// conversation with the tab bar, pushing nothing; back on Workspaces, its bar is as it was.
     @MainActor
-    func testChiefRouteFromWorkspacesThenBackKeepsHomeBar() {
+    func testChiefRouteFromWorkspacesLandsOnTheChiefRoot() {
         let app = launch("light", tab: "workspaces", extra: ["-cmux-mobile-demo", "nav-route-chief"])
-        let tabBarGone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.tabBars.firstMatch)
-        wait(for: [tabBarGone], timeout: 30)
+        let chiefTab = app.tabBars.buttons["Chief"]
+        let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: chiefTab)
+        wait(for: [selected], timeout: 30)
         pause(1.2)
-        shoot(app, "chief-route-01-conversation")
-        let back = app.buttons.matching(NSPredicate(format: "label ==[c] 'Back'")).firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "Chief's Back\n\(app.debugDescription)")
-        back.tap()
-        let home = app.navigationBars["Home"]
-        let shown = home.waitForExistence(timeout: 5)
-        pause(1.0)
-        shoot(app, "chief-route-02-home-after-back")
-        print("NAVBAR step=chief-route-home bar=\(shown) frame=\(shown ? Int(home.frame.minY) : -1),\(shown ? Int(home.frame.height) : -1)")
-        XCTAssertTrue(shown, "Home's navigation bar is gone after Back from Chief\n\(app.debugDescription)")
-        if shown { XCTAssertGreaterThan(home.frame.height, 30, "Home's bar has its height") }
+        shoot(app, "chief-route-01-chief-root")
+        XCTAssertTrue(app.textViews["conversation.composer.text"].firstMatch.waitForExistence(timeout: 10),
+                      "the notification lands in the main Chief's conversation\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["chief.teams"].firstMatch.exists, "the Chief tab's root (its Teams button), nothing pushed over it")
+        XCTAssertTrue(app.tabBars.firstMatch.exists, "the root keeps the tab bar")
+        app.tabBars.buttons["Workspaces"].tap()
+        assertRootBar(app, "chief-route-02-workspaces-root")
     }
 
     /// The person's own tap and Back: the bar was always right here (the control).
@@ -147,9 +145,9 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     /// The launch restore, a cancelled edge swipe, then Back.
     @MainActor func testRestoreThenCancelledSwipeThenBackDark() { restoreAtLaunch("dark", way: .cancelledSwipeThenButton) }
 
-    /// A link from Home, then the edge swipe back.
+    /// A link from the Chief tab, then the edge swipe back.
     @MainActor
-    func testLinkFromHomeThenEdgeSwipeBackLight() { linkFromHome("light", way: .edgeSwipe) }
+    func testLinkFromChiefThenEdgeSwipeBackLight() { linkFromChief("light", way: .edgeSwipe) }
 
     /// The person's own tap, then each swipe: the control for the swipes.
     @MainActor
@@ -174,9 +172,9 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     /// The Workspaces stack emptied while another tab shows, then back on Workspaces: its bar.
     @MainActor
     func testStackEmptiedOffScreenKeepsTheBar() {
-        let app = launch("dark", tab: "home", extra: ["-cmux-mobile-demo", "nav-route-offscreen-pop"])
+        let app = launch("dark", tab: "chief", extra: ["-cmux-mobile-demo", "nav-route-offscreen-pop"])
         let list = app.collectionViews["workspaces.list"]
-        // The list shows first, then ws-web over it, then Home; wait for the end of the script.
+        // The list shows first, then ws-web over it, then the Chief tab; wait for the end of the script.
         pause(7)
         XCTAssertTrue(list.waitForExistence(timeout: 20), "back on the list\n\(app.debugDescription)")
         pause(1.0)
@@ -185,24 +183,24 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         assertRootBar(app, "offscreen-pop-dark-03-root-settled")
     }
 
-    /// `ws-web` open, Home, then a link to `ws-cmux`: the page replaced while its tab was off screen.
+    /// `ws-web` open, the Chief tab, then a link to `ws-cmux`: the page replaced while its tab was off screen.
     @MainActor func testLinkReplacesAnOffScreenWorkspaceThenBack() { demo("nav-route-offscreen-replace", "light") }
 
     /// `ws-web` open, a Chief notification over it, Chief closed, then Workspaces again and Back.
     @MainActor
     func testChiefOverAnOpenWorkspaceThenBack() {
-        let app = launch("light", tab: "home", extra: ["-cmux-mobile-demo", "nav-route-chief-over-workspace"])
+        let app = launch("light", tab: "chief", extra: ["-cmux-mobile-demo", "nav-route-chief-over-workspace"])
         pause(6)
         backAndCheck(app, from: "ws-web", "chief-over-workspace-light", pageTimeout: 30)
     }
 
-    /// A link from Home and the edge swipe at once, while the push still runs.
+    /// A link from the Chief tab and the edge swipe at once, while the push still runs.
     @MainActor
-    func testLinkFromHomeThenEdgeSwipeDuringThePushDark() {
-        let app = launch("dark", tab: "home")
-        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 15), "Home\n\(app.debugDescription)")
+    func testLinkFromChiefThenEdgeSwipeDuringThePushDark() {
+        let app = launch("dark", tab: "chief")
+        XCTAssertTrue(chiefRoot(app).waitForExistence(timeout: 15), "the Chief tab\n\(app.debugDescription)")
         app.open(URL(string: "cmux://workspace/\(Self.linkID("ws_", 1))")!)
-        backAndCheck(app, from: "ws-cmux", "link-home-swipe-mid-push-dark", way: .edgeSwipe, settle: false)
+        backAndCheck(app, from: "ws-cmux", "link-chief-swipe-mid-push-dark", way: .edgeSwipe, settle: false)
     }
 
     // MARK: Steps
@@ -227,17 +225,23 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     }
 
     @MainActor
-    private func linkFromHome(_ look: String, way: Leave = .button) {
-        let app = launch(look, tab: "home")
-        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 15), "Home\n\(app.debugDescription)")
-        shoot(app, "link-home-\(look)-00-home")
+    private func linkFromChief(_ look: String, way: Leave = .button) {
+        let app = launch(look, tab: "chief")
+        XCTAssertTrue(chiefRoot(app).waitForExistence(timeout: 15), "the Chief tab\n\(app.debugDescription)")
+        shoot(app, "link-chief-\(look)-00-chief")
         app.open(URL(string: "cmux://workspace/\(Self.linkID("ws_", 1))")!)
-        backAndCheck(app, from: "ws-cmux", way == .button ? "link-home-\(look)" : "link-home-\(way.rawValue)-\(look)", way: way)
+        backAndCheck(app, from: "ws-cmux", way == .button ? "link-chief-\(look)" : "link-chief-\(way.rawValue)-\(look)", way: way)
+    }
+
+    /// The Chief tab's root (the main Chief's conversation; it has no system navigation bar).
+    @MainActor
+    private func chiefRoot(_ app: XCUIApplication) -> XCUIElement {
+        app.textViews["conversation.composer.text"].firstMatch
     }
 
     @MainActor
     private func demo(_ name: String, _ look: String) {
-        let app = launch(look, tab: "home", extra: ["-cmux-mobile-demo", name])
+        let app = launch(look, tab: "chief", extra: ["-cmux-mobile-demo", name])
         backAndCheck(app, from: "ws-cmux", "\(name)-\(look)", pageTimeout: 40)
     }
 
