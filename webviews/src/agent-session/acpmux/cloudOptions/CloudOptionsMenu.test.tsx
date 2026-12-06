@@ -9,6 +9,12 @@ import type { CloudPlanView } from "../cloudPlans";
 import { translate } from "../i18n";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { CloudOptionsMenu } from "./CloudOptionsMenu";
+import {
+  publishHostDefaultSize,
+  resetCloudDefaultSizesForTest,
+  savedTeamDefaultSize,
+  saveTeamDefaultSize,
+} from "./defaultSize";
 import type { CloudOptionsState } from "./types";
 import { setLinkScheme } from "../links";
 
@@ -59,6 +65,7 @@ afterEach(async () => {
   root = undefined;
   setCloudTeamsForTest([]);
   setCloudPlanForTest();
+  resetCloudDefaultSizesForTest();
   await new Promise((resolve) => setTimeout(resolve, 0));
   await settleReact();
   dom?.window.close();
@@ -198,7 +205,7 @@ test("picking a team, a size and a snapshot sends each as a patch; the active te
   await settle();
 
   await openSubmenu(translate("cloudOptions.size"));
-  await act(async () => sizeRow("sm").click());
+  await act(async () => sizeRow("md").click());
   await settle();
 
   await openSubmenu(translate("cloudOptions.snapshot"));
@@ -207,16 +214,17 @@ test("picking a team, a size and a snapshot sends each as a patch; the active te
   expect(snapshot.textContent).toContain("nightly");
   await act(async () => snapshot.click());
 
-  expect(patches).toEqual([{ team: undefined }, { size: "sm" }, { snapshot: "snap_1" }]);
-  expect(calls).toContainEqual({ method: "cloud.spare.warm", params: { size: "sm" } });
+  expect(patches).toEqual([{ team: undefined }, { size: "md" }, { snapshot: "snap_1" }]);
+  expect(calls).toContainEqual({ method: "cloud.spare.warm", params: { size: "md" } });
 });
 
-test("picking Default or a locked size does not trigger cloud.spare.warm", async () => {
-  const { calls } = await openMenu({ size: "sm" });
+test("picking the default's row or a locked size does not trigger cloud.spare.warm", async () => {
+  const { calls, patches } = await openMenu({ size: "md" });
   await openSubmenu(translate("cloudOptions.size"));
-  const defaultRow = radioRows().find((row) => row.textContent?.includes(translate("cloudOptions.sizeDefault")))!;
+  const defaultRow = radioRows().find((row) => row.querySelector("[data-cloud-size-default]"))!;
   await act(async () => defaultRow.click());
   await settle();
+  expect(patches).toEqual([{ size: undefined }]);
 
   await openSubmenu(translate("cloudOptions.size"));
   await act(async () => sizeRow("lg").click());
@@ -306,4 +314,75 @@ test("a tagged build's Environment variables opens Settings in its own scheme, n
   } finally {
     setLinkScheme(undefined);
   }
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76080 (Austin): a separate Default row above the sizes never said which
+// size it was. The default is tagged on its own row, checked while nothing is picked, and the person can make another
+// size their team's default.
+const defaultTagged = () =>
+  radioRows()
+    .filter((row) => row.querySelector("[data-cloud-size-default]"))
+    .map((row) => row.querySelector("[data-cloud-size]")!.getAttribute("data-cloud-size"));
+
+test("the default is tagged on its own size row and checked while nothing is picked, with no separate Default row", async () => {
+  await openMenu();
+  const sizeTrigger = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes(translate("cloudOptions.size")),
+    )!;
+  // Auto: the warm spare's 2 CPU / 4 GB, named on the Machine size row too.
+  expect(sizeTrigger().textContent).toContain("2 CPU / 4 GB");
+  await openSubmenu(translate("cloudOptions.size"));
+  expect(radioRows().map((row) => row.querySelector("[data-cloud-size]")?.getAttribute("data-cloud-size"))).toEqual([
+    "sm",
+    "md",
+  ]);
+  expect(defaultTagged()).toEqual(["sm"]);
+  expect(sizeRow("sm").textContent).toContain(translate("cloudOptions.sizeDefault"));
+  expect(sizeRow("sm").getAttribute("aria-checked")).toBe("true");
+  // Already the default: nothing to make the default.
+  expect(document.querySelector("[data-value='cloudOptions.sizeMakeDefault']")).toBeNull();
+});
+
+test("Settings' Default Machine Size moves the tag to its row", async () => {
+  publishHostDefaultSize("md");
+  await openMenu();
+  await openSubmenu(translate("cloudOptions.size"));
+  expect(defaultTagged()).toEqual(["md"]);
+  expect(sizeRow("md").getAttribute("aria-checked")).toBe("true");
+  expect(sizeRow("sm").getAttribute("aria-checked")).not.toBe("true");
+});
+
+test("a picked size can be made the team's default: saved for that team, and the pick follows the default again", async () => {
+  const { patches } = await openMenu({ size: "md" });
+  await openSubmenu(translate("cloudOptions.size"));
+  expect(sizeRow("md").getAttribute("aria-checked")).toBe("true");
+  const make = document.querySelector<HTMLElement>("[data-value='cloudOptions.sizeMakeDefault']")!;
+  // Two teams: the row names the team whose default it sets (the active one, nothing picked).
+  expect(make.textContent).toBe(
+    translate("cloudOptions.sizeMakeTeamDefault", { size: "4 CPU / 8 GB", team: "Personal" }),
+  );
+  await act(async () => make.click());
+  await settle();
+  expect(savedTeamDefaultSize("team_00000000000000000000")).toBe("md");
+  expect(savedTeamDefaultSize("acme")).toBeUndefined();
+  expect(patches).toEqual([{ size: undefined }]);
+  await openSubmenu(translate("cloudOptions.size"));
+  expect(defaultTagged()).toEqual(["md"]);
+});
+
+test("each team shows its own default: a picked team's saved size is tagged, the active team's is not", async () => {
+  saveTeamDefaultSize("acme", "md");
+  await openMenu({ team: "acme" });
+  await openSubmenu(translate("cloudOptions.size"));
+  expect(defaultTagged()).toEqual(["md"]);
+  const make = document.querySelector<HTMLElement>("[data-value='cloudOptions.sizeMakeDefault']");
+  expect(make).toBeNull();
+});
+
+test("a saved default the plan locks falls back to the app's default row", async () => {
+  saveTeamDefaultSize("team_00000000000000000000", "xl");
+  await openMenu();
+  await openSubmenu(translate("cloudOptions.size"));
+  expect(defaultTagged()).toEqual(["sm"]);
 });

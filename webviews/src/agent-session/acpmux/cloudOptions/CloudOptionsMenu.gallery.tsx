@@ -71,7 +71,7 @@ export default componentEntry<Props>({
       play: open,
     },
     "size-submenu": {
-      note: "Plus plan with Machine size submenu open: Default, 2/4 CPU unlocked, 8/16/32 CPU locked with tier pills.",
+      note: "Plus plan with Machine size submenu open: 2/4 CPU unlocked (2 CPU tagged Default), 8/16/32 CPU locked with tier pills.",
       props: { plan: { state: "active", id: "next_plus", maxSize: "md" } },
       play: openSizeSubmenu,
     },

@@ -3,11 +3,12 @@ import { CLOUD_PLANS, isCloudSize, type CloudPlanId, type CloudPlanView } from "
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
 import { cloudPlanBadgeName, cloudSizeCompact, cloudSizeRows } from "./cloudOptionsModel";
+import { saveTeamDefaultSize, useTeamDefaultSize } from "./defaultSize";
 import type { CloudOptionsSectionProps } from "./types";
 
-const DEFAULT = "";
-
-/// The machine size submenu: Default at the top, a divider, then compact one-line CPU / memory rows.
+/// The machine size submenu: compact one-line CPU / memory rows, the default one tagged Default on its own row
+/// (https://github.com/manaflow-ai/cmux/issues/76080: a separate Default row never said which size it was) and checked while the chat picked none.
+/// Under them, Make … the default saves the picked size as the team's default for new Cloud chats (defaultSize.ts).
 /// Sizes past the plan's largest carry a compact `[lock Tier]` pill and open that tier's upgrade checkout on click.
 export function MachineSizeSection({
   value,
@@ -15,28 +16,36 @@ export function MachineSizeSection({
   disabled,
   plan,
   onUpgrade,
-}: CloudOptionsSectionProps & { plan: CloudPlanView; onUpgrade(plan: CloudPlanId): void }) {
+  team,
+  teamName,
+}: CloudOptionsSectionProps & {
+  plan: CloudPlanView;
+  onUpgrade(plan: CloudPlanId): void;
+  /// The team the start runs in (its id; none: no team known), whose default the menu shows and saves.
+  team?: string;
+  /// That team's name when the person has more than one team: Make … the default names it.
+  teamName?: string;
+}) {
   const t = useT();
   const rows = cloudSizeRows(plan);
-  const allLocked = rows.every((row) => row.locked);
+  const fallback = useTeamDefaultSize(team, plan).size;
+  // The default as a row the plan allows; none when the plan locks it (no plan at all: every row is locked).
+  const defaultSize = rows.some((row) => row.size === fallback && !row.locked) ? fallback : undefined;
   const picked =
-    isCloudSize(value.size) && rows.some((row) => row.size === value.size && !row.locked) ? value.size : DEFAULT;
+    isCloudSize(value.size) && rows.some((row) => row.size === value.size && !row.locked) ? value.size : defaultSize;
+  // The size Make … the default would save: a pick that is not the default already.
+  const toSave = !disabled && picked !== defaultSize ? picked : undefined;
   return (
     <>
       <MenuRadioGroup
-        value={picked}
+        value={picked ?? ""}
         onValueChange={(size) => {
           if (disabled) return;
-          if (size === DEFAULT) onChange({ size: undefined });
+          // The default's own row clears the pick: the chat starts with the default, whatever it is then.
+          if (size === defaultSize) onChange({ size: undefined });
           else if (rows.some((row) => row.size === size && !row.locked)) onChange({ size });
         }}
       >
-        <MenuRadioItem value={DEFAULT} disabled={disabled || allLocked}>
-          <span className="acpmux-cloud-size-row">
-            <span className="acpmux-menu-label">{t("cloudOptions.sizeDefault")}</span>
-          </span>
-        </MenuRadioItem>
-        <MenuSeparator />
         {/* visible-only-ok: fixed 5-item cloud size ladder (sm..2xl) */}
         {rows.map((row) =>
           row.locked ? (
@@ -70,11 +79,38 @@ export function MachineSizeSection({
             <MenuRadioItem key={row.size} value={row.size} disabled={disabled}>
               <span className="acpmux-cloud-size-row" data-cloud-size={row.size}>
                 <span className="acpmux-menu-label">{cloudSizeCompact(row.size)}</span>
+                {row.size === defaultSize && (
+                  <span
+                    className="acpmux-cloud-size-default rounded border-[length:var(--cmux-hairline,0.5px)] border-edge px-1 text-caption text-dim"
+                    data-cloud-size-default=""
+                  >
+                    {t("cloudOptions.sizeDefault")}
+                  </span>
+                )}
               </span>
             </MenuRadioItem>
           ),
         )}
       </MenuRadioGroup>
+      {toSave && (
+        <>
+          <MenuSeparator />
+          <MenuItem
+            data-value="cloudOptions.sizeMakeDefault"
+            onSelect={() => {
+              saveTeamDefaultSize(team, toSave);
+              // The pick is the default now: the chat follows the default from here.
+              onChange({ size: undefined });
+            }}
+          >
+            <span className="acpmux-menu-label">
+              {teamName
+                ? t("cloudOptions.sizeMakeTeamDefault", { size: cloudSizeCompact(toSave), team: teamName })
+                : t("cloudOptions.sizeMakeDefault", { size: cloudSizeCompact(toSave) })}
+            </span>
+          </MenuItem>
+        </>
+      )}
     </>
   );
 }

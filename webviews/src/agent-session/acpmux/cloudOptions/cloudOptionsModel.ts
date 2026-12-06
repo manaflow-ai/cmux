@@ -155,12 +155,14 @@ export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): Cloud
 }
 
 /// What a Cloud send names from the options: the team only when it is not the active one (the host switches
-/// to it first), a size the plan allows, the snapshot, the environment section's pick (Auto: none; the send
-/// prefers it over the environment chip's), variables that can go, the MCP servers picked.
+/// to it first), a size the plan allows (none picked: the team's own default, defaultSize.ts, when it has one),
+/// the snapshot, the environment section's pick (Auto: none; the send prefers it over the environment chip's),
+/// variables that can go, the MCP servers picked.
 export function cloudOptionsForSend(
   value: CloudOptionsState,
   plan: CloudPlanView,
   teams: readonly CloudTeamRow[],
+  teamDefault?: CloudSize,
 ): {
   team?: string;
   size?: CloudSize;
@@ -171,7 +173,7 @@ export function cloudOptionsForSend(
 } {
   const activeTeam = teams.find((row) => row.active)?.id;
   const team = value.team && value.team !== activeTeam ? value.team : undefined;
-  const size = allowedSize(value.size, plan);
+  const size = allowedSize(isCloudSize(value.size) ? value.size : teamDefault, plan);
   const environment = environmentForStart(value.environment);
   const envVars = sendableEnvVars(value.envVars);
   const mcpServers = value.mcpServers?.filter((id) => typeof id === "string" && id.length > 0);

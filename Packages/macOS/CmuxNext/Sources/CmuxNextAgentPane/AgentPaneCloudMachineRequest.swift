@@ -6,7 +6,8 @@ public import Foundation
 /// state, and the person can resume or open it from there. Fixed param keys (any other is
 /// refused); a machine id is checked here and again by the App against the machines it loaded.
 ///
-/// - `cloudMachine.list {}` -> `{signedIn, loaded, machines: [{id, name, stage, evictAt?, size?: {cpu?, memoryMb?, diskMb?}}], lastSeenAt?}`, read-only.
+/// - `cloudMachine.list {}` -> `{signedIn, loaded, machines: [{id, name, stage, evictAt?, size?: {cpu?, memoryMb?, diskMb?}}], lastSeenAt?, defaultSize?}`, read-only.
+///   `defaultSize` is Settings > Cloud > Default Machine Size (``AgentPaneCloudMachines/defaultMachineSize``).
 ///   `lastSeenAt` (epoch ms) marks a list kept from an earlier launch, shown before the first fresh one lands.
 ///   `cloudMachine.list {fresh: true}` (``freshList``) reads the Cloud plan again, past the kept read: a Send the plan
 ///   would hold, and the pricing card's re-read back from checkout, never act on a minute-old plan. On a cold start it
@@ -222,6 +223,9 @@ public final class AgentPaneCloudMachines {
     }
 
     public var list: (@MainActor () async -> Inventory)?
+    /// Settings > Cloud > Default Machine Size (`cloud.defaultMachineSize`: `auto`, `sm` … `2xl`), the list's
+    /// `defaultSize`: the composer's size menu tags that size's row Default (webviews cloudOptions/defaultSize.ts). Nil: none said.
+    public var defaultMachineSize: (@MainActor () -> String?)?
     /// The list for `cloudMachine.list {fresh: true}`: on a cold start it waits for a fresh read instead
     /// of answering the kept list at once (``CloudLastSeenMachines``), so Retry and a pick of a kept row
     /// act on what the server says now. Nil: ``list``.
@@ -368,6 +372,7 @@ extension AgentPaneCloudMachineRequest {
             }
             var value: [String: Any] = ["signedIn": inventory.signedIn, "loaded": inventory.loaded, "machines": rows, "complete": inventory.complete && inventory.machines.count <= Self.maximumListed]
             if let account = inventory.account { value["account"] = account.map { $0 as Any? ?? NSNull() } }
+            if let size = machines?.defaultMachineSize?() { value["defaultSize"] = size }
             if inventory.signedIn, let team = inventory.team { value["team"] = team.reply }
             if inventory.signedIn, !inventory.teams.isEmpty { value["teams"] = inventory.teams.map(\.reply) }
             value["plan"] = (inventory.signedIn ? inventory.plan : .unknown).reply

@@ -2,6 +2,7 @@ import CmuxNextActions; import CmuxNextAgentIntegrations
 import CmuxNextAgentPane
 import CmuxNextApps; import CmuxNextCloud
 import CmuxNextDaemonService
+import CmuxNextSettings
 
 extension AgentPaneCloudMachines {
     /// The App's answers to `cloudMachine.*`: the signed-in account's machines (``CloudService``, never another user's or team's
@@ -25,6 +26,7 @@ extension AgentPaneCloudMachines {
         }
         teamWatch = TeamRowText.follow(services.cloud.auth) { [weak self] in self?.publishTeamChange() }
         list = { await inventory(Self.listAge, false) }
+        defaultMachineSize = { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultMachineSize(in: $0.snapshot.root).rawValue } } // the size menu's Default tag
         freshList = { await inventory(Self.listAge, true) }
         recoveryList = { await inventory(.zero, false) }
         mcpServers = AgentPaneCloudMcpServers.reader(signedIn: { [weak services] in services?.cloud.isSignedIn == true }, cli: { [weak services] in await services?.bundledCLI.resolve() }, run: SettingsAgentIntegrations.run) // the composer's Cloud options: MCP servers

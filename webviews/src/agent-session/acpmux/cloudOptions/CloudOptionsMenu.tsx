@@ -12,6 +12,7 @@ import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
 import { cloudOptionsFace, cloudSizeCompact, type CloudSnapshotRow } from "./cloudOptionsModel";
+import { useTeamDefaultSize } from "./defaultSize";
 import { MachineSizeSection } from "./MachineSizeSection";
 import { McpSection } from "./McpSection";
 import { setMcpSettingsOpener } from "./mcpSettingsOpener";
@@ -68,7 +69,10 @@ export function CloudOptionsMenu({
   const currentTeam =
     (value.team ? teams.find((team) => team.id === value.team)?.name : undefined) ??
     teams.find((team) => team.active)?.name;
-  const sizeValue = isCloudSize(value.size) ? cloudSizeCompact(value.size) : t("cloudOptions.sizeDefault");
+  // The team whose default size applies (the picked one, else the active one), and the size the chat starts with.
+  const sizeTeam = value.team ?? teams.find((team) => team.active)?.id;
+  const defaultSize = useTeamDefaultSize(sizeTeam, plan).size;
+  const sizeValue = cloudSizeCompact(isCloudSize(value.size) ? value.size : defaultSize);
 
   const openSettings = (path: string) => {
     setOpen(false);
@@ -154,6 +158,8 @@ export function CloudOptionsMenu({
               disabled={disabled}
               plan={plan}
               onUpgrade={upgrade}
+              team={sizeTeam}
+              teamName={teams.length > 1 ? currentTeam : undefined}
             />
           </Submenu>
           <MenuSeparator />

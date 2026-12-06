@@ -10,6 +10,7 @@ import { environmentReady, type Environment } from "./environments";
 import { postNative } from "./native";
 import { activeTeamFromReply, type ActiveTeamTag } from "./teamTagModel";
 import { cloudPlanFromReply, type CloudPlanView } from "./cloudPlans";
+import { cloudDefaultSizeFromReply, publishHostDefaultSize } from "./cloudOptions/defaultSize";
 
 /// One machine of the account: its id, name and `CloudMachineStage` name (`ready`, `paused`,
 /// `requesting`, `creating`, `booting`, `connecting`, `failed`). `evictAt` (epoch ms) is when a
@@ -324,6 +325,8 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         publishTeam(signedIn ? activeTeamFromReply(answer?.team, answer?.teams) : undefined);
         publishTeams(signedIn ? cloudTeamsFromReply(answer?.team, answer?.teams) : []);
         publishPlan(plan);
+        // Settings > Cloud > Default Machine Size, which the size menu marks Default (cloudOptions/defaultSize.ts).
+        publishHostDefaultSize(cloudDefaultSizeFromReply(reply));
         publishLastSeen(cloudLastSeenFromReply(reply));
         publish(list);
         rereadUnknownPlan(call, signedIn === true && plan.state === "unknown");

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { currentCloudPlan, useCloudTeams } from "../cloudMachines";
 import { cloudOptionsForSend } from "./cloudOptionsModel";
+import { teamDefaultSize } from "./defaultSize";
 import type { CloudOptionsPick, CloudOptionsState } from "./types";
 
 /// A new chat's Cloud options, held per chat (App.tsx, with its run mode and environment pick, as
@@ -29,7 +30,13 @@ export function useChatCloudOptions(chat: string): {
     }),
     [chat, value],
   );
-  return { pick, forSend: () => cloudOptionsForSend(value, currentCloudPlan(), teams) };
+  const forSend = () => {
+    const plan = currentCloudPlan();
+    // No size picked: the team's own default (Make … the default), which the app does not know; its own it applies.
+    const fallback = teamDefaultSize(value.team ?? teams.find((team) => team.active)?.id, plan);
+    return cloudOptionsForSend(value, plan, teams, fallback.own ? fallback.size : undefined);
+  };
+  return { pick, forSend };
 }
 
 const EMPTY: CloudOptionsState = {};
