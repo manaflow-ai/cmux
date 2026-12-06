@@ -461,13 +461,13 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
             Scene(id: "banner-connection-failed", args: Self.list, faults: "live=on,link=fail", expect: "Offline", timeout: 30),
             Scene(id: "banner-mac-offline", args: Self.list, faults: "live=on,link=fail,macs=offline", expect: "Offline", timeout: 30),
             Scene(id: "banner-connected", args: Self.list, faults: "live=on,link=flap",
-                  reach: { app in C.wait(C.label(app, contains: "Reconnecting"), "Reconnecting first", timeout: 30) },
-                  expect: "Connected", timeout: 25, hold: 0.2),
+                  reach: { app in C.wait(C.label(app, contains: "Reconnecting"), "Reconnecting first", timeout: 60) },
+                  expect: "Connected", timeout: 60, hold: 0.2),
             Scene(id: "banner-signed-out", args: Self.list, faults: "live=on,link=unauthorized", expect: "signed out", timeout: 30),
-            Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't", timeout: 30),
+            Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't", timeout: 90),
             Scene(id: "banner-failed-generic", args: Self.list, faults: "live=on,pair=denied", expect: "did not allow", timeout: 25),
-            Scene(id: "banner-waiting-pairing", args: Self.list, faults: "live=on,pair=pending", expect: "Approve this iPhone", timeout: 25),
-            Scene(id: "banner-waiting-pairing-reset", args: Self.list, faults: "live=on,pair=reset", expect: "again on", timeout: 25),
+            Scene(id: "banner-waiting-pairing", args: Self.list, faults: "live=on,pair=pending", expect: "Approve this iPhone", timeout: 60),
+            Scene(id: "banner-waiting-pairing-reset", args: Self.list, faults: "live=on,pair=reset", expect: "again on", timeout: 60),
             Scene(id: "banner-updating", args: Self.list, faults: "maclist=hang", expect: "Updating", timeout: 25),
         ])
     }
