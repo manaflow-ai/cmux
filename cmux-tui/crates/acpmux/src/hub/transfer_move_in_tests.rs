@@ -17,7 +17,7 @@ fn chat(hub: &Hub, id: &str, receipt: Option<&str>) {
         dir: "mux".into(),
         kind: kind.into(),
         msg,
-        host_seq: None,
+        ..Default::default()
     };
     hub.store.append(id, &record(1, "imported", json!({}))).unwrap();
     if let Some(transfer_id) = receipt {
