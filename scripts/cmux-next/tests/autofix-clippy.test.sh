@@ -24,9 +24,16 @@ echo "cargo $*" >> "$FAKE_CALLS"
 case "$1" in
   metadata)
     root="$(cd .. && pwd)"
-    printf '{"workspace_members":["x 0.1.0"],"packages":[{"id":"x 0.1.0","name":"x","manifest_path":"%s/cmux-tui/crates/x/Cargo.toml"}]}\n' "$root"
+    printf '{"workspace_root":"%s/cmux-tui","workspace_members":["x 0.1.0"],"packages":[{"id":"x 0.1.0","name":"x","manifest_path":"%s/cmux-tui/crates/x/Cargo.toml","dependencies":[],"targets":[{"kind":["lib"],"name":"x","src_path":"%s/cmux-tui/crates/x/src/lib.rs"}]}]}\n' "$root" "$root" "$root"
     ;;
   clippy)
+    if [[ " $* " != *" --fix "* ]]; then  # the --affected pre-pass: FAKE_SUGGEST=1 reports a machine-applicable fix in x
+      if [[ "${FAKE_SUGGEST:-}" == 1 ]]; then
+        echo '{"reason":"compiler-message","package_id":"x 0.1.0","message":{"spans":[],"children":[{"spans":[{"suggestion_applicability":"MachineApplicable"}],"children":[]}]}}'
+      fi
+      echo '{"reason":"build-finished","success":true}'
+      exit 0
+    fi
     if [[ "${FAKE_SLOW:-}" == 1 ]]; then sed -i 's/let  x/let x/' crates/x/src/lib.rs; sleep 30; fi
     if [[ "${FAKE_BROKEN:-}" == 1 ]]; then echo "error[E0308]: mismatched types"; exit 101; fi
     sed -i 's/let  x/let x/' crates/x/src/lib.rs
@@ -77,5 +84,21 @@ out="$(run FAKE_SLOW=1 CMUX_AUTOFIX_CLIPPY_BUDGET_S=2)" || fail "autofix-clippy 
 [[ "$out" == *"left: cargo clippy --fix ran past its 2s budget on x"* ]] || fail "an over-budget clippy was not left: $out"
 [[ "$(grep -c 'clippy --fix' "$tmp/calls")" == 1 ]] || fail "an over-budget clippy was retried: $(cat "$tmp/calls")"
 [[ -z "$(git -C "$tmp/repo" status --porcelain)" ]] || fail "an over-budget clippy's edits were kept"
+
+# 4. --affected (the base autofix): a plain clippy pass picks the packages with a machine-applicable suggestion, and
+# --fix runs only on them, with the seed's flags (run 46641470880: --fix on --workspace rechecked every crate over a
+# warm seed). No suggestion: no --fix at all.
+setup
+setup
+echo "$lib" | env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" bash "$script" --affected "$tmp/repo" >"$tmp/out" 2>"$tmp/err" \
+  || fail "autofix-clippy --affected failed: $(cat "$tmp/out" "$tmp/err")"
+grep -q 'clippy --locked --all-targets .*--message-format=json -- .*--cap-lints warn' "$tmp/calls" \
+  || fail "--affected ran no plain pass with the seed's flags: $(cat "$tmp/calls")"
+! grep -q 'clippy --fix' "$tmp/calls" || fail "--fix ran with no machine-applicable suggestion: $(cat "$tmp/calls")"
+setup
+echo "$lib" | env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" FAKE_SUGGEST=1 bash "$script" --affected "$tmp/repo" >"$tmp/out" 2>"$tmp/err" \
+  || fail "autofix-clippy --affected failed: $(cat "$tmp/out" "$tmp/err")"
+grep -q 'clippy --fix .* -p x -- .*--cap-lints warn' "$tmp/calls" || fail "--fix did not run on x with the seed's flags: $(cat "$tmp/calls")"
+grep -qF 'let x = 1' "$tmp/repo/$lib" || fail "the --affected fix was not kept: $(cat "$tmp/repo/$lib")"
 
 echo "PASS autofix-clippy"
