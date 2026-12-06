@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
 from safe_log import safe_print  # noqa: E402
 from state_wait import wait_until  # noqa: E402
+import build_names  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -32,7 +33,7 @@ parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.
 parser.add_argument("--app", help="tagged .app (default: found in DerivedData)")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
-SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
+SOCKETS = []  # the app's control socket paths (build_names), set once APP is known
 failures = []
 LINK_A, LINK_B, LINK_C, LINK_D = (f"https://example.com/shift-{name}" for name in "abcd")
 
@@ -45,10 +46,11 @@ def check(ok, what):
 
 
 def rpc(method, params=None, timeout=30):
+    path = next((p for p in SOCKETS if os.path.exists(p)), SOCKETS[0] if SOCKETS else "")
     try:
         conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         conn.settimeout(timeout)
-        conn.connect(SOCKET)
+        conn.connect(path)
         conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
         buf = b""
         while not buf.endswith(b"\n"):
@@ -150,10 +152,12 @@ with open(GHOSTTY, "w") as f:
     f.write("link-previews = true\n")
 with open(CONFIG, "w") as f:
     f.write("{}\n")
+SOCKETS[:] = build_names.socket_paths(build_names.of_app(APP, os.environ["HOME"])["socket"], os.environ["HOME"])
 teardown = TagTeardown(APP)
 teardown.install()
-if os.path.exists(SOCKET):
-    os.unlink(SOCKET)
+for stale in SOCKETS:
+    if os.path.lexists(stale):
+        os.unlink(stale)
 app = subprocess.Popen([BINARY], env={
     "HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
     "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_NO_ACTIVATE": "1",
@@ -162,7 +166,7 @@ app = subprocess.Popen([BINARY], env={
     stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 safe_print(f"app pid {app.pid}, out {opts.out}", flush=True)
 try:
-    check(bool(quiet_wait(lambda: os.path.exists(SOCKET) and "error" not in rpc("debug.focus"), 180)), "app socket")
+    check(bool(quiet_wait(lambda: any(os.path.exists(p) for p in SOCKETS) and "error" not in rpc("debug.focus"), 180)), "app socket")
     if not quiet_wait(lambda: rpc("debug.focus").get("windows"), 20):
         rpc("action.run", {"action": "newWindow", "origin": "script"})
     check(bool(quiet_wait(lambda: rpc("debug.focus").get("windows"), 60)), "a window")
