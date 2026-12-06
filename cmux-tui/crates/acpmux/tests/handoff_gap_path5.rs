@@ -183,10 +183,25 @@ impl Daemon {
             home.join("config.json"),
             json!({"harnesses": {"fake": {"argv": ["python3", FAKE]}}, "defaultHarness": "fake",
                    "permissionPolicy": "approve-all",
-                   "meshRelay": {"url": platform, "tokenCommand": ["/bin/echo", "cmux-test-token"]}})
+                   "meshRelay": {"url": platform, "credential": "join"}})
             .to_string(),
         )
         .unwrap();
+        // The machine join the carrier serves on (`meshRelay.credential: "join"`): its record,
+        // as `acpmux machine join` writes it, naming this platform.
+        let record = home.join("machine-credential.json");
+        std::fs::write(
+            &record,
+            json!({"credential": "cmm_handoff_gap_path5", "machine_id": "machine_hg5",
+                   "team_id": "team_hg5", "name": "hg5", "hub_origin": platform,
+                   "last_heartbeat": null, "revoked": false})
+            .to_string(),
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
         let key = acpmux::cli::mesh_node_key::load_or_create_at(&home).unwrap();
         let socket = home.join("s.sock");
         let mut daemon = Self { child: None, home, socket };
