@@ -1690,7 +1690,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack {
             browser(tab).goBack()
         } else {
-            exitOnce()
+            exitAsked()
         }
     }
 
@@ -1701,7 +1701,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     // MARK: Page history (TabsKitHistoryStyle: the Thumb Dock ships)
 
     /// Back under a style that keeps it for leaving: the workspace list, whatever the page's history.
-    public func leave(_ id: TabsKitTab.ID) { exitOnce() }
+    public func leave(_ id: TabsKitTab.ID) { exitAsked() }
 
     public func goBackInPage(_ id: TabsKitTab.ID) {
         if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack { browser(tab).goBack() }
