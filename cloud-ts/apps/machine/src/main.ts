@@ -15,7 +15,7 @@ import { ACP_KINDS, type AcpKind } from "./agents/registry.ts";
 import type { AgentHost, AgentSession, StartOpts } from "./agents/types.ts";
 import { MACHINE_EXTS } from "./ext/index.ts";
 import type { MachineApi } from "./ext/types.ts";
-import { type Identity, ownsIdentity, watchBootFile, watchResume, writePidFile } from "./boot.ts";
+import { type Identity, ownsIdentity, watchBootFile, watchPausingMark, watchResume, writePidFile } from "./boot.ts";
 import { setControlIdentity } from "./identity.ts";
 import { modelDirect } from "./model-direct.ts";
 import { startModelProxy } from "./model-proxy.ts";
@@ -607,6 +607,12 @@ for (const sig of ["SIGTERM", "SIGINT"] as const)
 
 writePidFile();
 process.on("SIGUSR1", park);
+// The platform's own pauses (an idle machine, a person's pause) signal nothing: they write a mark. The link closes
+// for it as it does for the signal, so nothing the control plane sends reaches a frozen machine and wakes it.
+watchPausingMark(() => {
+  dbg("pausing mark");
+  park();
+});
 if (bootFile) {
   watchBootFile(bootFile, (next) => bind(next));
   // A gap in this process's time is a resume from pause, or a clone waking from a memory
@@ -620,7 +626,18 @@ if (bootFile) {
       if (id) dial(soon(id));
     },
   );
-} else dial();
+} else {
+  dial();
+  // No boot file (a process of this computer): only a parked link needs its resume seen, to dial again at once.
+  watchResume(
+    () => 400,
+    (gap) => {
+      if (!parked) return;
+      dbg(`resume gap ${Math.round(gap)} ms`);
+      dial();
+    },
+  );
+}
 // A parked machine that is never paused redials after 30 s. A link to a control plane that
 // pings (every 15 s) and has been silent for longer than LINK_SILENT_MS is dead without a close
 // (a relay or network path between the two dropped it): drop it and dial again.

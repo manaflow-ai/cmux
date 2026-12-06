@@ -467,7 +467,7 @@ nightly = ["nightly-next-one", "build-sign-notarize-nightly", "nightly-reliabili
 name = "Settings schema and window"
 paths = ["schemas/settings", "Packages/macOS/CmuxNext/Sources/CmuxNextSettings", "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow", "cmux-tui/crates/cmux-config", "webviews/src/pages/settings"]
 situations = ["persisted-format"]
-benches = ["ChiefFaceFlushBenchTests", "webviews/bench/settings-search-visible-only.bench.ts", "webviews/bench/settings-cards-visible-only.bench.ts"]
+benches = ["ChiefFaceFlushBenchTests", "webviews/bench/settings-search-visible-only.bench.ts", "webviews/bench/settings-cards-visible-only.bench.ts", "webviews/bench/search-field-keystroke.bench.ts"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/pages/settings"]
 budget = "a 160 KB settings fileRoot never crosses the bridge per row (cmux#59531)"
 
