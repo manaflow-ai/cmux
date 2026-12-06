@@ -627,7 +627,7 @@ class IdleTests(BranchRepo):
         env = git_fixture_env.fixture_env()
         env.update(GIT_COMMITTER_NAME="GitHub", GIT_COMMITTER_EMAIL="noreply@github.com",
                    GIT_COMMITTER_DATE=f"{self.now - 10} +0000", GIT_AUTHOR_DATE=f"{self.now - 10} +0000")
-        subprocess.run(["git", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m",
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m",
                         "Merge branch 'feat-cmux-next' into lane/x", "feat-cmux-next"],
                        cwd=self.dir, env=env, check=True, capture_output=True)
         head = self.git("rev-parse", "HEAD")
@@ -948,7 +948,7 @@ class LandCarryTests(BranchRepo):
         env = git_fixture_env.fixture_env()
         env.update(GIT_COMMITTER_NAME="GitHub", GIT_COMMITTER_EMAIL="noreply@github.com",
                    GIT_COMMITTER_DATE=f"{self.now - 10} +0000", GIT_AUTHOR_DATE=f"{self.now - 10} +0000")
-        subprocess.run(["git", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m",
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m",
                         "Merge branch 'feat-cmux-next' into lane/x", "feat-cmux-next"],
                        cwd=self.dir, env=env, check=True, capture_output=True)
         facts = head_tier.head_facts(self.event(self.git("rev-parse", "HEAD")))
@@ -967,7 +967,7 @@ class LandCarryTests(BranchRepo):
         env = git_fixture_env.fixture_env()
         env.update(GIT_COMMITTER_NAME="GitHub", GIT_COMMITTER_EMAIL="noreply@github.com",
                    GIT_COMMITTER_DATE=f"{self.now - 10} +0000", GIT_AUTHOR_DATE=f"{self.now - 10} +0000")
-        subprocess.run(["git", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m",
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m",
                         "Merge branch 'feat-cmux-next' into lane/x", "feat-cmux-next"],
                        cwd=self.dir, env=env, check=True, capture_output=True)
         facts = head_tier.head_facts(self.event(self.git("rev-parse", "HEAD")))
