@@ -74,8 +74,12 @@ import Testing
 
     /// cmux's own default is Chrome's: Command-click in a browser page opens a background tab
     /// (user 2026-12-01: "rn it opens new tab and immediately switches to it").
+    /// Shift-click is the one that differs: the split right of the page (Lawrence 2026-12-06, "hold shift click
+    /// should just open in split to right"), not Chrome's new window.
     @Test func theAppsBrowserMappingKeepsChromesCommandClick() {
-        let mapping = BrowserLinkClickMapping(BrowserLinkClickSetting.fallback)
-        #expect(mapping == .chrome, "cmux's default link clicks are not Chrome's: \(mapping)")
+        var mapping = BrowserLinkClickMapping(BrowserLinkClickSetting.fallback)
+        #expect(String(describing: mapping.shiftClick) == "splitRight", "Shift-click does not open the split on the right: \(mapping)")
+        mapping.shiftClick = BrowserLinkClickMapping.chrome.shiftClick
+        #expect(mapping == .chrome, "cmux's other default link clicks are not Chrome's: \(mapping)")
     }
 }
