@@ -24,6 +24,10 @@ struct CloudTool {
     /// The open is the person's own key, click or menu choice (``ActionInvocation/isPersonsOwnRun``): a Cloud v2 chat's
     /// page spends it as the gesture its `tab.open` needs.
     var byPerson = true
+    /// The open came from a machine terminal or machine browser a Cloud v2 chat opened (``CloudTerminalMarks``), not from
+    /// the chat's own tab: its new terminal or browser lands in that pane or a split of it (``CloudToolPlace``), where the
+    /// chat's own lands beside the chat.
+    var fromMachineTab = false
 
     /// The Cloud tool of a person's `kind` open from `pane` (its named tab, else the one it shows, else the page it shows,
     /// as ``CloudFrontedChats/cloudChat(_:pane:invocation:namesPlace:services:)`` resolves it);
@@ -33,7 +37,9 @@ struct CloudTool {
         if kind == .browser, !CloudChatFocus.routesBrowserScheme(url?.scheme) { return nil }
         guard let chat = CloudFrontedChats.cloudChat(kind, pane: pane, invocation: invocation, namesPlace: namesPlace, services: services) else { return nil }
         let folder = cwd ?? (chat.key.isEmpty ? nil : services.agentTabs.terminalFolder(of: chat.key, machine: chat.machine, on: services.machines.session(chat.machine)?.daemon))
-        return CloudTool(chat: chat, folder: folder, byPerson: invocation.isPersonsOwnRun)
+        let named = invocation.target?.kind == .tab ? pane.tabs.first { $0.id == invocation.target?.id } : nil
+        let child = (named ?? CloudFrontedChats.shownTab(of: pane, services: services)).map { CloudFrontedChats.v2Chat(owning: $0, services: services) != nil } ?? false
+        return CloudTool(chat: chat, folder: folder, byPerson: invocation.isPersonsOwnRun, fromMachineTab: child)
     }
 
     /// Makes the terminal on the machine as a tab of `pane`, or with `split` as the one tab of a new pane on that side of
@@ -47,7 +53,7 @@ struct CloudTool {
                       placed: (@MainActor (SurfaceID) -> Void)? = nil, placementOwner: Bool = false,
                       committing: (@MainActor () -> (@MainActor (Bool) -> Void))? = nil,
                       finished: (@MainActor (SurfaceID?) -> Void)? = nil, services: AppServices) -> Bool {
-        if let v2 = openOnV2Page(browser: false, url: nil, services: services) { return v2 }
+        if let v2 = openOnV2Page(browser: false, url: nil, in: pane, split: split, services: services) { return v2 }
         if let override = services.agentTabs.frontedChats.placedToolOverride {
             return override(false, chat, pane.id, split.map { Self.side($0, before: before) })
         }
@@ -70,7 +76,7 @@ struct CloudTool {
     @MainActor @discardableResult
     func openBrowser(url: URL?, in pane: PaneModel, from source: PaneController?, split: SplitDirection? = nil, services: AppServices,
                      place: @escaping @MainActor (_ adopt: @escaping CloudTool.Adopt) -> Bool) -> Bool {
-        if let v2 = openOnV2Page(browser: true, url: url, services: services) { return v2 }
+        if let v2 = openOnV2Page(browser: true, url: url, in: pane, split: split, services: services) { return v2 }
         if let override = services.agentTabs.frontedChats.placedToolOverride { return override(true, chat, pane.id, split.map { Self.side($0, before: false) }) }
         guard let source, let session = services.machines.session(chat.machine) else {
             services.registry.refuse(WorkspaceVerbStrings.machineNotConnected)
@@ -80,9 +86,26 @@ struct CloudTool {
     }
 
     /// A Cloud v2 chat's tool: its page opens the machine's, as its header does (``AgentPaneView/openCloudTool(browser:url:byPerson:event:)``,
-    /// #75108); its machine has no session of this Mac to make a remote-terminal tab on. Nil for any other chat.
-    @MainActor private func openOnV2Page(browser: Bool, url: URL?, services: AppServices) -> Bool? {
-        services.agentTabs.views[services.agentTabs.tabKey(chat.key, machine: chat.machine)]?.openCloudTool(browser: browser, url: url, byPerson: byPerson)
+    /// #75108); its machine has no session of this Mac to make a remote-terminal tab on. Nil for any other chat. From a
+    /// machine terminal or machine browser the chat opened, the page's `tab.open` lands in `pane`, or with `split` in a
+    /// split of it (``CloudToolPlaces``; Split Left and Up land right and down); from the chat itself, beside the chat.
+    /// A machine tab whose chat is closed opens nothing and says so, never this Mac's shell.
+    @MainActor private func openOnV2Page(browser: Bool, url: URL?, in pane: PaneModel, split: SplitDirection?, services: AppServices) -> Bool? {
+        let tabs = services.agentTabs, tab = tabs.tabKey(chat.key, machine: chat.machine), places = tabs.cloudToolPlaces
+        guard CloudFrontedChats.offersCloudTools(chat, services: services) else {
+            guard fromMachineTab, tabs.frontedChats.placedToolOverride == nil else { return nil }
+            services.registry.refuse(WorkspaceVerbStrings.cloudChatClosed)
+            return true
+        }
+        let place = CloudToolPlace.resolve(fromChat: !fromMachineTab, splitDown: split.map { $0 == .down })
+        if byPerson, place != .besideChat, let controller = services.paneController(for: pane) {
+            places.expect(place, in: controller, chat: tab.key, browser: browser)
+        } else {
+            places.forget(chat: tab.key, browser: browser)
+        }
+        let opened = tabs.views[tab]?.openCloudTool(browser: browser, url: url, byPerson: byPerson)
+        if opened != true { places.forget(chat: tab.key, browser: browser) }
+        return opened
     }
 
     /// Opens a browser tab in `target` adopting the tool's page: `background`, `placementOwner` and `then` as

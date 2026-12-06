@@ -236,6 +236,7 @@ extension NewTabPage {
                 return false
             }
         }
+        if request.cloudTerminal != nil, CloudFrontedChats.placeHeldTerminal(ofChat: key, services: services, make: make) { return } // asked for from a machine tab: in its pane
         services.linkOpener.open(from: pane, kind: request.kind.rightColumnKind, opening: .tool, make)
     }
 

@@ -76,8 +76,12 @@ extension NewTabPage {
         page.inputToken = keys
         if let keys { input.attachIncoming(keys) }
         // The page moves to the new pane: its choices act in the pane that shows it now.
+        // A split from a Cloud tab (a Cloud chat, or a machine terminal or machine browser of one): the page's Terminal
+        // and Browser picks open on that machine, in the page's pane, as a New Tab page opened there does (cmux#57249).
+        let cloud = CloudFrontedChats.cloudChat(shownBy: source.selectedTab, services: services)
         var handler = Self.handler(services, cwd: cwd) { [weak services] key, request in
             guard let services, let pane = Self.hosting(key, services, onMachine: machineID) else { return }
+            if let cloud, Self.opensOnCloud(request, chat: cloud, in: pane, services: services, close: closingPage(key, in: pane)) { return }
             Self.replace(key, with: request, cwd: request.cwd ?? cwd, in: pane)
         }
         handler.inputReady = { [weak input] key, token in input?.pageReady(token, key: key) }
