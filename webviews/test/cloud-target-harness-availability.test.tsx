@@ -89,7 +89,7 @@ function snapshot(place: "local" | "cloud", harness: string, model = OPUS.id) {
 
 /// Draws the composer chips for `snap` and returns the agent they name (the picker probe's chip harness),
 /// the agent the Cloud send would start, and every chip's text.
-async function chips(snap: ReturnType<typeof snapshot>, served?: unknown) {
+async function chips(snap: ReturnType<typeof snapshot>, served?: unknown, openMenu = false) {
   const { createRoot } = await import("react-dom/client");
   const { ChatComposerChips } = await import("../src/agent-session/acpmux/App");
   const { CloudServedContext } = await import("../src/agent-session/acpmux/cloudServed");
@@ -113,12 +113,16 @@ async function chips(snap: ReturnType<typeof snapshot>, served?: unknown) {
       ),
     ),
   );
+  if (openMenu) {
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!.click());
+  }
   const probe: { last: Record<string, unknown> | null } = chipProbe;
   const out = {
     chip: probe.last?.chipHarness as string | undefined,
     pickerHarnesses: probe.last?.pickerHarnesses as string[] | undefined,
     send: cloudStartPick({ harness: snap.summary.harness }).harness,
-    text: host.textContent ?? "",
+    text: window.document.body.textContent ?? "",
+    account: window.document.querySelector(".acpmux-cols-profile")?.getAttribute("aria-label"),
   };
   await act(async () => root.unmount());
   return out;
@@ -202,4 +206,28 @@ test("a v2 Cloud target drops old machine agents from the picker and normalizes 
   expect(drawn.chip).toBe("claude");
   expect(drawn.send).toBe("claude");
   expect(drawn.text).not.toContain("old-pi-model");
+});
+
+test("the full composer of an opened v2 chat keeps its setup-token account and selectable models", async () => {
+  const snap = snapshot("local", "cloud-v2", "claude/claude-opus-5-5");
+  snap.summary.sessionId = "cloud-open";
+  snap.summary.turnCount = 2;
+  snap.catalog = [
+    ...CATALOG,
+    {
+      id: "cloud-v2",
+      name: "Cloud V2",
+      family: "cloud-v2",
+      models: [{ id: "claude/claude-opus-5-5", name: "Opus 5.5" }],
+    },
+  ];
+  const drawn = await chips(
+    snap,
+    { ...SERVED, accounts: { claude: { id: "work-token", label: "Work token", kind: "claude-token" } } },
+    true,
+  );
+  expect(drawn.account).toBe("Claude Code · Account: Work token");
+  expect(drawn.text).toContain("Opus 5.5");
+  expect(drawn.text).not.toContain("Runs on Cloud soon");
+  expect(drawn.text).not.toContain("Not connected");
 });
