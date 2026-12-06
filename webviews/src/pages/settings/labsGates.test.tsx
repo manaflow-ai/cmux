@@ -16,21 +16,20 @@ test("AutoCloud's rows name labs.autoCloud as their gate; other rows have none",
   expect(labsGateOf("cloud.newWorkspacesInCloud")).toBeUndefined();
 });
 
-test("the Auto-place-chats-in-Cloud row is hidden with the flag off and shown with it on", async () => {
+test("the Auto-place-chats-in-Cloud row is hidden with the flag off, and with it on now that it is the first Cloud's only", async () => {
   const row = rowsByKey.get("cloud.autoCloud");
   expect(row).toBeDefined();
   const off = await renderCard(<SettingRow row={row!} />);
   expect(off.container.textContent).toBe("");
   off.unmount();
-  // The page reads only rows of the exported schema (settings-schema.json): the flag turns the row on once
-  // the Labs row `labs.autoCloud` is exported there (SettingsSchemaExport regenerates it from labs.json).
+  // The flag no longer draws it: the row is the first Cloud's only (cloudBackendGates.ts), whatever the flag.
   if (rowsByKey.has(LABS_AUTO_CLOUD)) {
     const on = await renderCard(<SettingRow row={row!} />, { mock: { values: { [LABS_AUTO_CLOUD]: true } } });
-    expect(on.container.textContent).not.toBe("");
+    expect(on.container.textContent).toBe("");
     on.unmount();
   }
   // An ungated row draws with the flag off.
-  const other = await renderCard(<SettingRow row={rowsByKey.get("cloud.newWorkspacesInCloud")!} />);
+  const other = await renderCard(<SettingRow row={rowsByKey.get("cloud.useMyGitHubLogin")!} />);
   expect(other.container.textContent).not.toBe("");
   other.unmount();
 });
