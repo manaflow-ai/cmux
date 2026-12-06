@@ -24,6 +24,7 @@ pub struct V12ConnState {
 /// Result of handling one v12 command line.
 pub struct V12CommandOutcome {
     pub reply: Option<Value>,
+    pub before_reply_events: Vec<Value>,
     pub initial_events: Vec<Value>,
     pub shutdown_requested: bool,
 }
@@ -32,6 +33,7 @@ impl V12CommandOutcome {
     pub fn ok(data: Value) -> Self {
         Self {
             reply: Some(json!({ "ok": true, "data": data })),
+            before_reply_events: Vec::new(),
             initial_events: Vec::new(),
             shutdown_requested: false,
         }
@@ -44,6 +46,7 @@ impl V12CommandOutcome {
     pub fn silent() -> Self {
         Self {
             reply: None,
+            before_reply_events: Vec::new(),
             initial_events: Vec::new(),
             shutdown_requested: false,
         }
@@ -56,6 +59,7 @@ impl V12CommandOutcome {
                 "error": message.into(),
                 "error_code": code,
             })),
+            before_reply_events: Vec::new(),
             initial_events: Vec::new(),
             shutdown_requested: false,
         }
@@ -162,6 +166,7 @@ pub(crate) fn spawn_terminal_tab_in_pane(
 
 pub(crate) fn resolve_or_create_target_pane(
     rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
     msg: &Value,
 ) -> Result<PaneId, String> {
     if let Some(p_h) = msg.get("pane").and_then(Value::as_u64)
@@ -169,7 +174,7 @@ pub(crate) fn resolve_or_create_target_pane(
     {
         return Ok(pid);
     }
-    if let Some(ws_id) = find_workspace_by_param(rt, msg) {
+    if let Some(ws_id) = find_workspace_by_param(rt, meta, msg) {
         let store = rt.lock_kernel();
         if let Some(ws) = store.state.workspaces.get(&ws_id)
             && let Some(scr) = store.state.screens.get(&ws.active_screen)
@@ -177,23 +182,60 @@ pub(crate) fn resolve_or_create_target_pane(
             return Ok(scr.active_pane.clone());
         }
     }
-    if let Some(active) = rt.lock_kernel().state.active_pane_id() {
+    let wants_new_ws = msg
+        .get("create_workspace")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || msg.get("key").and_then(Value::as_str).is_some();
+    if !wants_new_ws && let Some(active) = rt.lock_kernel().state.active_pane_id() {
         return Ok(active);
     }
+    let title = msg
+        .get("workspace_name")
+        .or_else(|| msg.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("Workspace 1")
+        .to_string();
+    let cwd = msg
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(default_user_cwd);
     let evs = rt
-        .apply_command(KernelCommand::CreateWorkspace {
-            title: "Workspace 1".into(),
-            cwd: default_user_cwd(),
-        })
+        .apply_command(KernelCommand::CreateWorkspace { title, cwd })
         .map_err(|e| e.message)?;
-    if let Some(KernelEvent::WorkspaceCreated { pane_id, .. }) = evs.first().map(|r| &r.event) {
+    if let Some(KernelEvent::WorkspaceCreated {
+        workspace_id,
+        pane_id,
+        ..
+    }) = evs.first().map(|r| &r.event)
+    {
+        if let Some(key) = msg.get("key").and_then(Value::as_str) {
+            meta.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .workspace_keys
+                .insert(workspace_id.as_str().to_string(), key.to_string());
+        }
         return Ok(pane_id.clone());
     }
     Err("unable to create default workspace".into())
 }
 
-pub(crate) fn find_workspace_by_param(rt: &DaemonRuntime, msg: &Value) -> Option<WorkspaceId> {
+pub(crate) fn find_workspace_by_param(
+    rt: &DaemonRuntime,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> Option<WorkspaceId> {
     let store = rt.lock_kernel();
+    if let Some(key) = msg.get("key").and_then(Value::as_str) {
+        let m = meta.lock().unwrap_or_else(|e| e.into_inner());
+        return store
+            .state
+            .workspaces
+            .keys()
+            .find(|id| workspace_uuid(id.as_str(), &m) == key)
+            .cloned();
+    }
     if let Some(h) = msg.get("workspace").and_then(Value::as_u64) {
         return store
             .state

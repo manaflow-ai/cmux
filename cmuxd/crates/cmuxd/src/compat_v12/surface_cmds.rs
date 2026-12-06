@@ -4,7 +4,7 @@ use crate::compat_v12::helpers::{
     V12CommandOutcome, V12ConnState, extract_input_bytes, find_tab_by_handle,
     find_terminal_for_surface, resolve_surface_terminal,
 };
-use crate::compat_v12::tree::V12Meta;
+use crate::compat_v12::tree::{V12Meta, terminal_wire_id};
 use crate::runtime::DaemonRuntime;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -58,12 +58,34 @@ pub(crate) fn handle_attach_surface(
         "lease": lease,
         "participant": participant,
         "size_state": {
+            "generation": 1,
             "cols": info.cols,
             "rows": info.rows,
-            "mode": "latest",
+            "reason": "latest",
+            "owners": [participant],
+            "policy": {
+                "mode": "latest",
+                "priority": [],
+                "fixed": null,
+            },
+            "participants": [{
+                "id": participant,
+                "user_id": null,
+                "display_name": null,
+                "device_kind": "mac",
+                "device_name": null,
+                "device_id": null,
+                "via": null,
+                "viewport": { "cols": info.cols, "rows": info.rows },
+                "counts_override": null,
+                "counts": true,
+                "priority_key": "anon:local/mac",
+            }],
         }
     }));
-    out.initial_events.push(json!({
+    // `TerminalAttachment` expects `vt-state` BEFORE the attach reply so unplaced targets
+    // resolve `surface` before the reply returns and before live output begins.
+    out.before_reply_events.push(json!({
         "event": "vt-state",
         "surface": surf_h,
         "cols": info.cols,
@@ -211,7 +233,11 @@ pub(crate) fn handle_rename_tab(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12Comm
     }
 }
 
-pub(crate) fn handle_close_tabs(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
+pub(crate) fn handle_close_tabs(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
     let mut handles = Vec::new();
     if let Some(s) = msg.get("surface").and_then(Value::as_u64) {
         handles.push(s);
@@ -223,19 +249,36 @@ pub(crate) fn handle_close_tabs(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12Comm
             }
         }
     }
+    let mut closed = Vec::new();
+    let mut ended_terms = Vec::new();
     for h in handles {
         if let Some(tid) = find_terminal_for_surface(rt, h) {
+            let wire_id = {
+                let m = meta.lock().unwrap_or_else(|e| e.into_inner());
+                terminal_wire_id(&tid, &m)
+            };
             let _ = rt.terminals.close(&tid);
             let _ = rt.apply_command(KernelCommand::CloseTerminal {
                 terminal_id: tid,
                 exit_code: None,
             });
+            ended_terms.push(json!({
+                "terminal_id": wire_id,
+                "terminal_incarnation": "1",
+            }));
         }
-        if let Some(tab_id) = find_tab_by_handle(rt, h) {
-            let _ = rt.apply_command(KernelCommand::CloseTab { tab_id });
+        if let Some(tab_id) = find_tab_by_handle(rt, h)
+            && rt.apply_command(KernelCommand::CloseTab { tab_id }).is_ok()
+        {
+            closed.push(h);
         }
     }
-    V12CommandOutcome::ok_mutating(json!({}))
+    V12CommandOutcome::ok_mutating(json!({
+        "closed": closed,
+        "terminals": ended_terms,
+        "resource_revision": rt.workspace_revision(),
+        "replayed": false,
+    }))
 }
 
 pub(crate) fn handle_reopen_tab(rt: &Arc<DaemonRuntime>) -> V12CommandOutcome {

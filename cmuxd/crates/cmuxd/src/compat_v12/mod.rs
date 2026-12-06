@@ -127,6 +127,9 @@ async fn handle_incoming_line<W: AsyncWrite + Unpin>(
     if val.get("cmd").and_then(Value::as_str).is_some() {
         let id = val.get("id").cloned().unwrap_or_else(|| json!(0));
         let outcome = dispatch_v12_command(rt, meta, conn, &val);
+        for ev in outcome.before_reply_events {
+            write_json_line(write_half, &ev).await?;
+        }
         if let Some(mut reply) = outcome.reply {
             if let Some(obj) = reply.as_object_mut() {
                 obj.insert("id".into(), id);

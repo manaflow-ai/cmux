@@ -18,7 +18,10 @@ use crate::runtime::DaemonRuntime;
 use cmuxd_kernel::KernelCommand;
 use cmuxd_proto::{KernelEvent, SplitDirection, TabKind, TerminalId};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+static HELLO_CONN_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Dispatch one v12 command object (`{"id": ..., "cmd": "...", ...}`).
 pub fn dispatch_v12_command(
@@ -40,7 +43,7 @@ pub fn dispatch_v12_command(
         "subscribe" => {
             conn.subscribed = true;
             V12CommandOutcome::ok(json!({
-                "generation": rt.generation,
+                "generation": rt.generation.to_string(),
                 "workspace_revision": rt.workspace_revision(),
             }))
         }
@@ -50,10 +53,14 @@ pub fn dispatch_v12_command(
             "groups": [],
             "terminals": [],
             "browser_profiles": [],
+            "profiles": [],
         })),
         "list-saved-tab-groups" => V12CommandOutcome::ok(json!({ "saved_tab_groups": [] })),
         "list-profiles" => V12CommandOutcome::ok(json!({ "profiles": [] })),
         "list-bookmarks" => V12CommandOutcome::ok(json!({ "bookmarks": [] })),
+        "list-agents" => V12CommandOutcome::ok(json!({ "agents": [] })),
+        "list-clients" => V12CommandOutcome::ok(json!({ "clients": [] })),
+        "relaunch-kept-tabs" => V12CommandOutcome::ok(json!({ "relaunched": 0 })),
         "list-notifications" => handle_list_notifications(rt),
         "ack-tab-notifications"
         | "set-default-colors"
@@ -65,7 +72,9 @@ pub fn dispatch_v12_command(
         | "terminal-clipboard-subscribe"
         | "terminal-clipboard-reply"
         | "set-terminal-keep"
-        | "set-workspace-metadata"
+        | "set-tab-pinned"
+        | "swap-pane"
+        | "resize-split"
         | "flush-launch-snapshot"
         | "clear-history" => {
             if cmd == "set-attach-visibility" {
@@ -73,19 +82,23 @@ pub fn dispatch_v12_command(
             }
             V12CommandOutcome::ok(json!({}))
         }
+        "set-workspace-metadata" => handle_set_workspace_metadata(rt, meta, msg),
+        "move-workspace" => handle_move_workspace(rt, meta, msg),
         "create-workspace" => handle_create_workspace(rt, meta, msg),
-        "rename-workspace" => handle_rename_workspace(rt, msg),
-        "focus-workspace" => handle_focus_workspace(rt, msg),
-        "close-workspace" => handle_close_workspace(rt, msg),
+        "rename-workspace" => handle_rename_workspace(rt, meta, msg),
+        "focus-workspace" => handle_focus_workspace(rt, meta, msg),
+        "close-workspace" => handle_close_workspace(rt, meta, msg),
         "new-tab" | "create-terminal" => handle_new_tab(rt, meta, msg, cmd == "create-terminal"),
-        "split" | "new-pane" | "new-pane-right" => handle_split(rt, meta, msg),
+        "split" | "new-pane" | "new-pane-right" | "new-column" | "new-screen" => {
+            handle_split(rt, meta, msg)
+        }
         "new-conversation-tab" => handle_new_conversation_tab(rt, meta, msg),
         "bind-conversation-tab-session" => handle_bind_conversation_tab(rt, meta, msg),
         "focus-pane" => handle_focus_pane(rt, msg),
         "focus-tab" | "select-tab" => handle_focus_tab(rt, msg),
         "rename-tab" => handle_rename_tab(rt, msg),
-        "close-surface" | "close-tabs" => handle_close_tabs(rt, msg),
-        "close-pane" => handle_close_pane(rt, msg),
+        "close-surface" | "close-tabs" | "close-tab" => handle_close_tabs(rt, meta, msg),
+        "close-pane" | "close-screen" => handle_close_pane(rt, msg),
         "reopen-closed-tab" => handle_reopen_tab(rt),
         "close-terminal" => handle_close_terminal(rt, meta, msg),
         "attach-surface" => handle_attach_surface(rt, meta, conn, msg),
@@ -175,11 +188,42 @@ fn handle_client_hello(msg: &Value) -> V12CommandOutcome {
             "user_origin_allowed": true,
         }))
     } else {
-        V12CommandOutcome::ok(json!({
-            "nonce": "0123456789abcdef0123456789abcdef",
-            "user_origin_allowed": true,
-        }))
+        let conn_n = HELLO_CONN_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let has_install_id = msg.get("install_id").and_then(Value::as_str).is_some();
+        if has_install_id {
+            V12CommandOutcome::ok(json!({
+                "connection_id": format!("conn-{conn_n}"),
+                "nonce": "0123456789abcdef0123456789abcdef",
+                "user_origin_allowed": true,
+            }))
+        } else {
+            V12CommandOutcome::ok(json!({
+                "connection_id": format!("conn-{conn_n}"),
+                "user_origin_allowed": true,
+            }))
+        }
     }
+}
+
+fn workspace_mutation_json(
+    rt: &DaemonRuntime,
+    meta: &Arc<Mutex<V12Meta>>,
+    ws_id: &str,
+    changed: bool,
+) -> Value {
+    let key = {
+        let m = meta.lock().unwrap_or_else(|e| e.into_inner());
+        workspace_uuid(ws_id, &m)
+    };
+    json!({
+        "workspace": numeric_handle(ws_id),
+        "key": key,
+        "workspace_revision": rt.workspace_revision(),
+        "changed": changed,
+        "replayed": false,
+        "registry_id": rt.registry_id,
+        "generation": rt.generation.to_string(),
+    })
 }
 
 fn handle_create_workspace(
@@ -199,19 +243,11 @@ fn handle_create_workspace(
         .map(ToOwned::to_owned)
         .unwrap_or_else(default_user_cwd);
 
-    let evs = match rt.apply_command(KernelCommand::CreateWorkspace {
-        title,
-        cwd: cwd.clone(),
-    }) {
+    let evs = match rt.apply_command(KernelCommand::CreateWorkspace { title, cwd }) {
         Ok(e) => e,
         Err(e) => return V12CommandOutcome::err(&e.code, e.message),
     };
-    let Some(KernelEvent::WorkspaceCreated {
-        workspace_id,
-        screen_id,
-        pane_id,
-        ..
-    }) = evs.first().map(|r| &r.event)
+    let Some(KernelEvent::WorkspaceCreated { workspace_id, .. }) = evs.first().map(|r| &r.event)
     else {
         return V12CommandOutcome::err("internal", "workspace creation produced no event");
     };
@@ -223,24 +259,12 @@ fn handle_create_workspace(
             .insert(workspace_id.as_str().to_string(), key.to_string());
     }
 
-    let (surf_h, tid_wire) = match spawn_terminal_tab_in_pane(rt, meta, pane_id, msg, Some(&cwd)) {
-        Ok(pair) => pair,
-        Err(e) => return V12CommandOutcome::err("internal", e),
-    };
-    let key = {
-        let m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        workspace_uuid(workspace_id.as_str(), &m)
-    };
-    V12CommandOutcome::ok_mutating(json!({
-        "workspace": numeric_handle(workspace_id.as_str()),
-        "key": key,
-        "screen": numeric_handle(screen_id.as_str()),
-        "pane": numeric_handle(pane_id.as_str()),
-        "surface": surf_h,
-        "terminal_id": tid_wire,
-        "terminal_incarnation": "1",
-        "workspace_revision": rt.workspace_revision(),
-    }))
+    V12CommandOutcome::ok_mutating(workspace_mutation_json(
+        rt,
+        meta,
+        workspace_id.as_str(),
+        true,
+    ))
 }
 
 fn handle_new_tab(
@@ -249,7 +273,7 @@ fn handle_new_tab(
     msg: &Value,
     is_create_terminal: bool,
 ) -> V12CommandOutcome {
-    let pane_id = match resolve_or_create_target_pane(rt, msg) {
+    let pane_id = match resolve_or_create_target_pane(rt, meta, msg) {
         Ok(p) => p,
         Err(e) => return V12CommandOutcome::err("not_found", e),
     };
@@ -285,7 +309,7 @@ fn handle_split(
     meta: &Arc<Mutex<V12Meta>>,
     msg: &Value,
 ) -> V12CommandOutcome {
-    let source_pane = match resolve_or_create_target_pane(rt, msg) {
+    let source_pane = match resolve_or_create_target_pane(rt, meta, msg) {
         Ok(p) => p,
         Err(e) => return V12CommandOutcome::err("not_found", e),
     };
@@ -325,7 +349,7 @@ fn handle_new_conversation_tab(
     meta: &Arc<Mutex<V12Meta>>,
     msg: &Value,
 ) -> V12CommandOutcome {
-    let mut pane_id = match resolve_or_create_target_pane(rt, msg) {
+    let mut pane_id = match resolve_or_create_target_pane(rt, meta, msg) {
         Ok(p) => p,
         Err(e) => return V12CommandOutcome::err("not_found", e),
     };
@@ -434,27 +458,69 @@ fn handle_bind_conversation_tab(
     V12CommandOutcome::ok_mutating(json!({ "surface": surf_h, "session": session }))
 }
 
-fn handle_rename_workspace(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
+fn handle_set_workspace_metadata(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
+    let Some(ws_id) = find_workspace_by_param(rt, meta, msg) else {
+        return V12CommandOutcome::err("not_found", "workspace not found");
+    };
+    let key = {
+        let m = meta.lock().unwrap_or_else(|e| e.into_inner());
+        workspace_uuid(ws_id.as_str(), &m)
+    };
+    V12CommandOutcome::ok_mutating(json!({
+        "workspace": numeric_handle(ws_id.as_str()),
+        "key": key,
+        "workspace_revision": rt.workspace_revision(),
+        "changed": true,
+        "replayed": false,
+    }))
+}
+
+fn handle_move_workspace(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
+    let Some(ws_id) = find_workspace_by_param(rt, meta, msg) else {
+        return V12CommandOutcome::err("not_found", "workspace not found");
+    };
+    V12CommandOutcome::ok_mutating(workspace_mutation_json(rt, meta, ws_id.as_str(), false))
+}
+
+fn handle_rename_workspace(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
     let title = msg
         .get("name")
         .or_else(|| msg.get("title"))
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let Some(ws_id) = find_workspace_by_param(rt, msg) else {
+    let Some(ws_id) = find_workspace_by_param(rt, meta, msg) else {
         return V12CommandOutcome::err("not_found", "workspace not found");
     };
     match rt.apply_command(KernelCommand::RenameWorkspace {
-        workspace_id: ws_id,
+        workspace_id: ws_id.clone(),
         title,
     }) {
-        Ok(_) => V12CommandOutcome::ok_mutating(json!({})),
+        Ok(_) => {
+            V12CommandOutcome::ok_mutating(workspace_mutation_json(rt, meta, ws_id.as_str(), true))
+        }
         Err(e) => V12CommandOutcome::err(&e.code, e.message),
     }
 }
 
-fn handle_focus_workspace(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
-    let Some(ws_id) = find_workspace_by_param(rt, msg) else {
+fn handle_focus_workspace(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
+    let Some(ws_id) = find_workspace_by_param(rt, meta, msg) else {
         return V12CommandOutcome::err("not_found", "workspace not found");
     };
     match rt.apply_command(KernelCommand::FocusWorkspace {
@@ -465,8 +531,12 @@ fn handle_focus_workspace(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOut
     }
 }
 
-fn handle_close_workspace(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
-    let Some(ws_id) = find_workspace_by_param(rt, msg) else {
+fn handle_close_workspace(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
+    let Some(ws_id) = find_workspace_by_param(rt, meta, msg) else {
         return V12CommandOutcome::err("not_found", "workspace not found");
     };
     let end_terms: Vec<TerminalId> = {
@@ -480,13 +550,13 @@ fn handle_close_workspace(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOut
             .collect()
     };
     match rt.apply_command(KernelCommand::CloseWorkspace {
-        workspace_id: ws_id,
+        workspace_id: ws_id.clone(),
     }) {
         Ok(_) => {
             for tid in end_terms {
                 let _ = rt.terminals.close(&tid);
             }
-            V12CommandOutcome::ok_mutating(json!({}))
+            V12CommandOutcome::ok_mutating(workspace_mutation_json(rt, meta, ws_id.as_str(), true))
         }
         Err(e) => V12CommandOutcome::err(&e.code, e.message),
     }

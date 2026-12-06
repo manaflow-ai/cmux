@@ -53,9 +53,24 @@ pub fn session_socket_path(session: &str) -> PathBuf {
             .map(|s| format!("{}-", sanitize_component(&s)))
             .unwrap_or_default();
         let clean = sanitize_component(session);
-        let dir = PathBuf::from(base).join("cmuxd-v2");
-        let _ = std::fs::create_dir_all(&dir);
-        dir.join(format!("{scope}{clean}.sock"))
+        let dir = PathBuf::from(&base).join("cmuxd-v2");
+        let candidate = dir.join(format!("{scope}{clean}.sock"));
+        // macOS `sockaddr_un.sun_path` is strictly 104 bytes (including NUL).
+        let path = if candidate.as_os_str().len() <= 92 {
+            candidate
+        } else {
+            let digest = short_hash(&format!("{scope}{clean}"));
+            let compact = dir.join(format!("c2-{digest}.sock"));
+            if compact.as_os_str().len() <= 92 {
+                compact
+            } else {
+                PathBuf::from("/tmp/cmuxd-v2").join(format!("c2-{digest}.sock"))
+            }
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        path
     }
 }
 
@@ -143,7 +158,7 @@ pub async fn run_server_cli(cmd: ServerCliCommand) -> i32 {
                     &cmd.session,
                     &cmd.socket,
                     pid,
-                    generation,
+                    &generation,
                 );
                 0
             }
@@ -183,7 +198,7 @@ pub async fn run_server_cli(cmd: ServerCliCommand) -> i32 {
                     &cmd.session,
                     &cmd.socket,
                     pid,
-                    generation,
+                    &generation,
                 );
                 return 0;
             }
@@ -203,7 +218,7 @@ pub async fn run_server_cli(cmd: ServerCliCommand) -> i32 {
                         &cmd.session,
                         &cmd.socket,
                         pid,
-                        generation,
+                        &generation,
                     );
                     return 0;
                 }
@@ -250,7 +265,7 @@ fn spawn_detached_daemon(cmd: &ServerCliCommand) -> std::io::Result<()> {
     Ok(())
 }
 
-async fn probe_identify(socket: &Path) -> Option<(u32, u64)> {
+async fn probe_identify(socket: &Path) -> Option<(u32, String)> {
     let stream = connect_local_raw(socket).await.ok()?;
     let (r, mut w) = tokio::io::split(stream);
     w.write_all(b"{\"id\":1,\"cmd\":\"identify\"}\n")
@@ -272,7 +287,14 @@ async fn probe_identify(socket: &Path) -> Option<(u32, u64)> {
     }
     let data = val.get("data")?;
     let pid = data.get("pid").and_then(Value::as_u64)? as u32;
-    let generation = data.get("generation").and_then(Value::as_u64).unwrap_or(1);
+    let generation = data
+        .get("generation")
+        .and_then(|v| {
+            v.as_str()
+                .map(ToOwned::to_owned)
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })
+        .unwrap_or_else(|| "1".to_string());
     Some((pid, generation))
 }
 
@@ -300,7 +322,7 @@ fn emit_result(
     session: &str,
     socket: &Path,
     pid: u32,
-    generation: u64,
+    generation: &str,
 ) {
     if json_output {
         println!(
@@ -316,6 +338,16 @@ fn emit_result(
     } else {
         println!("{status} pid={pid} socket={}", socket.display());
     }
+}
+
+#[cfg(unix)]
+fn short_hash(input: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in input.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
 }
 
 fn sanitize_component(s: &str) -> String {

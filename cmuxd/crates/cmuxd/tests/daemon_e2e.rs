@@ -439,6 +439,11 @@ async fn v12_compat_control_and_binary_attach_frames_e2e() {
     assert_eq!(id["data"]["app"], "cmux-tui");
     assert_eq!(id["data"]["protocol"], 12);
     assert_eq!(id["data"]["session"], "cmux-app-v12test");
+    assert!(
+        id["data"]["generation"].is_string(),
+        "cmux-daemon-conn-core Identity::from_reply requires string generation, got: {}",
+        id["data"]["generation"]
+    );
     let caps: Vec<&str> = id["data"]["capabilities"]
         .as_array()
         .unwrap()
@@ -454,6 +459,8 @@ async fn v12_compat_control_and_binary_attach_frames_e2e() {
         "view-attachment-detach-v1",
         "attach-initial-size",
         "attach-frames-v1",
+        "attach-identity-v1",
+        "create-terminal-workspace-v1",
     ] {
         assert!(caps.contains(&req), "missing required capability {req}");
     }
@@ -461,19 +468,46 @@ async fn v12_compat_control_and_binary_attach_frames_e2e() {
     let hello = send_cmd(
         &mut ctrl_w,
         &mut ctrl_br,
-        json!({"id": 2, "cmd": "client-hello"}),
+        json!({"id": 2, "cmd": "client-hello", "role": "main", "install_id": "inst-test"}),
     )
     .await;
     assert_eq!(hello["ok"], true);
+    assert!(hello["data"]["connection_id"].is_string());
+    assert!(hello["data"]["nonce"].is_string());
 
+    let hello_proof = send_cmd(
+        &mut ctrl_w,
+        &mut ctrl_br,
+        json!({"id": 20, "cmd": "client-hello", "install_id": "inst-test", "proof": "deadbeef"}),
+    )
+    .await;
+    assert_eq!(hello_proof["ok"], true);
+    assert_eq!(hello_proof["data"]["verified"], true);
+    assert_eq!(hello_proof["data"]["user_origin_allowed"], true);
+
+    let ws_key = "11111111-2222-4333-8444-555555555555";
     let ws = send_cmd(
         &mut ctrl_w,
         &mut ctrl_br,
-        json!({"id": 3, "cmd": "create-workspace", "name": "Alpha", "cwd": "/tmp", "argv": ["/bin/sh"]}),
+        json!({"id": 3, "cmd": "create-workspace", "name": "Alpha", "key": ws_key, "cwd": "/tmp"}),
     )
     .await;
     assert_eq!(ws["ok"], true);
-    let surface = ws["data"]["surface"].as_u64().unwrap();
+    assert_eq!(ws["data"]["key"], ws_key);
+    assert_eq!(ws["data"]["replayed"], false);
+    assert!(ws["data"]["generation"].is_string());
+
+    let ct = send_cmd(
+        &mut ctrl_w,
+        &mut ctrl_br,
+        json!({"id": 30, "cmd": "create-terminal", "key": ws_key, "cwd": "/tmp", "argv": ["/bin/sh"], "cols": 80, "rows": 24}),
+    )
+    .await;
+    assert_eq!(ct["ok"], true);
+    assert_eq!(ct["data"]["key"], ws_key);
+    assert_eq!(ct["data"]["lifecycle"], "running");
+    assert_eq!(ct["data"]["replayed"], false);
+    let surface = ct["data"]["surface"].as_u64().unwrap();
 
     let tree = send_cmd(
         &mut ctrl_w,
@@ -482,13 +516,18 @@ async fn v12_compat_control_and_binary_attach_frames_e2e() {
     )
     .await;
     assert_eq!(tree["ok"], true);
+    assert!(tree["data"]["generation"].is_string());
     let ws0 = &tree["data"]["workspaces"][0];
     assert_eq!(ws0["name"], "Alpha");
+    assert_eq!(ws0["key"], ws_key);
     assert!(ws0["screens"][0].get("zoomed_pane").is_some());
+    assert!(ws0["screens"][0]["panes"][0].get("name").is_some());
+    let tab0 = &ws0["screens"][0]["panes"][0]["tabs"][0];
+    assert!(tab0.get("browser_source").is_some());
+    let res_id = tab0["terminal_resource_id"].as_str().unwrap();
     assert!(
-        ws0["screens"][0]["panes"][0]["tabs"][0]
-            .get("browser_source")
-            .is_some()
+        res_id.starts_with("term_") && res_id.len() == 37,
+        "terminal_resource_id must match ^term_[0-9a-f]{{32}}$, got {res_id}"
     );
 
     // Dedicated attach connection declaring `attach-frames-v1`
@@ -516,19 +555,25 @@ async fn v12_compat_control_and_binary_attach_frames_e2e() {
         .unwrap();
     att_w.flush().await.unwrap();
 
-    // Expect attach-surface reply + vt-state JSON line
-    let mut reply_line = String::new();
-    att_br.read_line(&mut reply_line).await.unwrap();
-    let att_reply: Value = serde_json::from_str(&reply_line).unwrap();
-    assert_eq!(att_reply["ok"], true);
-    assert!(att_reply["data"]["lease"].as_str().is_some());
-
+    // TerminalAttachment expects vt-state BEFORE attach-surface reply, plus full SizeState schema
     let mut vt_line = String::new();
     att_br.read_line(&mut vt_line).await.unwrap();
     let vt_ev: Value = serde_json::from_str(&vt_line).unwrap();
     assert_eq!(vt_ev["event"], "vt-state");
     assert_eq!(vt_ev["cols"], 100);
     assert_eq!(vt_ev["rows"], 30);
+
+    let mut reply_line = String::new();
+    att_br.read_line(&mut reply_line).await.unwrap();
+    let att_reply: Value = serde_json::from_str(&reply_line).unwrap();
+    assert_eq!(att_reply["ok"], true);
+    assert!(att_reply["data"]["lease"].as_str().is_some());
+    let ss = &att_reply["data"]["size_state"];
+    assert_eq!(ss["generation"], 1);
+    assert_eq!(ss["reason"], "latest");
+    assert!(ss["owners"].is_array());
+    assert!(ss["policy"].is_object());
+    assert!(ss["participants"].is_array());
 
     // Send input and verify we receive a real 0xFF 16-byte LE binary OUTPUT frame!
     let send_res = send_cmd(

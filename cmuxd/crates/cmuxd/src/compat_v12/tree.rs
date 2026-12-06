@@ -26,6 +26,9 @@ impl V12Meta {
             return Some(tid.clone());
         }
         if let Some(stripped) = raw.strip_prefix("term_") {
+            if let Some(tid) = self.wire_to_terminal.get(stripped) {
+                return Some(tid.clone());
+            }
             return Some(TerminalId::new(format!("term-{stripped}")));
         }
         if raw.starts_with("term-") {
@@ -47,6 +50,9 @@ pub const V12_CAPABILITIES: &[&str] = &[
     "attach-initial-size",
     // Production optional capabilities implemented by cmuxd v2
     "attach-frames-v1",
+    "attach-identity-v1",
+    "create-terminal-workspace-v1",
+    "daemon-build-v1",
     "shared-sizing-v1",
     "attach-visibility-v1",
     "subscribe-scroll-on-attach-v1",
@@ -72,6 +78,7 @@ pub const V12_CAPABILITIES: &[&str] = &[
     "terminal-last-command-v1",
     "tab-restart-v1",
     "workspace-metadata-v1",
+    "workspace-name-source-v1",
     "tab-metadata-v1",
     "session-identity-v1",
     "tree-selection-deltas-v1",
@@ -138,7 +145,7 @@ pub fn build_v12_identify(rt: &DaemonRuntime) -> Value {
         "registry_id": rt.registry_id,
         "session_id": rt.registry_id,
         "machine_name": host_name,
-        "generation": rt.generation,
+        "generation": rt.generation.to_string(),
         "workspace_revision": rev,
         "lifecycle_ready": true,
         "cli_path": cli_path,
@@ -185,12 +192,12 @@ pub fn build_daemon_tree(rt: &DaemonRuntime, meta_lock: &Mutex<V12Meta>) -> Valu
                 }
                 panes.push(json!({
                     "id": pane_h,
+                    "name": null,
                     "resource_id": format!("pane_{pane_h}"),
                     "active_tab": active_tab_idx,
                     "focused_at": rev,
                     "tabs": tabs,
                     "tab_groups": [],
-                    "dead": false,
                 }));
             }
 
@@ -231,7 +238,7 @@ pub fn build_daemon_tree(rt: &DaemonRuntime, meta_lock: &Mutex<V12Meta>) -> Valu
     }
 
     json!({
-        "generation": rt.generation,
+        "generation": rt.generation.to_string(),
         "registry_id": rt.registry_id,
         "workspace_revision": rev,
         "pane_revision": rev,
@@ -280,11 +287,11 @@ fn serialize_tab(tab: &Tab, state: &KernelState, rt: &DaemonRuntime, meta: &V12M
                 if let Some(ref tid) = tab.terminal_id {
                     let info = rt.terminals.info(tid).ok();
                     let osc = rt.terminals.osc_state(tid).ok();
-                    let t_h = numeric_handle(tid.as_str());
+                    let tid_wire = terminal_wire_id(tid, meta);
                     let fallback_cwd = state.terminals.get(tid).map(|m| m.cwd.clone());
                     (
-                        Some(terminal_wire_id(tid, meta)),
-                        Some(format!("term_{t_h}")),
+                        Some(tid_wire.clone()),
+                        Some(format!("term_{tid_wire}")),
                         info.as_ref().map(|i| i.cols).unwrap_or(80),
                         info.as_ref().map(|i| i.rows).unwrap_or(24),
                         info.as_ref().map(|i| i.alive).unwrap_or(false),
