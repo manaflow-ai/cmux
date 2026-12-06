@@ -14,9 +14,6 @@ extension CmuxStrings {
     static var actionCardShow: String {
         String(localized: "home.actionCard.show", defaultValue: "Show", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
-    static var actionCardRetry: String {
-        String(localized: "home.actionCard.retry", defaultValue: "Retry", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
-    }
     static var actionCardAbsent: String {
         String(localized: "home.actionCard.absent", defaultValue: "Not downloaded", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }

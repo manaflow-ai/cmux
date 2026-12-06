@@ -13,7 +13,7 @@ In Home's transcript that line is now a glass card:
 - the title (`PR #74371 dev build`, or `Dev build`), the tag and the state (`Not downloaded`, `Downloading 37% ·
   129 MB / 349 MB`, `Preparing`, `Opened`, or why it failed);
 - one glass button whose fill is the download progress. Its word is `Open`, then the percent, then `Show` once
-  the build runs, or `Retry` after a failure;
+  the build runs (after a failure the line says why, and `Open` tries again);
 - the whole card is the button. A click downloads the build if this Mac lacks it and opens it. A second click
   brings the running build to the front. No browser tab opens, and nothing opens in Home's dock: the build is
   its own app window.

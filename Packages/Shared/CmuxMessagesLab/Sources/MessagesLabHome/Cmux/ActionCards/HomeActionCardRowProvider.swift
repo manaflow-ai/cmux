@@ -86,14 +86,14 @@ final class HomeActionCardRowProvider: TranscriptCustomRowProvider {
         }
     }
 
-    /// The button's word: the percent while it works, Show once opened, Retry after a failure.
+    /// The button's word: the percent while it works, Show once opened, else Open (after a failure the line says
+    /// why, and the click tries again: no separate retry prompt).
     static func buttonTitle(_ s: HomeActionCardState) -> String {
         switch s.phase {
         case .downloading, .preparing: return "\(s.percent ?? 0)%"
         case .checking, .fleet, .opening: return "\u{2026}"
         case .ready: return CmuxStrings.actionCardShow
-        case .failed: return CmuxStrings.actionCardRetry
-        case .unknown, .absent, .installed: return CmuxStrings.actionCardOpen
+        case .unknown, .absent, .installed, .failed: return CmuxStrings.actionCardOpen
         }
     }
 
@@ -204,7 +204,6 @@ final class HomeActionCardRowProvider: TranscriptCustomRowProvider {
         case (.card, .failed): "exclamationmark.triangle.fill"
         case (.card, _): "shippingbox.fill"
         case (.button, .ready): "arrow.up.forward.app.fill"
-        case (.button, .failed): "arrow.clockwise"
         case (.button, _): "play.fill"
         }
         let dot = switch card.state.phase { case .ready: 1; case .failed: 2; default: 0 }
