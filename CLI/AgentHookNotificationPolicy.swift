@@ -137,7 +137,7 @@ enum AgentHookNotificationClassifier {
                 notifyCategory: .needsPermission
             )
         }
-        if lower.contains("error") || lower.contains("failed") || lower.contains("failure") || lower.contains("exception") {
+        if containsFailureCue(signal.lowercased()) || containsFailureCue(message.lowercased()) {
             let body = message.isEmpty
                 ? (neutralErrorBody ?? String.localizedStringWithFormat(
                     String(localized: "agent.generic.notification.body.reportedError", defaultValue: "%@ reported an error"),
@@ -242,6 +242,33 @@ enum AgentHookNotificationClassifier {
                 || token.hasPrefix("success")
         }
     }
+
+    /// A failure word doesn't count when its clause negates it ("no test
+    /// failures remain") or says it was fixed ("the failures I hit were
+    /// fixed"), so a successful summary isn't shown as an error.
+    static func containsFailureCue(_ lowercasedText: String) -> Bool {
+        lowercasedText.split(whereSeparator: { $0.isNewline || ".,;:!?".contains($0) }).contains { clause in
+            let tokens = notificationCueTokens(String(clause))
+            let fixedIndex = tokens.indices.last(where: { index in
+                index > 0
+                    && (tokens[index] == "fixed" || tokens[index] == "resolved")
+                    && failureFixedQualifiers.contains(tokens[index - 1])
+            })
+            return tokens.indices.contains { index in
+                let token = tokens[index]
+                guard token.contains("error") || token.contains("failed")
+                    || token.contains("failure") || token.contains("exception") else {
+                    return false
+                }
+                let negated = tokens[max(0, index - 3)..<index].contains(where: failureNegators.contains)
+                let fixedLater = fixedIndex.map { $0 > index } ?? false
+                return !negated && !fixedLater
+            }
+        }
+    }
+
+    private static let failureNegators: Set<Substring> = ["no", "without", "never"]
+    private static let failureFixedQualifiers: Set<Substring> = ["was", "were", "been", "now"]
 
     static func containsWaitingCue(_ lowercasedText: String) -> Bool {
         let tokens = notificationCueTokens(lowercasedText)
