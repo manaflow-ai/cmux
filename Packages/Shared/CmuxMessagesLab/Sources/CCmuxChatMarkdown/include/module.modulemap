@@ -1,0 +1,4 @@
+module CCmuxChatMarkdown {
+    header "cmux_chat_markdown.h"
+    export *
+}
