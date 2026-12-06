@@ -62,7 +62,7 @@ public final class AgentPaneDevBuilds {
     private let views = NSHashTable<AgentPaneView>.weakObjects()
     /// The tags each page's cards show (by its model), newest first.
     private var wanted: [ObjectIdentifier: [String]] = [:]
-    /// The pages by when they last named their tags, oldest first: the newest pages' builds are watched first.
+    /// The pages by when their tags last changed, oldest first: the newest pages' builds are watched first.
     private var order: [ObjectIdentifier] = []
     /// What each page is owed since its last push: the builds as they were then.
     private var owed: [ObjectIdentifier: [String: Build]] = [:]
@@ -91,9 +91,12 @@ public final class AgentPaneDevBuilds {
 
     /// A page's `devBuild.watch`: `tags` are the builds its cards show now. Answers `{builds}`, their state now.
     func watch(_ tags: [String], page: ObjectIdentifier) -> [String: Any] {
-        wanted[page] = tags.isEmpty ? nil : tags
-        order.removeAll { $0 == page }
-        if !tags.isEmpty { order.append(page) }
+        // The same tags again (a page asking once more) keep the page's place: only a change makes it the newest.
+        if wanted[page] != (tags.isEmpty ? nil : tags) {
+            wanted[page] = tags.isEmpty ? nil : tags
+            order.removeAll { $0 == page }
+            if !tags.isEmpty { order.append(page) }
+        }
         owed[page] = nil
         // A page whose pane is gone keeps no watch (an identifier is only reused by a page that names its own).
         let gone = added.subtracting(views.allObjects.map { ObjectIdentifier($0.model) }).subtracting([page])
