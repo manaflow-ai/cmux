@@ -64,6 +64,10 @@ final class TerminalSurfaceView: UIView {
     private var app: CmuxMobileGhosttyApp?
     private let outputQueue = DispatchQueue(label: "cmuxMobile.terminal.output", qos: .userInteractive)
     private var inputBox: InputBox?
+    /// Output that came before Ghostty had this view's size, fed in order once it has it
+    /// (`feedPendingOutput`). Ghostty makes a surface at a placeholder size (800 x 600 pixels,
+    /// 36 x 12 cells on a phone) and a page makes its view at no size; bytes parsed there stay
+    /// wrapped at that grid, because a mirror's resize keeps the rows as they are.
     private var pendingOutput: [Data] = []
     private(set) var draws = 0
     /// The last row given to `scroll(toRow:)`.
@@ -175,9 +179,7 @@ final class TerminalSurfaceView: UIView {
         // Also its focus: focused while seen (`updateOcclusion`).
         updateOcclusion()
         syncSize()
-        let queued = pendingOutput
-        pendingOutput.removeAll()
-        for data in queued { feed(data) }
+        feedPendingOutput()
         onEvent?(.cellSize)
         observePresents()
         observeFontSize()
@@ -316,6 +318,16 @@ final class TerminalSurfaceView: UIView {
     }
 
     private var lastPixelSize: (UInt32, UInt32) = (0, 0)
+    /// Ghostty has this view's size (`syncSize` gave it one).
+    private var hasSize: Bool { surface != nil && lastPixelSize.0 > 0 && lastPixelSize.1 > 0 }
+
+    /// Hands Ghostty the output that came before it had the view's size, in order.
+    private func feedPendingOutput() {
+        guard hasSize, !pendingOutput.isEmpty else { return }
+        let queued = pendingOutput
+        pendingOutput.removeAll()
+        for data in queued { feed(data) }
+    }
     private var lastScale: CGFloat = 0
     /// The scale the surface draws at: its window's screen, else the last
     /// one it had in a window, so a page out of its window keeps the scale
@@ -347,6 +359,8 @@ final class TerminalSurfaceView: UIView {
         if scale != lastScale { ghostty_surface_set_content_scale(surface, scale, scale) }
         lastScale = scale
         ghostty_surface_set_size(surface, size.0, size.1)
+        // The first size: the output that waited for it is parsed at it.
+        feedPendingOutput()
         if let pinnedRow { scrollViewport(pinnedRow) }
         // Out of a window nothing shows: the next frame in one draws it.
         if window != nil { drawNow() }
@@ -566,9 +580,11 @@ final class TerminalSurfaceView: UIView {
     /// main thread). `transform` (the row shift) runs there first, in feed
     /// order. `completion` runs on the main thread once Ghostty parsed the
     /// batch, after a draw was requested. The screen keeps one batch in
-    /// flight (`TerminalViewController`'s output pump).
+    /// flight (`TerminalViewController`'s output pump). Until Ghostty has
+    /// the view's size the batch waits in `pendingOutput` and `completion`
+    /// runs at once.
     func feed(_ data: Data, transform: (@Sendable (Data) -> Data)? = nil, completion: (@MainActor () -> Void)? = nil) {
-        guard let surface else {
+        guard let surface, hasSize else {
             pendingOutput.append(transform?(data) ?? data)
             completion?()
             return
