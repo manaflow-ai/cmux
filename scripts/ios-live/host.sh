@@ -1297,9 +1297,31 @@ for devs in json.load(sys.stdin)["devices"].values():
     for d in devs:
         if d["name"] == sys.argv[1] and d.get("isAvailable", True): print(d["udid"], d["state"]); raise SystemExit' "$device_name"; }
 device_state() { local u s; read -r u s < <(find_udid) || true; echo "${s:-missing}"; }
-app_running() {  # the app has a live process in the device's launchd
-  bounded 20 xcrun simctl --set "$sims" spawn "$udid" launchctl list 2>/dev/null \
-    | awk -v b="UIKitApplication:$bundle_id" 'index($3, b) == 1 && $1 ~ /^[0-9]+$/ { f = 1 } END { exit !f }'
+# app_running: 0 when this device's app runs, 1 when it does not, 2 when this pass cannot tell (app_unknown says why).
+# A simulator app is a process of this Mac whose executable lies in its own device's data folder
+# (SIMS/UDID/data/Containers/Bundle/Application/UUID/NAME.app/EXE), so the host's process list shows it at once, and the
+# UDID in that path is this device's alone: another slot's or pair's app never counts. Only when the list shows none
+# does it ask the device's launchd (`simctl spawn launchctl list`), and a listing that times out or fails is "cannot
+# tell", never "not running". That listing alone was the check before supervisor_version 11: it took 22-24 s on cmux29
+# (2026-12-06, at load 3 as at load 20), its 20 s bound read as "not running", and supervise relaunched pair 1's running
+# app every ~3 min (~130 s each), which blocked every phone leg run on that pair.
+# app_name (the built app's NAME.app, from state.json's app) narrows the list to that app; empty, any app counts.
+app_running() {
+  local mark="/$udid/data/Containers/Bundle/Application/" line rest bundle listing rc=0
+  app_unknown=""
+  while IFS= read -r line; do
+    # In the executable's own path (argv[0], before any space), not in another command's arguments.
+    [[ "$line" == /*"$mark"* && "${line%%"$mark"*}" != *" "* ]] || continue
+    rest="${line#*"$mark"}"; rest="${rest#*/}"; bundle="${rest%%/*}"
+    [[ "$bundle" == *.app && "$rest" == "$bundle"/* ]] || continue
+    if [[ -z "${app_name:-}" || "$bundle" == "$app_name" ]]; then return 0; fi
+  done < <(ps -A -ww -o command= 2>/dev/null | grep -F -- "$mark")  # grep first: bash reads a pipe a byte at a time
+  listing="$(bounded 20 xcrun simctl --set "$sims" spawn "$udid" launchctl list 2>/dev/null)" || rc=$?
+  if (( rc != 0 )); then
+    app_unknown="no app process, and the device's launchctl list $( ((rc == 124)) && echo "timed out after 20 s" || echo "failed (exit $rc)")"
+    return 2
+  fi
+  awk -v b="UIKitApplication:$bundle_id" 'index($3, b) == 1 && $1 ~ /^[0-9]+$/ { f = 1 } END { exit !f }' <<<"$listing"
 }
 # device_tree: "PID RSS_KB" of this device's launchd_sim and everything under it (every process the
 # device runs). Matched by the device's UDID in launchd_sim's arguments, so never another device's.
@@ -1348,7 +1370,8 @@ json.dump(s, open(path + ".tmp", "w"), indent=1); os.replace(path + ".tmp", path
 # the drive lock (`try`), so it never races a swap. A slot nobody has built yet is left alone.
 supervise_one() {
   bundle_id="$(state_get bundle_id)"; [[ -n "$bundle_id" ]] || return 0
-  local st cause="" t0 result=ok top
+  local st cause="" t0 result=ok top running=0
+  app_name="$(state_get app)"; app_name="${app_name%/}"; app_name="${app_name##*/}"
   read -r udid st < <(find_udid) || true
   [[ -n "${udid:-}" ]] || { echo "ios-live supervise: $device_name is missing; the next up recreates it" >&2; return 0; }
   t0=$(now_ms); how=""
@@ -1356,7 +1379,10 @@ supervise_one() {
     cause="device $st"
     recover_device || result="device did not boot"
   fi
-  if [[ "$result" == ok ]] && ! app_running; then
+  [[ "$result" != ok ]] || app_running || running=$?
+  # Cannot tell (no app process, and the device's listing timed out or failed): no relaunch this pass, the next looks again.
+  (( running != 2 )) || echo "ios-live supervise: $(date -u +%FT%TZ) $device_name: cannot tell whether the app runs ($app_unknown); no relaunch this pass"
+  if (( running == 1 )); then
     # A pair's hold owns its phone's first launch: a hold that started after supervise_all saw pair.json has moved
     # it aside and stopped the phone (cmux_next_pair_e2e.py quiet_phone), and a launch now pairs the phone before the
     # hold asks, so the hold never sees it pair and starts again (cmux13s-mac-mini pair 1, 2026-12-05).
@@ -1845,7 +1871,9 @@ plist_label=com.cmux.ios-live.supervise
 # simulators on disk-cap or unleased slots above warm_cap_slots (fill_tick skips disk-cap slots).
 # 10: warm builds give way to real ones (_warm-one's legs run as IOS_LIVE_WARM=1 at nice 10; build_slot_py), and the
 # disk trim removes pair-e2e's kept Mac DerivedData (test-dd/mac-dd) first.
-supervisor_version=10
+# 11: app_running reads the app from the host's process list (by the device's UDID in its path), asks the device's
+# launchctl only when that shows none, and a listing that times out skips the pass instead of relaunching a live app.
+supervisor_version=11
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
