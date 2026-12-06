@@ -432,6 +432,24 @@ impl ComputerUseHost {
         Ok(answer.get("result").cloned().unwrap_or(Value::Null))
     }
 
+    /// Sends `method` (`session/idle` or `session/end`) for `session` to the
+    /// running worker: the reaper's, for a session whose owner is gone
+    /// (computer_use_reaper.rs). Never starts a worker. Blocks on the
+    /// worker's answer: call it off the mux's threads.
+    #[cfg(unix)]
+    pub(crate) fn session_request(&self, method: &str, session: &str) -> std::io::Result<Value> {
+        let Some((socket, secret)) = self.ready_endpoint() else { return Ok(Value::Null) };
+        let request = json!({"id": 1, "method": method, "session": session});
+        let answer = cmux_computer_use::client::request(&socket, &secret, &request)?;
+        Ok(answer.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    /// No worker socket to reach off Unix here; its own table expires the row.
+    #[cfg(not(unix))]
+    pub(crate) fn session_request(&self, _method: &str, _session: &str) -> std::io::Result<Value> {
+        Ok(Value::Null)
+    }
+
     /// State for status (never starts the worker; no secret).
     pub(crate) fn status(&self) -> Value {
         let (state, pid, reason) = match &*lock(&self.inner.phase) {
@@ -870,17 +888,10 @@ impl crate::mux::Mux {
         host.configure(paths, launcher, machine, policy, source);
         // The worker's agent sessions: the app's menu bar, and while one acts, its live preview.
         let weak = Arc::downgrade(self);
+        // Only sessions whose owner lives reach the app (computer_use_reaper.rs).
         host.on_activity(Arc::new(move |payload: Value| {
             let Some(mux) = weak.upgrade() else { return };
-            let acting =
-                payload.get("sessions").and_then(Value::as_array).is_some_and(|s| !s.is_empty());
-            mux.emit(crate::MuxEvent::ComputerUseActivity(Arc::new(payload)));
-            #[cfg(unix)]
-            if acting {
-                mux.ensure_computer_use_preview();
-            }
-            #[cfg(not(unix))]
-            let _ = acting;
+            mux.relay_computer_use_activity(crate::computer_use_reaper::Source::Own, payload);
         }));
         let weak = Arc::downgrade(self);
         host.set_router(Arc::new(move |ask: &PendingAsk| {

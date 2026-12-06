@@ -1168,6 +1168,7 @@ export function drawPaneBody({
                       {...(newTab.startedProject ? { startedProject: newTab.startedProject } : {})}
                       {...(newTab.cloudStartedProject ? { cloudStartedProject: newTab.cloudStartedProject } : {})}
                       {...(newTab.startsRemote ? { startsRemote: true } : {})}
+                      {...(newTab.startAs ? { startAs: newTab.startAs } : {})}
                       knownProjects={newTabKnownProjects}
                       // The field takes keys from its first render (the host's buffer hands them over at
                       // once); only a submit waits for acpmux (`whenHandshaken`).
@@ -1644,8 +1645,14 @@ export function drawPaneBody({
                     <WatchBanner
                       family={snapshot.summary.watching}
                       bridged={snapshot.summary.bridged === true}
+                      held={snapshot.summary.held === true}
                       onTakeOver={() => void directClient.current?.takeOver().catch(() => undefined)}
-                      onContinue={() => void directClient.current?.continueWatched().catch(() => undefined)}
+                      // A conversation a terminal holds is this chat's own: it comes back, nothing forks from it.
+                      onContinue={
+                        snapshot.summary.held === true
+                          ? undefined
+                          : () => void directClient.current?.continueWatched().catch(() => undefined)
+                      }
                     />
                   )}
                 {underHeader.watching && snapshot.liveTakeOver && (

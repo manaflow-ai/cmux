@@ -68,7 +68,7 @@ jobs:
               console.log(rows.filter((s) => (s.tags ?? []).some((t) => want.has(t))).map((s) => s.name).join(","));')
             sel=(--scenario "$names")
           fi
-          bun scripts/cmux-next/cloud-selftest.ts run --backend staging --fixtures stack --driver api "${sel[@]}" --out "$out"
+          bun scripts/cmux-next/cloud-selftest.ts run --backend staging --fixtures stack --driver api ${sel[@]+"${sel[@]}"} --out "$out"
 
       - name: Summary
         if: ${{ !cancelled() }}

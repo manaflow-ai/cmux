@@ -61,6 +61,6 @@ extension PageWebView {
 
     private func noteNativeChoice(at uptime: TimeInterval) {
         if chromiumSession != nil { chromiumUserInput(at: uptime) }
-        else { webView.noteNativeMenuSelection(at: uptime) }
+        else { webViewIfLoaded?.noteNativeMenuSelection(at: uptime) }
     }
 }
