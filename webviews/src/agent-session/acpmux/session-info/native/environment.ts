@@ -2,8 +2,9 @@
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
 import { MACHINE_PLACE_KEYS, machinePlaceGate, machinePlaceModes, machinePlaceOpen } from "../../hybrid/machinePlace";
-import { gatedPlaceModes } from "../../autoCloudLab";
+import { autoCloudLabOn, gatedPlaceModes } from "../../autoCloudLab";
 import { gateAction } from "../../hybrid/blockedAction";
+import { reserveText } from "../../hybrid/autoCloudReserve";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import type { MachineCardModel } from "../../machineCardModel";
 import { formatNumber, machineSpecsText, machineStatusWord } from "../../machineCardText";
@@ -358,7 +359,37 @@ export function environmentSection(
       })),
       menuLabel: t("hybrid.pin"),
     });
-  } else if (remoteControl) {
+  }
+  // AutoCloud's row in Remote Control's old slot, as the web's (AutoCloudReserveRow.tsx). Leo, 2026-12-01: "the
+  // remote control row i was thinking about it being the autocloud slider for how many resources it'd be until auto
+  // moving to cloud and back and whatnot". The native row's slider is its menu of stops.
+  // Behind `labs.autoCloud` (autoCloudLab.ts): off, no AutoCloud row and Remote Control stands exactly as on base.
+  const reserve = autoCloudLabOn() && cloud?.modes?.includes("auto") ? cloud.reserve : undefined;
+  if (cloud && reserve) {
+    const text = reserveText(reserve, cloud.view.pin, t);
+    const set = text.on ? cloud.setReserve : undefined;
+    rows.push({
+      id: "autoCloud",
+      symbol: "cloud",
+      title: text.name,
+      trailing: text.keepLabel,
+      subtitle: text.line,
+      help: text.help,
+      ...(text.on && reserve.used !== undefined ? { meter: Math.min(1, reserve.used / 100) } : {}),
+      ...(text.over ? { tone: "waiting" as const } : {}),
+      ...(set
+        ? {
+            menu: reserve.stops.map((stop, index) => ({
+              label: reserveText(reserve, "auto", t, index).keepLabel,
+              action: actions.add(`environment.autoCloud:${stop}`, () => set(stop)),
+              ...(index === reserve.index ? { disabled: true } : {}),
+            })),
+            menuLabel: text.name,
+          }
+        : {}),
+    });
+  }
+  if (!(cloud && !machinePlace) && remoteControl) {
     // Without Keep Running or Runs On (none, or the machine row offers the choices), Remote Control keeps its row
     // until AutoCloud's share slider replaces it.
     const label = t("sessionInfo.environment.remoteControl");

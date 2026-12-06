@@ -63,7 +63,7 @@ struct CloudStartSession {
     /// Whether the run is an agent's: a cmux MCP run (by its outermost caller, ``ActionRunScope``),
     /// or one naming the agent chat that sent it.
     static func isAgent(_ invocation: ActionInvocation) -> Bool {
-        CloudMoveAsks.isAgent(invocation) || CloudHandlers.origin(of: invocation) == .mcp
+        invocation.isAgentRun || CloudHandlers.origin(of: invocation) == .mcp
     }
 
     /// An agent's run: a card in its own chat, and only the person's Start starts anything.

@@ -407,7 +407,7 @@ fn run_action_refuses_a_present_key_it_cannot_pass_on() {
     let base = json!({
         "case": "runAction", "id": "x", "session": null, "environment": null, "handoff": null, "app": null,
         "repo": null, "returnTo": null, "org": null, "mode": null, "queued": null, "hasDraft": null,
-        "sessions": null, "priority": null,
+        "sessions": null, "priority": null, "percent": null,
     });
     assert_eq!(ask("action.run", json!({"id": "x"})), base);
     refused("action.run", json!({}));
@@ -459,6 +459,10 @@ fn run_action_refuses_a_present_key_it_cannot_pass_on() {
         "high"
     );
     refused("action.run", json!({"id": "chatPriority.set", "priority": "low"}));
+    assert_eq!(ask("action.run", json!({"id": "cloudReserve.set", "percent": 25}))["percent"], 25);
+    refused("action.run", json!({"id": "cloudReserve.set", "percent": 101}));
+    refused("action.run", json!({"id": "cloudReserve.set", "percent": "25"}));
+    refused("action.run", json!({"id": "chatPriority.set", "percent": 25}));
     let all: Vec<String> = (0..500).map(|i| format!("s{i}")).collect();
     assert_eq!(
         ask("action.run", json!({"id": "cloudEvacuate", "sessions": all}))["sessions"]

@@ -302,6 +302,21 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
+        id: "cloudReserve.set",
+        group: GROUP,
+        title: t("ActionCatalog", "action.cloudReserve.set", "Set AutoCloud Reserve"),
+        description: Some("Sets how much of this Mac AutoCloud keeps free (cloud.autoReservePercent): when agents use more than the rest, an AutoCloud chat moves to Cloud, and back when they use less. A whole percent from 0 to 100; Session Info offers 0, 25, 50 and 75. Only a person runs it: an agent's or a socket run is refused."),
+        keywords: &["vm", "cloud", "auto", "autocloud", "reserve", "resources", "slider", "hybrid", "chat", "agent"],
+        category: "cloud",
+        symbol: "icloud",
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
+        arguments: &[Argument { name: "percent", title: t("Localizable", "argument.cloudReserve.percent", "Reserve Percent"), kind: ArgKind::Int(Some((0, 100))), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false }],
+        targets: &["tab"],
+        cli_name: "action cloud-reserve-set",
+        is_person_only: true,
+        ..Action::DEFAULT
+    },
+    Action {
         id: "chatMove.cancel",
         group: GROUP,
         title: t("ActionCatalog", "action.chatMove.cancel", "Cancel Chat Move"),

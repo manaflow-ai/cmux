@@ -406,8 +406,9 @@ public final class CloudPlaceFlows {
     /// `machine`: the chat's machine id, whose AutoSize rows (RFD 0080 piece 4) `place.autosize` carries with
     /// `cmux.cloud.autosizeRows` on (default off); nil carries none.
     /// `modes`: the choices its control offers (`CmuxConfigSnapshot.placeModes`); nil leaves them out.
+    /// `reserveKeep`: `cloud.autoReservePercent` (nil unset); with AutoCloud offered, `place.reserve` is ``reserveRow(session:keep:)``.
     public func placeJSON(session: String?, onCloud: Bool, cloudName: String?, control: ControlFacts? = nil, starts state: URL? = nil,
-                          machine: String? = nil, modes offered: [String]? = nil) -> Data? {
+                          machine: String? = nil, modes offered: [String]? = nil, reserveKeep: Double? = nil) -> Data? {
         if let state { watchStarts(state: state) }
         guard let session else { return nil }
         var place: [String: Any] = ["mode": mode(of: session, onCloud: onCloud), "at": onCloud ? "cloud" : "local"]
@@ -422,11 +423,15 @@ public final class CloudPlaceFlows {
         }
         if let start = start(of: session) { place["start"] = start }
         if let status = keptStatus(session: session, place: place) { place["status"] = status }
+        if offered?.contains("auto") == true, let row = reserveRow(session: session, keep: reserveKeep) { place["reserve"] = row }
         // The chat's AutoSize rows, off unless the person turns them on (`defaults write … cmux.cloud.autosizeRows -bool YES`).
         if let machine, defaults.bool(forKey: "cmux.cloud.autosizeRows"), let rows = autoSizeRows(machine: machine) { place["autosize"] = rows }
         // main-actor-ok: this one chat's header place; the order is read: AgentPaneHeaderState compares placeData bytes.
         return try? JSONSerialization.data(withJSONObject: place, options: [.sortedKeys])
     }
+
+    /// Auto's last `host_pressure` (``CloudPlaceDriver/evaluate()``), for Session Info's AutoCloud row; nil before its first read.
+    public var lastVerdict: Data?
 
     /// The chat's one `ComputerStatus` (RFD 0080's status line and popover rows), as Rust folds `place`'s `at`, `move` and
     /// `start` (`cloud_computer_status_live`), with the app's two clocks while a move is in it; nil when Rust answers nothing.
