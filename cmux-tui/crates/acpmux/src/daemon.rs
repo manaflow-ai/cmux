@@ -393,6 +393,19 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                             write_ready(fd, &ready);
                             Ok(None)
                         }
+                        // Not the owner within the bound: a refusal its launcher reads, then it
+                        // exits instead of waiting on beside the home's daemons for hours.
+                        Some(handover::Started::GaveUp(why)) => {
+                            tracing::warn!("{why}; this start gives up and exits");
+                            write_ready(
+                                fd,
+                                &serde_json::json!({
+                                    "ready": false, "lockHeld": true, "gaveUp": true,
+                                    "reason": why,
+                                }),
+                            );
+                            Err(e)
+                        }
                         None => {
                             write_ready(fd, &serde_json::json!({"ready": false, "lockHeld": true}));
                             Err(e)
