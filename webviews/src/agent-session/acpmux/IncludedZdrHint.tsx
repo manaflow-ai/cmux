@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button } from "../../ui/Button";
 import { motionMode } from "../../ui/motion/motionMode";
 import { EnvironmentIcon } from "./EnvironmentPicker";
 import { useT } from "./i18n";
@@ -44,15 +45,17 @@ export function IncludedZdrHint({ times, onSeeHow, onClose }: { times: number; o
               </span>
             </span>
             <span className="acpmux-cloud-hint-actions cv-fit-actions">
-              <button
+              <Button
+                bare
                 type="button"
                 className="acpmux-cloud-hint-use"
                 data-testid="included-zdr-hint-see-how"
                 onClick={onSeeHow}
               >
                 {t("cloudIncluded.zdrHint.seeHow")}
-              </button>
-              <button
+              </Button>
+              <Button
+                bare
                 type="button"
                 className="acpmux-cloud-hint-close"
                 data-testid="included-zdr-hint-close"
@@ -63,7 +66,7 @@ export function IncludedZdrHint({ times, onSeeHow, onClose }: { times: number; o
                 <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
                   <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
                 </svg>
-              </button>
+              </Button>
             </span>
           </div>
         </aside>

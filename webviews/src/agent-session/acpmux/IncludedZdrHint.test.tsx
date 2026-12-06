@@ -138,6 +138,35 @@ test("the row says the multiplier, See how asks, and the X closes it", async () 
   expect(closed).toBe(1);
 });
 
+test("See how and the X keep the hint's own look on ui/Button: its classes alone, native buttons", async () => {
+  const container = installDom();
+  let asked = 0;
+  let closed = 0;
+  root = createRoot(container);
+  await act(async () => root!.render(<IncludedZdrHint times={3} onSeeHow={() => asked++} onClose={() => closed++} />));
+  const seeHow = container.querySelector<HTMLButtonElement>('[data-testid="included-zdr-hint-see-how"]')!;
+  const close = container.querySelector<HTMLButtonElement>('[data-testid="included-zdr-hint-close"]')!;
+  // The hint's classes alone (cloudChatHint.css), never ui/Button's classes or data attributes.
+  for (const [button, className] of [
+    [seeHow, "acpmux-cloud-hint-use"],
+    [close, "acpmux-cloud-hint-close"],
+  ] as const) {
+    expect(button.tagName).toBe("BUTTON");
+    expect(button.type).toBe("button");
+    expect(button.className).toBe(className);
+    for (const look of ["data-variant", "data-size", "data-icon", "data-danger"])
+      expect(button.hasAttribute(look), `${className} ${look}`).toBe(false);
+    expect(button.disabled).toBe(false);
+  }
+  // The X is named and hinted as before; its glyph is the same drawing.
+  expect(close.getAttribute("aria-label")).toBe("Don’t show again");
+  expect(close.getAttribute("data-tooltip")).toBe("Don’t show again");
+  expect(close.querySelector("svg path")?.getAttribute("d")).toBe("M4 4l8 8M12 4l-8 8");
+  await act(async () => seeHow.click());
+  await act(async () => close.click());
+  expect([asked, closed]).toEqual([1, 1]);
+});
+
 test("the X closes the hint for the install: a later page reads it closed", async () => {
   const container = installDom();
   function Row() {
