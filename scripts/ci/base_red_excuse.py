@@ -516,6 +516,38 @@ def note_live_runs(repo: str, found) -> None:
                     settled_put(route, run)
 
 
+# The head's check runs, handed in (forge-land-no-github-read, 2026-11-30): land_judge already holds the controller's
+# verdict doc for the head it judges (engine.py _controller_rest answers its own head reads from it), yet this script
+# re-read the same list from GitHub, its largest share of a land's reads on the shared login (gh-quota ledger, this
+# goal's record). HEAD_CHECKS_ENV names a JSON file {"repo", "sha", "check_runs"} the caller wrote; a read of that
+# head's check runs is answered from it, every page of it. The combined status is never served from it (cmux#46235:
+# the doc's statuses lag GitHub's both ways). A file that is missing, unreadable or names another head: read live.
+# Detector: tests/test_base_red_excuse.py HeadChecksHandedIn.
+HEAD_CHECKS_ENV = "BASE_RED_EXCUSE_HEAD_CHECKS"
+HEAD_CHECK_RUNS = re.compile(r"repos/(?P<repo>[^/]+/[^/]+)/commits/(?P<sha>[0-9A-Fa-f]{40})/check-runs\?(?P<query>.*)")
+
+
+def handed_head_checks(route: str):
+    """ROUTE's answer from the check runs HEAD_CHECKS_ENV hands in, as one page (total_count = all of them), or
+    NOT_KEPT. Only an unfiltered-by-name read (filter=all or latest, no check_name) is answered: the doc lists every
+    attempt, and a name filter is a different list."""
+    path = os.environ.get(HEAD_CHECKS_ENV, "")
+    found = HEAD_CHECK_RUNS.fullmatch(route)
+    if not path or found is None or "check_name=" in found["query"] or re.search(r"(?:^|&)page=(?!1(?:&|$))", found["query"]):
+        return NOT_KEPT
+    def load():
+        try:
+            doc = json.loads(Path(path).read_text())
+        except (OSError, ValueError):
+            return None
+        return doc if isinstance(doc, dict) and isinstance(doc.get("check_runs"), list) else None
+    doc = read_once(("handed head checks", path), load)
+    if doc is None or doc.get("repo") != found["repo"] or str(doc.get("sha", "")).lower() != found["sha"].lower():
+        return NOT_KEPT
+    runs = [run for run in doc["check_runs"] if isinstance(run, dict)]
+    return {"total_count": len(runs), "check_runs": copy.deepcopy(runs)}
+
+
 def settled_answer(route: str):
     """ROUTE's kept answer when it is still what GitHub would serve, else NOT_KEPT."""
     if SETTLED_FOREVER.fullmatch(route) is not None:
@@ -752,6 +784,9 @@ class GitHub(_evidence.GitHub):
     def json(self, route: str, *, paginate: bool = False, per_page: int = 100):
         """ROUTE's answer: kept on this host when it is settled (settled_answer), else read live and kept when it
         can no longer change (settle)."""
+        handed = handed_head_checks(route)
+        if handed is not NOT_KEPT:
+            return [handed] if paginate else handed
         kept = settled_answer(route)
         if kept is not NOT_KEPT:
             return kept

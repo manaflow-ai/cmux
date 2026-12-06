@@ -22024,3 +22024,47 @@ class TestCompileBaseVerdict(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HeadChecksHandedIn(unittest.TestCase):
+    """forge-land-no-github-read: the head's check runs land_judge hands in (BASE_RED_EXCUSE_HEAD_CHECKS) answer that
+    head's check-runs read with no GitHub read; another head, a name filter, the combined status or no file read live."""
+
+    RUNS = [{"id": 1, "name": "tests", "app": {"slug": "github-actions"}, "head_sha": HEAD, "status": "completed",
+             "conclusion": "failure"}]
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.file = Path(self.dir.name) / "checks.json"
+        self.file.write_text(json.dumps({"repo": REPO, "sha": HEAD, "check_runs": self.RUNS}))
+        self.live: list[str] = []
+        live = self.live
+
+        class Client(excuse.GitHub):
+            def live_json(self, route, *, paginate=False, per_page=100):
+                live.append(route)
+                return [{"total_count": 0, "check_runs": []}] if paginate else {"total_count": 0, "statuses": []}
+
+        self.github = Client()
+
+    def read(self, route, paginate=True):
+        with unittest.mock.patch.dict(os.environ, {excuse.HEAD_CHECKS_ENV: str(self.file)}):
+            return self.github.json(route, paginate=paginate)
+
+    def test_the_heads_check_runs_come_from_the_handed_file(self):
+        pages = self.read(f"repos/{REPO}/commits/{HEAD}/check-runs?filter=all&per_page=100")
+        self.assertEqual(excuse.read_in_full(pages, "check_runs", "head"), self.RUNS)
+        self.assertEqual(self.live, [])
+
+    def test_another_head_a_name_filter_and_the_status_read_live(self):
+        other = "f" * 40
+        self.read(f"repos/{REPO}/commits/{other}/check-runs?filter=all&per_page=100")
+        self.read(f"repos/{REPO}/commits/{HEAD}/check-runs?check_name=tests&filter=latest&per_page=100", paginate=False)
+        self.read(f"repos/{REPO}/commits/{HEAD}/status", paginate=False)
+        self.assertEqual(len(self.live), 3)
+
+    def test_a_missing_file_reads_live(self):
+        self.file.unlink()
+        self.read(f"repos/{REPO}/commits/{HEAD}/check-runs?filter=all&per_page=100")
+        self.assertEqual(len(self.live), 1)
