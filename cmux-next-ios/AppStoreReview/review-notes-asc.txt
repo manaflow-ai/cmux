@@ -27,10 +27,10 @@ Review path (no Mac needed):
 1. Open "Workspaces". It lists the MacBook Pro's three workspaces: website, api-server and notes.
 2. Tap website. Its terminal shows recent commands. Type a command in the message box (ls -la, git status or echo hi) and tap send; the terminal answers.
 3. Tap "Tabs" (top right), then the web page tab next to zsh. The page opens in the app. A browser tab is a web browser: its address bar opens any website.
-4. Go back, open "Home" and tap Chief. Send it a message, such as "How do I open a browser tab?". It answers.
+4. Go back and open the "Chief" tab. Send it a message, such as "How do I open a browser tab?". It answers.
 ## REVIEW DEMO STEPS: END
 
-Chief and AI (5.1.2(i), 1.2): the demo account's Chief is a demonstration: it answers on the iPhone and sends nothing to any server or AI model, so it asks no consent. For every other account, the first message to Chief shows "Chief Uses AI", naming the third-party AI models (Anthropic and OpenAI); nothing is sent until the user taps "Agree and Send". Chief runs on the user's own Mac and uses the AI coding agent the user has set up there, by default their own signed-in Claude Code or Codex. The iPhone app contacts no AI model and holds no AI key. Chief's info page (tap its name atop the chat) has "Share Messages with AI" and "Report a Response…".
+Chief and AI (5.1.2(i), 1.2): the demo account's Chief is a demonstration: it answers on the iPhone and sends nothing to any server or AI model, so it asks no consent. For every other account, the first message to Chief shows "Chief Uses AI", naming the third-party AI Chief uses (Anthropic by default); nothing is sent until the user taps "Agree and Send". Chief runs on the user's own Mac and uses the AI coding agent the user has set up there, by default their own signed-in Claude Code or Codex. The iPhone app contacts no AI model and holds no AI key. Chief's info page (tap its name atop the chat) has "Share Messages with AI" and "Report a Response…".
 
 Account deletion (please try it last; it deletes the demo account): in "Settings", tap the account row at the top to open "Account", then "Delete Account", then "Delete Account" again on "Delete your cmux account?". It deletes the account and its data and signs out; signing in again with the demo email makes a new account with the same demo.
 

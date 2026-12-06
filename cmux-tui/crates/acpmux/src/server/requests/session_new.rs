@@ -23,6 +23,10 @@ pub(super) async fn create(
     let _start = crate::daemon::exe_swap::start_in_flight();
     let mut cwd = str_param(&params, "cwd").map(PathBuf::from);
     let meta = mux_meta(&params);
+    // The owner's phone with Full access on starts a chat as the Mac app does: this machine's
+    // own, not a remote chain (T45, `remote_guard/owner_phone_app.rs`).
+    let app = conn.owner_phone_as_app(hub);
+    let web = conn.origin.web_class() && !app;
     // The local app starts a preset by its id only: anything that
     // would shape the harness command from the request is refused.
     // LocalApp cwd: any existing directory of this user until the native transport limits it to workspace roots.
@@ -64,9 +68,7 @@ pub(super) async fn create(
     let mut adopt =
         crate::adopt::AdoptRequest::from_meta(meta).map_err(RpcError::invalid_params)?;
     // A remote connection ends no process on this machine (`hub/terminal_owner.rs`).
-    if conn.origin.web_class()
-        && let Some(adopt) = adopt.as_mut()
-    {
+    if web && let Some(adopt) = adopt.as_mut() {
         adopt.ends_terminal = None;
     }
     let adopting = adopt.is_some();
@@ -142,8 +144,8 @@ pub(super) async fn create(
     let restricted = crate::hub::restricted::requested(meta)?;
     let policy = if restricted { crate::hub::restricted::start_policy(policy)? } else { policy };
     // Opened in the app as one of the person's chats (`hub/host_level.rs`): `cmux agents chat
-    // new`. Only from this machine: a Web or peer connection's ask is ignored.
-    let opened_for_person = opened_for_person(meta)? && !conn.origin.web_class();
+    // new`. Only from this machine or the owner's phone: a Web or peer connection's is ignored.
+    let opened_for_person = opened_for_person(meta)? && !web;
     // Its parent is the session this connection proved it runs in (`hub/lineage.rs`):
     // an agent's `acpmux new`. An adopted chat or an ephemeral run is nobody's child.
     let parent_ask = crate::hub::lineage::parent_ask(meta)?;
@@ -170,10 +172,11 @@ pub(super) async fn create(
     // The session this one takes over from: its harness is kept (`requests/successor.rs`).
     let succ = successor::find(hub, conn, &params, lineage.as_ref(), adopting).await?;
     let copy = succ.as_ref().and_then(|s| s.copy.clone()).unwrap_or_default();
-    // A fleet hold lets only its allowlist start, unless the person asks (`hub/session_hold.rs`).
+    // A fleet hold lets only its allowlist start, unless the person asks (`hub/session_hold.rs`),
+    // here or on their phone.
     if !adopting
         && let Some(refusal) =
-            hub.fleet_hold_refuses_new(pick("name").as_deref(), person_asks(conn))
+            hub.fleet_hold_refuses_new(pick("name").as_deref(), person_asks(conn) || app)
     {
         return Err(refusal);
     }
@@ -234,7 +237,8 @@ pub(super) async fn create(
     // The owner's own daemon starts this machine's own chat, not a remote chain
     // (`remote_guard::owner_control`, cmux#50026): no remote start rule, no asking-mode
     // settle, the mode it asks as this machine's own start. A VM-boundary start stays one.
-    let remote_start = conn.origin.web_class()
+    // So does the owner's phone (`app`), the person's own start (`start_in_mode`).
+    let remote_start = web
         && (!super::super::remote_guard::owner_control(conn.origin, conn.auth, &params)
             || crate::hub::vm_boundary::asked(
                 conn.auth,
@@ -324,7 +328,8 @@ pub(super) async fn create(
         heap(|| super::super::remote_guard::settle_web_session_mode(hub, &s, peer, cloud_mobile))
             .await?;
     } else {
-        heap(|| hub.start_in_mode(conn.is_person(), conn.caller(), &params, &s, adopting)).await?;
+        heap(|| hub.start_in_mode(conn.is_person() || app, conn.caller(), &params, &s, adopting))
+            .await?;
     }
     attach(hub, conn, &s.id);
     if !adopting && let Some(parent) = &lane_parent {
