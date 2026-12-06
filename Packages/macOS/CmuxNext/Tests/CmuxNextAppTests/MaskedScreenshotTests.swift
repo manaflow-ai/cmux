@@ -330,6 +330,39 @@ import WebKit
         }
     }
 
+    /// A shown app page that runs in Chromium holds its tab's content view, which is a browser
+    /// page's content view too: it is the page's own, as its web view is, and stays unmasked there.
+    /// The same content view anywhere else is masked. Before, every Chromium app page (Keyboard
+    /// Shortcuts) was grey as `browser`, so a try copy's page change never showed (a fleet Mac, 2026-11-29).
+    @Test func aListedAppPagesEngineViewIsItsOwnAndElsewhereIsMasked() throws {
+        let fixture = fixture(onScreen: false)
+        defer { fixture.close() }
+        let listed = try #require(PageWebView(descriptor: .files, routes: []))
+        listed.frame = NSRect(x: 8, y: 8, width: 100, height: 100)
+        fixture.plain.addSubview(listed)
+        let inside = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory()).makeWebKitTab().contentView
+        #expect(BrowserChromeView.isPageContent(inside), "the stand-in is a page engine's content view")
+        inside.frame = listed.bounds
+        listed.addSubview(inside)
+        let outside = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory()).makeWebKitTab().contentView
+        outside.frame = NSRect(x: 120, y: 8, width: 100, height: 100)
+        fixture.plain.addSubview(outside)
+
+        let mask = ScreenshotMask.read(fixture.window, rules: .app)
+        #expect(!mask.regions.contains(inside.convert(inside.bounds, to: nil)), "a shown page's own engine view")
+        #expect(mask.regions.contains(outside.convert(outside.bounds, to: nil)), "a page engine view outside any app page")
+
+        let unlisted = try #require(PageWebView(descriptor: PageDescriptor(id: "cmux.not-checked", resource: "files",
+                                                                          namespaces: ["cmux.not-checked."]), routes: []))
+        unlisted.frame = NSRect(x: 8, y: 120, width: 100, height: 100)
+        fixture.plain.addSubview(unlisted)
+        let hidden = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory()).makeWebKitTab().contentView
+        hidden.frame = unlisted.bounds
+        unlisted.addSubview(hidden)
+        #expect(ScreenshotMask.read(fixture.window, rules: .app).regions.contains(unlisted.convert(unlisted.bounds, to: nil)),
+                "a page nobody checked is masked whole, its engine view with it")
+    }
+
     /// A native page tab (no PageWebView inside) is masked whole unless its page was checked: a
     /// Phone frame, Passwords or a page nobody checked never reaches automation (Mac Screen masks only its picture).
     @Test func aNativePageTabIsMaskedUnlessListed() throws {
