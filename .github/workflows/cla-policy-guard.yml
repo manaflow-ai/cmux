@@ -38,7 +38,7 @@ jobs:
       # take one job and are gone after it. Refuse any other runner, and any
       # persistent owned host (glaeda).
       - name: Require GitHub-hosted, Blacksmith, gate JIT or one-job container runner
-        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'cmux-linux-2vcpu-') && !startsWith(runner.name, 'cmux-linux-4vcpu-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-')) || contains(runner.name, 'glaeda')
+        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-')) || contains(runner.name, 'glaeda')
         run: |
           set -euo pipefail
           echo "::error::CLA policy requires a GitHub-hosted, Blacksmith, gate JIT or one-job container runner"
