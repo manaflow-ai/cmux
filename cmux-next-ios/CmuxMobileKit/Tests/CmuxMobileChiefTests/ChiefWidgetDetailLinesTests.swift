@@ -64,7 +64,8 @@ import UIKit
     /// The phone's dozen fit whole on an iPhone: no detail drops a phrase at the big button's width on a
     /// 402-point screen (the card 374 wide, less its padding, glyph and arrow).
     @Test func thePhoneDetailsKeepEveryPhraseOnAnIPhone() {
-        let width = 374.0 - 2 * 16 - 2 * 18 - 28 - 20
+        // 374 card - 2 x 16 card padding - 2 x 18 button padding - 28 glyph - 20 arrow.
+        let width: Double = 258
         for useCase in ChiefWidgetCatalog.phone {
             for detail in useCase.variants.flatMap({ $0.widget.actions.compactMap(\.detail) }) {
                 let picked = ChiefWidgetPhrases.pick(detail, width: width, measure: Self.measure)
