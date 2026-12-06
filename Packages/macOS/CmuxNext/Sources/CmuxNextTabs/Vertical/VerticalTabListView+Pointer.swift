@@ -22,7 +22,19 @@ struct VerticalTabPress: Equatable {
 struct VerticalTabDrag: Equatable {
     var id: TabID
     var isActive = true
-    var slot: VerticalTabListLayout.Slot?
+    var slot: VerticalTabListLayout.Slot? {
+        didSet { haptics.update(slot.map { TabDragSlot(index: $0.index, group: $0.group) }) }
+    }
+    /// The trackpad tick each time the insertion mark moves (the first slot of the drag is quiet).
+    var haptics = DragReorderHaptics<TabDragSlot>(pattern: { $0.group == $1.group ? .alignment : .levelChange })
+
+    init(id: TabID) {
+        self.id = id
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.isActive == rhs.isActive && lhs.slot == rhs.slot
+    }
 }
 
 // Hover, clicks, the context menus, drag reorder and wheel scrolling.

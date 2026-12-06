@@ -45,6 +45,7 @@ import type { BookmarksSnapshot, BookmarksStore, RowIcon } from "./store";
 import { FolderGlyph, GlobeGlyph } from "./glyphs";
 import type { Bookmark } from "./types";
 import { WithFacts, type FactsTrigger } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { DragReorderHaptics } from "../../ui/dragReorderHaptics";
 
 /** `two-pane` ships: the folder tree beside the list (the tree drops below 480 px and the
  * breadcrumb takes its place). `breadcrumb` and `compact` are gallery alternatives. */
@@ -229,8 +230,20 @@ export function BookmarksPage({
     event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
     if (node.url) event.dataTransfer.setData("text/uri-list", node.url);
   };
+  // The trackpad tick each time the drop mark moves to another row; into a folder is the deeper one.
+  const haptics = useRef(
+    new DragReorderHaptics<string>(
+      (mark) => mark,
+      (previous, next) => (previous.split(":")[0] === next.split(":")[0] ? "alignment" : "levelChange"),
+    ),
+  );
+  const markDrop = (id: string, kind: "into" | "before") => {
+    if (dragged.current.length > 0) haptics.current.update(`${kind}:${id}`);
+    setDropMark({ id, kind });
+  };
   const dragEnd = useCallback(() => {
     dragged.current = [];
+    haptics.current.reset();
     setDropMark(null);
   }, []);
   const overRow = (node: Bookmark, event: DragEvent) => {
@@ -239,7 +252,7 @@ export function BookmarksPage({
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     const kind = place.parent === node.id ? "into" : "before";
-    if (dropMark?.id !== node.id || dropMark.kind !== kind) setDropMark({ id: node.id, kind });
+    if (dropMark?.id !== node.id || dropMark.kind !== kind) markDrop(node.id, kind);
   };
   const dropRow = (node: Bookmark, event: DragEvent) => {
     event.preventDefault();
@@ -277,7 +290,7 @@ export function BookmarksPage({
     if (!dropInto(snap.tree, dragged.current, folder)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    if (dropMark?.id !== folder || dropMark.kind !== "into") setDropMark({ id: folder, kind: "into" });
+    if (dropMark?.id !== folder || dropMark.kind !== "into") markDrop(folder, "into");
   };
   const dropFolder = (folder: string, event: DragEvent) => {
     event.preventDefault();
