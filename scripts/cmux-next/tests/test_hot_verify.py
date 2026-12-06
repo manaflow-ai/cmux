@@ -1190,6 +1190,11 @@ class PlanTest(unittest.TestCase):
             self.assertFalse(scratch_paths[0].exists())
         return stops
 
+    def test_look_takes_a_prebuilt_fleet_app(self):
+        src = Path(hv.__file__).read_text()
+        self.assertIn('"--prebuilt-fleet-app"', src)
+        self.assertIn('args.prebuilt_fleet_app', src)
+
     def test_run_needs_an_app(self):
         code, _ = self.cli("run", "--source", f"dir:{self.fx.repo}", "--app", hv.NO_APP, "--repo", str(self.fx.repo),
                            "--side", "try-test")
