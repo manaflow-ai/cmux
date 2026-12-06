@@ -17,12 +17,12 @@ to Namespace, CI_OVERFLOW_LINUX (Blacksmith) moves them when it alone is set, an
 
 A job dropped from the switch, or a tail rewritten without the Namespace clause, fails here.
 
-These small gate and routing jobs are the only exception to owned-first. Leo, 2026-12-06: "DO NOT FUCKING PUT
-NAMESPACE ABOVE OUR OWN DEDICATED SERVERS EVERY TIME" and "IF SMALL GATE JOBS HAVE BEEN RUNNING FINE ON NAMESPACE
-AND/OR WOULD BE FINE ON BLACKSMITH THEN KEEP THEM THERE". Every other Linux job takes our own pool first and reaches a
-vendor only through the overflow switch (RFD 0105's owned-first ladder; RFD 0106: GitHub dispatches, we schedule), so a
-runs-on that names a Namespace label outright (nscloud-..., namespace-profile-...) fails here, as does a Namespace
-macOS label anywhere ("NOT FOR ITS FUCKING MAC").
+These small gate and routing jobs are the only exception to owned-first. Leo, 2026-12-06: never put Namespace above
+our own dedicated servers, and "IF SMALL GATE JOBS HAVE BEEN RUNNING FINE ON NAMESPACE AND/OR WOULD BE FINE ON
+BLACKSMITH THEN KEEP THEM THERE". Every other Linux job takes our own pool first and reaches a vendor only through the
+overflow switch (RFD 0105's owned-first ladder; RFD 0106: GitHub dispatches, we schedule), so a runs-on that names a
+Namespace label outright (nscloud-..., namespace-profile-...) fails here, as does a Namespace macOS label anywhere
+(Namespace is for Linux only).
 """
 
 from __future__ import annotations
