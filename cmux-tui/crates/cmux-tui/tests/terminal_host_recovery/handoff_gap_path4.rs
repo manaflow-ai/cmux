@@ -96,6 +96,8 @@ struct Seen {
     carry: String,
     /// Times the reader's offset was past the new owner's stream and it read from the start.
     rewinds: u64,
+    /// Answers whose window started past the reader's offset: (after, start, owner pid).
+    holes: Vec<(u64, u64, u64)>,
 }
 
 impl Seen {
@@ -145,6 +147,9 @@ fn reader(socket: PathBuf, terminal: String, stop: Arc<AtomicBool>, seen: Arc<Mu
                         next = None;
                     } else {
                         let contiguous = after == Some(start);
+                        if let Some(after) = after.filter(|after| start > *after) {
+                            seen.holes.push((after, start, pid));
+                        }
                         seen.take_text(result["text"].as_str().unwrap_or_default(), contiguous);
                         next = Some(end);
                     }
@@ -222,6 +227,7 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
     let printers = env_count("CMUX_TUI_HANDOFF_GAP_TERMINALS", 6).max(1);
     let mut harness = RecoveryHarness::start_unstarted("handoff-gap-path4");
     harness.shell_integration = false;
+    harness.stderr_path = Some(harness.dir.join("daemon.stderr"));
     harness.restart();
     let workspace = create_empty_workspace(&harness.socket, "gap-path4-workspace", "Gap path4");
     let mut terminals = Vec::with_capacity(printers);
@@ -311,7 +317,7 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
         "p50_ms": p50, "p95_ms": p95, "max_ms": max,
         "failed_requests": seen.failed, "lost_bytes": lost_bytes, "dup_bytes": dup_bytes,
         "lines_seen": seen.lines.len(), "first_line": lo, "last_line": hi,
-        "rewinds": seen.rewinds, "unrecovered": unrecovered,
+        "rewinds": seen.rewinds, "holes": seen.holes, "unrecovered": unrecovered,
         "gaps_ms": gaps, "all_running_ms": ready_ms,
     });
     println!("HANDOFF_GAP_PATH4 {result}");
@@ -320,6 +326,18 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("handoff-gap-path4.json"), serde_json::to_vec_pretty(&result).unwrap())
             .unwrap();
+        let _ = fs::copy(harness.dir.join("daemon.stderr"), dir.join("daemon.stderr"));
+        let mut stack = vec![harness.dir.clone()];
+        while let Some(at) = stack.pop() {
+            for entry in fs::read_dir(&at).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.file_name().is_some_and(|name| name == "startup-timings.jsonl") {
+                    let _ = fs::copy(&path, dir.join("startup-timings.jsonl"));
+                }
+            }
+        }
     }
     assert_eq!(unrecovered, 0, "a replacement left a terminal not running or the reader unheard");
 }
