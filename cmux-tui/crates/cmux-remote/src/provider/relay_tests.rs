@@ -886,7 +886,11 @@ async fn daemon_registration_retries_transient_initial_carrier_failure() {
         let (mut socket, authorization) = accept_with_authorization(stream).await;
         assert_eq!(authorization, "Bearer registration-ticket");
         assert!(matches!(receive_test_control(&mut socket).await, RelayControl::Register { .. }));
-        send_test_control(&mut socket, &RelayControl::Registered { lease_seconds: 30 }).await;
+        send_test_control(
+            &mut socket,
+            &RelayControl::Registered { lease_seconds: 30, reoffers: false },
+        )
+        .await;
         while socket.next().await.is_some() {}
     });
 
@@ -931,7 +935,11 @@ async fn daemon_registers_again_when_the_relay_stops_answering_pings() {
         assert_eq!(authorization, "Bearer ticket-1");
         assert!(matches!(register, RelayControl::Register { .. }));
         // A 3 s lease pings every second; this relay never answers.
-        send_test_control(&mut silent, &RelayControl::Registered { lease_seconds: 3 }).await;
+        send_test_control(
+            &mut silent,
+            &RelayControl::Registered { lease_seconds: 3, reoffers: false },
+        )
+        .await;
         // The registration's Standbys are refused on the way (this relay predates them).
         let (mut second, authorization, register) =
             tokio::time::timeout(Duration::from_secs(8), accept_skipping_standbys(&listener))
@@ -939,7 +947,11 @@ async fn daemon_registers_again_when_the_relay_stops_answering_pings() {
                 .expect("the daemon did not register again after its pings went unanswered");
         assert_eq!(authorization, "Bearer ticket-2");
         assert!(matches!(register, RelayControl::Register { .. }));
-        send_test_control(&mut second, &RelayControl::Registered { lease_seconds: 30 }).await;
+        send_test_control(
+            &mut second,
+            &RelayControl::Registered { lease_seconds: 30, reoffers: false },
+        )
+        .await;
         drop(silent);
         while second.next().await.is_some() {}
     });
@@ -1046,7 +1058,11 @@ async fn daemon_registration_refreshes_after_authentication_rejection() {
             receive_test_control(&mut second).await,
             RelayControl::Register { ticket, .. } if ticket == "register-ticket-2"
         ));
-        send_test_control(&mut second, &RelayControl::Registered { lease_seconds: 30 }).await;
+        send_test_control(
+            &mut second,
+            &RelayControl::Registered { lease_seconds: 30, reoffers: false },
+        )
+        .await;
     });
     let calls = Arc::new(AtomicUsize::new(0));
     let credentials = RelayCredentialSource::callback({
@@ -2125,7 +2141,11 @@ async fn a_standby_waits_registered_and_becomes_the_circuit_the_relay_pairs() {
                 panic!("expected standby");
             };
             assert_eq!((slot.as_str(), ticket.as_str()), ("standby-slot", "registration-ticket"));
-            send_test_control(&mut socket, &RelayControl::Registered { lease_seconds: 30 }).await;
+            send_test_control(
+                &mut socket,
+                &RelayControl::Registered { lease_seconds: 30, reoffers: false },
+            )
+            .await;
             waiting.push(socket);
         }
         assert!(
@@ -2358,7 +2378,11 @@ async fn a_daemon_joins_an_incoming_circuit_on_a_second_socket_when_the_first_ha
         let (stream, _) = listener.accept().await.unwrap();
         let (mut control, _) = accept_with_authorization(stream).await;
         assert!(matches!(receive_test_control(&mut control).await, RelayControl::Register { .. }));
-        send_test_control(&mut control, &RelayControl::Registered { lease_seconds: 30 }).await;
+        send_test_control(
+            &mut control,
+            &RelayControl::Registered { lease_seconds: 30, reoffers: false },
+        )
+        .await;
         // This relay predates Standby: the registration's Standbys are refused before the
         // Incoming, so the next sockets are the circuit's.
         refuse_standbys(&listener).await;
@@ -2523,7 +2547,11 @@ async fn a_daemon_registers_on_a_second_socket_when_the_first_open_hangs() {
         let (stream, _) = listener.accept().await.unwrap();
         let (mut control, _) = accept_with_authorization(stream).await;
         assert!(matches!(receive_test_control(&mut control).await, RelayControl::Register { .. }));
-        send_test_control(&mut control, &RelayControl::Registered { lease_seconds: 30 }).await;
+        send_test_control(
+            &mut control,
+            &RelayControl::Registered { lease_seconds: 30, reoffers: false },
+        )
+        .await;
         while control.next().await.is_some() {}
     });
 

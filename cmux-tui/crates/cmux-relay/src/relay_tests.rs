@@ -1332,3 +1332,50 @@ async fn mux_socket_carries_a_client_control_and_its_circuit_as_two_streams() {
         }
     }
 }
+
+/// A registration that replaces the slot's (a daemon's take-over, RFD 0082 path 5) says it is
+/// offered again what no daemon joined yet, and is: the circuit the replaced one left unjoined.
+#[tokio::test]
+async fn a_replacing_registration_is_offered_the_unjoined_circuits_again() {
+    let server =
+        TestServer::start(RelayConfig { allow_open: true, ..RelayConfig::default() }).await;
+    let mut old = register_open_daemon(&server, "slot-a").await;
+    let mut client = server.connect().await;
+    send_control(
+        &mut client,
+        RelayControl::Connect {
+            protocol: REMOTE_PROTOCOL_VERSION,
+            slot: "slot-a".into(),
+            ticket: "slot-a-client-ticket".into(),
+            lane: LaneToken("lane-a".into()),
+            generation: 1,
+            accepts_parked: false,
+            wake: false,
+            grant: None,
+            inline: false,
+        },
+    )
+    .await;
+    let RelayControl::Allocated { circuit: allocated, .. } = receive_control(&mut client).await
+    else {
+        panic!("the client was not allocated a circuit");
+    };
+    let first = receive_control(&mut old).await;
+    assert!(matches!(&first, RelayControl::Incoming { circuit, .. } if *circuit == allocated));
+
+    let mut new = server.connect().await;
+    send_control(
+        &mut new,
+        RelayControl::Register {
+            protocol: REMOTE_PROTOCOL_VERSION,
+            slot: "slot-a".into(),
+            ticket: "slot-a-daemon-ticket".into(),
+        },
+    )
+    .await;
+    assert!(matches!(
+        receive_control(&mut new).await,
+        RelayControl::Registered { reoffers: true, .. }
+    ));
+    assert_eq!(receive_control(&mut new).await, first, "the unjoined circuit, offered again");
+}

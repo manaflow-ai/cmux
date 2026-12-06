@@ -85,8 +85,11 @@ async fn a_two_hour_clock_jump_past_the_tickets_expiry_registers_again_exactly_o
                     send_test_control(&mut socket, &error).await;
                     continue;
                 }
-                send_test_control(&mut socket, &RelayControl::Registered { lease_seconds: 30 })
-                    .await;
+                send_test_control(
+                    &mut socket,
+                    &RelayControl::Registered { lease_seconds: 30, reoffers: false },
+                )
+                .await;
                 let frozen = frozen.clone();
                 tokio::spawn(async move {
                     while let Some(Ok(message)) = socket.next().await {
@@ -210,7 +213,11 @@ async fn a_registration_told_its_vm_pauses_pings_once_then_goes_quiet() {
         let RelayControl::Register { .. } = receive_test_control(&mut socket).await else {
             panic!("the daemon's first control was not a Register");
         };
-        send_test_control(&mut socket, &RelayControl::Registered { lease_seconds: 30 }).await;
+        send_test_control(
+            &mut socket,
+            &RelayControl::Registered { lease_seconds: 30, reoffers: false },
+        )
+        .await;
         while let Some(Ok(message)) = socket.next().await {
             if let Message::Text(text) = message
                 && let Ok(RelayControl::Ping { nonce, pausing }) = serde_json::from_str(&text)

@@ -1565,6 +1565,13 @@ async fn join_circuit(
 pub trait RelayIncoming: Send + Sync + 'static {
     /// Serve one joined circuit until it ends.
     async fn incoming(self: Arc<Self>, link: Box<dyn FrameLink>);
+
+    /// Leave a new `Incoming` unjoined, for the registration that replaces this one: a daemon
+    /// that hands its slot to the next (RFD 0082 path 5) and would cut the circuit as it exits.
+    /// Asked only where the relay offers such circuits again (`Registered.reoffers`).
+    fn defers_incoming(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait]
@@ -1983,6 +1990,8 @@ type Renewal<'a> = Pin<Box<dyn Future<Output = Result<DaemonControl, ProviderErr
 struct DaemonControl {
     socket: RelaySocket,
     lease_seconds: u32,
+    /// The relay offers an unjoined `Incoming` again to the registration that replaces this one.
+    reoffers: bool,
     /// The ticket this registered with, for its Standby sockets (relay_standby.rs).
     ticket: standby::StandbyTicket,
     /// When to register again with a fresh ticket, before this one expires:
@@ -2063,10 +2072,10 @@ async fn authenticate_daemon_control(
             .await
             .map_err(|_| relay_carrier_error("relay registration timed out"))??;
         match reply {
-            RelayControl::Registered { lease_seconds } => {
+            RelayControl::Registered { lease_seconds, reoffers } => {
                 let expires = credential.lifetime().map(|lifetime| fetched_at + lifetime);
                 let ticket = standby::StandbyTicket { credential, expires };
-                return Ok(DaemonControl { socket, lease_seconds, ticket, renew_at });
+                return Ok(DaemonControl { socket, lease_seconds, reoffers, ticket, renew_at });
             }
             RelayControl::Error { code, .. }
                 if relay_authentication_error(&code) && !retried_authentication =>
