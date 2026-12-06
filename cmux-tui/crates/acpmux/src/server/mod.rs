@@ -212,7 +212,6 @@ mod plan_build;
 mod processes;
 mod project_new;
 mod prompt_cancel;
-mod prompt_coach;
 mod pull_request_actions;
 pub(crate) mod queue_gauge;
 mod races;
@@ -1980,11 +1979,29 @@ pub async fn serve_ws_gated(
                 if auth.is_local_app(&hello) {
                     origin = Origin::LocalApp;
                     proof = ConnAuth::LocalApp;
+                    auth.pane_proved();
                 } else if auth.from_page(&hello) {
-                    // The pane read no token or another launch's: every Claude chat of this
-                    // machine refuses it (D13). Said here, so the log explains the refusal.
+                    // The pane read no token or another launch's. Served so, it was remote-origin
+                    // for its whole life and every Claude chat of this machine refused the
+                    // person's own prompt (D13; Leo, 2026-12-06, on the Mac the chat started on).
+                    // The token goes back in its file if it is not there, and the app's own pane
+                    // is closed instead: it connects again, reads the file anew, and its prompt
+                    // journal sends what was on the way. Only an app that cannot read the token at
+                    // all (`closes_unproved_pane`) is served as remote-origin, as a dev page is.
+                    let fault = auth.pane_fault(&hello);
+                    let file = auth.restore_file();
+                    let restored = file == local_app::TokenFile::Restored;
+                    if auth.from_bundled_pane(&hello) && auth.closes_unproved_pane(restored) {
+                        tracing::warn!(
+                            "a pane connection from {peer} {fault} (without this launch's LocalApp token; its file {file}): closed, so the app connects again with it"
+                        );
+                        drop(out_tx);
+                        let _ = stop.send(());
+                        let _ = writer.await;
+                        return;
+                    }
                     tracing::warn!(
-                        "a pane connection from {peer} without this launch's LocalApp token: served as remote-origin"
+                        "a pane connection from {peer} {fault} (without this launch's LocalApp token; its file {file}): served as remote-origin"
                     );
                 }
                 first = frame.map(|f| local_app::strip_token(&f));
