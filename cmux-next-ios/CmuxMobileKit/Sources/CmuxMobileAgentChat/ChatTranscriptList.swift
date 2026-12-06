@@ -1227,7 +1227,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// 4 or 5 of them in a frame (its turns, then its rows' layouts in batches), 14 to 17 ms of
     /// that frame's main thread where one takes 3 to 4.
     private func reloadSoon() {
-        guard CACurrentMediaTime() - movedAt < 0.1 else { return reload() }
+        // A reader following the answer sees each reload's rows at once: the follow moves the list
+        // to them in the same frame, and a frame's wait showed as the newest line arriving late.
+        guard !surface.following, CACurrentMediaTime() - movedAt < 0.1 else { return reload() }
         if reloadDue { ChatPerfSignal.count("chat.reloadsMerged") }
         reloadDue = true
         guard reloadLink == nil else { return }
