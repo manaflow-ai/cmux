@@ -297,7 +297,10 @@ fn mute_remove_and_create_checks() {
             "group.muteGate",
             with(
                 book(),
-                json!({"change": "rename", "conversation": conversation, "canMute": can_mute}),
+                // The request `HomeGroupActions.setMuted` sends: no `change` (muting is not a
+                // gated change). With `GateRequest` every mute failed to decode: a DEV build
+                // trapped in `HomeComposeRules.call`, a release one answered "refused".
+                json!({"conversation": conversation, "canMute": can_mute}),
             ),
         )
     };
