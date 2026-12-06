@@ -16,7 +16,8 @@ export type WindowItem = { key: string; group?: boolean };
 
 const ROW_GUESS = 28;
 const GROUP_GUESS = 24;
-/// The smallest measured row and heading height, under keys no item has.
+/// The smallest measured row height and the largest heading height (the first heading has less room
+/// above it), under keys no item has.
 const ROW_TYPICAL = "\u0001row";
 const GROUP_TYPICAL = "\u0001group";
 /// Rows drawn past each edge of the view, at least (scroll and a glide never show an empty slot).
@@ -111,7 +112,8 @@ function measureDrawn(list: HTMLElement, sizes: Sizes | undefined) {
     if (!(height > 0)) continue;
     const typical = element.classList.contains("acpmux-cols-group") ? GROUP_TYPICAL : ROW_TYPICAL;
     if ((next ?? base).get(key) !== height) set(key, height);
-    if (height < ((next ?? base).get(typical) ?? Number.POSITIVE_INFINITY)) set(typical, height);
+    const kept = (next ?? base).get(typical);
+    if (kept === undefined || (typical === GROUP_TYPICAL ? height > kept : height < kept)) set(typical, height);
   }
   return { next, first };
 }
@@ -140,6 +142,7 @@ export function ModelRowWindow({
   marksKey,
   renderItem,
   onShown,
+  onOwnCommit,
 }: {
   list: HTMLElement | null;
   items: readonly WindowItem[];
@@ -149,6 +152,8 @@ export function ModelRowWindow({
   marksKey: string;
   renderItem(index: number): ReactNode;
   onShown(list: HTMLElement): void;
+  /** After a commit only the window caused (a scroll, rows measured), never a parent's. */
+  onOwnCommit(list: HTMLElement): void;
 }) {
   const [sizes, setSizes] = useState<Sizes>(EMPTY);
   const [view, setView] = useState<View>();
@@ -162,23 +167,30 @@ export function ModelRowWindow({
   const shown = shownOf(items, offsets, view, focus);
   const shownKey = shown.join(",");
 
+  // The view as last set, for the listeners below; and whether the next commit is the window's own.
+  const viewRef = useRef<View | undefined>(undefined);
+  const ownCommit = useRef(false);
   // Scrolling moves the drawn items a step at a time; a resize measures again.
   useLayoutEffect(() => {
     if (!list) return;
-    const scrolled = () =>
-      setView((previous) => {
-        if (!previous) return previous;
-        const top = quantized(list.scrollTop, previous.height);
-        return top === previous.top ? previous : { ...previous, top };
-      });
+    const scrolled = () => {
+      const previous = viewRef.current;
+      const top = previous ? quantized(list.scrollTop, previous.height) : 0;
+      if (!previous || top === previous.top) return;
+      viewRef.current = { ...previous, top };
+      ownCommit.current = true;
+      setView(viewRef.current);
+    };
     list.addEventListener("scroll", scrolled, { passive: true });
-    const resized = () =>
-      setView((previous) => {
-        if (!previous) return previous;
-        const height = list.clientHeight || previous.height;
-        const width = list.clientWidth;
-        return height === previous.height && width === previous.width ? previous : { ...previous, height, width };
-      });
+    const resized = () => {
+      const previous = viewRef.current;
+      const height = list.clientHeight || previous?.height || 0;
+      const width = list.clientWidth;
+      if (!previous || (height === previous.height && width === previous.width)) return;
+      viewRef.current = { ...previous, height, width };
+      ownCommit.current = true;
+      setView(viewRef.current);
+    };
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(resized) : undefined;
     observer?.observe(list);
     return () => {
@@ -198,6 +210,11 @@ export function ModelRowWindow({
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- reads the layout each commit; settles as above.
   useLayoutEffect(() => {
     if (!list) return;
+    viewRef.current = view;
+    if (ownCommit.current) {
+      ownCommit.current = false;
+      onOwnCommit(list);
+    }
     if (reset.current !== resetKey) {
       reset.current = resetKey;
       scrollListTo(list, 0);
@@ -231,12 +248,24 @@ export function ModelRowWindow({
       const target =
         top < scrollTop || bottom - top > height ? top : bottom > scrollTop + height ? bottom - height : scrollTop;
       if (target !== scrollTop) scrollListTo(list, target);
+    } else if (next && list.scrollTop > 0) {
+      // Rows above the view measured at last (WebKit anchors no scroll here): the rows in view stay put.
+      const anchor = itemAt(offsets, list.scrollTop - margin);
+      const delta = measured[anchor]! - offsets[anchor]!;
+      if (delta !== 0) scrollListTo(list, list.scrollTop + delta);
     }
     const nextView = { top: quantized(list.scrollTop, height), height, margin, width };
     const moved = !view || !sameView(view, nextView);
     if (!next && !moved) settling.current = false;
-    if (next) setSizes(next);
-    if (moved) setView(nextView);
+    if (next) {
+      ownCommit.current = true;
+      setSizes(next);
+    }
+    if (moved) {
+      viewRef.current = nextView;
+      ownCommit.current = true;
+      setView(nextView);
+    }
     const marks = `${shownKey}\u0001${marksKey}`;
     if (marked.current !== marks) {
       marked.current = marks;

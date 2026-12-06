@@ -457,12 +457,17 @@ function Columns({
     const moved: [HTMLElement, number][] = [];
     const entering: HTMLElement[] = [];
     const before = flipSlots.current;
+    // A row drawn past the view's edges (ModelRowWindow's overscan) is not one the keystroke brought in.
+    const shownTop = list.scrollTop;
+    const offView = (slot: number, height: number) =>
+      list.clientHeight > 0 && (slot + height <= shownTop || slot >= shownTop + list.clientHeight);
     rows.forEach((row, at) => {
       const key = row.dataset.flip ?? "";
       const { slot, height } = places[at]!;
       slots.set(key, slot);
       if (reduced || tabbed || before.size === 0) return;
       const was = before.get(key);
+      if (was === undefined && offView(slot, height)) return;
       const dy = was === undefined ? Number.POSITIVE_INFINITY : was - slot;
       if (Math.abs(dy) < 0.5) return;
       if (Math.abs(dy) <= height * 2) moved.push([row, dy]);
@@ -487,6 +492,13 @@ function Columns({
     }
     flipSlots.current = slots;
   });
+  // A commit of the models window alone (a scroll, rows measured) draws or moves rows: the next keystroke
+  // glides them from where they are now (their own slots, without a glide's transform).
+  const recordFlipSlots = useCallback((list: HTMLElement) => {
+    const slots = new Map<string, number>();
+    list.querySelectorAll<HTMLElement>("[data-flip]").forEach((row) => slots.set(row.dataset.flip ?? "", row.offsetTop));
+    flipSlots.current = slots;
+  }, []);
   // The list as state too: the popup draws it after `open` turns true, so an effect keyed on `open` ran
   // before it existed and never watched its width (the star sat on the check in a narrowed menu, Lucas
   // 2026-11-11).
@@ -2021,6 +2033,7 @@ function Columns({
                   marksKey={marksKey}
                   renderItem={renderEntry}
                   onShown={markStarRooms}
+                  onOwnCommit={recordFlipSlots}
                 />
                 {query && rows.length === 0 && (
                   <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">

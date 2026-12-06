@@ -1783,13 +1783,26 @@ test("a search matching hundreds of models draws a view's worth of rows; the key
     models: Array.from({ length: count }, (_, at) => model(family.id, `${name} ${String(at).padStart(3, "0")}`)),
     more: [],
   });
-  // Rows and headings 28 px tall in a models column 300 px tall; jsdom lays nothing out.
+  // Rows and headings 28 px tall, stacked under a 4 px padding in a models column 300 px tall (each
+  // empty block as tall as its style); jsdom lays nothing out.
   fakeLayout = (window) => {
     const proto = window.HTMLElement.prototype;
+    const heightOf = (node: HTMLElement) =>
+      node.matches(".acpmux-cols-row, .acpmux-cols-group") ? 28 : Number.parseFloat(node.style.height) || 0;
     Object.defineProperty(proto, "offsetHeight", {
       configurable: true,
       get(this: HTMLElement) {
-        return this.matches(".acpmux-cols-row, .acpmux-cols-group") ? 28 : 0;
+        return heightOf(this);
+      },
+    });
+    Object.defineProperty(proto, "offsetTop", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (!this.parentElement?.matches("[role=listbox]")) return 0;
+        let top = 4;
+        for (let node = this.previousElementSibling; node; node = node.previousElementSibling)
+          top += heightOf(node as HTMLElement);
+        return top;
       },
     });
     Object.defineProperty(proto, "clientHeight", {
@@ -1825,6 +1838,17 @@ test("a search matching hundreds of models draws a view's worth of rows; the key
   expect(listbox.querySelector(`[aria-posinset="${steps}"]`)).not.toBeNull();
   expect(drawn()).toBeLessThanOrEqual(60);
   expect(animated()).toBeLessThanOrEqual(60);
+
+  // A scroll back to the top draws the first rows again, under their heading, and keeps the highlight.
+  await act(async () => {
+    listbox.scrollTop = 0;
+    listbox.dispatchEvent(new dom!.window.Event("scroll"));
+  });
+  await settle();
+  expect(listbox.querySelector('[aria-posinset="1"]')).not.toBeNull();
+  expect(listbox.querySelector(".acpmux-cols-group")?.textContent).toContain("Claude");
+  expect(document.getElementById(active!)?.hasAttribute("data-hl")).toBe(true);
+  expect(drawn()).toBeLessThanOrEqual(60);
 
   const name = highlighted.querySelector(".acpmux-cols-name")!.textContent;
   await press("Enter");
