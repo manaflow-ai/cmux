@@ -3,10 +3,10 @@ import { useEffect, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { setCloudPlanForTest, setCloudTeamsForTest } from "../cloudMachines";
-import type { CloudPlanView } from "../cloudPlans";
+import type { CloudPlanView, CloudSize } from "../cloudPlans";
 import type { CloudOptionsState } from "./types";
 
-type Props = { plan: CloudPlanView };
+type Props = { plan: CloudPlanView; initial?: CloudOptionsState; teamDefault?: CloudSize };
 
 const teams = [
   { id: "team_personal", name: "Personal", personal: true, active: true },
@@ -43,16 +43,20 @@ export default componentEntry<Props>({
   ],
   load: async () => {
     const { CloudOptionsMenu } = await import("./CloudOptionsMenu");
-    return function GalleryCloudOptionsMenu({ plan }: Props) {
-      const [value, setValue] = useState<CloudOptionsState>({});
+    const { resetCloudDefaultSizesForTest, saveTeamDefaultSize } = await import("./defaultSize");
+    return function GalleryCloudOptionsMenu({ plan, initial = {}, teamDefault }: Props) {
+      const [value, setValue] = useState<CloudOptionsState>(initial);
       useEffect(() => {
         setCloudTeamsForTest(teams);
         setCloudPlanForTest(plan);
+        resetCloudDefaultSizesForTest();
+        if (teamDefault) saveTeamDefaultSize("team_personal", teamDefault);
         return () => {
           setCloudTeamsForTest([]);
           setCloudPlanForTest();
+          resetCloudDefaultSizesForTest();
         };
-      }, [plan]);
+      }, [plan, teamDefault]);
       return (
         <CloudOptionsMenu
           value={value}
@@ -73,6 +77,16 @@ export default componentEntry<Props>({
     "size-submenu": {
       note: "Plus plan with Machine size submenu open: 2/4 CPU unlocked (2 CPU tagged Default), 8/16/32 CPU locked with tier pills.",
       props: { plan: { state: "active", id: "next_plus", maxSize: "md" } },
+      play: openSizeSubmenu,
+    },
+    "size-picked": {
+      note: "A size picked that is not the default: its row checked, 2 CPU still tagged Default, and Make 4 CPU / 8 GB the default for Personal under the rows.",
+      props: { plan: { state: "active", id: "next_plus", maxSize: "md" }, initial: { size: "md" } },
+      play: openSizeSubmenu,
+    },
+    "size-team-default": {
+      note: "Max plan whose team saved 8 CPU / 16 GB as its default: that row tagged Default and checked, the Machine size row names it.",
+      props: { plan: { state: "active", id: "next_max", maxSize: "2xl" }, teamDefault: "lg" },
       play: openSizeSubmenu,
     },
     locked: {
