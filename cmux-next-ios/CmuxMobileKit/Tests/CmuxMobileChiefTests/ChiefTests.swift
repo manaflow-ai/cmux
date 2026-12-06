@@ -266,7 +266,12 @@ final class FakeDaemon: @unchecked Sendable {
         lock.withLock {
             let object = try! JSONSerialization.jsonObject(with: request.dropLast()) as! [String: Any]
             let id = object["id"] as! String
-            let cmd = object["cmd"] as! String
+            // A `cmux.protocol/2` request (a session's engine read) has an operation, not a command:
+            // refused as a Mac without that operation refuses it, instead of trapping the test process.
+            guard let cmd = object["cmd"] as? String else {
+                return [line(["protocol": "cmux.protocol/2", "type": "response", "id": id, "ok": false,
+                              "error": ["code": "unsupported", "message": "no such operation"]])]
+            }
             commands.append(cmd)
             func ok(_ data: [String: Any]) -> Data { line(["id": id, "ok": true, "data": data]) }
             switch cmd {
