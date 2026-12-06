@@ -115,13 +115,14 @@ import UIKit
         #expect(!view.textField(view.field, shouldChangeCharactersIn: NSRange(location: 0, length: 0), replacementString: "F"))
     }
 
-    /// VoiceOver reads the field as "Code", its value the code the boxes show.
+    /// VoiceOver reads the field as "Code", its value the field's text (UIKit's text field
+    /// value; the property itself stays nil), which is always the code the boxes show.
     @Test func voiceOverReadsTheCode() throws {
-        let view = try field(pasting: "FWT88N")
+        let view = try field(pasting: "fwt-88n")
         #expect(view.field.isAccessibilityElement)
         #expect(view.field.accessibilityLabel == "Code")
         view.field.paste(nil)
-        #expect(view.field.accessibilityValue == "FWT88N")
+        #expect(view.field.text == "FWT88N")
     }
 }
 #endif
