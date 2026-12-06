@@ -108,9 +108,18 @@ extension AgentPaneCloudStart {
                                           details: nil, retryable: false, origin: "native")
         }
         guard case .setup(let family, let model) = choice else { return nil }
+        if allowsCodexDeviceLogin(for: choice) { return nil }
         // A project needs the planner's sized destination before Settings can sign in on it.
         if family == "claude", !home { return nil }
-        return Self.cloudSetupReply(family: family, model: model)
+        return Self.cloudSetupReply(family: family, model: model, machine: machine)
+    }
+
+    public func allowsCodexDeviceLogin(for choice: CloudSetup.Choice) -> Bool {
+        guard CloudSetup.family(of: harness) == "codex" else { return false }
+        switch choice {
+        case .setup(family: "codex", model: _), .fallback: return true
+        default: return false
+        }
     }
 
     private static func cloudSetupReply(family: String, model: String?, machine: String? = nil) -> [String: Any] {
@@ -130,7 +139,7 @@ extension AgentPaneCloudStart {
     }
 
     /// Whether a start the route check ended because its agent reaches no model on its machine (`refusal`:
-    /// `CloudMachineRoute.NeedsConnection` or `NeedsClaudeLogin`) runs once more, as Retry would: it carried no
+    /// `CloudMachineRoute.NeedsConnection` or `NeedsMachineLogin`) runs once more, as Retry would: it carried no
     /// connection while one of this Mac's serves its agent now (``servedNow(setup:)``), and it is not that rerun
     /// already (`rerun`). The reason is logged either way: the card's "aren't routed through the Cloud service" was
     /// the start's only trace (cmux#66059).
@@ -148,7 +157,7 @@ extension AgentPaneCloudStart {
     /// list confirms an addable connection is missing.
     @MainActor public func needsConnectionReply(_ message: String, machine: String? = nil, setup: CloudSetup) async -> [String: Any] {
         if usesMachineLogin {
-            return Self.cloudSetupReply(family: "claude", model: model, machine: self.machine)
+            return Self.cloudSetupReply(family: CloudSetup.machineLoginFamily(of: harness) ?? "claude", model: model, machine: machine ?? self.machine)
         }
         let unrouted = await setup.unrouted(harness: harness, model: model, account: account)
         let choice = if let unrouted {
@@ -169,14 +178,21 @@ extension AgentPaneCloudStart {
 extension CloudSetup {
     /// The credential for this send on the resolved machine.
     public func launchReadiness(for start: AgentPaneCloudStart, checkMachineLogin: Bool = true) async -> (choice: Choice, refusal: Refusal?) {
+        guard let family = Self.machineLoginFamily(of: start.harness) else {
+            return await launchReadiness(harness: start.harness, model: start.model, account: start.account)
+        }
         if start.usesMachineLogin {
-            let ready = checkMachineLogin ? await readyClaudeMachines(for: start) : []
-            return (ready.isEmpty ? .setup(family: "claude", model: start.model) : .claudeMachineLogin, nil)
+            let ready = checkMachineLogin ? await readyMachineLogins(agent: family, for: start) : []
+            return (ready.isEmpty ? .setup(family: family, model: start.model) : machineLoginChoice(family), nil)
         }
         let initial = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: false)
-        guard checkMachineLogin, initial.refusal != nil, start.machine != nil else { return initial }
-        let ready = await readyClaudeMachines(for: start)
-        return ready.isEmpty ? initial : (.claudeMachineLogin, nil)
+        guard checkMachineLogin, start.machine != nil else { return initial }
+        switch initial.choice {
+        case .setup, .fallback: break
+        default: return initial
+        }
+        let ready = await readyMachineLogins(agent: family, for: start)
+        return ready.isEmpty ? initial : (machineLoginChoice(family), nil)
     }
 
     public func readyClaudeMachines(for start: AgentPaneCloudStart) async -> [String] {
@@ -184,21 +200,25 @@ extension CloudSetup {
         return await readyClaudeMachines(machine: machine, environment: start.environment)
     }
 
+    public func readyMachineLogins(agent: String, for start: AgentPaneCloudStart) async -> [String] {
+        guard let machine = start.machine else { return [] }
+        return await readyMachineLogins(agent: agent, machine: machine, environment: start.environment)
+    }
+
+    private func machineLoginChoice(_ family: String) -> Choice {
+        family == "claude" ? .claudeMachineLogin : .machineLogin(family: family)
+    }
+
     /// The readiness choice and candidate machines used by the first-send planner.
     /// When `start.machine == nil`, a new Cloud chat always creates a fresh VM (cmux#68875),
     /// so existing running VMs are never probed; when a machine is pinned, it is only probed
     /// if no personal/organization/gateway route serves the agent (or machine login is explicit).
     package func plannerReadiness(for start: AgentPaneCloudStart) async -> (choice: Choice, machines: Set<String>) {
-        if start.usesMachineLogin {
-            let ready = await readyClaudeMachines(for: start)
-            return (.claudeMachineLogin, Set(ready))
+        if start.usesMachineLogin, let family = Self.machineLoginFamily(of: start.harness) {
+            let ready = await readyMachineLogins(agent: family, for: start)
+            return (machineLoginChoice(family), Set(ready))
         }
-        // The read waits out a loaded Mac's acpmux (`AcpmuxHost.readyCloudCredentialConnections`, cmux#66059).
-        let initial = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: false)
-        if initial.refusal != nil, start.machine != nil {
-            let ready = await readyClaudeMachines(for: start)
-            if !ready.isEmpty { return (.claudeMachineLogin, Set(ready)) }
-        }
-        return (initial.choice, [])
+        let (choice, _) = await launchReadiness(for: start)
+        return (choice, choice.machineLoginFamily == nil ? [] : Set([start.machine].compactMap { $0 }))
     }
 }
