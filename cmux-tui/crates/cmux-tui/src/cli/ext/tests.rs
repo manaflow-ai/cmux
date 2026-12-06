@@ -44,6 +44,21 @@ fn agent_dev_leaves_nothing_in_the_persons_cmux() {
     let mut options = person("dev --install --keep");
     dev::agent_defaults(&mut options, true, true, true);
     assert!(options.install && !options.remove_on_exit, "an agent's explicit flags win");
+    let mut options = person("dev --keep");
+    dev::agent_defaults(&mut options, true, false, true);
+    assert!(!options.install && !options.remove_on_exit, "--keep keeps a preview");
+}
+
+/// An agent still installs on purpose (Leo, 12-05: "well the whole point is
+/// that you're still able to sometimes"): `--install` alone asks on the
+/// person's own card and the copy persists past the loop.
+#[test]
+fn agent_dev_install_installs_and_persists() {
+    let Ok(Request::Dev(mut options)) = parse(&words("dev --install")) else { panic!() };
+    dev::agent_defaults(&mut options, false, true, true);
+    assert!(options.install, "the install card is asked for");
+    assert!(!options.remove_on_exit, "the installed copy stays when the loop ends");
+    assert!(dev::AGENT_KEEP_HINT.contains("--install"));
 }
 
 /// `ext remove` drops cmux's installed record too, also when an older

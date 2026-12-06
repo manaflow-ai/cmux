@@ -153,9 +153,10 @@ cmux ext: make a cmux extension and watch it change as you work.
 
 ext dev options: --build CMD (run instead of the packer), --build-timeout SECS (default 120),
   --remove-on-exit, --no-install, --keep, --install. Run by an agent (ACPMUX_SESSION_ID,
-  CLAUDECODE, CODEX_THREAD_ID, ...), ext dev loads a preview only and removes its copy on exit:
-  it never asks the person to install it and leaves nothing in their cmux; --install and --keep
-  ask for that by name.
+  CLAUDECODE, CODEX_THREAD_ID, ...), ext dev loads a preview only and removes its copy on exit,
+  so nothing stays in the person's cmux. An agent installs on purpose with --install: the same
+  install card a person gets, and the copy stays. Use it when the person asked to see or use the
+  extension, or when the work is the extension itself. --keep keeps a preview without installing.
 Docs: docs/cmux-next/extensions/dev-loop.md";
 
 /// `ext dev`'s options.

@@ -93,11 +93,13 @@ pub(super) fn agent_caller() -> bool {
     false
 }
 
-/// An agent's `ext dev` leaves nothing in the person's cmux (Leo, 2026-12-05,
-/// on a demo app an agent's `ext dev` left in his NIGHTLY's sidebar for three
-/// weeks: "this isn't supposed to be on by default right? why am i seeing
-/// this"): no install card, and its copy goes when the loop ends. `--install`
-/// and `--keep` ask for either by name.
+/// An agent's `ext dev` leaves nothing in the person's cmux by default (Leo,
+/// 2026-12-05, on a demo app an agent's `ext dev` left in his NIGHTLY's
+/// sidebar for three weeks: "this isn't supposed to be on by default right?
+/// why am i seeing this"): no install card, and its copy goes when the loop
+/// ends. An agent still installs on purpose (Leo: "well the whole point is
+/// that you're still able to sometimes"): `--install` asks on the same card a
+/// person gets and keeps the copy; `--keep` keeps a preview.
 pub(super) fn agent_defaults(
     options: &mut DevOptions,
     said_keep: bool,
@@ -110,10 +112,14 @@ pub(super) fn agent_defaults(
     if !said_install {
         options.install = false;
     }
-    if !said_keep {
+    if !said_keep && !said_install {
         options.remove_on_exit = true;
     }
 }
+
+/// The line an agent's preview ends with, so the way to keep it is in front
+/// of the agent that may need it.
+pub(super) const AGENT_KEEP_HINT: &str = "previewed only; pass --install to keep it in this app";
 
 /// Whether `apps-list` (`data`) records `app` as installed.
 pub(super) fn installed_in(data: &Value, app: &str) -> bool {
@@ -1960,6 +1966,9 @@ pub(super) fn run_watch(
                     folder.display()
                 ),
                 Err(message) => eprintln!("cmux: {message}"),
+            }
+            if !options.install && agent_caller() {
+                println!("{app}: {AGENT_KEEP_HINT}");
             }
         } else {
             println!("{app} stays in cmux (`cmux ext remove {app}` removes it)");
