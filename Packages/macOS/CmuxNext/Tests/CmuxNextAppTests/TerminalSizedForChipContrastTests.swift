@@ -44,9 +44,9 @@ import Testing
         return Mounted(window: window, scope: scope, chip: chip)
     }
 
-    private static func numbers(in chip: NSView) throws -> NSTextField {
+    private static func numbers(in chip: NSView) throws -> ChromeLabel {
         func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
-        return try #require(all(chip).compactMap { $0 as? NSTextField }.first)
+        return try #require(all(chip).compactMap { $0 as? ChromeLabel }.first)
     }
 
     /// The luminance of the label's brightest and darkest pixels in a cached drawing of the chip.
