@@ -29,20 +29,24 @@ final class TerminalNarrowGridUITests: XCTestCase {
     @MainActor func testLeavingAndReturningKeepsThePhonesWidthDark() throws { try leaveAndReturn("dark") }
     @MainActor func testLeavingAndReturningKeepsThePhonesWidthLight() throws { try leaveAndReturn("light") }
 
-    /// The tab overview and back (quick, and past the claim's 1 s release, twice), a pinch to
-    /// it, the same with the keyboard up, a swipe to the next terminal and back, and the app
-    /// in the background (short, and past the Mac's 8 s lease).
+    /// The tab overview and back (quick, around the claim's 1 s release, and past it, twice), a
+    /// pinch to it, the same with the keyboard up, the keyboard up and down, a swipe to the next
+    /// terminal and back, and the app in the background (short, and past the Mac's 8 s lease).
     @MainActor
     private func leaveAndReturn(_ look: String) throws {
         let app = launch(look: look)
         check(app, "\(look)-0-open")
 
-        zoomOut(app, hold: 0.5)
+        zoomOut(app, hold: 0.3)
         check(app, "\(look)-1-overview-quick")
-        zoomOut(app, hold: 2.5)
-        check(app, "\(look)-2-overview-1")
-        zoomOut(app, hold: 2.5)
-        check(app, "\(look)-3-overview-2")
+        for (n, hold) in [0.9, 1.1, 1.3, 2.5, 2.5].enumerated() {
+            zoomOut(app, hold: hold)
+            check(app, "\(look)-2-overview-\(n + 1)-\(hold)s")
+        }
+        // Out and back twice in a row, no wait between.
+        zoomOut(app, hold: 1.2)
+        zoomOut(app, hold: 1.2)
+        check(app, "\(look)-3-overview-twice")
 
         pinchOut(app, hold: 2.5)
         check(app, "\(look)-4-pinch")
@@ -52,40 +56,42 @@ final class TerminalNarrowGridUITests: XCTestCase {
         zoomOut(app, hold: 2.5)
         check(app, "\(look)-6-keyboard-overview")
         raiseKeyboard(app)
-        zoomOut(app, hold: 0.4)
-        check(app, "\(look)-7-keyboard-overview-quick")
+        zoomOut(app, hold: 1.1)
+        check(app, "\(look)-7-keyboard-overview-1.1s")
+        raiseKeyboard(app)
+        lowerKeyboard(app)
+        check(app, "\(look)-8-keyboard-down")
 
         page(app, forward: true)
         pause(2.5)
         page(app, forward: false)
-        check(app, "\(look)-8-next-tab-and-back")
+        check(app, "\(look)-9-next-tab-and-back")
 
         background(app, seconds: 2)
-        check(app, "\(look)-9-background")
+        check(app, "\(look)-10-background")
         background(app, seconds: 10)
-        check(app, "\(look)-10-background-past-lease")
+        check(app, "\(look)-11-background-past-lease")
 
         zoomOut(app, hold: 2.5)
-        check(app, "\(look)-11-overview-again")
+        check(app, "\(look)-12-overview-again")
     }
 
     /// Another phone shows the same terminal on a narrow screen for a while (the foldable's outer
-    /// display), then leaves: the grid is the narrow phone's while it claims, and this phone's
-    /// own width once it leaves.
+    /// display, 36 columns), then leaves: while it claims, the grid is 40 columns (no shared grid
+    /// is narrower while a view is 40 wide) and this page draws all 40; once it leaves, this
+    /// phone's own width again.
     @MainActor func testAnotherNarrowPhoneComesAndGoesDark() throws { try otherPhone("dark") }
     @MainActor func testAnotherNarrowPhoneComesAndGoesLight() throws { try otherPhone("light") }
 
     @MainActor
     private func otherPhone(_ look: String) throws {
-        let app = launch(look: look, script: "6:other=36x30;14:other=none")
+        let app = launch(look: look, script: "8:other=36x30;20:other=none")
         check(app, "\(look)-other-0-open")
-        // The narrow phone claims at 6 s: every view of the terminal is 36 wide then.
-        let narrow = waitProbe(app, timeout: 15) { $0["macScript"] == "other=36x30" && $0["termMirror"] == "36" }
-        record("\(look)-other-1-narrow-phone", probe(app), narrow)
-        shot(app, "\(look)-other-1-narrow-phone")
-        XCTAssertTrue(narrow, "the other phone's 36 columns were not drawn: \(probe(app))")
-        // It leaves at 14 s.
-        _ = waitProbe(app, timeout: 15) { $0["macScript"] == "other=none" }
+        // The narrow phone claims at 8 s.
+        _ = waitProbe(app, timeout: 15) { $0["macScript"] == "other=36x30" }
+        check(app, "\(look)-other-1-narrow-phone", columns: 40)
+        // It leaves at 20 s.
+        _ = waitProbe(app, timeout: 20) { $0["macScript"] == "other=none" }
         check(app, "\(look)-other-2-left")
         zoomOut(app, hold: 2.5)
         check(app, "\(look)-other-3-overview")
@@ -93,19 +99,39 @@ final class TerminalNarrowGridUITests: XCTestCase {
 
     // MARK: The check
 
-    /// Within 6 s, the mirror is the phone's own width and the Mac's PTY is too, and the
-    /// mirror fills the page (at least 95 % of its width).
+    /// Within 10 s the page settles, and stays for 1.5 s, at one width: the Mac's PTY is the
+    /// phone's own width (`columns`: another one), the mirror is that wide and fills the page,
+    /// the app's last frame was laid out at it, and no held still covers the screen.
     @MainActor
-    private func check(_ app: XCUIApplication, _ step: String) {
-        let ok = waitProbe(app, timeout: 6) { probe in
-            guard let phone = probe["termPhone"]?.split(separator: "x").first, let mirror = probe["termMirror"],
-                  let pty = probe["macPTY"]?.split(separator: "x").first, let pct = Int(probe["termWidthPct"] ?? "") else { return false }
-            return mirror == String(phone) && pty == phone && pct >= 95
+    private func check(_ app: XCUIApplication, _ step: String, columns: Int? = nil) {
+        // A reading taken before the page was shown again is not this step's.
+        pause(0.6)
+        func good(_ probe: [String: String]) -> Bool {
+            guard let phone = probe["termPhone"]?.split(separator: "x").first.flatMap({ Int($0) }),
+                  let mirror = Int(probe["termMirror"] ?? ""), let ghostty = probe["termGhostty"]?.split(separator: "x").first.flatMap({ Int($0) }),
+                  let pty = probe["macPTY"]?.split(separator: "x").first.flatMap({ Int($0) }),
+                  let content = probe["termContent"]?.split(separator: "x").first.flatMap({ Int($0) }),
+                  let pct = Int(probe["termWidthPct"] ?? "") else { return false }
+            let want = columns ?? phone
+            return pty == want && mirror == want && ghostty == want && content == want && probe["termFreeze"] == "0"
+                && (columns != nil || pct >= 95)
+        }
+        let deadline = Date().addingTimeInterval(10)
+        var since: Date?
+        while Date() < deadline {
+            if good(probe(app)) {
+                since = since ?? Date()
+                if Date().timeIntervalSince(since!) >= 1.5 { break }
+            } else {
+                since = nil
+            }
+            pause(0.25)
         }
         let now = probe(app)
+        let ok = good(now) && since.map { Date().timeIntervalSince($0) >= 1.5 } == true
         record(step, now, ok)
         shot(app, step)
-        XCTAssertTrue(ok, "\(step): the mirror is not the phone's width: \(now.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))")
+        XCTAssertTrue(ok, "\(step): the page did not settle at one width: \(now.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))")
     }
 
     @MainActor
@@ -165,6 +191,16 @@ final class TerminalNarrowGridUITests: XCTestCase {
             if button.waitForExistence(timeout: 0.3), button.isHittable { button.tap() }
         }
         pause(1.5)
+    }
+
+    /// The key row's keyboard key: the keyboard goes down.
+    @MainActor
+    private func lowerKeyboard(_ app: XCUIApplication) {
+        let key = app.descendants(matching: .any)["terminal.key.keyboard"]
+        if key.exists { key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        let deadline = Date().addingTimeInterval(5)
+        while app.keyboards.count > 0, Date() < deadline { pause(0.2) }
+        pause(0.5)
     }
 
     /// A swipe on the tab strip to the next tab (or back).
@@ -233,7 +269,7 @@ final class TerminalNarrowGridUITests: XCTestCase {
     }
 
     private func record(_ step: String, _ probe: [String: String], _ ok: Bool) {
-        let keys = ["termMirror", "termPhone", "termHost", "termSent", "termGhostty", "termWidthPct", "macPTY", "macScript"]
+        let keys = ["termMirror", "termPhone", "termHost", "termSent", "termGhostty", "termContent", "termFreeze", "termWidthPct", "macPTY", "macScript"]
         print("CMUX_NARROW_GRID \(step) \(keys.map { "\($0)=\(probe[$0] ?? "-")" }.joined(separator: " ")): \(ok ? "ok" : "FAIL")")
     }
 

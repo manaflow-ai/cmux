@@ -2520,10 +2520,23 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     #if DEBUG
     /// `-cmux-edge-probe`: the grids of the page on screen (TerminalNarrowGridUITests): the
     /// mirror's columns (`termMirror`, Ghostty's own `termGhostty`), the phone's grid
-    /// (`termPhone`), the Mac's grid drawn (`termHost`), the last size sent (`termSent`) and
-    /// the mirror's share of the page's width in percent (`termWidthPct`).
+    /// (`termPhone`), the Mac's grid drawn (`termHost`), the last size sent (`termSent`), the
+    /// mirror's share of the page's width in percent (`termWidthPct`), a held still over the
+    /// screen (`termFreeze`) and the grid the screen's last frame says it was laid out at
+    /// (`termContent`, the mock Mac's "laid out at CxR" line). Read every 0.5 s while the
+    /// probe is on, so a reading is never older than that.
     func probeGrids() {
-        guard EdgeSwipeProbe.enabled, view.window != nil, model.pageShown else { return }
+        guard EdgeSwipeProbe.enabled else { return }
+        if probeTimer == nil {
+            probeTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.probeGrids() }
+            }
+        }
+        guard view.window != nil, model.pageShown else { return }
+        if let text = surface.screenText(), let range = text.range(of: "laid out at ", options: .backwards) {
+            EdgeSwipeProbe.set("termContent", String(text[range.upperBound...].prefix { $0.isNumber || $0 == "x" }))
+        }
+        EdgeSwipeProbe.set("termFreeze", freezeView == nil ? "0" : "1")
         let layout = hostLayout
         EdgeSwipeProbe.set("termMirror", "\(layout.columns)")
         EdgeSwipeProbe.set("termGhostty", "\(surface.grid.columns)x\(surface.grid.rows)")
@@ -2533,6 +2546,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let width = view.bounds.width - 2 * Self.sidePadding
         EdgeSwipeProbe.set("termWidthPct", width > 0 ? "\(Int((layout.surfaceWidth / width * 100).rounded()))" : "-")
     }
+    #endif
+
+    #if DEBUG
+    private var probeTimer: Timer?
     #endif
 
     private var maxOffsetY: CGFloat {

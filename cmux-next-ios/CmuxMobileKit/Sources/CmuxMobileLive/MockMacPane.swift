@@ -17,6 +17,11 @@ import Foundation
 /// changes the Mac's pane (`none`: not on screen) or a second phone's claim (`other`, the
 /// foldable's narrow outer display) that many seconds after the first attach.
 ///
+/// The link is a real one's: each request reaches the Mac and each line reaches the phone
+/// `-cmux-mobile-mock-mac-latency-ms` later (120 ms by default), in order. A resize reaches
+/// the app as a real one does: the `resized` replay is the screen the app drew at the old
+/// grid, and the app draws its new frame at the new grid 80 ms later.
+///
 /// With `-cmux-edge-probe`, the PTY's grid of the terminal a phone claimed last is `macPTY`
 /// and each surface's is `macPTY<surface>` (EdgeSwipeProbe).
 final class MockMacPane: @unchecked Sendable {
@@ -55,11 +60,19 @@ final class MockMacPane: @unchecked Sendable {
     private var claimedSurface: Int?
     private var tick = 0
     private var timer: DispatchSourceTimer?
+    /// The grid each surface's app last drew its frame at (the replay's layout).
+    private var drawn: [Int: Grid] = [:]
+    /// One direction of the link each way: lines in order, `latency` late.
+    private let wire = DispatchQueue(label: "mock-mac-pane.wire")
+    private let latency: Double
+    private var lastDeadline = DispatchTime.now()
 
     init() {
         let defaults = UserDefaults.standard
         let paneText = defaults.string(forKey: "cmux-mobile-mock-mac-pane")
         pane = paneText == "none" ? nil : Grid.parse(paneText) ?? Grid(columns: 36, rows: 14)
+        let ms = defaults.object(forKey: "cmux-mobile-mock-mac-latency-ms") == nil ? 120 : defaults.integer(forKey: "cmux-mobile-mock-mac-latency-ms")
+        latency = Double(max(0, ms)) / 1000
         for step in (defaults.string(forKey: "cmux-mobile-mock-mac-script") ?? "").split(separator: ";") {
             let parts = step.split(separator: ":")
             guard parts.count == 2, let at = Double(parts[0]) else { continue }
@@ -86,9 +99,24 @@ final class MockMacPane: @unchecked Sendable {
         }
         channel.onSend = { [weak self, weak channel] line in
             guard let self, let channel else { return }
-            self.request(line, on: channel)
+            self.later { self.request(line, on: channel) }
         }
         return channel
+    }
+
+    /// `work` a link's latency from now, after everything scheduled before it.
+    private func later(_ extra: Double = 0, _ work: @escaping @Sendable () -> Void) {
+        let deadline: DispatchTime = lock.withLock {
+            let at = max(DispatchTime.now() + latency + extra, lastDeadline + .microseconds(1))
+            lastDeadline = at
+            return at
+        }
+        wire.asyncAfter(deadline: deadline, execute: work)
+    }
+
+    /// Lines to the phone, a link's latency from now.
+    private func send(_ channel: FloodChannel, _ lines: [Data]) {
+        later { channel.push(lines) }
     }
 
     /// Another phone shows the terminal (`grid`) or stops (nil), or the Mac's pane changes.
@@ -123,10 +151,10 @@ final class MockMacPane: @unchecked Sendable {
         let size = (object["cols"] as? Int).flatMap { columns in (object["rows"] as? Int).map { Grid(columns: columns, rows: $0) } }
         switch cmd {
         case "identify":
-            channel.push([reply(["capabilities": ["attach-initial-size", "size-lease-v2", "size-lease-v1", "shared-sizing-v1"]])])
+            send(channel, [reply(["capabilities": ["attach-initial-size", "size-lease-v2", "size-lease-v1", "shared-sizing-v1"]])])
         case "attach-surface":
-            guard let surface else { return channel.push([reply([:])]) }
-            let (grid, state, participant, changed): (Grid, [String: Any], String, Bool) = lock.withLock {
+            guard let surface else { return send(channel, [reply([:])]) }
+            let (grid, state, participant, changed, layout): (Grid, [String: Any], String, Bool, Grid) = lock.withLock {
                 let viewer = viewers[channel.id]
                 viewer?.surfaces.insert(surface)
                 if let size {
@@ -137,36 +165,37 @@ final class MockMacPane: @unchecked Sendable {
                 let changed = recompute(surface)
                 // crash-allow: recompute set it
                 let grid = ptys[surface]!
-                return (grid, sizeState(surface), viewer?.id ?? "phone", changed)
+                return (grid, sizeState(surface), viewer?.id ?? "phone", changed, drawn[surface] ?? grid)
             }
-            channel.push([
+            send(channel, [
                 Self.line(["event": "vt-state", "surface": surface, "cols": grid.columns, "rows": grid.rows,
-                           "data": Data(Self.frame(grid, tick: 0, replay: true).utf8).base64EncodedString()]),
+                           "data": Data(Self.replay(layout, in: grid, tick: 0).utf8).base64EncodedString()]),
                 reply(["lease": "mock-\(surface)", "participant": participant, "size_state": state]),
             ])
             if changed { announce(surface, except: channel.id) }
+            if changed || layout != grid { repaint(surface) }
             probe(surface)
             startScript()
         case "resize-surface":
-            guard let surface, let size else { return channel.push([reply([:])]) }
+            guard let surface, let size else { return send(channel, [reply([:])]) }
             let changed: Bool = lock.withLock {
                 viewers[channel.id]?.claims[surface] = (size, Date())
                 claimedSurface = surface
                 return recompute(surface)
             }
-            channel.push([reply(["accepted": true, "reservation_id": NSNull(), "outcome": "applied"])])
+            send(channel, [reply(["accepted": true, "reservation_id": NSNull(), "outcome": "applied"])])
             if changed { announce(surface) }
             probe(surface)
         case "release-surface-size":
-            guard let surface else { return channel.push([reply([:])]) }
+            guard let surface else { return send(channel, [reply([:])]) }
             let changed: Bool = lock.withLock {
                 viewers[channel.id]?.claims[surface] = nil
                 return recompute(surface)
             }
-            channel.push([reply([:])])
+            send(channel, [reply([:])])
             if changed { announce(surface) }
         default:
-            channel.push([reply([:])])
+            send(channel, [reply([:])])
         }
     }
 
@@ -214,31 +243,48 @@ final class MockMacPane: @unchecked Sendable {
                 "reason": "smallest", "owners": owners, "policy": ["mode": "smallest"], "participants": participants]
     }
 
-    /// Tells every phone attached to `surface` its new grid (a `resized` with the
-    /// replay, then the size state), a round trip after the request, as the daemon does.
+    /// Tells every phone attached to `surface` its new grid, as the daemon does: a `resized`
+    /// whose replay is the screen the app drew at its old grid, then the size state; the app
+    /// draws its new frame 80 ms later.
     private func announce(_ surface: Int, except: UInt32? = nil) {
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self else { return }
-            let (grid, state, channels): (Grid?, [String: Any], [FloodChannel]) = self.lock.withLock {
-                (self.ptys[surface], self.sizeState(surface),
-                 self.viewers.values.filter { $0.surfaces.contains(surface) && $0.channel.id != except }.map(\.channel))
-            }
-            guard let grid else { return }
-            let replay = Data(Self.frame(grid, tick: self.lock.withLock { self.tick }, replay: true).utf8).base64EncodedString()
-            for channel in channels {
-                channel.push([
-                    Self.line(["event": "resized", "surface": surface, "cols": grid.columns, "rows": grid.rows, "replay": replay]),
-                    Self.line(["event": "size-state", "surface": surface, "state": state, "self_participant": "phone-\(channel.id)"]),
-                ])
-            }
-            self.probe(surface)
+        let (grid, layout, state, channels): (Grid?, Grid?, [String: Any], [FloodChannel]) = lock.withLock {
+            (ptys[surface], drawn[surface], sizeState(surface),
+             viewers.values.filter { $0.surfaces.contains(surface) && $0.channel.id != except }.map(\.channel))
+        }
+        guard let grid else { return }
+        let replay = Data(Self.replay(layout ?? grid, in: grid, tick: lock.withLock { tick }).utf8).base64EncodedString()
+        for channel in channels {
+            send(channel, [
+                Self.line(["event": "resized", "surface": surface, "cols": grid.columns, "rows": grid.rows, "replay": replay]),
+                Self.line(["event": "size-state", "surface": surface, "state": state, "self_participant": "phone-\(channel.id)"]),
+            ])
+        }
+        repaint(surface)
+        probe(surface)
+    }
+
+    /// The app's answer to a new grid (SIGWINCH): its frame at the PTY's grid, 80 ms later.
+    private func repaint(_ surface: Int) {
+        later(0.08) { [weak self] in self?.draw(surface, clear: true) }
+    }
+
+    /// The app draws a frame at the PTY's grid now; every phone attached to `surface` gets it.
+    private func draw(_ surface: Int, clear: Bool) {
+        let (grid, tick, channels): (Grid?, Int, [FloodChannel]) = lock.withLock {
+            drawn[surface] = ptys[surface]
+            return (ptys[surface], tick, viewers.values.filter { $0.surfaces.contains(surface) }.map(\.channel))
+        }
+        guard let grid else { return }
+        let data = Data(((clear ? "\u{1B}[2J" : "") + Self.frame(grid, tick: tick, replay: false)).utf8).base64EncodedString()
+        for channel in channels {
+            channel.push([Self.line(["event": "output", "surface": surface, "data": data])])
         }
     }
 
     /// Leases and closed channels end their claims; the app redraws.
     private func heartbeat() {
         let now = Date()
-        let (changed, redraws): ([Int], [(FloodChannel, Int, Grid, Int)]) = lock.withLock {
+        let (changed, surfaces): ([Int], Set<Int>) = lock.withLock {
             tick += 1
             var touched = Set<Int>()
             for (id, viewer) in viewers {
@@ -253,18 +299,11 @@ final class MockMacPane: @unchecked Sendable {
                 }
             }
             let changed = touched.filter { recompute($0) }
-            var redraws: [(FloodChannel, Int, Grid, Int)] = []
-            for viewer in viewers.values {
-                for surface in viewer.surfaces {
-                    if let grid = ptys[surface] { redraws.append((viewer.channel, surface, grid, tick)) }
-                }
-            }
-            return (Array(changed), redraws)
+            return (Array(changed), Set(viewers.values.flatMap(\.surfaces)))
         }
         for surface in changed { announce(surface) }
-        for (channel, surface, grid, tick) in redraws {
-            channel.push([Self.line(["event": "output", "surface": surface,
-                                     "data": Data(Self.frame(grid, tick: tick, replay: false).utf8).base64EncodedString()])])
+        for surface in surfaces where !changed.contains(surface) {
+            later { [weak self] in self?.draw(surface, clear: false) }
         }
     }
 
@@ -282,7 +321,7 @@ final class MockMacPane: @unchecked Sendable {
     /// A full-screen agent's frame laid out at `grid`, as Claude Code draws it: the
     /// transcript's last lines, "Jump to bottom" centered, a rule, the prompt, a rule,
     /// the mode line. Each row is placed absolutely and cleared to its end.
-    static func frame(_ grid: Grid, tick: Int, replay: Bool) -> String {
+    static func frame(_ grid: Grid, tick: Int, replay: Bool, says: Grid? = nil) -> String {
         let width = grid.columns
         let words = ("I read the sizing code and found why the terminal on the phone drew a narrow grid "
             + "after the tab overview, while the Mac's pane kept the phone's width. The fix keeps the "
@@ -308,7 +347,7 @@ final class MockMacPane: @unchecked Sendable {
             "❯ ",
             "\u{1B}[2m" + rule + "\u{1B}[0m",
             "  \u{1B}[31m▸▸ bypass permissions on\u{1B}[0m (shift+tab to cycle)",
-            "\u{1B}[2m\(spinner) laid out at \(grid.columns)x\(grid.rows)\u{1B}[0m",
+            "\u{1B}[2m\(spinner) laid out at \((says ?? grid).columns)x\((says ?? grid).rows)\u{1B}[0m",
         ]
         var rows = transcript + [""] + bottom
         if rows.count > grid.rows { rows = Array(rows.suffix(grid.rows)) }
@@ -319,6 +358,12 @@ final class MockMacPane: @unchecked Sendable {
         }
         out += "\u{1B}[\(grid.rows - 3);3H"
         return out
+    }
+
+    /// The daemon's replay after a resize: the app's last frame (laid out at `layout`) in the
+    /// new grid, cut at its right edge (the alternate screen does not reflow).
+    static func replay(_ layout: Grid, in grid: Grid, tick: Int) -> String {
+        "\u{1B}[?7l" + frame(Grid(columns: layout.columns, rows: grid.rows), tick: tick, replay: true, says: layout) + "\u{1B}[?7h"
     }
 
     static func line(_ object: [String: Any]) -> Data {
