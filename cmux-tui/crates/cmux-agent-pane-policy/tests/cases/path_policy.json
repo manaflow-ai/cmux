@@ -2286,6 +2286,43 @@
      "path": "$T/root/a"
     }
    }
+  },
+  {
+   "name": "a project-less start from a page no workspace holds uses the no-workspace agent home",
+   "scope": {
+    "roots": [],
+    "home": "$T/home",
+    "agent_home": {
+     "base": "$R/agents",
+     "workspace": "no-workspace"
+    }
+   },
+   "expect": {
+    "used": [],
+    "notes": [],
+    "params": {
+     "cwd": "$R/agents/no-workspace",
+     "_meta": {
+      "acpmux": {
+       "harness": "claude"
+      }
+     }
+    },
+    "unchanged": false
+   },
+   "frame": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "session/new",
+    "params": {
+     "_meta": {
+      "acpmux": {
+       "harness": "claude",
+       "noProject": true
+      }
+     }
+    }
+   }
   }
  ]
 }
