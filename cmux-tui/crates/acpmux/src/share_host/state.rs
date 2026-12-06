@@ -350,6 +350,18 @@ pub(crate) fn device_hub_of(host: &str) -> Option<Value> {
     RUNNING.get()?.device_hub_of(host)
 }
 
+/// The joined device currently signed in and serving on the hub.
+#[cfg(all(target_os = "macos", feature = "hub-carrier"))]
+pub(super) fn online_host() -> Option<(&'static Shared, String)> {
+    let shared = RUNNING.get()?;
+    if shared.link().state != "online" {
+        return None;
+    }
+    let hub = shared.hub();
+    hub.user_id()?;
+    Some((shared, hub.device.id.clone()))
+}
+
 /// `share-host status` in this daemon: the running host's, or why it does not run.
 /// A status that says the join keeps the host from running is read against the join now: when the
 /// machine has joined since, the daemon's check runs at once and the answer says it starts.

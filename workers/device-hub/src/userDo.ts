@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { base64Decode, isValidDeviceKey, keyFingerprint, lowSHex, sha256Hex } from "./crypto";
+import { base64, base64Decode, isValidDeviceKey, keyFingerprint, lowSHex, sha256Hex } from "./crypto";
 import { DEVICE_ID, REPLAY_WINDOW_MS, checkDeviceSignature, readDeviceHeaders } from "./deviceAuth";
 import { relayEntitlement } from "./billing";
 import {
@@ -352,9 +352,10 @@ function screenShareOf(d: DeviceRow): Record<string, unknown> | null {
 
 /**
  * A device's report of its own screen sharing status, kept to the fields a row reads: `state`,
- * `missing`, `holder`, `session`, `osVersion`, `checkedAtMs`, `detail`. Anything else is refused.
+ * `missing`, `holder`, `session`, `osVersion`, `checkedAtMs`, `detail`, and the joined Mac's
+ * optional `daemonId` for directing a grant request to its Consent carrier.
  */
-export function screenShareReport(body: Record<string, unknown>): Record<string, unknown> {
+export function screenShareReport(body: Record<string, unknown>, joinedMac: boolean): Record<string, unknown> {
   const state = body.state;
   if (typeof state !== "string" || !SCREEN_SHARE_STATES.includes(state)) throw badRequest(`state must be one of ${SCREEN_SHARE_STATES.join(", ")}`);
   const missing = body.missing ?? [];
@@ -371,6 +372,13 @@ export function screenShareReport(body: Record<string, unknown>): Record<string,
   };
   const checkedAtMs = body.checkedAtMs;
   if (!Number.isSafeInteger(checkedAtMs) || (checkedAtMs as number) < 0) throw badRequest("checkedAtMs must be a time in ms");
+  const daemonId = joinedMac ? body.daemonId : undefined;
+  if (daemonId !== undefined && (
+    typeof daemonId !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(daemonId) ||
+    base64(base64Decode(daemonId)) !== daemonId
+  )) {
+    throw badRequest("daemonId must be a standard base64-encoded 32-byte public key");
+  }
   return {
     schema: "cmux.screen-share.status/1",
     state,
@@ -380,6 +388,7 @@ export function screenShareReport(body: Record<string, unknown>): Record<string,
     osVersion: text(body.osVersion, "osVersion", 64),
     checkedAtMs,
     detail: text(body.detail, "detail", 300),
+    daemonId,
   };
 }
 
@@ -767,7 +776,7 @@ export class UserDO extends DurableObject<Env> {
       if (n === 2 && m === "PATCH") return this.renameDevice(b!, this.parse(raw));
       if (n === 2 && m === "DELETE") return this.removeDevice(b!);
       if (n === 3 && d === "mac-screen" && m === "PUT") return this.setSharing(me, b!, this.parse(raw));
-      if (n === 3 && d === "screen-share" && m === "PUT") return this.reportScreenShare(me, b!, this.parse(raw));
+      if (n === 3 && d === "screen-share" && m === "PUT") return this.reportScreenShare(me, b!, this.parse(raw), c.scope);
       if (n === 3 && d === "sign-out" && m === "POST") return this.signOut(me, b!);
       if (n === 3 && d === "share-approval" && m === "POST") return this.carryApproval(me, b!, this.parse(raw), c, SHARE_APPROVAL_VERSION, "share.approval");
       if (n === 3 && d === "control-approval" && m === "POST") return this.carryApproval(me, b!, this.parse(raw), c, CONTROL_APPROVAL_VERSION, "control.approval");
@@ -1047,13 +1056,13 @@ export class UserDO extends DurableObject<Env> {
   }
 
   /** A host's own screen sharing status (`cmux.screen-share.status/1`), for every row that lists it. */
-  private reportScreenShare(me: DeviceRow, id: string, body: Record<string, unknown>): Response {
+  private reportScreenShare(me: DeviceRow, id: string, body: Record<string, unknown>, scope: CallContext["scope"]): Response {
     if (id !== me.id) {
       this.liveDevice(id);
       throw new ApiError(403, "not_host", "only the device itself reports its screen sharing status");
     }
     if (!HOST_PLATFORMS.includes(me.platform)) throw new ApiError(403, "not_host", "only a Mac or a Linux desktop shares its screen");
-    const report = JSON.stringify(screenShareReport(body));
+    const report = JSON.stringify(screenShareReport(body, scope === "machine" && me.platform === "macos"));
     if (report !== me.screen_share) {
       this.sql.exec("UPDATE devices SET screen_share = ? WHERE id = ?", report, id);
       this.broadcast({ type: "devices.changed" });
