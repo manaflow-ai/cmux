@@ -1158,6 +1158,9 @@ fn acpmux_endpoint(target: &AcpmuxTarget) -> Result<(String, Option<String>), Re
 
 /// How long the `acpmux` service waits for the app to report a new endpoint.
 const ACPMUX_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+/// How long a phone's new `acpmux` channel waits for the app to hand over that phone's own
+/// credential before it opens on the dashboard token (`acpmux`).
+pub(crate) const PHONE_CREDENTIAL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub(crate) type AcpmuxSocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -1169,7 +1172,10 @@ pub(crate) async fn connect_acpmux(target: &AcpmuxTarget) -> Result<AcpmuxSocket
 
 /// `connect_acpmux` with `credential` (a phone's own acpmux credential) in place of the
 /// dashboard token.
-async fn connect_acpmux_as(target: &AcpmuxTarget, credential: Option<&str>) -> Result<AcpmuxSocket, Refusal> {
+pub(crate) async fn connect_acpmux_as(
+    target: &AcpmuxTarget,
+    credential: Option<&str>,
+) -> Result<AcpmuxSocket, Refusal> {
     let (url, token) = acpmux_endpoint(target)?;
     let token = credential.map(str::to_owned).or(token);
     let mut request = url.into_client_request().map_err(|e| Refusal::new("unavailable", e.to_string()))?;
@@ -1202,12 +1208,16 @@ async fn connect_acpmux_as(target: &AcpmuxTarget, credential: Option<&str>) -> R
 /// `acpmux`: splice to the acpmux loopback WebSocket. One link data frame
 /// carries one WebSocket text message in each direction.
 ///
-/// A phone the app gave its own acpmux credential (`control::phone_credential`) connects
-/// with it, so acpmux knows which phone it is (still a Web connection, with every Web
-/// rule). What `acpmux_policy` refuses then goes on marked, and acpmux runs it only when
-/// that phone's Full-access setting (Settings > Devices on the Mac, off by default)
-/// covers it. Without a credential, or when acpmux refuses it, the dashboard token and
-/// the refusal here stay as they were.
+/// The phone connects with its own acpmux credential (`control::phone_credential`), so acpmux
+/// knows which phone it is and gives it what that phone's Full-access setting (Settings >
+/// Devices on the Mac, on by default for a phone) allows. hostd forwards the phone's requests
+/// as they are: no mode, option or prompt is refused here (T45, Aziz, 2026-12-06: "remove every
+/// single thing that blocks the phone from doing something on the mac").
+///
+/// A channel that opens before the app has handed over the phone's credential waits for it, at
+/// most [`PHONE_CREDENTIAL_WAIT`] (supervised only: nothing else hands one over). Without one
+/// it runs on the dashboard token, and the moment the phone's credential arrives the channel
+/// ends, so the phone opens it again as itself (`AcpmuxHub.onDown` reopens it at once).
 async fn acpmux(
     config: &ServiceConfig,
     peer: &Peer,
@@ -1220,12 +1230,25 @@ async fn acpmux(
     {
         return Err(Refusal::new("forbidden", "session exposure state is unavailable"));
     }
-    let credential = control::phone_credential(&peer.device_id);
+    // Subscribed before the credential is read, so one handed over after it is heard.
+    let mut credentials = control::phone_credentials_changed();
+    let credential = if control::enabled() {
+        control::wait_for_phone_credential(&peer.device_id, PHONE_CREDENTIAL_WAIT).await
+    } else {
+        control::phone_credential(&peer.device_id)
+    };
     let own = match credential.as_deref() {
         Some(credential) => connect_acpmux_as(&config.acpmux, Some(credential)).await.ok(),
         None => None,
     };
     let as_phone = own.is_some();
+    if !as_phone {
+        tracing::warn!(
+            phone = %peer.device_id,
+            refused = credential.is_some(),
+            "acpmux channel on the dashboard token: this phone's own credential is not here yet"
+        );
+    }
     let socket = match own {
         Some(socket) => socket,
         None => connect_dashboard(&config.acpmux).await?,
@@ -1234,14 +1257,23 @@ async fn acpmux(
     // The phone reads compressed envelopes (`link_deflate.rs`, CMUX-563).
     let deflate = crate::link_deflate::asked(args);
     let mut message = MessageAssembler::default();
+    let mut listening = !as_phone;
     let mut exposure = peer.session_exposure.clone();
     let mut bound_sessions = HashSet::<String>::new();
     let mut pending_new = HashSet::<String>::new();
     let mut server_reply_ids = std::collections::HashMap::<String, String>::new();
-    // A second connection of hostd's own, for `_acpmux/info` (the mode check).
-    let mut side: Option<AcpmuxSocket> = None;
     loop {
         tokio::select! {
+            // On the dashboard token: the phone's own credential (a new one, not the one acpmux
+            // just refused) ends the channel, and the phone opens it again as itself.
+            handed = credentials.changed(), if listening => {
+                if handed.is_err() { listening = false; continue; }
+                let now = control::phone_credential(&peer.device_id);
+                if now.is_some() && now != credential {
+                    tracing::info!(phone = %peer.device_id, "the phone's own acpmux credential arrived: reopening its channel");
+                    break;
+                }
+            }
             changed = async {
                 let Some(exposure) = exposure.as_mut() else { std::future::pending().await };
                 exposure.changed().await
@@ -1284,32 +1316,6 @@ async fn acpmux(
                     // keep a live channel's exposure alive.
                     for (_, session) in crate::acpmux_policy::request_targets(&text) {
                         bound_sessions.insert(session.clone());
-                    }
-                    // An agent a phone drives stays in a mode that asks
-                    // (`acpmux_policy`): a refused mode set is answered here.
-                    let refused = match crate::acpmux_policy::refusal(&text) {
-                        Some(answer) => Some(answer),
-                        None => match crate::acpmux_policy::controlled_session(&text) {
-                            Some((id, session)) => {
-                                let mode = current_mode(&config.acpmux, &mut side, &session).await;
-                                crate::acpmux_policy::mode_refusal(&id, mode.as_deref())
-                            }
-                            None => None,
-                        },
-                    };
-                    // On the phone's own credential acpmux decides by its Full-access setting.
-                    let (text, refused) = match (refused, as_phone) {
-                        (Some(answer), true) => match crate::acpmux_policy::marked(&text) {
-                            Some(marked) => (marked, None),
-                            None => (text, Some(answer)),
-                        },
-                        (refused, _) => (text, refused),
-                    };
-                    if let Some(answer) = refused {
-                        if sender.send(Bytes::from(answer.into_bytes())).await.is_err() {
-                            break;
-                        }
-                        continue;
                     }
                     let latest = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
                     if !latest.available || bound_sessions.iter().any(|session| latest.blocked.contains(session))
@@ -1377,44 +1383,6 @@ async fn connect_dashboard(target: &AcpmuxTarget) -> Result<AcpmuxSocket, Refusa
         }
         (Err(refusal), _) => Err(refusal),
     }
-}
-
-/// A session's current mode (`_acpmux/info` `currentModeId`) over hostd's own
-/// side connection, opened on first use; None when acpmux does not say in 5 s
-/// (acpmux's own remote guard then decides alone).
-async fn current_mode(
-    target: &AcpmuxTarget,
-    side: &mut Option<AcpmuxSocket>,
-    session: &str,
-) -> Option<String> {
-    let ask = async {
-        if side.is_none() {
-            *side = Some(connect_acpmux(target).await.ok()?);
-        }
-        let socket = side.as_mut()?;
-        let request = serde_json::json!({"jsonrpc": "2.0", "id": "cmux-mobile-mode", "method": "_acpmux/info", "params": {"sessionId": session}});
-        socket.send(Message::Text(request.to_string().into())).await.ok()?;
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(text) = frame else { continue };
-            let Ok(reply) = serde_json::from_str::<Value>(&text) else { continue };
-            if reply.get("id") != Some(&serde_json::json!("cmux-mobile-mode")) {
-                continue;
-            }
-            let result = reply.get("result")?;
-            return result
-                .get("currentModeId")
-                .or_else(|| result.pointer("/modes/currentModeId"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-        }
-        None
-    };
-    let mode = tokio::time::timeout(std::time::Duration::from_secs(5), ask).await.ok().flatten();
-    if mode.is_none() {
-        // A broken or slow side connection is opened again next time.
-        *side = None;
-    }
-    mode
 }
 
 /// The error a phone gets for a message whose session could not be resolved (a slow or
