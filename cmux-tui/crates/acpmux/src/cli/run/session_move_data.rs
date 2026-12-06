@@ -596,9 +596,29 @@ try:
             result = int(status)
 finally:
     if remote:
-        # No poll/wait has reaped this owned group leader, even if it died.
-        try: os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError: pass
+        # The unreaped leader reserves this group id. A group signal can miss
+        # a concurrent fork on Darwin, so drain live members before reaping it.
+        cleanup_deadline = time.monotonic() + 5
+        while True:
+            try: os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+            # Numeric -g selects the new session on Linux and group on Darwin;
+            # force Darwin's documented selector, not BSD compatibility mode.
+            # This owned leader starts both, and rsync stays in that group.
+            remaining = cleanup_deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError('lane-data child cleanup timed out')
+            members = subprocess.run(['ps', '-o', 'stat=', '-g', str(child.pid)],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     env=dict(os.environ, COMMAND_MODE='unix2003'),
+                                     timeout=min(1, remaining), check=False)
+            if members.returncode not in (0, 1) or members.stderr:
+                raise RuntimeError('cannot verify lane-data child cleanup')
+            if not any(not row.startswith(b'Z') for row in members.stdout.split()):
+                break
+            if time.monotonic() >= cleanup_deadline:
+                raise RuntimeError('lane-data child cleanup timed out')
+            time.sleep(0.01)
     elif result is None or result:
         # Local children share Endpoint's group so cancellation kills them too.
         os.killpg(os.getpgrp(), signal.SIGKILL)
