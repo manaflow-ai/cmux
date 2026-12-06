@@ -43,12 +43,12 @@ public final class ConversationComposeViewController: UIViewController {
     private var existingKey: [String] = []
     private let composerContainer = ComposerHostView()
     private var composerHeight: NSLayoutConstraint?
-    /// The list starts under To: (or the refusal line) and ends at the composer, or at the keyboard
-    /// while the composer hides (``updateListFrame()``): nothing scrolls behind either bar.
-    private var listUnderField: NSLayoutConstraint?
-    private var listUnderNotice: NSLayoutConstraint?
-    private var listAboveComposer: NSLayoutConstraint?
-    private var listAboveKeyboard: NSLayoutConstraint?
+    /// The transcript of the conversation under To: (``existingConversation``), whose top edge runs
+    /// under To: and the title while the list is hidden.
+    private weak var embeddedScroll: UIScrollView?
+    /// `UIScrollEdgeElementContainerInteraction`s (iOS 26) on To: and, while it shows, the refusal
+    /// line: the top of the list or the transcript blurs out under them (``updateEdgeEffects()``).
+    private var topEdgeInteractions: [UIInteraction] = []
     /// The docked keyboard's top edge: the composer sits on it.
     private var keyboardDock: MobileKeyboardDock?
     /// The composer's record button: tap for the hold hint, hold to record, the recording sent as
@@ -173,11 +173,14 @@ public final class ConversationComposeViewController: UIViewController {
         suggestionsTable.separatorInset = UIEdgeInsets(top: 0, left: ComposeSuggestionCell.textLeading, bottom: 0,
                                                        right: ComposeMetrics.iOS27 ? 20 : 0)
         suggestionsTable.keyboardDismissMode = .none
-        // Rows scrolling out at the list's top and bottom soften with UIKit's own scroll edge
-        // effect (never a drawn blur), so the list never ends in a hard cut.
+        // The list runs from the sheet's top to the keyboard, under the title, To: and the message
+        // bar; its insets (``updateListInsets()``) start the rows under To: and end them above the bar.
+        suggestionsTable.contentInsetAdjustmentBehavior = .never
+        // Rows scrolling under the bars soften with UIKit's own scroll edge effect (never a drawn
+        // blur), as Messages' list does: To: and the bar are its edge elements (``installEdgeEffects()``).
         if #available(iOS 26.0, *) {
-            suggestionsTable.topEdgeEffect.style = .soft
-            suggestionsTable.bottomEdgeEffect.style = .soft
+            suggestionsTable.topEdgeEffect.style = Self.edgeStyle
+            suggestionsTable.bottomEdgeEffect.style = Self.edgeStyle
         }
         suggestionsTable.backgroundColor = ConversationTheme.background
         suggestionsTable.isHidden = true
@@ -186,7 +189,6 @@ public final class ConversationComposeViewController: UIViewController {
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.suggestionsTable.reloadData()
         }
-        view.addSubview(suggestionsTable)
 
         existingContainer.translatesAutoresizingMaskIntoConstraints = false
         existingContainer.clipsToBounds = true
@@ -194,6 +196,9 @@ public final class ConversationComposeViewController: UIViewController {
         existingContainer.accessibilityIdentifier = "conversation.compose.existing"
         // Under the To: field and the list, so neither is ever covered.
         view.insertSubview(existingContainer, at: 0)
+        // Over the conversation under To: (typed text lists matches over it), under everything
+        // else: the refusal line, To: and the message bar float over the rows.
+        view.insertSubview(suggestionsTable, aboveSubview: existingContainer)
 
         recipientField.translatesAutoresizingMaskIntoConstraints = false
         recipientField.delegate = self
@@ -233,8 +238,10 @@ public final class ConversationComposeViewController: UIViewController {
             serviceSubtitle.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             serviceSubtitle.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
+            suggestionsTable.topAnchor.constraint(equalTo: view.topAnchor),
             suggestionsTable.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             suggestionsTable.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            suggestionsTable.bottomAnchor.constraint(equalTo: keyboard.guide.topAnchor),
 
             // From the sheet's top: the transcript scrolls under To: and the title, behind the
             // system's scroll edge effect (the conversation starts below the field).
@@ -254,11 +261,7 @@ public final class ConversationComposeViewController: UIViewController {
             composerHeight,
         ])
 
-        listUnderField = suggestionsTable.topAnchor.constraint(equalTo: recipientField.bottomAnchor, constant: 8)
-        listUnderNotice = suggestionsTable.topAnchor.constraint(equalTo: notice.bottomAnchor, constant: 8)
-        listAboveComposer = suggestionsTable.bottomAnchor.constraint(equalTo: composerContainer.topAnchor)
-        listAboveKeyboard = suggestionsTable.bottomAnchor.constraint(equalTo: keyboard.guide.topAnchor)
-        updateListFrame()
+        installEdgeEffects()
         session.onChange = { [weak self] change in self?.sessionDidChange(change) }
         sessionDidChange(.recipients)
         // The listing's rows were made before this handler was set: show them now.
@@ -285,19 +288,76 @@ public final class ConversationComposeViewController: UIViewController {
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         keyboardDock?.refresh()
+        updateListInsets()
     }
 
-    /// The list starts under To:, or under the refusal line while it shows (the Mac's
-    /// `HomeNewMessageView` lays its list under the notice, so the Chiefs never hide it), and ends
-    /// at the composer while it shows, else at the keyboard.
-    private func updateListFrame() {
-        guard let listUnderField, let listUnderNotice, let listAboveComposer, let listAboveKeyboard else { return }
-        let top = notice.isHidden ? listUnderField : listUnderNotice
-        let bottom = composerContainer.isHidden ? listAboveKeyboard : listAboveComposer
-        // The outgoing pair goes first, so two tops (or bottoms) are never active together.
-        NSLayoutConstraint.deactivate([listUnderField, listUnderNotice, listAboveComposer, listAboveKeyboard]
-            .filter { $0 !== top && $0 !== bottom })
-        NSLayoutConstraint.activate([top, bottom])
+    /// The rows start 8 pt under To:, or under the refusal line while it shows (the Mac's
+    /// `HomeNewMessageView` lays its list under the notice, so the Chiefs never hide it), and end
+    /// at the message bar while it shows, else at the keyboard. The list itself runs under all of
+    /// them, so rows scroll under the bars into their scroll edge effect.
+    private func updateListInsets() {
+        let topBar = notice.isHidden ? recipientField.frame.maxY : notice.frame.maxY
+        let rows = ComposeListInsets(list: suggestionsTable.frame, topBarBottom: topBar,
+                                     bottomBarTop: composerContainer.isHidden ? nil : composerContainer.frame.minY)
+        let insets = UIEdgeInsets(top: rows.top, left: 0, bottom: rows.bottom, right: 0)
+        let table = suggestionsTable
+        guard table.contentInset != insets else { return }
+        // A list at rest stays at rest under a To: that grew or shrank; a scrolled one keeps its rows.
+        let atRest = table.contentOffset.y <= -table.contentInset.top + 0.5
+        table.contentInset = insets
+        table.verticalScrollIndicatorInsets = insets
+        if atRest { table.contentOffset.y = -insets.top }
+    }
+
+    /// The style of the list's edges under To: and the message bar, and of a conversation's under
+    /// To:. iOS 27: the automatic style, a navigation bar's. Apple's guidance: "Prefer the automatic
+    /// scroll edge effect style. Where possible, use the default automatic style of the scroll edge
+    /// effect" (HIG, Scroll views). To: and the bar are glass capsules with their text inside the
+    /// glass, and UIKit ends an edge under glass alone at the glass's middle in either style; within
+    /// that, the automatic style fades the rows further than the soft one (iOS 27.2, iPhone 16e and
+    /// 17 Pro Max, light and dark: 0.15-0.26 of the rows showed just over To: against 0.36-0.51,
+    /// 0.65-0.84 over To:'s upper half against 0.88-0.98, 0.40-0.67 under the bar's lower half
+    /// against 0.59-0.84). iOS 26 keeps the soft style (not measured there).
+    @available(iOS 26.0, *)
+    static var edgeStyle: UIScrollEdgeEffect.Style {
+        if #available(iOS 27.0, *) { return .automatic }
+        return .soft
+    }
+
+    /// The native scroll edge effect under the sheet's bars (iOS 26): To: is the list's top edge
+    /// element and the message bar its bottom one, as the conversation's header and composer are
+    /// for its transcript.
+    private func installEdgeEffects() {
+        if #available(iOS 26.0, *) {
+            let bottom = UIScrollEdgeElementContainerInteraction()
+            bottom.scrollView = suggestionsTable
+            bottom.edge = .bottom
+            composerContainer.addInteraction(bottom)
+        }
+        updateEdgeEffects()
+    }
+
+    /// Points the top edge at what shows under To: and the title: the list while it shows (it covers
+    /// the conversation under To:), else that conversation's transcript, else nothing. The refusal
+    /// line joins To: while it shows; the bottom edge shows only under the message bar.
+    private func updateEdgeEffects() {
+        let top: UIScrollView? = suggestionsTable.isHidden ? embeddedScroll : suggestionsTable
+        if contentScrollView(for: .top) !== top { setContentScrollView(top, for: .top) }
+        guard #available(iOS 26.0, *) else { return }
+        suggestionsTable.bottomEdgeEffect.isHidden = composerContainer.isHidden
+        let elements: [UIView] = notice.isHidden ? [recipientField] : [recipientField, notice]
+        let current = topEdgeInteractions.compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
+        guard current.map(\.view) != elements.map(Optional.some) || current.contains(where: { $0.scrollView !== top }) else { return }
+        for interaction in topEdgeInteractions { interaction.view?.removeInteraction(interaction) }
+        topEdgeInteractions = []
+        guard let top else { return }
+        for element in elements {
+            let interaction = UIScrollEdgeElementContainerInteraction()
+            interaction.scrollView = top
+            interaction.edge = .top
+            element.addInteraction(interaction)
+            topEdgeInteractions.append(interaction)
+        }
     }
 
     private func sessionDidChange(_ change: ConversationComposeSession.Change) {
@@ -314,6 +374,7 @@ public final class ConversationComposeViewController: UIViewController {
             suggestionsTable.isHidden = session.rows.isEmpty
             updateComposerVisibility()
             updateServiceLine()
+            updateEdgeEffects()
         case .sending:
             composer.sendButton.isEnabled = !session.isSending
         }
@@ -381,34 +442,23 @@ public final class ConversationComposeViewController: UIViewController {
         // A recording under a bar that goes away could never be stopped: it ends with the bar.
         if hidden, audioComposer.isActive { audioComposer.cancel() }
         composerContainer.isHidden = hidden
-        updateListFrame()
+        updateEdgeEffects()
+        view.setNeedsLayout()
     }
 
-    private var edgeInteraction: UIInteraction?
-
     /// The To: field and the navigation bar sit over the embedded transcript's top edge: the
-    /// native scroll edge effect runs under both (`UIScrollEdgeElementContainerInteraction`,
-    /// `setContentScrollView`), and the transcript starts under the field.
+    /// native scroll edge effect runs under both (``updateEdgeEffects()``), and the transcript
+    /// starts under the field.
     private func attachEdgeEffect(to controller: UIViewController) {
         guard let embeddable = controller as? any ConversationComposeEmbeddable else { return }
         view.layoutIfNeeded()
-        let scroll = embeddable.composeEmbed(topInset: recipientField.frame.maxY + ComposeMetrics.existingGap)
-        detachEdgeEffect()
-        guard let scroll else { return }
-        setContentScrollView(scroll, for: .top)
-        if #available(iOS 26.0, *) {
-            let interaction = UIScrollEdgeElementContainerInteraction()
-            interaction.scrollView = scroll
-            interaction.edge = .top
-            recipientField.addInteraction(interaction)
-            edgeInteraction = interaction
-        }
+        embeddedScroll = embeddable.composeEmbed(topInset: recipientField.frame.maxY + ComposeMetrics.existingGap)
+        updateEdgeEffects()
     }
 
     private func detachEdgeEffect() {
-        if let edgeInteraction { recipientField.removeInteraction(edgeInteraction) }
-        edgeInteraction = nil
-        setContentScrollView(nil, for: .top)
+        embeddedScroll = nil
+        updateEdgeEffects()
     }
 
     /// Asks the host again for the conversation of the chosen people (its data arrived after the
@@ -466,7 +516,7 @@ public final class ConversationComposeViewController: UIViewController {
         notice.text = text
         notice.isHidden = text == nil
         if text != nil { updateServiceLine() }
-        updateListFrame()
+        updateEdgeEffects()
         view.setNeedsLayout()
     }
 

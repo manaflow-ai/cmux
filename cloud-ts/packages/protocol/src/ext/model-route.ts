@@ -29,6 +29,22 @@ export const MODEL_CREDENTIAL_NAMES = [
   "CMUX_CHATGPT_ACCOUNT_ID",
 ] as const;
 
+/**
+ * A thread on the person's own login whose login the control plane no longer holds (it restarted, or the login
+ * ran out) says so on the thread, as a `raw` event of this kind, when the agent next calls the model:
+ * `data: { state: "needed", family, reason }`. The model call waits a short while: a client that holds the login
+ * sends it again (`PUT /v1/model-route/threads/:id/credentials`, or `credentials.update`) and the call goes on as
+ * if nothing happened. `reason`: `missing` (never held, or lost with a restart), `expired`, `rejected` (the
+ * provider refused it).
+ */
+export const MODEL_LOGIN_EVENT = "model_login";
+export type ModelLoginNeeded = { state: "needed"; family: ModelFamily; reason: "missing" | "expired" | "rejected" };
+/**
+ * The `code` of the thread's `error` event when no login came in time: the turn is ended (it could only sit at
+ * the agent's own sign-in), and the next prompt needs the login sent first. `details: { family, reason }`.
+ */
+export const MODEL_LOGIN_NEEDED_CODE = "cloud_model_login_needed";
+
 /** Extra field on `POST /v1/threads` (CreateThreadRequest) read by the model route. */
 export type CreateThreadModelFields = { credentials?: ModelCredentials };
 
