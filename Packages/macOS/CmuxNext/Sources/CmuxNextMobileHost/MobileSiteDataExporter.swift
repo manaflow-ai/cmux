@@ -13,15 +13,19 @@ public struct MobileSiteDataExporter {
         public let agentsProfile: Bool
         public let url: String?
         public let navigation: UInt64?
+        /// Documents the tab committed (`BrowserTabState.commits`). A same-address reload that finishes between two
+        /// samples leaves the address, the (cleared) navigation and the loading flag as they were; only this moves.
+        public let documents: Int
         public let isLoading: Bool
 
         public init(profileID: String, incognito: Bool, agentsProfile: Bool,
-                    url: String?, navigation: UInt64?, isLoading: Bool) {
+                    url: String?, navigation: UInt64?, documents: Int, isLoading: Bool) {
             self.profileID = profileID
             self.incognito = incognito
             self.agentsProfile = agentsProfile
             self.url = url
             self.navigation = navigation
+            self.documents = documents
             self.isLoading = isLoading
         }
     }
