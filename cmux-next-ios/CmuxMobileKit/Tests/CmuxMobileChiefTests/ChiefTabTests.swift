@@ -75,10 +75,15 @@ import Testing
     // MARK: The message box over the tab bar
 
     @Test func theRootsMessageBoxRestsAboveTheTabBar() {
-        // The floating bar's top 83 pt over the bottom, a safe area of 79: 4 pt short, plus the 4 pt gap.
-        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 761, safeBottom: 79) == 8)
-        // A safe area that already clears the bar by the gap: nothing more.
-        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 761, safeBottom: 90) == 0)
+        // The field rests 6 pt below the safe area's edge, as Messages' does over the home indicator.
+        #expect(ConversationViewController.restingFieldDrop == 6)
+        // iPhone 16e, measured on the fleet: the bar's top 83 pt over the bottom and a safe area of 83
+        // (the field sat 2 pt into the bar): its 6 pt drop and the 8 pt gap.
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 761, safeBottom: 83) == 14)
+        // A safe area 4 pt short of the bar: those too.
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 761, safeBottom: 79) == 18)
+        // A safe area that already clears the bar: nothing more.
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 761, safeBottom: 100) == 0)
         // The bar moved off the bottom (hidden): nothing.
         #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 844, safeBottom: 34) == 0)
     }

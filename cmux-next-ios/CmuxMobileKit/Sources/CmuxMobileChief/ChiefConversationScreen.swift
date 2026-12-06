@@ -788,14 +788,15 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         if !slashSuggestions.isHidden { updateSlashSuggestions() }
     }
 
-    /// The safe area's extra room over the tab bar on the tab's root: with the 4 pt the message box
-    /// keeps over the safe area's bottom, it rests 8 pt above the bar.
-    static let tabBarGap: CGFloat = 4
+    /// The message field's bottom edge over the tab bar's top on the tab's root.
+    static let tabBarGap: CGFloat = 8
 
-    /// The Chief tab's root sits over the floating tab bar, which leaves the root's bottom safe
-    /// area a few points short of the bar: the message box touched it, partly under it. The
-    /// missing height and a gap (``tabBarGap``) go into the conversation's bottom safe area, so
-    /// the message box rests above the bar and the transcript still scrolls under it. The
+    /// The Chief tab's root sits over the floating tab bar. Its bottom safe area ends at the bar's
+    /// top, and the message field rests below that edge, as Messages' rests in the home
+    /// indicator's area (``ConversationViewController/restingFieldDrop``): the field sat on the
+    /// bar's glass, partly under it. That drop, any of the bar the safe area misses, and a gap
+    /// (``tabBarGap``) go into the conversation's bottom safe area, so the field rests above the
+    /// bar and the transcript still scrolls under it. The
     /// conversation's own (`additionalSafeAreaInsets` of the child): SwiftUI owns the safe area
     /// of the view it hosts. The keyboard is unchanged: it covers the bar, and the message box
     /// rides its top. A pushed Chief (no tab bar) gets nothing.
@@ -852,11 +853,13 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     }()
     #endif
 
-    /// The extra bottom safe area that puts the message box ``tabBarGap`` above a tab bar whose
-    /// top is `barTop` (in a view `viewHeight` tall whose own bottom safe area is `safeBottom`).
-    static func tabBarInset(viewHeight: CGFloat, barTop: CGFloat, safeBottom: CGFloat) -> CGFloat {
+    /// The extra bottom safe area that puts the message field ``tabBarGap`` above a tab bar whose
+    /// top is `barTop` (in a view `viewHeight` tall whose own bottom safe area is `safeBottom`; the
+    /// field rests `fieldDrop` below that safe area's edge).
+    static func tabBarInset(viewHeight: CGFloat, barTop: CGFloat, safeBottom: CGFloat,
+                            fieldDrop: CGFloat = ConversationViewController.restingFieldDrop) -> CGFloat {
         guard barTop < viewHeight else { return 0 }
-        return max(0, (viewHeight - barTop) + tabBarGap - safeBottom)
+        return max(0, (viewHeight - barTop) - safeBottom + fieldDrop + tabBarGap)
     }
 
     /// The back swipe from the left edge, as in Messages. On iOS 26 and later
