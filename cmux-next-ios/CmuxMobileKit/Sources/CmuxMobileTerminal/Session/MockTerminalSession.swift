@@ -100,6 +100,14 @@ public final class MockTerminalSession: TerminalSession {
             defer { session.paced = true }
             session.write("Last login: Mon Oct 12 09:41:07 on ttys004\r\n")
             session.prompt()
+            #if DEBUG
+            // `CMUX_MOBILE_FAULTS terminal.link=offline`: the Mac went offline after the prompt showed.
+            if MockFaults.mode("terminal.link") == "offline" {
+                try await Task.sleep(for: .milliseconds(800))
+                session.handler?(.connection(.offline(mac: "Aziz's Mac Studio")))
+                return
+            }
+            #endif
             guard intro else { return }
             for command in ["ls -la", "git log --oneline --graph -n 18", "cargo build --release -p cmux-mobile-host"] {
                 try await session.typeCommand(command)

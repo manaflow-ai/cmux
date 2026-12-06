@@ -194,11 +194,13 @@ extension MockAgentSession {
 
     public func checkpoints() async throws -> [AgentCheckpoint] {
         try await sleep(.milliseconds(350))
+        if try await faultRead("chat.checkpoints", unavailable: "This session can't restore checkpoints.") == "empty" { return [] }
         return checkpointLog.sorted { $0.createdAt > $1.createdAt }
     }
 
     public func restore(_ checkpoint: AgentCheckpoint) async throws -> String {
         try await sleep(Self.recordingWait ?? .milliseconds(900))
+        try await faultRead("chat.restore", unavailable: "This session can't restore checkpoints.")
         checkpointLog.append(AgentCheckpoint(id: "cp-restore-\(checkpointLog.count)", title: checkpoint.title, isBeforeTurn: true, createdAt: Date(),
                                              branch: summary.branch, head: "9f2c1ab", files: checkpoint.files,
                                              caption: "Before restoring “\(checkpoint.title)”"))
@@ -207,6 +209,7 @@ extension MockAgentSession {
 
     public func handoffTargets() async throws -> [AgentHandoffTarget] {
         try await sleep(.milliseconds(300))
+        try await faultRead("chat.handoff", unavailable: "This session can't continue in another agent.")
         let all = [
             AgentHandoffTarget(id: "codex", name: "Codex", family: "codex"),
             AgentHandoffTarget(id: "claude", name: "Claude Code", family: "claude"),
@@ -218,6 +221,7 @@ extension MockAgentSession {
 
     public func prepareHandoff(to target: AgentHandoffTarget) async throws -> AgentHandoffDraft {
         try await sleep(.milliseconds(800))
+        try await faultRead("chat.prepare", unavailable: "This session can't continue in another agent.")
         let capsule = """
         Continuing from \(summary.agentName) in \(summary.workspaceTitle) (\(summary.cwd)).
 
@@ -241,6 +245,7 @@ extension MockAgentSession {
 
     public func startHandoff(_ draft: AgentHandoffDraft) async throws -> AgentHandoffReceipt {
         try await sleep(Self.recordingWait ?? .milliseconds(900))
+        try await faultRead("chat.handoff-start", unavailable: "This session can't continue in another agent.")
         return AgentHandoffReceipt(targetSessionID: "s-\(draft.target.id)-1", targetName: draft.target.name)
     }
 

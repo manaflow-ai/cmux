@@ -207,7 +207,8 @@ final class ShellModel {
         // `-cmux-mobile-mock-create-delay <seconds>` holds mock creations open, so
         // the list's pending row can be seen (verify/record-wsdesign.sh).
         let delay = UserDefaults.standard.double(forKey: "cmux-mobile-mock-create-delay")
-        let mock = delay > 0 ? MockWorkspaceCreationBackend(latency: .seconds(delay)) : MockWorkspaceCreationBackend()
+        // `CMUX_MOBILE_FAULTS chats.list=…`: the mock Mac also lists its agent chats, faulted (MockFaults).
+        let mock = MockWorkspaceCreationBackend.withFaults(latency: delay > 0 ? .seconds(delay) : nil)
         // `-cmux-mobile-mock-tab-fail <words>`: the next new tab is refused (a new tab's Try Again).
         mock.failNextTab = UserDefaults.standard.string(forKey: "cmux-mobile-mock-tab-fail")
         mockCreation = mock
@@ -308,6 +309,9 @@ final class ShellModel {
             }
         }
         if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-no-workspaces") { store.workspaces = [] }
+        // `CMUX_MOBILE_FAULTS team.data=hang`: the team's data is still on its way (a cold open from a
+        // notification before the workspaces came).
+        if mockMode, MockFaults.mode("team.data") == "hang" { store.teamDataState = .loading }
         // `-cmux-mobile-refuse-next-create`: the next workspace the Mac makes is refused (New Task's draft comes back).
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."

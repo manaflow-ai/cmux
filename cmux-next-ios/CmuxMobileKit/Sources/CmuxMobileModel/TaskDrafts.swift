@@ -203,6 +203,11 @@ public final class TaskDraftStore {
         if let loading { return await loading.value }
         let limit = limit
         let task = Task { [weak self] in
+            #if DEBUG
+            // `CMUX_MOBILE_FAULTS task.drafts=hang` (with `CMUX_MOBILE_TASK_DRAFTS_ON_DISK`): the
+            // drafts folder's index is never read, so the list stays on its loading state.
+            if MockFaults.mode("task.drafts") == "hang" { try? await Task.sleep(for: .seconds(24 * 3600)) }
+            #endif
             let read = await disk.readHead(limit: limit)
             guard let self else { return }
             switch read {

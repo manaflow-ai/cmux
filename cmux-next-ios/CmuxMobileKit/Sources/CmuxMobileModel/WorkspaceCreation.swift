@@ -1093,7 +1093,7 @@ public final class UnavailableWorkspaceCreationBackend: WorkspaceCreationBackend
 /// Mock mode: every option, created after a short latency on an injected
 /// clock. `failNext` makes the next creation fail (demo of the refusal path).
 @MainActor
-public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
+public class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     public var failNext: String?
     /// The Macs' folders as the mock store lists them (MockMacFolders.swift).
     public let folderHost = MockMacFolderHost()

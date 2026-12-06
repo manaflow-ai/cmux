@@ -22,6 +22,8 @@ public final class MockAgentSession: AgentSessionSource {
     private var pendingQuestionID: String?
     private var richTurnUsed = false
     private var queued: [(id: String, text: String, attachments: [AgentAttachment])] = []
+    /// `chat.reply=fail-pause`: the failed turn held the queue (acpmux `queue_paused`) until Resume.
+    var faultQueueHeld = false
     private var currentModel = "opus-5.5"
     private var effort = "medium"
     /// The models and effort option the demo agent reports (the scripted Mac's catalog for a chat
@@ -71,9 +73,12 @@ public final class MockAgentSession: AgentSessionSource {
     public func events() -> AsyncStream<AgentSessionEvent> {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
         self.continuation = continuation
+        // `CMUX_MOBILE_FAULTS chat.history=hang|starting|offline`: the history never comes.
+        if faultHoldsHistory(continuation) { return stream }
         // History (and a waiting turn's opening) arrive as one change.
         batch = []
         replayHistory()
+        replayFaultScene()
         if summary.status == .waiting {
             startWaitingTurn()
         } else if summary.status == .running, Self.workingSubagents {
@@ -82,12 +87,14 @@ public final class MockAgentSession: AgentSessionSource {
         let replayed = batch ?? []
         batch = nil
         continuation.yield(.batch(replayed))
+        afterFaultHistory(continuation)
         return stream
     }
 
     public func send(_ intent: AgentClientIntent) {
         switch intent {
-        case .prompt(let text, let attachments, let steer, _, _):
+        case .prompt(let text, let attachments, let steer, let sentID, _):
+            if faultRefusesPrompt(text: text, attachments: attachments, promptID: sentID) { return }
             let promptID = UUID().uuidString
             if running != nil, !steer {
                 queued.append((promptID, text, attachments))
@@ -157,6 +164,10 @@ public final class MockAgentSession: AgentSessionSource {
             emit(.dequeued(promptId: promptID))
         case .resumeQueue:
             emit(.queuePaused(false, reason: nil))
+            if faultQueueHeld {
+                faultQueueHeld = false
+                drainQueue()
+            }
         case .answerElevation(let ask, _):
             emit(.elevationDecision(id: ask.id))
         }
@@ -206,6 +217,11 @@ public final class MockAgentSession: AgentSessionSource {
     }
 
     private func replayHistory() {
+        // `chat.picker=hang`: a new chat whose Mac has not sent its choices yet.
+        if !history, MockFaults.mode("chat.picker") == "hang" {
+            emit(.newChatPicker(harness: summary.harness, loading: true))
+            return
+        }
         emit(.modelsAvailable(modelList, current: currentModel))
         emit(.modesAvailable([
             ACPMode(id: "default", name: "Manual"), ACPMode(id: "acceptEdits", name: "Accept edits"),
@@ -237,7 +253,7 @@ public final class MockAgentSession: AgentSessionSource {
         emit(.turnResult(turnId: turnID, status: .completed, errorText: nil, at: start.addingTimeInterval(41)))
         replayAgentMessageTurns(at: Date().addingTimeInterval(-2700))
         let second = Date().addingTimeInterval(-1800)
-        replaySubagentTurn(at: second)
+        if !Self.faultResetDone { replaySubagentTurn(at: second) }
         replayStressTurns(ListStressSettings.shared.historyTurns)
         checkpointLog = [
             AgentCheckpoint(id: "cp-h1", title: "What does the link framing look like today?", turnID: turnID, createdAt: start,
@@ -308,6 +324,13 @@ public final class MockAgentSession: AgentSessionSource {
         running = Task { [weak self] in
             guard let self else { return }
             do {
+                if let fault = self.faultTurn(turnID: turnID, text: text) {
+                    let (status, error) = try await fault()
+                    self.emit(.turnResult(turnId: turnID, status: status, errorText: error, at: Date()))
+                    self.running = nil
+                    self.drainQueue()
+                    return
+                }
                 if ListStressSettings.shared.holdsTurn {
                     // The rig's running chat: the turn stays open, with no output, until stopped.
                     try await Task.sleep(for: .seconds(24 * 3600))
@@ -411,19 +434,19 @@ public final class MockAgentSession: AgentSessionSource {
         }
     }
 
-    private func drainQueue() {
-        guard running == nil, !queued.isEmpty else { return }
+    func drainQueue() {
+        guard running == nil, !queued.isEmpty, !faultQueueHeld else { return }
         let next = queued.removeFirst()
         emit(.dequeued(promptId: next.id))
         startTurn(text: next.text, attachments: next.attachments, promptID: next.id)
     }
 
-    private func pause(_ ms: Int) async throws {
+    func pause(_ ms: Int) async throws {
         try await sleep(.milliseconds(ms))
         try Task.checkCancellation()
     }
 
-    private func stream(_ text: String, thought: Bool = false, messageID: String? = nil) async throws {
+    func stream(_ text: String, thought: Bool = false, messageID: String? = nil) async throws {
         var index = text.startIndex
         while index < text.endIndex {
             let end = text.index(index, offsetBy: chunkSize, limitedBy: text.endIndex) ?? text.endIndex
@@ -435,7 +458,7 @@ public final class MockAgentSession: AgentSessionSource {
         }
     }
 
-    private func tool(_ call: ACPToolCall, runFor ms: Int, finish: ACPToolCallUpdate) async throws {
+    func tool(_ call: ACPToolCall, runFor ms: Int, finish: ACPToolCallUpdate) async throws {
         emit(.update(.toolCall(call)))
         if let wait = Self.recordingWait {
             try await sleep(wait)
