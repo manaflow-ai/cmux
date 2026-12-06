@@ -237,6 +237,12 @@ final class HostView: NSView {
 
     // MARK: Display scale
 
+    /// cmux: moved under another view in its window (a tab into a shown pane): the work it skipped while not shown.
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        controller?.demo?.paneShown()
+    }
+
     /// cmux: the controller follows the window the pane is in.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

@@ -18,8 +18,8 @@
 +    /// `redrawThreadLongText`), the texts whose landing waits, and the scroll offset a long copy was last drawn at.
 +    private var threadFlightEnd = -Double.infinity
 +    private var threadLongTextPending = Set<Int>()
-+    /// cmux: long texts whose heights changed while this pane was not shown (a scan or measurement that landed, a fold
-+    /// another pane changed): its transcript rows take their heights when it shows (`paneShown`).
++    /// cmux: long texts whose fold another pane changed while this pane was not shown (`followLongTextFold`): its
++    /// transcript rows take their heights when it shows (`paneShown`; the anchor maps the fold change then).
 +    private var longTextPending = Set<Int>()
 +    private var threadDrawnBack: CGFloat = 0
 +    /// cmux: how far an open thread view taller than its space is scrolled back from its newest row (0: that
@@ -322,8 +322,8 @@
          model.set(rows, at: clock(), ghosts: false)
          collection.reloadData()
          if near != nil, rows.contains(where: \.estimated) { measureWhenSettled() }
-+    }
-+
+     }
+ 
 +    /// cmux: the width pass of a width change (a pane resize, a divider drag, a live window resize: one per frame).
 +    /// Only the rows within two screens of the viewport are measured again, exactly, at the new width; every other
 +    /// row keeps what it has (its last size, at the width it was measured for) until the width rests, when
@@ -416,8 +416,8 @@
 +        RowCell.flushReflow()
 +        lastScrollOffset = collection.contentOffset.y
 +        onWidthPass()
-     }
- 
++    }
++
 +    /// cmux: a row at an older width never shows. Called after each write of the offset and each size change while
 +    /// `staleWidthRows` is set. When a row in reach (`staleRowsInReach`) is at an older width: first the pass near
 +    /// the viewport as it is now (`passRan`: the caller's pass of this turn did that already, for the viewport and
@@ -741,7 +741,7 @@
 +                for (i, m) in msgs.enumerated() { positions[m.id] = i }
 +            }
 +            return positions[id]
-+        }
+         }
 +        var idx: [Int] = [], local: [Int] = []
 +        // cmux: a receipt row moves only when a message or its status changes. The typing dots, the
 +        // host's status line and a stream's text change neither, so their commits re-derive only the
@@ -755,7 +755,7 @@
 +        // re-derived every message below my last read one (Markdown measure, link detection, thread
 +        // previews: ~10 ms a frame with ~150 Chief messages under it, 2026-10-30 HomeStateChangePerfTests).
 +        let receiptsMove: Bool
-+        switch action {
+         switch action {
 +        case .typing, .setNotice, .streamBegin, .streamSet, .streamAppend, .streamEnd(_, nil): receiptsMove = false
 +        default: receiptsMove = true
 +        }
@@ -764,8 +764,8 @@
 +            let after = RowBuilder.receiptTargets(msgs, me: s.me)
 +            for (id, r) in before where after.value(for: id).map({ $0 != r }) ?? true { if let i = index(id) { local.append(i) } } // dictionary read
 +            for (id, r) in after where before.value(for: id).map({ $0 != r }) ?? true { if let i = index(id) { local.append(i) } } // dictionary read
-         }
-         switch action {
++        }
++        switch action {
          case .send, .receive, .streamEnd(_, _?):
              idx.append(max(0, old.conversation.messages.count - 1))
              // A reply re-derives its root and the message above it: a root's first reply moves the root into its
@@ -812,22 +812,21 @@
      /// Cells follow the model without UIKit animation; small changes keep
      /// their cells (batch update), large ones reload.
      private func applyRowChanges(oldKeys: [String]) {
-@@ -1511,8 +1966,15 @@
+@@ -1511,7 +1966,14 @@
          for case let cell as RowCell in collection.visibleCells {
              if let b = map[cell.key] { cell.renameRow(to: b) }
          }
 +        onRowsRenamed(map)
      }
- 
++
 +    /// cmux: rows renamed in place (a stream's final message took its rows), old key -> new key; the
 +    /// transcript selection follows (TranscriptSelection.renameRows).
 +    var onRowsRenamed: ([String: String]) -> Void = { _ in }
 +    /// cmux: a cell was configured for a row (decorate); the transcript selection draws its part in it.
 +    var onCellDecorated: (RowCell) -> Void = { _ in }
-+
+ 
      /// Live container motions: (displacement, spring, begin, end, rows it covered). A row that
      /// shows up while one runs (inserted later, or outside its band) gets the opposite motion,
-     /// so it moves as it did with per-row springs.
 @@ -1689,22 +2151,41 @@
      }
  
@@ -1418,13 +1417,10 @@
              }
          }
          collection.contentInset.top = -minOffset
-@@ -2769,9 +3458,148 @@
-         refreshVisibleCells()
-         updateThumb()
-         CATransaction.commit()
-+    }
-+}
-+
+@@ -2772,6 +3461,148 @@
+     }
+ }
+ 
 +extension MessagesWindowView {
 +    /// cmux (CMUX-2276): the open thread view draws each row once (`RowDraw.drawStatic` into its own canvas), so a long
 +    /// text's copy kept what it drew at the open: no text while its scan was still running (a placeholder index draws
@@ -1459,7 +1455,7 @@
 +        rebuildThread(store.state, at: now)
 +        guard threadSpecs == before else { return }
 +        for (v, spec) in zip(threadViews, threadSpecs) where shows(spec) { markThreadCopy(v) }
-     }
++    }
 +
 +    /// cmux (CMUX-2276): a click on a long text's band in the open thread view ("Show all N lines", "Show less") folds or
 +    /// expands it there. The fold is one per message: the transcript's row folds with it, in place as on its own band.
@@ -1492,24 +1488,18 @@
 +
 +    /// cmux (CMUX-2276): this view or one of its ancestors is hidden (a pane not shown).
 +    var threadHidden: Bool {
-+        if paneHidden() { return true }
 +        var v: UIView? = self
 +        while let x = v { if x.layer.isHidden { return true }; v = x.superview }
 +        return false
 +    }
- }
- 
++}
++
 +extension MessagesWindowView {
 +    /// cmux (CMUX-2276): measured long text heights into every pane's transcript (`applyLongTextHeights`). Each pane reads
 +    /// its anchor before the measurements apply and places its rows after: nested, so `apply` runs once, innermost.
-+    /// A pane not shown lays out nothing for nobody to see: its rows take the heights when it shows (`paneShown`).
++    /// A pane not shown takes them too: its anchor is read from the layout before the measurements change it.
 +    static func applyLongTextHeights(_ views: ArraySlice<MessagesWindowView>, _ lineages: Set<Int>, _ apply: () -> Void) {
 +        guard let v = views.first else { apply(); return }
-+        if v.paneHidden() {
-+            v.longTextPending.formUnion(lineages)
-+            applyLongTextHeights(views.dropFirst(), lineages, apply)
-+            return
-+        }
 +        v.applyLongTextHeights(lineages) { applyLongTextHeights(views.dropFirst(), lineages, apply) }
 +    }
 +}
@@ -1527,25 +1517,34 @@
 +        let forced = RowCell.testForceOffMain
 +        RowCell.testForceOffMain = true
 +        defer { TiledBody.noMainTiles -= 1; RowCell.testForceOffMain = forced }
-+        for v in live.allObjects where v !== origin {
++        for v in live.allObjects where v !== origin && v.showsLongText(lineage) {
 +            if v.paneHidden() { v.longTextPending.insert(lineage) } else { v.applyLongTextHeights([lineage]) {} }
 +            v.redrawThreadLongText([lineage])
 +        }
 +    }
 +
-+    /// cmux: the host's pane is shown again (its view unhidden, or in a window again): the fold changes and long-text
-+    /// rows it skipped while not shown are applied now, once.
++    /// cmux: the host's pane is shown again (its view unhidden, in a window again, or moved under a shown view): the
++    /// fold changes and the thread rows it skipped while not shown are applied now, once.
 +    func paneShown() {
 +        guard !paneHidden() else { return }
 +        if !longTextPending.isEmpty {
-+            let heights = longTextPending
++            let folds = longTextPending
 +            longTextPending = []
-+            applyLongTextHeights(heights) {}
++            applyLongTextHeights(folds) {}
 +        }
 +        guard !threadLongTextPending.isEmpty else { return }
 +        let pending = threadLongTextPending
 +        threadLongTextPending = []
 +        redrawThreadLongText(pending)
++    }
++
++    /// cmux: a row of this pane (its transcript or its open thread view) shows a long text of `lineage`.
++    func showsLongText(_ lineage: Int) -> Bool {
++        func shows(_ spec: RowSpec) -> Bool {
++            guard case let .part(p) = spec.kind, case let .text(t, _) = p.part, p.text == nil else { return false }
++            return LongTextStore.shared.lineage(t) == lineage
++        }
++        return model.rows.contains { shows($0.spec) } || threadSpecs.contains(where: shows)
 +    }
 +
 +    /// cmux: a long text's row is drawn folded (its height is the folded one).

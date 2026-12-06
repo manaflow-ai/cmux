@@ -79,8 +79,8 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
     /// `redrawThreadLongText`), the texts whose landing waits, and the scroll offset a long copy was last drawn at.
     private var threadFlightEnd = -Double.infinity
     private var threadLongTextPending = Set<Int>()
-    /// cmux: long texts whose heights changed while this pane was not shown (a scan or measurement that landed, a fold
-    /// another pane changed): its transcript rows take their heights when it shows (`paneShown`).
+    /// cmux: long texts whose fold another pane changed while this pane was not shown (`followLongTextFold`): its
+    /// transcript rows take their heights when it shows (`paneShown`; the anchor maps the fold change then).
     private var longTextPending = Set<Int>()
     private var threadDrawnBack: CGFloat = 0
     /// cmux: how far an open thread view taller than its space is scrolled back from its newest row (0: that
@@ -3528,7 +3528,6 @@ extension MessagesWindowView {
 
     /// cmux (CMUX-2276): this view or one of its ancestors is hidden (a pane not shown).
     var threadHidden: Bool {
-        if paneHidden() { return true }
         var v: UIView? = self
         while let x = v { if x.layer.isHidden { return true }; v = x.superview }
         return false
@@ -3538,14 +3537,9 @@ extension MessagesWindowView {
 extension MessagesWindowView {
     /// cmux (CMUX-2276): measured long text heights into every pane's transcript (`applyLongTextHeights`). Each pane reads
     /// its anchor before the measurements apply and places its rows after: nested, so `apply` runs once, innermost.
-    /// A pane not shown lays out nothing for nobody to see: its rows take the heights when it shows (`paneShown`).
+    /// A pane not shown takes them too: its anchor is read from the layout before the measurements change it.
     static func applyLongTextHeights(_ views: ArraySlice<MessagesWindowView>, _ lineages: Set<Int>, _ apply: () -> Void) {
         guard let v = views.first else { apply(); return }
-        if v.paneHidden() {
-            v.longTextPending.formUnion(lineages)
-            applyLongTextHeights(views.dropFirst(), lineages, apply)
-            return
-        }
         v.applyLongTextHeights(lineages) { applyLongTextHeights(views.dropFirst(), lineages, apply) }
     }
 }
@@ -3563,25 +3557,34 @@ extension MessagesWindowView {
         let forced = RowCell.testForceOffMain
         RowCell.testForceOffMain = true
         defer { TiledBody.noMainTiles -= 1; RowCell.testForceOffMain = forced }
-        for v in live.allObjects where v !== origin {
+        for v in live.allObjects where v !== origin && v.showsLongText(lineage) {
             if v.paneHidden() { v.longTextPending.insert(lineage) } else { v.applyLongTextHeights([lineage]) {} }
             v.redrawThreadLongText([lineage])
         }
     }
 
-    /// cmux: the host's pane is shown again (its view unhidden, or in a window again): the fold changes and long-text
-    /// rows it skipped while not shown are applied now, once.
+    /// cmux: the host's pane is shown again (its view unhidden, in a window again, or moved under a shown view): the
+    /// fold changes and the thread rows it skipped while not shown are applied now, once.
     func paneShown() {
         guard !paneHidden() else { return }
         if !longTextPending.isEmpty {
-            let heights = longTextPending
+            let folds = longTextPending
             longTextPending = []
-            applyLongTextHeights(heights) {}
+            applyLongTextHeights(folds) {}
         }
         guard !threadLongTextPending.isEmpty else { return }
         let pending = threadLongTextPending
         threadLongTextPending = []
         redrawThreadLongText(pending)
+    }
+
+    /// cmux: a row of this pane (its transcript or its open thread view) shows a long text of `lineage`.
+    func showsLongText(_ lineage: Int) -> Bool {
+        func shows(_ spec: RowSpec) -> Bool {
+            guard case let .part(p) = spec.kind, case let .text(t, _) = p.part, p.text == nil else { return false }
+            return LongTextStore.shared.lineage(t) == lineage
+        }
+        return model.rows.contains { shows($0.spec) } || threadSpecs.contains(where: shows)
     }
 
     /// cmux: a long text's row is drawn folded (its height is the folded one).
