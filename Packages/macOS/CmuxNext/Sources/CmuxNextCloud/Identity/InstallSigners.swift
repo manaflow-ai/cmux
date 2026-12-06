@@ -253,9 +253,14 @@ public struct KeychainStall: Sendable, Equatable {
 /// answered within Rust's deadline, else ``KeychainTimedOut``. The Security call cannot be cancelled, so one that
 /// never returns keeps its thread (Rust starts at most one per item). Swift only makes the call; the deadline,
 /// the per-item rule and the refusal's words are Rust's.
+///
+/// The gate is RFD 0226's first `blocking`-class op: ``run(service:account:_:)`` is `@concurrent`, so its setup
+/// (the request's encoding, the hand-off to Rust) runs on the global executor, never on the caller's actor,
+/// even when the caller is the main actor. `blockingBridgeCall` records any call that reaches the main
+/// thread anyway.
 enum BoundedKeychain {
-    static func run<Value: Sendable>(service: String, account: String,
-                                     _ call: @escaping @Sendable () -> Value) async throws -> Value {
+    @concurrent static func run<Value: Sendable>(service: String, account: String,
+                                                 _ call: @escaping @Sendable () -> Value) async throws -> Value {
         let result = BoundedKeychainResult<Value>()
         return try await withCheckedThrowingContinuation { continuation in
             blockingBridgeCall("keychain.bounded") { start(service: service, account: account, call: call, result: result, continuation) }
