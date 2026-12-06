@@ -197,6 +197,8 @@ export async function applyWant(set: Setter, st: AcpState, harness: Harness, wan
       errors.push(`${harness.name}: could not set ${what}: ${(e as Error).message}`);
     }
   };
+  // Whether the session offered efforts before any change here: a model change can take them away.
+  const hadEfforts = !!toOptions(st, harness).efforts;
 
   if (want.model !== undefined) {
     await attempt(`model ${want.model}`, async () => {
@@ -226,6 +228,10 @@ export async function applyWant(set: Setter, st: AcpState, harness: Harness, wan
       const o = toOptions(st, harness);
       const cfg = byCategory(configOptions(st), "thought_level");
       const hit = pick(o.efforts ?? [], want.effort!);
+      // The model just chosen has no effort levels (one of a plan's included models on Claude Code): the effort a
+      // client sends with every start has nothing to apply to, and the chat runs. A harness that never had efforts
+      // still says so, and a value the model does not offer is still refused: nothing else is set instead.
+      if (!o.efforts && want.model !== undefined && hadEfforts) return;
       if (!o.efforts) throw new Error("this harness has no effort picker");
       if (!hit) throw new Error(`not one of ${names(o.efforts)}`);
       if (cfg) return setConfig(cfg.id, hit.id);
