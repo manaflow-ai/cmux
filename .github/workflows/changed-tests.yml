@@ -1,0 +1,50 @@
+name: Changed test files
+
+# Every test file a pull request changes runs on that pull request, or this check fails naming it. A suite that runs
+# only the test files its steps name, or a tier that runs no suite until the land ask, lets a pull request's own
+# changed tests go unrun while its checks are green. scripts/ci/changed_test_files.py routes each changed test file
+# from the diff alone: a Python or shell test file runs here (a tests/ file through its registry lane,
+# tests/test-execution.d; a manual or macOS lane is reported with its reason); a webviews test runs in ci-web.yml
+# (webviews_affected.py runs a changed test file itself); any other kind routes to a pull-request workflow that starts
+# for it and runs its runner; a file nothing runs fails the route step by name.
+# Leo: "Explicitly test cases where a small input change must invalidate downstream results."
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changed-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changed-tests:
+    name: Changed test files run
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Route every changed test file (scripts/ci/changed_test_files.py)
+        id: route
+        run: |
+          set -euo pipefail
+          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-tests-paths"
+          python3 scripts/ci/changed_test_files.py < "$RUNNER_TEMP/changed-tests-paths" | tee -a "$GITHUB_OUTPUT"
+
+      - name: The routing's own tests
+        run: python3 tests/test_ci_changed_test_files.py
+
+      - name: Run each changed Python and shell test file
+        if: ${{ !cancelled() && steps.route.outputs.changed_tests != '' }}
+        env:
+          CHANGED_TESTS: ${{ steps.route.outputs.changed_tests }}
+        run: |
+          read -ra files <<< "$CHANGED_TESTS"
+          python3 scripts/ci/changed_test_files.py --timeout 1500 --run "${files[@]}"
