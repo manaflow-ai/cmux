@@ -9,6 +9,7 @@
 
 use super::out::Out;
 use super::{CopyState, Declined, Effect, GiveFailure, GiveStep, MoveTo, Side, State};
+use crate::consts::MOVE_MS;
 
 /// The chat's state in the middle of a give, on its side.
 fn giving(out: &Out, epoch: u64, step: GiveStep, to: MoveTo) -> State {
@@ -28,10 +29,19 @@ fn held(out: &Out, epoch: u64) -> State {
 
 /// The chat is not given for this wish: the person is told why, once, and the wish is not
 /// acted on again while the store still tells it.
-fn decline(out: &mut Out, to: MoveTo, why: Declined) {
+pub(super) fn decline(out: &mut Out, to: MoveTo, why: Declined) {
     if !out.chat.declined {
         out.chat.declined = true;
         out.push(Effect::NotMoved { to, why });
+    }
+}
+
+/// The wish this give acts on is gone from the store at `now`. Past [`MOVE_MS`] since the
+/// person asked, the store dropped it for time, not because they took it back: they are told
+/// the chat did not move, so a move never ends in silence.
+pub(super) fn ended(out: &mut Out, to: MoveTo, now: u64) {
+    if out.chat.wish_at.is_some_and(|at| now >= at.saturating_add(MOVE_MS)) {
+        decline(out, to, Declined::Expired);
     }
 }
 
@@ -177,7 +187,10 @@ pub(super) fn failed(
             out.to(copying);
             out.copy(now);
         }
-        GiveFailure::NoMove => stay(out, epoch),
+        GiveFailure::NoMove => {
+            ended(out, to, now);
+            stay(out, epoch);
+        }
         GiveFailure::Refused => {
             decline(out, to, Declined::Refused);
             stay(out, epoch);
