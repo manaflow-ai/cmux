@@ -2032,6 +2032,7 @@
         "CmuxNextPages",
         "CmuxNextSettings",
         "CmuxNextTestSupport",
+        "CmuxNextWakeups",
         "CmuxNextWakeupsTestSupport"
       ],
       "packages": [],
@@ -2095,15 +2096,20 @@
       "targets": [
         "CCmuxAppFFI",
         "CmuxNextAgentIntegrations",
+        "CmuxNextBrowser",
         "CmuxNextBrowserImport",
         "CmuxNextCompat",
+        "CmuxNextDaemon",
+        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextIcons",
         "CmuxNextPages",
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
-      "packages": []
+      "packages": [
+        "CmuxAgentCursorKit"
+      ]
     },
     "CmuxNextPages": {
       "kind": "regular",

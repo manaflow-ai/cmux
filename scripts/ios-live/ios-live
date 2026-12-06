@@ -88,6 +88,21 @@ remote_root='~/ios-live'
 
 die() { echo "ios-live: $*" >&2; exit 1; }
 
+# reach_bin: the one reach every host call runs (on PATH, else where ws-sync deploys it, else a leo-workspace checkout).
+# need_reach stops a host command at once when there is none: without it every host call failed with "reach: command
+# not found", which `pair list` read as a pair that gave no answer and `pair take` as every pair held.
+reach_bin=""
+need_reach() {
+  local r
+  # A caller's own reach function (a wrapper that adds a jump host) is the reach.
+  if [[ "$(type -t reach 2>/dev/null)" == function ]]; then reach_bin=reach; return 0; fi
+  for r in "$(command -v reach 2>/dev/null || true)" "$HOME/.local/share/ws-sync/deploy/tools/reach" \
+           "$HOME/Projects/leo-workspace/tools/reach"; do
+    [[ -n "$r" && -x "$r" ]] && { reach_bin="$r"; return 0; }
+  done
+  die "no reach on this machine (not on PATH, ~/.local/share/ws-sync/deploy/tools/reach or ~/Projects/leo-workspace/tools/reach), and every host call goes through it. It comes from leo-workspace (ws-sync deploys it); scripts/ci/ios-sim-run runs a step on the fleet without it"
+}
+
 slot=""
 if [[ -z "${IOS_LIVE_HOSTS:-}" && -n "${IOS_LIVE_HOST:-}" ]]; then
   slot_mode=0
@@ -204,17 +219,20 @@ quiet() { grep -v -e '^mux_client_request_session' -e '^ControlSocket .* already
 # (leo-workspace reach --for-pool); a reach without the flag refuses a held host as before.
 pool_flag() {
   [[ ",${preview_hosts:-aws-m4pro-1,cmux10s-mac-mini,cmux11s-mac-mini}," == *",$host,"* ]] || return 0
-  local r
-  for r in "$(command -v reach)" "$HOME/.local/share/ws-sync/deploy/tools/reach" "$HOME/Projects/leo-workspace/tools/reach"; do
-    grep -q -- '"--for-pool"' "$r" 2>/dev/null && { echo "--for-pool tip-preview"; return 0; }
-  done
+  grep -q -- '"--for-pool"' "$reach_bin" 2>/dev/null && echo "--for-pool tip-preview"
+  return 0
 }
-on_host() { local f; f="$(pool_flag)"; REACH_AUTO_LEASE=0 reach $f "$host" "$@" 2> >(quiet); }
+on_host() { local f; f="$(pool_flag)"; REACH_AUTO_LEASE=0 "$reach_bin" $f "$host" "$@" 2> >(quiet); }
+# reach_rsh: rsync's -e for a pull from $host: the same reach, flags and REACH_AUTO_LEASE=0 as on_host (rsync splits
+# -e on spaces and keeps quoted words, so a reach path with a space still works).
+reach_rsh() { printf "env REACH_AUTO_LEASE=0 '%s' %s" "$reach_bin" "$(pool_flag)"; }
 
 # The lane-gh broker relay a lane VM reaches the slot Macs through takes a command of at most 16384 bytes and carries
 # no stdin. So the command never carries host.sh: it names a commit on origin, and the host reads host.sh at that
 # commit from its own git (cached as bin/SHA/host.sh, so the common case is one round trip and no fetch).
-cmd_max=16384
+# IOS_LIVE_CMD_MAX raises it for a caller whose reach is plain ssh (no relay in between).
+cmd_max="${IOS_LIVE_CMD_MAX:-16384}"
+[[ "$cmd_max" =~ ^[1-9][0-9]{3,6}$ ]] || { echo "ios-live: bad IOS_LIVE_CMD_MAX $cmd_max (bytes)" >&2; exit 1; }
 repo_url="${IOS_LIVE_REPO_URL:-https://github.com/manaflow-ai/cmux.git}"
 
 # host_ref_pick: sets host_ref, a commit on origin whose scripts/ios-live/host.sh is the one beside this script: HEAD
@@ -269,7 +287,7 @@ BOOT
 # 190000 bytes (253336 in base64). A fleet origin's reach takes rsync and never gets to the parts.
 pull_file() {
   rm -f "$2"  # a failed pull never leaves an earlier copy to read as this one
-  rsync -q -e reach "$host:$1" "$2" 2> >(quiet) && [[ -s "$2" ]] && return 0
+  rsync -q -e "$(reach_rsh)" "$host:$1" "$2" 2> >(quiet) && [[ -s "$2" ]] && return 0
   pull_parts "$1" "$2"
 }
 pull_parts() {
@@ -328,6 +346,9 @@ ${env}bash \$f $(printf '%q ' "$@"); r=\$?; echo; echo __ios_live_rc=\$r"
 make_patch() {
   local out="$1" top base="${2:-}" idx
   top="$(git rev-parse --show-toplevel)" || die "run from a cmux checkout"
+  # IOS_LIVE_BASE: a commit on origin to send the change against instead (a pushed head of a long branch, so the
+  # patch is only what is not pushed yet and fits the command).
+  [[ -n "$base" || -z "${IOS_LIVE_BASE:-}" ]] || base="$(git -C "$top" rev-parse -q --verify "${IOS_LIVE_BASE}^{commit}")" || die "IOS_LIVE_BASE ${IOS_LIVE_BASE} is no commit here"
   [[ -n "$base" ]] || base="$(git -C "$top" merge-base HEAD origin/feat-cmux-next)" || die "no merge base with origin/feat-cmux-next"
   idx="$(mktemp)"
   cp "$(git -C "$top" rev-parse --path-format=absolute --git-path index)" "$idx"
@@ -488,7 +509,17 @@ pair_main() {
       echo "released $host/$pair" ;;
     list|status)
       local p; pair_list
-      for p in "${pairs[@]}"; do pair_at "$p"; host_sh pair-status 2>/dev/null | grep '^{' || echo "{\"pair\": \"$p\", \"up\": false, \"error\": \"no answer\"}"; done ;;
+      local err why
+      for p in "${pairs[@]}"; do
+        pair_at "$p"
+        err="$(mktemp)"
+        if host_sh pair-status 2>"$err" | grep '^{'; then rm -f "$err"; continue; fi
+        # The host's own last word (an ssh refusal, host.sh's error), printable ASCII and JSON-quoted, else
+        # "no answer"; the same fields as host.sh's line.
+        why="$(grep . "$err" | tail -n 1 | LC_ALL=C tr -cd '\040-\176' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')" || true
+        rm -f "$err"
+        echo "{\"pair\": $pair, \"host\": \"$host\", \"up\": false, \"error\": \"${why:-no answer}\"}"
+      done ;;
     swap)  # your change into the phone app: warm rebuild, reinstall, relaunch, still paired (~16 s)
       pair_need; local tmp base t0; t0="$(now)"; tmp="$(mktemp)"; base="$(make_patch "$tmp")"
       host_sh --patch "$tmp" swap "$owner" "$base"; local rc=$?; rm -f "$tmp"; [[ "$rc" == 0 ]] || exit "$rc"
@@ -518,6 +549,7 @@ pair_main() {
 cmd="${1:-status}"; shift || true
 # One pick per run (host_sh also runs in subshells, which could not keep it), so its warning prints once.
 case "$cmd" in whoami|ffi-sync|-h|--help|help) ;; *) host_ref_pick ;; esac
+case "$cmd:${1:-}" in whoami:*|-h:*|--help:*|help:*|phone:run|phone:|pair:help|pair:-h|pair:--help) ;; *) need_reach ;; esac
 case "$cmd" in
   signin) signin_host "$@"; exit ;;
   pair) slot_mode=1; pair_main "$@"; exit ;;
@@ -641,7 +673,7 @@ case "$cmd" in
         app="$(sed -n 's/^phone-app //p' < <(printf '%s\n' "$out") | tail -n 1)"
         [[ "$app" == *-iphoneos/CmuxMobileApp.app ]] || die "the slot's Mac printed no phone app"
         mkdir -p "$phone_out/fleet/Demo-iphoneos"
-        rsync -a --delete -e reach "$host:$app/" "$phone_out/fleet/Demo-iphoneos/CmuxMobileApp.app/" 2> >(quiet)
+        rsync -a --delete -e "$(reach_rsh)" "$host:$app/" "$phone_out/fleet/Demo-iphoneos/CmuxMobileApp.app/" 2> >(quiet)
         echo "$phone_out/fleet/Demo-iphoneos/CmuxMobileApp.app" >"$phone_out/app-path"
         sed -n 's/^phone-base //p' < <(printf '%s\n' "$out") | tail -n 1 >"$phone_out/base"
         echo "ios-live: phone build (slot's Mac build + pull): $(since "$t0") s; next: ios-live phone run UDID" ;;
@@ -656,7 +688,7 @@ case "$cmd" in
         dylib="$(sed -n 's/^patch.py: \([^ ]*\.dylib\) .*/\1/p' < <(printf '%s\n' "$out") | tail -n 1)"
         [[ -n "$dylib" ]] || die "the slot's Mac printed no patch"
         pulled="$(mktemp -d)"
-        rsync -a -e reach "$host:$dylib" "$host:${dylib%.dylib}.json" "$pulled/" 2> >(quiet) \
+        rsync -a -e "$(reach_rsh)" "$host:$dylib" "$host:${dylib%.dylib}.json" "$pulled/" 2> >(quiet) \
           || die "could not pull $(basename "$dylib") from $host"
         rc=0; bash "$device_sh" place "$phone_out" "$pulled/$(basename "$dylib")" || rc=$?
         rm -rf "$pulled"
@@ -670,8 +702,8 @@ case "$cmd" in
     targets=("$host")
     [[ "$slot_mode" == 0 ]] || targets=("${hosts[@]}")
     for to in "${targets[@]}"; do
-      reach "$from" "tar -C ~/ios-live/src/$rel -cf - Frameworks/CmuxMobileLinkFFI.xcframework Sources/CmuxMobileLinkFFI" 2> >(quiet) \
-        | reach "$to" "rm -rf ~/ios-live/ffi && mkdir -p ~/ios-live/ffi && tar -C ~/ios-live/ffi -xf - && echo $from > ~/ios-live/ffi/synced" 2> >(quiet)
+      REACH_AUTO_LEASE=0 "$reach_bin" "$from" "tar -C ~/ios-live/src/$rel -cf - Frameworks/CmuxMobileLinkFFI.xcframework Sources/CmuxMobileLinkFFI" 2> >(quiet) \
+        | REACH_AUTO_LEASE=0 "$reach_bin" "$to" "rm -rf ~/ios-live/ffi && mkdir -p ~/ios-live/ffi && tar -C ~/ios-live/ffi -xf - && echo $from > ~/ios-live/ffi/synced" 2> >(quiet)
       echo "ios-live: FFI copied from $from to $to"
     done ;;
   measure)  # measure [HOST] [MAX_PHONES] [MAC_COPIES] [SAMPLE_S] [--keep]: how many warm phones HOST holds (measure-slots.py)

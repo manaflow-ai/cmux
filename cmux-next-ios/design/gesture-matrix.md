@@ -14,6 +14,8 @@ The innermost view that can use a gesture owns it, as in the ChatGPT and Claude 
   down once its list is at the top).
 - The back swipe of a pushed full-screen page starts only from the leading edge strip and wins there; a rightward
   drag anywhere else belongs to the page ("Left edge" below, `EdgeBackSwipe`).
+- In a workspace, a sideways drag that nothing inside the page can use moves to the tab beside it ("Page swipe"
+  below, `ContentPaging`): it is the last owner, after the edge, the bar, text, scroll views and the page's own pans.
 - A recognizer that runs simultaneously with others checks where the touch started; "simultaneous with everything"
   is a bug unless that is its whole point (a pinch that never cancels touches).
 
@@ -73,7 +75,7 @@ rows' statuses are unverified until they come back.
 | 39 | Feed | top x pull to refresh | only from the top | OK | |
 | 40 | Feed | list x interactive dismissal | keyboard follows | OK | |
 | 41 | Home, workspaces | search results x drag with keyboard | keyboard follows the finger (interactive) | OPEN | cluster C |
-| 42 | Home, workspaces | rows x scroll, swipe, long press | native | OK | `HomeRowSwipeUITests` |
+| 42 | Home, workspaces | rows x scroll, swipe, long press | native | OK | `WorkspacesListUITests` (`HomeRowSwipeUITests` until Home's list became the Chief tab, 2026-12-06) |
 | 43 | Home, workspaces | top x pull to search, refresh | only from the top | OK | |
 | 44 | Sidebar | search field x rightward drag | caret moves, drawer stays shut | OPEN | cluster B |
 | 45 | Sidebar | drawer pan x simultaneous scroll views | only the touched scroller | OPEN | cluster B |
@@ -87,8 +89,9 @@ rows' statuses are unverified until they come back.
 | 53 | Settings | lists x pull to refresh | only from the top | OK | |
 | 54 | Shell tabs | content x tab switch | tab bar only | OK | |
 | 55 | Workspace | leading edge x back | back, from every tab kind; a cancelled swipe keeps keyboard, dock and scroll | FIXED (left-edge rule) | `WorkspaceEdgeBackSwipeUITests` (every kind, light and dark) |
+| 56 | Workspace | page x sideways swipe | the tab beside it, unless something inside the page takes the drag (key row, a scroller that can still scroll, text, a wide TUI, a web page or simulator); the edge stays the back swipe's | NEW (page-swipe rule) | `ContentPagingUITests`, `ContentPagingTests`, `WorkspaceContentPagingTests` |
 
-Totals: 56 cells. Rows 5-8, 12, 15, 16 and 55 are fixed by the left-edge rule (2026-12-05) and 9 in part (WebKit's
+Totals: 57 cells. Rows 5-8, 12, 15, 16 and 55 are fixed by the left-edge rule (2026-12-05) and 9 in part (WebKit's
 history step stays open); 10 is OK (modal); 11, 13, 14 and the rows of clusters B and C stay open.
 
 ## Left edge
@@ -132,6 +135,46 @@ The UI tests are `WorkspaceEdgeBackSwipeUITests` (light and dark, each with a ca
 drag and a completed edge swipe, on iPhone 17 Pro Max and iPhone 16e); the decisions are unit tested in
 `WorkspaceEdgeBackSwipeTests`. On the base the suite failed 8 of 13 kinds; with the rule, all but WebKit's history
 step pass.
+
+## Page swipe
+
+Aziz, 2026-12-05: "rex terminal on ios lets me move between pages via horizontal paging gestures. not just via the top
+toolbar drags. build this for cmux next iOS."
+
+A sideways drag on a workspace's page moves to the tab beside it, as a paging scroll view turns its pages: the page
+follows the finger 1:1, a fling (300 pt/s) or a release past half the page turns it, anything less springs back, and past
+the first or the last tab it rubber-bands (never onto New Tab). The strip's row follows the page, and the landing is
+the strip's own (`stripReleased`), so the title, the selected chip, the haptic and the keyboard rule are a strip
+swipe's. The pan (`ContentPager`, TabsKit) is a UIKit recognizer on the screen's view controller's view, so it sees
+every page, UIKit or SwiftUI, and is ordered against their recognizers in UIKit's terms. Who keeps a touch, in order:
+
+1. The leading 20 pt strip: the back swipe ("Left edge"); the page swipe never starts there.
+2. The top bar band: the strip's own drag and the bar's swipe up.
+3. Text being edited (a first-responder text view, any text field): caret, selection, a long draft's scroll.
+4. A finger held still for more than 0.35 s before it moved: a press (selection, a menu, a lift).
+5. A scroll view under the finger that can still scroll that way (a code block, a table, a wide output): it scrolls;
+   at its edge the next drag pages. Its pan waits for the page swipe to fail, which it does at once where the scroll
+   view can scroll.
+6. A UIKit pan of the page's own under the finger (a wide full-screen app's sideways pan, selection handles): the page
+   swipe waits for it to fail.
+7. What the workspace keeps (`WorkspaceContentPaging`): the terminal's key row and joystick (`NavigationPopExclusion`)
+   on every kind; a web page (this iPhone's and the Mac's streamed one) and a streamed simulator keep sideways drags
+   on the page, since their carousels, maps and the simulated phone take touches UIKit cannot see; their bottom row
+   pages, as Safari's address bar swipes between tabs.
+
+| Tab kind | Sideways drag on the page | On its row above the toolbar | Test |
+|---|---|---|---|
+| Terminal | pages (a wide TUI pans first) | key row scrolls, never pages | `ContentPagingUITests` `agent-terminal`, `key-row` |
+| Agent chat | pages (code and table scrollers first) | composer text keeps it | `ContentPagingUITests` `agent-agent` |
+| Web page (native, streamed) | the page's | the bottom row pages | `ContentPagingUITests` `web-content`, `browser-row` |
+| Simulator | the simulator's | pages | `WorkspaceContentPagingTests` |
+| Screen Sharing, still connecting, new tab | pages | | `WorkspaceContentPagingTests` |
+
+The keyboard stays through a swipe that springs back (the page keeps taking input during its own swipe) and goes down
+when the swipe lands on another tab, as every tab switch lowers it (`TabSwitchKeyboard`). VoiceOver's three-finger
+swipe left and right moves one tab (`accessibilityScrollAction`) and says the tab's name and place. Reduce Motion: the
+settle is a short ease, no spring. Settings > Developer > Switches > Swipe Between Tabs (`tabs.contentPaging`, on)
+turns it off.
 
 ## Open clusters
 

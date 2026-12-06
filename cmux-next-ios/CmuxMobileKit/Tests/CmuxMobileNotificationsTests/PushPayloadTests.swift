@@ -81,8 +81,8 @@ import UserNotifications
         ])
         #expect(PushActions().plan(for: p).map(\.action) == [.allowOnce, .deny])
         p.options.append(PushOption(id: "aa", label: "Always", kind: .allowAlways))
-        // Never Always allow (acpmux refuses a lasting grant from a phone).
-        #expect(PushActions().plan(for: p).map(\.action) == [.allowOnce, .deny])
+        // Always allow too, when the Mac offers it (T45: the phone hides no answer).
+        #expect(PushActions().plan(for: p).map(\.action) == [.allowOnce, .allowAlways, .deny])
         // None listed (a v1 push, or a sealed one the Mac trimmed to fit): "Answer…" opens the app.
         #expect(PushActions().plan(for: PushPayload(mac: "m", kind: .permission)).map(\.action) == [.answer])
     }
@@ -138,7 +138,7 @@ import UserNotifications
 
     @Test func buttonsBecomeReplies() throws {
         #expect(try #require(PushReply(payload: permission, button: .allowOnce)).action == .allow(optionID: "a"))
-        #expect(PushReply(payload: permission, button: .allowAlways) == nil)
+        #expect(try #require(PushReply(payload: permission, button: .allowAlways)).action == .allow(optionID: "aa"))
         // Deny is the one-time reject, never the lasting one.
         #expect(try #require(PushReply(payload: permission, button: .deny)).action == .deny(optionID: "r"))
         let reply = try #require(PushReply(payload: PushPayload(mac: "m", kind: .completed, sessionId: "s"), button: .reply, text: "  go on \n"))
