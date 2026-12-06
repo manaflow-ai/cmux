@@ -127,17 +127,22 @@ paths = [
   "cmux-tui/crates/cmux-tui-*/**",
 ]
 
+# Cloud core is TypeScript now (a maintainer, 2026-12-04, who stated Leo's approval of the port: "i dont care about
+# the cloud core being built in rust anymore. lets just do it in typescript instead now in v2"). cloud-ts/ is the
+# Cloud; this replaces the 2026-11-10 line above for Cloud only ("cmux cloud core should be rust"). The Rust Cloud
+# crates (cmux-tui/crates/cmux-cloud-*) are no longer a kept area, so removing them beside cloud-ts/ is not refused
+# as a port. Swift stays minimal in the Cloud packages, as before.
 [[area]]
-name = "cloud-core-rust"
-language = "rust"
+name = "cloud-core"
+language = "web"
 policy = "keep"
 paths = [
-  "cmux-tui/crates/cmux-cloud-*/**",
+  "cloud-ts/**",
 ]
 
 [[area]]
 name = "cloud-core-swift-minimal"
-language = "rust"
+language = "web"
 policy = "minimal"
 paths = [
   "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/**",
