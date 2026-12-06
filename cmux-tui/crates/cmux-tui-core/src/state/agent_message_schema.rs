@@ -10,6 +10,10 @@
 //! from what the old row knew. The new columns have defaults, so an older
 //! binary that opens the registry still inserts and reads its rows.
 //!
+//! `agent_message_attachments` holds the upload references a message carries to acpmux
+//! sessions (`cmux agents chat send --attach`), one row per message that has any; an older binary
+//! ignores it and delivers the text alone.
+//!
 //! `agent_message_threads` counts each thread's messages for the thread
 //! budget, so pruning old messages never resets it; a registry without it
 //! starts from the messages it holds.
@@ -62,6 +66,10 @@ pub(crate) fn create_agent_message_schema(transaction: &Transaction<'_>) -> anyh
            thread_id TEXT PRIMARY KEY NOT NULL,
            messages INTEGER NOT NULL CHECK(messages >= 0),
            updated_at_ms INTEGER NOT NULL CHECK(updated_at_ms >= 0)
+         );
+         CREATE TABLE IF NOT EXISTS agent_message_attachments (
+           message_id TEXT PRIMARY KEY NOT NULL,
+           blocks_json TEXT NOT NULL
          );
          INSERT OR IGNORE INTO agent_message_threads(thread_id, messages, updated_at_ms)
            SELECT thread_id, COUNT(*), MAX(created_at_ms) FROM agent_messages GROUP BY thread_id;",

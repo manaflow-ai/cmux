@@ -52,6 +52,10 @@ pub(super) struct MessagePlan {
     /// send`, which may find the chat in the app's own acpmux rather than the caller's): it is
     /// sent as is, and the daemon resolves and delivers it in its own acpmux.
     pub target_resolved: bool,
+    /// Blocks naming files already uploaded to the recipient chat (`cmux agents chat send
+    /// --attach`, `agents::chat::acp::upload_references`); the daemon hands them over after the
+    /// text.
+    pub attachments: Vec<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +117,7 @@ pub(super) fn parse_message(
         reply_to,
         idempotency_key: None,
         target_resolved: false,
+        attachments: Vec::new(),
     })
 }
 
@@ -351,6 +356,9 @@ pub(super) fn send_and_deliver(
         fields.insert("recipients".into(), json!([recipient]));
     }
     fields.insert("body".into(), Value::String(body));
+    if !plan.attachments.is_empty() {
+        fields.insert("attachments".into(), Value::Array(plan.attachments.clone()));
+    }
     for (key, value) in
         [("sender_name", &plan.from), ("thread_id", &plan.thread), ("in_reply_to", &plan.reply_to)]
     {

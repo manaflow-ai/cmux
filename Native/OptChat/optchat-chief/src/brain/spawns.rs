@@ -2891,7 +2891,8 @@ impl Brain {
         // interrupt (`flush_queued_tells` takes `tell:` ones only).
         let kind = if queue { "fyi" } else { "tell" };
         let prompt_id = format!("{PROMPT_PREFIX}{kind}:{id}:{}", now_ms());
-        let blocks = vec![json!({"type": "text", "text": message})];
+        // Its attached files go after the text, an image as an image (#44852).
+        let blocks = super::tell_files::tell_blocks(message);
         let running = self
             .state
             .sub(id)
@@ -3056,7 +3057,7 @@ impl Brain {
                     .unwrap_or_else(|| message.to_owned());
                 self.save();
                 let prompt_id = format!("{PROMPT_PREFIX}tell:{id}:{}", now_ms());
-                let blocks = vec![json!({"type": "text", "text": text.clone()})];
+                let blocks = super::tell_files::tell_blocks(&text);
                 if let Err(e) = tell_prompt(
                     &*self.agents,
                     session,

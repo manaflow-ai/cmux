@@ -55,7 +55,14 @@ pub(crate) struct NewAgentMessage {
     pub(crate) body: String,
     pub(crate) thread_id: Option<String>,
     pub(crate) in_reply_to: Option<String>,
+    /// Files the message carries to acpmux sessions (`cmux agents chat send --attach`): uploads
+    /// the sender already made to the receiving chat, never the bytes (spec
+    /// `AgentMessageAttachment`). The pump puts them after the text as ACP blocks.
+    pub(crate) attachments: Vec<Value>,
 }
+
+/// Blocks one message may carry.
+pub(crate) const MAX_ATTACHMENTS: usize = 64;
 
 /// Filters of `agent.message.list`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -115,6 +122,52 @@ fn validate_body(body: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Each attachment names an upload the sender made to the receiving chat
+/// (`{kind: image|file, upload_id, file_name, mime_type?}`, spec `AgentMessageAttachment`): the
+/// daemon stores and hands over a few hundred bytes per file, never its bytes, and the chat's own
+/// acpmux resolves it to the image the agent sees or the file's path (`acpmux::prompt_uploads`).
+fn validate_attachments(attachments: &[Value]) -> anyhow::Result<()> {
+    if attachments.len() > MAX_ATTACHMENTS {
+        return Err(invalid(
+            "attachments",
+            "too_many_attachments",
+            format!("the message carries {} files; the limit is {MAX_ATTACHMENTS}", attachments.len()),
+        ));
+    }
+    let plain = |value: Option<&Value>, max: usize| {
+        value.and_then(Value::as_str).is_some_and(|text| {
+            !text.is_empty() && text.len() <= max && !text.chars().any(char::is_control)
+        })
+    };
+    for attachment in attachments {
+        let Some(fields) = attachment.as_object() else {
+            return Err(not_an_attachment());
+        };
+        let known = fields
+            .keys()
+            .all(|key| matches!(key.as_str(), "kind" | "upload_id" | "file_name" | "mime_type"));
+        let kind = fields.get("kind").and_then(Value::as_str);
+        let id_ok = plain(fields.get("upload_id"), 128)
+            && !fields["upload_id"].as_str().unwrap_or_default().contains(char::is_whitespace);
+        let name_ok =
+            plain(fields.get("file_name"), 255) && !fields["file_name"].as_str().unwrap_or("/").contains('/');
+        let mime_ok = fields.get("mime_type").is_none_or(|mime| plain(Some(mime), 128));
+        if !known || !matches!(kind, Some("image" | "file")) || !id_ok || !name_ok || !mime_ok {
+            return Err(not_an_attachment());
+        }
+    }
+    Ok(())
+}
+
+fn not_an_attachment() -> anyhow::Error {
+    invalid(
+        "attachments",
+        "attachment_not_a_reference",
+        "an attachment is {kind: image|file, upload_id, file_name, mime_type?}: an upload to the \
+         receiving chat, never the file's bytes",
+    )
+}
+
 fn validate_sender_name(name: &str) -> anyhow::Result<()> {
     if name.trim().is_empty()
         || name.chars().count() > MAX_SENDER_NAME_CHARS
@@ -168,6 +221,16 @@ pub(crate) fn send(
         None => None,
     };
     let recipients = recipients_of(message, parent.as_ref())?;
+    // Files reach an acpmux chat only: a terminal agent's hooks read text.
+    if !message.attachments.is_empty()
+        && let Some(terminal) = recipients.iter().find(|r| !r.starts_with("acp:"))
+    {
+        return Err(invalid(
+            "attachments",
+            "attachments_need_acp_recipient",
+            format!("{terminal} cannot take files; send files to an agent chat (acp:<session id>)"),
+        ));
+    }
     for recipient in &recipients {
         if !is_recipient_address(recipient) {
             return Err(bad_request(format!(
@@ -241,6 +304,12 @@ pub(crate) fn send(
             serde_json::to_string(&references)?,
         ],
     )?;
+    if !message.attachments.is_empty() {
+        transaction.execute(
+            "INSERT INTO agent_message_attachments(message_id, blocks_json) VALUES(?1, ?2)",
+            params![message_id, serde_json::to_string(&message.attachments)?],
+        )?;
+    }
     policy::count_in_thread(transaction, &thread_id, now_ms)?;
     for (position, (recipient, start)) in recipients.iter().zip(starts).enumerate() {
         let (state, queued_at, held_until, reason) = match start {
@@ -281,6 +350,7 @@ fn validate(message: &NewAgentMessage, sender: &str) -> anyhow::Result<()> {
         ));
     }
     validate_body(&message.body)?;
+    validate_attachments(&message.attachments)?;
     if let Some(name) = &message.sender_name {
         validate_sender_name(name)?;
     }
@@ -637,7 +707,14 @@ pub(crate) fn snapshot(
     let recipients: Vec<Value> =
         deliveries.iter().map(|delivery| delivery["recipient"].clone()).collect();
     let references: Vec<String> = serde_json::from_str(&references)?;
-    Ok(Some(json!({
+    let attachments: Option<String> = connection
+        .query_row(
+            "SELECT blocks_json FROM agent_message_attachments WHERE message_id = ?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut snapshot = json!({
         "id": id,
         "session_id": session_id,
         "thread_id": thread_id,
@@ -650,7 +727,14 @@ pub(crate) fn snapshot(
         "in_reply_to": in_reply_to,
         "references": references,
         "deliveries": deliveries,
-    })))
+    });
+    // Only a message that carries files names them, so every other snapshot keeps its shape.
+    if let Some(blocks) = attachments
+        && let Some(object) = snapshot.as_object_mut()
+    {
+        object.insert("attachments".into(), serde_json::from_str(&blocks)?);
+    }
+    Ok(Some(snapshot))
 }
 
 /// Drop messages older than the newest [`KEEP_SETTLED_MESSAGES`] once none
@@ -674,6 +758,17 @@ fn prune_settled(transaction: &Transaction<'_>) -> anyhow::Result<()> {
            )";
     transaction.execute(
         &format!("DELETE FROM agent_message_deliveries WHERE message_id IN ({settled})"),
+        [cutoff],
+    )?;
+    transaction.execute(
+        "DELETE FROM agent_message_attachments
+         WHERE message_id IN (
+           SELECT message_id FROM agent_messages AS m
+           WHERE m.sequence <= ?1
+             AND NOT EXISTS(
+               SELECT 1 FROM agent_message_deliveries AS d WHERE d.message_id = m.message_id
+             )
+         )",
         [cutoff],
     )?;
     transaction.execute(

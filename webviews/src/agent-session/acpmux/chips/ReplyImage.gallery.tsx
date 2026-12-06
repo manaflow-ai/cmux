@@ -74,7 +74,7 @@ export default componentEntry<ReplyImageProps>({
       props: { src: outside, alt: "Build fleet status", fallback: "Build fleet status" },
     },
     missing: {
-      note: "A path inside the folders with no file: Image unavailable, no Open.",
+      note: "A path inside the folders with no file: File not found, no Open.",
       chipHost: { ...imageHost, paths: { [missing]: { place: "missing", folder: false } } },
       props: { src: missing, alt: "Old diagram", fallback: "Old diagram" },
     },

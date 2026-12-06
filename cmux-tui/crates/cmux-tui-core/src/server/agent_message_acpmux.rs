@@ -32,6 +32,28 @@ pub(super) fn info_params(session: &str) -> Value {
     json!({"sessionId": session, "waitLogs": false})
 }
 
+/// The ACP prompt block that names a stored attachment (`AgentMessageAttachment`) by its upload,
+/// as `acpmux::attach` makes one: an image block, or a `resource_link` to `acpmux-upload:<id>`.
+/// The chat's acpmux resolves it before the agent reads the prompt (`acpmux::prompt_uploads`).
+fn upload_block(attachment: &Value) -> Value {
+    let id = attachment.field("upload_id").as_str().unwrap_or_default();
+    let name = attachment.field("file_name").as_str().unwrap_or_default();
+    let meta = json!({"acpmux": {"upload": {"uploadId": id, "fileName": name}}});
+    match attachment.field("kind").as_str() {
+        Some("image") => json!({
+            "type": "image",
+            "mimeType": attachment.field("mime_type").as_str().unwrap_or("image/png"),
+            "_meta": meta,
+        }),
+        _ => json!({
+            "type": "resource_link",
+            "name": name,
+            "uri": format!("acpmux-upload:{id}"),
+            "_meta": meta,
+        }),
+    }
+}
+
 /// What the hand-over hears first.
 enum Heard {
     Accepted,
@@ -58,7 +80,14 @@ impl crate::mux::Mux {
             meta.insert("provenance", provenance);
         }
         let text = render(std::slice::from_ref(message));
-        self.acp_prompt(session, id, text, meta)
+        // Files the sender uploaded to this chat (`cmux agents chat send --attach`): references the
+        // chat's acpmux resolves, an image to an image block the agent sees.
+        let attachments = message
+            .field("attachments")
+            .as_array()
+            .map(|files| files.iter().map(upload_block).collect())
+            .unwrap_or_default();
+        self.acp_prompt_with_scope(session, id, text, attachments, meta, false)
     }
 
     /// Hands `text` to the acpmux session `session` as one prompt whose id
@@ -71,7 +100,7 @@ impl crate::mux::Mux {
         text: String,
         meta: Value,
     ) -> Handover {
-        self.acp_prompt_with_scope(session, prompt_id, text, meta, false)
+        self.acp_prompt_with_scope(session, prompt_id, text, Vec::new(), meta, false)
     }
 
     /// Hands a diff-comments review only to a session owned by this daemon.
@@ -84,7 +113,7 @@ impl crate::mux::Mux {
         text: String,
         meta: Value,
     ) -> Handover {
-        self.acp_prompt_with_scope(session, prompt_id, text, meta, true)
+        self.acp_prompt_with_scope(session, prompt_id, text, Vec::new(), meta, true)
     }
 
     fn acp_prompt_with_scope(
@@ -92,6 +121,7 @@ impl crate::mux::Mux {
         session: &str,
         prompt_id: &str,
         text: String,
+        attachments: Vec<Value>,
         meta: Value,
         require_local: bool,
     ) -> Handover {
@@ -117,9 +147,11 @@ impl crate::mux::Mux {
             link.close();
             return Handover::Unreachable;
         }
+        let mut prompt = vec![json!({"type": "text", "text": text})];
+        prompt.extend(attachments);
         let params = json!({
             "sessionId": session,
-            "prompt": [{"type": "text", "text": text}],
+            "prompt": prompt,
             "_meta": {"acpmux": meta},
         });
         // The turn's own answer comes when it ends; the link closes first.

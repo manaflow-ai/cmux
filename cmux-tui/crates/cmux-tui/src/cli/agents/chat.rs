@@ -27,9 +27,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use super::super::agent_message::{self, Body, MessagePlan};
+use super::super::agent_message::{self, Body};
 use super::super::mcp::{self, CallFailure, FailureKind};
-use super::super::{GlobalArgs, UsageError, wire};
+use super::super::{GlobalArgs, UsageError};
 use cmux_json::JsonSet as _;
 
 /// Items one read returns by default and at most.
@@ -51,8 +51,8 @@ pub(in crate::cli) enum ChatCommand {
     Send {
         target: String,
         text: String,
-        /// `--attach` files: an agent message carries text only, so a send with any is refused
-        /// (`chat.attach_send_unsupported`) and names `chat new --attach`.
+        /// `--attach` files, uploaded to the chat and carried by the message as references
+        /// (`acp::upload_references`), so its agent sees an image as an image.
         attach: Vec<String>,
     },
     Read {
@@ -72,7 +72,7 @@ pub(in crate::cli) enum ChatCommand {
     },
 }
 
-/// `chat send <chat> [--] <text>`, `chat read <chat> [--after N]
+/// `chat send <chat> [--attach <file>]... [--] <text>`, `chat read <chat> [--after N]
 /// [--limit N]`, `chat new ...`, `chat state <chat>`, `chat interrupt
 /// <chat>` and `chat continue <chat> [[--] <text>]` (the words after `chat`).
 pub(in crate::cli) fn parse(words: &[&str]) -> Result<ChatCommand, UsageError> {
@@ -187,11 +187,8 @@ pub(in crate::cli) fn run(
     origin: &str,
 ) -> Result<Value, CallFailure> {
     match command {
-        ChatCommand::Send { attach, .. } if !attach.is_empty() => {
-            Err(super::chat_control::attach_send_unsupported())
-        }
-        ChatCommand::Send { target, text, .. } => {
-            send(global, target, text, idempotency_key, origin)
+        ChatCommand::Send { target, text, attach } => {
+            super::chat_send::send(global, target, text, attach, idempotency_key, origin)
         }
         ChatCommand::Read { target, after, limit } => read(global, target, *after, *limit),
         ChatCommand::New(chat) => super::chat_control::new(global, chat, origin),
@@ -200,7 +197,7 @@ pub(in crate::cli) fn run(
     }
 }
 
-fn not_run(code: &str, message: impl Into<String>, details: Value) -> CallFailure {
+pub(super) fn not_run(code: &str, message: impl Into<String>, details: Value) -> CallFailure {
     CallFailure {
         kind: FailureKind::NotRun,
         error: json!({"code": code, "message": message.into(), "details": details,
@@ -415,7 +412,7 @@ fn own_chat() -> Option<String> {
 /// showed every chat's message, a Chief's too, as `cli`, the person's shell
 /// (manaflow-ai/cmux#51004). A name claims what `--from` claims and proves nothing more: the
 /// daemon still treats the send as unverified. None from a shell, which has no chat.
-fn own_sender_name() -> Option<String> {
+pub(super) fn own_sender_name() -> Option<String> {
     let own = own_chat()?;
     let (_, info) = acp::lookup(&own, None).ok()?;
     sender_name_of(&info)
@@ -564,105 +561,6 @@ pub(super) fn refuse_own_chat(chat: &str, target: &str) -> Result<(), CallFailur
         ));
     }
     Ok(())
-}
-
-fn send(
-    global: &GlobalArgs,
-    target: &str,
-    text: &str,
-    idempotency_key: Option<&str>,
-    origin: &str,
-) -> Result<Value, CallFailure> {
-    let found = scoped_chat(global, target)?;
-    refuse_own_chat(&found.id, target)?;
-    let socket = found.socket().map(Path::to_path_buf);
-    let chat = found.id;
-    let key = match idempotency_key {
-        Some(key) => key.to_owned(),
-        None => wire::random_idempotency_key()
-            .map_err(|error| not_run("usage.invalid", error.0, json!({})))?,
-    };
-    let recipient = format!("acp:{chat}");
-    // The daemon stores the message under its policy and its pump hands it to the chat in the
-    // daemon's acpmux, the app's own for a chat found there (`Chat::app`).
-    let plan = MessagePlan {
-        target: Some(recipient.clone()),
-        body: Body::Text(text.to_owned()),
-        from: own_sender_name(),
-        thread: None,
-        reply_to: None,
-        idempotency_key: Some(key.clone()),
-        target_resolved: true,
-    };
-    let sent =
-        agent_message::send_and_deliver(global, &plan, text.to_owned()).map_err(|failure| {
-            let (kind, error) = match failure {
-                super::super::resolve::Failure::Resource(error) => (FailureKind::Rejected, error),
-                super::super::resolve::Failure::Local { error, .. } => (FailureKind::NotRun, error),
-                // The message may be stored: retrying with the key is safe.
-                super::super::resolve::Failure::Transport(message) => (
-                    FailureKind::InProgress,
-                    json!({"code": "transport.failed", "message": message, "details": {},
-                           "retryable": true}),
-                ),
-                super::super::resolve::Failure::Refused => (
-                    FailureKind::NotRun,
-                    json!({"code": "session.busy", "message": "session is busy", "details": {},
-                           "retryable": true}),
-                ),
-                super::super::resolve::Failure::AppAction { action, .. } => (
-                    FailureKind::NotRun,
-                    json!({"code": "usage.invalid", "message": format!("{action} is an app action"),
-                           "details": {}, "retryable": false}),
-                ),
-            };
-            CallFailure { kind, error, idempotency_key: Some(key.clone()) }
-        })?;
-    let delivery = sent.message["deliveries"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|delivery| delivery["recipient"] == recipient.as_str());
-    let mut result = json!({
-        "chat": chat,
-        "message_id": sent.message["id"],
-        "state": delivery.map_or(Value::Null, |delivery| delivery["state"].clone()),
-    });
-    if let Some(reason) =
-        delivery.and_then(|delivery| delivery.get("reason")).filter(|r| !r.is_null())
-    {
-        result.set("reason", reason.clone());
-    }
-    // Stored but not handed to the chat: the receipt says so, and the CLI
-    // and the tool report it as an error (`delivery_failed`).
-    if sent.failed {
-        result.set("state", json!("failed"));
-    }
-    // acpmux took it, but took is not in: a chat still starting its agent, running a turn or
-    // holding its queue after a failed turn keeps it in its queue, out of the transcript. The
-    // receipt says where it waits and why, never a bare `delivered` (a mid-start send on
-    // a Mac, 2026-11-25, said delivered and never showed).
-    if result["state"] == "delivered"
-        && let Some(prompt_id) = sent.message["id"].as_str()
-        && let Ok(in_queue) = acp::in_queue(&chat, prompt_id, socket.as_deref())
-        && in_queue
-        && let Ok((_, info)) = acp::lookup(&chat, socket.as_deref())
-        && let Some(waiting) = waiting_in_chat(&info, in_queue)
-    {
-        for (key, value) in waiting {
-            result.set(&key, value);
-        }
-    }
-    if !sent.problems.is_empty() {
-        result.set("problems", json!(sent.problems));
-    }
-    Ok(json!({
-        "schema_version": 1,
-        "action": "chat.send",
-        "origin": origin,
-        "result": result,
-        "idempotency_key": key,
-    }))
 }
 
 /// Whether a `chat.send` receipt reports a message that was stored but
@@ -1239,6 +1137,48 @@ pub(in crate::cli) mod acp {
             acpmux::deliver::deliver_attached(client, session, text, id, false, None, paths, &say)
                 .await
         })
+    }
+
+    /// Uploads each of `paths` to chat `session` (the files of a `chat send --attach`), always by
+    /// reference, and answers the blocks that name them (`acpmux::prompt_uploads`): a message to
+    /// a running chat goes through the cmux daemon, which stores and hands over a few hundred bytes
+    /// per file, never their bytes. The chat's acpmux resolves an image to an image block its agent
+    /// sees, any other file to its path. The owner token is left out: the daemon keeps them in its
+    /// message list, and a refused prompt's uploads age out with the rest.
+    pub(in crate::cli) fn upload_references(
+        session: &str,
+        paths: &[std::path::PathBuf],
+        socket: Option<&Path>,
+    ) -> Result<Vec<Value>, String> {
+        block_on(async {
+            let client = client(socket).await?;
+            let say = |line: &str| eprintln!("{line}");
+            let mut blocks = Vec::with_capacity(paths.len());
+            for path in paths {
+                let file = std::fs::File::open(path)
+                    .map_err(|error| anyhow::anyhow!("cannot attach {}: {error}", path.display()))?;
+                let size = file.metadata()?.len();
+                let named =
+                    acpmux::attach::reference_for(&client, session, path, file, size, &say).await?;
+                blocks.extend(named.into_iter().map(attachment_of));
+            }
+            Ok(blocks)
+        })
+    }
+
+    /// The daemon's form of an upload block `acpmux::attach` made (`AgentMessageAttachment`):
+    /// its kind, upload and name, never its owner token.
+    fn attachment_of(block: Value) -> Value {
+        let upload = &block["_meta"]["acpmux"]["upload"];
+        let mut attachment = json!({
+            "kind": if block["type"] == "image" { "image" } else { "file" },
+            "upload_id": upload["uploadId"],
+            "file_name": upload["fileName"],
+        });
+        if let Some(mime) = block["mimeType"].as_str() {
+            attachment["mime_type"] = json!(mime);
+        }
+        attachment
     }
 
     /// Ends the session and deletes its record (`_acpmux/kill` with purge).
