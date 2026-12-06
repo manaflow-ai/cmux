@@ -309,6 +309,18 @@ pub(crate) fn begin_carrier_handover(_hub: &Hub) -> bool {
     false
 }
 
+/// The shutdown a take-over start asks for, once it was handed the listeners (`handed`): the
+/// carrier's hand-over ([`begin_carrier_handover`], RFD 0082 path 5) begins before the answer
+/// reaches that start. It frees the key lock for that start's carrier and from then never takes
+/// the relay slot back; it serves on until that carrier's registration replaces its own. Begun
+/// later, at this daemon's stop, the next carrier could find the lock held or register first: the
+/// old one registered again over it and dropped the slot as it stopped, refusing dials.
+pub(crate) fn begin_carrier_handover_if(hub: &Hub, handed: bool) {
+    if handed {
+        begin_carrier_handover(hub);
+    }
+}
+
 /// Whether the carrier hands over to the next daemon's ([`begin_carrier_handover`]).
 #[cfg(feature = "hub-carrier")]
 pub(crate) fn carrier_handing_over(hub: &Hub) -> bool {

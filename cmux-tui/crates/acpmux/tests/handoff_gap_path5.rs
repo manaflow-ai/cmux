@@ -132,28 +132,6 @@ async fn platform(relay: String, dialer_key: String) -> String {
 }
 
 async fn relay() -> String {
-    // Under HG5_LOG_INFO the in-process relay's register, replace and slot-offline lines go to
-    // stderr, each marked HG5_RELAY.
-    if std::env::var_os("HG5_LOG_INFO").is_some() {
-        struct Marked;
-        impl std::io::Write for Marked {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                let text = String::from_utf8_lossy(b);
-                for line in text.lines() {
-                    eprintln!("HG5_RELAY t={} {line}", hg5_t());
-                }
-                Ok(b.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let _ = tracing_subscriber::fmt()
-            .with_env_filter(tracing_subscriber::EnvFilter::new("cmux_relay=debug"))
-            .with_ansi(false)
-            .with_writer(|| Marked)
-            .try_init();
-    }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let relay = cmux_relay::Relay::new(cmux_relay::RelayConfig {
@@ -239,8 +217,6 @@ impl Daemon {
     }
 
     fn take_over(&mut self) {
-        hg5_flush_refused();
-        eprintln!("HG5_TAKEOVER t={}", hg5_t());
         let mut old = self.child.take().expect("a daemon runs");
         self.start_with(&["--take-over"]);
         let status = old.wait().unwrap();
@@ -252,12 +228,7 @@ impl Daemon {
         daemon_env::apply(&mut command, &self.home, daemon_env::Agents::StandIn, &[]);
         command
             .args(["daemon", "run", "--listen", "127.0.0.1:0", "--token", TOKEN])
-            .args([
-                "--ready-fd",
-                "1",
-                "--log",
-                if std::env::var_os("HG5_LOG_INFO").is_some() { "info" } else { "warn" },
-            ])
+            .args(["--ready-fd", "1", "--log", "warn"])
             .args(extra)
             .env("ACPMUX_HOME", &self.home)
             .env("ACPMUX_SOCKET", &self.socket)
@@ -278,28 +249,6 @@ impl Daemon {
             .and_then(|v| v["socket"].as_str().map(PathBuf::from))
         {
             self.socket = bound;
-        }
-        // The daemon logs to stdout: under HG5_LOG_INFO its carrier and stop lines go to stderr.
-        if std::env::var_os("HG5_LOG_INFO").is_some() {
-            let pid = child.id();
-            std::thread::spawn(move || {
-                let mut line = String::new();
-                let mut seen = 0u32;
-                while stdout.read_line(&mut line).unwrap_or(0) > 0 {
-                    seen += 1;
-                    if seen <= 5
-                        || [
-                            "carrier", "handing", "handed", "stopp", "watchdog", "relay",
-                            "shutting", "regist", "slot", "close", "lease", "exit",
-                        ]
-                        .iter()
-                        .any(|k| line.contains(k))
-                    {
-                        eprintln!("HG5_LOG t={} pid={pid} {}", hg5_t(), line.trim_end());
-                    }
-                    line.clear();
-                }
-            });
         }
         self.child = Some(child);
     }
@@ -361,14 +310,6 @@ impl Drop for Daemon {
                 }
             }
         }
-        let stops = std::fs::read_dir(&self.home)
-            .map(|d| {
-                d.filter_map(|e| e.ok())
-                    .filter(|e| e.file_name().to_string_lossy().starts_with("hg5-stop-"))
-                    .count()
-            })
-            .unwrap_or(0);
-        eprintln!("HG5_MARKERS stop_files={stops}");
         let _ = std::fs::remove_dir_all(&self.home);
     }
 }
@@ -494,36 +435,6 @@ type Ws = tokio_tungstenite::WebSocketStream<acpmux::hub_carrier::HubStream>;
 /// One answer: when it came and which daemon (pid) gave it.
 type Answer = (Instant, u64);
 
-/// Refusals since the last take-over: (first ms, last ms, count, kind and reason of the first).
-static HG5_REFUSED: std::sync::Mutex<Option<(u128, u128, u32, String)>> =
-    std::sync::Mutex::new(None);
-
-fn hg5_refused(kind: &str, why: &str) {
-    let t = hg5_t();
-    let mut r = HG5_REFUSED.lock().unwrap();
-    match r.as_mut() {
-        Some(r) => {
-            r.1 = t;
-            r.2 += 1;
-        }
-        None => {
-            *r = Some((t, t, 1, format!("{kind} {}", why.chars().take(120).collect::<String>())))
-        }
-    }
-}
-
-/// One line per take-over: how many dials were refused, from when to when, and why.
-fn hg5_flush_refused() {
-    if let Some((first, last, n, why)) = HG5_REFUSED.lock().unwrap().take() {
-        eprintln!("HG5_REFUSED n={n} first_t={first} last_t={last} first_why={why}");
-    }
-}
-
-fn hg5_t() -> u128 {
-    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_millis()
-}
-
 #[derive(Default)]
 struct Seen {
     answers: Vec<Answer>,
@@ -592,13 +503,7 @@ async fn dial_attached(
 ) -> Option<Conn> {
     let stream = match tokio::time::timeout(READ_BOUND * 5, carrier.dial(daemon_key)).await {
         Ok(Ok(stream)) => stream,
-        other => {
-            let why = match other {
-                Ok(Err(e)) => format!("{e:#}"),
-                _ => "timeout".into(),
-                Ok(Ok(_)) => unreachable!(),
-            };
-            hg5_refused("dial", &why);
+        _ => {
             seen.refused += 1;
             return None;
         }
@@ -610,13 +515,7 @@ async fn dial_attached(
             .await
         {
             Ok(Ok((ws, _))) => ws,
-            other => {
-                let why = match other {
-                    Ok(Err(e)) => format!("{e}"),
-                    _ => "timeout".into(),
-                    Ok(Ok(_)) => unreachable!(),
-                };
-                hg5_refused("ws", &why);
+            _ => {
                 seen.refused += 1;
                 return None;
             }
@@ -803,7 +702,6 @@ async fn handoff_gap_path5_through_the_hub_carrier_across_take_overs_under_load(
         .sum::<usize>();
 
     let show = |v: Option<u128>| v.map_or("none".to_owned(), |v| v.to_string());
-    hg5_flush_refused();
     println!(
         "handoff-gap-path5: p50_ms={} p95_ms={} max_ms={} failed={} refused={} lost_events={lost} \
          dup_events={duplicated} unknown_turns={unknown_turns} unreached={unreached} n={}",
