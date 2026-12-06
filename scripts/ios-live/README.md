@@ -286,7 +286,11 @@ held (a swap in progress):
   device and never quits Simulator.
 - **App not running**: relaunch it with the slot's launch environment, then re-apply the newest
   live code patch (`swift` patches are cumulative, kept in `live-patches/`), so a crash does not
-  lose your edits. `swap`, `up` and `undo --all` clear that stack.
+  lose your edits. `swap`, `up` and `undo --all` clear that stack. "Running" is read from the host's
+  process list (the app's executable under this device's UDID folder, in about 0.1 s); the device's
+  `launchctl list` (over 20 s on some hosts) is asked only when that shows no app, and a listing
+  that times out or fails skips the relaunch for that pass (`supervise.log`: `cannot tell whether the
+  app runs (...); no relaunch this pass`).
 - It never erases a device.
 - Each restart is recorded in `state.json` `restarts` (time, cause, what it did, ms to back);
   `ios-live status` shows the last few and the device's RSS (its `launchd_sim` tree). Memory per
