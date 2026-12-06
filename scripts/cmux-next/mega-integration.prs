@@ -120,6 +120,7 @@
 75413  # plugins: one tool definition for the Mac and Cloud (design + text-stats prototype)
 75457  # Markdown tabs named by their H1, file name, or README.md — folder (a1500)
 75451  # New bar above the first unseen reply; unread bar styles in the palette (a1497)
+75493  # browser: macOS one-time code list on one-time-code fields, WebKit and Chromium (a1504)
 # 74322  # left out: draft sweep over 121 files, conflicts with base: main-thread offload (draft)
 # 74314  # left out: draft sweep over 307 files, conflicts with base: rust hardening (draft)
 # 74256  # left out: draft sweep over 400 files, conflicts with base: perf-measured (draft)
