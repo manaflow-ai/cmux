@@ -71,18 +71,50 @@ public struct CloudOwnerAPIClient: Sendable {
     /// JSON) and Rust sends them as the request body only, wiping them after (`owner.rs`); this copy is zeroed once the
     /// child has them. Answers the new daemon run (`personInstance`). The call is never retried.
     public func acpmuxKeyedStart(_ machine: String, keyLineLength: Int, writeKey: (OutputStream) -> Bool) async throws -> String {
+        try await acpmuxKeyedStart(machine, keyLineLength: keyLineLength, nonce: nil, mayRestart: true, writeKey: writeKey).instance
+    }
+
+    /// A keyed start's answer: the keyed daemon run, and what it answered to the person_holds check for the call's nonce
+    /// when the same exec gave it (cmux#73990; the caller checks the proof against its own key).
+    public struct KeyedStart: Sendable, Equatable {
+        public struct Holds: Sendable, Equatable, Decodable {
+            public var instance: String
+            public var proof: String
+            public init(instance: String, proof: String) { self.instance = instance; self.proof = proof }
+        }
+        public var instance: String
+        public var holds: Holds?
+        public init(instance: String, holds: Holds?) { self.instance = instance; self.holds = holds }
+    }
+
+    /// ``acpmuxKeyedStart(_:keyLineLength:writeKey:)`` that also asks: `nonce` (64 hex), the person_holds check in the
+    /// same exec, its line after the key line in the body; `mayRestart` false, a machine that takes the key only by a
+    /// restart of its daemon refuses (`cloud.acpmux.needs_restart`) instead. A service older than both refuses the body.
+    public func acpmuxKeyedStart(_ machine: String, keyLineLength: Int, nonce: String?, mayRestart: Bool, writeKey: (OutputStream) -> Bool) async throws -> KeyedStart {
         let stream = OutputStream.toMemory()
         stream.open()
-        let wrote = writeKey(stream)
+        var wrote = writeKey(stream)
+        if wrote, let nonce { wrote = Self.write(Data((nonce + "\n").utf8), to: stream) }
         stream.close()
-        guard wrote, var key = stream.property(forKey: .dataWrittenToMemoryStreamKey) as? Data, key.count == keyLineLength else {
+        let length = keyLineLength + (nonce.map { $0.utf8.count + 1 } ?? 0)
+        guard wrote, var key = stream.property(forKey: .dataWrittenToMemoryStreamKey) as? Data, key.count == length else {
             throw CloudAPIError.transport("the key did not reach the request body")
         }
         defer { key.resetBytes(in: 0..<key.count) }
-        struct Started: Decodable { var personInstance: String }
-        let data = try await daemon("owner.acpmux_keyed_start", ["machine": machine, "key_length": keyLineLength],
-                                    timeout: Self.bound(.seconds(100)), tail: key)
-        return try CloudMachineRules().answer(data, as: Started.self, context: "cloud.owner.acpmux_keyed_start").personInstance
+        struct Started: Decodable { var personInstance: String; var holds: KeyedStart.Holds? }
+        var args: [String: any Sendable] = ["machine": machine, "key_length": length]
+        if !mayRestart { args["restart"] = "never" }
+        let data = try await daemon("owner.acpmux_keyed_start", args, timeout: Self.bound(.seconds(100)), tail: key)
+        let started = try CloudMachineRules().answer(data, as: Started.self, context: "cloud.owner.acpmux_keyed_start")
+        return KeyedStart(instance: started.personInstance, holds: started.holds)
+    }
+
+    /// Writes all of `data` to `stream`; false when it took less.
+    private static func write(_ data: Data, to stream: OutputStream) -> Bool {
+        data.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return data.isEmpty }
+            return stream.write(base, maxLength: raw.count) == raw.count
+        }
     }
 
     /// `cloud.owner.acpmux_person_holds` (`POST /v1/cloud/machines/{machine}/acpmux/person-holds {nonce}`, 40 s): what

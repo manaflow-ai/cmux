@@ -1199,7 +1199,6 @@ impl HubCarrierSlot {
 pub(crate) struct Incoming {
     carrier: Arc<HubCarrier>,
     websocket: SocketAddr,
-    allowed: Arc<RwLock<HashSet<[u8; 32]>>>,
 }
 
 /// A connection to this machine's own cmux-tui session socket: a unix socket, or on Windows the
@@ -1770,6 +1769,6 @@ mod kept_hedge_tests;
 #[path = "hub_carrier_kept_prune_tests.rs"]
 mod kept_prune_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_by_name_tests.rs"]
 mod by_name_tests;

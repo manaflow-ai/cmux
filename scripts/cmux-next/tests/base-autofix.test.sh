@@ -317,9 +317,9 @@ for f in phone-api.json phone-api.surface.json; do
 done
 # The phoneapi area follows the contract's inputs, including the acpmux spec 5b regenerates in the same run.
 for path in cmux-tui/crates/acpmux/spec/acpmux-protocol.json cmux-tui/spec/sdk-schema.json cmux-next-ios/rust/crates/cmux-mobile-host/src/api.rs cmux-next-ios/rust/Cargo.lock; do
-  grep -qx 'phoneapi=true' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"$path")" || fail "$path must turn the phoneapi repair on"
+  grep -qx 'phoneapi=true' < <(printf '%s\n' "$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" < <(printf '%s\n' "$path"))") || fail "$path must turn the phoneapi repair on"
 done
-grep -qx 'phoneapi=false' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"cmux-next-ios/rust/crates/cmux-mobile-tailnet/src/lib.rs")" || fail "an unrelated iOS crate must not turn the phoneapi repair on"
+grep -qx 'phoneapi=false' < <(printf '%s\n' "$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" < <(printf '%s\n' "cmux-next-ios/rust/crates/cmux-mobile-tailnet/src/lib.rs"))") || fail "an unrelated iOS crate must not turn the phoneapi repair on"
 # Both bots pass the phoneapi area on as --phone-api: the pull request's own autofix makes the change carry its
 # contract (#59376 went red at 65a872b1 and b6f7f3ed on another merge's drift), the base autofix is the backstop.
 for wf in cmux-next-pr-autofix.yml cmux-next-base-autofix.yml; do

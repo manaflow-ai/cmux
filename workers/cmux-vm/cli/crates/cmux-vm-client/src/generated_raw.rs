@@ -2582,6 +2582,11 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none"
         )]
         pub snapshot_id: ::std::option::Option<CreateVmRequestSnapshotId>,
+        #[serde(
+            rename = "ttlSeconds",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub ttl_seconds: ::std::option::Option<i64>,
     }
     ///a string at most 100 character(s) long
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -2954,6 +2959,12 @@ pub mod types {
         pub resources: VmResources,
         ///starting: booting. running: up. pausing/paused: frozen with memory kept; resume continues it exactly. stopped: shut down, disk kept, memory gone; start boots it again. unknown: a state this API version does not name.
         pub state: ::std::string::String,
+        ///Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never.
+        #[serde(
+            rename = "ttlSeconds",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        pub ttl_seconds: ::std::option::Option<f64>,
         #[serde(rename = "updatedAt")]
         pub updated_at: ::std::string::String,
     }
@@ -5695,6 +5706,11 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none"
         )]
         pub max_run_seconds: ::std::option::Option<i64>,
+        #[serde(
+            rename = "ttlSeconds",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub ttl_seconds: ::std::option::Option<i64>,
     }
     ///a string at most 100 character(s) long
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -7741,6 +7757,49 @@ pub mod types {
                 .map_err(|e: self::error::ConversionError| {
                     <D::Error as ::serde::de::Error>::custom(e.to_string())
                 })
+        }
+    }
+    ///an integer
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct NonNegativeInt(pub u64);
+    impl ::std::ops::Deref for NonNegativeInt {
+        type Target = u64;
+        fn deref(&self) -> &u64 {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<NonNegativeInt> for u64 {
+        fn from(value: NonNegativeInt) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<u64> for NonNegativeInt {
+        fn from(value: u64) -> Self {
+            Self(value)
+        }
+    }
+    impl ::std::fmt::Display for NonNegativeInt {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            self.0.fmt(f)
+        }
+    }
+    impl ::std::str::FromStr for NonNegativeInt {
+        type Err = <u64 as ::std::str::FromStr>::Err;
+        fn from_str(value: &str) -> ::std::result::Result<Self, Self::Err> {
+            Ok(Self(value.parse()?))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for NonNegativeInt {
+        type Error = <u64 as ::std::str::FromStr>::Err;
+        fn try_from(value: &str) -> ::std::result::Result<Self, Self::Error> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<String> for NonNegativeInt {
+        type Error = <u64 as ::std::str::FromStr>::Err;
+        fn try_from(value: String) -> ::std::result::Result<Self, Self::Error> {
+            value.parse()
         }
     }
     ///`NotFound`
@@ -10706,6 +10765,18 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none"
         )]
         pub pending_snapshot_id: ::std::option::Option<ServiceUnavailablePendingSnapshotId>,
+        ///With retryAfterMs: how many creates are ahead of this one in that queue.
+        #[serde(
+            rename = "queueAhead",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub queue_ahead: ::std::option::Option<NonNegativeInt>,
+        ///Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried.
+        #[serde(
+            rename = "retryAfterMs",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub retry_after_ms: ::std::option::Option<NonNegativeInt>,
         #[serde(rename = "_tag")]
         pub tag: ServiceUnavailableTag,
     }
@@ -10811,6 +10882,12 @@ pub mod types {
         ) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
         }
+    }
+    ///`SetIdleTimeoutRequest`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SetIdleTimeoutRequest {
+        #[serde(rename = "idleTimeoutSeconds")]
+        pub idle_timeout_seconds: i64,
     }
     ///An identity's own request, authenticated only by its install key: the cmux-mesh-v1 message with the purpose specified by the endpoint, the device id as target, an empty WireGuard key and name, and the recorded install public key. Fresh (120 s) and single use.
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -13000,6 +13077,12 @@ pub mod types {
         pub resources: VmResources,
         ///starting: booting. running: up. pausing/paused: frozen with memory kept; resume continues it exactly. stopped: shut down, disk kept, memory gone; start boots it again. unknown: a state this API version does not name.
         pub state: ::std::string::String,
+        ///Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never.
+        #[serde(
+            rename = "ttlSeconds",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        pub ttl_seconds: ::std::option::Option<f64>,
         #[serde(rename = "updatedAt")]
         pub updated_at: ::std::string::String,
     }
@@ -14341,6 +14424,70 @@ pub mod types {
         }
     }
     impl<'de> ::serde::Deserialize<'de> for VmId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`VmIdleTimeout`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct VmIdleTimeout {
+        ///a string matching the pattern ^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$
+        pub id: VmIdleTimeoutId,
+        #[serde(rename = "idleTimeoutSeconds")]
+        pub idle_timeout_seconds: Int,
+    }
+    ///a string matching the pattern ^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct VmIdleTimeoutId(::std::string::String);
+    impl ::std::ops::Deref for VmIdleTimeoutId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<VmIdleTimeoutId> for ::std::string::String {
+        fn from(value: VmIdleTimeoutId) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for VmIdleTimeoutId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err(
+                    "doesn't match pattern \"^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$\"".into(),
+                );
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for VmIdleTimeoutId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for VmIdleTimeoutId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for VmIdleTimeoutId {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -16878,6 +17025,59 @@ pub mod types {
         }
     }
     impl<'de> ::serde::Deserialize<'de> for VmsRevokeVmPublicEgressXCmuxTeamId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///a string at most 128 character(s) long
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct VmsSetVmIdleTimeoutXCmuxTeamId(::std::string::String);
+    impl ::std::ops::Deref for VmsSetVmIdleTimeoutXCmuxTeamId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<VmsSetVmIdleTimeoutXCmuxTeamId> for ::std::string::String {
+        fn from(value: VmsSetVmIdleTimeoutXCmuxTeamId) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for VmsSetVmIdleTimeoutXCmuxTeamId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for VmsSetVmIdleTimeoutXCmuxTeamId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for VmsSetVmIdleTimeoutXCmuxTeamId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for VmsSetVmIdleTimeoutXCmuxTeamId {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -20913,6 +21113,61 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "vms_get_vm_instance_identity",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => Ok(ResponseValue::stream(response)),
+            400u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            401u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            403u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            404u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            429u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            503u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Set an existing VM's idle timeout
+
+    Set an existing VM's idle timeout. Requires the vm:write scope. Sets the provider idle timeout of a VM that already exists, under the same rules as a create's idleTimeoutSeconds (dev/test tenants 1 to 300; -1 is never). Never starts, wakes or pauses the VM: a running VM keeps running until it has had no network traffic for that long. Retrying is safe; 503 can mean the change applied but was not confirmed. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.
+
+    Sends a `POST` request to `/v1/vms/{vmId}/idle-timeout`
+
+    Arguments:
+    - `vm_id`
+    - `x_cmux_team_id`: a string at most 128 character(s) long
+    - `body`
+    */
+    pub async fn vms_set_vm_idle_timeout<'a>(
+        &'a self,
+        vm_id: &'a str,
+        x_cmux_team_id: Option<&'a types::VmsSetVmIdleTimeoutXCmuxTeamId>,
+        body: &'a types::SetIdleTimeoutRequest,
+    ) -> Result<ResponseValue<ByteStream>, Error<ByteStream>> {
+        let url = format!(
+            "{}/v1/vms/{}/idle-timeout",
+            self.baseurl,
+            encode_path(&vm_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        if let Some(value) = x_cmux_team_id {
+            header_map.append("x-cmux-team-id", value.to_string().try_into()?);
+        }
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "vms_set_vm_idle_timeout",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
