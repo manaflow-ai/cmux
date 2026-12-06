@@ -2665,6 +2665,31 @@ class NewCheckTransitionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
 
 
+class LintTreeTests(unittest.TestCase):
+    def test_full_checkout_uses_bounded_workers_only_in_ci(self):
+        lint = load_lint(SOURCE)
+        sha = "1" * 40
+        cases = (("true", 2, ["-c", "checkout.workers=1"]),
+                 ("true", 6, ["-c", "checkout.workers=3"]),
+                 ("true", 32, ["-c", "checkout.workers=4"]),
+                 ("false", 32, []))
+        for ci, cores, worker_config in cases:
+            with self.subTest(ci=ci, cores=cores), tempfile.TemporaryDirectory() as directory:
+                holder = Path(directory) / "holder"
+                with mock.patch.dict(os.environ, {"CI": ci, "GITHUB_ACTIONS": "false"}), \
+                        mock.patch.object(lint, "usable_cores", return_value=cores), \
+                        mock.patch.object(lint, "is_checked_out", return_value=False), \
+                        mock.patch.object(lint, "make_holder", return_value=holder), \
+                        mock.patch.object(lint, "is_sparse", return_value=False), \
+                        mock.patch.object(lint, "git") as git:
+                    with lint.tree_of(SOURCE, sha, []) as tree:
+                        self.assertEqual(tree, holder / "tree")
+                git.assert_called_once_with(
+                    SOURCE, "-c", "core.hooksPath=/dev/null", "-c", "core.sparseCheckout=false",
+                    *worker_config, "worktree", "add", "--quiet", "--detach", str(tree), sha,
+                )
+
+
 class TrustBoundaryTests(unittest.TestCase):
     """The pieces of the trust boundary on their own: which changes reach check code, and which paths escape."""
 

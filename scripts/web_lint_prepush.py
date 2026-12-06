@@ -2218,9 +2218,14 @@ def tree_of_holder(repo: Path, sha: str | None, directories: list[str], only: li
         # worktree copies its sparse-checkout rules into the new one (git 2.36+, extensions.worktreeConfig), and
         # its checkout leaves out what the cone does (2,651 of cmux's files from a `wt new` worktree, 2026-11-23);
         # core.sparseCheckout=false on the command line reaches that checkout and wins over the copied config.
+        checkout_config = ["-c", "core.hooksPath=/dev/null", "-c", "core.sparseCheckout=false"]
+        if in_ci():
+            # A full lint tree writes tens of thousands of files while the other fast gates run. Bound its
+            # checkout workers to leave cores for those gates on shared CI runners.
+            workers = min(4, max(1, usable_cores() // 2))
+            checkout_config.extend(["-c", f"checkout.workers={workers}"])
         with phase(f"lint tree at {sha[:12]}"):
-            git(repo, "-c", "core.hooksPath=/dev/null", "-c", "core.sparseCheckout=false",
-                "worktree", "add", "--quiet", "--detach", str(tree), sha)
+            git(repo, *checkout_config, "worktree", "add", "--quiet", "--detach", str(tree), sha)
         if is_sparse(tree):
             raise SystemExit(f"web-lint: the lint tree of {sha[:12]} leaves files of the commit out (a sparse "
                              "checkout); nothing was linted. The `web lint` CI job checks this commit.")
