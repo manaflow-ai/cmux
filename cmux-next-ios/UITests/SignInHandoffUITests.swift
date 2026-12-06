@@ -170,6 +170,10 @@ final class SignInHandoffUITests: XCTestCase {
             XCTAssertLessThan(a.distance(b), 1.0, "\(name): the screen changed after it settled")
         }
         guard let frames else { return true }
+        if frames.count < HandoffFrames.minFrames {
+            print("T48-HANDOFF \(name) starved (try \(attempt) of \(Self.tries)): \(frames.count) frames read")
+            return false
+        }
         guard let verdict = HandoffFrames(frames) else {
             XCTFail("\(name): the meter's frames could not be read")
             return true
