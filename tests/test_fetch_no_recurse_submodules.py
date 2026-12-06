@@ -24,9 +24,6 @@ FETCH = re.compile(r"""\bgit(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+)|\s+-c\s+\S+)*\s+f
 MESSAGE = re.compile(r"\b(echo|printf|die|log|warn|note)\b")
 # "path:text" fragments of fetches that need submodule commits, each with its reason.
 ALLOWED: dict[str, str] = {
-    # Its schedule runs main's copy (scheduled workflows match main's): the flag lands on main first.
-    ".github/workflows/storage-maintenance.yml:git fetch --quiet --filter=blob:none origin":
-        "scheduled from main; fix it there",
     # The language-boundaries check guards itself: a change to it needs Leo's leo-approved-port label.
     ".github/workflows/language-boundaries.yml:git fetch --no-tags --filter=blob:none":
         "a self-guarded check; its own PR",

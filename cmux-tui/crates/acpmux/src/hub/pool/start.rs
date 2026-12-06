@@ -146,7 +146,10 @@ impl Hub {
             // As `ensure_child` starts a fresh Claude session.
             let fresh_id = uuid::Uuid::now_v7().to_string();
             let effort = current_effort(draft).unwrap_or_else(|| "default".into());
-            let mode = crate::claude_stdio::OWN_MODE.to_owned();
+            // The mode a chat on this profile starts in when nothing chose one: a pooled spare of a
+            // profile that passes `--dangerously-skip-permissions` waits in Bypass permissions, as
+            // acpmux sets no start mode over that pin when the spare is taken.
+            let mode = crate::claude_stdio::unchosen_mode(profile).to_owned();
             let model = current_model(draft).unwrap_or_else(|| "default".into());
             let plan = crate::claude_stdio::spawn_plan(
                 profile,

@@ -4,7 +4,7 @@ import os
 /// Remembers the replies of a pure Rust rule by its request (``SidebarLayout`` folds, the list's machine marks): a
 /// relayout of the whole list for one changed row no longer encodes every list's rows and machines to JSON and asks Rust
 /// again. Leo's 729-machine NIGHTLY spent 63 of its 162 list-relayout samples on those two calls, most of them in
-/// `JSONEncoder` (2026-11-29: "man what the fuck is happening with cmux everything is lagging to absolute fucking bits").
+/// `JSONEncoder` (2026-11-29: "man what is happening with cmux everything is lagging to absolute bits").
 ///
 /// The rules are pure functions of their request, so a hit draws what a call would. The model keeps one cache across
 /// passes; all caches compare equal, as ``RowContentCache`` does: what a cache holds never changes what a layout draws.

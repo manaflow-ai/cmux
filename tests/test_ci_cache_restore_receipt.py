@@ -70,6 +70,10 @@ class CacheRestoreReceiptTests(unittest.TestCase):
             # workflow_jobs finds each `${{ }}` with scripts/ci/gh_expressions.py.
             (fixture / "scripts/ci").mkdir(parents=True)
             shutil.copyfile(ROOT / "scripts/ci/gh_expressions.py", fixture / "scripts/ci/gh_expressions.py")
+            # The guard reads nightly.yml's decide script through tests/nightly_workflow_text.py, which puts the
+            # scripts/ci/nightly-steps/ files back inline (cmux#73996 moved them out of nightly.yml).
+            shutil.copyfile(ROOT / "tests/nightly_workflow_text.py", fixture / "tests/nightly_workflow_text.py")
+            shutil.copytree(ROOT / "scripts/ci/nightly-steps", fixture / "scripts/ci/nightly-steps")
             action_path = fixture / ".github/actions/cache-restore/action.yml"
             original = action_path.read_text()
             workflow_path = fixture / ".github/workflows/cmux-tui-build-package.yml"
