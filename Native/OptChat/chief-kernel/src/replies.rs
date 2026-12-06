@@ -9,12 +9,23 @@
 //! of them a status list of short lines or a table of pictures): a table row,
 //! a picture and a code span are no prose, and a list is read line by line,
 //! so its total is not judged, only each line.
+//!
+//! Dec 5 (Lawrence: "respond more like a human; so much shorter responses"):
+//! at 45 words the cap was the length Chief wrote to (median 37 words over
+//! his last 300 replies, 83% of them with PR numbers, shas or other ids), so
+//! the cap is 30 and a reply that names work by two or more ids comes back
+//! too, to be named in the person's words.
 
 /// The most prose words a reply may have before its first send is refused.
 /// A link counts as its text, not its URL. 0 turns the gate off.
-pub const REPLY_MAX_WORDS: usize = 45;
+pub const REPLY_MAX_WORDS: usize = 30;
 
-/// The most words of one list line, for `limit` prose words (35 for 45).
+/// The most ids (PR numbers, shas, workspace or tab ids) a reply's prose and
+/// link texts may hold before its first send is refused. Code spans, URLs and
+/// tables do not count, nor subagent ids (the app shows them as links).
+pub const REPLY_MAX_IDS: usize = 1;
+
+/// The most words of one list line, for `limit` prose words (23 for 30).
 pub fn line_max_words(limit: usize) -> usize {
     limit * 7 / 9
 }
@@ -86,6 +97,56 @@ fn list_line(line: &str) -> bool {
     }
 }
 
+/// `text` as the person reads it, with code spans dropped: what
+/// [`reply_ids`] looks in.
+fn shown_without_code(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut code = false;
+    for c in text.chars() {
+        if c == '`' {
+            code = !code;
+            out.push(' ');
+        } else if !code {
+            out.push(c);
+        }
+    }
+    shown(&out)
+}
+
+/// A PR or issue number (`#74916`, `hq#49086`), a sha or sha range
+/// (`3e1f0a2`, `3e1f0a2..9b7c4d1`) or a cmux object id (`ws_9f3a…`).
+fn is_id(token: &str) -> bool {
+    if let Some((_, number)) = token.rsplit_once('#') {
+        return number.len() >= 2 && number.bytes().all(|b| b.is_ascii_digit());
+    }
+    if ["ws_", "tab_", "pane_", "bld_", "bg_", "term_"]
+        .iter()
+        .any(|p| token.starts_with(p) && token.len() > p.len() + 5)
+    {
+        return true;
+    }
+    token.split("..").filter(|p| !p.is_empty()).all(|part| {
+        let part = part.trim_start_matches('.');
+        (7..=40).contains(&part.len())
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && part.bytes().any(|b| b.is_ascii_digit())
+            && part.bytes().any(|b| b.is_ascii_alphabetic())
+    }) && !token.trim_matches('.').is_empty()
+}
+
+/// The ids in `text` as the person reads it (link texts included, code spans,
+/// URLs and tables not).
+pub fn reply_ids(text: &str) -> Vec<String> {
+    shown_without_code(text)
+        .split(|c: char| c.is_whitespace() || ",;:()[]\"'!?".contains(c))
+        .map(|t| t.trim_end_matches('.'))
+        .filter(|t| is_id(t))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The prose words of `text` and the words of each list line (an indented
 /// line after a list line continues it).
 fn parts(text: &str) -> (usize, Vec<usize>) {
@@ -114,9 +175,10 @@ pub fn reply_words(text: &str) -> usize {
     count(&shown(text))
 }
 
-/// The refusal for `text` when its prose is over `limit` words or one list
-/// line is over [`line_max_words`], and this turn has not been refused for
-/// length yet (`refused_before`); None when it may post.
+/// The refusal for `text` when its prose is over `limit` words, one list
+/// line is over [`line_max_words`] or it names work by more than
+/// [`REPLY_MAX_IDS`] ids, and this turn has not been refused yet
+/// (`refused_before`); None when it may post.
 pub fn length_check(text: &str, limit: usize, refused_before: bool) -> Option<String> {
     if limit == 0 || refused_before {
         return None;
@@ -135,12 +197,24 @@ pub fn length_check(text: &str, limit: usize, refused_before: bool) -> Option<St
             k + 1
         )
     } else {
-        return None;
+        let ids = reply_ids(text);
+        if ids.len() <= REPLY_MAX_IDS {
+            return None;
+        }
+        return Some(format!(
+            "send: refused, nothing was posted: it names work by {} ids ({}). \
+Name each piece of work in the user's words and make that the link text (\"[the ⌘I fix](url)\", not \"[#74916](url)\"); \
+keep a number only when the user asked for it or must type it (put that in a code span). \
+Then send again; a second send this turn posts as is.",
+            ids.len(),
+            ids.join(", ")
+        ));
     };
     Some(format!(
         "send: refused, nothing was posted: {what}. Tables, pictures and code spans do not count, \
 and a list counts line by line. \
-Cut it to the answer and its links: one line per task, no cause, steps or test details unless the user asked why. \
+Text it like a colleague: the outcome in plain words and its link, one point per message; \
+no steps, cause, tests or ids unless the user asked. \
 Then send again; a second send this turn posts as is, for an answer the user asked to be long (or send it with `long: true` the first time)."
     ))
 }
