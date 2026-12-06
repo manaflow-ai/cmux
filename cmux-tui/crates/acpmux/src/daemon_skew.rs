@@ -40,6 +40,11 @@ pub trait RawDaemon {
     }
     /// Swap this daemon for `cli`'s build, keeping its terminals.
     fn restart_in_place(&self, cli: &Path) -> Result<(), String>;
+    /// A file every process that can restart this daemon takes a lock on first, so
+    /// two that saw the same old daemon do not restart it twice. None: no lock.
+    fn restart_lock(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// `cmd` on `daemon`. A daemon too old to know it is restarted once with
@@ -74,10 +79,59 @@ fn update(daemon: &impl RawDaemon) -> Result<(), String> {
     match verdict(&identity, installed.as_ref()) {
         Verdict::NoNewerBuild(why) => Err(why),
         Verdict::Restart { cli } => {
+            // One restart at a time across processes: whoever comes second asks the daemon
+            // again once it holds the lock, and finds the build the first one brought up
+            // (cmux#69842: "each trying to take over from the others").
+            let _held = daemon.restart_lock().and_then(|path| RestartLock::take(&path));
+            if _held.is_some() {
+                let again = daemon
+                    .send_once(IDENTIFY, json!({"revisions": true}))
+                    .map_err(|e| e.to_string())?;
+                if again.get("pid") != identity.get("pid") {
+                    let cli = again.get("cli_path").and_then(Value::as_str);
+                    let installed = cli.and_then(|c| daemon.installed_build(Path::new(c)));
+                    return match verdict(&again, installed.as_ref()) {
+                        Verdict::NoNewerBuild(_) => Ok(()),
+                        Verdict::Restart { .. } => {
+                            Err("the cmux daemon was restarted by another process and is still old"
+                                .into())
+                        }
+                    };
+                }
+            }
             if !first_restart(identity.get("pid").and_then(Value::as_u64)) {
                 return Err("the cmux daemon still refuses it after a restart".into());
             }
             daemon.restart_in_place(&cli)
+        }
+    }
+}
+
+/// The most a process waits for another's restart of the same daemon before it goes on without
+/// the lock (the restart command bounds its own stop and start, so this only covers a stuck one).
+const LOCK_WITHIN: std::time::Duration = std::time::Duration::from_secs(60); // timeout: a bound on a peer's restart
+
+/// An exclusive lock on a restart's lock file, released when dropped (or when the process dies).
+struct RestartLock {
+    /// Held only for its lock, which the OS releases when the file closes.
+    _file: std::fs::File,
+}
+
+impl RestartLock {
+    /// The lock at `path`, waiting up to [`LOCK_WITHIN`]. None when the file cannot be opened or
+    /// the wait ran out: the caller then restarts as it did before, never stuck on the lock.
+    fn take(path: &Path) -> Option<Self> {
+        let file =
+            std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
+        let start = std::time::Instant::now();
+        loop {
+            if file.try_lock().is_ok() {
+                return Some(Self { _file: file });
+            }
+            if start.elapsed() >= LOCK_WITHIN {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100)); // timeout: a pace, not a timeout
         }
     }
 }
