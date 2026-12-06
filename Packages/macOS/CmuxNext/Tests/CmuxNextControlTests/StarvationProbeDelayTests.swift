@@ -24,4 +24,14 @@ struct StarvationProbeDelayTests {
     @Test func anUnreadLoadKeepsTheInterval() {
         #expect(MainThreadWatchdog.nextProbeDelay(interval: interval, host: nil) == interval)
     }
+
+    /// A calm host's check may run on any wake in the second half of its wait, so at idle it rides the app's other
+    /// wakes instead of taking one of its own: with a 2.5 s window it still fired on its own about every 18 s
+    /// (0.055 of the app's wakes a second on the cmux20-bench ledger, 2026-12-05).
+    @Test func aCalmCheckRidesAnyWakeInTheSecondHalfOfItsWait() {
+        let calm = HostLoad(one: 2.5, five: 3, fifteen: 3, cores: 10)
+        let wait = MainThreadWatchdog.nextProbeDelay(interval: interval, host: calm)
+        #expect(MainThreadWatchdog.probeEarly >= wait / 2)
+        #expect(MainThreadWatchdog.probeEarly < wait)
+    }
 }
