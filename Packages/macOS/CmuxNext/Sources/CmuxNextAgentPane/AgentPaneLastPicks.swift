@@ -1,3 +1,5 @@
+import Foundation
+
 /// The harness and model picked last (Leo 2026-10-11), for every folder and for the folder each was
 /// picked in. The app keeps them because an agent page's own storage ends with the launch (its web
 /// view's store is not persistent): the page sends each pick (`newTab.remember`) and the New Tab
@@ -188,5 +190,29 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
         self.agent = agent
         self.model = model
         self.folder = folder
+    }
+
+    /// This pick as a page on another machine (a Cloud chat's page, a joined machine's) may remember it on this Mac: its
+    /// agent, model and modes, but no folder. Its folders are that machine's paths (`/Users/cmux/…` on a Cloud machine):
+    /// kept as this Mac's last started project, the next New Agent Chat's Cloud start named a folder this Mac never had
+    /// and was refused "This folder no longer exists" while its composer showed No folder. A GitHub repository
+    /// (`github:owner/name`) names no machine's disk and stays.
+    public var fromAnotherMachine: Self {
+        var pick = self
+        pick.started = nil
+        pick.folder = nil
+        if let cloud = pick.cloudStarted, cloud.hasPrefix("/") { pick.cloudStarted = nil }
+        return pick
+    }
+
+    /// Whether `path` is a folder this Mac's user could have started in, from its words alone: never inside another
+    /// user's home (`/Users/NAME/…` or `/home/NAME/…` for a NAME that is not `home`'s), the spelling a remote
+    /// machine's folder has. Reads no disk.
+    /// `home` nil: this Mac's own.
+    public static func isThisMacsFolder(_ path: String, home: String? = nil) -> Bool {
+        let home = home ?? NSHomeDirectory()
+        let parts = (path as NSString).pathComponents, own = ((home as NSString).standardizingPath as NSString).pathComponents
+        guard parts.count >= 3, parts[0] == "/", ["Users", "home"].contains(parts[1]) else { return true }
+        return own.count >= 3 && Array(parts.prefix(3)) == Array(own.prefix(3))
     }
 }

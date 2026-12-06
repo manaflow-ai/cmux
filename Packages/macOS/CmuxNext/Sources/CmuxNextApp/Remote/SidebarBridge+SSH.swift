@@ -26,6 +26,24 @@ extension SidebarBridge {
         return machines.server(machineID)?.sidebarMachine(machines: machines)
     }
 
+    /// The machine whose link an agent pane's composer strip shows: the remote daemon the tab lives on, else the
+    /// Cloud machine its chat runs on through this Mac's acpmux (the session's lane `peer`, a Cloud machine's
+    /// title). A Cloud chat started from New Tab sits in a workspace of this Mac, so without the peer its pane got
+    /// no link: the page never read its machine as `paused`, so typing and focus never woke it and a send never
+    /// queued under "Waking the machine…" (cloudWake.ts); it went to acpmux, which refused it while the machine slept.
+    /// This Mac's acpmux lists a peer's sessions only while the peer is up, so the machine a lane named is kept
+    /// (`remember`) and read back (`remembered`) once the machine sleeps and its lane is gone.
+    static func paneMachine(remote: String?, session: String?, peer: (String) -> String?, cloudMachine: (String) -> String?,
+                            remembered: (String) -> String?, remember: (String, String) -> Void) -> String? {
+        if let remote { return remote }
+        guard let session else { return nil }
+        if let machine = peer(session).flatMap(cloudMachine) {
+            remember(session, machine)
+            return machine
+        }
+        return remembered(session)
+    }
+
     /// Machine `machineID`'s link for an agent pane's composer strip: the header's same word (a link on its way reads connected), its own status and a Cloud failure (cmux#74023).
     static func paneLink(_ machineID: String, in machines: MachineRegistry) -> AgentPaneMachineLink.State? {
         machineHeader(machineID, in: machines).map {
