@@ -205,7 +205,7 @@ public final class DeviceDirectory {
             return DeviceListRow(id: Self.phonePrefix + phone.id, title: phone.name,
                       subtitle: [AddDeviceStrings.phoneRole, AddDeviceStrings.state(phone.connected ? "connected" : "offline")].joined(separator: " · "),
                       detail: nil, state: phone.connected ? "connected" : "offline", removable: true,
-                      fullAccess: fullAccess, fullAccessHelp: fullAccess == nil ? nil : AddDeviceStrings.fullAccessHelp)
+                      fullAccess: fullAccess, fullAccessHelp: fullAccess == nil ? nil : AddDeviceStrings.phoneFullAccessHelp)
         }
         return rows
     }
