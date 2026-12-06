@@ -33,14 +33,14 @@ extension AgentPaneView {
     /// picture in pieces (the composer row drawn twice, 2026-10-24) and the picture is what the pane shows meanwhile.
     /// `rebuilt`: a shown chat built again over its own picture (`AgentPageRendererPacking`) is held the same way.
     public func holdChromiumPageUntilPainted(rebuilt: Bool = false) {
-        guard pageDrawsOverCovers, model.newTab != nil || rebuilt, !model.hasPainted, !holdsPageAway else { return }
-        holdPageAway(moved: { [weak self] in self?.page?.chromiumWindowMoved() })
+        guard pageDrawsOverCovers, model.newTab != nil || rebuilt, !model.hasPainted, !(model.newTab != nil && !rebuilt && model.hasBootPainted), !holdsPageAway else { return }
+        holdPageAway(moved: { [weak self] in self?.page?.chromiumWindowMoved() }, bootReveals: model.newTab != nil && !rebuilt)
     }
 
     /// Shows a page ``hideMovedPage(until:)`` keeps clear.
     public func revealMovedPage() {
         if !ground.standsOverPicture { ground.isHidden = false }
-        guard model.hasPainted else { return }
+        guard model.hasPainted || (model.newTab != nil && model.hasBootPainted) else { return }
         pageContent.alphaValue = 1
         PageWebView.syncChromiumVisibility(in: pageContent)
     }
