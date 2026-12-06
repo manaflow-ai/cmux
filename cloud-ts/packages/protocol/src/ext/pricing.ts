@@ -11,27 +11,28 @@ import type { MachineSize } from "../index.ts";
 //
 // Scope: the cmux NEXT plans only (Plus, Pro, Max, and the per-seat Team proposal below). Zero-data-retention model
 // usage is derived from a plan's monthly price (USD at list per plan dollar, per person a month); shared-data mode is
-// RETAINED_MULTIPLIER times it; machine time is a number per plan. A backend is set to one of two profiles (PRICING_PROFILES; `strict` unless set),
+// RETAINED_MULTIPLIER times it; machine time is a number per plan. A backend is set to one profile (PRICING_PROFILES;
+// `matched` unless set),
 // and a page reads the numbers a backend answers, never these constants.
 //
-// THE MACHINE TIME IS A THIRD TO 40% OF WHAT THE LIVE PLANS GIVE TODAY (90,000 / 225,000 / 900,000 vCPU-minutes):
+// THE MACHINE TIME IS A THIRD OF WHAT THE LIVE PLANS GIVE TODAY (90,000 / 225,000 / 900,000 vCPU-minutes):
 // shipping it needs a decision on existing subscribers and new plan descriptions. Machines at once, kept machines and
 // sizes are the live plans' (8 / 32 / 64 at once).
 
-export const PRICING_VERSION = "2026-12-05.9";
+export const PRICING_VERSION = "2026-12-05.11";
 
 /** The plans people buy. Others (free, legacy) include no Cloud machines and no model usage. */
 export type PricedPlanId = "next_plus" | "next_pro" | "next_max";
 export const PRICED_PLANS: readonly PricedPlanId[] = ["next_plus", "next_pro", "next_max"];
 
 /**
- * The two offers a backend can be set to (the platform's INFERENCE_PRICING_PROFILE; unset is the default). Machine
+ * The offers a backend can be set to (the platform's INFERENCE_PRICING_PROFILE; unset is the default). Machine
  * time is vCPU-minutes a UTC month, a number per plan (and per plan dollar for a seat of NEXT Team). Zero-data-
  * retention model usage is USD at list per person a month for each dollar of the plan's monthly price; shared-data
  * mode is `retained_multiplier` times it. `zdr_service_tier` is how a zero-data-retention call is asked of Particle (`flex` is slower to
  * start and half the price to cmux; the person's quota counts list either way).
  */
-export type PricingProfile = "generous" | "strict";
+export type PricingProfile = "matched" | "safe3x" | "factor7" | "generous";
 export type PricingProfileNumbers = {
   machine_minutes: Readonly<Record<PricedPlanId, number>>;
   team_machine_minutes_per_dollar: number;
@@ -40,10 +41,12 @@ export type PricingProfileNumbers = {
   zdr_service_tier: "standard" | "flex";
 };
 export const PRICING_PROFILES: Readonly<Record<PricingProfile, PricingProfileNumbers>> = {
-  strict: { machine_minutes: { next_plus: 30_000, next_pro: 90_000, next_max: 500_000 }, team_machine_minutes_per_dollar: 1_800, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
+  matched: { machine_minutes: { next_plus: 30_000, next_pro: 75_000, next_max: 300_000 }, team_machine_minutes_per_dollar: 1_500, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
+  safe3x: { machine_minutes: { next_plus: 18_000, next_pro: 48_000, next_max: 200_000 }, team_machine_minutes_per_dollar: 900, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
+  factor7: { machine_minutes: { next_plus: 30_000, next_pro: 90_000, next_max: 500_000 }, team_machine_minutes_per_dollar: 1_800, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
   generous: { machine_minutes: { next_plus: 45_000, next_pro: 112_500, next_max: 450_000 }, team_machine_minutes_per_dollar: 2_250, zdr_usage_per_dollar: 0.5, retained_multiplier: 3, zdr_service_tier: "standard" },
 };
-export const DEFAULT_PRICING_PROFILE: PricingProfile = "strict";
+export const DEFAULT_PRICING_PROFILE: PricingProfile = "matched";
 export const ZDR_USAGE_PER_DOLLAR = PRICING_PROFILES[DEFAULT_PRICING_PROFILE].zdr_usage_per_dollar;
 
 /**
@@ -105,8 +108,8 @@ export type PlanPricing = {
  * | Plan        | Machine time (vCPU-min) | Zero data retention | Shared data |
  * | ----------- | ----------------------- | ------------------- | ----------- |
  * | Plus  $20   | 30,000                  | $8                  | $24         |
- * | Pro   $50   | 90,000                  | $20                 | $60         |
- * | Max   $200  | 500,000                 | $80                 | $240        |
+ * | Pro   $50   | 75,000                  | $20                 | $60         |
+ * | Max   $200  | 300,000                 | $80                 | $240        |
  */
 const plan = (profile: PricingProfile, id: PricedPlanId, label: string, price_usd: number, upgrade_to: PricedPlanId | null, machines: Omit<PlanPricing["machines"], "minutes_included">, auto_top_up: PlanPricing["inference"]["auto_top_up"]): PlanPricing => ({
   id,
@@ -190,11 +193,8 @@ export const CREDIT_VALUE = {
   inference_list_usd: 0.01,
   /** The one number of the offer: the share more model-usage credits a pack carries than the cents paid. */
   inference_pack_bonus: 0.05,
-  /**
-   * vCPU-minutes one credit buys: the decided price of machine time past a plan's pool, $0.02 a vCPU-hour ($0.08 an
-   * hour of the standard 4 vCPU machine; the platform derives the same 30 from its own rate).
-   */
-  machine_minutes: 30,
+  /** vCPU-minutes one credit buys: machine time bought with credits is $0.05 a vCPU-hour, so 12. */
+  machine_minutes: 12,
 } as const;
 
 /**

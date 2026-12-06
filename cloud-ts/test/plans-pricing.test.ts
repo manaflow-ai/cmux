@@ -91,19 +91,29 @@ test("the table: every plan has a positive, finite number for every quota, and e
   expect(CREDIT_PACKS.map((p) => packCredits("inference", p))).toEqual([1_050, 2_625, 10_500]);
   expect(CREDIT_PACKS.map((p) => packCredits("machine_minutes", p))).toEqual([1_000, 2_500, 10_000]);
   expect(PRICES.every((p) => p.input > 0 && p.output > 0 && p.cached_input > 0)).toBe(true);
-  // The default profile is the strict one. Model usage is derived, never typed: $0.40 on zero data retention per plan
+  // The default profile. Model usage is derived, never typed: $0.40 on zero data retention per plan
   // dollar, and shared-data mode is the multiple people are told (3) times it. Machine time is a number per plan.
-  expect(DEFAULT_PRICING_PROFILE).toBe("strict");
+  expect(DEFAULT_PRICING_PROFILE).toBe("matched");
   expect([ZDR_USAGE_PER_DOLLAR, RETAINED_MULTIPLIER]).toEqual([0.4, 3]);
   const table = (t: typeof PLAN_PRICING) => PRICED_PLANS.map((id) => [t[id].machines.max_active, t[id].machines.minutes_included, t[id].inference.zdr.monthly_usd, t[id].inference.retained.monthly_usd]);
   expect(table(PLAN_PRICING)).toEqual([
     [8, 30_000, 8, 24],
+    [32, 75_000, 20, 60],
+    [64, 300_000, 80, 240],
+  ]);
+  expect(planPricingFor("matched")).toEqual(PLAN_PRICING);
+  expect(PRICING_PROFILES.matched.zdr_service_tier).toBe("flex");
+  // The other offers a backend can be set to.
+  expect(table(planPricingFor("safe3x"))).toEqual([
+    [8, 18_000, 8, 24],
+    [32, 48_000, 20, 60],
+    [64, 200_000, 80, 240],
+  ]);
+  expect(table(planPricingFor("factor7"))).toEqual([
+    [8, 30_000, 8, 24],
     [32, 90_000, 20, 60],
     [64, 500_000, 80, 240],
   ]);
-  expect(planPricingFor("strict")).toEqual(PLAN_PRICING);
-  expect(PRICING_PROFILES.strict.zdr_service_tier).toBe("flex");
-  // The other offer a backend can be set to.
   expect(table(planPricingFor("generous"))).toEqual([
     [8, 45_000, 10, 30],
     [32, 112_500, 25, 75],
@@ -119,9 +129,9 @@ test("the table: every plan has a positive, finite number for every quota, and e
   // NEXT Team, per seat (a proposal: $40 a seat is a placeholder). Machine time is one pool, seats times the per-seat
   // amount; model usage is each person's own; at least two seats; machines at once are Pro's per seat up to Max's.
   const team = nextTeamPricing(3);
-  expect(team).toMatchObject({ per_seat: true, seats: 3, price_usd: 120, machines: { minutes_included: 3 * 40 * 1_800, max_active: 64, sizes: ["sm", "md", "lg"] }, inference_per_person: { zdr: { monthly_usd: 16 }, retained: { monthly_usd: 48 } } });
+  expect(team).toMatchObject({ per_seat: true, seats: 3, price_usd: 120, machines: { minutes_included: 3 * 40 * 1_500, max_active: 64, sizes: ["sm", "md", "lg"] }, inference_per_person: { zdr: { monthly_usd: 16 }, retained: { monthly_usd: 48 } } });
   expect(nextTeamPricing(1).seats).toBe(2);
-  expect(nextTeamPricing(4).machines.minutes_included - team.machines.minutes_included).toBe(40 * 1_800);
+  expect(nextTeamPricing(4).machines.minutes_included - team.machines.minutes_included).toBe(40 * 1_500);
   // Adding a seat never changes anyone else's own quota; a seat at another price scales the per-person amounts.
   expect(nextTeamPricing(4).inference_per_person).toEqual(team.inference_per_person);
   expect(nextTeamPricing(2, 60).inference_per_person.zdr.monthly_usd).toBe(24);
@@ -158,7 +168,7 @@ test("machine time is a number: used up, a start is refused with what lifts it, 
   expect(refused.j.details.limit).toMatchObject({ kind: "machine_minutes", plan: "next_plus", unit: "minutes", limit: 30_000, upgrade_to: "next_pro", credits: { kind: "machine_minutes", can_buy: true } });
   expect(refused.j.details.limit.used).toBeGreaterThanOrEqual(30_000);
   expect(refused.j.details.limit.resets_at).toBeGreaterThan(Date.now());
-  // 100 credits ($1) are 3,000 vCPU-minutes at the compute overage rate, $0.02 a vCPU-hour.
+  // 100 credits ($1) are 1,200 vCPU-minutes: machine time bought with credits is $0.05 a vCPU-hour.
   plans.addMinutes(plan.teamId!, 100 * CREDIT_VALUE.machine_minutes);
   expect((await api("POST", "/v1/plan/admit", { size: "sm" })).status).toBe(200);
   // The other limits say what lifts them too.

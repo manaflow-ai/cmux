@@ -114,7 +114,7 @@ const router = Bun.serve({
       if (b.apply && !state.pool) return refuse(403, "credits.machine_time_not_metered", "machine time is not metered here; nothing was taken");
       const spent = Math.min(b.credits, credits.machine_minutes);
       credits.machine_minutes -= spent;
-      return Response.json({ spent, minutes: spent * 30, balance: balances()[1], ...(b.apply ? { applied: true } : {}) });
+      return Response.json({ spent, minutes: spent * 12, balance: balances()[1], ...(b.apply ? { applied: true } : {}) });
     }
     if (url.pathname === "/v1/inference/v1/messages") {
       const body = (await req.json()) as { model: string };
@@ -292,7 +292,7 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
   // the router is not asked to.
   credits.machine_minutes = 25;
   const redeemed = await fetch(`${app.url}/v1/model-route/credits/redeem`, { method: "POST", headers: { ...as(token), "content-type": "application/json" }, body: JSON.stringify({ credits: 10 }) });
-  expect(await redeemed.json()).toMatchObject({ spent: 10, minutes: 300 });
+  expect(await redeemed.json()).toMatchObject({ spent: 10, minutes: 120 });
   expect(state.spends.at(-1)).not.toHaveProperty("apply");
   credits.machine_minutes = 0;
   // A cap past the plan's maximum is the router's 400, passed on.
@@ -429,7 +429,7 @@ test("machine-minute credits with no meter of its own (the hosted Cloud): the pl
       return { status: res.status, body: (await res.json()) as Record<string, unknown> };
     };
     credits.machine_minutes = 25;
-    expect(await redeem()).toMatchObject({ status: 200, body: { spent: 10, minutes: 300, applied: true } });
+    expect(await redeem()).toMatchObject({ status: 200, body: { spent: 10, minutes: 120, applied: true } });
     expect(state.spends.at(-1)).toMatchObject({ credits: 10, apply: true });
     // A platform with no pool takes nothing, and the person is told machine time is not metered here.
     state.pool = false;
