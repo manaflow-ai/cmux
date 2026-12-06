@@ -151,7 +151,11 @@ waited=0
 while ! mkdir "$lock" 2>/dev/null; do
   if (( waited > 900 )); then rm -rf "$lock"; continue; fi
   sleep 1; waited=$((waited + 1))
-  if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" ]]; then echo "$dest"; exit 0; fi
+  if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" && -d "$dest/$FRAMEWORK" ]]; then
+    check_build_flags "$dest"
+    echo "$dest"
+    exit 0
+  fi
 done
 tmp="$(mktemp -d "$root/.incoming.XXXXXX")"
 trap 'rm -rf "$tmp" "$lock"' EXIT
