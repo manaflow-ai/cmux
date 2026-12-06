@@ -92,6 +92,7 @@ import { DeleteChatDialog } from "../header/DeleteChatDialog";
 import { readChatMini } from "../header/miniRow";
 import { ToastLayer } from "../ToastLayer";
 import { SubagentClockContext } from "../subagents/subagentGroupModel";
+import type { Subagent } from "../subagents/subagentFold";
 import { NewProjectUnsupported } from "../newtab/newProjectUnsupported";
 import { newWorktree, cloneRepository } from "../startFolderModel";
 import { LiveChatChoice } from "../LiveChatChoice";
@@ -459,6 +460,8 @@ export type PaneBodyDeps = NewTabShown &
     backgroundList: BackgroundGroup[];
     /// acpmux's list of the chat's subagents has not answered yet (backgroundTasks/useListedSubagents.ts).
     backgroundListing: boolean;
+    /// The chat's subagents by id: a drilled-in one's result heads its transcript (SubagentResultHeader).
+    backgroundAgents: ReadonlyMap<string, Subagent>;
     clientEpoch: number;
     backgroundFocus: BackgroundFocus | undefined;
     stopSubagent: ((id: string) => Promise<unknown>) | undefined;
@@ -764,6 +767,7 @@ export function drawPaneBody({
   backgroundPanel,
   backgroundList,
   backgroundListing,
+  backgroundAgents,
   clientEpoch,
   backgroundFocus,
   stopSubagent,
@@ -1843,6 +1847,7 @@ export function drawPaneBody({
               <BackgroundTasksPanel
                 groups={backgroundList}
                 loading={backgroundListing}
+                agents={backgroundAgents}
                 readsOutput={
                   chatProcessesHere(snapshot.summary) &&
                   clientEpoch > 0 &&
