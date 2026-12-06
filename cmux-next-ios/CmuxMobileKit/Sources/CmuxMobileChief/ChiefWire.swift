@@ -100,6 +100,9 @@ struct ChiefWire {
         // diagnostics by the backend (``failure(_:)``).
         var shown = retracted == nil ? text(parts: parts) : ""
         if author == identity.chiefID, let failure = ChiefTurnFailure(text: shown) { shown = failure.displayText }
+        // A chat card (```cmux-card, CmuxHomeCore ChatCard) reads as its link, table or question with its replies:
+        // the phone has no card rows yet, and never shows the card's JSON.
+        if !mine { shown = chatCardFallback(shown) }
         // Chief and agents write Markdown links; the bubble shows each label as
         // a link. My own text stays as typed (Edit must get it back verbatim).
         let shownMentions = retracted == nil ? mentions(parts: parts) : []

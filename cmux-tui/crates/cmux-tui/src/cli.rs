@@ -76,6 +76,8 @@ mod share_requests;
 #[cfg(unix)]
 mod change_background;
 #[cfg(unix)]
+mod chat_card;
+#[cfg(unix)]
 mod chat_cd;
 #[cfg(unix)]
 mod chat_move;
@@ -1152,6 +1154,11 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     // wherever it runs (chat_send.rs); `chat send --to` stays the message below.
     #[cfg(unix)]
     if let Some(code) = chat_send::run_if_requested(args) {
+        return code;
+    }
+    // `chat card KIND ...`: prints a chat card's ```cmux-card fence (chat_card.rs).
+    #[cfg(unix)]
+    if let Some(code) = chat_card::run_if_requested(args) {
         return code;
     }
     // `chat cd SESSION DIR|--repo R`: a Cloud chat goes on in another folder (chat_cd.rs).
