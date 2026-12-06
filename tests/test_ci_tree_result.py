@@ -42,16 +42,26 @@ class TreeResult(unittest.TestCase):
             {"job": "acpmux-tests", "key": "k", "conclusion": "failure"}), encoding="utf-8")
         self.assertFalse(tree_result.said(self.dir, "acpmux-tests", "k")[0])
 
+    def test_a_push_takes_no_pull_request_record(self):
+        tree_result.mark(self.dir, "api-workerd-1", "k" * 64, {**ENV, "GITHUB_EVENT_NAME": "pull_request"})
+        self.assertFalse(tree_result.said(self.dir, "api-workerd-1", "k" * 64, "push")[0])
+        self.assertTrue(tree_result.said(self.dir, "api-workerd-1", "k" * 64, "pull_request")[0])
+        tree_result.mark(self.dir, "api-workerd-1", "k" * 64, ENV)  # a push record serves both
+        self.assertTrue(tree_result.said(self.dir, "api-workerd-1", "k" * 64, "push")[0])
+        self.assertTrue(tree_result.said(self.dir, "api-workerd-1", "k" * 64, "pull_request")[0])
+
     def test_the_cli_exits_1_on_a_miss(self):
         self.assertEqual(tree_result.main(["said", "--dir", str(self.dir), "--job", "x", "--key", "k"]), 1)
 
 
 class TheAction(unittest.TestCase):
-    """.github/actions/tree-result: only a pull request reuses, and only a passed job saves."""
+    """.github/actions/tree-result: a pull request reuses, a push only where the caller opts in, and only a passed
+    job saves."""
 
-    def test_only_a_pull_request_restores(self):
+    def test_a_pull_request_restores_and_a_push_only_when_asked(self):
         text = (ROOT / ".github/actions/tree-result/action.yml").read_text(encoding="utf-8")
-        self.assertIn("github.event_name == 'pull_request'", text)
+        self.assertIn("github.event_name == 'pull_request' || (github.event_name == 'push' && inputs.reuse-on-push == 'true')", text)
+        self.assertIn('default: "false"', text)
         self.assertIn("steps.said.outcome == 'success'", text)
 
 

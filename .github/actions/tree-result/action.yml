@@ -14,6 +14,13 @@ inputs:
   key:
     description: The job's input-tree key, from the router's `<job>_tree` output. Empty means no reuse.
     required: true
+  reuse-on-push:
+    description: >-
+      `true`: a push also reuses (not only a pull request). Only for a job whose key holds every input it reads
+      (backend.yml's api-workerd shards and `test`: scripts/ci/reuse_inputs_closed.py). A push reads only records
+      its own branch or the default branch saved, never a pull request's.
+    required: false
+    default: "false"
 
 outputs:
   hit:
@@ -25,8 +32,9 @@ runs:
   steps:
     - name: Look up a green result for this input tree
       id: restore
-      # Only a pull request reuses: a push to the base is the safety net and runs every job.
-      if: ${{ inputs.mode == 'restore' && inputs.key != '' && github.event_name == 'pull_request' }}
+      # A pull request reuses; a push to the base reuses only where the caller opted in (reuse-on-push), otherwise
+      # it is the safety net and runs every job.
+      if: ${{ inputs.mode == 'restore' && inputs.key != '' && (github.event_name == 'pull_request' || (github.event_name == 'push' && inputs.reuse-on-push == 'true')) }}
       uses: ./.github/actions/cache-restore
       with:
         path: .tree-result

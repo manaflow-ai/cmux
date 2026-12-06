@@ -34,6 +34,9 @@ on:
       - .github/workflows/backend.yml
       # The api-workerd shards' input-tree key (a green result is reused only for the same key).
       - scripts/ci/paths_tree_key.py
+      - scripts/ci/reuse_inputs_closed.py
+      - scripts/ci/backend-reuse-inputs.txt
+      - scripts/ci/tree_result.py
       - scripts/cmux-next/cloud-journey.ts
       - scripts/cmux-next/cloud-journey-ci.sh
       # The journey's login copy (read from the Mac's installer) and its model stub.
@@ -75,6 +78,9 @@ on:
       - .github/workflows/backend.yml
       # The api-workerd shards' input-tree key (a green result is reused only for the same key).
       - scripts/ci/paths_tree_key.py
+      - scripts/ci/reuse_inputs_closed.py
+      - scripts/ci/backend-reuse-inputs.txt
+      - scripts/ci/tree_result.py
       - scripts/cmux-next/cloud-journey.ts
       - scripts/cmux-next/cloud-journey-ci.sh
       # The journey's login copy (read from the Mac's installer) and its model stub.
@@ -213,17 +219,13 @@ jobs:
   api-workerd-scope:
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && github.event.action != 'closed' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       key: ${{ steps.key.outputs.key }}
-      hit: ${{ steps.reuse.outputs.hit }}
+      hit: ${{ steps.reuse.outputs.hit == 'true' || steps.seen.outputs.all == 'true' }}
     steps:
+      # The whole tree: the shards' input-tree keys hash it and reuse_inputs_closed.py reads every keyed file.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            scripts/ci/api_workerd_key.py
-            .gitmodules
-          sparse-checkout-cone-mode: false
       - name: Hash the API Worker test inputs
         id: key
         if: ${{ github.event_name == 'pull_request' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
@@ -249,6 +251,154 @@ jobs:
           else
             echo "hit=false" >> "$GITHUB_OUTPUT"
           fi
+      # When every shard's input tree already has a green record (.github/actions/tree-result), no shard starts: a hit
+      # shard still waits for a runner only to say so, and on a full Linux pool that wait held the staging deploy
+      # (Leo, 2026-12-06: "we should be able to reuse from that step"). The twelve records are restored through the
+      # same cache, with the same ref scoping, as each shard's own restore (a push reads only its branch's and the
+      # default branch's records, never a pull request's), and each passes the same `said` check. The path is the
+      # shards' own `.tree-result` (a cache entry restores only to the path it was saved with), moved aside after
+      # each restore. Any miss, no key or an error: every shard starts and decides for itself.
+      - name: Every shard's input tree
+        id: keys
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+        continue-on-error: true
+        run: |
+          python3 scripts/ci/reuse_inputs_closed.py --workflow .github/workflows/backend.yml --also-file scripts/ci/backend-reuse-inputs.txt || exit 0
+          for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            echo "k$n=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job "api-workerd-$n-of-12" --also-file scripts/ci/backend-reuse-inputs.txt --vitest-root backend/apps/api --vitest-shard "$n/12")" >> "$GITHUB_OUTPUT"
+          done
+      - name: Shard 1's green record
+        if: ${{ steps.keys.outputs.k1 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-1-${{ steps.keys.outputs.k1 }}
+      - if: ${{ steps.keys.outputs.k1 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-1; fi
+      - name: Shard 2's green record
+        if: ${{ steps.keys.outputs.k2 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-2-${{ steps.keys.outputs.k2 }}
+      - if: ${{ steps.keys.outputs.k2 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-2; fi
+      - name: Shard 3's green record
+        if: ${{ steps.keys.outputs.k3 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-3-${{ steps.keys.outputs.k3 }}
+      - if: ${{ steps.keys.outputs.k3 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-3; fi
+      - name: Shard 4's green record
+        if: ${{ steps.keys.outputs.k4 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-4-${{ steps.keys.outputs.k4 }}
+      - if: ${{ steps.keys.outputs.k4 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-4; fi
+      - name: Shard 5's green record
+        if: ${{ steps.keys.outputs.k5 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-5-${{ steps.keys.outputs.k5 }}
+      - if: ${{ steps.keys.outputs.k5 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-5; fi
+      - name: Shard 6's green record
+        if: ${{ steps.keys.outputs.k6 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-6-${{ steps.keys.outputs.k6 }}
+      - if: ${{ steps.keys.outputs.k6 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-6; fi
+      - name: Shard 7's green record
+        if: ${{ steps.keys.outputs.k7 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-7-${{ steps.keys.outputs.k7 }}
+      - if: ${{ steps.keys.outputs.k7 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-7; fi
+      - name: Shard 8's green record
+        if: ${{ steps.keys.outputs.k8 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-8-${{ steps.keys.outputs.k8 }}
+      - if: ${{ steps.keys.outputs.k8 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-8; fi
+      - name: Shard 9's green record
+        if: ${{ steps.keys.outputs.k9 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-9-${{ steps.keys.outputs.k9 }}
+      - if: ${{ steps.keys.outputs.k9 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-9; fi
+      - name: Shard 10's green record
+        if: ${{ steps.keys.outputs.k10 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-10-${{ steps.keys.outputs.k10 }}
+      - if: ${{ steps.keys.outputs.k10 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-10; fi
+      - name: Shard 11's green record
+        if: ${{ steps.keys.outputs.k11 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-11-${{ steps.keys.outputs.k11 }}
+      - if: ${{ steps.keys.outputs.k11 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-11; fi
+      - name: Shard 12's green record
+        if: ${{ steps.keys.outputs.k12 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-12-${{ steps.keys.outputs.k12 }}
+      - if: ${{ steps.keys.outputs.k12 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-12; fi
+      - name: Do all twelve shards reuse a green result
+        id: seen
+        if: ${{ steps.keys.outputs.k12 != '' }}
+        env:
+          K1: ${{ steps.keys.outputs.k1 }}
+          K2: ${{ steps.keys.outputs.k2 }}
+          K3: ${{ steps.keys.outputs.k3 }}
+          K4: ${{ steps.keys.outputs.k4 }}
+          K5: ${{ steps.keys.outputs.k5 }}
+          K6: ${{ steps.keys.outputs.k6 }}
+          K7: ${{ steps.keys.outputs.k7 }}
+          K8: ${{ steps.keys.outputs.k8 }}
+          K9: ${{ steps.keys.outputs.k9 }}
+          K10: ${{ steps.keys.outputs.k10 }}
+          K11: ${{ steps.keys.outputs.k11 }}
+          K12: ${{ steps.keys.outputs.k12 }}
+        run: |
+          all=true
+          for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            key_var="K$n"
+            python3 scripts/ci/tree_result.py said --dir ".tree-result-$n" --job "api-workerd-$n" --key "${!key_var}" || all=false
+          done
+          echo "all=$all" >> "$GITHUB_OUTPUT"
+          [ "$all" = true ] && echo "Every api-workerd shard's input tree already passed: no shard starts." || true
 
   api-workerd:
     needs: [workerd-changes, api-workerd-scope]
@@ -265,15 +415,22 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      # A later push of a pull request that leaves every path this workflow runs on (`pull_request.paths`, this file
-      # among them) as an earlier green run of this shard had them reuses that verdict (.github/actions/tree-result,
+      # A run, pull request or push, whose shard inputs (every path this workflow runs on, `pull_request.paths`, this
+      # file among them, plus scripts/ci/backend-reuse-inputs.txt: the Node pin, a workspace and fixtures outside
+      # backend/) equal an earlier green run's reuses that verdict (.github/actions/tree-result,
       # scripts/ci/paths_tree_key.py): on 11-23T22..11-24T22, 55 of 333 backend PR runs tested inputs identical to an
-      # earlier head of the same PR with no backend change on the base between. Only pull requests reuse; a push to
-      # the base runs every shard.
+      # earlier head of the same PR. Pushes reuse too (Leo, 2026-12-06: "we should be able to reuse from that step"):
+      # a push whose shards wait for a runner with inputs that already passed held the staging deploy (run
+      # 47611230584 queued the 12 shards run 47602377002 had passed). A push reads only records a push or the
+      # default branch saved, never a pull request's. No key (the shard runs) when a keyed file reads a path the key
+      # leaves out (scripts/ci/reuse_inputs_closed.py), and a shard that passed only on its retry saves no record.
       - name: This shard's input tree
         id: inputs
         working-directory: ${{ github.workspace }}
-        run: echo "key=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job api-workerd-${{ matrix.shard }})" >> "$GITHUB_OUTPUT"
+        run: |
+          if python3 scripts/ci/reuse_inputs_closed.py --workflow .github/workflows/backend.yml --also-file scripts/ci/backend-reuse-inputs.txt; then
+            echo "key=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job api-workerd-${{ matrix.shard }}-of-12 --also-file scripts/ci/backend-reuse-inputs.txt --vitest-root backend/apps/api --vitest-shard ${{ matrix.shard }}/12)" >> "$GITHUB_OUTPUT"
+          fi
       - name: Reuse a green result of this shard for the same input tree
         id: tree
         uses: ./.github/actions/tree-result
@@ -281,6 +438,7 @@ jobs:
           mode: restore
           job: api-workerd-${{ matrix.shard }}
           key: ${{ steps.inputs.outputs.key }}
+          reuse-on-push: "true"
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: ${{ steps.tree.outputs.hit != 'true' }}
         shell: bash
@@ -343,7 +501,31 @@ jobs:
         id: shard
         env:
           API_WORKERD_NO_VERDICT_FILE: ${{ runner.temp }}/api-workerd-no-verdict
+          API_WORKERD_RETRIED_FILE: ${{ runner.temp }}/api-workerd-retried
         run: bash "$GITHUB_WORKSPACE/scripts/ci/api-workerd-shard.sh" ${{ matrix.shard }} 12
+      # A green that needed the script's retry of failed files is flaky: it gates this run, and no later run reuses it.
+      # The key names this shard's own test files (paths_tree_key.py --vitest-shard); a record is saved only when the
+      # files Vitest ran are exactly those, so a Vitest that splits the suite another way records nothing.
+      - name: Did this shard pass on its first try, running the files its key names
+        id: first-try
+        if: ${{ success() && steps.tree.outputs.hit != 'true' }}
+        working-directory: ${{ github.workspace }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ -e "$RUNNER_TEMP/api-workerd-retried" ]; then
+            echo "::notice title=api-workerd $SHARD/12 passed on a retry::flaky green: no input-tree record, the next run with these inputs runs this shard again"
+            exit 0
+          fi
+          ran=$(python3 -c 'import glob, json, os, sys
+          files = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], f"api-workerd-{sys.argv[1]}-*.json"))
+          print("\n".join(sorted(os.path.relpath(t["name"]) for t in json.load(open(files[0]))["testResults"])) if len(files) == 1 else "")' "$SHARD")
+          want=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job "api-workerd-$SHARD-of-12" --list-shard --vitest-root backend/apps/api --vitest-shard "$SHARD/12" | sort)
+          if [ -n "$ran" ] && [ "$ran" = "$want" ]; then
+            echo "clean=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=api-workerd $SHARD/12 ran other files than its key names::no input-tree record (the key's shard split differs from Vitest's)"
+          fi
       # The test step's answer, for the `test` gate: a shard with no recorded verdict died before its tests answered
       # and the gate reruns it (scripts/ci/api_workerd_infra_shards.py). An artifact, not a REST read of the run's
       # jobs, which the repository's GITHUB_TOKEN hour refuses when CI is busiest.
@@ -372,7 +554,7 @@ jobs:
           overwrite: true
           if-no-files-found: ignore
       - name: Record this shard's green result for its input tree
-        if: ${{ success() && steps.tree.outputs.hit != 'true' }}
+        if: ${{ success() && steps.tree.outputs.hit != 'true' && steps.first-try.outputs.clean == 'true' }}
         uses: ./.github/actions/tree-result
         with:
           mode: save
@@ -455,18 +637,40 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      # A push whose `test` inputs equal an earlier green push's reuses that verdict for this job's own steps (Leo,
+      # 2026-12-06: "we should be able to reuse from that step"); the API Worker gate below still judges this run's
+      # shards. The same closed key as the shards (scripts/ci/backend-reuse-inputs.txt, reuse_inputs_closed.py), and
+      # only on a push: on a pull request the G3 step reads the base branch, which no key covers.
+      - name: This job's input tree
+        id: inputs
+        working-directory: ${{ github.workspace }}
+        run: |
+          if python3 scripts/ci/reuse_inputs_closed.py --workflow .github/workflows/backend.yml --also-file scripts/ci/backend-reuse-inputs.txt; then
+            echo "key=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job test --also-file scripts/ci/backend-reuse-inputs.txt)" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Reuse a green result of this job for the same input tree
+        id: tree
+        uses: ./.github/actions/tree-result
+        with:
+          mode: restore
+          job: test
+          key: ${{ github.event_name == 'push' && steps.inputs.outputs.key || '' }}
+          reuse-on-push: "true"
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        if: ${{ (steps.tree.outputs.hit != 'true' || needs.api-workerd.result == 'failure' || needs.api-workerd.result == 'cancelled') }}
         shell: bash
         continue-on-error: true
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: ${{ (steps.tree.outputs.hit != 'true' || needs.api-workerd.result == 'failure' || needs.api-workerd.result == 'cancelled') }}
         with:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
       - name: Is this runner's own Bun package cache warm
         id: bun-warm
+        if: ${{ (steps.tree.outputs.hit != 'true' || needs.api-workerd.result == 'failure' || needs.api-workerd.result == 'cancelled') }}
         timeout-minutes: 1
         shell: bash
         run: |
@@ -483,7 +687,7 @@ jobs:
       - name: Cache Bun package cache
         timeout-minutes: 3
         continue-on-error: true
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (steps.tree.outputs.hit != 'true' || needs.api-workerd.result == 'failure' || needs.api-workerd.result == 'cancelled') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.bun/install/cache
@@ -492,7 +696,7 @@ jobs:
             bun-backend-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Cache Bun package cache (restore only off base branches)
-        if: ${{ (!(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref))) && steps.bun-warm.outputs.warm != 'true' }}
+        if: ${{ (!(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref))) && steps.bun-warm.outputs.warm != 'true' && (steps.tree.outputs.hit != 'true' || needs.api-workerd.result == 'failure' || needs.api-workerd.result == 'cancelled') }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.bun/install/cache
@@ -505,6 +709,7 @@ jobs:
       # cache, which on a packed cmux-linux host ran past this step's 5 min (5 shards of run 45606215566, cmux#56511).
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
+        if: ${{ (steps.tree.outputs.hit != 'true' || needs.api-workerd.result == 'failure' || needs.api-workerd.result == 'cancelled') }}
         shell: bash
         timeout-minutes: 3
         continue-on-error: true
@@ -512,38 +717,47 @@ jobs:
           TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        if: ${{ (steps.tree.outputs.hit != 'true' || needs.api-workerd.result == 'failure' || needs.api-workerd.result == 'cancelled') }}
         timeout-minutes: 5
         with:
           node-version-file: .node-version
       - run: bun install --frozen-lockfile
+        if: ${{ (steps.tree.outputs.hit != 'true' || needs.api-workerd.result == 'failure' || needs.api-workerd.result == 'cancelled') }}
       # The type check reports its red and keeps going, so the tests and builds after it still run on a
       # tree with a type error; the last step fails the job on it (Leo, 2026-11-19: "the CI doesn't
       # necessarily have to fail and like give up").
       - name: Typecheck
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         id: typecheck
         continue-on-error: true
         run: bun run typecheck
       - name: Catalog and generated client drift
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         run: bun run catalog:check
       - name: No god files (1000 lines or 64 KB per hand-written source file)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         run: bun run lint:size
       - name: Keyed acpmux start guest commands, Worker copy equals the web copy byte for byte (cx-kvmz)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: .
         run: bun scripts/cmux-next/check-acpmux-guest-commands.ts
       - name: Generated cloud client (clients/ts/cloud, GPL) tests
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: clients/ts/cloud
         run: bun test test
       - name: Migration lint (parsed SQL) and lint tests
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/db
         run: bun migrate.ts --lint && bun test test
       - name: Release rails migration lint (expand-only, numbering, hash lock)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: scripts/cmux-next/release
         run: bun install --frozen-lockfile && bun lint.ts --tree backend
       # The production promote's G3 before the merge (hq#44000): cmux#68122 added DO tag v23 without a
       # production-approvals.json entry, merged green, and production held at G3 for hours (hosted#1677).
       # A pull request that adds a tag now needs its approval in the same tree. Pushes keep the promote's own G3.
       - name: New Durable Object migration tags carry a production approval (G3 before merge)
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' && steps.tree.outputs.hit != 'true' }}
         working-directory: .
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
@@ -556,34 +770,42 @@ jobs:
           done
           bun scripts/cmux-next/release/prod-promote.ts do-tags --base "origin/${BASE_REF}"
       - name: Migrations apply from zero (scratch Postgres)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/db
         env:
           SCRATCH_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: bun migrate.ts --url-env SCRATCH_URL && bun migrate.ts --url-env SCRATCH_URL --verify
       - name: Projection queries and the Drizzle schema on the migrated scratch Postgres
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/db
         env:
           SCRATCH_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: bun test test-pg
       - name: MySQL migration lint (Vitess rules)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/db
         run: bun migrate-mysql.ts --lint
       - name: MySQL migrations apply from zero, projection, search and Postgres/MySQL parity
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/db
         env:
           SCRATCH_URL: postgres://postgres:postgres@localhost:5432/postgres
           MYSQL_URL: mysql://root:scratch@127.0.0.1:3306/cmux_next
         run: bun migrate-mysql.ts --url-env MYSQL_URL && bun migrate-mysql.ts --url-env MYSQL_URL --verify && bun test test-mysql
       - name: Ownership redaction (secrets never leave in rows)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/packages/ownership
         run: bun run test
       - name: SAML validator (signature wrapping, comment injection, c14n vs xml-crypto)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/packages/saml
         run: bun run test
       - name: API guest program tests (Node, local python3)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/apps/api
         run: bun run test:node
       - name: Self-hosted chat server (cloud owners on the local runtime, Tailscale admission)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/apps/home-server
         # Why: every test here writes its data dir (SQLite files, the attachment bucket, 32 MiB uploads) under
         # TMPDIR. On a pool VM whose disk other jobs are flushing, those writes and fsyncs wait on writeback, and
@@ -599,16 +821,19 @@ jobs:
           fi
           bun run test
       - name: Dashboard build
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/apps/dashboard
         run: bun run build
       - name: Dashboard server build renders the invite card
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/apps/dashboard
         run: bun run test:server
       - name: Wrangler dry-run build
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: backend/apps/api
         run: ./node_modules/.bin/wrangler deploy --env production --dry-run --outdir dist
       - name: Fail on the type check
-        if: ${{ !cancelled() && steps.typecheck.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'failure' && steps.tree.outputs.hit != 'true' }}
         run: |
           echo "::error title=type check::the type check failed; see its step. The steps after it ran anyway."
           exit 1
@@ -700,6 +925,16 @@ jobs:
   # Vitess parses SQL more strictly than the mysql:8.4 service (`SAVEPOINT row` passed there and failed
   # on PlanetScale, 2026-10-04): every projection kind and the drain batch run against the PlanetScale
   # development branch on test-only keys. Pushes to feat-cmux-next only (environment branch policy).
+      # Every own step of this job passed on this push (not a hit): its input tree's green, for a later push to reuse.
+      # Saved after the API Worker gate too, so a red shard saves nothing.
+      - name: Record this job's green result for its input tree
+        if: ${{ success() && steps.tree.outputs.hit != 'true' && github.event_name == 'push' }}
+        uses: ./.github/actions/tree-result
+        with:
+          mode: save
+          job: test
+          key: ${{ steps.inputs.outputs.key }}
+
   vitess-development:
     needs: test
     if: ${{ !cancelled() && !failure() && needs.test.result == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
