@@ -42,14 +42,26 @@ const pick = async (rendered: Rendered, id: string) => {
 };
 const ids = (rendered: Rendered) =>
   [...card(rendered).querySelectorAll<HTMLElement>("[data-connection]")].map((row) => row.dataset.connection);
+/** The store's next change (its cache or UI state), or now when `done()` already holds. */
+const storeChange = (rendered: Rendered, done: () => boolean) =>
+  new Promise<void>((resolve) => {
+    if (done()) {
+      resolve();
+      return;
+    }
+    const stop = rendered.store.subscribe(() => {
+      stop();
+      resolve();
+    });
+  });
 
-test("Cloud models sits alongside Cloud Environments and Cloud Workspaces", async () => {
+test("Cloud models sits alongside Cloud Workspaces; Cloud environments moved to Projects & Setup", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
   expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
   expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
   expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(4);
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
-  expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).not.toBeNull();
+  expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).toBeNull();
   expect(rendered.container.textContent).toContain("Cloud Workspaces");
   expect(ops(rendered.provider, "cmux.settings.models.state")).toHaveLength(1);
 });
@@ -1079,9 +1091,12 @@ test("a first Cloud models read before acpmux is ready re-reads quietly until th
   expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
 
   rendered.provider.models = structuredClone({ cloudHarnesses: ["claude"], ...mockModels.claudeForCloud });
-  for (let i = 0; i < 200 && ids(rendered).length === 0; i++) {
+  // Only the store's own timer reads again here. Each change it makes (a read starting, a read
+  // landing) draws in its own act, and no drawn state shows the error before the rows come.
+  const loaded = () => rendered.store.cacheView().models?.personal.available === true;
+  for (let i = 0; i < 50 && ids(rendered).length === 0; i++) {
     expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
-    await act(async () => await new Promise((resolve) => setTimeout(resolve, 10)));
+    await act(() => storeChange(rendered, loaded));
   }
   expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
   expect(card(rendered).querySelector("[data-models-connections-loading]")).toBeNull();

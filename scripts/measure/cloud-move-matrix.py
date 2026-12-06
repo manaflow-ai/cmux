@@ -27,6 +27,7 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import shutil
 import socket
 import subprocess
@@ -201,6 +202,13 @@ def make_folder(root: Path, name: str, kind: str) -> Path:
 
 # ---------------------------------------------------------------- steps
 
+# A start that failed on the agent's sign-in, not on the move: the harness's later rows can't start either.
+SIGNED_OUT = re.compile(r"authentication_error|not signed in|refused the agent's sign-in", re.I)
+
+# The harness id the claude rows start on (--claude-profile); empty: claude itself.
+CLAUDE_PROFILE = ""
+
+
 class Scenario:
     def __init__(self, cli: Cli, harness: str, name: str, folder: Path, out: Path, machine: str):
         self.cli, self.harness, self.name, self.folder, self.out, self.machine = cli, harness, name, folder, out, machine
@@ -220,7 +228,7 @@ class Scenario:
 
     def start(self) -> bool:
         words = ["chat", "--on", "here", "--cwd", str(self.folder), "--name", f"cmm-{os.getpid()}-{self.harness}-{self.name}",
-                 "--harness", self.harness, "--no-focus", "--prompt", PROMPT, "--wait", "--timeout", f"{SEND_S}s",
+                 "--harness", CLAUDE_PROFILE if self.harness == "claude" and CLAUDE_PROFILE else self.harness, "--no-focus", "--prompt", PROMPT, "--wait", "--timeout", f"{SEND_S}s",
                  "--json"]
         if self.harness == "claude":
             words[words.index("--no-focus"):words.index("--no-focus")] = ["--mode", "bypassPermissions"]
@@ -283,7 +291,7 @@ class Scenario:
         return code, text
 
     def vm_sh(self, machine: str, line: str, tag: str = "vm-exec") -> tuple[int, str]:
-        return self.vm(machine, "exec", "--json", "--timeout-ms", "60000", "--", "sh", "-c", line, timeout=120, tag=tag)
+        return self.vm(machine, "exec", "--json", "--", "sh", "-c", line, timeout=120, tag=tag)
 
     def cleanup(self) -> None:
         if self.session and self.where():
@@ -331,15 +339,57 @@ def sc_dirty_refused(s):
            "carry" in r["text"].lower() or "leave" in r["text"].lower(), why=r["text"][-300:])
 
 
-def sc_twice(s):
-    for n in (1, 2):
-        went = s.move(s.machine, label=f"move to cloud #{n}")
+def laps(s, n: int) -> None:
+    """N round trips of one chat: move to Cloud, a reply there, Bring Back Local, a reply here."""
+    for k in range(1, n + 1):
+        went = s.move(s.machine, label=f"move to cloud #{k}")
         if not went["ok"]:
             return
-        s.send(f"vm:{went['machine'] or s.machine}", label=f"first reply on cloud #{n}")
-        if not s.move("here", label=f"bring back #{n}")["ok"]:
+        s.send(f"vm:{went['machine'] or s.machine}", label=f"first reply on cloud #{k}")
+        if not s.move("here", label=f"bring back #{k}")["ok"]:
             return
-        s.send("here", label=f"first reply here #{n}")
+        s.send("here", label=f"first reply here #{k}")
+
+
+def sc_twice(s): laps(s, 2)
+
+
+# Round trips for p50/p95 per harness and direction (matrix.md's timing table): CMM_LAPS of them, default 5.
+LAPS = int(os.environ.get("CMM_LAPS", "5"))
+
+
+def sc_laps(s): laps(s, LAPS)
+
+
+def sc_agent_tree(s):
+    # Leo, on the refusal chat_move.not_own_chat: "this feels too restrictive", and he OK'd cmux#75424, which deletes
+    # it. The chat's own agent runs `cmux chat move` from its own shell, as an agent session: its own chat and another
+    # chat it did not make both move, and nothing answers chat_move.not_own_chat or "Refused by the cmux host".
+    other = Scenario(s.cli, s.harness, f"{s.name}-other", s.folder, s.out, s.machine)
+    if not other.start():
+        s.step("start a chat the agent did not make", False, why=other.row.get("why", ""))
+        return
+    try:
+        own_f, other_f = s.folder / "own-move.txt", s.folder / "other-move.txt"
+        line = (f'cmux chat move {s.session} --on local --reason "cloud move matrix: own chat" --json '
+                f'> {own_f.name} 2>&1; '
+                f'cmux chat move {other.session} --on cloud --reason "cloud move matrix: another chat" --json '
+                f'> {other_f.name} 2>&1')
+        s.send("here", prompt=f"Run exactly this one shell command in the current folder, then reply with exactly: "
+                              f"done\n\n{line}", label="the agent runs the moves")
+        own = own_f.read_text() if own_f.exists() else ""
+        oth = other_f.read_text() if other_f.exists() else ""
+        (s.out / "agent-moves.txt").write_text(f"own:\n{own}\nother:\n{oth}\n")
+        s.step("the agent may move its own chat", bool(own) and "not_own_chat" not in own and "already" in own,
+               why=own[-300:] or "the agent wrote no answer")
+        s.step("the agent may move another chat", bool(oth) and "not_own_chat" not in oth and '"moves"' in oth,
+               why=oth[-300:] or "the agent wrote no answer")
+        s.step("no refusal says \"Refused by the cmux host\"", "Refused by the cmux host" not in own + oth,
+               why="" if "Refused by the cmux host" not in own + oth else (own + oth)[-300:])
+        if '"moves"' in oth:  # the other chat went to the cloud: back here before its cleanup
+            other.move("here", label="the other chat comes back")
+    finally:
+        other.cleanup()
 
 
 def sc_mid_turn_refused(s):
@@ -459,6 +509,8 @@ SCENARIOS = {
     "unpushed": ("unpushed", None, sc_unpushed, "light"),
     "large": ("large", None, sc_large, f"heavy: {LARGE_MIB} MiB carried"),
     "twice": ("clean", None, sc_twice, "light"),
+    "laps": ("clean", None, sc_laps, f"heavy: {LAPS} round trips"),
+    "agent-tree": ("clean", None, sc_agent_tree, "light"),
     "mid-turn-refused": ("clean", None, sc_mid_turn_refused, "light"),
     "mid-turn-after": ("clean", None, sc_mid_turn_after, "light"),
     "mid-turn-interrupt": ("clean", None, sc_mid_turn_interrupt, "light"),
@@ -473,8 +525,15 @@ SCENARIOS = {
 # ---------------------------------------------------------------- the run
 
 def new_machine(cli: Cli, out: Path) -> str:
-    code, ans, text = cli(["cloud", "new-machine", "--name", f"cmm-{os.getpid()}", "--json"], 900, "new-machine")
-    made = ans.get("machine_id") or ans.get("id")
+    # The create's action can miss its 40 s bound once (run 47638093411: "action.run did not finish within
+    # 39999 ms") while the next one makes a machine in about 6 s: try three times before calling the rig broken.
+    for attempt in range(3):
+        code, ans, text = cli(["cloud", "new-machine", "--name", f"cmm-{os.getpid()}-{attempt}", "--json"], 900, "new-machine")
+        made = ans.get("machine_id") or ans.get("id")
+        if made:
+            break
+        print(f"CMM new-machine attempt {attempt + 1}: exit {code}: {why(ans, text)[-200:]}", flush=True)
+        time.sleep(10)
     if not made:
         raise Rig(f"cloud new-machine: exit {code}: {why(ans, text)[-300:]}")
     deadline = time.monotonic() + 120
@@ -484,6 +543,21 @@ def new_machine(cli: Cli, out: Path) -> str:
             break
         time.sleep(2)
     return made
+
+
+def codex_stub_remote(cli: Cli, machine: str) -> str:
+    """cloud-journey's --model stub setup on the made machine, before the first move: the moved chat's Codex starts
+    there on /home/cmux/.codex, so its config.toml already points at a model stub on that machine (no real login)."""
+    prog = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("codex-stub-home.py")), "remote"],
+                          capture_output=True, text=True)
+    if prog.returncode != 0:
+        return f"failed: codex-stub-home.py: {prog.stderr[-200:]}"
+    code, ans, text = cli(["vm", "exec", machine, "--json", "--", "sh", "-c", prog.stdout],
+                          180, "codex-stub")
+    port = re.search(r"@@port (\d+)", text or json.dumps(ans))
+    if code != 0 or not port:
+        return f"failed: exit {code}: {why(ans, text)[-300:]}"
+    return f"port {port.group(1)}"
 
 
 def kill_machine(cli: Cli, made: str) -> bool:
@@ -505,6 +579,27 @@ def table(rows: list, receipt: dict) -> str:
         lines.append(f"| {r['harness']} | {r['scenario']} | {r['result']} | {r.get('fail_step') or '-'} | "
                      f"{ms_of('move to cloud')} | {ms_of('first reply on cloud', 'first_output_ms')} | "
                      f"{ms_of('bring back')} | {err or '-'} |")
+    return "\n".join(lines) + "\n" + timings(rows)
+
+
+def pct(sorted_ms: list, q: float) -> str:
+    """Nearest-rank percentile of SORTED_MS, in seconds."""
+    if not sorted_ms:
+        return "-"
+    k = max(0, min(len(sorted_ms) - 1, -(-len(sorted_ms) * q // 1) - 1))
+    return f"{sorted_ms[int(k)] / 1000:.1f} s"
+
+
+def timings(rows: list) -> str:
+    """p50/p95 of every Move to Cloud and Bring Back Local per harness, with n and the failed moves."""
+    lines = ["", "| harness | direction | n | p50 | p95 | failed |", "|---|---|---|---|---|---|"]
+    for harness in dict.fromkeys(r["harness"] for r in rows):
+        for direction, prefix in (("Local -> Cloud", "move to cloud"), ("Bring Back", "bring back")):
+            steps = [st for r in rows if r["harness"] == harness for st in r["steps"]
+                     if st["step"].startswith(prefix) and not st.get("expected_refusal")]
+            ok = sorted(st["ms"] for st in steps if st["ok"] and isinstance(st.get("ms"), int))
+            lines.append(f"| {harness} | {direction} | {len(ok)} | {pct(ok, 0.5)} | {pct(ok, 0.95)} | "
+                         f"{len(steps) - len(ok)} |")
     return "\n".join(lines) + "\n"
 
 
@@ -516,12 +611,18 @@ def main() -> int:
                     help="drive an installed app anyway: only on a test Mac of your own, never a person's app")
     ap.add_argument("--control-socket", default="", help="the app's control socket (a side copy's)")
     ap.add_argument("--harness", default="claude", help="claude, codex, or both: claude,codex")
+    ap.add_argument("--claude-profile", default="",
+                    help="the harness id the claude rows start on (a cmux models profile); default: claude")
     ap.add_argument("--scenario", default="clean", help="comma list, or all, or light")
     ap.add_argument("--machine", default="", help="a Cloud machine of yours to use; default: make one, delete it after")
     ap.add_argument("--work", default="", help="where throwaway folders go (default: a new /tmp folder)")
     ap.add_argument("--out", default="", help="results folder (default: WORK/out)")
     ap.add_argument("--projection", choices=["as-is", "on", "off"], default="as-is",
                     help="moves of projected folders (`cmux-tui link project moves on|off`); restored after the run")
+    ap.add_argument("--harness-down", action="append", default=[], metavar="HARNESS=WHY",
+                    help="a harness whose preflight prompt failed: its rows are reported not started, with WHY")
+    ap.add_argument("--codex-stub", action="store_true",
+                    help="the codex rows answer from the model stub on the Mac and on the made machine (no real login)")
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
     if args.list:
@@ -567,6 +668,17 @@ def main() -> int:
             machine = made = new_machine(cli, out)
             receipt["new_machine_ms"] = round((time.monotonic() - t0) * 1000)
             print(f"CMM machine {made} made in {receipt['new_machine_ms']} ms", flush=True)
+        if args.codex_stub and "codex" in args.harness.split(","):
+            receipt["codex_stub"] = codex_stub_remote(cli, machine) if made else \
+                "not set up: --machine names a machine the rig did not make"
+            print(f"CMM codex stub on {machine}: {receipt['codex_stub']}", flush=True)
+        global CLAUDE_PROFILE
+        CLAUDE_PROFILE = args.claude_profile
+        signed_out: dict[str, str] = {}  # harness -> why its later rows are not started
+        for down in args.harness_down:  # the rig's preflight (cloud-move-matrix.sh): the agent answered no prompt
+            h, _, why = down.partition("=")
+            signed_out[h] = f"the preflight prompt failed: {why}"
+        failed_starts: dict[str, list[str]] = {}
         for harness in args.harness.split(","):
             for name in names:
                 kind, only, fn, _ = SCENARIOS[name]
@@ -580,8 +692,23 @@ def main() -> int:
                 s = Scenario(cli, harness, name, folder, sdir, machine)
                 t0 = time.monotonic()
                 try:
-                    if s.start():
+                    if harness in signed_out:
+                        # The model API already refused this harness's sign-in this run: every later start would
+                        # wait out its retries (up to SEND_S each) and starve the other harness of the step's time.
+                        s.step("start here", False, 0, why=f"not started: {harness} could not answer earlier "
+                               f"this run ({signed_out[harness]})")
+                    elif s.start():
+                        failed_starts[harness] = []
                         fn(s)
+                    elif SIGNED_OUT.search(s.row.get("why", "")):
+                        signed_out[harness] = f"{s.name}: the model API refused its sign-in"
+                    else:
+                        # Two starts in a row that never answered (run 47618105643: every row "the turn is still
+                        # running after 300s", 15 x 300 s, and the step's 5400 s ran out three codex rows in) say the
+                        # agent cannot answer here; the rest of its rows would only take the other harness's time.
+                        failed_starts.setdefault(harness, []).append(s.name)
+                        if len(failed_starts[harness]) >= 2:
+                            signed_out[harness] = f"{', '.join(failed_starts[harness])}: two starts in a row failed"
                 except Exception as exc:  # a scenario's own bug fails that scenario, not the run
                     s.step("scenario raised", False, why=f"{type(exc).__name__}: {exc}")
                 finally:

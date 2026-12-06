@@ -96,7 +96,32 @@ export type GithubReposResponse = { repos: GithubRepo[]; truncated: boolean };
  * `login` says why no token came, so the page can offer the right step:
  * "none": the computer has no GitHub login; "not_carried": the person's setting is off.
  */
-export type GithubThreadOptions = { github?: { token?: string; accounts?: GithubAccount[]; login?: "none" | "not_carried" } };
+export type GithubThreadOptions = { github?: { token?: string; accounts?: GithubAccount[]; login?: "none" | "not_carried"; identity?: GitIdentity } };
+
+/**
+ * Who the person's commits are by: `git config user.name` and `user.email` of their computer. Sent with a
+ * thread's start (and with `PUT /v1/github/threads/:id/login`), with or without a login, so a commit made on
+ * the machine is theirs. A field the client had none of is filled from the carried GitHub login (its name, and
+ * its noreply address). The machine writes it to its user's global git config only where that has none, or
+ * still has what this wrote before: an identity the person set on the machine themselves stays. Nothing else
+ * of a git config travels: no signing key, no credential helper.
+ */
+export type GitIdentity = { name?: string; email?: string };
+
+/** A name or address git would take on one line: no control characters, no angle brackets, at most 200. */
+export function cleanGitIdentity(x: unknown): GitIdentity | undefined {
+  if (!x || typeof x !== "object") return undefined;
+  const one = (v: unknown) => {
+    if (typeof v !== "string") return undefined;
+    const t = v.trim();
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
+    return t && t.length <= 200 && !/[\u0000-\u001f\u007f<>]/.test(t) ? t : undefined;
+  };
+  const name = one((x as GitIdentity).name);
+  const email = one((x as GitIdentity).email);
+  if (!name && !email) return undefined;
+  return { ...(name ? { name } : {}), ...(email ? { email } : {}) };
+}
 
 /**
  * One gh account of the person's computer (`gh auth status`: every host, every user, and the
@@ -123,6 +148,8 @@ export type GithubThreadStatus = {
   needs: GithubErrorCode | null;
   /** The gh accounts synced to the machine, when the client sent them. */
   accounts?: GithubAccountInfo[];
+  /** The git identity sent to the machine for this session, when there is one. */
+  identity?: GitIdentity;
 };
 
 // ---------------------------------------------------------------------------------------
@@ -133,6 +160,8 @@ export type GithubThreadStatus = {
 //   control -> machine  "forget"        GithubForget         (drop cached credentials; with a
 //                                       sessionId also that session's synced gh accounts)
 //   control -> machine  "accounts"      GithubAccountsSync   (write the person's gh accounts)
+//   control -> machine  "identity"      GitIdentitySync      (the person's git name and email, where the
+//                                       machine has none of its own)
 //   control -> machine  "seal"          (id set) -> "seal.result" {}: before a snapshot, delete
 //                                       every synced account and cached token (the control
 //                                       plane sends "accounts" again after it)
@@ -164,6 +193,8 @@ export type GithubTokenError = { error: string; code: GithubErrorCode; detail?: 
 /** `keepAccounts`: drop cached tokens only; the session's synced accounts stay (new ones follow). */
 export type GithubForget = { sessionId?: string; repo?: string; keepAccounts?: boolean };
 export type GithubAccountsSync = { sessionId: string; accounts: GithubAccount[] };
+/** control -> machine "identity": the person's git identity, for the machine user's global git config. */
+export type GitIdentitySync = GitIdentity;
 export type GithubMachineStatus = {
   installed: boolean;
   binDir: string;
@@ -232,6 +263,28 @@ export const GITHUB_ENV = {
 } as const;
 
 export const GITHUB_TOKEN_USER = "x-access-token";
+
+/**
+ * A GitHub remote behind a git proxy of the computer itself (`http://127.0.0.1:<port>/github.com/<owner>/<name>.git`,
+ * a git cache or gate in front of GitHub) as GitHub's own URL: no other computer reaches that proxy. Any other URL
+ * is returned as it is.
+ */
+export function portableGitRemote(url: string): string {
+  const m = /^https?:\/\/(?:127(?:\.\d{1,3}){3}|localhost|\[::1\])(?::\d+)?\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(url.trim());
+  return m ? `https://github.com/${m[1]}/${m[2]}.git` : url;
+}
+
+/** Whether a network git URL names this computer or a private network (loopback, link-local, RFC 1918, unique local): a machine elsewhere cannot clone it. */
+export function isLocalNetGitUrl(url: string): boolean {
+  const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)(?:[^/@\s]*@)?(\[[0-9a-f:.]+\]|[^/:\s]+)/i.exec(url.trim()) ?? /^(?:[^/@\s]+@)(\[[0-9a-f:.]+\]|[^/:\s]+):/i.exec(url.trim());
+  if (!m || /^file:/i.test(url.trim())) return false;
+  const h = m[1]!.toLowerCase().replace(/^\[|\]$/g, "");
+  if (h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "::" || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe[89ab][0-9a-f]:/.test(h)) return true;
+  const q = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(h);
+  if (!q) return false;
+  const [a, b] = [Number(q[1]), Number(q[2])];
+  return a === 127 || a === 10 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
 
 /** "owner/name" from "owner/name", "owner/name.git" or a longer path; null when it is neither. */
 export function parseRepoPath(path: string | undefined | null): string | null {

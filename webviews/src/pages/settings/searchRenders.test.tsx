@@ -47,7 +47,8 @@ test("searching keeps the real category page visible on the right without mounti
   await changeValue(field(), "font");
   expect(page.container.querySelector('[data-category-page] [data-section="general"]')).not.toBeNull();
   expect(page.container.querySelector("[data-sidebar-search-results]")).not.toBeNull();
-  expect(page.container.querySelector(".sidebar .section-list")).toBeNull();
+  // The category list stays mounted, hidden, while the results show (searchKeepsList.test).
+  expect(page.container.querySelector(".sidebar .section-list:not([hidden])")).toBeNull();
 });
 
 test("a change to unrelated host lists preserves the sidebar search results", async () => {

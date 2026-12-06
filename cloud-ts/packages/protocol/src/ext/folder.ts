@@ -37,6 +37,9 @@ export type FolderStart = { id: string; name: string; projected?: boolean };
 // plane hands the question to the computer (Ext `fetch`), and the computer answers over HTTP
 // (`POST /v1/folders/:id/answers/:req`). While the computer is away, what the machine already
 // holds still reads; anything else fails with an I/O error within `PROJECTION_FETCH_MS`.
+//
+// The folder stays the computer's: what changes there after the start shows on the machine (`changes`
+// below). The other way never happens by itself: the machine's writes stay in its own layer.
 
 /** How long one question to the person's computer may take before the read fails. */
 export const PROJECTION_FETCH_MS = 15_000;
@@ -67,7 +70,49 @@ export const PROJECTION_FORGOT_PATHS = 2000;
  */
 export type ProjectionWalk = "deep" | "wide";
 
-export type ProjectionFetch = { op: "list"; path: string; forgot?: string[]; walk?: ProjectionWalk } | { op: "read"; path: string; off: number; len: number };
+/** The most files one `bulk` question names, and the most bytes of each that come (a file bigger than this is read in pieces, by `read`). */
+export const PROJECTION_BULK_FILES = 4000;
+export const PROJECTION_BULK_FILE_BYTES = 256 * 1024;
+
+/**
+ * `bulk`: many small files in one question, by their paths from the folder (`path` is ""). A repository's loose
+ * refs, a tree's instruction files: thousands of files of a few bytes, each of which was a round trip of its own.
+ * A computer that does not know the question answers EIO, and the machine goes back to one `read` per file.
+ *
+ * `only`: the asked directory's entries as they are now and nothing else: how the machine reads again a
+ * directory it holds, after the computer said something changed in it.
+ *
+ * `changes`: which directories the machine was sent have changed on the computer since the answer that
+ * gave `since` ("" the first time). The computer keeps watch over the folder; the machine asks while the
+ * folder is in use and reads those directories again, so what a person changes on their computer shows on
+ * the machine within a few seconds: a new file, an edit, a rename, a delete.
+ */
+export type ProjectionFetch =
+  | { op: "list"; path: string; forgot?: string[]; walk?: ProjectionWalk; only?: boolean }
+  | { op: "read"; path: string; off: number; len: number }
+  | { op: "bulk"; path: ""; paths: string[] }
+  | { op: "changes"; since: string };
+/**
+ * A `bulk` answer: each file's bytes (base64) by its path, whole or its first `PROJECTION_BULK_FILE_BYTES`. A path
+ * that is missing was not read (it is gone, hidden, not a file, or the answer was full at `PROJECTION_READ_BYTES`):
+ * the machine asks for it by itself when something reads it.
+ */
+export type ProjectionBulk = { files: Record<string, string> };
+/**
+ * The computer also says when something changed, without being asked (Ext `changed`, ns "folder", body
+ * `ProjectionChanged`, over its live socket): the control plane passes it to the folder's machine (Ext
+ * `changed`, body `{ id }`), which then asks `changes`. Nothing is carried but the folder's id: a word that is
+ * lost costs nothing, since the machine asks by itself while the folder is in use.
+ */
+export type ProjectionChanged = { ids: string[] };
+/** The most directories one `changes` answer names; past it the answer says `all`. */
+export const PROJECTION_CHANGED_DIRS = 2000;
+/**
+ * A `changes` answer. `at`: what to ask `since` next. `dirs`: the directories, by their path from the folder
+ * ("" for the folder), in which a name came, went or changed. `all`: the computer cannot say which (it was
+ * not watching since `since`: it started again, or too much changed), so any of them may have.
+ */
+export type ProjectionChanges = { at: string; dirs?: string[]; all?: true };
 /** The Ext `fetch` body the computer gets. */
 export type ProjectionAsk = ProjectionFetch & { req: string; id: string };
 /** A `list` answer: the asked directory, and as many directories near it as fit (below it, then beside it, then further up), each by its path from the folder ("" for the folder). */
@@ -109,5 +154,10 @@ export type FolderPutRequest = { manifest: FolderManifest } | { projection: Fold
 
 // ---- control plane <-> machine (Ext bodies, ns "folder") ----
 export type MachineFolderRestoreRequest = { sessionId: string; manifest: FolderManifest };
-export type MachineFolderRestoreResponse = { cwd: string; ms: number };
+/** How a machine's kernel mounts a projected folder from its machine agent: 9p where it has it, else its NFSv4 client. */
+export type FolderTransport = "9p" | "nfs4";
+/** `transport`: a projected folder's, as the machine chose it at the mount. */
+export type MachineFolderRestoreResponse = { cwd: string; ms: number; transport?: FolderTransport };
+/** How a chat's folder came to its machine, said in the chat's events (`raw`, kind `FOLDER_NS`) once it is there. */
+export type FolderArrived = { mode: "copied" } | { mode: "projected"; transport: FolderTransport | null };
 export type MachineFolderProjectRequest = { sessionId: string; id: string; projection: FolderProjection };

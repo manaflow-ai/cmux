@@ -73,7 +73,19 @@ async function settle() {
 }
 
 /// A new chat's composer: its prompt, and the picker with Run as rows the test can read back.
-function Composer({ modes, picks, start }: { modes: RunMode[]; picks: string[]; start: RunMode }) {
+function Composer({
+  modes,
+  picks,
+  start,
+  signedIn = true,
+  connects = [],
+}: {
+  modes: RunMode[];
+  picks: string[];
+  start: RunMode;
+  signedIn?: boolean;
+  connects?: string[];
+}) {
   const [mode, setMode] = useState<RunMode>(start);
   return (
     <div className="nt-composer">
@@ -89,6 +101,8 @@ function Composer({ modes, picks, start }: { modes: RunMode[]; picks: string[]; 
         ]}
         current="local"
         onPick={(id) => picks.push(id)}
+        onConnect={(kind) => connects.push(kind)}
+        cloudSignedIn={signedIn}
         runMode={{
           mode,
           onMode: (next) => {
@@ -101,15 +115,39 @@ function Composer({ modes, picks, start }: { modes: RunMode[]; picks: string[]; 
   );
 }
 
-async function render(start: RunMode) {
+async function render(start: RunMode, signedIn?: boolean) {
   const container = installDom();
   const modes: RunMode[] = [];
   const picks: string[] = [];
+  const connects: string[] = [];
   await act(async () => {
     root = createRoot(container);
-    root.render(<Composer modes={modes} picks={picks} start={start} />);
+    root.render(
+      <Composer
+        modes={modes}
+        picks={picks}
+        start={start}
+        connects={connects}
+        {...(signedIn === undefined ? {} : { signedIn })}
+      />,
+    );
   });
-  return { container, modes, picks };
+  return { container, modes, picks, connects };
+}
+
+/// The links a pick opened (`<a>.click()`), while `body` runs.
+async function linksOpened(body: () => Promise<void>): Promise<string[]> {
+  const clicked: string[] = [];
+  const original = dom!.window.HTMLAnchorElement.prototype.click;
+  dom!.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
+    clicked.push(this.href);
+  };
+  try {
+    await body();
+  } finally {
+    dom!.window.HTMLAnchorElement.prototype.click = original;
+  }
+  return clicked;
 }
 
 async function open(container: HTMLElement) {
@@ -160,12 +198,73 @@ test("with no Cloud plan the Cloud row shows a lock and says cmux NEXT Plus unlo
     expect(row.hasAttribute("data-plan-locked")).toBe(true);
     expect(row.querySelector("[data-plan-lock='next_plus'] svg")).not.toBeNull();
     expect(row.textContent).toContain(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Plus" }));
-    // Still a pick: the Send then shows the pricing card in the start's place.
-    await choose('[data-mode="cloud"]');
-    expect(modes).toEqual(["cloud"]);
+    // Not a pick: with no plan, Cloud opens Settings > Cloud's plans and stays unchosen (cloudGate.ts).
+    const links = await linksOpened(() => choose('[data-mode="cloud"]'));
+    expect(modes).toEqual([]);
+    expect(links).toEqual(["cmux://settings/cloud"]);
   } finally {
     act(() => setCloudPlanForTest());
   }
+});
+
+test("signed out, the Cloud row says Sign in for Cloud and picking it signs in, never choosing Cloud", async () => {
+  const { container, modes, connects } = await render("persistent", false);
+  await open(container);
+  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+  expect(row.textContent).toContain(translate("composer.cloudSignIn"));
+  await choose('[data-mode="cloud"]');
+  expect(modes).toEqual([]);
+  expect(connects).toEqual(["cloudSignIn"]);
+});
+
+test("before the app answers whether the person is signed in, a Cloud pick signs in rather than guessing", async () => {
+  const container = installDom();
+  const modes: RunMode[] = [];
+  const connects: string[] = [];
+  function Unknown() {
+    const [mode, setMode] = useState<RunMode>("persistent");
+    return (
+      <div className="nt-composer">
+        <textarea aria-label="prompt" />
+        <EnvironmentPicker
+          label="Environment"
+          menu="Computer"
+          value="This Mac"
+          face={<span>This Mac</span>}
+          environments={[{ id: "local", label: "This Mac", kind: "local", connected: true }]}
+          current="local"
+          onPick={() => undefined}
+          onConnect={(kind) => connects.push(kind)}
+          runMode={{
+            mode,
+            onMode: (next) => {
+              modes.push(next);
+              setMode(next);
+            },
+          }}
+        />
+      </div>
+    );
+  }
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<Unknown />);
+  });
+  await open(container);
+  // Nothing says the person is signed out yet, so the row reads Cloud, never Sign in for Cloud (cmux#75337).
+  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+  expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
+  expect(row.querySelector(".acpmux-menu-description")).toBeNull();
+  await choose('[data-mode="cloud"]');
+  expect(modes).toEqual([]);
+  expect(connects).toEqual(["cloudSignIn"]);
+});
+
+test("signed in, the Cloud row never says Sign in for Cloud", async () => {
+  const { container } = await render("persistent", true);
+  await open(container);
+  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+  expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
 });
 
 test("an unread plan never locks the Cloud row", async () => {
@@ -225,6 +324,7 @@ async function renderDevices(
           onPick={(id) => picks.push(id)}
           onConnect={(kind) => connects.push(kind)}
           otherDevices
+          cloudSignedIn
           {...props}
         />
       </div>,

@@ -218,7 +218,8 @@ impl ReopenGestureState {
 
 impl ReopenChainPlan {
     pub(crate) fn from_fields(fields: &serde_json::Map<String, Value>) -> Option<Self> {
-        let mut plan: Self = serde_json::from_value(fields.get(REOPEN_CHAIN_FIELD)?.clone()).ok()?;
+        let mut plan: Self =
+            serde_json::from_value(fields.get(REOPEN_CHAIN_FIELD)?.clone()).ok()?;
         plan.chain = plan.chain.validate_and_normalize()?;
         Some(plan)
     }
@@ -256,8 +257,11 @@ impl ReopenChainPlan {
         let top_idx = path.iter().position(|n| std::ptr::eq(*n, top))?;
         let mut cells = Vec::new();
         flatten_live_node(top, axis, 1.0, pane_ids, &mut cells)?;
-        let has_axis_ancestor =
-            path.get(..top_idx).into_iter().flatten().any(|n| matches!(n, Node::Split { dir, .. } if *dir == axis));
+        let has_axis_ancestor = path
+            .get(..top_idx)
+            .into_iter()
+            .flatten()
+            .any(|n| matches!(n, Node::Split { dir, .. } if *dir == axis));
         let top_panes: HashSet<&str> =
             cells.iter().flat_map(|c| c.panes.iter().map(String::as_str)).collect();
         let other_recorded_outside = !has_axis_ancestor
@@ -272,7 +276,11 @@ impl ReopenChainPlan {
                             })
                     })
             });
-        Some(LiveChain { axis, cells, nested_under_outer_chain: has_axis_ancestor || other_recorded_outside })
+        Some(LiveChain {
+            axis,
+            cells,
+            nested_under_outer_chain: has_axis_ancestor || other_recorded_outside,
+        })
     }
 
     fn compute_ratios(
@@ -406,8 +414,9 @@ impl ReopenChainPlan {
 }
 
 /// Inserts `new_pane` beside `target` (optionally wrapping `around`), applies
-/// legacy `ratio` and any refolded `plan` ratios in the same commit, and syncs
-/// active viewport column projections.
+/// legacy `ratio`, any refolded `plan` ratios, or atomic [`SplitSizingPolicy`]
+/// equalization in the same commit, and syncs active viewport column
+/// projections.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_split_in_screen(
     screen: &mut Screen,
@@ -420,6 +429,7 @@ pub(crate) fn apply_split_in_screen(
     ratio: Option<f32>,
     strict_around: bool,
     plan: Option<&ReopenChainPlan>,
+    sizing: Option<crate::state::layout_sizing::SplitSizingPolicy>,
     pane_ids: &HashMap<PaneId, PanePublicId>,
 ) -> anyhow::Result<()> {
     let before =
@@ -448,7 +458,9 @@ pub(crate) fn apply_split_in_screen(
                 );
                 true
             }
-            Some(split) => root.split_around(split, target, new_split, dir, new_pane, before_target),
+            Some(split) => {
+                root.split_around(split, target, new_split, dir, new_pane, before_target)
+            }
             None => false,
         };
         if !wrapped {
@@ -486,6 +498,11 @@ pub(crate) fn apply_split_in_screen(
                 screen.root.set_split_ratio(split, r);
             }
         }
+    } else if plan.is_none()
+        && ratio.is_none()
+        && sizing == Some(crate::state::layout_sizing::SplitSizingPolicy::Even)
+    {
+        crate::state::layout_sizing::equalize_split_chain_in_screen(screen, new_pane, dir);
     }
     if in_column {
         screen.sync_layout_column_projection();
@@ -675,7 +692,10 @@ fn refold_node(
 
 fn shares_close(live: &[ChainCell], reference: &[f64]) -> bool {
     live.len() == reference.len()
-        && live.iter().zip(reference).all(|(c, t)| t.is_finite() && (c.share - *t).abs() <= MATCH_TOLERANCE)
+        && live
+            .iter()
+            .zip(reference)
+            .all(|(c, t)| t.is_finite() && (c.share - *t).abs() <= MATCH_TOLERANCE)
 }
 
 fn rec_intersects_live(rec: &ChainCell, live: &[String], map: &HashMap<String, String>) -> bool {
@@ -688,9 +708,10 @@ fn rec_intersects_live(rec: &ChainCell, live: &[String], map: &HashMap<String, S
 fn cells_match_in_order(live: &[ChainCell], recorded: &[&ChainCell]) -> bool {
     live.len() == recorded.len()
         && live.iter().enumerate().all(|(i, lc)| {
-            recorded.iter().enumerate().all(|(j, rc)| {
-                (i == j) == lc.panes.iter().any(|p| rc.panes.iter().any(|q| p == q))
-            })
+            recorded
+                .iter()
+                .enumerate()
+                .all(|(j, rc)| (i == j) == lc.panes.iter().any(|p| rc.panes.iter().any(|q| p == q)))
         })
 }
 
@@ -783,7 +804,8 @@ fn check_gesture_anchors_unmodified(
         return false;
     }
     let Some(lca) = lca_path_for_panes(scoped, &live_panes) else { return false };
-    if rec_anchors.len() >= 2 && !matches!(lca.last(), Some(Node::Split { dir, .. }) if *dir == axis)
+    if rec_anchors.len() >= 2
+        && !matches!(lca.last(), Some(Node::Split { dir, .. }) if *dir == axis)
     {
         return false;
     }
@@ -800,11 +822,16 @@ fn check_gesture_anchors_unmodified(
     let anchor_sum: f64 = rec_anchors.iter().map(|c| c.share).sum();
     if anchor_sum.is_finite()
         && anchor_sum > 0.0
-        && shares_close(&live, &rec_anchors.iter().map(|c| c.share / anchor_sum).collect::<Vec<_>>())
+        && shares_close(
+            &live,
+            &rec_anchors.iter().map(|c| c.share / anchor_sum).collect::<Vec<_>>(),
+        )
     {
         return true;
     }
-    let (Some(&lo), Some(&last)) = (closed_cells.first(), closed_cells.last()) else { return false };
+    let (Some(&lo), Some(&last)) = (closed_cells.first(), closed_cells.last()) else {
+        return false;
+    };
     let hi = last + 1;
     if hi - lo != closed_cells.len() {
         return false;

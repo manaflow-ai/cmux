@@ -298,15 +298,32 @@ test("an environment that was never built is set up on first use, and built in t
   expect(e.build!.reason).toBe("first-use");
 });
 
-test("validation, and delete removes the environment", async () => {
+test("validation, partial env updates, repo-less environments, and delete", async () => {
   const bad = async (body: object) => (await api(app, "POST", "/v1/environments", body)).status;
   expect(await bad({ repo: { url: src.url } })).toBe(400);
-  expect(await bad({ name: "x" })).toBe(400);
   expect(await bad({ name: "service", repo: { url: src.url } })).toBe(400); // name taken
   expect(await bad({ name: "x", repo: { url: src.url }, size: "huge" })).toBe(400);
   expect(await bad({ name: "x", repo: { url: src.url }, env: { "BAD NAME": "1" } })).toBe(400);
   expect(await bad({ name: "x", repo: { url: src.url }, spares: 99 })).toBe(400);
   expect((await api(app, "PATCH", "/v1/environments/env_nope", {})).status).toBe(404);
+
+  // Repo-less environment (e.g., global .env variables) + partial setEnv/removeEnv updates.
+  const noRepo = await api<EnvBody>(app, "POST", "/v1/environments", {
+    name: "env-only",
+    env: { FIRST: "one", SECOND: "two" },
+  });
+  expect(noRepo.status).toBe(200);
+  const noRepoId = noRepo.body.environment.id;
+  expect(noRepo.body.environment.envKeys).toEqual(["FIRST", "SECOND"]);
+  expect(noRepo.body.environment.status).toBe("none");
+
+  const patched = await api<EnvBody>(app, "PATCH", `/v1/environments/${noRepoId}`, {
+    setEnv: { THIRD: "three" },
+    removeEnv: ["FIRST"],
+  });
+  expect(patched.status).toBe(200);
+  expect(patched.body.environment.envKeys).toEqual(["SECOND", "THIRD"]);
+  expect((await api(app, "DELETE", `/v1/environments/${noRepoId}`)).status).toBe(200);
 
   expect((await api(app, "DELETE", `/v1/environments/${envId}`)).status).toBe(200);
   expect((await api(app, "GET", `/v1/environments/${envId}`)).status).toBe(404);

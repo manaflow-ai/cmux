@@ -111,7 +111,7 @@ pub struct MoveSessionsArgs {
     /// Move a chat whose checkout has uncommitted changes; they stay on this machine.
     #[arg(long)]
     pub leave_dirty: bool,
-    /// Carry a chat's uncommitted changes with it: tracked edits, deletions and untracked files
+    /// Carry a chat's uncommitted changes with it (the default for SSH checkout moves): tracked edits, deletions and untracked files
     /// that are not ignored arrive uncommitted in its worktree there. Likely secrets (`.env`,
     /// keys) stay on this machine.
     #[arg(long, conflicts_with = "leave_dirty")]
@@ -838,6 +838,10 @@ pub enum Command {
     /// The old spellings `host`, `hosts` and `peer` still work.
     #[command(subcommand, name = "machine", aliases = aliases::MACHINE)]
     Host(PeerCmd),
+    /// Folders on this Mac your other machines may read: `grants` lists them and the asks
+    /// waiting in the cmux app, `revoke ID` stops one.
+    #[command(subcommand)]
+    Mac(crate::cli::mac_read_grants::MacCmd),
     /// Bring your own harness: list, add, doctor and reload harness profile
     /// files (~/.config/cmux-next/harnesses/<id>.toml). Also `cmux harness …`.
     #[command(subcommand)]
