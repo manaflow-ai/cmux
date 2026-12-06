@@ -205,6 +205,7 @@
 .github/workflows/ios-screenshots.yml
 .github/workflows/ios-testflight.yml
 .github/workflows/iroh-release-gate.yml
+.github/workflows/ios-streamed-validate.yml
 .github/workflows/labels-sync.yml
 .github/workflows/language-boundaries.yml
 .github/workflows/machine-vault-e2e.yml
