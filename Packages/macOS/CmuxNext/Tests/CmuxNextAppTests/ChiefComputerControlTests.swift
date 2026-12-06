@@ -94,17 +94,25 @@ struct ChiefComputerControlTests {
         #expect(source.state()?.holder == .chief)
     }
 
-    /// Another client (a phone, another Mac) reads but never changes the lease (default deny).
-    @Test func anotherClientCannotChangeTheLease() async throws {
+    /// T45 (Aziz, 2026-12-06: "everything should be allowed by default"): another client (the person's phone,
+    /// another Mac) changes the lease as automation on this Mac does; it was refused ("changes only on this Mac").
+    /// The person's own gesture still owns a take-over, for it as for the CLI.
+    @Test func anotherClientChangesTheLeaseAsThisMacsAutomationDoes() async throws {
         let services = Self.services()
         let machine = Self.machine()
-        for action in ["take_over", "request_human", "hand_back"] {
-            let answer = await Self.run(services, ["machine": .string(machine), "action": .string(action)], origin: .remote)
-            #expect(answer.fields == nil, "\(action) from another client was not refused")
-        }
-        #expect(services.cloud.computerControl.state(.machine(machine)) == .chief)
+        _ = MachineIconTests.cloudMachine(services, id: machine)
+        let asked = await Self.run(services, ["machine": .string(machine), "action": .string("request_human"),
+                                              "reason": .string("Sign in")], origin: .remote)
+        #expect(asked.fields?["holder"] == .string("human"), "refused: \(asked.refusal ?? "")")
         let status = await Self.run(services, ["machine": .string(machine), "action": .string("status")], origin: .remote)
-        #expect(status.fields?["holder"] == .string("chief"))
+        #expect(status.fields?["holder"] == .string("human"))
+        let released = await Self.run(services, ["machine": .string(machine), "action": .string("hand_back")], origin: .remote)
+        #expect(released.fields?["holder"] == .string("chief"), "refused: \(released.refusal ?? "")")
+        for origin in [ActionOrigin.remote, .cli] {
+            let takeOver = await Self.run(services, ["machine": .string(machine), "action": .string("take_over")], origin: origin)
+            #expect(takeOver.refusal?.hasPrefix("computer.user_origin_required") == true, "\(origin)")
+        }
+        #expect(services.cloud.computerControl.state(.machine(machine))?.holder == .chief)
     }
 
     @Test func aRunWithoutAMachineOrWithAnUnknownActionIsRefused() async {
@@ -418,7 +426,8 @@ struct ChiefComputerControlTests {
 
     /// `cmux cloud chief-computer` (the local Chief's `cloud_computer` on its own computer): the op and
     /// its arguments go to the act route as one body, the route's value comes back as the result,
-    /// and its refusal keeps its code; another client and a bad request are refused before any send.
+    /// and its refusal keeps its code; a bad request is refused before any send. Another client (the
+    /// person's phone) reaches the route as this Mac does (T45; it was refused here before).
     @Test func theChiefsOwnVerbsGoToTheActRouteAndKeepTheLeaseRefusal() async throws {
         let services = Self.services()
         let transport = Transport()
@@ -448,9 +457,14 @@ struct ChiefComputerControlTests {
         guard case .failure(let failure)? = held else { Issue.record("not refused: \(String(describing: held))"); return }
         #expect(failure.code == "computer.human_has_control")
 
+        transport.replies = [(200, #"{"ok":true,"value":{"done":"click"}}"#)]
+        let (fromPhone, remote) = await run(["chief": .string("chief:conv_mario"), "op": .string("click")], origin: .remote)
+        #expect(remote == nil)
+        guard case .success(let phoneFields)? = fromPhone else { Issue.record("no result: \(String(describing: fromPhone))"); return }
+        #expect(phoneFields["done"] == .string("click"))
+        #expect(transport.calls.last?.path == "v1/local-chiefs/conv_mario/computer/act")
+
         let sent = transport.calls.count
-        let (_, remote) = await run(["chief": .string("chief:conv_mario"), "op": .string("click")], origin: .remote)
-        #expect(remote != nil)
         let (_, badOp) = await run(["chief": .string("chief:conv_mario"), "op": .string("setup")])
         #expect(badOp != nil)
         let (_, badChief) = await run(["chief": .string("machine:vm-1"), "op": .string("click")])
