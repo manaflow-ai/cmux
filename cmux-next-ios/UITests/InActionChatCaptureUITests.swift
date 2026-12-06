@@ -198,17 +198,24 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
             Scene(id: "task-drafts-empty", args: fresh,
                   reach: { app in C.steps([{ S.openTask(app) }, { C.tap(C.any(app, "taskComposer.drafts"), "Drafts") }]) },
                   expectID: "taskComposer.drafts.empty"),
+        ])
+    }
+
+    /// A pasted photo that is still drawing (its own method: the paste alert can stall the app's queries).
+    @MainActor
+    func test_12_photo() {
+        let fresh = S.list + ["-cmux-mobile-fresh-task-setup"]
+        scenes([
             Scene(id: "task-photo-loading", args: fresh, faults: "task.photos=hang", reach: { app in
                 UIPasteboard.general.image = S.samplePhoto()
                 let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
                 return C.steps([{ S.openTask(app) }, { C.tap(C.any(app, "taskComposer.attach"), "attach") }, { C.pause(0.8); return nil },
-                                { C.tap(C.any(app, "taskComposer.pastePhoto"), "Paste") },
+                                { C.tap(C.any(app, "taskComposer.pastePhoto"), "Paste", timeout: 5) },
                                 // iOS asks to allow the paste (in the app or SpringBoard).
-                                { let allow = app.buttons["Allow Paste"].firstMatch
-                                  if allow.waitForExistence(timeout: 3) { allow.tap() } else {
-                                      let sb = springboard.buttons["Allow Paste"].firstMatch
-                                      if sb.exists { sb.tap() }
-                                  }
+                                // iOS asks to allow the paste; its alert holds the app's main thread, so
+                                // only SpringBoard is asked until it is answered.
+                                { let allow = springboard.buttons["Allow Paste"].firstMatch
+                                  if allow.waitForExistence(timeout: 6) { allow.tap() }
                                   return nil }])
             }, expectID: "taskComposer.attachments", hold: 0.8),
         ])
@@ -506,7 +513,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     @MainActor
     func test_11_retry() {
         Self.retryOnly = [
-            "task-photo-loading", "task-drafts-loading", "task-drafts-empty", "agentchat-destination-loading",
+            "agentchat-destination-loading",
             "agentchat-tool-output-failed", "agentchat-tool-no-output", "agentchat-tool-failed", "agentchat-whoelse-none",
             "agentchat-queue-paused", "agentchat-subagent-offline", "agentchat-checkpoint-restoring",
             "agentchat-checkpoint-restore-failed", "agentchat-handoff-starting", "agentchat-handoff-start-failed",
