@@ -151,6 +151,10 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if let Some(run) = crate::mcp_pool::subcommand(&args) {
         return run;
     }
+    // A Codex chat's relay to its shared app-server, and that server's keeper (`codex_pool.rs`).
+    if let Some(run) = crate::codex_pool::subcommand(&args) {
+        return run;
+    }
     // `acpmux collate stats|install` (`collate.rs`): no daemon, no runtime. A collate shim's own
     // call comes in as `run-vm --shim collate-PROGRAM` (below), whose exit the shell reads.
     if args.first().is_some_and(|a| a == crate::collate::SUBCOMMAND) {
@@ -688,6 +692,14 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         Some(Command::Race(cmd)) => {
             let json_out = cli.json;
             match crate::cli::race::run(cmd, json_out).await {
+                Ok(()) => Ok(()),
+                Err(e) => errors::exit_with(&e, json_out),
+            }
+        }
+        // This Mac's read grants, read and narrowed in place; no daemon.
+        Some(Command::Mac(cmd)) => {
+            let json_out = cli.json;
+            match crate::cli::mac_read_grants::run(cmd, json_out) {
                 Ok(()) => Ok(()),
                 Err(e) => errors::exit_with(&e, json_out),
             }

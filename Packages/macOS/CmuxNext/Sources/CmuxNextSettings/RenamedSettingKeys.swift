@@ -19,7 +19,7 @@ nonisolated enum RenamedSettingKeys {
         // (BackdropSelectionSetting reads it when `appearance.background` is absent).
         if path == BackdropSelectionSetting.configPath { return BackdropArtSetting.configPath }
         // `agentPane.display.sessionInfo.placement` replaced `agentPane.display.inspector.placement`, the
-        // panel's old name (Leo, 2026-11-01: "WHY THE F***ING HAS IT STILL BEEN CALLED INSPECTOR").
+        // panel's old name (Leo, 2026-11-01: "Why has it still been called inspector").
         if path == AgentPaneDisplaySettingsSchema.sessionInfoPlacementPath { return AgentPaneDisplaySettingsSchema.legacySessionInfoPlacementPath }
         // `computerUse.mode` replaced the on/off switch `computerUse.enabled` (cmux Computer Use,
         // 2026-11-05): an old `"enabled": false` reads as mode "off" until the person picks a mode.

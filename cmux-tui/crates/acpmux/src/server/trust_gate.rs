@@ -321,9 +321,9 @@ pub(super) fn for_web(origin: Origin, params: &Value) -> bool {
     match origin {
         Origin::Web => true,
         Origin::Peer => params.pointer("/_meta/acpmux/via").and_then(Value::as_str) == Some("web"),
-        Origin::LocalApp => false,
-        // The phone's prompt through the local relay: Web decisions only.
-        Origin::Local => super::remote_guard::cloud_mobile(params),
+        // The app's pane, a paired phone, and the phone's prompt through the local relay: the
+        // Mac's own trust decisions (pairing is the phone's only gate).
+        Origin::LocalApp | Origin::Local => false,
     }
 }
 

@@ -355,7 +355,7 @@ jobs:
   gate-fallback:
     needs: eval
     if: ${{ !cancelled() && needs.eval.result != 'skipped' && needs.eval.result != 'success' && contains(format(',{0},', inputs.targets || 'rd,webrtc,iphone-sim'), ',rd,') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     steps:
       - name: the eval job's artifact
