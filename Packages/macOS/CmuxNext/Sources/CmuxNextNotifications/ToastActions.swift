@@ -56,7 +56,8 @@ package struct ToastActions {
         let keycaps = CmuxKeycapPlaygroundWindow()
         let tooltips = TooltipGalleryWindow()
         let toolMarks = ToolMarkGalleryWindow()
-        // The Toast Playground opens the Keycap Playground and the Tooltip Gallery too: its buttons work before the
+        // The Toast Playground opens the Keycap Playground, the Tooltip Gallery and the Tool Icon Gallery too (the last
+        // has no palette action): its buttons work before the
         // pinned app FFI has `debug.keycapPlayground` and `debug.tooltipGallery` (the palette shows them after a re-pin).
         let playground = CmuxToastPlaygroundWindow(center: center, window: window, cards: cards, openKeycaps: {
             keycaps.show(themes: CmuxToastPlaygroundThemes(colors: themeColors()))

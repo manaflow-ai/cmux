@@ -160,7 +160,7 @@ nonisolated public struct ToolMarkGallery {
             if let transform = AgentBrandRenderer.transform(for: cursor, in: box, style: .mono) {
                 var place = transform
                 if let placed = path.copy(using: &place) {
-                    // The ring: clear the cursor's outline, 2 units wide, out of the object.
+                    // The ring: clear the cursor's outline, 1.5 units each side (a 3-unit stroke), out of the object.
                     context.setBlendMode(.clear)
                     context.addPath(placed)
                     context.setLineWidth(3 * unit)

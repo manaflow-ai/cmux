@@ -2,20 +2,30 @@
 // <img> (the composer's menus and draft badges draw cmux's built-in tools that way, toolMentions.ts). Vector, so
 // it is sharp at every size and scale. It paints the mark's tone and its gradient overlays (the Computer Use
 // cursor's blue gradient); a mark with a tile or glows draws through AgentMark instead.
-import { agentBrandSpec, type BrandTone } from "./agentBrand";
+import { AGENT_BRANDS, type AgentBrandSpec } from "./agentBrand";
 
 const cache = new Map<string, string | undefined>();
 
-const light = (tone: BrandTone) => (typeof tone === "string" ? tone : tone[1]);
 const attr = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
-/// `brand`'s mark as `data:image/svg+xml,…` in its colors on a light or dark surface alike (one tone), or
-/// undefined for an unknown brand, a wordmark, or a mark this cannot paint (a tile, glows, two tones).
+/// `brand` (a brand id, not an agent id: cmux's tool marks resolve from no agent) as `data:image/svg+xml,…` in its
+/// colors on a light or dark surface alike, or undefined for an unknown brand, a wordmark, or a mark this cannot
+/// paint: a tile, glows, small art, or a tone per theme (on the mark or a path).
 export function agentBrandImageUrl(brand: string): string | undefined {
   if (cache.has(brand)) return cache.get(brand);
-  const spec = agentBrandSpec(brand);
+  const spec: AgentBrandSpec | undefined = Object.hasOwn(AGENT_BRANDS, brand)
+    ? AGENT_BRANDS[brand as keyof typeof AGENT_BRANDS]
+    : undefined;
   let url: string | undefined;
-  if (spec && !spec.wordmark && !spec.tile && !spec.glows?.length && typeof spec.tone === "string") {
+  if (
+    spec &&
+    !spec.wordmark &&
+    !spec.tile &&
+    !spec.small &&
+    !spec.glows?.length &&
+    typeof spec.tone === "string" &&
+    spec.paths.every((path) => path.tone === undefined || typeof path.tone === "string")
+  ) {
     const defs = (spec.overlays ?? [])
       .map(
         (overlay, index) =>
@@ -32,7 +42,7 @@ export function agentBrandImageUrl(brand: string): string | undefined {
     const paint = (fill: string) =>
       spec.paths
         .map((path) => {
-          const color = path.tone ? light(path.tone) : fill;
+          const color = typeof path.tone === "string" ? path.tone : fill;
           return path.strokeWidth === undefined
             ? `<path d="${attr(path.d)}" fill="${color}"${path.evenOdd ? ' fill-rule="evenodd"' : ""}/>`
             : `<path d="${attr(path.d)}" fill="none" stroke="${color}" stroke-width="${path.strokeWidth}"/>`;

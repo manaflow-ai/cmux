@@ -96,12 +96,12 @@ final class CmuxToastPlaygroundView: NSView, CmuxToastStyleFollowing {
         NSLayoutConstraint.activate(constraints)
     }
 
-    /// "Keycaps and tooltips": opens the Keycap Playground and the Tooltip Gallery, which work before the palette has
+    /// "Galleries": opens the Keycap Playground, the Tooltip Gallery and the Tool Icon Gallery, which work before the palette has
     /// their actions (the pinned app FFI's catalog gains `debug.keycapPlayground` and `debug.tooltipGallery` only with
     /// a re-pin).
     private func keycapsRow() -> [NSView] {
         guard openKeycaps != nil || openTooltips != nil || openToolMarks != nil else { return [] }
-        let label = ThemedLabel(labelWithString: "Keycaps and tooltips")
+        let label = ThemedLabel(labelWithString: "Galleries")
         label.font = Typography.system(size: TypeScale.body, weight: TypeScale.emphasis)
         label.themeColor = { Palette.textPrimary }
         var views: [NSView] = [label]

@@ -185,3 +185,8 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 /schemas/settings/two-tone-fixture.json
 # The CI reachability map: build output of scripts/ci/reach_map.py build.
 /ci/reach-map.json
+# harness marks and tool icon gallery output
+Packages/macOS/CmuxNext/harness-marks-gallery/
+Packages/macOS/CmuxNext/harness-marks-gallery.tar
+Packages/macOS/CmuxNext/tool-marks-gallery/
+Packages/macOS/CmuxNext/tool-marks-gallery.tar
