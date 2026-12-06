@@ -21,20 +21,24 @@ public nonisolated struct NewPlacementPlan: Equatable, Sendable {
     /// The kind's own create makes it there in one daemon commit; else it is made unselected in
     /// the pane and moved there in one daemon move.
     public var madeInPlace: Bool
+    /// The kind's own create runs (else made here, then moved); the tab made here is marked agent-driven first (the reducer's route).
+    public var ownCreate: Bool, agentDriven: Bool
 
-    public init(op: Op, madeInPlace: Bool) {
+    public init(op: Op, madeInPlace: Bool, ownCreate: Bool? = nil, agentDriven: Bool = false) {
         self.op = op
         self.madeInPlace = madeInPlace
+        self.ownCreate = ownCreate ?? madeInPlace
+        self.agentDriven = agentDriven
     }
 
     /// The plan for `kind` (`terminal`, `browser`, `agentChat`, `newTabPage`) at `place` (a fork
     /// destination's raw value). `tabSplit`: the pane's daemon makes a chat in its split
     /// (`conversation-tab-split-v1`). Nil when the reducer does not answer (an app FFI from before
-    /// the operation): the caller then makes the item and moves it, which reaches every place.
-    public init?(kind: String, place: String, tabSplit: Bool) {
-        struct Request: Encodable { var kind: String, placement: String, tabSplit: Bool }
-        struct Reply: Decodable { var op: String, edge: String?, left: Bool?, make: String }
-        guard let data = try? JSONEncoder().encode(Request(kind: kind, placement: place, tabSplit: tabSplit)) else { return nil }
+    /// the operation): the caller then makes the item and moves it, which reaches every place. `origin`: `ActionOrigin`'s raw value.
+    public init?(kind: String, place: String, tabSplit: Bool, origin: String = "user") {
+        struct Request: Encodable { var kind: String, placement: String, tabSplit: Bool, origin: String }
+        struct Reply: Decodable { var op: String, edge: String?, left: Bool?, make: String, ownCreate: Bool, agentDriven: Bool }
+        guard let data = try? JSONEncoder().encode(Request(kind: kind, placement: place, tabSplit: tabSplit, origin: origin)) else { return nil }
         var output = [UInt8](repeating: 0, count: 256), length = 0
         let code: Int32 = data.withUnsafeBytes { request in
             "new_placement".withCString { operation in
@@ -56,11 +60,11 @@ public nonisolated struct NewPlacementPlan: Equatable, Sendable {
         case "window": op = .window
         default: return nil
         }
-        self.init(op: op, madeInPlace: reply.make == "in_place")
+        self.init(op: op, madeInPlace: reply.make == "in_place", ownCreate: reply.ownCreate, agentDriven: reply.agentDriven)
     }
 
-    /// The op of `place` alone, made then moved: what runs when the reducer does not answer.
-    public static func fallback(place: String) -> NewPlacementPlan? {
+    /// The op of `place` alone, made then moved: what runs when the reducer does not answer (`agentDriven`: the caller's).
+    public static func fallback(place: String, agentDriven: Bool = false) -> NewPlacementPlan? {
         let op: Op? = switch place {
         case "right": .split(edge: "right")
         case "left": .split(edge: "left")
@@ -74,7 +78,7 @@ public nonisolated struct NewPlacementPlan: Equatable, Sendable {
         case "window": .window
         default: nil
         }
-        return op.map { NewPlacementPlan(op: $0, madeInPlace: $0 == .tab) }
+        return op.map { NewPlacementPlan(op: $0, madeInPlace: $0 == .tab, agentDriven: agentDriven) }
     }
 }
 

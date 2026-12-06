@@ -108,6 +108,9 @@ pub struct Request {
     /// (`conversation-tab-split-v1`).
     #[serde(default)]
     pub tab_split: bool,
+    /// What started the run (the app's `ActionOrigin`); a person's when absent.
+    #[serde(default)]
+    pub origin: Origin,
 }
 
 /// The answer: the op, and how the item gets there.
@@ -117,6 +120,10 @@ pub struct Plan {
     #[serde(flatten)]
     pub op: Op,
     pub make: Make,
+    /// The kind's own create runs (`make` in place, unless an automated browser must be marked first).
+    pub own_create: bool,
+    /// The tab made here is marked agent-driven before its first load.
+    pub agent_driven: bool,
 }
 
 /// The layout op of `placement` (the fork's mapping, `TerminalForkPlacement`).
@@ -162,7 +169,33 @@ pub fn plan(request: &Request) -> Plan {
     } else {
         Make::MadeThenMoved
     };
-    Plan { op, make }
+    let (own_create, agent_driven) = route(request.kind, op, make, request.origin);
+    Plan { op, make, own_create, agent_driven }
+}
+
+/// What started the run: the app's `ActionOrigin` raw values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Origin {
+    #[default]
+    User,
+    Cli,
+    Mcp,
+    Script,
+    Remote,
+    Page,
+    #[serde(other)]
+    Other,
+}
+
+/// How `kind` reaches `op` for a run from `origin`: `(own_create, agent_driven)`. A browser from
+/// the CLI, MCP or a script is agent-driven (marked before its first load, so no saved password
+/// fills in it); its own create at a new tab (openBrowser) marks it, Split Browser does not, so
+/// anywhere else it is made here, marked, then moved.
+fn route(kind: Kind, op: Op, make: Make, origin: Origin) -> (bool, bool) {
+    let agent_driven =
+        kind == Kind::Browser && matches!(origin, Origin::Cli | Origin::Mcp | Origin::Script);
+    (make == Make::InPlace && !(agent_driven && op != Op::Tab), agent_driven)
 }
 
 #[cfg(test)]

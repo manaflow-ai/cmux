@@ -46,7 +46,7 @@ enum NewAtPlacement {
         guard let pane = ctx.paneController(invocation) else { return .refused(MiscHandlerStrings.noPane) }
         let tabSplit = pane.daemon.supports(DaemonCapability.conversationTabSplit.rawValue)
         // An app FFI from before `new_placement` answers nothing: the item is made and moved, which reaches every place.
-        guard let plan = NewPlacementPlan(kind: kind, place: place, tabSplit: tabSplit) ?? NewPlacementPlan.fallback(place: place) else {
+        guard let plan = NewPlacementPlan(kind: kind, place: place, tabSplit: tabSplit, origin: invocation.origin.rawValue) ?? NewPlacementPlan.fallback(place: place, agentDriven: kind == "browser" && [.cli, .mcp, .script].contains(invocation.origin)) else {
             return .done
         }
         var aimed = invocation.onMachine(pane.daemon.machineID)
@@ -59,18 +59,9 @@ enum NewAtPlacement {
         if kind == "browser", plan.op != .tab, !pane.daemon.supports(DaemonCapability.frontendBrowserTabs.rawValue) {
             return .refused(RefusalStrings.needsDaemonCapability(DaemonCapability.frontendBrowserTabs.rawValue))
         }
-        let route = Self.route(kind, plan, origin: invocation.origin)
-        if route.ownCreate, inPlace(kind, plan.op, pane: pane, aimed, ctx) { return .done }
-        madeThenMoved(kind, plan.op, from: pane, agentDriven: route.agentDriven, ctx)
+        if plan.ownCreate, inPlace(kind, plan.op, pane: pane, aimed, ctx) { return .done }
+        madeThenMoved(kind, plan.op, from: pane, agentDriven: plan.agentDriven, ctx)
         return .done
-    }
-
-    /// How `kind` reaches `plan`'s place for a run from `origin`: by the kind's own create, or made here and
-    /// moved, and whether the tab made here is marked agent-driven before its first load. A browser from the
-    /// CLI, MCP or a script is agent-driven; its own create at a new tab (openBrowser) marks it, Split Browser does not.
-    nonisolated static func route(_ kind: String, _ plan: NewPlacementPlan, origin: ActionOrigin) -> (ownCreate: Bool, agentDriven: Bool) {
-        let agentDriven = kind == "browser" && [.cli, .mcp, .script].contains(origin)
-        return (plan.madeInPlace && !(agentDriven && plan.op != .tab), agentDriven)
     }
 
     /// The kind's own create at `op`, in one daemon commit. False when the kind has none there.
