@@ -3,7 +3,8 @@ public import Foundation
 /// Whether a launch shows the first-run onboarding (the immersive Splash and Tour). The only rule that decides it:
 /// ``OnboardingWindowPresenter/showLaunchSteps(_:isFirstRun:forced:defaults:onboarding:)`` asks it and nothing
 /// else opens onboarding at launch, so two onboardings never show on one first run.
-public enum FirstRunOnboarding {
+public struct FirstRunOnboarding {
+    public init() {}
     /// Set once this app channel's first-run onboarding was decided: shown on a first run, or the launch was an upgrade.
     public static let shownKey = "home.firstRun.onboardingShown"
     /// The flag of the removed Make cmux Yours sheet: a Mac that saw it has had its first-run onboarding.
