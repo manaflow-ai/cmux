@@ -169,6 +169,42 @@ struct ChromiumQuestionKeyChannelTests {
         }
     }
 
+    /// Hang 702877e532: every DevTools event reaches this channel first, on the main actor, and it
+    /// parsed each in full, the page host's multi-megabyte binding calls too (4 s in the field).
+    /// Only its own events are parsed now; the rest are scanned by their head.
+    @Test func anotherBindingsLargeCallIsNotParsedOnTheMainActor() async throws {
+        let page = page()
+        let channel = ChromiumQuestionKeyChannel(page: page, owns: { $0?.absoluteString == Self.url })
+        var invalidated = 0
+        channel.onInvalidated = { invalidated += 1 }
+        let installed = try await install(channel, page: page) { _ in }
+        // CEF writes `method` first; the payload is the page host's envelope, escaped once more.
+        let body = String(repeating: #"{\"k\":\"0123456789abcdef\"},"#, count: 300_000)
+        let payload = #"{\"name\":\"cmux\",\"seq\":1,\"body\":["# + body + #"0]}"#
+        let large = #"{"method":"Runtime.bindingCalled","params":{"name":""# + ChromiumPageHostBridge.bindingName
+            + #"","payload":""# + payload + #"","executionContextId":5}}"#
+        #expect(ChromiumPageHostWire.BindingCall(event: large)?.name == ChromiumPageHostBridge.bindingName)
+        #expect(large.utf8.count > 8 << 20)
+        let clock = ContinuousClock()
+        let parse = clock.measure { _ = ChromiumPageHostWire.object(large) }
+        var refused = false
+        let scan = clock.measure { refused = !channel.receive(large) }
+        print("hang 702877e532: \(large.utf8.count) B binding call, full parse \(parse), channel now \(scan)")
+        #expect(refused)
+        #expect(channel.parsedEvents == 0)
+        #expect(!channel.receive(#"{"method":"Page.loadEventFired","params":{"timestamp":1}}"#))
+        #expect(!channel.receive(#"{"id":4,"result":{"value":""# + body + #""}}"#))
+        #expect(channel.parsedEvents == 0)
+        // The channel's own call is still read, and its context events still end it.
+        #expect(channel.receive(#"{"method":"Runtime.bindingCalled","params":{"name":""# + installed.binding
+            + #"","payload":"forged","executionContextId":9}}"#))
+        #expect(channel.parsedEvents == 1)
+        #expect(!channel.receive(#"{"method":"Runtime.executionContextDestroyed","params":{"executionContextId":9}}"#))
+        #expect(invalidated == 0)
+        #expect(!channel.receive(#"{"method":"Runtime.executionContextDestroyed","params":{"executionContextId":73}}"#))
+        #expect(invalidated == 1)
+    }
+
     @Test func aMainWorldCallCannotSpendAnOrdinaryComposerReturn() async throws {
         let page = page()
         let channel = ChromiumQuestionKeyChannel(page: page, owns: { $0?.absoluteString == Self.url })
