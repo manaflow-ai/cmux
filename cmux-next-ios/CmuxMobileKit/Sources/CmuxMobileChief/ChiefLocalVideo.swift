@@ -1,0 +1,154 @@
+#if canImport(AVFoundation)
+import AVFoundation
+#endif
+import CmuxConversationCore
+import CmuxEgress
+import CmuxMobileArtifacts
+import Foundation
+
+/// A recording an agent names in a Chief message, played on the phone (Lawrence, 2026-12-05: "like if the agent
+/// sends me a video"). On the Mac the Chief pane plays it in place (HomeWebVideos, by `WebMedia.localVideo`); here
+/// a line that holds only the recording (a path, a `file://` link, `<path>`, a code span, a Markdown link or
+/// picture) becomes a video bubble: the first frame with a Play mark and the length, and Quick Look plays it.
+///
+/// The phone reads the file over the paired link's `file-preview` service. The Mac serves a file outside the shared
+/// folders only when it is a movie by name and by its first bytes, in the home folder or /tmp, through no
+/// credentials folder and with no secret's name, checked on the real path (cmux-mobile-host `local_video`,
+/// SECURITY.md `file`). This side asks only for such a name, and checks the bytes again before it plays them.
+enum ChiefLocalVideo {
+    /// Where a Mac's recordings live by spelling: /tmp (and its real path) and the users' home folders. The Mac
+    /// decides the real roots (its home and /tmp); a path elsewhere is never asked for.
+    static let roots = ["/tmp", "/private/tmp", "/Users"]
+
+    /// The most a recording may be to load without a tap (`WebMedia.autoMaximumBytes`, as the Mac's pane).
+    static let maximumBytes = Int64(WebMedia.autoMaximumBytes)
+
+    /// The absolute path of the recording `line` holds alone, or nil (a sentence, a web address, `~`, a relative
+    /// path, not a movie, or a denied one).
+    static func path(inLine line: String) -> String? {
+        var source = line.trimmingCharacters(in: .whitespaces)
+        var markdown = false
+        // `[label](target)` or `![alt](target)`, alone on the line.
+        if source.hasSuffix(")"), source.hasPrefix("[") || source.hasPrefix("!["),
+           let split = source.range(of: "](") {
+            let label = source[source.index(source.startIndex, offsetBy: source.hasPrefix("!") ? 2 : 1)..<split.lowerBound]
+            guard !label.contains("]"), !label.contains("[") else { return nil }
+            source = String(source[split.upperBound..<source.index(before: source.endIndex)]).trimmingCharacters(in: .whitespaces)
+            markdown = true
+        }
+        if source.count >= 2, source.hasPrefix("<"), source.hasSuffix(">") {
+            source = String(source.dropFirst().dropLast())
+            guard !source.contains(where: { "<>".contains($0) }) else { return nil }
+        } else if markdown, source.contains(where: { $0.isWhitespace || "()[]<>".contains($0) }) {
+            // A Markdown target without `<>` holds no space or bracket: this is two links or a sentence.
+            return nil
+        } else if source.count >= 2, source.hasPrefix("`"), source.hasSuffix("`") {
+            source = source.trimmingCharacters(in: CharacterSet(charactersIn: "`"))
+        }
+        if markdown, !source.lowercased().hasPrefix("file:") {
+            source = source.removingPercentEncoding ?? source
+        }
+        // The phone does not know the Mac's home folder, so `~` is never guessed.
+        guard !source.hasPrefix("~"), !source.contains("\n"),
+              let path = WebMedia.localPath(source, home: "/nonexistent-home"),
+              WebMedia.localVideoExtensions.contains((path as NSString).pathExtension.lowercased()),
+              !WebMedia.isDeniedName((path as NSString).lastPathComponent),
+              !throughDeniedFolder(path),
+              roots.contains(where: { WebMedia.isInside(path, root: $0) && path != $0 }) else { return nil }
+        return path
+    }
+
+    /// The recordings `text` names on lines of their own, each once, in order.
+    static func paths(in text: String) -> [String] {
+        var seen = Set<String>()
+        return text.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
+            guard let path = path(inLine: String(line)), seen.insert(path).inserted else { return nil }
+            return path
+        }
+    }
+
+    /// Whether a folder of the deny list (`WebMedia.deniedFolders`) is anywhere in `path`: the phone cannot tell
+    /// the Mac's home, so it refuses the folder wherever it is, as the Mac does.
+    static func throughDeniedFolder(_ path: String) -> Bool {
+        let parts = path.split(separator: "/").map(String.init)
+        return WebMedia.deniedFolders.contains { folder in
+            let denied = folder.split(separator: "/").map(String.init)
+            guard parts.count >= denied.count else { return false }
+            return (0...(parts.count - denied.count)).contains { Array(parts[$0..<$0 + denied.count]) == denied }
+        }
+    }
+
+    /// Whether `head` (a file's first bytes) begins a movie, by the Mac's own rule (cmux-mobile-host
+    /// `local_video::movie_bytes`): an ISO base media `ftyp` box that is not audio only, or a QuickTime file's
+    /// leading atom (an older or camera `.mov` may begin with `moov`, `mdat`, `wide`, `free`, `skip` or `pnot`).
+    static func isMovie(_ head: Data) -> Bool {
+        let bytes = [UInt8](head.prefix(12))
+        guard bytes.count >= 8, let kind = String(bytes: bytes[4..<8], encoding: .ascii) else { return false }
+        if kind == "ftyp" {
+            let brand = bytes.count >= 12 ? String(bytes: bytes[8..<12], encoding: .ascii) : nil
+            return !["M4A ", "M4B ", "M4P "].contains(brand ?? "")
+        }
+        return ["moov", "mdat", "wide", "free", "skip", "pnot"].contains(kind)
+    }
+}
+
+/// A recording of the Mac's, read to a local copy on this phone (``ChiefLocalVideo``).
+public struct ChiefMacMovie: Sendable {
+    /// The local copy Quick Look reads.
+    public let url: URL
+    public let byteCount: Int64
+    /// Seconds, when AVFoundation reads it.
+    public let duration: Double?
+    /// Keeps the copy on disk while a message shows it (a `ManagedPreviewFile`).
+    let keep: (any Sendable)?
+
+    public init(url: URL, byteCount: Int64, duration: Double?, keep: (any Sendable)? = nil) {
+        self.url = url
+        self.byteCount = byteCount
+        self.duration = duration
+        self.keep = keep
+    }
+
+    /// The movie at `url` (a copy read from the Mac), or nil when its first bytes are not a movie's.
+    static func read(_ url: URL, keep: (any Sendable)? = nil) async -> ChiefMacMovie? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        let head = (try? handle.read(upToCount: 12)) ?? Data()
+        try? handle.close()
+        guard ChiefLocalVideo.isMovie(head) else { return nil }
+        let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        var duration: Double?
+        #if canImport(AVFoundation)
+        if let time = try? await AVURLAsset(url: url).load(.duration), time.isNumeric {
+            duration = time.seconds
+        }
+        #endif
+        return ChiefMacMovie(url: url, byteCount: size, duration: duration, keep: keep)
+    }
+
+    /// The video bubble for the recording at `path` in message `messageID` (the same path in a later message
+    /// is a new recording, with its own first frame).
+    func attachment(path: String, messageID: String) -> ConversationAttachment {
+        ConversationAttachment(
+            id: "mac-video:\(messageID):\(path)", kind: .file, width: 0, height: 0, url: url,
+            file: ConversationFileInfo(name: (path as NSString).lastPathComponent, mimeType: nil, byteCount: byteCount,
+                                       duration: duration)
+        )
+    }
+}
+
+/// Reads a Chief message's recordings from its Mac (``LinkFileArtifactSource/loadMovie(path:maximumBytes:)``).
+public struct ChiefMacMovies: Sendable {
+    let load: @Sendable (String) async -> ChiefMacMovie?
+
+    init(load: @escaping @Sendable (String) async -> ChiefMacMovie?) {
+        self.load = load
+    }
+
+    /// Recordings read over `source`'s link, at most ``ChiefLocalVideo/maximumBytes`` each.
+    public static func over(_ source: LinkFileArtifactSource) -> ChiefMacMovies {
+        ChiefMacMovies { path in
+            guard let file = try? await source.loadMovie(path: path, maximumBytes: ChiefLocalVideo.maximumBytes) else { return nil }
+            return await ChiefMacMovie.read(file.url, keep: file)
+        }
+    }
+}

@@ -304,6 +304,7 @@ impl Rig {
             default_session: "main".into(),
             default_socket: None,
             file_roots: vec![],
+            video_roots: Vec::new(),
             acpmux: AcpmuxTarget::Fixed { url: "ws://127.0.0.1:1/".into(), token: None },
             pairing: None,
             agent_tab_host: None,

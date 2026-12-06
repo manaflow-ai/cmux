@@ -18,9 +18,10 @@ import Foundation
 public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Sendable {
     let core: Core
 
+    /// `movies`: reads the Mac's recordings a message names on lines of their own (``ChiefLocalVideo``); nil: they stay links.
     public init(client: DaemonClient, identity: ChiefIdentity = .standard, conversationID: String? = nil,
-                preferences: ChiefPreferences = ChiefPreferences()) {
-        core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences)
+                preferences: ChiefPreferences = ChiefPreferences(), movies: ChiefMacMovies? = nil) {
+        core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences, movies: movies)
         control = ChiefControl(client: client)
     }
 
@@ -153,12 +154,26 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         private var attachmentBytes: [String: Data] = [:]
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
+        /// Reads the Mac's recordings (``ChiefLocalVideo``); nil: they stay links.
+        private let movieSource: ChiefMacMovies?
+        /// Recordings read, by message id, then by the Mac's path.
+        private var movies: [String: [String: ChiefMacMovie]] = [:]
+        /// "message id \n path": each message asks for each of its recordings once, read or not.
+        private var moviesAsked: Set<String> = []
+        /// The newest wire form of each message whose recordings are being read, drawn again as each is read.
+        private var waitingForMovies: [String: [String: Any]] = [:]
+        /// Reads running per message id.
+        private var movieReads: [String: Int] = [:]
+        /// The reads, cancelled when the conversation closes.
+        private var movieTasks: [Task<Void, Never>] = []
 
-        init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences) {
+        init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences,
+             movies: ChiefMacMovies? = nil) {
             self.client = client
             self.identity = identity
             self.conversationID = conversationID
             self.preferences = preferences
+            movieSource = movies
             wire = ChiefWire(identity: identity)
         }
 
@@ -276,13 +291,69 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             }
         }
 
-        /// A wire message, its attachments' bytes read first.
-        private func decode(_ object: [String: Any]) async -> ConversationMessage? {
+        /// A wire message, its attachments' bytes read first. Its recordings are read after it shows (a link
+        /// until then), so a large file never holds the transcript back. `fromPage`: the object came from a
+        /// history page, which may be older than an event this actor took while the page was on its way.
+        private func decode(_ object: [String: Any], fromPage: Bool = false) async -> ConversationMessage? {
             await hydrate(object)
             let asked = ChiefQuestionFeed.questions(in: object)
             questionFeed.update(asked.questions, seq: asked.seq, messageID: object["id"] as? String)
             if let id = object["id"] as? String { failureLog.record(wire.failure(object), messageID: id) }
-            return wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes)
+            readMovies(for: object, fromPage: fromPage)
+            let id = object["id"] as? String ?? ""
+            return wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies[id] ?? [:])
+        }
+
+        /// The most recordings one message reads on its own, and how far back in the conversation (by seq) a
+        /// message still reads them: scrolling back through old pages never starts downloads.
+        static let moviesPerMessage = 3
+        static let movieMessagesBack = 50
+
+        /// Starts reading the recordings `object` names that this message never asked for; when one is read,
+        /// the message is drawn again with its video bubble. Each message reads its own copy (a path recorded
+        /// again for a later message is read again).
+        private func readMovies(for object: [String: Any], fromPage: Bool) {
+            guard let movieSource, let id = object["id"] as? String else { return }
+            let current = object["author"] as? String != identity.meID
+                && (object["retracted_at"] == nil || object["retracted_at"] is NSNull)
+            // The newest form waits for the reads (an edit or unsend replaces it); a page never replaces an
+            // event's form, which may be newer.
+            if waitingForMovies[id] != nil, !fromPage || !current { waitingForMovies[id] = current ? object : nil }
+            guard current else { return }
+            let seq = (object["seq"] as? NSNumber)?.intValue ?? 0
+            guard seq > lastSeq - Self.movieMessagesBack else { return }
+            let named = ChiefLocalVideo.paths(in: wire.text(parts: object["parts"] as? [[String: Any]] ?? []))
+                .prefix(Self.moviesPerMessage)
+            let paths = named.filter { moviesAsked.insert("\(id)\n\($0)").inserted }
+            guard !paths.isEmpty else { return }
+            if waitingForMovies[id] == nil { waitingForMovies[id] = object }
+            movieReads[id, default: 0] += 1
+            let task = Task {
+                for path in paths {
+                    guard !Task.isCancelled else { break }
+                    guard let movie = await movieSource.load(path) else { continue }
+                    await self.movieRead(movie, path: path, messageID: id)
+                }
+                await self.moviesSettled(messageID: id)
+            }
+            movieTasks.append(task)
+        }
+
+        private func movieRead(_ movie: ChiefMacMovie, path: String, messageID id: String) {
+            movies[id, default: [:]][path] = movie
+            guard let object = waitingForMovies[id],
+                  let message = wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies[id] ?? [:])
+            else { return }
+            yieldMessage(message)
+        }
+
+        /// A message whose reads all ended waits no more (a recording not read stays a link).
+        private func moviesSettled(messageID id: String) {
+            movieReads[id, default: 1] -= 1
+            if movieReads[id] ?? 0 <= 0 {
+                movieReads[id] = nil
+                waitingForMovies[id] = nil
+            }
         }
 
         func op(_ op: sending [String: Any], idempotencyKey: String = UUID().uuidString) async throws -> ConversationMessage {
@@ -378,7 +449,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             }
             var messages: [ConversationMessage] = []
             for object in objects {
-                if let message = await decode(object) { messages.append(message) }
+                if let message = await decode(object, fromPage: true) { messages.append(message) }
             }
             messages.forEach(remember)
             return ConversationHistoryPage(messages: messages, hasMore: (messages.first?.seq ?? 1) > 1)
@@ -544,6 +615,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         /// channel's close its read loop and the Mac's connection stayed up
         /// for every conversation screen Home replaced.
         func close() async {
+            movieTasks.forEach { $0.cancel() }
+            movieTasks = []
             continuation?.finish()
             continuation = nil
             await client.close()

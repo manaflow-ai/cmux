@@ -40,6 +40,8 @@ struct Fixture {
     activity: Option<Arc<cmux_mobile_host::activity::Activity>>,
     root: std::path::PathBuf,
     outside: std::path::PathBuf,
+    /// A video root (as the home folder and /tmp are on a Mac): only movies in it are served.
+    videos: std::path::PathBuf,
     uploads: std::path::PathBuf,
     browser_launches: Arc<std::sync::atomic::AtomicUsize>,
     /// What hostd told the fake simulator surface sources (touches, text, keys).
@@ -192,6 +194,7 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
     let root = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     let uploads = tempfile::tempdir().unwrap();
+    let videos = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("notes.md"), "# hello\n").unwrap();
     std::fs::write(outside.path().join("secret"), "nope").unwrap();
     std::fs::write(root.path().join("shared page.html"), "<p>shared</p>").unwrap();
@@ -206,6 +209,7 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
         default_session: "main".into(),
         default_socket: None,
         file_roots: vec![root.path().to_path_buf()],
+        video_roots: vec![videos.path().to_path_buf()],
         acpmux: AcpmuxTarget::Fixed { url: fake_acpmux().await, token: Some("acp-token".into()) },
         pairing: None,
         agent_tab_host: Some("install:mac-test".into()),
@@ -271,11 +275,12 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
         activity,
         root: root.path().to_path_buf(),
         outside: outside.path().to_path_buf(),
+        videos: videos.path().to_path_buf(),
         uploads: uploads.path().to_path_buf(),
         browser_launches,
         surface_inputs,
         daemon_lines,
-        _dirs: vec![sockets, root, outside, uploads],
+        _dirs: vec![sockets, root, outside, videos, uploads],
     }
 }
 
@@ -1936,4 +1941,83 @@ async fn device_traffic_reads_back_a_phones_bytes_over_the_link_socket() {
         assert!(text.lines().any(|line| line.starts_with("total")), "{text}");
     }
     server.abort();
+}
+
+/// A movie an agent saved outside the shared folders (a screen recording in /tmp or the home folder)
+/// plays on the phone: Lawrence, 2026-12-05, "like if the agent sends me a video", and the decision of
+/// 2026-12-06 (SECURITY.md `file`, `local_video.rs`). Only a movie by name and by its first bytes, in a
+/// video root, through no credential folder, and never to a phone the Mac has not paired. Each refusal
+/// comes before the size header, so a refused path discloses nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recording_outside_the_shared_folders_plays_and_nothing_else_there_is_served() {
+    let fixture = fixture(FakeOptions::default()).await;
+    let movie = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2mp41 the movie's bytes".to_vec();
+    let videos = &fixture.videos;
+    std::fs::create_dir_all(videos.join("cmux-record")).unwrap();
+    std::fs::create_dir_all(videos.join(".ssh")).unwrap();
+    std::fs::write(videos.join("cmux-record/sidebar fix.mp4"), &movie).unwrap();
+    std::fs::write(videos.join("notes.mp4"), "# not a movie\n").unwrap();
+    std::fs::write(videos.join("notes.txt"), "# not a movie\n").unwrap();
+    std::fs::write(videos.join(".ssh/clip.mp4"), &movie).unwrap();
+    std::fs::write(videos.join(".env.mp4"), &movie).unwrap();
+    std::fs::create_dir_all(videos.join("a folder.mov")).unwrap();
+    // A QuickTime movie that begins with its `wide` atom (older and camera `.mov` files) plays too.
+    let quicktime = b"\0\0\0\x08wide\0\0\x01\0mdat the movie's bytes".to_vec();
+    std::fs::write(videos.join("camera.mov"), &quicktime).unwrap();
+    std::fs::write(fixture.outside.join("elsewhere.mp4"), &movie).unwrap();
+    std::fs::write(fixture.outside.join("secret.txt"), "nope").unwrap();
+    std::os::unix::fs::symlink(fixture.outside.join("elsewhere.mp4"), videos.join("link out.mp4")).unwrap();
+    std::os::unix::fs::symlink(fixture.outside.join("secret.txt"), videos.join("renamed.mp4")).unwrap();
+
+    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+    let link = &connected.link;
+    let path = |p: std::path::PathBuf| serde_json::json!({"path": p.to_str().unwrap()});
+
+    // The recording: its size, then its bytes, on both services.
+    let mut preview = link.open("file-preview", path(videos.join("cmux-record/sidebar fix.mp4"))).await.unwrap();
+    assert_eq!(json_frame(preview.recv().await), serde_json::json!({"size": movie.len()}));
+    assert_eq!(drain(&mut preview).await, (movie.clone(), "eof".into()));
+    let mut file = link.open("file", path(videos.join("cmux-record/sidebar fix.mp4"))).await.unwrap();
+    assert_eq!(drain(&mut file).await, (movie.clone(), "eof".into()));
+
+    let mut camera = link.open("file-preview", path(videos.join("camera.mov"))).await.unwrap();
+    assert_eq!(json_frame(camera.recv().await), serde_json::json!({"size": quicktime.len()}));
+    assert_eq!(drain(&mut camera).await, (quicktime.clone(), "eof".into()));
+    // Refused, with no size and no bytes, and all with one answer (a phone learns nothing of what is there):
+    // a non-movie named like one, a non-movie, a credential folder, a secret's name, a folder named like a
+    // movie, a symlink out of the roots, a non-movie behind a movie's name, a movie outside.
+    for refused in [
+        videos.join("a folder.mov"),
+        videos.join("notes.mp4"),
+        videos.join("notes.txt"),
+        videos.join(".ssh/clip.mp4"),
+        videos.join(".env.mp4"),
+        videos.join("link out.mp4"),
+        videos.join("renamed.mp4"),
+        fixture.outside.join("elsewhere.mp4"),
+        videos.join("cmux-record/../.ssh/clip.mp4"),
+    ] {
+        for service in ["file", "file-preview"] {
+            let mut channel = link.open(service, path(refused.clone())).await.unwrap();
+            let (bytes, code) = drain(&mut channel).await;
+            assert!(bytes.is_empty(), "{service} {refused:?} sent {} bytes", bytes.len());
+            assert_eq!(code, "forbidden", "{service} {refused:?}");
+        }
+    }
+}
+
+/// A phone the Mac has not paired gets nothing from the video roots either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unpaired_phone_gets_no_recording() {
+    let fixture = fixture_with(FakeOptions::default(), true).await;
+    std::fs::write(fixture.videos.join("run.mp4"), b"\0\0\0\x18ftypisom\0\0\x02\0").unwrap();
+    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+    for service in ["file", "file-preview"] {
+        let mut channel = connected
+            .link
+            .open(service, serde_json::json!({"path": fixture.videos.join("run.mp4").to_str().unwrap()}))
+            .await
+            .unwrap();
+        assert_eq!(drain(&mut channel).await, (Vec::new(), "unpaired".into()), "{service}");
+    }
 }

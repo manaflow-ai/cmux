@@ -41,6 +41,28 @@ extension ScriptedBackend: ConversationFileBackend {
         #expect(png.info.byteCount == 3)
     }
 
+    /// A movie's bubble says its length in place of its size ("MPEG-4 Movie · 0:10"), as Messages
+    /// shows a video's length; a file saved before lengths decodes with none.
+    @Test func aMovieSaysItsLength() throws {
+        var movie = ConversationFileInfo(name: "sidebar-fix.mp4", mimeType: nil, byteCount: 1_000_000)
+        #expect(movie.isMovie)
+        #expect(movie.formattedLength == nil)
+        movie.duration = 10.4
+        #expect(movie.formattedLength == "0:10")
+        movie.duration = 3725
+        #expect(movie.formattedLength == "1:02:05")
+        movie.duration = 9.223372036854776e18
+        #expect(movie.formattedLength == nil, "a broken movie's length never traps")
+        movie.duration = .nan
+        #expect(movie.formattedLength == nil)
+        movie.duration = 3725
+        #expect(!ConversationFileInfo(name: "notes.txt", mimeType: nil, byteCount: 1).isMovie)
+        let old = try JSONDecoder().decode(ConversationFileInfo.self, from: Data(#"{"name":"a.mp4","uti":"public.mpeg-4","byteCount":3}"#.utf8))
+        #expect(old.duration == nil)
+        let round = try JSONDecoder().decode(ConversationFileInfo.self, from: JSONEncoder().encode(movie))
+        #expect(round.duration == 3725)
+    }
+
     @Test func wireDecodesFileAttachments() throws {
         let base = URL(string: "http://127.0.0.1:4870")!
         let attachment = try #require(WireDecoding.attachment([

@@ -84,8 +84,11 @@ struct ChiefWire {
         )
     }
 
-    /// `peerReadSeq`: Chief's read cursor; my messages at or below it read as Read.
-    func message(_ object: [String: Any], peerReadSeq: Int, bytes: [String: Data] = [:]) -> ConversationMessage? {
+    /// `peerReadSeq`: Chief's read cursor; my messages at or below it read as Read. `movies`: the Mac's
+    /// recordings this message names, read to this phone by path (``ChiefLocalVideo``); each one's line
+    /// leaves the text and shows as a video bubble.
+    func message(_ object: [String: Any], peerReadSeq: Int, bytes: [String: Data] = [:],
+                 movies: [String: ChiefMacMovie] = [:]) -> ConversationMessage? {
         guard let id = object["id"] as? String, let seq = (object["seq"] as? NSNumber)?.intValue,
               let author = object["author"] as? String else { return nil }
         let parts = object["parts"] as? [[String: Any]] ?? []
@@ -100,9 +103,27 @@ struct ChiefWire {
         // diagnostics by the backend (``failure(_:)``).
         var shown = retracted == nil ? text(parts: parts) : ""
         if author == identity.chiefID, let failure = ChiefTurnFailure(text: shown) { shown = failure.displayText }
+        // Their recordings on lines of their own play as video bubbles; my own text stays as typed.
+        // A message with mentions keeps its lines (the mentions' offsets count them).
+        let shownMentions = retracted == nil ? mentions(parts: parts) : []
+        var videos: [ConversationAttachment] = []
+        if !mine, !movies.isEmpty {
+            var kept: [Substring] = []
+            for line in shown.split(separator: "\n", omittingEmptySubsequences: false) {
+                guard let path = ChiefLocalVideo.path(inLine: String(line)), let movie = movies[path] else {
+                    kept.append(line)
+                    continue
+                }
+                if !videos.contains(where: { $0.id == movie.attachment(path: path, messageID: id).id }) {
+                    videos.append(movie.attachment(path: path, messageID: id))
+                }
+            }
+            if !videos.isEmpty, shownMentions.isEmpty {
+                shown = kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
         // Chief and agents write Markdown links; the bubble shows each label as
         // a link. My own text stays as typed (Edit must get it back verbatim).
-        let shownMentions = retracted == nil ? mentions(parts: parts) : []
         // Their `**bold**` draws bold, as on the Mac (CMUX-20), after the links.
         let linked: (text: String, links: [ConversationTextLink], mentions: [ConversationMention]) = mine
             ? (shown, [], shownMentions)
@@ -122,7 +143,7 @@ struct ChiefWire {
             editedAt: date(object["edited_at"]),
             unsentAt: retracted,
             reactions: reactions,
-            attachments: retracted == nil ? parts.compactMap { attachment($0, bytes: ($0["hash"] as? String).flatMap { bytes[$0] }) } : [],
+            attachments: retracted == nil ? parts.compactMap { attachment($0, bytes: ($0["hash"] as? String).flatMap { bytes[$0] }) } + videos : [],
             delivery: mine ? (seq <= peerReadSeq ? .read(nil) : .delivered) : nil,
             mentions: tabled?.mentions ?? styled.mentions,
             textRuns: tabled?.runs ?? styled.runs,

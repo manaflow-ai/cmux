@@ -197,6 +197,27 @@ channel needs a fresh app snapshot.
   - The path is canonicalized (symlinks resolved) before the open.
   - After the open, the descriptor's real path (`F_GETPATH`) is checked again,
     so a component swapped for a symlink in between cannot escape.
+- **A movie outside those folders** (decision of 2026-12-06, after Lawrence, 2026-12-05: "like if
+  the agent sends me a video"). An agent's screen recording lands in /tmp or the home folder, outside
+  every shared folder. Only when a path is outside the folders above, hostd serves it when all hold
+  (`cmux-mobile-host/src/local_video.rs`):
+  - its name ends in `.mov`, `.mp4` or `.m4v`, and its first bytes begin a movie (an `ftyp` box that is
+    not audio-only, or a QuickTime file's leading atom), checked before the size header goes out, so
+    a refusal shows neither size nor bytes;
+  - its real path (symlinks resolved) is inside a video root, the home folder or /tmp (`/` never is);
+  - its path goes through none of `.ssh`, `.gnupg`, `Library/Keychains`, `.aws`, `.config/gh` (the
+    deny list of schemas/web-media/policy.json `local`, which the Mac's own panes follow), and lies in no
+    tree of `SENSITIVE_HOME_TREES`; its name is not a key, a certificate or an environment file;
+  - the open descriptor's real path (`F_GETPATH`) passes the same rule again.
+  Every refusal here is the same `forbidden`, so a phone learns nothing of what else is there (whether
+  a path is a folder or holds a movie). It stays read-only, and only a supervised hostd serves it (a
+  hostd with no pairing has no video roots), so only a phone the Mac paired reaches it. The phone asks
+  only for a recording a Chief message names on a line of its own, at most 3 per message, in the newest
+  50 messages, up to 32 MiB each (`ChiefLocalVideo`). Leo reviews this trust change on its PR before it
+  merges. Tests:
+  `a_recording_outside_the_shared_folders_plays_and_nothing_else_there_is_served`,
+  `an_unpaired_phone_gets_no_recording` (`tests/host.rs`), `the_policy_file_decides_every_local_case`.
+  This widens what a paired phone can read: any movie under home or /tmp, not only one a chat named.
 - **What it serves.** Regular files only (opened non-blocking, so a FIFO
   cannot hold the open), of any size: the host reads one 64 KiB buffer at a
   time and waits for room in the channel's bounded send queue, so a large file

@@ -9,23 +9,38 @@ public struct ConversationFileInfo: Sendable, Hashable, Codable {
     /// Uniform type identifier, e.g. "com.adobe.pdf".
     public var uti: String
     public var byteCount: Int64
+    /// A movie's length in seconds, when known (its bubble says it in place of the size).
+    public var duration: Double?
 
-    public init(name: String, uti: String, byteCount: Int64) {
+    public init(name: String, uti: String, byteCount: Int64, duration: Double? = nil) {
         self.name = name
         self.uti = uti
         self.byteCount = byteCount
+        self.duration = duration
     }
 
     /// Infers the type from the name's extension, then from `mimeType`;
     /// unknown files are `public.data`.
-    public init(name: String, mimeType: String?, byteCount: Int64) {
-        self.init(name: name, uti: Self.uti(name: name, mimeType: mimeType), byteCount: byteCount)
+    public init(name: String, mimeType: String?, byteCount: Int64, duration: Double? = nil) {
+        self.init(name: name, uti: Self.uti(name: name, mimeType: mimeType), byteCount: byteCount, duration: duration)
     }
 
     public var type: UTType { UTType(uti) ?? .data }
 
     /// Images sent as files still open in the photo viewer.
     public var isImage: Bool { type.conforms(to: .image) }
+
+    /// A movie: its bubble draws a Play mark on its first frame, and Quick Look plays it.
+    public var isMovie: Bool { type.conforms(to: .movie) }
+
+    /// "0:10", "1:02:05": a movie's length as Messages and Photos write it; nil when unknown.
+    public var formattedLength: String? {
+        // A broken movie may claim any length: past about 31 years it is not a length (and Int() would trap).
+        guard let duration, duration.isFinite, duration >= 0, duration < 1e9 else { return nil }
+        let seconds = Int(duration.rounded(.down))
+        let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
+        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)
+    }
 
     /// The MIME type the upload declares.
     public var mimeType: String { type.preferredMIMEType ?? "application/octet-stream" }

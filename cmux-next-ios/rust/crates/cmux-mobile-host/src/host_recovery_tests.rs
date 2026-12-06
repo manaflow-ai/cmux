@@ -47,6 +47,7 @@ fn rig_config(base_url: String, dir: &std::path::Path) -> HostConfig {
             default_session: "main".into(),
             default_socket: None,
             file_roots: vec![],
+            video_roots: Vec::new(),
             acpmux: AcpmuxTarget::Home(dir.into()),
             pairing: None,
             agent_tab_host: None,
