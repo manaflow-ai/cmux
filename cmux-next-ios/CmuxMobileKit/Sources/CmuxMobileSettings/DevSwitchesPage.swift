@@ -102,6 +102,8 @@ private struct DevSwitchRow: View {
                     .font(theme.type.rowTitle)
                     .foregroundStyle(theme.colors.label2)
                 }
+                // A Menu label centers wrapped lines; the page's rows start them at the leading edge.
+                .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
