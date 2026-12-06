@@ -1311,6 +1311,11 @@ impl Hub {
                 self.finish_agent_request(session, &id, Some(incarnation));
                 continue;
             }
+            if m == super::elicitation::METHOD && work.withdrawn.contains(&id.to_string()) {
+                let _ = child.respond(id.clone(), Ok(json!({"action": "cancel"}))).await;
+                self.finish_agent_request(session, &id, Some(incarnation));
+                continue;
+            }
             if m == method::SESSION_REQUEST_PERMISSION
                 && let Some((permission_id, request, decided)) =
                     work.permissions.get(&id.to_string()).cloned()
