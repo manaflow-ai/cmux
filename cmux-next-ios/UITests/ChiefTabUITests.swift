@@ -288,14 +288,20 @@ extension XCUIApplication {
         let item = buttons["New Message"].firstMatch
         guard item.waitForExistence(timeout: 5) else { return false }
         item.tap()
-        return textFields["conversation.compose.to"].waitForExistence(timeout: 10)
+        let to = textFields["conversation.compose.to"]
+        guard to.waitForExistence(timeout: 10) else { return false }
+        // The sheet has finished rising: its To: field takes touches.
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: to)
+        _ = XCTWaiter.wait(for: [settled], timeout: 5)
+        return true
     }
 
-    /// The element on top when the Chief root's own copy stays under a sheet (New Message is a
-    /// page sheet over the root, whose message box keeps the same identifiers): the last in tree order.
+    /// New Message's own control (`conversation.composer.*`, under its root `conversation.compose`).
+    /// New Message is a page sheet over the Chief root, whose message box keeps the same identifiers
+    /// and stays in the window under the sheet, riding the same keyboard to the same place: a query
+    /// on the whole app may find the root's.
     @MainActor
-    func onTop(_ query: XCUIElementQuery) -> XCUIElement {
-        let count = query.count
-        return count > 1 ? query.element(boundBy: count - 1) : query.firstMatch
+    func inNewMessage(_ type: XCUIElement.ElementType, _ identifier: String) -> XCUIElement {
+        otherElements["conversation.compose"].descendants(matching: type).matching(identifier: identifier).firstMatch
     }
 }

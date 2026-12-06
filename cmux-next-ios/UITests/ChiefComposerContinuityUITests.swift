@@ -24,11 +24,21 @@ final class ChiefComposerContinuityUITests: XCTestCase {
         field.typeText(draft)
         attach(app, "1-typed")
 
-        // The Chief tab's root has no Back: away to Workspaces, then back to Chief.
+        // The Chief tab's root has no Back: away to Workspaces, then back to Chief. The keyboard covers
+        // the tab bar: it goes down first, as a person puts it away (a tap in the transcript's side
+        // margin, clear of every bubble, else a drag down the transcript).
+        let keyboard = app.keyboards.firstMatch
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.32)).tap()
+        if !keyboard.waitForNonExistence(timeout: 3) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.3))
+                .press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.9)))
+        }
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "the keyboard went down\n\(app.debugDescription)")
         let workspaces = app.tabBars.buttons["Workspaces"]
         XCTAssertTrue(workspaces.waitForExistence(timeout: 10), "the tab bar at the Chief root\n\(app.debugDescription)")
         workspaces.tap()
-        XCTAssertTrue(workspaces.isSelected, "on Workspaces\n\(app.debugDescription)")
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: workspaces)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, "on Workspaces\n\(app.debugDescription)")
         attach(app, "2-away")
         app.tabBars.buttons["Chief"].tap()
 

@@ -103,9 +103,13 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
             // Chief's header (pushed, and the Chief tab's root) ends its soft edge 8 pt under the name
             // capsule, as Messages' bar does (ConversationHeaderView): it reaches past the bar, as
             // asserted, and is not held to a titled bar's depth. New Message: its list, above its message bar and
-            // the keyboard.
+            // the keyboard. New Message is a page sheet over the Chief tab's root, whose transcript stays
+            // in the window under it and is the probe's first scroll view: its room would turn the drags
+            // toward the top, so the sheet's list is dragged toward its end by name.
+            let sheetDrags: [CGFloat]? = screen.name == "new-message" ? [-app.frame.height * 0.2, -40, -40] : nil
             record(app, a, screen.name, towardTop: screen.towardTop, expectsEdge: screen.name != "diff",
-                   coversBar: !["chief", "chief-root"].contains(screen.name), dragAt: screen.name == "new-message" ? 0.35 : 0.55)
+                   coversBar: !["chief", "chief-root"].contains(screen.name), dragAt: screen.name == "new-message" ? 0.35 : 0.55,
+                   drags: sheetDrags)
             if screen.name == "file-preview" {
                 // Source: the file's text in a SwiftUI scroll view under the same bar.
                 let bar = app.navigationBars.firstMatch

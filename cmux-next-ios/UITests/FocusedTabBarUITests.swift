@@ -32,6 +32,9 @@ final class FocusedTabBarUITests: XCTestCase {
         ("cmux://agent/claude/mock-t-claude?host=mac-studio", "ws-cmux"),
     ]
 
+    /// A link to the main Chief's conversation (the mock Chief's id): the Chief tab, whose root it is.
+    static let chiefLink = "cmux://conversation/conv_chief_local"
+
     @MainActor
     func launch(restore: Bool = false, tab: String? = "chief") -> XCUIApplication {
         let app = XCUIApplication()
@@ -208,9 +211,11 @@ final class FocusedTabBarUITests: XCTestCase {
             edgeSwipe(app, commit: true)
             expectRoot(app, "r\(round)-feed-back")
             select(app, "Settings")
-            app.open(URL(string: "cmux://conversation/home/message/m1")!)
+            // The main Chief's conversation (the mock Chief's, `conv_chief_local`).
+            app.open(URL(string: Self.chiefLink)!)
+            let chiefSelected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: app.tabBars.buttons["Chief"])
+            XCTAssertEqual(XCTWaiter.wait(for: [chiefSelected], timeout: 15), .completed, "r\(round): the link opens the Chief tab")
             expectRoot(app, "r\(round)-chief-link-root")
-            XCTAssertTrue(app.tabBars.buttons["Chief"].isSelected, "r\(round): the link opens the Chief tab")
             XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 10),
                           "r\(round): the Chief tab's root is the conversation")
         }
@@ -294,8 +299,9 @@ final class FocusedTabBarUITests: XCTestCase {
             }
             XCTAssertGreaterThan(opened, 0, "no page opened inside the workspace")
             // A link to Chief over the open workspace: the Chief tab's root, then Chief's info on it.
-            app.open(URL(string: "cmux://conversation/home/message/m1")!)
+            app.open(URL(string: Self.chiefLink)!)
             expectRoot(app, "r\(round)-cross-tab-chief-root")
+            XCTAssertTrue(app.tabBars.buttons["Chief"].isSelected, "r\(round): the link opens the Chief tab")
             let info = app.descendants(matching: .any)["conversation.header.name"].firstMatch
             if info.waitForExistence(timeout: 5), info.isHittable {
                 info.tap()

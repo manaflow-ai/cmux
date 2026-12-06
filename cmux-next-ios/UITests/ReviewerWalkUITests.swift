@@ -269,8 +269,10 @@ final class ReviewerWalkUITests: XCTestCase {
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         if safari.state != .notRunning { safari.terminate() }
         let app = XCUIApplication()
+        // The Feed switch is stored at launch (DevSwitches.prepareAtLaunch): an earlier test on this
+        // simulator may have left it on. The walk sees what a Release build shows: off.
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
-                                "-cmuxMobile.settings.appearance", look]
+                                "-cmuxMobile.settings.appearance", look, "-devswitch.features.feed", "off"]
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if signedIn {
             app.launchEnvironment["CMUX_MOBILE_REVIEW_DEMO"] = "1"

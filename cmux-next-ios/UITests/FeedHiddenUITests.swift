@@ -62,6 +62,10 @@ final class FeedHiddenUITests: XCTestCase {
     private func savedFeedTab(_ appearance: XCUIDevice.Appearance) throws {
         let first = launch(switchOn: true, appearance: appearance, arguments: ["-cmux-mobile-tab", "feed"])
         XCTAssertTrue(first.tabBars.firstMatch.waitForExistence(timeout: 30))
+        // A launch tab is not saved (only a move is): go to the Feed as a person does, so the saved
+        // place is the Feed and not what an earlier test on this simulator left (a workspace).
+        first.tabBars.buttons["Workspaces"].tap()
+        first.tabBars.buttons["Feed"].tap()
         XCTAssertTrue(first.tabBars.buttons["Feed"].isSelected, "on the Feed before the relaunch")
         sleep(2)
         attach(first, "saved-feed-before-\(Self.name(true, appearance))")
