@@ -76,6 +76,24 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored let clock: any Clock<Duration>
     /// Leaves the workspace (back to the list).
     @ObservationIgnored public var exit: @MainActor () -> Void = {}
+    /// Set while the page is the detail of the Workspaces split view, with the list beside it
+    /// (a regular-width window: iPhone Duo's inner display): Back, All Workspaces and Reveal in
+    /// Workspaces List show or hide the list there, as the Mac's sidebar toggle does, and the
+    /// page stays. Nil on a pushed page, where they `exit`.
+    @ObservationIgnored public var listBeside: (@MainActor (ListRequest) -> Void)?
+
+    /// What a way back asks of the list beside the page (``listBeside``).
+    public enum ListRequest: Sendable {
+        /// Back: hide the list when it shows, show it when hidden.
+        case toggle
+        /// All Workspaces, Reveal in Workspaces List: show it.
+        case show
+    }
+
+    /// Back to the list: closes a pushed page, or shows (or toggles) the list beside a split's.
+    func leaveForList(_ request: ListRequest) {
+        if let listBeside { listBeside(request) } else { exit() }
+    }
     @ObservationIgnored var surfaces: [String: AgentChatSurface] = [:]
     /// Each chat tab's composer draft, kept across rebuilds and launches (nil: not kept).
     @ObservationIgnored var drafts: ComposerDraftStore? = .shared
@@ -1618,7 +1636,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 feed, colorScheme: template.colorScheme, page: template.page, visibleHeight: template.visibleHeight,
                 topInset: lastInsets.top + 8,
                 bottomInset: WorkspaceTabPage.bottomInset(surface: surface(tab.id)),
-                scale: template.scale, textSize: template.textSize)
+                scale: template.scale, layoutScale: template.layoutScale, textSize: template.textSize)
             if !rasterizer.isDone(feed, key) { return (feed, key) }
         }
         return nil
@@ -1694,7 +1712,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack {
             browser(tab).goBack()
         } else {
-            exit()
+            leaveForList(.toggle)
         }
     }
 
@@ -1705,7 +1723,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     // MARK: Page history (TabsKitHistoryStyle: the Thumb Dock ships)
 
     /// Back under a style that keeps it for leaving: the workspace list, whatever the page's history.
-    public func leave(_ id: TabsKitTab.ID) { exit() }
+    public func leave(_ id: TabsKitTab.ID) { leaveForList(.toggle) }
 
     public func goBackInPage(_ id: TabsKitTab.ID) {
         if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack { browser(tab).goBack() }

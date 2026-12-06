@@ -6951,7 +6951,18 @@ PACKAGE_JOBS = {
                   # (#56920)
                   "cmux-tui/crates/cmux-hop-relay/", "cmux-tui/crates/cmux-vault-e2e/",
                   # Packages/Shared/CmuxDeviceHub's glyph generator plugin builds from the web's kind table
-                  "webviews/src/ui/deviceGlyphKinds.json")
+                  "webviews/src/ui/deviceGlyphKinds.json",
+                  # crates the kit's manifests now reach, and the files their sources include_str! (2026-12-06:
+                  # test_the_declared_reads_cover_the_tree failed on these at feat-cmux-next)
+                  "cmux-tui/crates/cmux-action-catalog/", "cmux-tui/crates/cmux-layout-reducer/",
+                  "cmux-tui/crates/cmux-mobile-workspaces-list/", "cmux-tui/crates/cmux-motion/",
+                  "Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json",
+                  "plans/cmux-next/spec-proposals/visuals/design-tokens.json",
+                  "schemas/settings/settings-schema.json", "schemas/sidebar-drag-geometry/vectors.json",
+                  "schemas/sidebar-hover-card-rules/vectors.json", "schemas/sidebar-item-info/vectors.json",
+                  "schemas/sidebar-layout-engine/vectors.json", "schemas/sidebar-layout-fold/vectors.json",
+                  "schemas/sidebar-region-layout/vectors.json", "schemas/sidebar-row-rules/vectors.json",
+                  "schemas/window-registry-store/vectors.json", "schemas/window-registry/vectors.json")
     },
 }
 SWIFT_PATH_PACKAGE = re.compile(r'\.package\s*\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')
