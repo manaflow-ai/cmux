@@ -154,20 +154,32 @@ git write-tree"#;
 
 /// The fixed script that diffs two trees: the top folder and the two trees on three lines of
 /// stdin. Prints the files that differ (one line, NUL-separated, base64), then the binary patch
-/// in base64. A moved file is a deletion and an addition in the patch, each with the blob ids
+/// gzipped (level 1: text hunks shrink to a fifth, so the exec reply carries a fifth of the bytes) and in base64. A moved file is a deletion and an addition in the patch, each with the blob ids
 /// that `apply.rs` merges from.
 const DIFF_SCRIPT: &str = r#"read -r top || exit 2; read -r from || exit 2; read -r to || exit 2
 cd -- "$top" || exit 2
 g() { git -c core.fsmonitor=false -c core.quotepath=false "$@"; }
 g diff --name-only -z --no-renames "$from" "$to" | base64 | tr -d '\n' || exit 3
 echo
-g diff --binary --full-index --no-renames --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ "$from" "$to" | base64 | tr -d '\n' || exit 3
+g diff --binary --full-index --no-renames --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ "$from" "$to" | gzip -1 | base64 | tr -d '\n' || exit 3
 echo"#;
 
 fn decode(text: &str) -> Result<Vec<u8>> {
     use base64::Engine as _;
     let text: String = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     Ok(base64::engine::general_purpose::STANDARD.decode(text)?)
+}
+
+/// The patch as `DIFF_SCRIPT` sends it: gzip. A host that answers the older plain patch still reads
+/// (a gzip stream starts `1f 8b`; a patch starts `diff` or is empty).
+fn gunzip(bytes: &[u8]) -> Result<Vec<u8>> {
+    use std::io::Read as _;
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        let mut plain = Vec::new();
+        flate2::read::GzDecoder::new(bytes).read_to_end(&mut plain)?;
+        return Ok(plain);
+    }
+    Ok(bytes.to_vec())
 }
 
 fn failed(out: &RemoteOut, what: &str) -> anyhow::Error {
@@ -352,7 +364,8 @@ pub(crate) fn since(top: &Path, anchor: &str) -> Result<Option<(Vec<String>, Vec
     }
     let mut lines = out.stdout.lines();
     let names = decode(lines.next().unwrap_or_default()).context("the changed files")?;
-    let patch = decode(lines.next().unwrap_or_default()).context("the patch")?;
+    let patch = gunzip(&decode(lines.next().unwrap_or_default()).context("the patch")?)
+        .context("the patch")?;
     let files: Vec<String> = names
         .split(|b| *b == 0)
         .filter(|name| !name.is_empty())
@@ -362,4 +375,22 @@ pub(crate) fn since(top: &Path, anchor: &str) -> Result<Option<(Vec<String>, Vec
         return Ok(None);
     }
     Ok(Some((files, patch)))
+}
+
+#[cfg(test)]
+mod gunzip_tests {
+    use super::gunzip;
+    use std::io::Write as _;
+
+    #[test]
+    fn a_gzipped_patch_reads_back_and_a_plain_one_stands() {
+        let patch = b"diff --git a/x b/x\n+hello\n".repeat(100);
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&patch).unwrap();
+        let packed = gz.finish().unwrap();
+        assert!(packed.len() < patch.len() / 4);
+        assert_eq!(gunzip(&packed).unwrap(), patch);
+        assert_eq!(gunzip(&patch).unwrap(), patch);
+        assert!(gunzip(b"").unwrap().is_empty());
+    }
 }
