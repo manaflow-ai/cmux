@@ -32,8 +32,11 @@ fn launch_args_refuse_running_without_the_sandbox() {
         "--renderer-cmd-prefix=/bin/sh",
         "--utility-cmd-prefix=/bin/sh",
         "--ppapi-plugin-launcher=/bin/sh",
+        "--zygote-cmd-prefix=/bin/sh",
+        "--browser-subprocess-path=/bin/sh",
         "--variations-server-url=https://attacker.example/seed",
         "--variations-insecure-server-url=http://attacker.example/seed",
+        "--accept-empty-variations-seed-signature",
     ] {
         let mut options = options();
         options.extra_args = vec!["--lang=en".into(), switch.into()];
@@ -96,15 +99,35 @@ fn launch_args_follow_the_headless_and_background_options() {
 #[test]
 fn disabled_features_merge_into_one_switch() {
     let mut options = options();
-    options.extra_args =
-        vec!["--disable-features=Translate,PaintHolding".into(), "--lang=en".into()];
+    options.extra_args = vec![
+        "--disable-features=Translate,PaintHolding".into(),
+        "--DISABLE-FEATURES=AutofillServerCommunication".into(),
+        "-disable-features=MediaRouter".into(),
+        "--disable-features".into(),
+        "OptimizationHints".into(),
+        "--disable-features".into(),
+        "--lang=en".into(),
+    ];
     let args = launch_args(&options, std::path::Path::new("/tmp/p")).unwrap();
-    let switches: Vec<&String> =
-        args.iter().filter(|a| a.starts_with("--disable-features=")).collect();
+    let switches: Vec<&String> = args
+        .iter()
+        .filter(|a| normalize_switch_name(a).as_deref() == Some("disable-features"))
+        .collect();
     assert_eq!(
         switches,
-        vec!["--disable-features=PaintHolding,HappyEyeballsV3,Translate"],
+        vec![
+            "--disable-features=PaintHolding,HappyEyeballsV3,Translate,AutofillServerCommunication,MediaRouter,OptimizationHints"
+        ],
         "{args:?}"
     );
+    assert_eq!(args.last().map(String::as_str), Some("about:blank"));
+}
+
+#[test]
+fn trailing_bare_disable_features_does_not_absorb_url() {
+    let mut options = options();
+    options.extra_args = vec!["--disable-features".into()];
+    let args = launch_args(&options, std::path::Path::new("/tmp/p")).unwrap();
+    assert!(args.contains(&"--disable-features=PaintHolding,HappyEyeballsV3".to_string()));
     assert_eq!(args.last().map(String::as_str), Some("about:blank"));
 }
