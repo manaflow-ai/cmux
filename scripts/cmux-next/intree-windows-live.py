@@ -518,6 +518,10 @@ try:
             seen["responder_ax"] = focus().get("first_responder")
         dump("0-typed")
         seen["go"] = (rpc("debug.key", {"key": "return"}) or {}).get("trace")
+        # A fresh install starts on its intro carousel (#/intro-carousel): its Log in button opens the login form.
+        seen["intro"] = bool(wait(lambda: ax("has", "Create account") or ax("has", "Email"), 30))
+        if not ax("has", "Email"):
+            ax("click", "Create account", "Log in", name="intro_log_in")
         seen["login_shown"] = bool(wait(lambda: ax("has", "Email"), 30))
         dump("1-login")
         # The region picker ("bitwarden.com"), then Self-hosted, then the server URL.
