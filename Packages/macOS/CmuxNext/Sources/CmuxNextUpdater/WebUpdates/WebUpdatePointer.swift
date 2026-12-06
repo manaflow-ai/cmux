@@ -75,18 +75,37 @@ nonisolated public struct WebUpdatePointer: Sendable, Equatable, Codable {
 
     /// The largest archive the app downloads.
     public static let maximumSize = 200 << 20
+    /// The largest signed pointer envelope the app accepts.
+    public static let maximumEnvelopeBytes = 256 * 1024
+    private static let maximumSignatures = 32
+
+    static func canonicalBase64Decode(_ text: String) -> Data? {
+        guard let decoded = Data(base64Encoded: text), decoded.base64EncodedString() == text else { return nil }
+        return decoded
+    }
 
     /// The pointer `data` (an envelope) holds when a trusted key signed it and it is well formed
     /// for `channel`.
     public static func verified(_ data: Data, keys: WebUpdateKeys, channel: String) throws(WebUpdateRefusal) -> WebUpdatePointer {
+        guard data.count <= maximumEnvelopeBytes else { throw .malformed("pointer envelope too large") }
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data), envelope.schema == 1,
-              let payload = Data(base64Encoded: envelope.payload)
+              envelope.signatures.count <= maximumSignatures,
+              let payload = Self.canonicalBase64Decode(envelope.payload)
         else { throw .malformed("not a pointer envelope") }
+        var seenKeyIDs = Set<String>()
+        for signature in envelope.signatures {
+            guard seenKeyIDs.insert(signature.keyID).inserted else { throw .malformed("duplicate signature key id") }
+        }
         let signed = envelope.signatures.contains { signature in
-            guard let key = keys.keys[signature.keyID], let bytes = Data(base64Encoded: signature.sig) else { return false }
+            guard signature.alg == nil,
+                  let key = keys.keys[signature.keyID],
+                  let bytes = Self.canonicalBase64Decode(signature.sig),
+                  bytes.count == 64
+            else { return false }
             return key.isValidSignature(bytes, for: payload)
         }
         guard signed else { throw .unsigned }
+        guard let text = String(data: payload, encoding: .utf8) else { throw .malformed("not a pointer payload") }
         // The hybrid rule (cmux-signed-envelope hybrid.rs): the ML-DSA-87 partner's signature, when
         // the keys file names one and it is required or the ratchet has armed, must check too.
         // A library without the op (older than this Swift) cannot check a partner: with none named the
@@ -98,10 +117,12 @@ nonisolated public struct WebUpdatePointer: Sendable, Equatable, Codable {
             if let ratchet = keys.ratchet { open["ratchet"] = ratchet.path(percentEncoded: false) }
             let opened = UpdaterRust.call(WebUpdateKeys.openOp, open) as? [String: Any]
             guard opened?["ok"] as? Bool == true else { throw WebUpdateRefusal(rust: opened?["refusal"]) }
+            // Enforce byte-for-byte agreement between Swift's JSONDecoder payload and Rust's
+            // serde_json verified payload to prevent parser-differential attacks.
+            if let rustPayload = opened?["payload"] as? String, rustPayload != text { throw .unsigned }
         } else if keys.namesPartner {
             throw .unsigned
         }
-        guard let text = String(data: payload, encoding: .utf8) else { throw .malformed("not a pointer payload") }
         let reply = UpdaterRust.call("web_updates.read_pointer", ["payload": text, "channel": channel]) as? [String: Any]
         guard let body = reply?["pointer"], let data = try? JSONSerialization.data(withJSONObject: body),
               let pointer = try? JSONDecoder().decode(WebUpdatePointer.self, from: data)
@@ -129,8 +150,9 @@ nonisolated public struct WebUpdatePointer: Sendable, Equatable, Codable {
     nonisolated struct Envelope: Decodable {
         nonisolated struct Signature: Decodable {
             var keyID: String
+            var alg: String?
             var sig: String
-            nonisolated enum CodingKeys: String, CodingKey { case keyID = "key_id", sig }
+            nonisolated enum CodingKeys: String, CodingKey { case keyID = "key_id", alg, sig }
         }
         var schema: Int
         var payload: String
@@ -168,7 +190,7 @@ nonisolated public struct WebUpdateKeys: Sendable {
         }
         var keys: [String: Curve25519.Signing.PublicKey] = [:]
         for entry in (try? JSONDecoder().decode(File.self, from: data))?.keys ?? [] {
-            guard let raw = Data(base64Encoded: entry.ed25519), raw.count == 32,
+            guard let raw = WebUpdatePointer.canonicalBase64Decode(entry.ed25519), raw.count == 32,
                   Self.id(of: raw) == entry.id,
                   let key = try? Curve25519.Signing.PublicKey(rawRepresentation: raw)
             else { continue }

@@ -50,6 +50,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Sign and publish each ring
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -76,7 +79,7 @@ jobs:
             curl -fsS --max-time 30 -o "$dir/$ring.published.json" "https://files.cmux.com/$object" || true
             rc=0
             python3 scripts/ci/cmux-config-ring.py newer --published "$dir/$ring.published.json" \
-              --payload "$dir/$ring.payload.json" || rc=$?
+              --payload "$dir/$ring.payload.json" --keys "$keys" || rc=$?
             [[ $rc == 3 ]] && continue
             [[ $rc == 0 ]] || exit "$rc"
             python3 scripts/cmux-next/web-ota-pointer.py sign --payload "$dir/$ring.payload.json" \

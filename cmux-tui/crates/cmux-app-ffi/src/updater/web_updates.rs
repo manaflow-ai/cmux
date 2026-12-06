@@ -33,6 +33,8 @@ use std::path::{Path, PathBuf};
 
 /// The largest archive the app downloads.
 pub const MAXIMUM_SIZE: i64 = 200 << 20;
+/// A signed web update pointer envelope is a few kilobytes.
+pub const MAX_ENVELOPE_BYTES: usize = 256 * 1024;
 
 /// web-bundle-key.py OUTPUTS, in its order (the app's `WebUpdateTree.outputs`).
 pub const OUTPUTS: [&str; 5] = [
@@ -162,6 +164,15 @@ pub fn read_pointer(payload: &str, channel: &str) -> Result<Pointer, Refusal> {
     if body.get("schema").and_then(Value::as_i64) != Some(1) {
         return Err(malformed());
     }
+    // Domain separation: web update pointers carry no `purpose` (other signed files like
+    // cmux-linux-release, cmux-config-ring, cmux-cloud-machine-update carry one).
+    if body.contains_key("purpose") {
+        return Err(Refusal::Malformed("web pointer must not carry a purpose".to_owned()));
+    }
+    let expires_at = match body.remove("expires_at") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_i64().ok_or_else(malformed)?),
+    };
     // A malformed `cas` never refuses the pointer: the archive is the floor.
     let cas = body
         .remove("cas")
@@ -174,6 +185,17 @@ pub fn read_pointer(payload: &str, channel: &str) -> Result<Pointer, Refusal> {
         return Err(Refusal::WrongChannel(pointer.channel));
     }
     pointer.validate()?;
+    if let Some(expires_at) = expires_at {
+        if expires_at < pointer.published_at {
+            return Err(Refusal::Malformed("pointer expires before publication".to_owned()));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        if now > 0 && expires_at <= now {
+            return Err(Refusal::Malformed(format!("pointer expired at {expires_at}")));
+        }
+    }
     Ok(pointer)
 }
 
@@ -284,20 +306,26 @@ pub fn archive_digest(file: &Path) -> Result<(i64, String), Refusal> {
 /// app's web-update-keys.json, `ml_dsa_87` partners included): an ed25519 signature by a
 /// trusted key and, by cmux-signed-envelope's hybrid rule, its ML-DSA-87 partner's. `ratchet`
 /// is the file that keeps the one-way ratchet across launches (this app's own support folder).
-pub fn open_envelope(envelope: &str, keys: &str, ratchet: Option<PathBuf>) -> Result<(), Refusal> {
-    if let Some(path) = ratchet {
-        ratchet_once(path);
+/// Returns the verified UTF-8 payload so callers can enforce exact payload agreement.
+pub fn open_envelope(
+    envelope: &str,
+    keys: &str,
+    ratchet: Option<PathBuf>,
+) -> Result<String, Refusal> {
+    if envelope.len() > MAX_ENVELOPE_BYTES {
+        return Err(Refusal::Malformed("pointer envelope too large".to_owned()));
     }
-    let partners = cmux_signed_envelope::hybrid::partners_from_json(keys);
+    let partners =
+        cmux_signed_envelope::hybrid::parse_partners_json(keys).map_err(Refusal::Unsigned)?;
     let trusted = cmux_signed_envelope::keys_from_json(keys);
-    cmux_signed_envelope::open_with_partners(envelope.as_bytes(), &trusted, &partners)
-        .map(|_| ())
-        .map_err(Refusal::Unsigned)
-}
-
-fn ratchet_once(path: PathBuf) {
-    static SET: std::sync::Once = std::sync::Once::new();
-    SET.call_once(|| cmux_signed_envelope::hybrid::persist_ratchet_at(path));
+    let bytes = cmux_signed_envelope::open_with_partners_and_ratchet(
+        envelope.as_bytes(),
+        &trusted,
+        &partners,
+        ratchet.as_deref(),
+    )
+    .map_err(Refusal::Unsigned)?;
+    String::from_utf8(bytes).map_err(|_| Refusal::Malformed("not a pointer payload".to_owned()))
 }
 
 fn refusal(r: Refusal) -> Value {
@@ -343,7 +371,7 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         "web_updates.open_envelope" => {
             let OpenEnvelope { envelope, keys, ratchet } = de(request)?;
             match open_envelope(&envelope, &keys, ratchet) {
-                Ok(()) => json!({ "ok": true }),
+                Ok(payload) => json!({ "ok": true, "payload": payload }),
                 Err(r) => refusal(r),
             }
         }

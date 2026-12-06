@@ -37,9 +37,9 @@
    "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
   },
   "Packages/iOS/CmuxMobileSSH/Sources/CmuxMobileSSH/SSHPrivateKeyParser.swift": {
-   "count": 2,
+   "count": 4,
    "deadline": "2027-12-31",
-   "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
+   "reason": "device identity, pairing and push sealing (P-256/P-384/P-521/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
   },
   "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxMacApprover.swift": {
    "count": 9,
@@ -52,7 +52,7 @@
    "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
   },
   "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/PageInfo/Certificate/PageInfoCertificate.swift": {
-   "count": 1,
+   "count": 2,
    "deadline": "2027-12-31",
    "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
   },
@@ -117,7 +117,7 @@
    "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
   "backend/apps/api/src/auth.ts": {
-   "count": 6,
+   "count": 7,
    "deadline": "2027-12-31",
    "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
@@ -197,9 +197,9 @@
    "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
   "backend/apps/api/src/team-sso-login.ts": {
-   "count": 3,
+   "count": 4,
    "deadline": "2027-12-31",
-   "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
+   "reason": "Cloud tokens and grants (ES256/EdDSA/PS256/RS256 JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
   "backend/apps/api/src/team-vm-fake-guest.ts": {
    "count": 2,
@@ -251,10 +251,15 @@
    "deadline": "2027-12-31",
    "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
-  "cloud-ts/server/control/src/features/accounts-jwt.ts": {
-   "count": 5,
+  "cloud-ts/e2e/smoke.ts": {
+   "count": 1,
    "deadline": "2027-12-31",
-   "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
+   "reason": "e2e smoke harness RSA keypair; move to ML-DSA-87 / ML-KEM-1024 hybrid when supported"
+  },
+  "cloud-ts/server/control/src/features/accounts-jwt.ts": {
+   "count": 6,
+   "deadline": "2027-12-31",
+   "reason": "Cloud tokens and grants (ES256/ES384/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
   "cloud-ts/server/control/src/features/github.ts": {
    "count": 3,
@@ -437,7 +442,7 @@
    "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
   },
   "cmux-tui/crates/chatmux-relay/src/pairing.rs": {
-   "count": 2,
+   "count": 3,
    "deadline": "2027-12-31",
    "reason": "Noise/relay transport (X25519): hybrid ML-KEM-1024 + X25519 handshake"
   },
@@ -686,6 +691,11 @@
    "deadline": "2027-12-31",
    "reason": "WireGuard/iroh transport key exchange (X25519): add an ML-KEM-1024 pre-shared key or a hybrid handshake"
   },
+  "cmux-tui/scripts/agent-channel-bench/netns.sh": {
+   "count": 2,
+   "deadline": "2027-12-31",
+   "reason": "benchmark harness ssh-keygen Ed25519 key; move to PQ SSH key when OpenSSH supports ML-DSA"
+  },
   "cmux-tui/scripts/linux-release-fixture.sh": {
    "count": 1,
    "deadline": "2027-06-30",
@@ -756,6 +766,21 @@
    "deadline": "2027-12-31",
    "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
   },
+  "scripts/ci/kache-store-bucket.py": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "GitHub Actions secret encryption uses RSA-OAEP API; migrate when GitHub supports PQ wrapping"
+  },
+  "scripts/ci/leo-session-archive-bucket.py": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "GitHub Actions secret encryption uses RSA-OAEP API; migrate when GitHub supports PQ wrapping"
+  },
+  "scripts/ci/macos-stubs/include/Security/Security.h": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "macOS Security.framework cross-compile stub header declaring SecKeyCreateSignature"
+  },
   "scripts/ci/poll-notary-submission.py": {
    "count": 1,
    "deadline": "2027-12-31",
@@ -770,6 +795,11 @@
    "count": 1,
    "deadline": "2027-12-31",
    "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
+  },
+  "scripts/ci/repo-archive-store-bucket.py": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "GitHub Actions secret encryption uses RSA-OAEP API; migrate when GitHub supports PQ wrapping"
   },
   "scripts/cmux-next/auto-journal-nightly-recovery.ts": {
    "count": 1,
@@ -797,7 +827,7 @@
    "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
   },
   "scripts/cmux-next/cloud-dev-stack/vm_stack.py": {
-   "count": 3,
+   "count": 4,
    "deadline": "2027-12-31",
    "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
   },
@@ -816,6 +846,11 @@
    "deadline": "2027-12-31",
    "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
   },
+  "scripts/cmux-next/dev-signin-token.py": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "dev sign-in token helper uses RSA-OAEP; move to ML-KEM-1024 hybrid"
+  },
   "scripts/cmux-next/machine-join-e2e.ts": {
    "count": 1,
    "deadline": "2027-12-31",
@@ -827,7 +862,7 @@
    "reason": "sealed secrets (HPKE over X25519/P-256): ML-KEM-1024 hybrid (the vault's own migration)"
   },
   "scripts/cmux-next/release/mint-link-keyset.mjs": {
-   "count": 2,
+   "count": 3,
    "deadline": "2027-06-30",
    "reason": "update/release/remote-config signing: move to the hybrid envelope (ML-DSA-87 + Ed25519)"
   },
@@ -856,8 +891,38 @@
    "deadline": "2027-12-31",
    "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
-  "scripts/measure/netns-peer-wg-vs-ssh.sh": {
+  "scripts/ios-live/host.sh": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "local dev TLS cert uses openssl genrsa; move to hybrid/PQ cert when supported"
+  },
+  "scripts/measure/cu-driver-bench.sh": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "benchmark harness ssh-keygen Ed25519 key; move to PQ SSH key when OpenSSH supports ML-DSA"
+  },
+  "scripts/measure/cu-pointer-stays.sh": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "benchmark harness ssh-keygen Ed25519 key; move to PQ SSH key when OpenSSH supports ML-DSA"
+  },
+  "scripts/measure/machines-lifecycle-walk.sh": {
    "count": 2,
+   "deadline": "2027-12-31",
+   "reason": "benchmark harness ssh-keygen Ed25519 key; move to PQ SSH key when OpenSSH supports ML-DSA"
+  },
+  "scripts/measure/macos-cu-density.sh": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "benchmark harness ssh-keygen Ed25519 key; move to PQ SSH key when OpenSSH supports ML-DSA"
+  },
+  "scripts/measure/macos-locked-screen-cu.sh": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "benchmark harness ssh-keygen Ed25519 key; move to PQ SSH key when OpenSSH supports ML-DSA"
+  },
+  "scripts/measure/netns-peer-wg-vs-ssh.sh": {
+   "count": 4,
    "deadline": "2027-12-31",
    "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
   },
@@ -865,6 +930,16 @@
    "count": 1,
    "deadline": "2027-12-31",
    "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
+  },
+  "scripts/measure/terminal-scroll-stress-linux.sh": {
+   "count": 2,
+   "deadline": "2027-12-31",
+   "reason": "benchmark harness ssh-keygen Ed25519 key; move to PQ SSH key when OpenSSH supports ML-DSA"
+  },
+  "scripts/repo-archive/install-store.sh": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "sealed secrets (RSA-4096 sealing key): move to ML-KEM-1024 hybrid"
   },
   "server/prototype/linux/build-test-channel.sh": {
    "count": 1,
@@ -891,10 +966,20 @@
    "deadline": "2027-12-31",
    "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
+  "web/scripts/cmux-vm-image/sshd.ts": {
+   "count": 3,
+   "deadline": "2027-12-31",
+   "reason": "VM image sshd host keys via ssh-keygen Ed25519; move to PQ SSH host keys when OpenSSH supports ML-DSA"
+  },
   "web/scripts/coderouter/local-edge.mjs": {
    "count": 2,
    "deadline": "2027-12-31",
    "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
+  },
+  "web/scripts/verify-devbox-private-link.ts": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "devbox private link verification X25519 key; move to ML-KEM-1024 hybrid"
   },
   "web/services/apns/sender.ts": {
    "count": 1,
@@ -945,6 +1030,11 @@
    "count": 4,
    "deadline": "2027-12-31",
    "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
+  },
+  "workers/cmux-vm/mesh/validation/lib.ts": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "VM mesh validation X25519 key; move to ML-KEM-1024 hybrid"
   },
   "workers/cmux-vm/src/auth/ci-trust.ts": {
    "count": 1,

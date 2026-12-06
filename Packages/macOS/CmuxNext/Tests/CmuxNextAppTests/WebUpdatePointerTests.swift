@@ -166,4 +166,43 @@ struct WebUpdatePointerTests {
         #expect(!keys.namesPartner)
         #expect(try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge").abi == 2)
     }
+
+    @Test func anOversizedEnvelopeIsRefused() throws {
+        let padding = String(repeating: " ", count: 300 * 1024)
+        let huge = Data((padding + String(decoding: Self.scriptEnvelope, as: UTF8.self)).utf8)
+        #expect(throws: WebUpdateRefusal.malformed("pointer envelope too large")) {
+            try WebUpdatePointer.verified(huge, keys: Self.keys, channel: "every-merge")
+        }
+    }
+
+    @Test func anEd25519SignatureWithAnAlgFieldIsRefused() throws {
+        var envelope = try #require(JSONSerialization.jsonObject(with: Self.scriptEnvelope) as? [String: Any])
+        var sigs = try #require(envelope["signatures"] as? [[String: Any]])
+        sigs[0]["alg"] = "ed25519-extra"
+        envelope["signatures"] = sigs
+        let data = try JSONSerialization.data(withJSONObject: envelope)
+        #expect(throws: WebUpdateRefusal.unsigned) {
+            try WebUpdatePointer.verified(data, keys: Self.keys, channel: "every-merge")
+        }
+    }
+
+    @Test func duplicateSignatureKeyIDsAreRefused() throws {
+        var envelope = try #require(JSONSerialization.jsonObject(with: Self.scriptEnvelope) as? [String: Any])
+        let sigs = try #require(envelope["signatures"] as? [[String: Any]])
+        envelope["signatures"] = [sigs[0], sigs[0]]
+        let data = try JSONSerialization.data(withJSONObject: envelope)
+        #expect {
+            try WebUpdatePointer.verified(data, keys: Self.keys, channel: "every-merge")
+        } throws: { _ in true }
+    }
+
+    @Test func aMalformedPartnerInKeysJSONFailsClosedWhenLibraryChecksPartners() throws {
+        let badJSON = Data(#"{"keys":[{"id":"65b60673d6ed884b","ed25519":"ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=","ml_dsa_87":{"id":"0000000000000000","key":"AAAA","required":false}}]}"#.utf8)
+        var keys = WebUpdateKeys(json: badJSON)
+        #expect(keys.namesPartner)
+        keys.checksPartners = false
+        #expect(throws: WebUpdateRefusal.unsigned) {
+            try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge")
+        }
+    }
 }
