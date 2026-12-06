@@ -63,7 +63,8 @@ final class SignInHandoffUITests: XCTestCase {
 
     /// A route is tried again when its frames came from a starved main thread, which cannot show the
     /// motion (the render server runs it unread); after `tries` such tries it has no verdict, and the
-    /// test is skipped with that reason rather than passed or failed.
+    /// test is skipped with that reason rather than passed or failed. It is also tried again when a
+    /// stall hid how the motion ended (`HandoffFrames.stallHidTheEnd`); its last try is judged as read.
     private static let tries = 3
 
     @MainActor private func retrying(_ name: String, _ route: @MainActor (_ attempt: Int) -> Bool) {
@@ -181,6 +182,11 @@ final class SignInHandoffUITests: XCTestCase {
         if verdict.starved {
             print("T48-HANDOFF \(name) starved (try \(attempt) of \(Self.tries)) \(verdict.summary)")
             attach("\(name)-starved\(attempt)", frames: frames, verdict: verdict)
+            return false
+        }
+        if verdict.stallHidTheEnd, attempt < Self.tries {
+            print("T48-HANDOFF \(name) stall hid the end (try \(attempt) of \(Self.tries)) \(verdict.summary)")
+            attach("\(name)-stall\(attempt)", frames: frames, verdict: verdict)
             return false
         }
         print("T48-HANDOFF \(name) \(verdict.summary)")
@@ -427,6 +433,16 @@ private struct HandoffFrames {
     }
 
     var starved: Bool { times.count < Self.minFrames || (gaps.max() ?? 0) > Self.starvedGapMs }
+
+    /// The cut is judged only by `arrivedShare`: it spans a main-thread stall and starts from a frame
+    /// already part of the way to the next screen (after `leftAt`). The frames cannot tell a cut from
+    /// the end of a motion the render server ran unread, so the route is tried again; the last try is
+    /// judged as it reads. T48's returning account under Reduce Motion: 45% of Home after a 495 ms
+    /// stall, 99% 192 ms later.
+    var stallHidTheEnd: Bool {
+        guard let leftAt, biggestStep.share >= Self.cutShare, biggestStep.gapMs > Self.judgedGapMs else { return false }
+        return biggestStep.index - 1 > leftAt
+    }
 
     var summary: String {
         let sorted = gaps.dropFirst().sorted()
