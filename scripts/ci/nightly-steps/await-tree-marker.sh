@@ -23,6 +23,15 @@ base="${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}"
 marker="$base/tree-commits/$BUILD_SHA.json"
 deadline=$(( $(date +%s) + ${CMUX_TREE_MARKER_WAIT_SECONDS:-3000} ))
 installed_key="${INSTALLED_KEY:-}"
+# tree_ready_by_installed <key>: 0 when tree <key> is published and verified (tree-ready) with INSTALLED as its
+# publisher, which is what the marker records; prints why not otherwise and returns 1.
+tree_ready_by_installed() {
+  local out rc=0 by
+  out="$(bash "$here/scripts/cmux-next/tree-commit-marker.sh" tree-ready "$1" 2>/dev/null)" || rc=$?
+  (( rc == 0 )) || { echo "tree $1 is not published or could not be verified (tree-ready exit $rc)"; return 1; }
+  by="$(sed -n 's/^publishedBy=//p' < <(printf '%s\n' "$out") | head -1)"
+  [[ "$by" == "$INSTALLED" ]] || { echo "tree $1 was published by ${by:-nobody}, but this build installed the client of $INSTALLED"; return 1; }
+}
 if [[ -n "$installed_key" && "$installed_key" != "$KEY" ]]; then
   [[ "$installed_key" =~ ^[0-9a-f]{40}$ ]] || { echo "error: INSTALLED_KEY '$installed_key' is not a 40-hex tree key" >&2; exit 1; }
   # One read, no wait: a tree the bundle step installed is already published. tree-ready
@@ -56,6 +65,16 @@ while :; do
     exit 0
   fi
   (( rc == 1 || rc == 3 )) || { echo "error: tree-commit-marker.sh check exited $rc" >&2; exit 1; }
-  (( $(date +%s) < deadline )) || { echo "::error title=tree marker::$marker is not written in time; nothing is published"; exit 1; }
+  # RFD 0021 step 1 (cmuxterm-hq docs/rfd/0021-nightly-dependency-graph.md): accept the tree the build bundled.
+  # The marker only records that the build commit's tree is published, verified and by INSTALLED; tree-ready
+  # reads exactly that from the tree itself. A marker is written only for commits within TREE_MARK_WINDOW (40)
+  # first parents of the tip, so a build of an older commit (a tick fallback) waited the full 3000 s for a marker
+  # no run writes: NIGHTLY 47635444166 (51c9810f, 2026-12-06) failed here at 11:16Z, and the feed stayed on
+  # a6b31a1a from 03:01Z.
+  if why="$(tree_ready_by_installed "$KEY")"; then
+    echo "tree $KEY is published and verified, by $INSTALLED, the client this build installed; $marker is not written (past the marking window), so the tree itself stands for it"
+    exit 0
+  fi
+  (( $(date +%s) < deadline )) || { echo "::error title=tree marker::$marker is not written in time and $why; nothing is published"; exit 1; }
   sleep "${CMUX_TREE_MARKER_POLL_SECONDS:-20}"
 done
