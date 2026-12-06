@@ -53,10 +53,11 @@ export function githubSource(state: GitHubPickerState): {
   return { status: "composer.envConnected" };
 }
 
-/// Add project's GitHub row, on its right: the status's words, and the connected account's name once the
-/// repositories are read (Cloud v2 answers the account of this Mac's gh login, cloudV2GitHub.ts).
-export function githubRowStatus(state: GitHubPickerState, t: (key: StringKey) => string): string {
-  const status = githubSource(state).status;
+/// Add project's GitHub row, on its right: the words of its status (`githubSource`'s, which the row reads itself:
+/// the row opens the GitHub page, and that page carries the status's action, Retry or Refresh), and the connected
+/// account's name once the repositories are read (Cloud v2 answers the account of this Mac's gh login,
+/// cloudV2GitHub.ts).
+export function githubRowStatus(state: GitHubPickerState, status: StringKey, t: (key: StringKey) => string): string {
   const account = status === "composer.envConnected" ? state.status?.account : undefined;
   return account ? `${t(status)} · ${account}` : t(status);
 }

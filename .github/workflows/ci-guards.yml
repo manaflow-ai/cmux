@@ -1720,6 +1720,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_linux_single_size.py && python3 tests/test_ci_no_single_size_pins.py
 
+      - name: Validate cmux-linux runs-on read the overflow switch
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_linux_overflow_switch_read.py
+
       - name: Validate stalled CI paths use the runner set
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_set.py
@@ -1751,6 +1755,10 @@ jobs:
       - name: Validate cmux's (com.cmux.app) TestFlight lane version, build number and hand-off
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_cmux_testflight.py
+
+      - name: Validate cmux β's (com.cmux.app.beta) dispatch-only RC and promote workflows
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_beta_testflight.py
 
       - name: Validate the iPhone YOLO stack
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2151,6 +2159,10 @@ jobs:
       - name: Validate the kit test width cap
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_kit_test_width.py
+
+      - name: Validate the kit's measured simulator tests run alone
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_kit_measured_alone.py
 
       - name: Validate registered nightly pr build
         if: ${{ !cancelled() && matrix.group == 'ci' }}
