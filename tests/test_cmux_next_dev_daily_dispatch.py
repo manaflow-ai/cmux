@@ -93,10 +93,10 @@ check("run.conclusion === 'success'" in text and "run.status" in text,
 publish_text = PUBLISH_WORKFLOW.read_text()
 verify = re.search(r"^  verify:\n(.*?)(?=^  publish:\n)", publish_text, re.MULTILINE | re.DOTALL)
 verify_text = verify.group(1) if verify else ""
-check("needs: [sign, runner, sign-blacksmith]" in verify_text,
-      "DEV verify must wait for the owned-Mac placement job")
-check("needs.runner.outputs.label" in verify_text and "vars.CI_OVERFLOW_MAC || 'cmux-mac'" in verify_text,
-      "DEV verify must prefer the picked owned Mac and fall back to cmux-mac behind vars.CI_OVERFLOW_MAC")
+check("needs: [sign, sign-blacksmith]" in verify_text and "needs.runner" not in verify_text,
+      "DEV verify must wait for both sign jobs and no picker job (CI v2: the controller places it)")
+check("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}" in verify_text,
+      "DEV verify must run on cmux-mac, the fleet scheduler's owned Mac label")
 check("workflow_run:" not in publish_text,
       "the publisher must be dispatch-only; unrelated cmux-next completions are not DEV artifacts")
 check("SOURCE_RUN_ID: ${{ inputs.source_run_id }}" in publish_text,
