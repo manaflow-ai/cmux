@@ -6,7 +6,8 @@ import Foundation
 /// `-cmux-mobile-demo swipe-between-tabs` (the What's New clip): the cmux workspace on its Claude
 /// chat, then sideways swipes on the page (`TabsKitDemo.pageSwipe`, the handlers a finger drives):
 /// on to the terminal and the web page, a short swipe that springs back, and back to the chat.
-/// The web page is `CMUX_MOBILE_DEMO_BROWSER_URL`, else a page drawn here (no network).
+/// The web page is `CMUX_MOBILE_DEMO_BROWSER_URL`, else a page drawn here (no network). Run by the
+/// launch argument only (the clip's), so it stays out of `DemoDriver.names` (the Developer page's list).
 extension DemoDriver {
     func swipeBetweenTabs() async {
         let store = shell.store
