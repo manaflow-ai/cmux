@@ -327,8 +327,16 @@ async function renderCase(baseUrl: string, item: MatrixCase, engine: Engine, out
     // Play steps (webviews/src/gallery/play.ts) act through Playwright's trusted mouse and keyboard.
     await page.exposeFunction("cmuxGalleryInput", async (action: { kind: string; x?: number; y?: number; text?: string; width?: number }) => {
       const at = () => page.mouse.move(action.x ?? 0, action.y ?? 0);
-      if (action.kind === "click") await page.mouse.click(action.x ?? 0, action.y ?? 0);
-      else if (action.kind === "contextmenu") await page.mouse.click(action.x ?? 0, action.y ?? 0, { button: "right" });
+      // A person's pointer arrives before it presses: move, let the hover draw, then press. A control
+      // that shows on hover (the composer hat's Stop and Resume take the state mark's slot only under
+      // the pointer, crownHat.css) takes no pointer events until then, so a press in the same frame
+      // as the move lands on the line under it instead.
+      const arrive = async () => {
+        await at();
+        await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      };
+      if (action.kind === "click") { await arrive(); await page.mouse.click(action.x ?? 0, action.y ?? 0); }
+      else if (action.kind === "contextmenu") { await arrive(); await page.mouse.click(action.x ?? 0, action.y ?? 0, { button: "right" }); }
       else if (action.kind === "hover" || action.kind === "move") await at();
       else if (action.kind === "down") { await at(); await page.mouse.down(); }
       else if (action.kind === "up") { await at(); await page.mouse.up(); }
