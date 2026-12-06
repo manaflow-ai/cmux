@@ -364,6 +364,14 @@ async fn start_carrier(hub: &Arc<Hub>, carrier: Option<std::net::SocketAddr>) {
     {
         // Every way through says what the carrier does, so a log always holds its state.
         let running = hub.hub_carrier_serve.lock_or_recover().is_some();
+        eprintln!(
+            "HG5T {} carrier pid={} join running={running} carrier={}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis()),
+            std::process::id(),
+            carrier.is_some()
+        );
         if running {
             tracing::info!("hub carrier: already serving; this join keeps it");
         } else if carrier.is_some() {

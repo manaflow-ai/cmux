@@ -344,7 +344,16 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // None: another daemon answers for this home and its ready line went out; nothing to do.
     let lock_wait = async {
         match acquire_daemon_lock(&lock, opts.take_over, opts.ready_fd.is_none()).await {
-            Ok(lock) => Ok(Some(lock)),
+            Ok(lock) => {
+                eprintln!(
+                    "HG5T {} daemon pid={} lock acquired",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis()),
+                    std::process::id()
+                );
+                Ok(Some(lock))
+            }
             Err(e) => {
                 // A standby whose build an update replaced exits 0 (`daemon/launchd_standby.rs`).
                 if let Some(old) = e.downcast_ref::<launchd_standby::SupersededStandby>() {
@@ -1862,6 +1871,13 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                 handoff::keep_lock(_lock_file);
             } else {
                 drop(_lock_file);
+                eprintln!(
+                    "HG5T {} daemon pid={} lock dropped",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis()),
+                    std::process::id()
+                );
             }
             #[cfg(not(unix))]
             drop(_lock_file);
