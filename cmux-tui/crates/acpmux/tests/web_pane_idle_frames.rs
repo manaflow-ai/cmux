@@ -25,20 +25,15 @@ use std::time::Duration;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+/// Claude Code's own model list (`hub/live_models.rs`): the live-list half of a probe batch.
+const FAKE_LIVE_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_live_claude.py");
+/// A model only the fake's live list has, so a test sees the live probe answered.
+const LIVE_ONLY_MODEL: &str = "claude-fable-5-2";
 const PANE: &str = "cmux-agent://pane";
 /// After the startup's replies and pushes: what follows a start is not idle traffic.
 const SETTLE: Duration = Duration::from_secs(5);
 /// The quiet window. A timer with a period up to 30 s fires in it at least once.
-/// `ACPMUX_IDLE_FRAMES_QUIET_S` makes it longer, to look for slower senders.
 const QUIET: Duration = Duration::from_secs(35);
-
-fn quiet() -> Duration {
-    std::env::var("ACPMUX_IDLE_FRAMES_QUIET_S")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .map_or(QUIET, Duration::from_secs)
-        .max(QUIET)
-}
 
 struct Daemon {
     child: Option<Child>,
@@ -55,7 +50,13 @@ impl Daemon {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
             home.join("config.json"),
-            json!({"harnesses": {"fake": {"argv": ["python3", FAKE]}}, "defaultHarness": "fake",
+            json!({"harnesses": {"fake": {"argv": ["python3", FAKE]},
+                    "liveclaude": {"argv": ["python3", FAKE_LIVE_CLAUDE], "kind": "claude-stdio",
+                        // A real CLI takes seconds to list: the list lands after the page
+                        // connected, so its announce is one the page hears (2 answers x 4 s,
+                        // inside the live probe's 15 s bound).
+                        "env": {"CLAUDE_CONFIG_DIR": home.join("claude-home"), "FAKE_DELAY": "4"}}},
+                "defaultHarness": "fake",
                 "permissionPolicy": "approve-all", "pool": {"debounceMs": 0}})
             .to_string(),
         )
@@ -157,6 +158,12 @@ async fn frames_in(ws: &mut Ws, window: Duration) -> BTreeMap<String, u32> {
             }
             Some(Err(e)) => format!("error {e}"),
             Some(Ok(Message::Text(t))) => {
+                // When and what, so a failure names the sender's payload too.
+                let head: String = t.chars().take(300).collect();
+                eprintln!(
+                    "idle frame at {:?} before the end: {head}",
+                    end - tokio::time::Instant::now()
+                );
                 let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
                 match (v.get("method").and_then(Value::as_str), v.get("id")) {
                     (Some(m), None) => m.to_owned(),
@@ -174,9 +181,64 @@ async fn frames_in(ws: &mut Ws, window: Duration) -> BTreeMap<String, u32> {
     }
 }
 
+/// The startup model probe (`hub/model_probe.rs`) waits `KEPT_LIST_PROBE_DEFER` (60 s), then asks
+/// each harness: the first lists of a fresh home are a real change, past it.
+const PAST_STARTUP_PROBE: Duration = Duration::from_secs(100);
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_idle_app_pane_gets_no_frame() {
-    let d = Daemon::start("idle");
+    let (_d, mut ws) = app_pane("idle35").await;
+    let _startup = frames_in(&mut ws, SETTLE).await;
+    no_frames(&mut ws, QUIET).await;
+}
+
+/// Past the startup probe, 3 minutes with no frame: the guard for senders slower than one per
+/// [`QUIET`]. `--ignored` runs it. (The hermetic re-exec clears the environment, so the window
+/// cannot come from a variable.)
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "5 minutes: run with --ignored when looking for slow senders"]
+async fn an_idle_app_pane_gets_no_frame_in_three_minutes() {
+    let (_d, mut ws) = app_pane("idle180").await;
+    let _startup = frames_in(&mut ws, PAST_STARTUP_PROBE).await;
+    no_frames(&mut ws, Duration::from_secs(180)).await;
+}
+
+/// The startup probe batch tells the page once that its lists changed: before, each harness's
+/// probe announced on its own, 3 `harnesses_changed` in 40 ms, 65 s after the start (rbx,
+/// 2026-12-06), each one a wake and a model-list read of every watching page; and the live-list
+/// probes (Claude Code, Codex) ran in sub-tasks outside the batch and announced apart again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "100 s: run with --ignored"]
+async fn the_startup_probe_batch_announces_once() {
+    let (_d, mut ws) = app_pane("probe").await;
+    // The start's own announce (the first health check's rows, `run_health`, 0.3 s after the
+    // connection) is not the batch's; Claude Code's live list lands about 8 s after the start.
+    let first = Duration::from_secs(2);
+    let _startup = frames_in(&mut ws, first).await;
+    let seen = frames_in(&mut ws, PAST_STARTUP_PROBE - first).await;
+    // The batch covered both halves: the ACP probes and Claude Code's live list (its own sub-tasks).
+    let models = call(&mut ws, 90, "_acpmux/models", json!({})).await;
+    assert!(
+        models.to_string().contains(LIVE_ONLY_MODEL),
+        "the live list never answered, so its path went untested: {models}"
+    );
+    let announces = seen.get("_acpmux/harnesses_changed").copied().unwrap_or(0);
+    assert!(announces <= 1, "the startup probe batch announced {announces} times: {seen:?}");
+}
+
+async fn no_frames(ws: &mut Ws, window: Duration) {
+    let idle = frames_in(ws, window).await;
+    assert!(
+        idle.is_empty(),
+        "an idle app pane got frames in {} s (kind: count): {idle:?}",
+        window.as_secs()
+    );
+}
+
+/// A daemon and the app's pane connection to it, started as the idle app's: initialized with the
+/// LocalApp token, the chat list followed, an agent warm, a status read.
+async fn app_pane(tag: &str) -> (Daemon, Ws) {
+    let d = Daemon::start(tag);
     let mut req = d.ws.as_str().into_client_request().unwrap();
     let h = req.headers_mut();
     h.insert("authorization", format!("Bearer {}", d.listener_token).parse().unwrap());
@@ -206,13 +268,5 @@ async fn an_idle_app_pane_gets_no_frame() {
     .await;
     assert_eq!(warmed["result"]["accepted"], true, "{warmed}");
     let _ = call(&mut ws, 5, "_acpmux/status", json!({})).await;
-
-    let _startup = frames_in(&mut ws, SETTLE).await;
-    let window = quiet();
-    let idle = frames_in(&mut ws, window).await;
-    assert!(
-        idle.is_empty(),
-        "an idle app pane got frames in {} s (kind: count): {idle:?}",
-        window.as_secs()
-    );
+    (d, ws)
 }
