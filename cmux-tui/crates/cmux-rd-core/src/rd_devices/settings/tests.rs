@@ -236,3 +236,38 @@ fn device_rows_and_gestures() {
     assert_eq!(EndReason::of(Some("failed: x")), EndReason::Failed);
     assert_eq!(EndReason::of(Some("signed_out:quit")), EndReason::SignedOut);
 }
+
+#[test]
+fn a_remote_command_entry_says_what_ran_on_which_machine() {
+    let ran = entry(
+        "r1",
+        "remote_command",
+        Some("v1"),
+        Some(HOST),
+        Some(
+            r#"{"action":"command","verb":"create-workspace","command":"uname -a","result":"ok","by":"Laptop"}"#,
+        ),
+    );
+    let r = row(&ran);
+    assert_eq!(r.event_text, Words::t("devices.event.remoteCommand", "Terminal"));
+    assert_eq!(r.tone, "attention");
+    assert_eq!((r.device.english(), r.host.english()), ("Laptop".into(), "Studio".into()));
+    assert_eq!(r.detail.english(), "Ran uname -a");
+
+    let opened = entry(
+        "r2",
+        "remote_command",
+        None,
+        Some(HOST),
+        Some(
+            r#"{"action":"terminal_opened","verb":"new-tab","result":"error","code":"no_pane","by":"Old MacBook"}"#,
+        ),
+    );
+    let r = row(&opened);
+    assert_eq!(
+        r.device.english(),
+        "Old MacBook",
+        "an unmatched asker keeps its host's name for it"
+    );
+    assert_eq!(r.detail.english(), "Opened a terminal (failed)");
+}
