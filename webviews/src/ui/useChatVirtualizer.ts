@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { useVirtualizer, type ScrollToOptions, type VirtualItem } from "@tanstack/react-virtual";
+import { observeElementOffset, useVirtualizer, type ScrollToOptions, type VirtualItem } from "@tanstack/react-virtual";
 import { writeScrollTop } from "../agent-session/acpmux/conversation/scrollController";
+import { motionMode } from "./motion/motionMode";
 
 export type ChatVirtualizerOptions = {
   count: number;
@@ -13,6 +14,7 @@ export type ChatVirtualizerOptions = {
   overscan: number;
   paddingStart: number;
   paddingEnd: number;
+  initialOffset?: number | (() => number);
 };
 
 export type ChatVirtualizerApi = {
@@ -26,6 +28,7 @@ export type ChatVirtualizerApi = {
   scrollToOffset: (toOffset: number, options?: ScrollToOptions) => void;
   scrollToIndex: (index: number, options?: ScrollToOptions) => void;
   scrollToEnd: (options?: { behavior?: ScrollBehavior }) => void;
+  syncOffset: (offset: number) => void;
   cancelScroll: () => void;
   measure: () => void;
 };
@@ -49,6 +52,7 @@ export type ChatVirtualizerHandle = {
  * tear down on every scroll frame or streamed token.
  */
 export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
+  const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
   const virtualizer = useVirtualizer({
     count: options.count,
     getScrollElement: options.getScrollElement,
@@ -61,14 +65,24 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     overscan: options.overscan,
     paddingStart: options.paddingStart,
     paddingEnd: options.paddingEnd,
+    ...(options.initialOffset !== undefined ? { initialOffset: options.initialOffset } : {}),
+    observeElementOffset: (instance, cb) => {
+      syncOffsetRef.current = (offset: number) => cb(offset, false);
+      const cleanup = observeElementOffset(instance, cb);
+      return () => {
+        syncOffsetRef.current = null;
+        cleanup?.();
+      };
+    },
     scrollToFn: (offset, { adjustments = 0, behavior }, instance) => {
       const el = instance.scrollElement;
       if (!el) return;
       const target = Math.max(0, offset + adjustments);
-      if (behavior === "smooth") {
+      if (behavior === "smooth" && typeof el.scrollTo === "function" && motionMode(el.ownerDocument, el) === "full") {
         el.scrollTo({ top: target, behavior: "smooth" });
       } else {
         writeScrollTop(el, target, "anchor");
+        syncOffsetRef.current?.(el.scrollTop);
       }
     },
   });
@@ -86,6 +100,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     scrollToOffset: (toOffset, opts) => latestRef.current.scrollToOffset(toOffset, opts),
     scrollToIndex: (index, opts) => latestRef.current.scrollToIndex(index, opts),
     scrollToEnd: (opts) => latestRef.current.scrollToEnd(opts),
+    syncOffset: (offset) => syncOffsetRef.current?.(offset),
     cancelScroll: () => latestRef.current.cancelScroll(),
     measure: () => latestRef.current.measure(),
   }));
