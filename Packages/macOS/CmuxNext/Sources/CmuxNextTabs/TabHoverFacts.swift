@@ -37,6 +37,8 @@ public struct TabHoverFacts: Hashable, Sendable {
     /// A page whose renderer stopped answering (`BrowserTabState.isUnresponsive`): its card says so first and offers
     /// Reload (CMUX-2256).
     public var unresponsive = false
+    /// The page is an AI chat site answering (CMUX-2267, the browser's chat busy script).
+    public var answering = false
 
     public init(kind: Kind = .other, activity: Activity? = nil, since: Date? = nil, model: String? = nil,
                 branch: String? = nil, lastOutput: Date? = nil) {

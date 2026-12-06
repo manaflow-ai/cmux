@@ -36,7 +36,8 @@ struct TabHoverCardLines: Equatable {
         let status = status(facts, now: now) ?? exitStatus(item) ?? output(facts, now: now)
         return TabHoverCardLines(
             title: title(item),
-            now: facts.unresponsive ? Strings.hoverNotResponding : status == nil && item.audio == .playing ? Strings.hoverPlaying : nil,
+            now: facts.unresponsive ? Strings.hoverNotResponding : facts.answering ? Strings.hoverAnswering
+                : status == nil && item.audio == .playing ? Strings.hoverPlaying : nil,
             action: action(item, report: report, selected: selected),
             place: badges.compactMap(\.self).nilIfEmpty,
             status: status,

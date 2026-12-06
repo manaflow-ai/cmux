@@ -139,7 +139,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
         WebKitDesignModeHandler.install(on: self, into: controller)
         WebKitPasskeyInstaller.install(self, into: controller)
         WebKitNotificationBridge.install(on: self, into: controller)
-        WebKitScrollReportHandler.install(on: self, into: controller)
+        WebKitPageReports.install(on: self, into: controller)
         WebKitPageKeyHandler.install(on: self, into: controller)
         observeWebView()
         if configuration.zoom != 1 {

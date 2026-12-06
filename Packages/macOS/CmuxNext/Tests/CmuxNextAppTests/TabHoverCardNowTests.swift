@@ -73,4 +73,21 @@ struct TabHoverCardNowTests {
         #expect(sent == .reload)
         #expect(TabStripIntent.runTabAction("reloadTab", item.id).tabAction == "reloadTab")
     }
+
+    /// CMUX-2267: an AI chat site answering shows the working mark and says "Answering"; an answer that ended while
+    /// the page was hidden shows the unread dot. A mark the tab already shows stays.
+    @Test func aChatSiteAnsweringShowsTheWorkingMarkAndAnUnseenAnswerTheDot() {
+        var item = page()
+        item.applyPage(audio: nil, unresponsive: false, answering: true, answeredUnseen: false)
+        #expect(item.indicator == .working(progress: nil))
+        #expect(TabHoverCardLines.make(item, report: nil, now: Date()).now == Strings.hoverAnswering)
+        var ended = page()
+        ended.applyPage(audio: .playing, unresponsive: false, answering: false, answeredUnseen: true)
+        #expect(ended.isUnread && ended.indicator == .idle && ended.audio == .playing)
+        #expect(TabHoverCardLines.make(ended, report: nil, now: Date()).now == Strings.hoverPlaying)
+        var loading = page()
+        loading.indicator = .busy
+        loading.applyPage(audio: nil, unresponsive: false, answering: true, answeredUnseen: false)
+        #expect(loading.indicator == .busy, "the page's own spinner stays")
+    }
 }
