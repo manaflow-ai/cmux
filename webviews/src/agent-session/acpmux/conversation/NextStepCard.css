@@ -114,27 +114,40 @@
   color: var(--agent-muted);
   visibility: hidden;
 }
-/* The row ⌘↩ sends (the first) holds the highlight and the arrow; the pointer gives another row a
-   lighter fill, as the question card's rows (the lab's one-click ask). */
+/* The row ⌘↩ sends (the first, or the typed answer once focused or typed) holds the highlight and
+   the arrow; the pointer gives another row a lighter fill, as the question card's rows (the lab's
+   one-click ask). */
 .acpmux-next-step__answer.is-primary,
-.acpmux-next-step__answer:focus-visible {
+.acpmux-next-step__answer:focus-visible,
+.acpmux-next-step__other[data-selected] {
   background: var(--acpmux-question-highlight);
   outline: none;
 }
-/* The keyboard on another row takes the highlight from the first, so only one row reads as chosen. */
-.acpmux-next-step__answers:focus-within > .is-primary:not(:focus-visible) {
+/* The keyboard on another row takes the highlight from the primary or typed row, so only one row
+   reads as chosen. */
+.acpmux-next-step__answers:focus-within > .is-primary:not(:focus-visible),
+.acpmux-next-step:has(.acpmux-next-step__answers:focus-within) .acpmux-next-step__other[data-selected] {
   background: transparent;
 }
-.acpmux-next-step__answers:focus-within > .is-primary:not(:focus-visible) .acpmux-next-step__arrow {
+.acpmux-next-step__answers:focus-within > .is-primary:not(:focus-visible) .acpmux-next-step__arrow,
+.acpmux-next-step:has(.acpmux-next-step__answers:focus-within) .acpmux-next-step__other[data-selected] .acpmux-next-step__arrow {
   visibility: hidden;
 }
-.acpmux-next-step__answer:not(.is-primary):hover {
+.acpmux-next-step__answers:focus-within > .is-primary:not(:focus-visible) .acpmux-question-number,
+.acpmux-next-step:has(.acpmux-next-step__answers:focus-within) .acpmux-next-step__other[data-selected] .acpmux-question-number {
+  background: var(--ds-surface-inset);
+  color: var(--agent-muted);
+}
+.acpmux-next-step__answer:not(.is-primary):hover,
+.acpmux-next-step__other:not(.acpmux-next-step__blocked):not([data-selected]):hover {
   background: color-mix(in srgb, var(--agent-text) 4%, transparent);
 }
-.acpmux-next-step__answer.is-primary .acpmux-next-step__arrow {
+.acpmux-next-step__answer:is(.is-primary, :focus-visible) .acpmux-next-step__arrow,
+.acpmux-next-step__other[data-selected][data-typed] .acpmux-next-step__arrow {
   visibility: visible;
 }
-.acpmux-next-step__answer:is(.is-primary, :focus-visible) .acpmux-question-number {
+.acpmux-next-step__answer:is(.is-primary, :focus-visible) .acpmux-question-number,
+.acpmux-next-step__other[data-selected] .acpmux-question-number {
   background: color-mix(in srgb, var(--agent-text) 14%, transparent);
   color: var(--agent-text);
 }
@@ -160,8 +173,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The typed answer: the question card's last row (questionCard.css .acpmux-question-footer), with its
-   2 px of caret room at the sides. */
+/* The typed answer: the question card's last row (questionCard.css .acpmux-question-footer), padded
+   and rounded as an option row so it takes the same highlight fill and trailing arrow, with 2 px of
+   caret room at the sides of the input. */
+.acpmux-question-footer.acpmux-next-step__other {
+  flex-wrap: nowrap;
+  box-sizing: border-box;
+  padding: var(--ds-space-2, 8px);
+  border-radius: var(--ds-radius-control, 8px);
+}
+.acpmux-next-step__other-field {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--ds-space-2) + var(--grid-half-step));
+  min-width: 0;
+}
 .acpmux-next-step__other input {
   flex: 1;
   min-width: 0;
@@ -176,6 +203,25 @@
 }
 .acpmux-next-step__other input::placeholder {
   color: var(--agent-muted);
+}
+.acpmux-next-step__send {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: calc(-1 * var(--ds-space-1, 4px));
+  padding: var(--ds-space-1, 4px);
+  border: 0;
+  border-radius: var(--ds-radius-md, 6px);
+  background: transparent;
+  color: var(--agent-muted);
+  cursor: default;
+}
+.acpmux-next-step__send:not(:disabled):hover .acpmux-next-step__arrow {
+  color: var(--agent-text);
+}
+.acpmux-next-step__send:disabled {
+  pointer-events: none;
 }
 .acpmux-next-step > output.acpmux-next-step__detail {
   padding: var(--ds-space-1, 4px) var(--ds-space-2, 8px) 0;

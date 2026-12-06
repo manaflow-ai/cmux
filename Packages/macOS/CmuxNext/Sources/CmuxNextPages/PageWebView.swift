@@ -60,7 +60,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// Chromium page shows the document.
     let scriptTarget: PageScriptTarget
     /// The engine the page shows in and, for WebKit, why (``PageEnginePolicy``).
-    public internal(set) var engineDecision: PageEngineDecision
+    public internal(set) var engineDecision: PageEngineDecision { didSet { if oldValue.engine != engineDecision.engine { superview?.needsLayout = true } } }
     /// The Chromium page while one shows the document (PageWebView+Chromium.swift). Its host places the page by its engine: it lays out again.
     var chromiumSession: PageChromiumSession? { didSet { if (oldValue == nil) != (chromiumSession == nil) { superview?.needsLayout = true } } }
     /// App health's feed for this page, from the page host it was made with (``PageChromiumHosting/healthFeed``).
@@ -111,6 +111,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// This page's file chooser (its web view holds the UI delegate weakly).
     private(set) var fileChooser: PageOpenPanel?
     var loaded = false
+    /// A main-frame load started and has not committed: `loaded` is still the outgoing document's (cmux#73974).
+    var navigationPending = false
     /// The tab closed (``close()``): its web view is retired and never loads again.
     var isClosed = false
     var loadWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
@@ -573,7 +575,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
             // The page that marked them is gone (closed or bound again): so is its glass.
             self?.applyHostGlass([])
         }
-        router.titleBarDoubleClick = { [weak self] in self?.performTitleBarDoubleClick() }
+        // The window's title bar double-click action, for a title bar the page draws (DESKTOP-FEEL).
+        router.titleBarDoubleClick = { [weak self] in WindowTitlebar.performDoubleClick(in: self?.window) }
         router.popup = { [weak self] op, params in self?.popup(op, params: params) ?? .object(["shown": .bool(false)]) }
         router.hostGlass = { [weak self] surfaces in self?.applyHostGlass(surfaces) }
         router.contextMenu = { [weak self] params in await self?.contextMenu(params) ?? .object(["picked": .null]) }
@@ -658,19 +661,6 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     func noteTouch(press: Bool = false) {
         if countsTouches { touched = true }
         if press { healthFeed?.pageInput(self) }
-    }
-
-    /// The window's title bar double-click action (System Settings > Desktop & Dock: zoom by
-    /// default, minimize, or nothing), for a title bar the page draws (DESKTOP-FEEL).
-    func performTitleBarDoubleClick() {
-        WindowTitlebar.performDoubleClick(in: window)
-    }
-
-    /// Makes `webView` transparent: WebKit's opaque backing would hide the window's backdrop.
-    /// macOS has no public switch, so this uses `_setDrawsBackground:` through checked KVC.
-    static func clearBackground(of webView: WKWebView) {
-        CheckedKVC.set("drawsBackground", to: false, on: webView)
-        webView.underPageBackgroundColor = .clear
     }
 
     nonisolated public override var isFlipped: Bool { true }

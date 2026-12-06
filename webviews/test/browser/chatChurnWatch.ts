@@ -1,9 +1,9 @@
 // The churn watcher (chat-sim.harness.tsx `live`): reads every drawn transcript row each frame while a
 // chat plays with the pane's motion on, and counts what a reader following the chat sees move or blink.
 //
-// Leo, 2026-11-22: "the content within neeeds to be fucking settling fucking night instantly without
-// extraneous movement", "i am still seeing flickers and flashes of bullshit. sub-second in and out
-// bullshit." Rule (hq#18682): "an animation plays only for a change the reader caused or is looking at,
+// Leo, 2026-11-22: "the content within neeeds to be settling night instantly without
+// extraneous movement", "i am still seeing flickers and flashes of nonsense. sub-second in and out
+// nonsense." Rule (hq#18682): "an animation plays only for a change the reader caused or is looking at,
 // and only where they can see it."
 //
 // - A shift: a row drawn in two frames in a row moved relative to the reader's anchor (the lowest row

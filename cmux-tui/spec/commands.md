@@ -3313,6 +3313,8 @@ create (same mutation id) replays the tab only when `first_tab` carries an
 
 Errors include `workspace key must be a lowercase UUID`, `workspace key already exists: <key>`, `workspace revision conflict: expected <n>, current <n>`, and malformed request errors.
 
+A create the registry lock refused (SQLite's busy timeout ran out while another writer held it) answers `error_code:"registry_busy"`: nothing was written, so the same request may be sent again. `new-workspace`, `new-conversation-tab` and `create-terminal` answer the same code for the same cause; whether one of those may be sent again is that command's own rule (a `new-conversation-tab` with a `mutation_id` may: its ledger answers a repeat with the tab it made). The daemon writes each refused creation to its stderr log (command, client, code and reason, never the request's fields).
+
 Example:
 
 ```json
@@ -7948,8 +7950,9 @@ local and Cloud pins send the pin time in milliseconds as `position`, so one
 list orders both owners' pins by when they were pinned. Unpinning drops the
 position; marking read does not move the read cursor (a client sends
 `read_cursor.set` too). Trusted local connections only; cmux-mobile-host's
-`chief` channel relays `inbox.pin` and `inbox.mark_unread` (never `inbox.mute`)
-for the owner's paired iPhone, for a conversation in that channel's scope only.
+`chief` channel relays every op for the owner's paired iPhone as the app sends
+it (T45, 2026-12-06; before, only `inbox.pin` and `inbox.mark_unread`, for
+conversations between the owner and agents).
 
 Params: `conversation`, `op` (both required), `op_id?:string`.
 
@@ -8066,8 +8069,9 @@ the CLI) shows the same list. A read model: it adds facts to the
 `conversation-list` summaries and changes nothing. Trusted local connections
 only, never a relayed remote device; the caller is the connection's principal.
 The one relay is cmux-mobile-host's `chief` channel for the Mac owner's paired
-iPhone: it forwards only `owners: ["local"]` and drops every row outside that
-channel's scope (conversations between the owner and agents;
+iPhone: it forwards the request and its rows as the app gets them (T45,
+2026-12-06; before, it forwarded only `owners: ["local"]` and dropped every row
+outside conversations between the owner and agents,
 `cmux-next-ios/rust/crates/cmux-mobile-host/src/chief_policy.rs`).
 
 Rules. `kind`: a conversation with one other participant is `chief` (that
@@ -8130,8 +8134,8 @@ list's rows from `offset`, at most `limit`; `ids` adds `order` (FNV-1a 64 over
 each row id and a newline, lowercase hex, of the whole order), and its `rows`
 are the asked rows in list order, each with its `index`; an id not listed is
 left out. `scope?:"agents"` (only with a window) lists only the conversations
-between `user_local` (human) and plain `agent_` ids, the scope a paired phone's
-link narrows to, so `total`, `offset`, `index` and `order` count that list.
+between `user_local` (human) and plain `agent_` ids (the scope a paired phone's
+link narrowed to before T45), so `total`, `offset`, `index` and `order` count that list.
 An owner without the capability ignores these fields and replies with the whole
 list (no `window`).
 
@@ -11500,7 +11504,8 @@ agent folder, its first terminal folder, else its agent-home folder, made
 home `agent_session.above_home`, and a missing one `agent_session.bad_request`,
 each with `data.cwd`. An untrusted folder is `agent_session.untrusted_folder`
 with `data.cwd` (the canonical folder): the caller asks the person, answers
-acpmux `acp.trust.set`, and starts again. A tab already bound (the app's own
+`agent-session-trust` with the same `app_host` (`agent-session-trust-app-tab-v1`,
+so the answer lands in the acpmux this start reads), and starts again. A tab already bound (the app's own
 send won) is `agent_session.bound` with `data.session`, the session to attach
 to. The answer is `{surface, session, harness, conversation, timings_ms}`.
 hostd fills `app_host` for its phone; a phone never names it.
@@ -11571,6 +11576,18 @@ without a gesture, as it can on acpmux's own socket (same uid); the app's
 chat on another machine reaches the verb that way, behind its relay's
 fresh-gesture rule. A WebSocket client of acpmux still cannot
 answer (`trust.remote`). At most 8 calls run at once (`agent_session.limit`).
+
+`agent-session-trust-app-tab-v1` (advertised beside `agent-session-trust-v1`):
+`app_host` (as on `agent-session-start`: `install:` and 1 to 128 of letters,
+digits or `_`, `.`, `:`, `-`, else `agent_session.bad_request`) names the Mac
+app whose own tab this is. The tab must then be an `agent_session` tab whose
+`host` is exactly `app_host`, bound or not, the tabs an `agent-session-start`
+with that `app_host` reaches (else `agent_session.unknown_tab`); a `registry:`
+tab is not one. Everything else is as above: the trusted local connection, the
+machine kind gate, the folder rule and this daemon's acpmux, the one that start
+reads trust from. hostd fills `app_host` for its phone, so the phone's Trust
+Folder and its start that follows share one acpmux. A page (the routed
+operations) names no `app_host` (`agent_session.bad_request`).
 
 ## Machine catalog publication
 

@@ -1,6 +1,6 @@
-//! A turn ends when Claude Code ends it (Leo, 2026-10-29: "why the fuck are you still depicted as
+//! A turn ends when Claude Code ends it (Leo, 2026-10-29: "why are you still depicted as
 //! thinking for 11 hours? This feels like we're not reading the data correctly. Because you're,
-//! like, you clearly just ended some fucking turns, and it still fucking shows this.").
+//! like, you clearly just ended some turns, and it still shows this.").
 //!
 //! Claude Code reads a steered line at its next tool boundary. A line it has not read when its
 //! turn ends (`result`) it runs next, as a turn of its own. That turn used to stay part of the

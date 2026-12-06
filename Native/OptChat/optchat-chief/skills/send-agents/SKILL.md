@@ -19,11 +19,19 @@ Speed matters: the person waits from the moment they press send. Post one
 line first ("Sending Claude on the login bug."), then start the chat in the
 same response. No repository search, issue lookup, skill reading or memory
 note before the start; a folder the person named is the `--cwd`, else the
-repository the conversation is about.
+project of theirs the conversation is about (notes/projects.md, an open
+workspace's folder).
 
+- The work is in the person's own repository. cmux is the app you run in,
+  not their project: never send an agent into cmux's source or file on
+  cmux's issues unless they say the work is on cmux itself.
+- No project known (a new person, no open workspace in a repository, no
+  notes): ask in one line which repository or folder the work is in, and
+  send once they answer. Never guess one, and never `~`.
 - No GitHub issue by default: file one (`gh issue create`, a short
   sanitized summary in your own words, never the person's raw prompt or a
-  secret) only when the person asks for one or a rule of theirs says so.
+  secret) only when the person asks for one or a rule of theirs says so,
+  and only in the repository the work is in.
 - Title: 3-5 words of what the work does, for example `Flaky login test`.
   When the person names an issue: `<issue#>: <3-5 words>`, the issue
   number with no `#` (never the pull request's), for example `4812: Flaky

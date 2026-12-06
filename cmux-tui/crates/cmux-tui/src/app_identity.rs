@@ -160,6 +160,14 @@ impl AppIdentity {
         if path.exists() {
             return path.clone();
         }
+        // A Chief's link to the app (`<chief home>/state/app.sock`, ChiefAppLinks) that is gone
+        // or dangles while this build's own app answers: an app instance that quit removed it
+        // and the relaunched one had not opened Home yet, so every `cmux browser` of the
+        // Chief's agents said "no cmux app is running" for two hours while NIGHTLY ran
+        // (2026-12-03 22:25 to 00:41). The build is the app the Chief's environment names.
+        if is_chief_app_link(path) && own.exists() {
+            return own;
+        }
         let pre_move_folder = path.parent().is_some_and(|parent| {
             parent == home.join(build_identity::SOCKET_STATE_DIR_BEFORE)
                 || parent == Path::new("/tmp")
@@ -440,6 +448,13 @@ pub(crate) fn bundle_build(exe: &Path) -> Option<crate::cli::InstalledApp> {
         build: text("CFBundleVersion")?.to_owned(),
         version: text("CFBundleShortVersionString").map(str::to_owned),
     })
+}
+
+/// The Chief home's constant link to the app's control socket
+/// (`<chief home>/state/app.sock`, cmux-home-rules `chief_home::links`).
+fn is_chief_app_link(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == "app.sock")
+        && path.parent().and_then(Path::file_name).is_some_and(|name| name == "state")
 }
 
 #[cfg(test)]
