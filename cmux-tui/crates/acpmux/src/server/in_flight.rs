@@ -53,8 +53,8 @@ pub(crate) struct InFlight {
     gauge: Arc<AtomicUsize>,
     /// The ids answered lately, oldest first, at most [`ANSWERED_KEPT`] ([`InFlight::states`]).
     answered: Mutex<VecDeque<Id>>,
-    /// Tickets alive: requests whose task has not ended, so whose answer may not be queued yet
-    /// although [`Self::finish`] took it off the map ([`Self::owed`]).
+    /// Requests [`Self::finish`] took off the map to send their answer, whose ticket has not
+    /// dropped yet: the answer may not be queued yet ([`Self::owed`]).
     owed: Arc<AtomicUsize>,
 }
 
@@ -71,23 +71,35 @@ pub(crate) struct Ticket {
     _slot: Option<OwnedSemaphorePermit>,
     /// Begun after the stop drained its table: the request answers the restart error at once.
     refused: bool,
-    _owed: Owed,
+    owed: Owed,
 }
 
-/// One request whose task still runs: counted in [`InFlight::owed`] until its ticket drops,
-/// after the task queued the answer.
-struct Owed(Arc<AtomicUsize>);
+/// A ticket's part in [`InFlight::owed`]: counted from the [`InFlight::finish`] that takes its
+/// entry to send the answer until the ticket drops, after the task queued that answer. A
+/// notification, a cancelled request or a refused one is never counted: it queues no answer of
+/// its own.
+struct Owed {
+    count: Arc<AtomicUsize>,
+    on: AtomicBool,
+}
 
 impl Owed {
     fn new(count: &Arc<AtomicUsize>) -> Self {
-        count.fetch_add(1, Ordering::SeqCst);
-        Self(count.clone())
+        Self { count: count.clone(), on: AtomicBool::new(false) }
+    }
+
+    fn mark(&self) {
+        if !self.on.swap(true, Ordering::SeqCst) {
+            self.count.fetch_add(1, Ordering::SeqCst);
+        }
     }
 }
 
 impl Drop for Owed {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        if *self.on.get_mut() {
+            self.count.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 }
 
@@ -175,7 +187,7 @@ impl InFlight {
                 cancel: rx,
                 _slot: slot,
                 refused: true,
-                _owed: Owed::new(&self.owed),
+                owed: Owed::new(&self.owed),
             };
         }
         if id.is_null() || map.contains_key(&key) {
@@ -184,7 +196,7 @@ impl InFlight {
                 cancel: rx,
                 _slot: slot,
                 refused: false,
-                _owed: Owed::new(&self.owed),
+                owed: Owed::new(&self.owed),
             };
         }
         let generation = self.next.fetch_add(1, Ordering::Relaxed);
@@ -207,7 +219,7 @@ impl InFlight {
             cancel: rx,
             _slot: None,
             refused: false,
-            _owed: Owed::new(&self.owed),
+            owed: Owed::new(&self.owed),
         }
     }
 
@@ -277,11 +289,18 @@ impl InFlight {
     /// The request's task has its answer: true when it still owns it and sends it (or sent it
     /// already, [`Self::claim`]), false when a cancel answered the request already.
     pub(crate) fn finish(&self, ticket: &Ticket) -> bool {
-        ticket.claim.as_ref().is_none_or(|claim| self.claim(claim))
+        let Some(claim) = ticket.claim.as_ref() else {
+            return true;
+        };
+        let sends = self.claim(claim);
+        if sends {
+            ticket.owed.mark();
+        }
+        sends
     }
 
-    /// How many requests' tasks still run: each holds its ticket until its answer is queued, so
-    /// one [`Self::finish`] took off the map counts here until then (`prompt_carry::settled`).
+    /// How many answers [`Self::finish`] took off the map are not queued yet: each counts until
+    /// its ticket drops, after its task queued it (`prompt_carry::settled`).
     pub(crate) fn owed(&self) -> usize {
         self.owed.load(Ordering::SeqCst)
     }
