@@ -538,3 +538,72 @@ fn a_dropped_copy_stays_partly_copied_with_retry() {
     assert_eq!(early["failure"]["cause"], "timedOut");
     assert_eq!(early["canRetry"], true);
 }
+
+fn line(phase: &str, files: Option<(i64, i64)>, bytes: Option<(i64, i64)>) -> seed::Progress {
+    seed::Progress {
+        phase: phase.into(),
+        files_done: files.map(|(done, _)| done),
+        files_total: files.map(|(_, total)| total),
+        bytes_done: bytes.map(|(done, _)| done),
+        bytes_total: bytes.map(|(_, total)| total),
+        ..seed::Progress::default()
+    }
+}
+
+fn bridge(flow: Flow, step: Step, progress: seed::Progress, at_ms: u64) -> (Flow, Next) {
+    let (flow, next) = reduce(Some(flow), Event::Bridge { step, progress, at_ms });
+    (flow.expect("flow"), next)
+}
+
+#[test]
+fn the_folder_copy_shows_as_the_syncs_bridging_steps() {
+    let flow = begin(Cargo::default());
+    let (flow, _) = step(flow, Step::Machine, 1_200);
+    // A line before its step runs is dropped.
+    let (flow, next) = bridge(flow, Step::Sync, line("upload", None, Some((1, 10))), 1_300);
+    assert_eq!(next, Next::Ignore);
+    let (flow, _) = step(flow, Step::Sync, 2_000);
+    let (flow, _) = bridge(flow, Step::Sync, line("upload", None, Some((0, 4_000_000))), 2_000);
+    let (flow, _) =
+        bridge(flow, Step::Sync, line("upload", None, Some((2_000_000, 4_000_000))), 3_000);
+    let shown = view(&flow, 3_000);
+    assert_eq!(shown.bridges.len(), 1, "the same phase replaces its counts");
+    let upload = &shown.bridges[0];
+    assert_eq!(
+        (upload.state, upload.unit, upload.done, upload.total),
+        ("running", Some("bytes"), Some(2_000_000), Some(4_000_000))
+    );
+    assert_eq!(upload.rate, Some(2_000_000));
+    // A new phase closes the last one with its time; files are counted before bytes.
+    let (flow, _) = bridge(flow, Step::Sync, line("checkout", Some((10, 40)), Some((5, 9))), 3_500);
+    let shown = view(&flow, 4_000);
+    assert_eq!(shown.bridges.len(), 2);
+    assert_eq!((shown.bridges[0].state, shown.bridges[0].ms), ("done", 1_500));
+    let checkout = &shown.bridges[1];
+    assert_eq!(
+        (checkout.state, checkout.ms, checkout.unit, checkout.done, checkout.total),
+        ("running", 500, Some("files"), Some(10), Some(40))
+    );
+    // The next step closes the running bridge; a late line of the step left is dropped.
+    let (flow, _) = step(flow, Step::Freeze, 5_000);
+    let (flow, next) = bridge(flow, Step::Sync, line("checkout", Some((40, 40)), None), 5_100);
+    assert_eq!(next, Next::Ignore);
+    let shown = view(&flow, 9_000);
+    assert!(shown.bridges.iter().all(|b| b.state == "done" && b.step == Step::Sync));
+    assert_eq!(shown.bridges[1].ms, 1_500);
+    // The app's wire form parses.
+    let event: Event = serde_json::from_str(
+        r#"{"event":"bridge","step":"sync","atMs":7,"progress":{"phase":"copy","filesDone":3,"filesTotal":9,"installURL":null}}"#,
+    )
+    .expect("bridge event");
+    assert!(matches!(event, Event::Bridge { step: Step::Sync, at_ms: 7, .. }));
+}
+
+#[test]
+fn a_flow_kept_before_bridges_still_reads() {
+    let flow = begin(Cargo::default());
+    let mut kept = serde_json::to_value(&flow).expect("flow");
+    kept.as_object_mut().expect("object").remove("bridges");
+    let read: Flow = serde_json::from_value(kept).expect("an older flow reads");
+    assert!(view(&read, 2_000).bridges.is_empty());
+}
