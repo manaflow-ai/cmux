@@ -24,8 +24,7 @@ struct MacFolderPrompts: ViewModifier {
                 isPresented: Binding(get: { folders.asking != nil }, set: { if !$0 { folders.asking = nil } }),
                 presenting: folders.asking
             ) { ask in
-                // The cancel role: the alert's only button, so iOS adds no dismiss of its own,
-                // and every way out of the note opens the folders.
+                // The cancel role: every way out of the note (OK, Escape) opens the folders.
                 Button("OK", role: .cancel) { folders.acknowledge(ask) }
                     .accessibilityIdentifier("folders.ask.ok")
             } message: { ask in

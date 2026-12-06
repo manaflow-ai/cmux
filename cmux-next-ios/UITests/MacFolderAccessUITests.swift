@@ -227,7 +227,8 @@ final class MacFolderAccessUITests: XCTestCase {
         XCTAssertTrue(alert.waitForExistence(timeout: 10), "\(look): the first use shows the note\n\(app.debugDescription)")
         XCTAssertEqual(alert.label, "\u{201C}cmux\u{201D} Can See Folders on \u{201C}\(Self.mac)\u{201D}")
         // Inform-only (T45): one button, OK, and nothing that stops the flow.
-        XCTAssertEqual(alert.buttons.count, 1, "\(look): one button, not \(alert.buttons.allElementsBoundByIndex.map(\.label))")
+        // iOS 27 lists an alert's one action twice in the accessibility tree: the labels count.
+        XCTAssertEqual(Set(alert.buttons.allElementsBoundByIndex.map(\.label)), ["OK"], "\(look): one button")
         XCTAssertTrue(alert.buttons["OK"].exists, "\(look): OK")
         XCTAssertFalse(alert.buttons["Don't Allow"].exists, "\(look): no Don't Allow")
         return alert
