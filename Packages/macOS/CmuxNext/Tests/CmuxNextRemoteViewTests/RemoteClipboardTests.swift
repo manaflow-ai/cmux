@@ -1,3 +1,4 @@
+import AppKit
 @testable import CmuxNextRemoteView
 import Foundation
 import Testing
@@ -92,11 +93,13 @@ private final class NullCarrier: RemoteRdByteCarrier, @unchecked Sendable {
         var current: String?
         var urls: [URL] = []
         var png: Data?
+        var tiff: Data?
         var imageIsFirst = false
         var writtenFiles: [URL] = []
         func text() -> String? { current }
         func fileURLs() -> [URL] { urls }
         func imagePNG() -> Data? { png }
+        func imageTIFF() -> Data? { tiff }
         func setText(_ text: String) -> Int {
             clear()
             current = text
@@ -119,6 +122,7 @@ private final class NullCarrier: RemoteRdByteCarrier, @unchecked Sendable {
             current = nil
             urls = []
             png = nil
+            tiff = nil
             imageIsFirst = false
             changeCount += 1
         }
@@ -161,6 +165,32 @@ private final class NullCarrier: RemoteRdByteCarrier, @unchecked Sendable {
         bridge.checkNow()
         bridge.checkNow()
         #expect(channel.offered == [.text("from the viewer Mac")])
+        bridge.stop()
+    }
+
+    /// A TIFF-only copy (an older app's Copy Image) goes as PNG, encoded off the main thread: the main
+    /// actor never encodes it (PNGEncodeCallSiteTests; a main-actor PNG encode hung NIGHTLY 2.1 s).
+    @Test func aTIFFOnlyCopyGoesAsAPNGEncodedOffTheMainThread() async throws {
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8,
+                                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let tiff = try #require(rep.tiffRepresentation)
+        let pasteboard = FakePasteboard()
+        let channel = FakeChannel()
+        let bridge = RemoteClipboardBridge(channel: channel, pasteboard: pasteboard, holdsControl: { true })
+        bridge.start()
+        pasteboard.copyElsewhere("caption")
+        pasteboard.tiff = tiff
+        pasteboard.imageIsFirst = true
+        bridge.checkNow()
+        #expect(channel.offered.isEmpty, "the encode is not on the main actor's turn")
+        await eventually { !channel.offered.isEmpty }
+        guard case let .png(png)? = channel.offered.first else {
+            Issue.record("the copy did not go as an image: \(channel.offered)")
+            return
+        }
+        #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]), "PNG bytes")
+        #expect(channel.offered.count == 1)
         bridge.stop()
     }
 

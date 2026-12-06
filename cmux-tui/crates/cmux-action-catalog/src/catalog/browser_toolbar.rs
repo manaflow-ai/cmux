@@ -68,7 +68,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "browser.download.togglePause",
         group: GROUP,
-        title: t("BrowserToolbarActions", "action.browser.download.togglePause", "Pause or Resume Download"),
+        title: t("BrowserToolbarActions", "action.browser.download.togglePause", "Pause/Resume Download"),
         keywords: &["browser", "download", "downloads", "pause", "resume", "continue", "stop"],
         category: "browser",
         symbol: "pause.circle",
@@ -125,7 +125,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "browser.toolbar.togglePin",
         group: GROUP,
-        title: t("BrowserToolbarActions", "action.browser.toolbar.togglePin", "Pin or Unpin Browser Toolbar Button…"),
+        title: t("BrowserToolbarActions", "action.browser.toolbar.togglePin", "Pin/Unpin Browser Toolbar Button…"),
         keywords: &["browser", "toolbar", "button", "pin", "unpin", "show in toolbar", "hide", "more"],
         category: "browser",
         symbol: "pin",

@@ -1,0 +1,2 @@
+/surfacePlan/palette # the submenu's own row opens a New Tab page as newTab.page does: one palette row per name (PaletteMenuVocabularyTests)
+/computed/is_palette_visible
