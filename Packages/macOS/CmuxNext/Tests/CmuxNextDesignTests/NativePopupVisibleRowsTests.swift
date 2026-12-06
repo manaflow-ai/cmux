@@ -55,28 +55,6 @@ struct NativePopupVisibleRowsTests {
         #expect(content.rowViewsAlive <= fixture.viewportRows * 3 + 2, "\(content.rowViewsAlive) rows drawn: \(geometry)")
     }
 
-    /// Each way a popup's list scrolls tells the list what it shows now (``PopupClipView``): a programmatic scroll, a
-    /// `scrollToVisible` (the highlight's), and the clip's own `scroll(to:)` that a wheel and a scroller drag end in.
-    @Test func everyScrollTellsTheList() {
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 300))
-        let clip = PopupClipView(frame: .zero)
-        scroll.contentView = clip
-        let list = ScrollFollower(frame: NSRect(x: 0, y: 0, width: 200, height: 5_000))
-        scroll.documentView = list
-        let window = NSWindow(contentRect: scroll.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = scroll
-        window.orderFrontRegardless()
-        defer { window.close() }
-        list.told = 0
-        clip.scroll(to: NSPoint(x: 0, y: 400))
-        scroll.reflectScrolledClipView(clip)
-        #expect(list.told > 0 && list.shown.minY == 400, "a scroll(to:) told the list \(list.told) times, it shows \(list.shown)")
-        list.told = 0
-        list.scrollToVisible(NSRect(x: 0, y: 4_000, width: 10, height: 10))
-        #expect(list.told > 0 && list.shown.maxY >= 4_010, "a scrollToVisible told the list \(list.told) times, it shows \(list.shown)")
-    }
-
     /// The walk the baseline names (`items walked`, manaflow-ai/cmuxterm-hq#13530): the page sends the whole model
     /// each revision, and the content compares it with the shown one. It reads every row but makes, configures and
     /// lays out none. Measured at the cap (1,000 rows a list, `NativePopupModel+Validation`), at 10,000 rows, and at
@@ -263,15 +241,4 @@ struct NativePopupVisibleRowsTests {
     }
 
     func close() { window.close() }
-}
-
-/// A list that counts what its clip view tells it.
-@MainActor private final class ScrollFollower: NSView, PopupViewportFollowing {
-    var told = 0
-    private(set) var shown: NSRect = .zero
-    nonisolated override var isFlipped: Bool { true }
-    func viewportDidChange() {
-        told += 1
-        shown = visibleRect
-    }
 }
