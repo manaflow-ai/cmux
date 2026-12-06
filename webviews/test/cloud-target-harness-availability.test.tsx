@@ -200,6 +200,6 @@ test("a v2 Cloud target drops old machine agents from the picker and normalizes 
   const drawn = await chips(snap, SERVED);
   expect(drawn.pickerHarnesses).toEqual(["claude", "codex"]);
   expect(drawn.chip).toBe("claude");
-  expect(drawn.send).toBe(drawn.chip);
+  expect(drawn.send).toBe("claude");
   expect(drawn.text).not.toContain("old-pi-model");
 });
