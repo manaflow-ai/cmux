@@ -84,10 +84,6 @@
       "kind": "publish",
       "why": "publishes the App Store shelf check's Cargo build cache seed from the base"
     },
-    "agent-turn-cloud.yml": {
-      "kind": "publish",
-      "why": "a push of its own file only registers this dispatch-only bench (a probe of a staging Cloud machine); both jobs skip a push"
-    },
     "chief-evals.yml": {
       "kind": "check",
       "why": "Chief evals on the base only: Leo cut its advisory pull request run on 2026-11-24 (#54661, goal ci-runner-min-per-day-50k); a red shows on base"
@@ -95,10 +91,6 @@
     "cloud-devbox-image-rebake.yml": {
       "kind": "publish",
       "why": "rebakes the Cloud devbox image after its inputs land"
-    },
-    "cloud-harness-matrix.yml": {
-      "kind": "publish",
-      "why": "a start matrix on live staging machines, run by its request file, not of the change"
     },
     "cloud-probes.yml": {
       "kind": "publish",
@@ -111,10 +103,6 @@
     "cloud-prod-test-sweep.yml": {
       "kind": "publish",
       "why": "deletes the production probe account's leftover machines so journey-production has quota room (#70854), not a check of the change"
-    },
-    "cloud-journey-teammate.yml": {
-      "kind": "publish",
-      "why": "push-only teammate cloud journey publication/probe; no pull-request verdict"
     },
     "cmux-machine-channel-cargo-seed.yml": {
       "kind": "publish",
@@ -315,10 +303,6 @@
     "bench-baselines-nightly.yml": {
       "kind": "publish",
       "why": "records the bench baselines from the base and uploads them to R2; a measurement, not a verdict on a change"
-    },
-    "cloud-mvp-nightly-readback.yml": {
-      "kind": "publish",
-      "why": "a probe of a published NIGHTLY: reads the Auto/Cloud MVP back in the app on the build fleet"
     },
     "acpmux-harness-parity-nightly.yml": {
       "kind": "publish",
