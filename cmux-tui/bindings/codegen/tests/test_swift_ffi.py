@@ -257,6 +257,17 @@ class MethodTests(unittest.TestCase):
         with self.assertRaises(BindingError):
             generate.render(bindings, REPO)
 
+    def test_a_reply_that_reads_its_own_tag_is_not_wrapped_in_it(self) -> None:
+        # pipPage (#67922) wrapped PipPage, whose own decoder reads `decision`, in `Reply { decision: PipPage }`: the
+        # inner decode met the bare string, the call answered nil, and every media card Picture in Picture run was
+        # refused "No video" (PictureInPictureTests, PictureInPictureSettingOffTests).
+        self.assertIn("    public func pipPage(_ facts: WindowRules.PipFacts) -> WindowRules.PipPage? {\n"
+                      '        call("window_browser_pip_page", facts, as: WindowRules.PipPage.self)\n    }', self.rendered())
+        bindings = generate.load_bindings(generate.HERE / "window_rules.json")
+        bindings["methods"] = {"pipPage": {"op": "window_browser_pip_page", "field": "decision", "reply": "PipPage"}}
+        with self.assertRaises(BindingError):
+            generate.render(bindings, REPO)
+
     def test_an_unknown_op_or_field_fails(self) -> None:
         bindings = generate.load_bindings(generate.HERE / "window_rules.json")
         bindings["methods"] = {"nope": {"op": "window_no_such_op"}}
