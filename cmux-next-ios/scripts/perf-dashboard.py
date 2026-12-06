@@ -32,6 +32,7 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -390,6 +391,7 @@ class Handler(BaseHTTPRequestHandler):
         name, _, port = host.partition(":")
         if not HOST.match(name):
             name = ""
+        name = app_host(name) if name else name
         secure = name.lower().endswith(".ts.net")
         links = []
         if name:
@@ -402,6 +404,30 @@ class Handler(BaseHTTPRequestHandler):
         if not rows:
             rows = "<p>Open this page by the Mac's address (an IP or a name), not through a proxy.</p>"
         return PHONE_PAGE.replace("__ROWS__", rows)
+
+
+def app_host(name):
+    """The address the app should post to for a page opened at `name`.
+
+    The app sends plain http to any host but a `.ts.net` one, and App Transport Security lets it
+    (`NSAllowsLocalNetworking`) only for local addresses: private and link-local IPs, `.local` and
+    unqualified names. A tailnet IP (100.64.0.0/10) is not one: every post to it failed with
+    NSURLErrorDomain -1022 on an iOS 27 simulator (2026-12-06). For a page opened at a tailnet IP
+    the link names this Mac by its MagicDNS short name instead (the reverse lookup's first label),
+    which the phone's Tailscale resolves and ATS allows; anything else is kept as given.
+    """
+    try:
+        ip = ipaddress.ip_address(name)
+    except ValueError:
+        return name
+    if ip.version != 4 or ip not in TAILNET:
+        return name
+    try:
+        full = socket.gethostbyaddr(name)[0]
+    except OSError:
+        return name
+    short = full.split(".", 1)[0]
+    return short if full.lower().endswith(".ts.net") and HOST.match(short) else name
 
 
 PHONE_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
