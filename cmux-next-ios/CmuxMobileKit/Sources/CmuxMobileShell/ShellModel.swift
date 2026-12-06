@@ -158,6 +158,9 @@ final class ShellModel {
     let reviewDemo: Bool
     /// The team an email invite is being written for (live mode).
     var invitingTeam: Team? { didSet { updateTerminalsCovered() } }
+    /// The Mac's folder trust question for a start it refused, up as an alert
+    /// (ShellModel+FolderTrust.swift).
+    var folderTrust: PendingFolderTrust? { didSet { updateTerminalsCovered() } }
     var isFetchingInvite = false
     var shareURL: ShareItem? { didSet { updateTerminalsCovered() } }
     /// A machine invite's sheet is up (RootView's `.sheet(item: $machineInvite)`).
@@ -179,7 +182,7 @@ final class ShellModel {
     /// it: it shows this terminal's sizes, and the phone's own claim is one of them.
     private func updateTerminalsCovered() {
         terminalTabs.shellCovered = shareURL != nil || invitingTeam != nil || editingTeam != nil
-            || cloudChats != nil || machineInviteShown
+            || cloudChats != nil || machineInviteShown || folderTrust != nil
     }
 
     struct CloudChatsPresentation: Identifiable {
@@ -407,6 +410,9 @@ final class ShellModel {
         #endif
         creator.onFailure = { [weak self] placeholder, message in
             self?.workspaceCreationFailed(placeholder, message: message)
+        }
+        creator.askTrust = { [weak self] ask in
+            await self?.askFolderTrust(ask) ?? false
         }
         creator.onTaskNotDelivered = { [weak self] workspace, task, failure in
             self?.taskNotDelivered(workspace, task: task, failure: failure)

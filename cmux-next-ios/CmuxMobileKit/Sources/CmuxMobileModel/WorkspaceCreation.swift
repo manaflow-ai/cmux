@@ -135,6 +135,9 @@ public struct WorkspaceCreationError: Error, Hashable, Sendable, LocalizedError 
     /// Trying the same creation again can't make a second workspace: it is keyed (the Mac
     /// answers a repeat with the workspace the first one made), or nothing reached the Mac.
     public var retrySafe: Bool
+    /// The Mac refused the chat's start for its folder's trust: the question the person can answer
+    /// here (``WorkspaceCreator/askingTrust(_:)``), as the Mac's pane asks it.
+    public var trustAsk: FolderTrustAsk?
 
     public enum Kind: String, Hashable, Sendable {
         /// The link to the Mac dropped, or its answer never came, and didn't come back in time.
@@ -146,12 +149,13 @@ public struct WorkspaceCreationError: Error, Hashable, Sendable, LocalizedError 
     }
 
     public init(_ message: String, isForPerson: Bool = false, mayHaveStarted: Bool = false,
-                kind: Kind? = nil, retrySafe: Bool = false) {
+                kind: Kind? = nil, retrySafe: Bool = false, trustAsk: FolderTrustAsk? = nil) {
         self.message = message
         self.isForPerson = isForPerson
         self.mayHaveStarted = mayHaveStarted
         self.kind = kind
         self.retrySafe = retrySafe
+        self.trustAsk = trustAsk
     }
     public var errorDescription: String? { message }
 }
@@ -668,6 +672,9 @@ public final class WorkspaceCreator {
     public private(set) var preferredMacID: String?
     /// A creation the Mac refused: the removed placeholder and the reason.
     @ObservationIgnored public var onFailure: (@MainActor (Workspace, String) -> Void)?
+    /// Asks the person the Mac's folder trust question for a start it refused (``FolderTrustAsk``);
+    /// true for Trust Folder. nil: the refusal shows as it comes (``askingTrust(_:)``).
+    @ObservationIgnored public var askTrust: (@MainActor (FolderTrustAsk) async -> Bool)?
     /// New Task's workspace stands, but its task didn't reach the chat: the workspace, the
     /// task (the shell puts it in that chat's composer) and why.
     @ObservationIgnored public var onTaskNotDelivered: (@MainActor (Workspace, AgentTask, TaskDeliveryFailure) -> Void)?
@@ -987,7 +994,7 @@ public final class WorkspaceCreator {
                                                  isForPerson: true)
                 }
             }
-            let real = try await backend.create(request, placeholder: placeholder)
+            let real = try await askingTrust { try await self.backend.create(request, placeholder: placeholder) }
             store.resolvePending(placeholder.id, with: real)
             if let tab = Self.openingTab(of: real, for: request.start) {
                 if request.start == .browser, let first = Self.openingTab(of: placeholder, for: request.start), first.id != tab.id {

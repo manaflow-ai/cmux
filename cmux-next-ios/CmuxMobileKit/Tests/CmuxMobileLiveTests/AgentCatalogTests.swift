@@ -416,14 +416,27 @@ import Testing
         #expect(calls[2].1["configId"]?.stringValue == "fast-mode" && calls[2].1["value"]?.stringValue == "on")
     }
 
+    /// Not sent, and not dropped without a word (T45 fix-forward): each comes back as a note the
+    /// chat shows, naming the pick.
     @Test func whatTheMacDoesNotOfferIsNeverSent() async {
         let sent = Sent()
         // Max is not Haiku's (it lists none: the effort option's Low only); a mode the agent does
         // not report and unknown options go.
         let start = AgentChatStart(harness: "claude", model: "haiku", effort: "max", mode: "yolo",
                                    options: ["fast-mode": "turbo", "sandbox": "off"])
-        await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: claude) { try await sent.send($0, $1) }
+        let notes = await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: claude) { try await sent.send($0, $1) }
         #expect(await sent.calls.isEmpty)
+        #expect(notes == ["effort max", "mode yolo", "fast-mode turbo", "sandbox off"].map {
+            LiveWorkspaceCreationBackend.pickNotListed($0, agent: "Claude Code")
+        })
+        #expect(notes.first == "Couldn't apply effort max: Claude Code on this Mac doesn't offer it now.")
+    }
+
+    /// Picks the agent lists leave nothing to say.
+    @Test func offeredPicksLeaveNoNote() async {
+        let start = AgentChatStart(harness: "claude", model: "opus", effort: "max", mode: "plan", options: ["fast-mode": "on"])
+        let notes = await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: claude) { _, _ in }
+        #expect(notes.isEmpty)
     }
 
     /// T45: the mode the person picked goes to the new chat, Bypass permissions and Accept edits
