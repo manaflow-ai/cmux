@@ -60,14 +60,24 @@ export function MachineCard({ model }: { model: MachineCardModel }) {
             <UsageRow
               name={t("machineCard.memory")}
               value={
-                usage.memory.totalGB !== undefined
-                  ? t("machineCard.memoryFreeOf", {
-                      free: formatNumber(usage.memory.freeGB),
+                usage.memory.usedGB !== undefined && usage.memory.totalGB !== undefined
+                  ? t("machineCard.usedOf", {
+                      used: formatNumber(usage.memory.usedGB),
                       total: formatNumber(usage.memory.totalGB),
                     })
                   : t("machineCard.memoryFree", { free: formatNumber(usage.memory.freeGB) })
               }
               fraction={usage.memory.fraction}
+            />
+          )}
+          {usage.disk && (
+            <UsageRow
+              name={t("machineCard.disk")}
+              value={t("machineCard.usedOf", {
+                used: formatNumber(usage.disk.usedGB),
+                total: formatNumber(usage.disk.totalGB),
+              })}
+              fraction={usage.disk.fraction}
             />
           )}
         </ul>
