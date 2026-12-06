@@ -249,7 +249,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertIn("Packages/**/Tests/**/*.swift", fallback)
         self.assertIn("scripts/ci/display-suites.txt", fallback)
         self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "
-                         "&& 'mac-gateway' || 'cmux-linux' }}")
+                         "&& 'mac-gateway' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
 
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
