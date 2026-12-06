@@ -327,6 +327,16 @@ import Testing
         #expect(band.autoLayoutFrames[9] == nil)
     }
 
+    /// The Mac's strip always fills its width (cmux#74162): shares that end short widen the last column to the strip's
+    /// edge, so a quarter-wide last column beside a half measures half the window.
+    @Test func autoLayoutWidensTheLastColumnToTheStripsEdge() {
+        let screen = WorkspaceLayout.Screen(id: 1, isActive: true, panes: [1, 2].map { WorkspaceLayout.Pane(id: $0, tabIDs: []) }, root: nil,
+                                            columns: [WorkspaceLayout.Column(width: 0.5, root: .pane(1)), WorkspaceLayout.Column(width: 0.25, root: .pane(2))])
+        #expect(screen.autoLayoutFrames[1]?.width == 8)
+        #expect(screen.autoLayoutFrames[2]?.width == 8)
+        #expect(screen.autoLayoutFrames[2]?.maxX == 16)
+    }
+
     @Test func autoLayoutPicksTheLargestPaneAndItsLongerSide() {
         // A tall right half (two stacked quarters beside a half): the half splits; a wide half splits down.
         let tall = WorkspaceLayout.Screen(id: 1, isActive: true, panes: [1, 2, 3].map { WorkspaceLayout.Pane(id: $0, tabIDs: []) },

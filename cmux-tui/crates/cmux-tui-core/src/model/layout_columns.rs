@@ -415,6 +415,17 @@ impl Screen {
         column: LayoutColumn,
         before: bool,
     ) -> bool {
+        // Columns that end short of the window are shown filling it: the last one keeps that
+        // width, so the new column resizes no column on screen (R3b). Every way a column opens
+        // (New Column, a tab dragged to a new column) comes through here, and only once the
+        // target is found, so a refused insert changes nothing. A split tree becoming its first
+        // column keeps its base width, as before.
+        if !self.layout_columns.is_empty() {
+            if !self.layout_columns.iter().any(|candidate| candidate.root.contains(target)) {
+                return false;
+            }
+            self.fill_strip_before_insert();
+        }
         if self.layout_columns.is_empty() {
             if !self.root.contains(target) {
                 return false;

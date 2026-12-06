@@ -188,18 +188,16 @@ struct KeyboardResizeArrowDirectionTests {
         #expect(Set(sent) == ["c0", "c1"])
     }
 
-    /// One scrolling column has no divider beside it: its right edge moves with the arrow (as before), up to the full
-    /// strip.
-    @Test func aSingleColumnMovesItsRightEdge() throws {
+    /// One scrolling column has no divider beside it and is always full width (the strip fills the screen, Lawrence
+    /// 2026-12-03): neither arrow moves its edge, so both presses are refused and it stays where it is.
+    @Test func aSingleColumnFillsTheScreenAndNoArrowMovesIt() throws {
         let rig = Rig(Self.columns([0.5]), focus: "p0")
         defer { rig.window.closeAfterTest() }
         let before = try #require(try rig.shown()["p0"])
-        #expect(rig.press("p0", .right))
-        let wider = try #require(try rig.shown()["p0"])
-        #expect(wider.minX == before.minX && abs(wider.maxX - before.maxX - rig.step) <= 1, "\(before) -> \(wider)")
-        #expect(rig.press("p0", .left))
-        let back = try #require(try rig.shown()["p0"])
-        #expect(back.minX == before.minX && abs(back.maxX - before.maxX) <= 1, "\(wider) -> \(back)")
+        #expect(!rig.press("p0", .right))
+        #expect(!rig.press("p0", .left))
+        let after = try #require(try rig.shown()["p0"])
+        #expect(after == before, "\(before) -> \(after)")
     }
 
     // MARK: Side docks
