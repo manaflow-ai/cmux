@@ -111,6 +111,16 @@ impl<W: Write> Write for HashWriter<W> {
 }
 
 impl BaseStage {
+    /// Clones the underlying file descriptors so the staged Bring Back base can be persisted to
+    /// the projection cache after [`Self::commit`] consumes this instance.
+    pub(super) fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            files: self.files.try_clone()?,
+            links: self.links.try_clone()?,
+            nested_git_heads: self.nested_git_heads.clone(),
+        })
+    }
+
     /// Streams the staged Bring Back base files into `dir` so cached projection builds can commit
     /// a Bring Back base without re-running Pass 1.
     pub(super) fn persist_to(&self, dir: &Path) -> io::Result<Vec<String>> {
