@@ -119,7 +119,7 @@ extension RemoteTmuxSessionMirror {
         if let mirrorActivePaneID = windowMirror.activePaneId,
            windowIdByPane[mirrorActivePaneID] == windowID {
             tmuxPaneID = mirrorActivePaneID
-        } else if let remoteActivePaneID = connection.activePaneByWindow[windowID],
+        } else if let remoteActivePaneID = connection.activePane(windowId: windowID),
                   windowIdByPane[remoteActivePaneID] == windowID {
             tmuxPaneID = remoteActivePaneID
         } else {
@@ -214,7 +214,7 @@ extension RemoteTmuxSessionMirror {
         guard connection.connectionState == .connected,
               let windowID = windowId(forPanel: panelId) else { return false }
         let targetPane = windowMirrorByWindowId[windowID]?.activePaneId
-            ?? connection.windowsByID[windowID]?.paneIDsInOrder.first
+            ?? connection.window(id: windowID)?.paneIDsInOrder.first
         guard let targetPane else { return false }
         return sendSplit(
             vertical: vertical,

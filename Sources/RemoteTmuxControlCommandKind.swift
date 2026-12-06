@@ -30,6 +30,13 @@ enum RemoteTmuxControlCommandKind: Equatable {
     /// shorter (and top-edge panes also sit one row lower). The rects are;
     /// a reply whose generation is stale is discarded.
     case paneRects(Int, Int)
+    /// A `list-panes -s` fetch of every pane in the attached session, each line
+    /// behind its window id. Its reply publishes every window whose layout was
+    /// staged before it arrived (see
+    /// ``RemoteTmuxControlConnection/requestSessionPaneRects()``). Carries the
+    /// pane-title revision current when it was sent, which plays the part the
+    /// per-window snapshot key plays for ``paneRects(_:_:)``.
+    case sessionPaneRects(titleRevision: UInt64)
     /// One command in an atomically-enqueued `swap-window` mirror reorder.
     case windowReorder(isLast: Bool)
     /// A command whose block resolution the sender observes (see
