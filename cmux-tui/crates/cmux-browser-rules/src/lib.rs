@@ -24,6 +24,8 @@
 //! - [`page_events`]: a driven tab's console and pageerror events, its JavaScript dialogs, and the
 //!   cookie backup key's Keychain answers (`PageConsole`, `DialogBroker`, `CookieBackupKeys`), ops
 //!   in [`automation_ops`].
+//! - [`history`]: the omnibox history ranking (`BrowserHistoryRanker`, `OmniboxQuickScore`,
+//!   `OmniboxText`) and the display URL it ranks on (`BrowserURLDisplay.displayText`).
 //! - [`links`]: what a link click does (the gesture of a click, the person's
 //!   `browser.links.*` mapping), where Chromium's link requests go (`CEFLinkClicks`) and the one
 //!   decision for every window Chromium wants to open (`CEFWindowPolicy`).
@@ -48,6 +50,7 @@ pub mod cookies;
 pub mod download_policy;
 pub mod driver;
 pub mod frames;
+pub mod history;
 pub mod input;
 pub mod link_routes;
 pub mod links;
@@ -78,6 +81,8 @@ mod download_policy_tests;
 mod driver_tests;
 #[cfg(test)]
 mod frames_tests;
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]
