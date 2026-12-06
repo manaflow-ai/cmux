@@ -5114,6 +5114,8 @@ class SharedRunnerStateTests(unittest.TestCase):
             "nightly_runner_preflight.py",
             # Picks the signer Mac for nightly-next-one, one build per Mac (#49139).
             "nightly_next_signer_pick.py",
+            # Picks the archive Mac for the iOS beta and internal builds (ios-beta-testflight.yml, #75408).
+            "ios_internal_runner.py",
         }
         for workflow in WORKFLOWS.glob("*.yml"):
             doc = yaml.safe_load(workflow.read_text())
