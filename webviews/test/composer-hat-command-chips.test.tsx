@@ -139,8 +139,10 @@ describe("the one-line hat's background commands", () => {
       const times = chips().map((chip) => chip.querySelector(".acpmux-hat-command__time")?.textContent ?? "");
       expect(times[0]).toMatch(/1m/);
       expect(times[1]).toMatch(/^1\ds$/);
-      // The whole command is the chip's tooltip; no bare terminal mark is left on the line.
-      expect(chips()[0]!.getAttribute("title")).toBe(claudeServer.command);
+      // The whole command is the chip's tooltip. Since #65414 that is the shared ui/Tooltip, not a
+      // `title` attribute (the surface-bypass check refuses a bare title), and it mounts its label only
+      // while it shows, so the DOM holds no title to read here. No bare terminal mark is left on the line.
+      expect(chips()[0]!.hasAttribute("title")).toBe(false);
       expect(host.querySelectorAll(".acpmux-hat-deck__mark:not([data-command-chip]):not([data-blank])").length).toBe(0);
     } finally {
       await done();
@@ -173,12 +175,15 @@ describe("the one-line hat's background commands", () => {
       },
     });
     try {
-      const server = chips().find((chip) => chip.title === claudeServer.command)!;
-      const tail = chips().find((chip) => chip.title === transcriptOnly.command)!;
+      // Found by the name each draws: the chip's whole command is a ui/Tooltip (#65414), not a title.
+      const named = (name: string) =>
+        chips().find((chip) => chip.querySelector(".acpmux-hat-command__name")?.textContent === name)!;
+      const server = named(claudeServer.description!);
+      const tail = chips().find((chip) => chip !== server)!;
+      expect(chips().length).toBe(2);
       // A command only the transcript knows has no process to kill: no stop on its chip.
       expect(tail.querySelector("[data-command-stop]")).toBeNull();
       const stop = server.querySelector<HTMLElement>("[data-command-stop]")!;
-      expect(stop.getAttribute("title")).toBe("Stop only this command");
       await click(stop);
       expect(stopped).toEqual(["s/1"]);
       expect(opened).toEqual([]);
@@ -201,8 +206,9 @@ describe("the one-line hat's background commands", () => {
       const stop = () => chips()[0]!.querySelector<HTMLElement>("[data-command-stop]")!;
       await click(stop());
       await act(async () => {});
+      // The refusal's words ("Couldn’t stop …") are the stop's ui/Tooltip label since #65414, mounted
+      // only while it shows; its state is what the DOM keeps.
       expect(stop().getAttribute("data-state")).toBe("failed");
-      expect(stop().getAttribute("title")).toContain("Couldn’t stop");
       // The same call's command under a new process (the chip keeps its key): no inherited failure.
       await render(trayItems([], [{ ...claudeServer, id: "s/9", processId: "s/9" }], [], true));
       expect(stop().getAttribute("data-state")).toBe("idle");
