@@ -82,7 +82,7 @@ enum IPhoneHostStrings {
     }
     static func pairBody(_ account: String) -> String {
         String(format: String(localized: "iphone.pair.body",
-                              defaultValue: "It is signed in as %@. Once allowed, it can do anything you can do in cmux on this Mac. To limit it, turn off its Full access in Settings > Devices.",
+                              defaultValue: "Signed in as %@. Once allowed, it controls cmux on this Mac and can do anything you can. Limit it in Settings > Devices > Full access.",
                               table: "IPhone", bundle: .localizedModule), account)
     }
     /// The body for another of the person's computers asking (docs/multi-machine-sessions.md): it

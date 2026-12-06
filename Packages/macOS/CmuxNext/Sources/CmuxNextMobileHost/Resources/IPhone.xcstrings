@@ -793,127 +793,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "It is signed in as %@. Once allowed, it can do anything you can do in cmux on this Mac. To limit it, turn off its Full access in Settings > Devices."
+            "value": "Signed in as %@. Once allowed, it controls cmux on this Mac and can do anything you can. Limit it in Settings > Devices > Full access."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "إنه مسجّل الدخول باسم %@. بعد السماح له، يمكنه فعل كل ما يمكنك فعله في cmux على هذا الـ Mac. لتقييده، أوقف «وصول كامل» له في الإعدادات > الأجهزة."
+            "value": "مسجّل الدخول باسم %@. بعد السماح له، يتحكم في cmux على هذا الـ Mac ويمكنه فعل كل ما يمكنك فعله. قيّده من الإعدادات > الأجهزة > وصول كامل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prijavljen je kao %@. Kada ga dozvolite, može raditi sve što vi možete raditi u cmuxu na ovom Macu. Da ga ograničite, isključite mu Puni pristup u Postavke > Uređaji."
+            "value": "Prijavljen kao %@. Kada ga dozvolite, upravlja cmuxom na ovom Macu i može raditi sve što i vi. Ograničite ga u Postavke > Uređaji > Puni pristup."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Den er logget ind som %@. Når den er tilladt, kan den gøre alt, hvad du kan gøre i cmux på denne Mac. Slå dens Fuld adgang fra under Indstillinger > Enheder for at begrænse den."
+            "value": "Logget ind som %@. Når den er tilladt, styrer den cmux på denne Mac og kan gøre alt, hvad du kan. Begræns den under Indstillinger > Enheder > Fuld adgang."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Es ist als %@ angemeldet. Nach dem Erlauben kann es alles tun, was du in cmux auf diesem Mac tun kannst. Um es einzuschränken, schalte seinen Vollzugriff unter Einstellungen > Geräte aus."
+            "value": "Angemeldet als %@. Nach dem Erlauben steuert es cmux auf diesem Mac und kann alles tun, was du kannst. Einschränken unter Einstellungen > Geräte > Vollzugriff."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tiene la sesión iniciada como %@. Una vez permitido, podrá hacer todo lo que tú puedes hacer en cmux en este Mac. Para limitarlo, desactiva su Acceso total en Ajustes > Dispositivos."
+            "value": "Sesión iniciada como %@. Una vez permitido, controla cmux en este Mac y puede hacer todo lo que tú puedes. Limítalo en Ajustes > Dispositivos > Acceso total."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il est connecté en tant que %@. Une fois autorisé, il peut faire tout ce que vous pouvez faire dans cmux sur ce Mac. Pour le limiter, désactivez son Accès complet dans Réglages > Appareils."
+            "value": "Connecté en tant que %@. Une fois autorisé, il contrôle cmux sur ce Mac et peut faire tout ce que vous pouvez faire. Limitez-le dans Réglages > Appareils > Accès complet."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ha eseguito l’accesso come %@. Una volta consentito, può fare tutto ciò che puoi fare in cmux su questo Mac. Per limitarlo, disattiva il suo Accesso completo in Impostazioni > Dispositivi."
+            "value": "Accesso eseguito come %@. Una volta consentito, controlla cmux su questo Mac e può fare tutto ciò che puoi fare tu. Limitalo in Impostazioni > Dispositivi > Accesso completo."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ としてサインインしています。許可すると、この Mac の cmux であなたができることをすべて行えるようになります。制限するには、設定 > デバイスでこの電話のフルアクセスをオフにしてください。"
+            "value": "%@ としてサインインしています。許可すると、この Mac の cmux を操作でき、あなたができることをすべて行えます。設定 > デバイス > フルアクセスで制限できます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "វាបានចូលជា %@។ នៅពេលអនុញ្ញាតហើយ វាអាចធ្វើអ្វីៗទាំងអស់ដែលអ្នកអាចធ្វើក្នុង cmux នៅលើ Mac នេះ។ ដើម្បីកំណត់វា សូមបិទ សិទ្ធិចូលពេញលេញ របស់វានៅក្នុង ការកំណត់ > ឧបករណ៍។"
+            "value": "បានចូលជា %@។ នៅពេលអនុញ្ញាតហើយ វាគ្រប់គ្រង cmux នៅលើ Mac នេះ ហើយអាចធ្វើអ្វីៗទាំងអស់ដែលអ្នកអាចធ្វើ។ កំណត់វានៅក្នុង ការកំណត់ > ឧបករណ៍ > សិទ្ធិចូលពេញលេញ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@(으)로 로그인되어 있습니다. 허용하면 이 Mac의 cmux에서 할 수 있는 모든 작업을 할 수 있습니다. 제한하려면 설정 > 기기에서 이 기기의 전체 접근을 끄세요."
+            "value": "%@(으)로 로그인되어 있습니다. 허용하면 이 Mac의 cmux를 제어하고 사용자가 할 수 있는 모든 작업을 할 수 있습니다. 설정 > 기기 > 전체 접근에서 제한하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Den er logget på som %@. Når den er tillatt, kan den gjøre alt du kan gjøre i cmux på denne Macen. Slå av Full tilgang for den under Innstillinger > Enheter for å begrense den."
+            "value": "Logget på som %@. Når den er tillatt, styrer den cmux på denne Macen og kan gjøre alt du kan. Begrens den under Innstillinger > Enheter > Full tilgang."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jest zalogowany jako %@. Po zezwoleniu może robić wszystko, co Ty możesz robić w cmux na tym Macu. Aby go ograniczyć, wyłącz mu Pełny dostęp w Ustawienia > Urządzenia."
+            "value": "Zalogowany jako %@. Po zezwoleniu steruje cmux na tym Macu i może robić wszystko, co Ty. Ogranicz go w Ustawienia > Urządzenia > Pełny dostęp."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ele está conectado como %@. Depois de permitido, poderá fazer tudo o que você pode fazer no cmux neste Mac. Para limitá-lo, desative o Acesso total dele em Ajustes > Dispositivos."
+            "value": "Conectado como %@. Depois de permitido, ele controla o cmux neste Mac e pode fazer tudo o que você pode. Limite-o em Ajustes > Dispositivos > Acesso total."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Выполнен вход как %@. После разрешения устройство сможет делать всё, что вы можете делать в cmux на этом Mac. Чтобы ограничить его, выключите для него «Полный доступ» в разделе Настройки > Устройства."
+            "value": "Выполнен вход как %@. После разрешения устройство управляет cmux на этом Mac и может делать всё, что можете вы. Ограничить его можно в разделе Настройки > Устройства > «Полный доступ»."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ลงชื่อเข้าใช้เป็น %@ เมื่ออนุญาตแล้ว จะทำได้ทุกอย่างที่คุณทำได้ใน cmux บน Mac เครื่องนี้ หากต้องการจำกัด ให้ปิด เข้าถึงเต็มรูปแบบ ของอุปกรณ์นี้ใน การตั้งค่า > อุปกรณ์"
+            "value": "ลงชื่อเข้าใช้เป็น %@ เมื่ออนุญาตแล้ว จะควบคุม cmux บน Mac เครื่องนี้และทำได้ทุกอย่างที่คุณทำได้ จำกัดได้ใน การตั้งค่า > อุปกรณ์ > เข้าถึงเต็มรูปแบบ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ olarak giriş yapmış. İzin verildiğinde bu Mac’teki cmux’ta yapabildiğiniz her şeyi yapabilir. Sınırlamak için Ayarlar > Aygıtlar’dan Tam erişimini kapatın."
+            "value": "%@ olarak giriş yapmış. İzin verildiğinde bu Mac’teki cmux’u kontrol eder ve yapabildiğiniz her şeyi yapabilir. Ayarlar > Aygıtlar > Tam erişim’den sınırlayın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Виконано вхід як %@. Після дозволу пристрій зможе робити все, що ви можете робити в cmux на цьому Mac. Щоб обмежити його, вимкніть для нього «Повний доступ» у розділі Параметри > Пристрої."
+            "value": "Виконано вхід як %@. Після дозволу пристрій керує cmux на цьому Mac і може робити все, що можете ви. Обмежити його можна в розділі Параметри > Пристрої > «Повний доступ»."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thiết bị đang đăng nhập là %@. Sau khi được cho phép, thiết bị có thể làm mọi điều bạn làm được trong cmux trên máy Mac này. Để giới hạn, hãy tắt Toàn quyền của thiết bị trong Cài đặt > Thiết bị."
+            "value": "Đang đăng nhập là %@. Sau khi được cho phép, thiết bị điều khiển cmux trên máy Mac này và làm được mọi điều bạn làm được. Giới hạn trong Cài đặt > Thiết bị > Toàn quyền."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "它以 %@ 的身份登录。允许后，它可以在这台 Mac 上的 cmux 中执行你能执行的任何操作。如需限制，请在“设置 > 设备”中关闭它的“完全访问”。"
+            "value": "以 %@ 的身份登录。允许后，它将控制这台 Mac 上的 cmux，可以执行你能执行的任何操作。可在“设置 > 设备 > 完全访问”中限制它。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "它以 %@ 的身分登入。允許後，它可以在這台 Mac 的 cmux 中執行你能執行的任何操作。如需限制，請在「設定 > 裝置」中關閉它的「完整存取」。"
+            "value": "以 %@ 的身分登入。允許後，它將控制這台 Mac 上的 cmux，可以執行你能執行的任何操作。可在「設定 > 裝置 > 完整存取」中限制它。"
           }
         }
       }

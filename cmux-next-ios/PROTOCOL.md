@@ -2200,7 +2200,7 @@ The phone's link line names the path: "WireGuard direct", "WireGuard relay
 
 When cmux is not running on a Mac (the person quit it, it crashed, or the Mac restarted and nobody
 opened it), a phone the person allowed on that Mac can start it in the background. The Mac setting
-**Let Your Phone Start cmux** (`mobile.startFromPhone`, off by default) turns it on; it applies only
+**Let Your Phone Start cmux** (`mobile.startFromPhone`, on by default since 2026-12-06) controls it; it applies only
 while `mobile.allowIPhoneConnections` is on and an account is signed in. Security: SECURITY.md
 "Starting cmux from a phone".
 
