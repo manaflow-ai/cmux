@@ -14,6 +14,10 @@ enum WorkspacesIndicatorMode: String, CaseIterable {
     case length
     /// Drawn by the app (`WorkspacesScrollKnob`).
     case app
+    /// The system's, of an empty scroll view over the list that is as long as all the list's
+    /// rows (`WorkspacesIndicatorProxy`): the system draws it and drags it, and the list keeps
+    /// its pages and its length.
+    case proxy
     /// The system's, on the list as long as its pages: the place in the pages held.
     case system
 
@@ -24,11 +28,11 @@ enum WorkspacesIndicatorMode: String, CaseIterable {
         UserDefaults.standard.string(forKey: DevSwitches.keyPrefix + "workspaces.knob").flatMap(Self.init(rawValue:)) ?? standard
     }
 
-    /// The mode in use. With VoiceOver on, an indicator the app draws gives way to the list's
-    /// own: VoiceOver reads and adjusts that one.
+    /// The mode in use. With VoiceOver on, an indicator that is not the list's own gives way to
+    /// the list's own: VoiceOver reads and adjusts that one.
     static var current: Self {
         let mode = chosen
-        if UIAccessibility.isVoiceOverRunning, mode == .app { return .system }
+        if UIAccessibility.isVoiceOverRunning, mode == .app || mode == .proxy { return .system }
         return mode
     }
 }

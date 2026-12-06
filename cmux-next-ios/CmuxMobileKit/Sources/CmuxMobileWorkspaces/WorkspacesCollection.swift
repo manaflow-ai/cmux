@@ -200,6 +200,9 @@ final class WorkspacesCollectionView: UICollectionView {
 
     /// The list's own scroll indicator while it takes a finger (`WorkspacesScrollKnob`).
     weak var ownIndicator: UIView?
+    /// The scroll view whose indicator stands in for the list's (`WorkspacesIndicatorProxy`): it
+    /// says itself which touches are its own.
+    weak var indicatorProxy: UIView?
 
     override func flashScrollIndicators() {
         if flashOwnIndicator?() == true { return }
@@ -212,6 +215,10 @@ final class WorkspacesCollectionView: UICollectionView {
         if let ownIndicator, !ownIndicator.isHidden, ownIndicator.isUserInteractionEnabled, ownIndicator.frame.contains(point),
            self.point(inside: point, with: event) {
             return ownIndicator
+        }
+        if let indicatorProxy, let hit = indicatorProxy.hitTest(convert(point, to: indicatorProxy), with: event),
+           self.point(inside: point, with: event) {
+            return hit
         }
         return super.hitTest(point, with: event)
     }
@@ -471,6 +478,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private var layout: WorkspacesListLayout?
     /// The list's scroll indicator, drawn by the app (`WorkspacesScrollKnob`).
     let knob = WorkspacesScrollKnob()
+    /// The system's indicator of an empty scroll view over the list (`devswitch.workspaces.knob`, `proxy`).
+    let proxy = WorkspacesIndicatorProxy()
     /// Whose scroll indicator the list shows, read with each model it is given.
     private(set) var indicatorMode = WorkspacesIndicatorMode.standard
     /// `WorkspacesIndicatorMode.length`: the room the layout keeps for the rows not held.
@@ -597,6 +606,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             // After every pass: the content's length is the layout's then (an apply, a row sized).
             self.askForPages()
             self.knob.place()
+            self.proxy.sync()
             self.measureRoomSoon()
             guard self.isLiveStructure, self.liveCompensation == .screenSpace else { return }
             self.settleShownCells(inLayout: true)
@@ -620,7 +630,16 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         knob.grabbed = { [weak self] in self?.actions?.scrollBegan?() }
         knob.pageOfRow = { [weak self] row in self?.actions?.pageOfRow?(row) ?? row / WorkspacesListPages.size }
         knob.ask = { [weak self] pages in self?.showPages(pages) }
-        view.flashOwnIndicator = { [weak self] in self?.knob.flash() ?? false }
+        proxy.attach(to: view)
+        view.indicatorProxy = proxy.view
+        proxy.geometry = { [weak self] in self?.knob.geometry() }
+        proxy.seek = { [weak self] place in self?.knob.seek(place) }
+        proxy.grabbed = { [weak self] in self?.actions?.scrollBegan?() }
+        proxy.refreshMode(indicatorMode == .proxy)
+        view.flashOwnIndicator = { [weak self] in
+            guard let self else { return false }
+            return self.knob.flash() || self.proxy.flash()
+        }
         #if DEBUG
         ListApplyProbe.shared.shownRows["workspaces"] = { [weak self] in self?.shownRowsForProbe() ?? [] }
         ListApplyProbe.shared.listView["workspaces"] = { [weak view] in view }
@@ -734,6 +753,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         self.actions = actions
         indicatorMode = WorkspacesIndicatorMode.current
         knob.refreshMode()
+        proxy.refreshMode(indicatorMode == .proxy)
         configureRefresh(actions.refresh != nil)
         // Rows coming or going animate; a live reorder or a content change does not.
         if let previous = self.membershipKey, previous != membershipKey { pendingAnimated = true }
@@ -2103,6 +2123,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// held with `system`.
     private func seekForBench(_ place: CGFloat) {
         guard indicatorMode != .app else { return knob.seek(place) }
+        guard indicatorMode != .proxy else { return proxy.moveForBench(place) }
         guard let collectionView else { return }
         let lowest = -collectionView.adjustedContentInset.top
         let highest = max(lowest, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
@@ -2119,6 +2140,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         var drawn: (y: CGFloat, h: CGFloat, a: CGFloat)?
         if indicatorMode == .app {
             drawn = knob.drawn.map { ($0.y - view.bounds.minY, $0.length, $0.alpha) }
+        } else if indicatorMode == .proxy {
+            drawn = proxy.drawn.map { ($0.y, $0.length, $0.alpha) }
         } else {
             for sub in view.subviews where sub.bounds.height > sub.bounds.width && String(describing: type(of: sub)).contains("ScrollIndicator") {
                 drawn = (sub.frame.minY - view.bounds.minY, sub.frame.height, sub.alpha)
@@ -2398,6 +2421,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         pullToRefresh?.scrolled()
         sweepLeavingCopies(now: lastScrolled)
         knob.scrolled(byFinger: fingerMoves(scrollView))
+        proxy.listScrolled(byFinger: fingerMoves(scrollView))
         fillUnderScreen()
     }
 
