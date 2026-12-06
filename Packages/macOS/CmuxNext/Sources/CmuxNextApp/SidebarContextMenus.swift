@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAgentLanes
 import CmuxNextDesign
 import CmuxNextSettings
 import CmuxNextSidebar
@@ -99,8 +100,9 @@ enum SidebarContextMenus {
             menu.themeRows(in: scope)
             return menu
         case .priorityChat(let id):
-            // A Priority row: the actions its hover buttons run, on its chat.
-            return registry.makeContextMenu(for: .priorityRow, target: SidebarPriorityRowActions.target(id)).themeRows(in: scope)
+            let menu = registry.makeContextMenu(for: .priorityRow, target: SidebarPriorityRowActions.target(id))
+            ChatTriageActions.enrichPriorityChatMenu(menu, id: id, snoozeActionID: SidebarPriorityRowActions.snooze, chats: .app, window: services.windows.active?.window)
+            return menu.themeRows(in: scope)
         case .layoutItem, .layoutSection:
             return nil
         }

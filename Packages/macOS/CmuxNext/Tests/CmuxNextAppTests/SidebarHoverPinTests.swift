@@ -62,9 +62,33 @@ import Testing
         #expect(row.pinButton.label == CmuxNextSidebar.Strings.pinWorkspace, "the hover pin reads \(row.pinButton.label)")
         #expect(row.pinButton.accessibilityPerformPress(), "the hover pin did not press")
         #expect(pins.toggled == [id], "the hover pin ran \(pins.toggled), not Pin Workspace on \(id.rawValue)")
-        // It sits left of the more button and clear of the close, and the title gives way to it.
+        // Pin sits on the LEFT side of the row, clear of the title, freeing the right side for trailing actions.
+        #expect(row.pinButton.frame.midX < row.bounds.midX, "the pin \(row.pinButton.frame) is not on the left of \(row.bounds)")
+        #expect(row.pinButton.frame.maxX <= row.title.frame.minX + 0.5, "the left pin overlaps the title")
         #expect(row.pinButton.frame.maxX <= row.moreButton.frame.minX + 0.5, "the pin overlaps the more button")
         #expect(!row.pinButton.frame.intersects(row.closeButton.frame), "the pin overlaps the close")
+    }
+
+    @Test func aWorkspaceRowWithAnIconReplacesItsIconInPlaceWithTheLeftPin() throws {
+        Motion.reduceMotionOverride = true
+        defer { Motion.reduceMotionOverride = nil }
+        let pins = Pins(pinned: [])
+        defer { pins.harness.close() }
+        let id = SidebarHomePinnedDragHarness.loose[0]
+        let row = try pins.row(id, hovered: false)
+        row.iconKind = .symbol("terminal")
+        row.needsLayout = true
+        row.layoutSubtreeIfNeeded()
+        let restTitleFrame = row.title.frame
+        let hovered = try pins.row(id, hovered: true)
+        hovered.iconKind = .symbol("terminal")
+        hovered.needsLayout = true
+        hovered.layoutSubtreeIfNeeded()
+        hovered.updateLayer()
+        #expect(Self.shows(hovered.pinButton), "the icon row offers no pin on hover")
+        #expect(hovered.pinButton.frame.midX < hovered.bounds.midX, "the pin is not on the left")
+        #expect(hovered.icon.alphaValue < 0.01, "the leading icon still draws under the left pin")
+        #expect(hovered.title.frame == restTitleFrame, "an icon row's title shifted on hover")
     }
 
     @Test func aPinnedRowOffersUnpinOnHover() throws {

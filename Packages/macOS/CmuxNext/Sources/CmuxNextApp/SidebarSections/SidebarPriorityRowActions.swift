@@ -39,28 +39,16 @@ struct SidebarPriorityRowActions {
     /// The target a hover button and the row's menu pass.
     static func target(_ chat: String) -> ActionTargetRef { ActionTargetRef(kind: .agentChat, id: chat) }
 
-    /// A row button's action and chat; nil for the view's own choices (open, fold, bell, drag, answer).
+    /// A row button's action and chat; nil for the view's own choices.
     static func route(_ action: SidebarPriorityAction) -> (ActionID, String)? {
-        switch action {
-        case .markRead(let id): (Self.markRead, id)
-        case .togglePin(let id): (Self.togglePin, id)
-        case .snooze(let id): (Self.snooze, id)
-        case .archive(let id): (Self.archive, id)
-        case .restore(let id): (Self.restore, id)
-        case .open, .setCollapsed, .toggleShown, .place, .answer, .setFilter, .markAllRead, .openArchived, .setArchivedFolded,
-             .showMoreArchived: nil
-        }
+        ChatTriageActions.route(action, markRead: Self.markRead, togglePin: Self.togglePin,
+                                snooze: Self.snooze, archive: Self.archive, restore: Self.restore)
     }
 
-    /// Runs a row button's action through the registry, as its menu row does.
-    static func perform(_ action: SidebarPriorityAction, in registry: ActionRegistry) {
-        guard let (id, chat) = route(action) else { return }
-        // Restore is new to the Rust action catalog; until the app's pinned FFI catalog lists it
-        // (docs/ci/app-ffi-release.md), the Archived fold's button restores straight through the chats.
-        if id == Self.restore, registry.action(for: id) == nil {
-            _ = AgentPriorityChats.app.restore(chat)
-            return
-        }
+    static func perform(_ action: SidebarPriorityAction, in registry: ActionRegistry,
+                        chats: AgentPriorityChats = .app, window: NSWindow? = nil, toasts: CmuxToastCenter = .shared) {
+        guard let (id, chat) = route(action) else { return ChatTriageActions.performTriage(action, chats: chats, window: window, toasts: toasts) }
+        if id == Self.restore, registry.action(for: id) == nil { _ = chats.restore(chat); return }
         registry.perform(id, invocation: ActionInvocation(target: target(chat), origin: .user))
     }
 

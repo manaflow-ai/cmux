@@ -143,6 +143,7 @@ pub(crate) enum PrState {
 pub(crate) struct Facts {
     pub archived: bool,
     pub never: bool,
+    pub snoozed: bool,
     /// [`UNSETTLED_TAG`]'s pull request count.
     pub held_at: Option<usize>,
     pub pull_requests: Vec<String>,
@@ -159,6 +160,7 @@ impl Facts {
         Self {
             archived: tag(ARCHIVED_TAG).is_some(),
             never: tag(OVERRIDE_TAG) == Some(NEVER),
+            snoozed: super::snooze::is_actively_snoozed(m, now),
             held_at: tag(UNSETTLED_TAG).and_then(|v| v.parse().ok()),
             pull_requests: m.pull_requests.clone(),
             last_activity_ms: m.updated_at,
@@ -199,13 +201,16 @@ pub(crate) fn decide(
             }
         }
     }
+    if facts.snoozed {
+        return None;
+    }
     let idle = rules.idle_ms?;
     (now_ms >= facts.last_activity_ms.saturating_add(idle)).then_some(Reason::Idle)
 }
 
 /// When the chat's idle days end, if the idle rule is on and it may settle.
 pub(crate) fn idle_due_at(rules: &Rules, facts: &Facts) -> Option<u64> {
-    if !facts.eligible(rules) {
+    if !facts.eligible(rules) || facts.snoozed {
         return None;
     }
     rules.idle_ms.map(|idle| facts.last_activity_ms.saturating_add(idle))
@@ -494,7 +499,15 @@ impl Hub {
                 let mut set = serde_json::Map::new();
                 set.insert(ARCHIVED_TAG.into(), Value::String(now_ms().to_string()));
                 set.insert(SETTLED_TAG.into(), Value::String(reason.as_str().into()));
-                Some((set, vec![UNSETTLED_TAG.to_owned()]))
+                Some((
+                    set,
+                    vec![
+                        UNSETTLED_TAG.to_owned(),
+                        super::snooze::SNOOZED_UNTIL_TAG.to_owned(),
+                        super::snooze::SNOOZED_AT_TAG.to_owned(),
+                        super::snooze::SNOOZE_WOKE_AT_TAG.to_owned(),
+                    ],
+                ))
             },
             None,
         )?;
@@ -505,6 +518,71 @@ impl Hub {
             tracing::info!(session = %session.id, reason = reason.as_str(), "chat settled");
         }
         Ok(settled)
+    }
+
+    /// Settles `session` manually (`Reason::Manual`): archived with `settled=manual` and any
+    /// active snooze cleared. Idempotent when already settled.
+    pub(crate) fn settle_manual(&self, session: &Session) -> Result<bool, RpcError> {
+        let now = now_ms();
+        let settled = self.update_tags_answered(
+            session,
+            |m| {
+                let already = m.tags.contains_key(ARCHIVED_TAG)
+                    && m.tags.contains_key(SETTLED_TAG)
+                    && !m.tags.contains_key(super::snooze::SNOOZED_UNTIL_TAG);
+                if already {
+                    return None;
+                }
+                let mut set = serde_json::Map::new();
+                let since = m
+                    .tags
+                    .get(ARCHIVED_TAG)
+                    .filter(|t| t.expires_at.is_none_or(|e| e > now))
+                    .map(|t| t.value.clone())
+                    .unwrap_or_else(|| now.to_string());
+                set.insert(ARCHIVED_TAG.into(), Value::String(since));
+                set.insert(SETTLED_TAG.into(), Value::String(Reason::Manual.as_str().into()));
+                Some((
+                    set,
+                    vec![
+                        UNSETTLED_TAG.to_owned(),
+                        super::snooze::SNOOZED_UNTIL_TAG.to_owned(),
+                        super::snooze::SNOOZED_AT_TAG.to_owned(),
+                        super::snooze::SNOOZE_WOKE_AT_TAG.to_owned(),
+                    ],
+                ))
+            },
+            None,
+        )?;
+        if settled {
+            tracing::info!(session = %session.id, reason = "manual", "chat settled");
+        }
+        Ok(settled)
+    }
+
+    /// Sets or removes the per-chat `autoSettle=never` override (`_acpmux/auto_settle`).
+    pub(crate) fn set_auto_settle_override(
+        &self,
+        session: &Session,
+        never: bool,
+    ) -> Result<bool, RpcError> {
+        self.update_tags_answered(
+            session,
+            |m| {
+                let is_never = m.tags.get(OVERRIDE_TAG).is_some_and(|t| t.value == NEVER);
+                if is_never == never {
+                    return None;
+                }
+                if never {
+                    let mut set = serde_json::Map::new();
+                    set.insert(OVERRIDE_TAG.into(), Value::String(NEVER.into()));
+                    Some((set, vec![]))
+                } else {
+                    Some((serde_json::Map::new(), vec![OVERRIDE_TAG.to_owned()]))
+                }
+            },
+            None,
+        )
     }
 
     /// Unarchives `session`: it loses its reason, if settled, and keeps how many pull requests it

@@ -6,59 +6,59 @@ use std::io::IsTerminal;
 use std::sync::Arc;
 
 pub(super) fn handles(cmd: &Command) -> bool {
-    matches!(
-        cmd,
-        Command::Dispatch(..)
-            | Command::Bg(..)
-            | Command::Notices { .. }
-            | Command::Open(..)
-            | Command::OpenTab(..)
-            | Command::Briefs(..)
-            | Command::Wait { .. }
-            | Command::Ensure { .. }
-            | Command::Continue(..)
-            | Command::History { .. }
-            | Command::Search { .. }
-            | Command::SessionSearch(..)
-            | Command::TagCmd { .. }
-            | Command::UnsettleCmd { .. }
-            | Command::Archive { .. }
-            | Command::AuditExport(..)
-            | Command::Unarchive { .. }
-            | Command::RulesCmd { .. }
-            | Command::Compare { .. }
-            | Command::Preset { .. }
-            | Command::Models { .. }
-            | Command::WarmHome(..)
-            | Command::SpareShapes
-            | Command::Reload
-            | Command::Schema
-            | Command::Defaults { .. }
-            | Command::Skill
-            | Command::Last { .. }
-            | Command::LastMessage { .. }
-            | Command::Pending
-            | Command::Ls(..)
-            | Command::New(..)
-            | Command::Send { .. }
-            | Command::Inbox(..)
-            | Command::Listen { .. }
-            | Command::Deliver { .. }
-            | Command::Chats(..)
-            | Command::Board
-            | Command::Process(..)
-            | Command::Gc { .. }
-            | Command::Worktree(..)
-            | Command::Care(..)
-            | Command::Fetch(..)
-            | Command::Group(..)
-            | Command::Account(..)
-            | Command::ShareHost(..)
-            | Command::Attach { .. }
-            | Command::ResumeHere { .. }
-            | Command::Tail { .. }
-            | Command::Info { .. }
-    )
+    crate::cli::triage::handles(cmd)
+        || matches!(
+            cmd,
+            Command::Dispatch(..)
+                | Command::Bg(..)
+                | Command::Notices { .. }
+                | Command::Open(..)
+                | Command::OpenTab(..)
+                | Command::Briefs(..)
+                | Command::Wait { .. }
+                | Command::Ensure { .. }
+                | Command::Continue(..)
+                | Command::History { .. }
+                | Command::Search { .. }
+                | Command::SessionSearch(..)
+                | Command::TagCmd { .. }
+                | Command::Archive { .. }
+                | Command::AuditExport(..)
+                | Command::Unarchive { .. }
+                | Command::RulesCmd { .. }
+                | Command::Compare { .. }
+                | Command::Preset { .. }
+                | Command::Models { .. }
+                | Command::WarmHome(..)
+                | Command::SpareShapes
+                | Command::Reload
+                | Command::Schema
+                | Command::Defaults { .. }
+                | Command::Skill
+                | Command::Last { .. }
+                | Command::LastMessage { .. }
+                | Command::Pending
+                | Command::Ls(..)
+                | Command::New(..)
+                | Command::Send { .. }
+                | Command::Inbox(..)
+                | Command::Listen { .. }
+                | Command::Deliver { .. }
+                | Command::Chats(..)
+                | Command::Board
+                | Command::Process(..)
+                | Command::Gc { .. }
+                | Command::Worktree(..)
+                | Command::Care(..)
+                | Command::Fetch(..)
+                | Command::Group(..)
+                | Command::Account(..)
+                | Command::ShareHost(..)
+                | Command::Attach { .. }
+                | Command::ResumeHere { .. }
+                | Command::Tail { .. }
+                | Command::Info { .. }
+        )
 }
 
 pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> Result<()> {
@@ -181,8 +181,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             orchestrate::tag(connect(true).await?, &session, assignments, remove, ttl, json_out)
                 .await
         }
-        Command::UnsettleCmd { session } => {
-            orchestrate::unsettle(connect(true).await?, &session, json_out).await
+        cmd if crate::cli::triage::handles(&cmd) => {
+            crate::cli::triage::run(connect(true).await?, cmd, json_out).await
         }
         Command::Archive { sessions } => {
             crate::cli::archive::run(connect(true).await?, sessions, true, json_out).await

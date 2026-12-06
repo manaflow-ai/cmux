@@ -29,11 +29,18 @@ final class SidebarPriorityPanelView: NSView {
     let document = FlippedDocument()
     /// The drawn rows (`drawnIndices`), never one per chat.
     var rows: [String: SidebarPriorityRowView] = [:]
-    /// The Archived fold under the rows (`panel.archived`): its header, the open fold's chat rows and its Show More.
+    /// The Snoozed fold under active rows (`panel.snoozed`): header + rows while unfolded.
+    let snoozedHeader = SidebarSectionHeaderView()
+    var snoozedRows: [String: SidebarSnoozedChatRowView] = [:]
+    /// The Done fold under Snoozed (`panel.done`): settled chats, folded by default.
+    let doneHeader = SidebarSectionHeaderView()
+    var doneRows: [String: SidebarArchivedChatRowView] = [:]
+    let doneMore = SidebarArchivedChatRowView(mode: .done)
+    /// The Archived fold under Done (`panel.archived`): its header, the open fold's chat rows and its Show More.
     /// Folded it holds no chat row.
     let archivedHeader = SidebarSectionHeaderView()
     private(set) var archivedRows: [String: SidebarArchivedChatRowView] = [:]
-    let archivedMore = SidebarArchivedChatRowView()
+    let archivedMore = SidebarArchivedChatRowView(mode: .archived)
     /// Rows that left and still close their slot; they go when their move ends. They take no clicks
     /// (`FlippedDocument.hitTest`), so a right-click there opens no menu for a chat that left.
     private var closing: [SidebarPriorityRowView] = []
@@ -81,15 +88,7 @@ final class SidebarPriorityPanelView: NSView {
         scroll.contentView.drawsBackground = false
         scroll.documentView = document
         document.passesThrough = { [weak self] view in self?.closing.contains { $0 === view } ?? false }
-        archivedHeader.onPress = { [weak self] in
-            guard let self else { return }
-            self.onAction?(.setArchivedFolded(!self.panel.archived.folded))
-        }
-        archivedMore.onAction = { [weak self] action in self?.onAction?(action) }
-        archivedHeader.isHidden = true
-        archivedMore.isHidden = true
-        document.addSubview(archivedHeader)
-        document.addSubview(archivedMore)
+        mountTriageFolds()
         SystemScrollers.followThin(scroll, scrollOnly: true)
         empty.isHidden = true
         filterBar.isHidden = true
@@ -115,7 +114,7 @@ final class SidebarPriorityPanelView: NSView {
     private var showsFilterBar: Bool { panel.filters != nil && !panel.collapsed }
     private var contentHeight: CGFloat {
         guard !panel.collapsed else { return 0 }
-        return rowsHeight + Self.archivedHeight(panel.archived)
+        return rowsHeight + Self.triageFoldsHeight(panel)
     }
 
     /// The ranked rows' height, or the empty line's.
@@ -124,8 +123,7 @@ final class SidebarPriorityPanelView: NSView {
         return tops.last ?? 0
     }
 
-    /// The Archived fold's height: nothing while no chat is archived, else its header, the open fold's rows and its
-    /// Show More row.
+    /// A Done or Archived fold's height: nothing while empty, else its header, open rows and Show More row.
     static func archivedHeight(_ archived: SidebarArchivedChats) -> CGFloat {
         guard archived.isVisible else { return 0 }
         let rows = archived.rows.count + (archived.hiddenCount > 0 ? 1 : 0)
@@ -163,7 +161,7 @@ final class SidebarPriorityPanelView: NSView {
         updateTicker()
         // `tops` holds every row's height, so a row that grew or a count that changed moves it.
         if old.collapsed != panel.collapsed || oldTops != tops || (old.filters == nil) != (panel.filters == nil)
-            || Self.archivedHeight(old.archived) != Self.archivedHeight(panel.archived) {
+            || Self.triageFoldsHeight(old) != Self.triageFoldsHeight(panel) {
             onHeightChange?()
         }
         needsLayout = true
@@ -226,9 +224,8 @@ final class SidebarPriorityPanelView: NSView {
             slidingOut.insert(id)
             targets.append((row, slotFrame(index, width: width)))
         }
-        let archivedTop = panel.entries.isEmpty ? SidebarDensityTokens.rowHeight : tops.last ?? 0
-        document.frame = NSRect(x: 0, y: 0, width: width, height: archivedTop + Self.archivedHeight(panel.archived))
-        placeArchived(top: archivedTop, width: width)
+        let foldsTop = panel.entries.isEmpty ? SidebarDensityTokens.rowHeight : tops.last ?? 0
+        placeTriageFolds(from: foldsTop, width: width)
         placed = (tops, places)
         // The held row stays under the pointer while another chat's text updates: only a re-rank or a
         // height change moves it, and those cancel the drag first (`show`).
@@ -297,7 +294,7 @@ final class SidebarPriorityPanelView: NSView {
 
     /// Lays out the Archived fold from `top`: its header "Archived (N)", then, open, the newest archives and Show More.
     /// It does not move on the rows' spring: it sits under them and moves with the document.
-    private func placeArchived(top: CGFloat, width: CGFloat) {
+    func placeArchived(top: CGFloat, width: CGFloat) {
         let archived = panel.archived, height = SidebarArchivedChatRowView.height
         archivedHeader.isHidden = !archived.isVisible || panel.collapsed
         archivedHeader.configure(title: Strings.archivedFold(archived.count), collapsed: archived.folded)

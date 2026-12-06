@@ -288,7 +288,7 @@ pub enum SessionCmd {
         #[arg(long)]
         since: Option<String>,
     },
-    /// Settle a chat now: archived, off every list, on the Settled shelf (`hub/auto_settle.rs`).
+    /// Settle a chat now: archived, off every list, on the Done/Settled shelf (`hub/auto_settle.rs`).
     Settle { session: String },
     /// Bring a settled (or archived) chat back to the lists.
     Unsettle { session: String },
@@ -298,6 +298,18 @@ pub enum SessionCmd {
         #[arg(value_enum)]
         mode: AutoSettleMode,
     },
+    /// Hide a chat until a time (`1h`, `tonight`, `tomorrow`, `next-week`, `until-needed`,
+    /// duration like `30m`, RFC 3339, or Unix ms) or until the agent needs you (`hub/snooze.rs`).
+    Snooze {
+        session: String,
+        /// Preset (`1h`, `tonight`, `tomorrow`, `next-week`, `until-needed`), duration (`30m`,
+        /// `2h`), RFC 3339 timestamp, or Unix ms. Defaults to `1h`.
+        #[arg(long, default_value = "1h")]
+        until: String,
+    },
+    /// Wake a snoozed chat immediately and return it to the active list.
+    #[command(alias = "wake-snooze")]
+    Unsnooze { session: String },
     /// Label a session: key=value pairs, `--remove key`, `--ttl seconds`.
     Tag {
         session: String,

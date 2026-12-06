@@ -102,10 +102,11 @@ extension SidebarPriorityPanelView: VisibleRowsList {
         drag(row, offset: dragPointerOffset, ended: false)
     }
 
-    /// A chip says minutes: one redraw a minute while a row works, none otherwise.
+    /// A chip says minutes: one redraw a minute while a row works or a timed snooze row shows, none otherwise.
     func updateTicker() {
         let working = !panel.collapsed && panel.entries.contains { if case .working = $0.state { true } else { false } }
-        guard working else { return ticker.cancel() }
+        let timedSnooze = !panel.collapsed && !panel.snoozed.folded && panel.snoozed.rows.contains { !$0.untilNeeded }
+        guard working || timedSnooze else { return ticker.cancel() }
         ticker.scheduleIfIdle(after: .seconds(60)) { @MainActor [weak self] in
             guard let self else { return }
             self.tick(now: Date())
@@ -113,9 +114,10 @@ extension SidebarPriorityPanelView: VisibleRowsList {
         }
     }
 
-    /// Redraws the drawn rows whose working time reads differently at `now`; the others are not touched.
+    /// Redraws the drawn rows whose working time or snooze countdown reads differently at `now`; the others are not touched.
     func tick(now: Date) {
         for row in rows.values where row.tick(now: now) { listWork.configured() }
+        for row in snoozedRows.values where row.tick(now: now) { listWork.configured() }
     }
 }
 

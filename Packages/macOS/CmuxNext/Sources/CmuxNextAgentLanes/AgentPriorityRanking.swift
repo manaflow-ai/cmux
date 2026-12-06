@@ -24,7 +24,7 @@ public nonisolated struct AgentPriorityRanking: Sendable {
     public static func needingInput(_ waiting: [AgentActivityLane], marks: AgentPriorityMarks.State, now: Date) -> [AgentActivityLane] {
         waiting.filter { lane in
             lane.state == .input && !marks.archived.contains(lane.id)
-                && !marks.isSnoozed(lane.id, stamp: AgentPriorityMarks.stamp(lane), now: now)
+                && !marks.isLaneSnoozed(lane, now: now)
         }.sorted { a, b in
             let pinnedA = marks.pinned.contains(a.id), pinnedB = marks.pinned.contains(b.id)
             if pinnedA != pinnedB { return pinnedA }
@@ -51,7 +51,7 @@ public nonisolated struct AgentPriorityRanking: Sendable {
 
     private static func listed(_ lanes: [AgentActivityLane], marks: AgentPriorityMarks.State, now: Date) -> [AgentActivityLane] {
         lanes.filter { lane in
-            !marks.archived.contains(lane.id) && !marks.isSnoozed(lane.id, stamp: AgentPriorityMarks.stamp(lane), now: now)
+            !marks.archived.contains(lane.id) && !marks.isLaneSnoozed(lane, now: now)
         }.sorted { a, b in
             let pinnedA = marks.pinned.contains(a.id), pinnedB = marks.pinned.contains(b.id)
             if pinnedA != pinnedB { return pinnedA }
@@ -78,14 +78,18 @@ public nonisolated struct AgentPriorityRanking: Sendable {
                         machine: (AgentActivityLane) -> String? = { $0.peer }) -> [SidebarPriorityEntry] {
         let ranked = lanes.compactMap { lane -> (entry: SidebarPriorityEntry, tier: Int, since: Date)? in
             let stamp = AgentPriorityMarks.stamp(lane)
-            guard !marks.archived.contains(lane.id), !marks.isSnoozed(lane.id, stamp: stamp, now: now) else { return nil }
+            guard !marks.archived.contains(lane.id), !marks.isLaneSnoozed(lane, now: now) else { return nil }
             let read = marks.read[lane.id] == stamp
             let pinned = marks.pinned.contains(lane.id)
             let state = Self.state(lane, read: read, failingChecks: failingChecks.contains(lane.id))
             let kept = pinned || marks.placed[lane.id] != nil
             if state == .idle, !kept, let since = lane.since, now.timeIntervalSince(since) > idleHorizon { return nil }
+            let unread = lane.unread && !read
+            let woke = lane.snoozeWokeAt != nil && unread
+            let neverSettle = marks.neverSettle[lane.id] ?? lane.neverSettle
             let entry = SidebarPriorityEntry(id: lane.id, title: lane.title, project: lane.project, machine: machine(lane),
-                                             preview: Self.preview(lane), state: state, unread: lane.unread && !read, pinned: pinned,
+                                             preview: Self.preview(lane), state: state, unread: unread, pinned: pinned,
+                                             wokeFromSnooze: woke, neverSettle: neverSettle,
                                              brand: SidebarItemInfo.agentBrand(forHarness: lane.harness),
                                              agentColor: SidebarItemInfo.stableAgentColor(for: lane.id))
             return (entry, Self.tier(state), lane.since ?? .distantPast)
@@ -111,8 +115,15 @@ public nonisolated struct AgentPriorityRanking: Sendable {
         let changes = lanes.compactMap { lane -> Date? in
             guard !marks.archived.contains(lane.id) else { return nil }
             let stamp = AgentPriorityMarks.stamp(lane)
-            // A snooze on the chat's current state ends; one on an older state no longer applies.
-            if let snooze = marks.snoozed[lane.id], snooze.stamp == stamp, snooze.until > now { return snooze.until }
+            // A snooze on the chat's current state ends (local mark or daemon tag).
+            if !marks.woken.contains(lane.id) {
+                if let snooze = marks.snoozed[lane.id], snooze.stamp == stamp, !snooze.untilNeeded, snooze.until > now {
+                    return snooze.until
+                }
+                if let until = lane.snoozedUntil, !lane.snoozedUntilNeeded, until > now {
+                    return until
+                }
+            }
             let state = Self.state(lane, read: marks.read[lane.id] == stamp, failingChecks: failingChecks.contains(lane.id))
             guard !marks.pinned.contains(lane.id), marks.placed[lane.id] == nil, state == .idle else { return nil }
             return lane.since?.addingTimeInterval(idleHorizon)

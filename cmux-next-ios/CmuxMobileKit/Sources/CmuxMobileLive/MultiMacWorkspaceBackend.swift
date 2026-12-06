@@ -240,6 +240,15 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     public func setAgentChatArchived(_ chat: AgentChatListing, archived: Bool, on macID: String) async throws -> AgentChatListing {
         try await backend(macID).setAgentChatArchived(chat, archived: archived, on: macID)
     }
+    public func snoozeAgentChat(_ chat: AgentChatListing, until: String?, on macID: String) async throws -> AgentChatListing {
+        try await backend(macID).snoozeAgentChat(chat, until: until, on: macID)
+    }
+    public func setAgentChatSettled(_ chat: AgentChatListing, settled: Bool, on macID: String) async throws -> AgentChatListing {
+        try await backend(macID).setAgentChatSettled(chat, settled: settled, on: macID)
+    }
+    public func setAgentChatNeverSettle(_ chat: AgentChatListing, never: Bool, on macID: String) async throws -> AgentChatListing {
+        try await backend(macID).setAgentChatNeverSettle(chat, never: never, on: macID)
+    }
     public func openChatFolderInTerminal(_ tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab {
         try await backend(workspace.macID).openChatFolderInTerminal(tab, in: workspace)
     }
