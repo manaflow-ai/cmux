@@ -386,6 +386,9 @@ jobs:
       - name: Set up Bun
         if: inputs.setup == 'webviews' || inputs.setup == 'playwright'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         with:
           bun-version: ${{ steps.bun-pin.outputs.version }}
 
@@ -583,7 +586,7 @@ jobs:
           rm -rf -- "$FAST_CHECKS_OUT"
           mkdir -p -- "$FAST_CHECKS_OUT"
           python3 - <<'PY'
-          import hashlib, json, os, pathlib, shlex, signal, subprocess, time
+          import hashlib, json, os, pathlib, shlex, signal, subprocess, sys, time
           root = pathlib.Path.cwd().resolve()
           directory = (root / os.environ['FAST_CHECKS_DIRECTORY']).resolve()
           directory.relative_to(root)
@@ -641,11 +644,27 @@ jobs:
                   raise SystemExit(refused)
           started_at = time.time()
           start = time.monotonic()
+          def child_env():
+              # tsc of webviews/ passes V8's default ~4 GB heap: size it from the runner's RAM (3/4, floor 4096 MB)
+              env = dict(os.environ)
+              opts = env.get('NODE_OPTIONS', '')
+              if 'max-old-space-size' not in opts:
+                  try:
+                      if sys.platform == 'darwin':
+                          mem = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize'], text=True)) // 1048576
+                      else:
+                          mem = next(int(l.split()[1]) // 1024 for l in open('/proc/meminfo') if l.startswith('MemTotal:'))
+                  except Exception:
+                      mem = 0
+                  opts = (opts + ' ' if opts else '') + '--max-old-space-size=%d' % max(4096, mem * 3 // 4)
+              env['NODE_OPTIONS'] = opts
+              return env
+
           command = subprocess.Popen(
               ['timeout', '--signal=TERM', '--kill-after=30s',
                os.environ['FAST_CHECKS_TIMEOUT'] + 's', 'bash', '-c',
                command_text],
-              cwd=directory, start_new_session=True)
+              cwd=directory, env=child_env(), start_new_session=True)
           command_pgid = command.pid
           try:
               code = command.wait()
@@ -867,7 +886,7 @@ jobs:
           rm -rf -- "$FAST_CHECKS_OUT"
           mkdir -p -- "$FAST_CHECKS_OUT"
           python3 - <<'PY'
-          import hashlib, json, os, pathlib, signal, subprocess, time
+          import hashlib, json, os, pathlib, signal, subprocess, sys, time
           root = pathlib.Path.cwd().resolve()
           directory = (root / os.environ['FAST_CHECKS_DIRECTORY']).resolve()
           directory.relative_to(root)
@@ -877,8 +896,24 @@ jobs:
           started_at = time.time()
           start = time.monotonic()
           command_text = os.environ['FAST_CHECKS_COMMAND']
+          def child_env():
+              # tsc of webviews/ passes V8's default ~4 GB heap: size it from the runner's RAM (3/4, floor 4096 MB)
+              env = dict(os.environ)
+              opts = env.get('NODE_OPTIONS', '')
+              if 'max-old-space-size' not in opts:
+                  try:
+                      if sys.platform == 'darwin':
+                          mem = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize'], text=True)) // 1048576
+                      else:
+                          mem = next(int(l.split()[1]) // 1024 for l in open('/proc/meminfo') if l.startswith('MemTotal:'))
+                  except Exception:
+                      mem = 0
+                  opts = (opts + ' ' if opts else '') + '--max-old-space-size=%d' % max(4096, mem * 3 // 4)
+              env['NODE_OPTIONS'] = opts
+              return env
+
           command = subprocess.Popen(['bash', '-c', command_text],
-                                     cwd=directory, start_new_session=True)
+                                     cwd=directory, env=child_env(), start_new_session=True)
           command_pgid = command.pid
           timed_out = False
           try:

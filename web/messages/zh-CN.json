@@ -219,7 +219,8 @@
     "footer": "访问权限由 cmux 管理。"
   },
   "common": {
-    "downloadForMac": "下载 Mac 版",
+    "downloadAccessibleName": "下载 Mac 版",
+    "download": "下载",
     "viewOnGitHub": "在 GitHub 上查看",
     "closeMenu": "关闭菜单",
     "openMenu": "打开菜单",
@@ -5776,13 +5777,5 @@
     "unavailableTitle": "无法确认你的登录",
     "unavailableBody": "我们的登录服务繁忙。请等待几秒钟后再次打开邀请。你无需重新登录。",
     "retry": "重试"
-  },
-  "analyticsConsent": {
-    "label": "分析",
-    "message": "我们可以使用分析来了解网站的使用情况吗？除非你允许，否则不会收集任何信息，也不会设置分析 Cookie。",
-    "privacy": "隐私政策",
-    "accept": "允许",
-    "decline": "不用了",
-    "settings": "分析设置"
   }
 }

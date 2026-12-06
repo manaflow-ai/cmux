@@ -17,7 +17,11 @@ name: cmux NEXT tip suite dispatcher (Swift, daemon)
 #   - a new tip runs only when the diff since the last green tip suite (else
 #     the newest red one) reaches swift-test, by cmux-next's own router
 #     (scripts/ci/cmux_next_route.py on the tip), or when there is no such run
-#     or it is not an ancestor. Every verdict comes from the swift-test job.
+#     or it is not an ancestor. Every verdict comes from the swift-test job;
+#   - the run takes first the test suites whose files changed since the newest
+#     tip suite verdict (input tip_priority_suites, cmux-next's
+#     SWIFT_PRIORITY_FILTER), so new tests run in its first minutes even when
+#     the broad pass spills its later shards.
 #
 # The daemon suite does the same for daemon-test (2026-10-30: a feat-cmux-next push never runs it,
 # so the base had no "cmux-next daemon tests" verdict for hours and no pull request's daemon red
@@ -96,6 +100,7 @@ jobs:
             core.setOutput('action', p.action);
             core.setOutput('tip', p.tip);
             core.setOutput('base', p.base);
+            core.setOutput('since', p.since || '');
 
       # Only the router's inputs: its scripts, the package manifests, the target
       # graph and the test sources it looks suites up in. Blobs come on demand.
@@ -143,11 +148,13 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           TIP: ${{ steps.plan.outputs.tip }}
+          SINCE: ${{ steps.plan.outputs.since }}
           SUITE: ${{ matrix.suite }}
         with:
           script: |
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core });
             const { dispatch } = require(`${process.env.GITHUB_WORKSPACE}/scripts/ci/tip_swift_suite_plan.js`);
-            if (await dispatch({ github, context, suite: process.env.SUITE, core })) {
+            const { TIP: tip, SINCE: since, SUITE: suite } = process.env;
+            if (await dispatch({ github, context, suite, core, tip, since })) {
               core.notice(`Requested the ${process.env.SUITE} suite on feat-cmux-next ${process.env.TIP}`);
             }

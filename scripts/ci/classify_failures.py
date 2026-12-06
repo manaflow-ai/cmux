@@ -80,9 +80,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from github_job_log import log_sections  # noqa: E402
 from guard_attribution import (  # noqa: E402
-    ANSI,
-    TIMESTAMP,
     GitHub,
     Writer,
     cap,
@@ -182,40 +181,6 @@ SIGNATURES = (
     sig("unittest-failure", CODE, r"^(?:FAIL|ERROR): test\w* \(", "a Python test failed"),
     sig("bun-test-failure", CODE, r"^\(fail\) ", "a web test failed"),
 )
-
-
-def log_sections(text: str) -> list[tuple[str, bool, list[str]]]:
-    """The log's steps as (command, failed, output lines), without timestamps, colors or echoed scripts.
-
-    A step starts with `##[group]Run <command>`, and GitHub prints its script
-    (colored), or an action's `with:` inputs, inside that group, so a signature
-    spelled in a script (an `echo "::error::..."` branch never taken) must not
-    count. A group a step prints itself may also be titled "Run ..."; its first
-    line is output, not script, and it stays. A step failed when it printed an
-    `##[error]` line. The command is what follows `Run ` (`actions/download-artifact@<sha>`
-    for an action), "" before the first step.
-    """
-    steps: list[tuple[str, bool, list[str]]] = [("", False, [])]
-    raw_lines = text.splitlines()
-    in_header = False
-    for index, raw in enumerate(raw_lines):
-        line = ANSI.sub("", TIMESTAMP.sub("", raw.lstrip("\ufeff")))
-        if line.startswith("##[group]Run "):
-            following = raw_lines[index + 1] if index + 1 < len(raw_lines) else ""
-            following_text = TIMESTAMP.sub("", following)
-            if "\x1b[36;1m" in following or following_text.startswith("with:"):
-                steps.append((line.removeprefix("##[group]Run ").strip(), False, []))
-                in_header = True
-                continue
-        if in_header:
-            if line.startswith("##[endgroup]"):
-                in_header = False
-            continue
-        command, failed, lines = steps[-1]
-        if line.startswith("##[error]"):
-            steps[-1] = (command, True, lines)
-        lines.append(line.removeprefix("##[error]"))
-    return steps
 
 
 def log_steps(text: str) -> list[tuple[bool, list[str]]]:

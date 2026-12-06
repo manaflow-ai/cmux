@@ -439,7 +439,8 @@
     "footer": "アクセスは cmux によって管理されています。"
   },
   "common": {
-    "downloadForMac": "Mac版をダウンロード",
+    "downloadAccessibleName": "Mac版をダウンロード",
+    "download": "ダウンロード",
     "viewOnGitHub": "GitHubで見る",
     "closeMenu": "メニューを閉じる",
     "openMenu": "メニューを開く",
@@ -1875,7 +1876,7 @@
     "free": {
       "name": "Free",
       "price": "$0",
-      "cta": "Mac版をダウンロード",
+      "cta": "ダウンロード",
       "featuresLead": "含まれるもの:",
       "features": [
         "Ghostty 上に構築された、完全オープンソースのネイティブ macOS ターミナル",
@@ -7628,13 +7629,5 @@
     "dbUpdated": "データベース: {time}",
     "noOwner": "cmux の所有者なし",
     "none": "なし。"
-  },
-  "analyticsConsent": {
-    "label": "アナリティクス",
-    "message": "サイトの利用状況を把握するため、アナリティクスを使ってもよいですか？許可しない限り、何も収集せず、分析用の Cookie も保存しません。",
-    "privacy": "プライバシーポリシー",
-    "accept": "許可する",
-    "decline": "許可しない",
-    "settings": "アナリティクス設定"
   }
 }

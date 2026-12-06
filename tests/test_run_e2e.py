@@ -1634,8 +1634,10 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         checkout = next(step for step in job["steps"] if "actions/checkout" in step.get("uses", ""))
         paths = checkout["with"]["sparse-checkout"].split()
         # The App-token step's local action is the one other path it reads (#50533).
+        # mac_grants and warm_distance: siblings the pool scripts import (scripts/ci/sparse_sibling_import_lint.py).
         self.assertEqual(sorted(paths), [".github/actions/app-token-spread/", "scripts/ci/e2e_runner_pool.py",
-                                         "scripts/ci/pr_runner_pool.py", "scripts/ci/simple_pool_picker.py"])
+                                         "scripts/ci/mac_grants.py", "scripts/ci/pr_runner_pool.py",
+                                         "scripts/ci/simple_pool_picker.py", "scripts/ci/warm_distance.py"])
         self.assertIs(checkout["with"]["persist-credentials"], False)
         # No job gained write access for this: the rescue sweeper finds the run by its marker.
         for name, other in self.jobs.items():
@@ -1893,7 +1895,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         steps = {step.get("name"): step for step in self.jobs["runner"]["steps"]}
         mark = steps["Mark a run on a persistent macOS pool"]
         # Attempt 2 of a full re-run is marked too, so the rescue can follow it.
-        self.assertEqual(mark["if"], "${{ startsWith(steps.pool.outputs.label, 'glaeda-') && github.run_attempt <= 2 }}")
+        self.assertEqual(mark["if"], "${{ (startsWith(steps.pool.outputs.label, 'glaeda-') || startsWith(steps.pool.outputs.label, 'mac-')) && github.run_attempt <= 2 }}")
         # The sweeper's listing marker has one fixed name: attempt 1 only.
         self.assertEqual(steps["Upload the owned-pool watch marker"]["if"],
                          "${{ steps.marker.outputs.path != '' && github.run_attempt == 1 }}")
