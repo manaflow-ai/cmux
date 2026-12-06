@@ -1221,6 +1221,20 @@ mkdir -p node_modules/.bin
         self.assertNotIn("inert-file isn't in CHILD_TOOLS", result.stderr)
         self.assertIn("exit 127", result.stderr)
 
+    def test_a_child_git_reaches_the_lane_gh_remote_helper(self):
+        """git runs git-remote-lanegh for a lazy fetch in a partial clone whose promisor is
+        the lane-gh broker; the hook stubbed it as not in CHILD_TOOLS (2026-12-06)."""
+        self.assertEqual(self.install().returncode, 0)
+        marker = self.root / "lanegh-ran"
+        extra = self.root / "extra-bin"
+        extra.mkdir()
+        helper = extra / "git-remote-lanegh"
+        helper.write_text(f"#!/bin/sh\n: > {shlex.quote(str(marker))}\n")
+        helper.chmod(0o755)
+        result = self.run_child_with_extra_path(extra, "git-remote-lanegh --version")
+        self.assertNotIn("git-remote-lanegh isn't in CHILD_TOOLS", result.stderr)
+        self.assertTrue(marker.exists(), "the listed helper runs\n" + result.stderr)
+
     def run_child_with_extra_path(self, extra, call):
         env = self.bootstrap_env()
         env["PATH"] = f"{env['PATH']}{os.pathsep}{extra}"
