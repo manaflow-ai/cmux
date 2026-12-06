@@ -63,12 +63,15 @@ public final class WindowRegistryStore {
     }
 
     /// Window `id` came to the front (a key change, an order in front) or went behind the others: the recency, saved as
-    /// the restore order, follows it, except while the app leaves.
-    public func ordered(_ id: String, inFront: Bool) {
-        if holdsOrder() { droppedMoves = true; return }
-        let shown = droppedMoves ? screenOrder() : []
+    /// the restore order, follows it, except while the app leaves. True when the order changed: the caller saves it then,
+    /// so the order on disk never waits for the quit's last write (a quit step past its limit skips that write).
+    @discardableResult
+    public func ordered(_ id: String, inFront: Bool) -> Bool {
+        if holdsOrder() { droppedMoves = true; return false }
+        let shown = droppedMoves ? screenOrder() : [], before = value.recency
         droppedMoves = false
         apply { if !shown.isEmpty { $0.restack(shown) }; if inFront { $0.activate(id) } else { $0.moveToBack(id) }; return WindowRegistry.Changes() }
+        return value.recency != before
     }
 
     /// Runs `body`, a Move Space into window `id` that takes workspaces from `givers`: the givers stop viewing shared

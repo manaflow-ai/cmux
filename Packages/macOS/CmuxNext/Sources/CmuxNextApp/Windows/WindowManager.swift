@@ -152,7 +152,7 @@ final class WindowManager {
     /// The registry's recency (the window order, saved as `WindowRecord.order`) follows each order and key change.
     func windowDidOrder(_ window: NSWindow, inFront: Bool) {
         if inFront { eventDidBringForward(window) }
-        if !keepsOrder, let id = controllers.first(where: { $0.window === window })?.state.id { registry.ordered(id, inFront: inFront) }
+        if !keepsOrder, let id = controllers.first(where: { $0.window === window })?.state.id, registry.ordered(id, inFront: inFront) { recordSaver.scheduleSave() } // the order on disk follows each change
     }
 
     /// The window actions without an explicit target act in: during an input event's dispatch the
@@ -183,7 +183,7 @@ final class WindowManager {
 
     func didActivate(_ controller: WindowController) {
         lastActive = controller
-        if !keepsOrder { registry.ordered(controller.state.id, inFront: true) }
+        if !keepsOrder, registry.ordered(controller.state.id, inFront: true) { recordSaver.scheduleSave() } // the order on disk follows each key change
     }
 
     /// Records invariant breaks found after a transition (a fault in debug
@@ -534,8 +534,8 @@ final class WindowManager {
     func prepareForTermination() async {
         loadObservation?.cancel()
         recordSaver.geometryTimer.cancel()
-        await recordSaver.launchImages.captureForQuit() // the last frames, before the record's last write
-        await recordSaver.flushSaves()
+        await recordSaver.flushSaves() // the records first, within the quit step's limit (#51866 put the pictures first)
+        await recordSaver.launchImages.captureForQuit() // the last frames, before the launch record's last write (QuitCoordinator)
         await closeIncognitoWindowsForTermination()
         await recordSaver.flushSaves()
         stopSavingForTermination()
