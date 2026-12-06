@@ -1340,6 +1340,8 @@ class GlaedaKeptLog(unittest.TestCase):
         "ios_kit_base_red.py": "not switched yet: follow-up to the glaeda job-log cache",
         "nightly_next_retry_exhausted.py": "not switched yet: follow-up to the glaeda job-log cache",
         "post_merge_batch.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "nightly_status.py": "not switched yet (a50157a006 reads a failed nightly job's log): follow-up to the "
+                             "glaeda job-log cache",
     }
 
     def test_every_job_log_reader_asks_glaeda_gh_first(self):
@@ -3364,6 +3366,25 @@ class StatusOnlyChecks(unittest.TestCase):
         self.assertTrue(any(line.startswith(f"excused '{excuse.FAST_GATES_STATUS}': its newest status on {HEAD} "
                                             "is success") for line in lines), lines)
         self.assertFalse([r for r in self.gh.routes if r.endswith("/actions/runs/10")])  # the status decides
+
+    def test_a_success_status_the_pool_posted_with_no_actions_job_is_no_red(self):
+        """cmux#75310 at 9139817bf9c1 (2026-12-05): 'land gates (routed step-table checks)' is a success status from the
+        owned pool with no job of that name in any run that tested the commit; it was refused (red_not_excused).
+        A green status the pool posts is no red, and no run is read for it."""
+        name = "land gates (routed step-table checks)"
+        self.status = {"context": name, "state": "success", "description": "passed on the cmux pool",
+                       "target_url": "http://100.89.225.106:18765/v1/required-checks?head=" + HEAD}
+        lines = excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[name])
+        self.assertTrue(any(line.startswith(f"excused '{name}': its newest status on {HEAD} is success")
+                            for line in lines), lines)
+        self.assertFalse([r for r in self.gh.routes if "/actions/runs/" in r])
+
+    def test_a_failed_pool_status_is_still_refused(self):
+        name = "land gates (routed step-table checks)"
+        self.status = {"context": name, "state": "failure", "description": "failed on the cmux pool (exit 1)",
+                       "target_url": "http://pool.example:18765/v1/required-checks?head=" + HEAD}
+        with self.assertRaises(excuse.Refused):
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[name])
 
     def test_a_dispatch_run_named_for_the_head_tested_the_head_before_and_after(self):
         """cmux#63955 at 3bf87e15 (2026-11-28): cmux-next-hot-verify.yml's result run is a workflow_dispatch on the
@@ -10084,6 +10105,25 @@ class WsCheckPerTest(unittest.TestCase):
                 with self.assertRaisesRegex(excuse.Refused, "does not match run 1's WS_CHECK_RESULT"):
                     self.judge()
 
+    def test_a_discounted_status_counting_by_file_discounts_apart_is_read(self):
+        # 2026-12-06: lw#19713 at 67cc708a, "48 failed after discounting 34 on main 5e8dcbc2, 4 by file only: ...",
+        # was refused "names no failed steps". The by-file units are among the discounted: the counts are unchanged.
+        main8 = self.gh.TIP[:8]
+        for description, kwargs in (
+                (f"1 failed after discounting 1 on main {main8}, 1 by file only: test_b.py", {}),
+                (f"1 of 77 steps failed: {self.DEPLOY} [test_b.py] (+1 base red discounted, 1 by file only, "
+                 f"main {main8})", {}),
+                (f"1 failed after discounting 1 on main {main8}, 1 flaky, 1 by file only: test_b.py",
+                 {"flaky_unit": "test_c.py"}),
+                (f"1 of 77 steps failed: {self.DEPLOY} [test_b.py] (+1 base red discounted, 1 flaky, 1 by file only, "
+                 f"main {main8})", {"flaky_unit": "test_c.py"})):
+            with self.subTest(description=description):
+                self.discounted_red(description, **kwargs)
+                with self.assertRaisesRegex(excuse.Refused, "test_[bc]") as caught:  # read: a head-only red stays
+                    self.judge()
+                self.assertNotIn("does not match", str(caught.exception))
+                self.assertNotIn("names no failed steps", str(caught.exception))
+
     def test_a_long_discounted_status_is_excused_only_when_main_fails_its_unit_too(self):
         main8 = self.gh.TIP[:8]
         self.discounted_red(f"1 failed after discounting 1 on main {main8}: test_b.py")
@@ -12522,7 +12562,6 @@ class StaleFfiPinOfAStepARustChange(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "more on this head: .*red check: Localization"):
             self.judge()
 
-    GENERATED = "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy+Fields.generated.swift"
     LINT = "Package conventions lint"
 
     def placed_warn_only(self, listed=("Package conventions lint",)):
@@ -12550,9 +12589,9 @@ class StaleFfiPinOfAStepARustChange(unittest.TestCase):
         self.assertIsNot(excuse.failed_view(copy.deepcopy(self.gh.jobs[1]), self.gh.logs[1], base=False, **UNKNOWN),
                          excuse.UNPLACED)
 
-    def test_40449_generated_data_swift_and_a_warn_only_guard_leave_a_step_a_pin_excused(self):
+    def test_40449_a_warn_only_guard_leaves_a_step_a_pin_excused(self):
         self.placed_warn_only()
-        self.pr_files(*self.RUST, self.GENERATED)
+        self.pr_files(*self.RUST)
         said = self.judge()
         self.assertEqual(len(said), 1, said)
         self.assertTrue(said[0].startswith(f"excused '{self.JOB}': only '{self.PIN}' is red"), said)
@@ -12566,18 +12605,13 @@ class StaleFfiPinOfAStepARustChange(unittest.TestCase):
                     self.judge()
                 self.assertNotIn("excused", str(raised.exception))
 
-    def test_hand_written_swift_beside_the_generated_file_is_still_refused(self):
+    def test_generated_swift_is_refused_like_hand_written_swift(self):
+        # The one data-only generated file step A let through (the phone lane field table) is gone (T45), and with it
+        # the exemption: any Swift beside the Rust may call what the pinned library lacks.
         self.placed_warn_only()
-        self.pr_files(*self.RUST, self.GENERATED, "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppActions.swift")
-        with self.assertRaisesRegex(excuse.Refused, r"#37292 changes Swift \(Packages/.*AppActions.swift\)"):
+        self.pr_files(*self.RUST, "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppActions+Table.generated.swift")
+        with self.assertRaisesRegex(excuse.Refused, r"#37292 changes Swift \(Packages/.*AppActions\+Table\.generated"):
             self.judge()
-
-    def test_data_only_swift_is_a_named_list_of_generated_files(self):
-        for path in excuse.FFI_PIN_DATA_SWIFT:
-            self.assertTrue(path.endswith(".generated.swift"), path)
-            text = (ROOT / path).read_text()
-            self.assertTrue(text.startswith("// GENERATED by "), path)
-            self.assertNotRegex(text, r"\bfunc\b|\bimport\b|\bvar\b|\binit\(|\{\s*\$|\bCCmuxAppFFI\b", path)
 
     def test_a_pr_of_more_than_one_page_of_files_is_read_to_its_last_file(self):
         # cmux#37362 at 54470673 changes 108 files; GitHub lists at most 100 per page.
@@ -20052,7 +20086,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
     # test_every_pull_request_workflow_is_classified until it is classified here or in excuse.GUARD_WORKFLOWS.
     NOT_GUARD_WORKFLOWS = {
         "product builds and tests (Swift, Rust, web, backend, cloud, iOS), whose reds read product code": (
-            "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
+            "agent-turn-cloud.yml", "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
             # The Billing lane (cmux#42867): billing web, DB and iOS package tests.
             "billing.yml",
             "backend.yml", "ci.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
@@ -20076,6 +20110,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-browser-host-release.yml",
             # React Doctor (da29cd0a): a ratchet over the React projects' own code.
             "cmux-next-react-doctor.yml",
+            # Changed test files (#75390): runs the test files a pull request changes; a red is the PR's own tests.
+            "changed-tests.yml",
             # The tab switch check: a display Mac measures the pull request head's tab switches (advisory).
             "cmux-next-tab-switch.yml",
             # The scale fixture gate (#63279): a display Mac times main-thread blocks at 1,100 workspaces (advisory).
@@ -20134,10 +20170,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # The Make cmux Yours intro walk (#60998), path-gated on the onboarding page: a red is that page's.
             "intro-walk-check.yml",
             # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
-            # (#57443) and the pause-policy A/B on staging (#54833).
-            "ios-launch-tti-hosted.yml", "pause-ab.yml",
-            # The acpmux turn bench on a staging Cloud VM (#47017): times a PR head's turns, nothing gates on it.
-            "agent-turn-cloud.yml"),
+            # (#57443), the pause-policy A/B on staging (#54833), and the agent turn overhead bench, whose
+            # Linux build and Cloud run read the measured product ref (#agent-turn-cloud).
+            "ios-launch-tti-hosted.yml", "pause-ab.yml"),
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
             "classic-frozen-guard.yml", "labels-sync.yml",
             "merge-freeze.yml", "pr-body-checks.yml", "cmux-next-pr-autofix-closed-cancel.yml", "cmux-next-pr-autofix.yml",
@@ -20161,7 +20196,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
-            "cmux-next-size-budget.yml"),
+            "cmux-next-size-budget.yml",
+            # The workflow start lint outside pr-router (scripts/ci/workflow_start_lint.py): red only on a finding the
+            # change adds over its base.
+            "workflow-file-lint.yml"),
     }
 
     @classmethod
@@ -20199,11 +20237,19 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
         self.assertEqual(excuse.GUARD_JOBS, frozenset(excuse.derive_guard_jobs()["jobs"]))
 
     def test_every_pull_request_workflow_is_classified(self):
-        listed = [file for files in self.NOT_GUARD_WORKFLOWS.values() for file in files]
+        # A set: two pull requests that classify the same new workflow merge cleanly and are both right, so a
+        # repeat is no red (cmux#72666 and #73055 both listed agent-turn-cloud.yml and turned the base red). What
+        # can drift is checked below, every mismatch in one run: a stale entry (removed), a missing one
+        # (unclassified), a contradiction (conflicting), and one workflow under two reasons (two_reasons).
+        listed = {file for files in self.NOT_GUARD_WORKFLOWS.values() for file in files}
         guard = set(excuse.GUARD_WORKFLOWS) | {file for file, _ in excuse.GUARD_JOB_IDS}
-        # Report every mismatch in one run: a duplicate must not hide unclassified workflows after a base merge.
-        with self.subTest(check="duplicates"):
-            self.assertEqual(len(listed), len(set(listed)), "a workflow is listed twice")
+        with self.subTest(check="two_reasons"):
+            reasons = {}
+            for reason, files in self.NOT_GUARD_WORKFLOWS.items():
+                for file in set(files):
+                    reasons.setdefault(file, []).append(reason)
+            self.assertEqual({file: why for file, why in reasons.items() if len(why) > 1}, {},
+                             "a workflow is classified under two reasons: keep one")
         with self.subTest(check="unclassified"):
             self.assertEqual(sorted(self.pull_request_workflows() - guard - set(listed)), [],
                              "a workflow that runs on pull requests is neither in excuse.GUARD_WORKFLOWS nor "

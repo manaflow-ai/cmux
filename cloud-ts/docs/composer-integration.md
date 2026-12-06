@@ -518,6 +518,14 @@ the folder holds. `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words 
   of stays the same one when its parent is read again. The kernel holds on to every name it looked up (a `du`
   or `ls -l` of everything: every file): when it holds more than the cap, or its names fill a fifth of the
   machine's memory, the agent has it drop the ones nothing is using (`vm.drop_caches=2`, at most once a minute).
+  The rest of the folder comes down behind the chat (`projection-hydrate.ts`): once the folder was first used and
+  the file server has been quiet for two seconds, what nothing read yet is fetched into the same cache, one
+  question at a time, the folder's own files first, then git's objects, then dependency and build output. So the
+  folder ends up on the machine whole, and a computer that goes away takes nothing with it. It waits while the
+  computer is away, walks again when something changed there, stops at `CLOUD_TS_PROJECTION_HYDRATE_BYTES`
+  (8 GiB), at disk headroom (2 GiB or a tenth) and at 70% of the entry cap, goes no faster than
+  `CLOUD_TS_PROJECTION_HYDRATE_RATE` bytes a second (8 MiB), and `CLOUD_TS_PROJECTION_HYDRATE=0` turns it off.
+  Its progress is `hydrate` in `~/.cloud-ts/projection/<id>/stats.json`.
   Messages between the kernel and the file server are 128 KiB at most (`msize`): the kernel needs one unbroken
   piece of memory that big per call, and at 1 MiB a `du` of ten million files ended in "Cannot allocate memory". The order in which the file server sees directories opened tells
   it how the folder is being walked, and each question says so (`walk`). `stats.json` beside the mounts says what

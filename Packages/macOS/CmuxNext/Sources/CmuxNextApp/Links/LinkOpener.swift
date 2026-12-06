@@ -206,6 +206,15 @@ final class LinkOpener {
         return made
     }
 
+    /// `make`'s tab in a new split of `pane` on `edge`, focused there: made unselected in `pane` and kept out of
+    /// its strip on the way (``OutboundTab``), so it first shows in its split. A Cloud v2 chat's machine terminal
+    /// or browser split off a machine tab (Cmd-D, Cmd-Shift-D): its tab is made by the chat's page, not by a split
+    /// command, and showed in the pane it was split from for the round trip (the person, 2026-12-06: "it creates a
+    /// terminal in the same pane and then migrates to the split").
+    func openInSplit(of pane: PaneController, edge: PaneEdge, focusing focus: FocusState.Target = .content, _ make: Make) -> Bool {
+        moved(from: pane, to: .split(edge), background: false, focusing: focus, make, done: {})
+    }
+
     /// `make`'s tab, made unselected in `pane` and kept out of its strip (``OutboundTab``), moved to
     /// `destination`; `done` once the move has landed or failed.
     private func moved(from pane: PaneController, to destination: Destination, background: Bool, focusing focus: FocusState.Target = .content, _ make: Make,

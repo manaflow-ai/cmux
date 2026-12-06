@@ -141,6 +141,17 @@ import UIKit
         #expect(TerminalCardCrop(width: 402, imageHeight: 300).imageTop == 0)
     }
 
+    /// iPhone Duo's inner display: TabsKit's card takes the page's own aspect there
+    /// (`tabsKitCardAspect`), so the card shows the whole page, from its top, as the page shows
+    /// it: nothing cut and no empty band under a page wider than an iPhone's.
+    @Test func aCardOfThePagesShapeShowsAllOfIt() {
+        for page in [CGSize(width: 590, height: 669), CGSize(width: 951, height: 669), CGSize(width: 349, height: 951)] {
+            let crop = TerminalCardCrop(width: page.width, imageHeight: page.height, aspect: page.height / page.width)
+            #expect(abs(crop.visibleHeight - page.height) < 0.01)
+            #expect(crop.imageTop == 0)
+        }
+    }
+
     /// V5-6 (round 7): the band under the composer is the page's toolbar
     /// inset, blank in a snapshot; the card ends at the composer instead.
     @Test func theCardEndsAtTheComposerNotTheToolbarBand() {

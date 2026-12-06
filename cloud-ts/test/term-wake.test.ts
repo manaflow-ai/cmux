@@ -346,6 +346,51 @@ test("stream bytes for a paused machine (a terminal's keys in the app) wake it",
   expect((await app.control.exec(m.id, ["echo", "up2"])).stdout.trim()).toBe("up2");
 });
 
+test("the person writes a chat's next prompt: its sleeping machine is asked to wake at once, once, and an awake one is left alone", async () => {
+  const wake = async (id: string) => {
+    const r = await fetch(`${app.url}/v1/threads/${id}/wake`, { method: "POST" });
+    return { status: r.status, body: (await r.json()) as { ok?: boolean; asked?: boolean; machineId?: string } };
+  };
+  const r = await fetch(`${app.url}/v1/threads`, { method: "POST", body: JSON.stringify({ agent: "echo", prompt: "Reply with exactly: ok" }) });
+  const { thread } = (await r.json()) as { thread: { id: string } };
+  await until(() => app.control.events(thread.id, 0).some((e) => e.ev.t === "turn_end"));
+  const t = app.control.getThread(thread.id)!;
+  expect((await wake("th_none")).status).toBe(404);
+
+  // Awake and just heard from: nothing is asked of the provider.
+  await app.control.exec(t.machineId!, ["true"]);
+  const awake = driver.resumes;
+  expect((await wake(t.id)).body).toEqual({ ok: true, asked: false, machineId: t.machineId! });
+  expect(driver.resumes).toBe(awake);
+
+  // Paused by its provider, unasked: the first key asks, and is answered before the machine is up.
+  await driver.pause(app.control.providerId(t.machineId!)!);
+  await Bun.sleep(QUIET + 150);
+  const before = driver.resumes;
+  const started = Date.now();
+  const first = await wake(t.id);
+  expect(first.body).toEqual({ ok: true, asked: true, machineId: t.machineId! });
+  expect(Date.now() - started).toBeLessThan(300);
+  // More keys while it wakes, and the prompt itself: still one wake.
+  await Promise.all([wake(t.id), wake(t.id), wake(t.id)]);
+  await until(() => driver.resumes === before + 1);
+  const turns = () => app.control.events(t.id, 0).filter((e) => e.ev.t === "turn_end").length;
+  const had = turns();
+  await app.control.prompt(t.id, "Reply with exactly: ok");
+  await until(() => turns() === had + 1);
+  await wake(t.id);
+  expect(driver.resumes).toBe(before + 1);
+
+  // Paused by this plane: woken the same way, and usable after.
+  await until(() => app.control.listMachines().find((m) => m.id === t.machineId)?.state === "ready");
+  await app.control.pauseMachine(t.machineId!);
+  expect((await wake(t.id)).body.asked).toBe(true);
+  await wake(t.id);
+  await until(() => app.control.listMachines().find((m) => m.id === t.machineId)?.state === "ready");
+  expect(driver.resumes).toBe(before + 2);
+  expect((await app.control.exec(t.machineId!, ["echo", "up"])).stdout.trim()).toBe("up");
+});
+
 test("a machine that does not come back: a command and a terminal are told so within the wait, not left waiting", async () => {
   const boundDir = tempDir("term-wake-bound");
   let d!: SleepyDriver;

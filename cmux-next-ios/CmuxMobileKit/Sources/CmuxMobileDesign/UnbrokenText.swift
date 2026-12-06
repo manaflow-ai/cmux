@@ -30,7 +30,10 @@ public struct UnbrokenText: View {
         let longest = text.split(whereSeparator: \.isWhitespace)
             .map { (String($0) as NSString).size(withAttributes: [.font: measure]).width }
             .max() ?? 0
-        let scale = width > 0 && longest > width ? max(0.5, (width - 1) / longest) : 1
+        // A few points and percent of slack: Text lays a word out a little wider than NSString
+        // measures it, so a word sized to the exact width still broke ("(recommended" then ")" at AX5).
+        let fits = width * 0.96 - 2
+        let scale = width > 0 && longest > fits ? max(0.5, fits / longest) : 1
         Text(verbatim: text)
             .font(.system(size: base * scale, weight: weight))
             .fixedSize(horizontal: false, vertical: true)
