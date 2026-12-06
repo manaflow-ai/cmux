@@ -24,6 +24,32 @@ pub(crate) const READ_AHEAD_FRAMES: usize = 256;
 
 /// How often the listener pings a connection (`ws_shutdown::write_link`).
 pub(crate) const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+/// Whether the listener pings a connection every [`PING_EVERY`] and ends it after [`IDLE_BOUND`] of
+/// silence. On for every connection but this Mac's app (`Origin::LocalApp`, which `local_app.rs` admits
+/// only on a loopback listener from a loopback peer): its client is a process on this Mac, whose exit or
+/// crash the kernel reports as a closed socket at once, so there is no vanished client to find, and the
+/// ping was the only frame an idle app got: one wake of the app, its socket thread and its page every
+/// 30 s, all day (cmux20 idle bench, 2026-12-06; tests/web_pane_idle_frames.rs).
+#[derive(Clone, Debug)]
+pub(crate) struct Keepalive(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Default for Keepalive {
+    fn default() -> Self {
+        Self(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)))
+    }
+}
+
+impl Keepalive {
+    pub(crate) fn on(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// No ping and no idle bound for this connection from now on.
+    pub(crate) fn off(&self) {
+        self.0.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// A connection that sent nothing, not even a pong, for this long is gone: a client that
 /// vanished (a laptop asleep, a flapped tailnet link) leaves a socket the kernel keeps open for
 /// as long as nothing is written to it, and its connection (queues, fan-out task, sessions'
