@@ -67,6 +67,7 @@ GATE_SCRIPTS = {
     "entry logs": "scripts/ci/entry_logs.py",
     "huge files": "scripts/ci/check_huge_files.py",
     "test struct literals": "scripts/ci/check_test_struct_literals.py",
+    "access levels": "scripts/ci/access_levels.py",
     "settings catalog keys": "scripts/ci/settings_catalog_keys.py",
     "egress gate": "scripts/ci/egress_new_sites.py",
     "measure bash 3.2 arrays": "scripts/measure/tests/empty-array-bash32.test.py",
@@ -187,6 +188,8 @@ class WorkflowShape(unittest.TestCase):
                         "'ubuntu-24.04' || "), runner)
                     self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runner)
                     self.assertNotIn("needs.", runner)
+                    # No runner reads an input: the overflow picker (fast_gates_runner.py) is gone (CI v2 R2, RFD 0106
+                    # step 8); the controller places every cmux-linux job.
                     self.assertNotIn("inputs.", runner)
                     # #48644 (2026-11-23): every own-branch Linux job, the write-token ones too, takes the one
                     # cmux-linux label; only the fork branch reads a variable.
@@ -1051,6 +1054,13 @@ class WorkflowShape(unittest.TestCase):
         # The bound covers that 457 s reset after a first gap, inside the light jobs' 15 minutes.
         self.assertGreaterEqual(wait, 457 + 300)
         self.assertIn("CI_POOL_TOKEN_1", post["env"]["POOL_TOKENS"])
+        # 2026-11-25 to 11-27 the secrets were never set and POOL_TOKENS ran empty, unseen (job 140219559972): an empty
+        # pool says so on every run; a set one says nothing.
+        done, _ = run_post('[[ "$*" == *statuses/* ]] && exit 0; exit 1', POOL_TOKENS=" ")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("::warning title=CI pool tokens::POOL_TOKENS is empty", done.stdout)
+        done, _ = run_post('[[ "$*" == *statuses/* ]] && exit 0; exit 1', POOL_TOKENS="pool1 pool2")
+        self.assertNotIn("CI pool tokens", done.stdout)
 
     def test_web_tools_install_only_for_web_changes_or_the_webviews_checks(self):
         steps = job(workflow())["steps"]
@@ -1865,6 +1875,7 @@ class ScriptBehavior(unittest.TestCase):
         self.assertEqual(calls["entry logs"]["argv"], ["check", "--base", base, "--head", merge])
         self.assertEqual(calls["huge files"]["argv"], ["check", "--base", base, "--head", merge])
         self.assertEqual(calls["test struct literals"]["argv"][2:], ["check", "--base", base, "--head", merge])
+        self.assertEqual(calls["access levels"]["argv"][:5], ["check", "--base", base, "--head", merge])
         self.assertEqual(calls["settings catalog keys"]["argv"][0], "--root")
         self.assertEqual(calls["settings catalog keys"]["argv"][-2:], ["--base-rev", base])  # a base red is a note
         self.assertEqual(calls["egress gate"]["argv"][:4], ["--base", base, "--head", merge])
@@ -1898,7 +1909,7 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_only_a_red_web_lint_tries_its_safe_fixes(self):
         # Leo, 2026-11-22: "hell, maybe even should've been automatic. how are our fixit type things for lint errors
-        # and random bullshit?" A red web lint runs scripts/ci/oops/fixit_lint.py (its `--fix`); any other red, or a
+        # and random nonsense?" A red web lint runs scripts/ci/oops/fixit_lint.py (its `--fix`); any other red, or a
         # green run, pays nothing, and the run's result is the gates' either way.
         work, out = self.prepared()
         saved = os.environ.get("FIXIT_COMPILE_HEAD_SHA")
@@ -3054,7 +3065,7 @@ if __name__ == "__main__":
 
 
 class MergedTreeCompile(unittest.TestCase):
-    """The landing verdict compiles the merged tree (Leo, 2026-11-29: "this is lint level shit you would've seen block
+    """The landing verdict compiles the merged tree (Leo, 2026-11-29: "this is lint level stuff you would've seen block
     scompiles and thereforeshouldnt merge"). cmux#67401 landed a private `ChatName` re-export at 11:48Z and cmux-tui
     stopped compiling on feat-cmux-next: the dispatch that posts cmux-next/fast-gates on the head merged with the tip
     ran no compile, and post never read one."""
@@ -3416,3 +3427,74 @@ class CompileRustLandTier(unittest.TestCase):
         # Another gate's red stays red.
         self.assertEqual(self.verdict("failure", "skipped", "skipped", deferred="true"), "failure")
         self.assertEqual(self.verdict("success", "skipped", "skipped", ts="failure", deferred="true"), "failure")
+
+
+class ControllerPlacementHandoffTests(unittest.TestCase):
+    """Controller-placed fast-gates (static-checks, compile-rust) and tui-spec clippy with Actions fallback."""
+
+    def test_fleet_compile_result_fast_phases_require_base_and_pass_query_param(self):
+        reader = ROOT / "scripts/ci/fleet_compile_result.py"
+        spec = importlib.util.spec_from_file_location("fleet_compile_result_fg", reader)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        head, base = "a" * 40, "b" * 40
+
+        for phase in ("fast-static-checks", "fast-compile-rust", "fast-clippy-changed"):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = mod.main(["--sha", head, "--repo", "manaflow-ai/cmux", "--phase", phase])
+            self.assertEqual(rc, 0)
+            self.assertEqual(buf.getvalue().strip(), "none")
+
+            seen_urls = []
+
+            def fake_fetch(url, timeout):
+                seen_urls.append(url)
+                return 200, {
+                    "sha": head,
+                    "repo": "manaflow-ai/cmux",
+                    "recipe_version": 2,
+                    "configuration": phase,
+                    "state": "pass",
+                    "job_id": "job123",
+                }, None
+
+            word, _ = mod.read(
+                head, "manaflow-ai/cmux", pr="42", wait=30, no_record=10,
+                fetch=fake_fetch, phase=phase, base_sha=base,
+            )
+            self.assertEqual(word, "pass")
+            self.assertEqual(len(seen_urls), 1)
+            self.assertIn(f"phase={phase}", seen_urls[0])
+            self.assertIn(f"base={base}", seen_urls[0])
+
+    def test_fast_gates_and_tui_spec_keep_actions_fallback(self):
+        fg = yaml.safe_load(WORKFLOW.read_text())
+        for job_name, phase, opt_out in [
+            ("static-checks", "fast-static-checks", "CI_FAST_STATIC_CHECKS_CONTROLLER"),
+            ("compile-rust", "fast-compile-rust", "CI_FAST_COMPILE_RUST_CONTROLLER"),
+        ]:
+            steps = fg["jobs"][job_name]["steps"]
+            ctrl = [s for s in steps if s.get("id") == "controller"]
+            self.assertEqual(len(ctrl), 1, f"{job_name} must define one controller step")
+            self.assertIn(phase, ctrl[0]["run"])
+            self.assertIn(opt_out, ctrl[0]["if"])
+            self.assertIn("Actions fallback", ctrl[0]["run"])
+
+        guard_steps = [s for s in fg["jobs"]["static-checks"]["steps"]
+                       if "fast_gate_static_checks.py" in s.get("run", "")]
+        self.assertEqual(len(guard_steps), 1)
+        self.assertIn("steps.controller.outputs.verdict != 'pass'", guard_steps[0]["if"])
+
+        # cmux-tui-spec.yml's clippy job reads no controller verdict: a controller pass skipped its clippy step, and
+        # with it the draw ratchet, frame work contracts, changed-module tests and host identity tests, which the
+        # controller's clippy-changed mode (scripts/ci/feat-parity-check.sh) does not run (job 145868679609).
+        # tests/test_ci_tui_clippy_skipped_stops_job.py keeps that step unconditional.
+        tui_spec = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-spec.yml").read_text())
+        ts_steps = tui_spec["jobs"]["clippy"]["steps"]
+        self.assertEqual([s for s in ts_steps if s.get("id") == "controller"], [])
+
+    def test_feat_parity_check_declares_static_checks_and_compile_rust(self):
+        text = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()
+        for mode in ("static-checks", "compile-rust"):
+            self.assertIn(f"if [[ \"$mode\" == {mode} ]]; then", text)

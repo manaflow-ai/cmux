@@ -345,11 +345,11 @@
     "tabs::ToggleFacts": {
       "swift": "WindowRules.ToggleFacts",
       "fields": {"hand_off": {"type": "HandOff?"}},
-      "init": "terminal = false, chat = false, agent, session, running = false, busy = false, handOff = nil, handOffOpen = false, now = 0, cannotStartTerminal = false"
+      "init": "terminal = false, chat = false, agent, session, running = false, busy = false, handOff = nil, handOffOpen = false, now = 0, cannotStartTerminal = false, handsOver = false, backgroundWork = false, held = false, ownTerminal = false, asksBack = false"
     },
     "tabs::TerminalChatToggle": {
       "swift": "WindowRules.TerminalChatToggle",
-      "cases": {"ToChat": {"labels": ["harness", "session"]}, "ToTerminal": {"labels": ["harness", "session"]}, "ResumeInTerminal": {"labels": ["harness", "session"]}, "HandingOff": {"labels": ["tab"]}}
+      "cases": {"ToChat": {"labels": ["harness", "session", "takesOver", "cutsTurn"], "fields": {"takes_over": {"default": "false"}, "cuts_turn": {"default": "false"}}}, "ToTerminal": {"labels": ["harness", "session"]}, "ResumeInTerminal": {"labels": ["harness", "session", "stopsWork"], "fields": {"stops_work": {"default": "false"}}}, "HandingOff": {"labels": ["tab"]}}
     },
     "tabs::DuplicateFacts": {
       "swift": "WindowRules.DuplicateFacts",
@@ -382,7 +382,7 @@
     },
     "workspaces::CloseFacts": {
       "swift": "WindowRules.CloseFacts",
-      "init": "count, programs, askWithoutUndo, incognito, titled"
+      "init": "count, programs, askWithoutUndo, incognito, titled, pinned"
     },
     "workspaces::ClosePrompt": {
       "swift": "WindowRules.ClosePrompt",

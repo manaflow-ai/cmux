@@ -45,8 +45,8 @@ struct BrowserDRMFallbackMoverTests {
         }
         func drmShows(_ page: any BrowserTab, in key: String) -> Bool { shown === page }
         func drmSwap(_ key: String, to page: any BrowserTab) { steps.append("swap \(page.engineKind == .webkit ? "webkit" : "cef")"); shown = page }
-        func drmNotice(_ notice: String, in key: String) { steps.append(notice == BrowserProtectedMedia.learnedNotice ? "note learned" : "note") }
-        func drmReopen(_ key: String, url: URL, background: Bool, notice: String) { steps.append("reopen \(url.host() ?? "") \(background)"); moved = true }
+        func drmNotice(_ notice: BrowserProtectedMedia.Notice, in key: String) { steps.append(notice == .learned ? "note learned" : "note") }
+        func drmReopen(_ key: String, url: URL, background: Bool, notice: BrowserProtectedMedia.Notice) { steps.append("reopen \(url.host() ?? "") \(background)"); moved = true }
     }
 
     private static func page(_ address: String) -> MockBrowserTab {
@@ -73,8 +73,8 @@ struct BrowserDRMFallbackMoverTests {
     @Test func aTabMovesOnceWhileItsMoveIsUnderWay() async {
         let host = Host(), mover = host.make(.learned)
         let page = Self.page("https://listen.tidal.com/")
-        let first = mover.move(page, to: URL(string: "https://listen.tidal.com/")!, background: false, notice: "")
-        #expect(mover.move(page, to: URL(string: "https://listen.tidal.com/")!, background: false, notice: "") == nil)
+        let first = mover.move(page, to: URL(string: "https://listen.tidal.com/")!, background: false, notice: .reopened)
+        #expect(mover.move(page, to: URL(string: "https://listen.tidal.com/")!, background: false, notice: .reopened) == nil)
         await first?.value
         #expect(host.steps.filter { $0 == "record" }.count == 1)
     }
@@ -83,7 +83,7 @@ struct BrowserDRMFallbackMoverTests {
         let host = Host(), mover = host.make(.learned)
         host.recordMoves = false
         let task = mover.move(Self.page("https://open.spotify.com/album/1"), to: URL(string: "https://open.spotify.com/album/1")!,
-                              background: false, notice: BrowserProtectedMedia.reopenedNotice)
+                              background: false, notice: .reopened)
         await task?.value
         #expect(host.steps == ["noted", "record", "reopen open.spotify.com false"])
     }
@@ -92,7 +92,7 @@ struct BrowserDRMFallbackMoverTests {
         let host = Host()
         host.inPlace = false
         #expect(host.make(.learned).move(Self.page("https://open.spotify.com/"), to: URL(string: "https://open.spotify.com/")!,
-                                         background: true, notice: "") == nil)
+                                         background: true, notice: .reopened) == nil)
         #expect(host.steps == ["reopen open.spotify.com true"])
         let off = Host()
         _ = off.make(.off).failed(Self.page("https://open.spotify.com/"), BrowserProtectedMedia(keySystem: "com.widevine.alpha"))

@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixtures (web search and fetch results in Claude Code's words), not shipped UI.
 // Web search and fetch rows as result cards (WebSources.tsx). Leo, 2026-11-08: "The little minor
-// things where it's like, oh, f***. Like, just because of this, I'm out." Before: a search's chip
+// things where it's like, oh, ugh. Like, just because of this, I'm out." Before: a search's chip
 // and list drew a globe for every site, and a fetch drew a "Sources" chip that opened to its one
 // page. Now each site shows the icon cmux has for it in a fixed slot, and a fetch is one link card.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";

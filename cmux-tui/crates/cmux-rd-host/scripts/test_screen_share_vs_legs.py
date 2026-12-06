@@ -233,10 +233,10 @@ class Shape(unittest.TestCase):
         self.assertEqual(o.main(), {"budget": "b"})
         self.assertTrue(os.path.exists(vs.MAC_HOLDS), vs.MAC_HOLDS)
         self.assertEqual(o.host.calls[0], "put mac-holds.sh /Users/c/rd/bin/mac-holds.sh")
+        pick = ('p=/usr/local/libexec/cmux/mac-holds.sh; [ -x "$p" ] || p=/Users/c/rd/bin/mac-holds.sh; '
+                'sudo -n /bin/bash "$p" ')
         self.assertEqual(o.host.calls[1:], [
-            "sudo -n /bin/bash /Users/c/rd/bin/mac-holds.sh start wifi-away 900 10.0.0.7",
-            "sudo -n /bin/bash /Users/c/rd/bin/mac-holds.sh holds",
-            "sudo -n /bin/bash /Users/c/rd/bin/mac-holds.sh clear"])
+            pick + "start wifi-away 900 10.0.0.7", pick + "holds", pick + "clear"])
         self.assertEqual(logged[-1]["holds"], [{"kind": "long", "hold_ms": 455}])
         self.assertFalse(o.shaped)
 
@@ -290,6 +290,29 @@ class Shape(unittest.TestCase):
         self.assertEqual(ran, ["wifi-away", "wired"])
         self.assertEqual(printed, [[{"leg": "wired"}]])
         self.assertIn("wifi-away", str(e.exception))
+
+    def test_a_failed_leg_writes_why_to_the_ledger(self):
+        class Orch:
+            def __init__(self, a):
+                self.a = a
+
+            def main(self):
+                if self.a.link == "wifi-away":
+                    raise RuntimeError("sudo: a password is required")
+                return {"leg": self.a.link}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "ledger.jsonl")
+            old = vs.Orchestrator, vs.format_legs
+            vs.Orchestrator, vs.format_legs = Orch, (lambda budgets: ["table"])
+            try:
+                with self.assertRaises(SystemExit):
+                    vs.cmd_run(argparse.Namespace(legs="wired,wifi-away", out=out))
+            finally:
+                vs.Orchestrator, vs.format_legs = old
+            rows = [json.loads(x) for x in open(out)]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["leg_failed"], rows[0]["profile"]), ("wifi-away", "wifi-away"))
+        self.assertIn("a password is required", rows[0]["error"])
 
     def test_every_leg_failed_prints_no_table(self):
         class Orch:

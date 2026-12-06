@@ -72,6 +72,34 @@ class WebTestsLandGateTest(unittest.TestCase):
         self.assertFalse([n for n in routed if n.startswith("web-tests-")])
 
 
+class ControllerLandGatesTest(unittest.TestCase):
+    """controller_land_gates is what feat-parity-check.sh land-gates runs at every landing head, label or not.
+    cmux#75070 and #73232 changed cmux-next.yml without its structure test and landed on three controller checks that
+    never ran it; 17 reds sat on the base until #75260."""
+
+    def test_workflow_change_runs_its_structure_test(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.controller_land_gates(t, [".github/workflows/cmux-next.yml"])
+        self.assertIn("next-checks-structure", routed)
+        for name in routed:
+            step = t.steps[name]
+            self.assertTrue(step.land_gate, name)
+            self.assertNotEqual(step.tier, "push", name)
+            self.assertFalse(step.remote, name)
+
+    def test_tool_download_and_remote_steps_stay_with_the_linux_job(self) -> None:
+        t = ci_steps.load()
+        paths = ["web/app/page.tsx", "Sources/App.swift"]
+        all_routed = set(ci_steps.nightly_gate_steps(t, paths, ("linux",)))
+        routed = set(ci_steps.controller_land_gates(t, paths))
+        held = {n for n in all_routed if t.steps[n].land_gate and (t.steps[n].tier == "push" or t.steps[n].remote)}
+        self.assertTrue(held, "fixture must route a push or remote land gate")
+        self.assertFalse(routed & held)
+
+    def test_docs_change_routes_nothing(self) -> None:
+        self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
+
+
 class LandGateStepsInThePrTierTest(unittest.TestCase):
     """A land_gate step runs whenever pr-pipeline's linux job runs a pull request's route, whatever its tier.
 
@@ -2488,9 +2516,11 @@ class PipelineTest(unittest.TestCase):
                     found += 1
                     for table_step in steps:
                         with self.subTest(workflow=wf_path.name, job=job_name, step=table_step.name):
-                            self.assertIn(table_step.inputs_from, sparse,
-                                          f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
-                                          f"but not {table_step.inputs_from}, so ci_steps.load raises there")
+                            # A directory pattern (`ci/steps.d/`, non-cone) holds every file under it.
+                            held = table_step.inputs_from in sparse or any(
+                                entry.endswith("/") and table_step.inputs_from.startswith(entry) for entry in sparse)
+                            self.assertTrue(held, f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
+                                                  f"but not {table_step.inputs_from}, so ci_steps.load raises there")
         self.assertGreaterEqual(found, 5)
 
     def test_an_unreadable_table_runs_the_whole_gate_route(self) -> None:
@@ -2945,8 +2975,11 @@ class MacJobTest(unittest.TestCase):
         named_only = {"lifecycle-accounts-walk"}
         own_files = {"head-compile-verdicts-macos"}
         own_inputs = {"ci-target-graph"}
+        # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
+        # catalogs (globs), and it asks for no Swift tier (no build).
+        own_catalog = {"ios-stable-assets-car"}
         self.assertEqual(sorted(step.name for step in steps),
-                         ["ci-target-graph", "head-compile-verdicts-macos", "mac-fast-tier"])
+                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car", "mac-fast-tier"])
         for step in [step for step in named if step.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
@@ -2965,7 +2998,14 @@ class MacJobTest(unittest.TestCase):
                     if "*" not in path:
                         self.assertTrue((ROOT / path).is_file(), path)
                 self.assertNotIn("mac_tiers.py", step.run)
-        steps = [step for step in steps if step.name not in own_files | own_inputs]
+        for step in [step for step in steps if step.name in own_catalog]:
+            with self.subTest(step=step.name):
+                self.assertTrue(step.inputs and step.blocks)
+                for path in step.inputs:
+                    if "*" not in path:
+                        self.assertTrue((ROOT / path).is_file(), path)
+                self.assertNotIn("mac_tiers.py", step.run)
+        steps = [step for step in steps if step.name not in own_files | own_inputs | own_catalog]
         canary = table.steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
@@ -2980,7 +3020,7 @@ class MacJobTest(unittest.TestCase):
         self.assertTrue(table.steps["mac-fast-tier"].alone)
 
     def test_the_canary_compiles_on_the_build_fleet_not_a_mac(self) -> None:
-        # Leo, 2026-11-25: "stop waiting on ci to get these fucking things in" (the Mac queue was 175 deep).
+        # Leo, 2026-11-25: "stop waiting on ci to get these things in" (the Mac queue was 175 deep).
         canary = ci_steps.load().steps["swift-canary"]
         self.assertEqual(canary.job, "linux")
         self.assertTrue(canary.remote)  # its fleet wait runs beside the other linux steps
@@ -2993,7 +3033,7 @@ class MacJobTest(unittest.TestCase):
         self.assertNotIn("swift_canary", json.dumps(job))
 
     def test_no_fleet_pass_falls_back_to_a_mac(self) -> None:
-        # Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we fucked up logic for
+        # Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we messed up logic for
         # linux and whatnot is still fine".
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         linux, fb = wf["jobs"]["linux"], wf["jobs"]["mac-fallback"]
@@ -3586,9 +3626,10 @@ class IosJobTest(unittest.TestCase):
                 self.assertIn("git diff --exit-code -- cmux-next-ios/", step.run)
                 # The run text names no event variable, so a pass is still reused.
                 self.assertFalse([v for v in ci_steps.EVENT_VARS if v in step.run])
-        # The same inputs (bar the simulator leg's own helper and the pool phone's script), so the macOS leg routes exactly when the simulator leg does; ios-kit also reads the
-        # macOS leg's verdict through the helper.
-        self.assertEqual(set(kit.inputs) - set(macos.inputs), {"scripts/ci/ios_macos_leg.py", "scripts/ci/ios-sim-linux-test.sh"})
+        # The same inputs (bar the simulator leg's own helpers and the pool phone's script), so the macOS leg routes exactly when the simulator leg does; ios-kit also reads the
+        # macOS leg's verdict through the helper, and runs its measured tests alone after the rest (T43).
+        self.assertEqual(set(kit.inputs) - set(macos.inputs), {"scripts/ci/ios_macos_leg.py", "scripts/ci/ios-sim-linux-test.sh",
+                                                               "scripts/ci/ios_kit_measured_alone.py"})
         self.assertEqual(set(macos.inputs) - set(kit.inputs), set())
         self.assertEqual(kit.ignore, macos.ignore)
         # The ordering rule both legs had in one step: a red macOS leg skips the simulator and fails ios-kit.

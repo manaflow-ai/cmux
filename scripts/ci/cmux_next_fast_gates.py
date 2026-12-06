@@ -49,6 +49,10 @@ The gates, each the same invocation as its push-time job:
   test struct literals  scripts/ci/check_test_struct_literals.py check --base BASE --head MERGE: a Rust test literal
                   the PR adds names every field of a struct from another file only with `..Default::default()` or a
                   `// struct-literal-ok` comment (green alone, red together: E0063 when another PR adds a field)
+  access levels   scripts/ci/access_levels.py check --base BASE --head MERGE: a Rust path or re-export, or a Swift
+                  type or member reference, in a changed file (or a file naming what the change narrowed) that its
+                  access level does not allow (E0603, E0364, "inaccessible due to 'internal' protection level"), in
+                  seconds instead of after the compile; a finding BASE shares is a note
   palette coverage  scripts/ci/palette_coverage_gate.py --base BASE: scripts/cmux-next/palette-coverage.py on the merge;
                   fails only on a CLI, menu or right-click action without a palette entry that BASE does not miss
   settings catalog keys  scripts/ci/settings_catalog_keys.py --root MERGE --base-rev BASE: a settings schema text key
@@ -564,6 +568,12 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         # no test target (E0063 base reds 2026-11-27 cmux#63023, 2026-11-28 cmux#65161).
         ("test struct literals", [py, "-I", "scripts/ci/check_test_struct_literals.py", "--repo", str(repo), "check",
                                   "--base", base, "--head", merge]),
+        # Every pull request, source text only: Leo, 2026-12-01: "shouldn't we have faster static analysis tools that
+        # can flag private/public breaks earlier?" A Rust path or re-export, or a Swift type or member reference, that
+        # its access level does not allow, named in seconds; the compile named #71869, #72035, #67401, #70826 and
+        # #62417 only after they landed. A finding the base shares is a note.
+        ("access levels", [py, "-I", "scripts/ci/access_levels.py", "check", "--base", base, "--head", merge,
+                           "--repo", str(repo)]),
         # Every pull request, git objects only: a change adds no outbound site outside the egress gate, compared
         # with its own base, so a red base cannot excuse it (the guard group's egress step is skipped on most pull
         # requests and excuses a step the base fails too; ten sites reached feat-cmux-next that way, 11-24..26).
@@ -820,7 +830,7 @@ def fixit_lint(repo: Path, base: str, merge: str, deadline: float | None) -> Non
     """A red web lint (a finding, not a stall): its tools' own safe fixes, linted again, as a fixup patch
     (scripts/ci/oops/fixit_lint.py; off unless the workflow sets FIXIT_COMPILE_HEAD_SHA). Only after every gate has
     finished, since it edits the checkout and puts it back; never changes this run's result. Leo, 2026-11-22: "hell,
-    maybe even should've been automatic. how are our fixit type things for lint errors and random bullshit?\""""
+    maybe even should've been automatic. how are our fixit type things for lint errors and random nonsense?\""""
     seconds = FIXIT_LINT_SECONDS if deadline is None else min(FIXIT_LINT_SECONDS, deadline - time.monotonic())
     if seconds < 30:
         print(f"fixit-lint: {max(seconds, 0):.0f}s of the gates' budget left; not tried", flush=True)
@@ -983,7 +993,7 @@ def run(args: argparse.Namespace) -> int:
 # (tests/test_cmux_next_fast_gates.py holds the two equal). A dispatch (a merger's fresh gate on the pull request merged
 # with the current tip, the run whose verdict lands it) routes here, in resolve, so the merged tree is compiled before
 # the status says success. Before, the dispatch ran no compile at all: cmux#67401 (ChatName private re-export) landed
-# at 11:48Z on 2026-11-29 and cmux-tui stopped compiling on feat-cmux-next. Leo, 2026-11-29: "this is lint level shit
+# at 11:48Z on 2026-11-29 and cmux-tui stopped compiling on feat-cmux-next. Leo, 2026-11-29: "this is lint level stuff
 # you would've seen block scompiles and thereforeshouldnt merge".
 # The app build compiles the packages' ObjC/C/C++ targets too (CEFShim's .mm): cmux#68565 fixed forward a
 # shim_history_actor.mm break that no compile gate saw, since this matched only .swift.

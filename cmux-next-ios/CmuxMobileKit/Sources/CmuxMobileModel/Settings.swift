@@ -4,10 +4,19 @@ import Observation
 /// The link transport (PROTOCOL.md "Transport switch", verify/hybrid-link.md).
 /// WireGuard (the default) carries the link and opens a WebRTC media session
 /// beside it for browser video; WebRTC carries everything on one peer
-/// connection. The picker lists WireGuard first.
+/// connection. Tailscale Only rides the person's own tailnet through the
+/// Tailscale app's VPN, and the built-in WireGuard never runs (PROTOCOL.md
+/// "Tailscale-only links"). The picker lists WireGuard first.
+///
+/// What the person reads calls the WireGuard transport "Built-in" (Settings > Connection), never
+/// WireGuard, VPN or tunnel: App Review read that vocabulary as a system VPN (Aziz 2026-12-05,
+/// "something else that makes sense and balances between obscurity and truthfulness"). It is the
+/// connection built into cmux, as against the Tailscale app's; whether it is direct or relayed
+/// is the Connection page's Status section, so the name says neither.
 public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable {
     case wireguard
     case webrtc
+    case tailscale
 
     public var id: String { rawValue }
 
@@ -15,15 +24,27 @@ public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable
     public var title: String {
         switch self {
         case .webrtc: "WebRTC only"
-        case .wireguard: "WireGuard"
+        case .wireguard: String(localized: "mobile.transport.builtIn", defaultValue: "Built-in", bundle: .module)
+        case .tailscale: "Tailscale only"
         }
     }
 
-    /// The Transport page's row title.
+    /// The Connection page's row title.
     public var pickerTitle: String {
         switch self {
         case .webrtc: String(localized: "WebRTC only")
-        case .wireguard: String(localized: "WireGuard (recommended)")
+        case .wireguard: String(localized: "mobile.transport.builtIn.recommended", defaultValue: "Built-in (recommended)", bundle: .module)
+        case .tailscale: String(localized: "Tailscale only")
+        }
+    }
+
+    /// The Connection page's second line under the row title.
+    public var pickerDetail: String? {
+        switch self {
+        case .tailscale: String(localized: "mobile.transport.tailscale.detail",
+                                defaultValue: "Use your tailnet through the Tailscale app. The built-in connection stays off.",
+                                bundle: .module)
+        case .webrtc, .wireguard: nil
         }
     }
 
@@ -32,7 +53,8 @@ public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable
     /// PROTOCOL.md "Transport switch"), Relay only applies to both.
     public func settingsValue(blockUDP: Bool, relayOnly: Bool) -> String {
         if blockUDP, self == .wireguard { return "\(title), UDP blocked" }
-        if relayOnly { return "\(title), relay only" }
+        // Tailscale only uses no relay: the developer dial policies do not apply.
+        if relayOnly, self != .tailscale { return "\(title), relay only" }
         return title
     }
 
@@ -131,7 +153,9 @@ public enum FollowUpBehavior: String, CaseIterable, Identifiable, Sendable, Coda
 /// Settings → Browser → Open New Pages: where a browser page opened while linked to a Mac
 /// shows, the phone's own web view or the Mac's browser streamed. Read when a new
 /// browser tab appears (`BrowserPagePlacement`); the person's Open on iPhone /
-/// Mirror from Mac on a tab always wins over it afterwards.
+/// Mirror from Mac on a tab always wins over it afterwards. On iPhone by default
+/// (Aziz, 2026-12-04): the page loads in this iPhone's own browser, and the Mac can hand
+/// over its sign-in for the page's site when the person allows it (`MacSignIns`).
 public enum BrowserOpenDefault: String, CaseIterable, Identifiable, Sendable, Codable {
     /// The page's kind decides: a public web page or an HTML file opens on the phone; a
     /// sign-in site, a private host or a Mac-only page streams from the Mac.
@@ -161,8 +185,10 @@ public enum BrowserOpenDefault: String, CaseIterable, Identifiable, Sendable, Co
     }
 
     public static let defaultsKey = "cmuxMobile.settings.browserOpenDefault"
-    /// An install that never chose.
-    public static let fallback: BrowserOpenDefault = .automatic
+    /// An install that never chose: On iPhone. Pages the phone can never load (the Mac's
+    /// `file:` and `chrome:` pages, an unforwarded `localhost`) still stream under every choice.
+    /// An install that picked Automatic or Stream keeps its pick.
+    public static let fallback: BrowserOpenDefault = .phone
 
     /// The saved choice (a launch argument `-cmuxMobile.settings.browserOpenDefault phone` too).
     public static func current(_ defaults: UserDefaults = .standard) -> BrowserOpenDefault {
@@ -193,6 +219,12 @@ public final class SettingsStore {
     @ObservationIgnored private let defaults: UserDefaults
 
     public var transport: TransportKind { didSet { save(transport.rawValue, "transport") } }
+
+    /// The WebRTC switch flipped off while WebRTC was chosen: back to ``TransportKind/fallback``.
+    public func refreshOfferedTransport() {
+        let offered = transport.offeredOrFallback(in: defaults)
+        if offered != transport { transport = offered }
+    }
     public var appearance: AppearanceMode { didSet { save(appearance.rawValue, "appearance") } }
     /// Read by `CmuxMobileHaptics` through the same key.
     public var hapticsEnabled: Bool { didSet { save(hapticsEnabled, "hapticsEnabled") } }
@@ -209,7 +241,8 @@ public final class SettingsStore {
     public var keyClicks: Bool { didSet { save(keyClicks, "keyClicks") } }
     /// Read by the terminal composer (`CmuxMobilePreferences.terminalJumpToBottom`).
     public var terminalJumpToBottom: Bool { didSet { save(terminalJumpToBottom, "terminalJumpToBottom") } }
-    /// Read by the terminal (`CmuxMobilePreferences.predictiveEcho`) through the same key.
+    /// Read by the terminal (`CmuxMobilePreferences.predictiveEcho`) through the same key. Off by
+    /// default (``defaultPredictiveEcho``).
     public var predictiveEcho: Bool { didSet { save(predictiveEcho, "predictiveEcho") } }
     /// Settings → Browser → Open New Pages. Read by the workspace tabs
     /// (`BrowserOpenDefault.current`) through the same key when a new browser tab appears.
@@ -220,6 +253,10 @@ public final class SettingsStore {
     /// Settings → Transport → Align Keepalives (off by default): every keepalive goes out on
     /// one 10 s beat. Read by the dial and by the app's timers (`KeepaliveBeat`) through the same key.
     public var alignKeepalives: Bool { didSet { save(alignKeepalives, "alignKeepalives") } }
+    /// Settings → Transport → Fall Back to WireGuard (off by default): with Tailscale only, a dial
+    /// that finds Tailscale off (on the iPhone or the Mac) uses the built-in WireGuard instead of
+    /// failing. Read at each dial (`TailscaleOnly.fallsBack`) through the same key.
+    public var tailscaleFallback: Bool { didSet { save(tailscaleFallback, "tailscaleFallback") } }
     /// Settings → Transport → Agent CLI Screen Changes (off by default): agent CLI terminals
     /// come as cell deltas (`agent-cli-hybrid-v1`). Read at each terminal attach.
     public var agentCLIHybrid: Bool { didSet { save(agentCLIHybrid, "agentCLIHybrid") } }
@@ -232,6 +269,9 @@ public final class SettingsStore {
     /// Workspaces shows one line per workspace (the Mac's Compact Workspace List); read by the
     /// list through `CmuxMobilePreferences.Key.compactWorkspaceList`.
     public var compactWorkspaceList: Bool { didSet { save(compactWorkspaceList, "compactWorkspaceList") } }
+    /// Settings → Horizontal Tabs (on by default in this dogfood lane); read by the workspace screen
+    /// through `CmuxMobilePreferences.Key.horizontalTabs`.
+    public var horizontalTabs: Bool { didSet { save(horizontalTabs, "horizontalTabs") } }
 
     /// The terminal's key row zooms by writing the font size directly.
     @ObservationIgnored private var defaultsObserver: (any NSObjectProtocol)?
@@ -251,7 +291,8 @@ public final class SettingsStore {
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: "cmuxMobile.settings.\(key)") as? Bool ?? fallback }
         // A saved choice stays; an install that never chose gets WireGuard
         // (it used to get WebRTC; verify/hybrid-link.md).
-        transport = string("transport").flatMap(TransportKind.init(rawValue:)) ?? .fallback
+        // A WebRTC choice saved before v1 hid it (UnfinishedFeature.webrtcTransport) dials WireGuard.
+        transport = (string("transport").flatMap(TransportKind.init(rawValue:)) ?? .fallback).offeredOrFallback(in: defaults)
         appearance = string("appearance").flatMap(AppearanceMode.init(rawValue:)) ?? .system
         hapticsEnabled = bool("hapticsEnabled", true)
         terminalFontSize = defaults.object(forKey: "cmuxMobile.settings.terminalFontSize") as? Int ?? Self.defaultTerminalFontSize
@@ -263,7 +304,7 @@ public final class SettingsStore {
         // (CmuxMobilePreferences.terminalJumpToBottom reads the key the same way).
         terminalJumpToBottom = defaults.object(forKey: "cmuxMobile.settings.terminalJumpToBottom") == nil
             ? true : defaults.bool(forKey: "cmuxMobile.settings.terminalJumpToBottom")
-        predictiveEcho = bool("predictiveEcho", true)
+        predictiveEcho = bool("predictiveEcho", Self.defaultPredictiveEcho)
         browserOpenDefault = string("browserOpenDefault").flatMap(BrowserOpenDefault.init(rawValue:)) ?? BrowserOpenDefault.fallback
         // The earlier "Ultra mode on cellular" switch: on reads as Always.
         let ultra = string("ultra").flatMap(UltraConnection.init(rawValue:))
@@ -272,6 +313,7 @@ public final class SettingsStore {
         // Saved now: the dial reads this key, and the earlier switch is retired below.
         defaults.set(ultra.rawValue, forKey: "cmuxMobile.settings.ultra")
         alignKeepalives = bool("alignKeepalives", false)
+        tailscaleFallback = bool("tailscaleFallback", false)
         agentCLIHybrid = bool("agentCLIHybrid", false)
         // The earlier three switches: Finished off reads as "Only when I'm needed".
         let level = string("notifyLevel").flatMap(NotificationLevel.init(rawValue:))
@@ -283,6 +325,8 @@ public final class SettingsStore {
         notifyPreviews = bool("notifyPreviews", true)
         requireFaceID = bool("requireFaceID", false)
         compactWorkspaceList = bool("compactWorkspaceList", false)
+        horizontalTabs = defaults.object(forKey: "cmuxMobile.settings.horizontalTabs") == nil
+            ? true : defaults.bool(forKey: "cmuxMobile.settings.horizontalTabs")
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadTerminalFontSize() }
         }
@@ -307,6 +351,10 @@ public final class SettingsStore {
 
     /// The terminal's built-in size (`CmuxMobilePreferences.defaultTerminalFontSize`).
     public static let defaultTerminalFontSize = 12
+
+    /// Predictive echo is off until the person turns it on (`CmuxMobilePreferences.defaultPredictiveEcho`,
+    /// which the terminal reads; this module does not link it, and a test holds the two equal).
+    public static let defaultPredictiveEcho = false
 
     private func save(_ value: Any, _ key: String) {
         defaults.set(value, forKey: "cmuxMobile.settings.\(key)")

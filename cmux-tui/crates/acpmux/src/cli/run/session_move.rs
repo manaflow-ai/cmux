@@ -1337,6 +1337,11 @@ else
   dir=$(mktemp -d "$base/$(printf '%s' "$branch" | tr / -).XXXXXX") || exit 1
   git clone -q --branch "$branch" -- "$url" "$dir" || exit 1
 fi
+# Its submodules, as the chat had them: a fresh worktree or clone leaves them empty.
+if [ -f "$dir/.gitmodules" ]; then
+  git -C "$dir" submodule update --init --recursive -q >/dev/null 2>&1 \
+    || echo "acpmux move: its submodules were not checked out: run git submodule update --init there" >&2
+fi
 # A sparse checkout may leave the chat's subfolder out: check it out too.
 if [ -n "$sub" ] && [ ! -d "$dir/$sub" ]; then
   git -C "$dir" sparse-checkout add -- "$sub" >/dev/null 2>&1 || true

@@ -51,6 +51,7 @@ function markOf(raw: string): string | undefined {
   if (/^(?:meta|meta-llama|llama|muse)(?:$|-)/.test(id)) return "meta";
   if (/^(?:xai|x-ai|grok)(?:$|-)/.test(id)) return "grok";
   if (/^(?:moonshotai|moonshot|kimi)(?:$|-)/.test(id)) return "kimi";
+  if (/^particle(?:$|-)/.test(id)) return "particle";
   return undefined;
 }
 

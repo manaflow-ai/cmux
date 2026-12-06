@@ -172,13 +172,13 @@ fn a_dead_or_zombie_shell_is_gone_and_a_running_one_is_not() {
         .expect("spawn a shell");
     let pid = i32::try_from(child.id()).expect("pid");
     // Not reaped yet: a zombie once it exits.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !super::shell_gone(pid) {
-        assert!(std::time::Instant::now() < deadline, "the exited shell never read as gone");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !shell_gone(pid) {
+        assert!(Instant::now() < deadline, "the exited shell never read as gone");
         std::thread::yield_now();
     }
     child.wait().expect("reap");
-    assert!(super::shell_gone(pid), "a reaped shell is gone");
-    assert!(!super::shell_gone(i32::try_from(std::process::id()).expect("pid")));
-    assert!(!super::shell_gone(0));
+    assert!(shell_gone(pid), "a reaped shell is gone");
+    assert!(!shell_gone(i32::try_from(std::process::id()).expect("pid")));
+    assert!(!shell_gone(0));
 }

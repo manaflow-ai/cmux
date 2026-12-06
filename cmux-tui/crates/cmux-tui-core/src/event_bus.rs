@@ -328,6 +328,7 @@ impl SurfaceSessionScope {
             | MuxEvent::ComputerUseActivity(_)
             | MuxEvent::ComputerUsePreview(_)
             | MuxEvent::SwapDone(_)
+            | MuxEvent::AgentResumeOffer(_)
             | MuxEvent::ChatsChanged { .. }
             | MuxEvent::Empty => true,
         }

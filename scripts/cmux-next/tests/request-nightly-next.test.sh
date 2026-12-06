@@ -195,6 +195,13 @@ if [[ "\$1 \$2" == "api graphql" ]]; then
   if [[ -f "$TMP/gh-graphql" ]]; then cat "$TMP/gh-graphql"; else echo '{"data":{"repository":{}}}'; fi
   exit 0
 fi
+# The golden compile's status read (golden_compiled, already --jq'd to "<state> <description>"):
+# $TMP/gh-golden-<sha>, else no status.
+if [[ "\$1" == api && "\$2" == repos/*/commits/*/statuses\?per_page=100 ]]; then
+  sha="\${2#repos/*/commits/}"; sha="\${sha%%/*}"
+  [[ -f "$TMP/gh-golden-\$sha" ]] && cat "$TMP/gh-golden-\$sha"
+  exit 0
+fi
 # A commit's full status list (REST, newest first): $TMP/gh-statuses-<sha>, else none.
 if [[ "\$1" == api && "\$2" == repos/*/commits/*/statuses\?* ]]; then
   sha="\${2#repos/*/commits/}"; sha="\${sha%%/*}"
@@ -672,6 +679,58 @@ git_q -C "$src" checkout -q --detach "$ffi_repinned"
 RUN_ID=42 request --sha "$ffi_repinned" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$ffi_repinned" \
   || fail "the re-pinned commit must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+# An uncalled module in a crate the dispatcher mentions must not refuse promotion. Nightly runs
+# 47244232364 and 47252613940 (2026-12-03) failed stale-in-pin on every Swift-called op because the
+# dispatcher's crate closure attributed cmux-cloud-start-core's unused moves/ module to every op.
+git_q -C "$src" checkout -q ffi-pin
+ffi_put cmux-tui/crates/cmux-cloud-start-core/src/moves/target_ask.rs 'pub fn verdict() {}'
+git_q -C "$src" add -A; git_q -C "$src" commit -m "uncalled moves module, the pin still carries create_flow"
+ffi_uncalled=$(git -C "$src" rev-parse HEAD)
+publish "$ffi_uncalled"
+git_q -C "$src" checkout -q --detach "$ffi_uncalled"
+RUN_ID=45 request --sha "$ffi_uncalled" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$ffi_uncalled" \
+  || fail "a commit that changes an uncalled FFI module must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+git_q -C "$src" checkout -q --detach "$head"
+
+# The golden compile (nightly-golden-compile.yml) gates promotion per commit, and its refusal is not counted:
+# the tick walks first-parent commits newest first and promotes the newest one whose own golden compile
+# finished green. On 2026-12-05 only one compile per burst runs (one running, one waiting per group), so the
+# tip and most commits have no status or a pending one; a red or unfinished tip passes to the newest older
+# commit that compiled, and never holds the feed by itself.
+git_q -C "$src" checkout -q -b golden "$head"
+mkdir -p "$src/.github/workflows"; echo "name: nightly golden compile" > "$src/.github/workflows/nightly-golden-compile.yml"
+git_q -C "$src" add -A; git_q -C "$src" commit -m "golden compile workflow"
+golden_ok=$(git -C "$src" rev-parse HEAD)
+echo golden-a > "$src/golden-a.txt"; git_q -C "$src" add -A; git_q -C "$src" commit -m "golden: red compile"
+golden_red=$(git -C "$src" rev-parse HEAD)
+echo golden-b > "$src/golden-b.txt"; git_q -C "$src" add -A; git_q -C "$src" commit -m "golden: compile running"
+golden_pending=$(git -C "$src" rev-parse HEAD)
+for c in "$golden_ok" "$golden_red" "$golden_pending"; do publish "$c"; done
+echo "success Release compile passed" > "$TMP/gh-golden-$golden_ok"
+echo "failure Release compile failed" > "$TMP/gh-golden-$golden_red"
+echo "pending Release compile running" > "$TMP/gh-golden-$golden_pending"
+run_id=60
+for c in "$golden_pending" "$golden_red"; do
+  git_q -C "$src" checkout -q --detach "$c"
+  RUN_ID=$run_id request --sha "$c" --release-compile-green
+  [[ "$status" == 0 ]] && ! dispatched "$c" \
+    || fail "a commit whose golden compile is not green must not be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+  grep -q "not promoting ${c:0:12}: .*golden" < <(printf '%s\n' "$out") || fail "the refusal must name the golden compile:" "$out"
+  run_id=$((run_id + 1))
+done
+git_q -C "$src" checkout -q --detach "$golden_ok"
+RUN_ID=$run_id request --sha "$golden_ok" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$golden_ok" \
+  || fail "the newest older commit with a green golden compile must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+# No status at all (its compile never ran: a superseded waiting run) is "not compiled yet", never promoted.
+git_q -C "$src" checkout -q golden
+echo golden-c > "$src/golden-c.txt"; git_q -C "$src" add -A; git_q -C "$src" commit -m "golden: never compiled"
+golden_none=$(git -C "$src" rev-parse HEAD); publish "$golden_none"
+git_q -C "$src" checkout -q --detach "$golden_none"
+RUN_ID=$((run_id + 1)) request --sha "$golden_none" --release-compile-green
+[[ "$status" == 0 ]] && ! dispatched "$golden_none" \
+  || fail "a commit with no golden compile must not be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
 git_q -C "$src" checkout -q --detach "$head"
 
 # A tree published before its daemon tests ended (source.json daemonTests

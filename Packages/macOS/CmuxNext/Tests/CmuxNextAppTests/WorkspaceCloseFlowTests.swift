@@ -193,11 +193,24 @@ import Testing
         #expect(log.steps == ["hide", "send"])
     }
 
-    @Test func theLateQuestionIsNotConfirmedByReturn() {
-        var late = Self.running
-        late.returnConfirms = false
-        #expect(DestructiveConfirmation.spec(late).defaultButton == nil)
-        #expect(DestructiveConfirmation.spec(Self.running).defaultButton?.id == DestructiveConfirmation.confirmID)
+    /// #74398: Return closes the workspace and Close shows the ⏎ keycap, Escape cancels. The question is the one Close
+    /// Workspace and a selection close show (`WorkspaceBulkClose.prompt`), here for a pinned workspace (it asks without a
+    /// process read). A Return typed into the terminal before it showed presses nothing (DialogTypeAheadReturnTests).
+    @Test func theCloseQuestionTakesReturnAndShowsItsKeycap() async throws {
+        let workspace = WorkspaceModel(WorkspaceSnapshot(id: .init(rawValue: 1), key: WorkspaceKey(rawValue: "api"), name: "api", screens: []))
+        let prompt = try #require(await WorkspaceBulkClose.prompt([(workspace, DaemonService())], warn: false, pinned: ["api"]))
+        #expect(prompt.returnConfirms)
+        let spec = DestructiveConfirmation.spec(prompt)
+        let close = try #require(spec.defaultButton, "Return presses nothing in the close question")
+        #expect(close.id == DestructiveConfirmation.confirmID)
+        #expect(CmuxDialogKeys.hint(for: close, in: spec) == .return)
+        #expect(spec.cancelButton?.id == CmuxDialogButton.cancel().id)
+        // As the card draws it: the keycap shows on Close.
+        var answers: [String] = []
+        let dialog = CmuxDialogPresentation.standalone(spec) { answers.append($0) }
+        #expect(dialog.hint(for: close) == .return)
+        #expect(dialog.handle(.return, modifiers: []))
+        #expect(answers == [DestructiveConfirmation.confirmID])
     }
 
     @Test func aWorkspaceClosedElsewhereDuringTheQuestionIsNotSentAgain() async throws {
