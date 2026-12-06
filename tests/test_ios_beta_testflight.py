@@ -229,6 +229,20 @@ class People(unittest.TestCase):
         self.assertEqual(b.cmd_guard(SHA, "1.1.0", "0", ["aziz"], api), 1)
         self.assertEqual(b.cmd_guard(SHA, "1.1.0", "1000", ["aziz"], api), 1)
 
+    def test_a_commit_github_does_not_have_is_refused_not_a_crash(self):
+        def run(argv, **kwargs):
+            path = argv[2]
+            if "/commits/" in path:
+                return mock.Mock(returncode=1, stdout="", stderr=f"gh: No commit found for SHA: {SHA} (HTTP 422)")
+            if "/collaborators/" in path:
+                return mock.Mock(returncode=0, stdout='{"role_name": "admin"}', stderr="")
+            return mock.Mock(returncode=1, stdout="", stderr="gh: Server Error (HTTP 500)")
+
+        api = lambda path: b.gh_api(path, runner=run)  # noqa: E731
+        self.assertEqual(b.cmd_guard(SHA, "1.1.0", "1", ["aziz"], api), 1)
+        with self.assertRaises(RuntimeError):  # anything else is an outage, never read as "no such commit"
+            api(f"repos/{b.REPO}/compare/{SHA}...feat-cmux-next")
+
     def test_promote_guard(self):
         api, _ = self.fake_api()
         self.assertEqual(b.cmd_guard_promote("20261206041500.1", ["aziz"], api), 0)

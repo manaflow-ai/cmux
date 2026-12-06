@@ -148,10 +148,11 @@ def _summary(line: str) -> None:
 # ---- guard ----
 
 def gh_api(path: str, runner=subprocess.run) -> dict | None:
-    """`gh api PATH` as JSON; None for a 404."""
+    """`gh api PATH` as JSON; None for a 404, and for the 422 GitHub answers a commit it does not have."""
     result = runner(["gh", "api", path], capture_output=True, text=True, timeout=60)
     if result.returncode != 0:
-        if "HTTP 404" in (result.stderr or "") or "Not Found" in (result.stderr or ""):
+        err = result.stderr or ""
+        if "HTTP 404" in err or "Not Found" in err or ("HTTP 422" in err and "No commit found" in err):
             return None
         raise RuntimeError(f"gh api {path.split('?')[0]} failed: {(result.stderr or '').strip()[-300:]}")
     return json.loads(result.stdout)
