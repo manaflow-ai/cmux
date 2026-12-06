@@ -1,0 +1,93 @@
+{
+  "title": "Agent chat: a video an agent names on this Mac shows its first frame and length and plays on a click",
+  "settings": {
+    "appearance": {
+      "theme": "light:Soft Blue Light,dark:Soft Blue"
+    }
+  },
+  "steps": [
+    {
+      "title": "chat: a new agent chat",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "palette.newAgentChat",
+          "focus": true
+        }
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "chat: a Claude chat; the capture Mac turns agent launch off, so no agent runs",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "new_chat",
+          "harness": "claude"
+        }
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "prompt: a screen recording on this Mac on a line of its own (a message draws through the same Markdown renderer as a reply)",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "send_prompt",
+          "text": "I recorded the sidebar fix:\n\n/tmp/cmux-record/sidebar-fix.mp4\n\nThe sidebar keeps its width when a tab closes."
+        }
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "Light",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "light"
+        }
+      },
+      "wait": 2,
+      "shot": false
+    },
+    {
+      "title": "light: the recording's first frame and length, ready to play",
+      "wait": 6,
+      "shot": {
+        "name": "light"
+      }
+    },
+    {
+      "title": "Dark",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "dark"
+        }
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "dark: the recording's first frame and length, ready to play",
+      "wait": 2,
+      "shot": {
+        "name": "dark"
+      }
+    },
+    {
+      "title": "Back to the system appearance",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "system"
+        }
+      },
+      "wait": 1,
+      "shot": false
+    }
+  ]
+}
