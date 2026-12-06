@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextHostPressureTunables
-import CmuxNextHostPressureUI
+@_exported import CmuxNextHostPressureUI // the host pressure tests reach the moved strings and banner through the App
 
 /// The window's host pressure indicator in the top row, after the toolbar band
 /// and the incognito badge (`WindowRootView.hostPressureIndicator`; never the
