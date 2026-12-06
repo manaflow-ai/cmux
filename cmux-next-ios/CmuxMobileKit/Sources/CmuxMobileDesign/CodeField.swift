@@ -75,7 +75,7 @@ final class CodeFieldView: UIView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    required init?(coder: NSCoder) { nil }
 
     /// Every touch inside is this view's: the field under it draws nothing and
     /// keeps its caret at the end.
@@ -205,7 +205,7 @@ final class CodeTextField: UITextField {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    required init?(coder: NSCoder) { nil }
 
     /// Paste only, and only with text to paste. Checking for text does not
     /// read the pasteboard, so iOS asks nothing.
