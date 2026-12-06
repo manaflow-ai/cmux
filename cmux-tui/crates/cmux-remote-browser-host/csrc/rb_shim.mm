@@ -800,10 +800,11 @@ int rb_shim_run(int argc,
     // A background app: no Dock icon, no menu bar (the server's console
     // belongs to whoever sits there).
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-    NSString* framework = [[[NSBundle mainBundle] privateFrameworksPath]
-        stringByAppendingPathComponent:
-            @"Chromium Embedded Framework.framework/"
-            @"Chromium Embedded Framework"];
+    NSString* framework_bundle = [[[NSBundle mainBundle] privateFrameworksPath]
+        stringByAppendingPathComponent:@"Chromium Embedded Framework.framework"];
+    NSString* framework_bundle_real = [framework_bundle stringByResolvingSymlinksInPath];
+    NSString* framework = [framework_bundle_real
+        stringByAppendingPathComponent:@"Chromium Embedded Framework"];
     if (!BindRp(framework.UTF8String)) {
       return 3;  // Not a remote presentation framework (API < 19).
     }
@@ -820,9 +821,13 @@ int rb_shim_run(int argc,
     // path. A DEV cmux-next app embeds the host at
     // Contents/Helpers/cmux-remote-browser-host.app, so without this CEF looks
     // for the host's helper apps in the outer app and every child process
-    // fails to launch. Our own bundle holds the helpers and the framework.
+    // fails to launch. Pass the canonical framework bundle path too so CEF's
+    // macOS Seatbelt FRAMEWORK_PATH rule (API 44) grants child processes
+    // read-only access when the framework is symlinked into the outer app.
     CefString(&settings.main_bundle_path) =
         std::string([[[NSBundle mainBundle] bundlePath] UTF8String]);
+    CefString(&settings.framework_dir_path) =
+        std::string([framework_bundle_real UTF8String]);
     CefRefPtr<App> app(new App());
     if (!CefInitialize(main_args, settings, app, nullptr)) {
       return 4;
