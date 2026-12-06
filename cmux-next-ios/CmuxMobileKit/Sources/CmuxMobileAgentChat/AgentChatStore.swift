@@ -19,6 +19,9 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var promptAt: Date
     /// Another agent's message, when the prompt is one (AgentIncoming): drawn as its card.
     public var incoming: AgentIncoming?
+    /// The background command's end the turn ran for (acpmux's `bg-done-<task>` prompt): the turn
+    /// is the agent's own, drawn as the Mac's one line for it (``AgentBackgroundEnd``).
+    public var backgroundEnd: AgentBackgroundEnd?
     public var items: [TurnItem] = []
     public var status: Status = .running
     public var startedAt: Date?
@@ -1135,6 +1138,15 @@ public final class AgentChatStore {
             }
             guard promptedTurnID == turnId else { return }
             mutateTurn(turnId) { $0.incoming = incoming }
+        case .backgroundEnd(let turnId, let end):
+            // acpmux's words to the agent, not the person's: no bubble and no card (an incoming
+            // with no message draws no prompt row; Copy as Sent keeps them), the turn's line instead.
+            guard promptedTurnID == turnId else { return }
+            mutateTurn(turnId) { turn in
+                turn.backgroundEnd = end
+                turn.incoming = AgentIncoming(messages: [], raw: turn.prompt)
+                turn.prompt = ""
+            }
         case .promptSeq(let turnId, let seq):
             promptSeqs[turnId] = seq
         case .bookmarks(let seqs):
@@ -1312,6 +1324,8 @@ public final class AgentChatStore {
             inSpilledTurn = false
             markReplayed()
             lastChangeWasReplay = true
+        case .together(let events):
+            for event in events { applyEvent(event) }
 
         case .subagentUpdate(let id, let update):
             guard let index = subagents.firstIndex(where: { $0.id == id }) else { return }
@@ -1520,7 +1534,7 @@ public final class AgentChatStore {
             inSpilledTurn = spilledTurnIDs.contains(turnId)
             return inSpilledTurn
         case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _), .turnSeq(let turnId, _),
-             .promptSeq(let turnId, _), .promptFrom(let turnId, _):
+             .promptSeq(let turnId, _), .promptFrom(let turnId, _), .backgroundEnd(let turnId, _):
             return spilledTurnIDs.contains(turnId)
         case .update:
             return inSpilledTurn
