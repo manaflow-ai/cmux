@@ -1,0 +1,127 @@
+import CmuxNextWakeups
+import Observation
+
+/// Moves when one cached machine's sections go stale: the rows pass reads it once, not every machine's records.
+@Observable
+private final class RemoteSectionRevision {
+    var value: UInt64 = 0
+}
+
+/// Written to fire (and so drop) a slot's armed observation before it is armed again.
+@Observable
+private final class RemoteSectionCancel {
+    var epoch: UInt64 = 0
+}
+
+/// The rows pass's sections of each remote machine (Cloud, SSH, server), each observed on its own (hang-watch
+/// 0f505ea121, hq#42807). The pass walked and observed every machine's workspaces on every run: at 176 machines each
+/// run armed one observation over thousands of registrars (`SidebarSameTurn.observe` -> `SingleArmedTracking.track`
+/// -> `ObservationRegistrar.registerTracking`), 2.5 to 3.4 s main-thread hangs on Leo's NIGHTLY (2026-11-29: "everything
+/// is lagging"). A machine's slot maps its sections once and keeps them until something it read changes (its own
+/// observation) or a by-value input changes (`key`, the feed's inputs); the pass observes one revision, so a run
+/// costs the machines that changed, not all of them.
+///
+/// Reuse names the slot's rows and listings to the feed again (`SidebarRowFeed.renew`), so `fill` keeps them and
+/// patches any row mapped since. A slot whose rows the feed forgot, or whose listing went stale or flipped, maps again.
+/// A pass starts with its first machine (the feed's pass number moved); a machine the last pass did not ask for (it
+/// left the registry) drops its slot then.
+@MainActor public final class RemoteSectionCache {
+    /// The cache as one rows pass uses it: its feed (which holds the cache), and the pass's inputs the rows' makes capture (the chief faces).
+    public struct Use {
+        let feed: SidebarRowFeed
+        let context: AnyHashable
+        var cache: RemoteSectionCache { feed.remoteSections }
+
+        public init(feed: SidebarRowFeed, context: AnyHashable) {
+            (self.feed, self.context) = (feed, context)
+        }
+    }
+
+    @MainActor private final class Slot {
+        var key: AnyHashable
+        var sections: [SidebarSection] = []
+        var renewal = SidebarRowFeed.Renewal()
+        var stale = true
+        var armed = false
+        var generation: UInt64 = 0
+        let cancel = RemoteSectionCancel()
+
+        init(key: AnyHashable) { self.key = key }
+    }
+
+    private let revision = RemoteSectionRevision()
+    private var slots: [String: Slot] = [:]
+    private var seen: Set<String> = []
+    private var pass: UInt64?
+    /// Maps and reuses since the cache was made (tests).
+    public private(set) var computations = 0, reuses = 0
+    public var count: Int { slots.count }
+
+    public init() {}
+
+    /// Machine `machine`'s sections: `compute` in place without a cache (`use` nil: the snapshot seed, the swipe
+    /// pages' spaces), else the slot's while nothing it read changed and `key` (with `use`'s context) is the same.
+    public static func sections(_ use: Use?, machine: String, key: [AnyHashable], compute: () -> [SidebarSection]) -> [SidebarSection] {
+        guard let use else { return compute() }
+        return use.cache.sections(machine: machine, key: AnyHashable(key + [use.context]), feed: use.feed, compute: compute)
+    }
+
+    func sections(machine: String, key: AnyHashable, feed: SidebarRowFeed, compute: () -> [SidebarSection]) -> [SidebarSection] {
+        if pass != feed.passNumber { begin(feed: feed) }
+        seen.insert(machine)
+        if let slot = slots[machine], !slot.stale, slot.key == key, feed.renew(slot.renewal) {
+            reuses += 1
+            return slot.sections
+        }
+        computations += 1
+        let slot = slots[machine] ?? Slot(key: key)
+        slots[machine] = slot
+        disarm(slot)
+        slot.key = key
+        slot.stale = false
+        slot.armed = true
+        let generation = slot.generation, cancel = slot.cancel
+        // observation-allow: one machine's sections under their own registration, which the slot must drop (the cancel epoch) when it maps again for another key; SingleArmedTracking has no way to drop an armed one
+        let (sections, renewal) = withObservationTracking {
+            _ = cancel.epoch
+            return feed.recording(compute)
+        } onChange: { [weak self] in
+            MainDelivery().run { self?.markStale(machine, generation: generation) }
+        }
+        (slot.sections, slot.renewal) = (sections, renewal)
+        return sections
+    }
+
+    /// Starts a pass: observes the revision and the listing flips (in the pass's own tracking), forgets every slot when
+    /// the feed's by-value inputs changed, and the slots of machines the last pass did not ask for.
+    private func begin(feed: SidebarRowFeed) {
+        _ = revision.value
+        feed.observeListingFlips()
+        if feed.passInputsChanged {
+            for slot in slots.values { disarm(slot) }
+            slots.removeAll()
+        } else if pass != nil {
+            for (id, slot) in slots where !seen.contains(id) {
+                disarm(slot)
+                slots[id] = nil
+            }
+        }
+        pass = feed.passNumber
+        seen.removeAll(keepingCapacity: true)
+    }
+
+    private func markStale(_ machine: String, generation: UInt64) {
+        guard let slot = slots[machine], slot.generation == generation, slot.armed else { return }
+        slot.armed = false
+        slot.stale = true
+        revision.value &+= 1
+    }
+
+    /// Drops `slot`'s armed observation: the write fires it, and the new generation makes its callback a no-op.
+    private func disarm(_ slot: Slot) {
+        slot.generation &+= 1
+        guard slot.armed else { return }
+        slot.armed = false
+        slot.cancel.epoch &+= 1
+    }
+}
