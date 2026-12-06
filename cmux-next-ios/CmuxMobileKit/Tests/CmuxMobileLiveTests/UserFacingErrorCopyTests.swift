@@ -62,12 +62,12 @@ import Testing
         #expect(Failure(status: 401, code: "unauthorized", message: "token refresh failed").errorDescription
             == "Your session expired. Sign in again.")
         #expect(Failure(status: 503, code: "http_503", message: "<html>Bad Gateway</html>").errorDescription
-            == "The Cloud service isn't available right now. Try again in a moment.")
+            == "The cmux service isn't available right now. Try again in a moment.")
         #expect(Failure(status: 429, code: "rate_limited", message: "").errorDescription == "Too many requests. Wait a moment and try again.")
         #expect(Failure(status: 403, code: "not_member", message: "You're not a member of this team.").errorDescription
             == "You're not a member of this team.")
         #expect(Failure(status: 403, code: "not_member", message: "no").errorDescription == "You don't have access to that.")
         #expect(Failure(status: 0, code: "bad_reply", message: "no Macs in the reply").errorDescription
-            == "The Cloud service couldn't do that. Try again in a moment.")
+            == "The cmux service couldn't do that. Try again in a moment.")
     }
 }

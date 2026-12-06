@@ -38,25 +38,50 @@ extension WorkspaceTabsSource {
         }]
     }
 
-    /// The paged strip's tabs (Settings › Horizontal Tabs): the tabs of the pane that holds `id`,
-    /// in the pane's order. The overview's pane filter does not apply: it picks which panes the
-    /// grid shows, and a pane's strip always lists the whole pane (with browsers hidden from the
-    /// grid, a browser beside a terminal would otherwise come and go as the active tab changed).
-    /// A workspace its Mac has not laid out yet, or a tab no pane lists (screen sharing), shows the
-    /// grid's tabs.
+    /// The paged strip's tabs (Settings › Horizontal Tabs): every tab of the workspace, pane by
+    /// pane in the Mac's reading order (its layout's tree order), each pane's tabs in the pane's
+    /// order (Aziz, 2026-12-03: the whole workspace in one row is more intuitive than the active
+    /// tab's pane alone). Each tab names its pane (`stripGroup`), so the strip draws a divider
+    /// between two panes; a chip of another pane opens that tab, and with it that pane. The
+    /// overview's pane filter does not apply: it picks which panes the grid shows. A tab opened
+    /// here that the layout does not list yet is in the pane of the tab it was picked over
+    /// (+NewTabNow), after that pane's tabs, as the Mac puts a new tab; picked over another such
+    /// tab, it is in that tab's pane. A workspace its Mac has not laid out yet shows the grid's
+    /// tabs; a tab no pane lists (screen sharing) comes last, so no tab of the grid is left out.
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] {
         let listed = tabs
-        // A tab opened here that the layout does not list yet is in the pane of the tab it was
-        // picked over (+NewTabNow), after that pane's tabs, as the Mac puts a new tab.
         let panes = layout?.panes ?? []
-        let anchor = panes.first(where: { $0.tabIDs.contains(id) })
-            ?? newTabPane(id).flatMap { from in panes.first { $0.tabIDs.contains(from) } }
-        guard let pane = anchor else { return tabs }
+        guard !panes.isEmpty else { return listed }
         let byID = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let laidOut = Set(panes.flatMap(\.tabIDs))
-        let opened = newTabsOpened(over: pane.tabIDs).filter { !laidOut.contains($0) }
-        let inPane = (pane.tabIDs + opened).compactMap { byID[$0] }
-        return inPane.isEmpty ? tabs : inPane
+        var strip: [TabsKitTab] = []
+        strip.reserveCapacity(listed.count)
+        var seen = Set<String>()
+        for pane in panes {
+            for tabID in pane.tabIDs + openedHere(over: pane.tabIDs, laidOut: laidOut) where seen.insert(tabID).inserted {
+                guard var tab = byID[tabID] else { continue }
+                tab.stripGroup = "pane-\(pane.id)"
+                strip.append(tab)
+            }
+        }
+        guard !strip.isEmpty else { return listed }
+        for tab in listed where seen.insert(tab.id).inserted { strip.append(tab) }
+        if !seen.contains(id), let tab = byID[id] { strip.append(tab) }
+        return strip
+    }
+
+    /// The tabs opened here that the layout does not list yet whose pane is `paneTabs`' pane: the
+    /// ones picked over one of its tabs, then the ones picked over those, in the order they opened.
+    private func openedHere(over paneTabs: [String], laidOut: Set<String>) -> [String] {
+        var opened: [String] = []
+        var over = paneTabs
+        var known = Set(paneTabs)
+        while true {
+            let more = newTabsOpened(over: over).filter { !laidOut.contains($0) && known.insert($0).inserted }
+            guard !more.isEmpty else { return opened }
+            opened += more
+            over += more
+        }
     }
 
 
@@ -98,7 +123,7 @@ extension WorkspaceTabsSource {
         let title = self.title(of: pane)
         await onMac(verb, title) { backend, workspace in
             let tab = try await open(backend, workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) == true { activate(tab.id) }
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) == true { activate(tab.id) }
         }
     }
 
@@ -201,11 +226,11 @@ extension WorkspaceTabsSource {
         defer { pendingTabTitle = nil }
         await onMac("fork", tab.title) { backend, workspace in
             let copy = try await backend.forkAgentChat(tab, to: destination, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == copy.id }) == true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == copy.id }) == true {
                 activate(copy.id)
                 openedTab = copy.id
             } else {
-                let landed = store.workspaces.first { ws in ws.macID == workspace.macID && ws.tabs.contains { $0.id == copy.id } }
+                let landed = store.workspaces.first { ws in ws.macID == workspace.macID && ws.tabStubs.contains { $0.id == copy.id } }
                 show("Forked \(tab.title) to \(landed?.title ?? "a new workspace").")
                 CmuxMobileTheme.standard.haptics.success()
             }

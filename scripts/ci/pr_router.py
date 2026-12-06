@@ -160,6 +160,10 @@ def full_ci_kept(event: dict) -> bool:
 MANIFEST = HERE / "pr_router.json"
 ENTRY = ROOT / ".github" / "workflows" / "pr-router.yml"
 FULL_CI = "full-ci"
+# Workflows pr-router.yml calls that are not routed callees: no `start` gate, each called by a job of its own after
+# another job's result. head-fail-fast.yml: pipeline-fail-fast cancels the head's other heavy runs once pr pipeline
+# fails (scripts/ci/head_fail_fast.py). `check` named it "calls it but pr_router.json does not route it" on every run.
+NOT_ROUTED = frozenset({"head-fail-fast.yml"})
 
 
 def load_manifest(path: Path = MANIFEST) -> dict:
@@ -826,7 +830,7 @@ def check(callees: dict, entry_text: str, workflows: Path) -> list[str]:
                 if unknown:
                     problems.append(f"{name}: table_jobs {unknown} are not jobs of ci/steps.toml")
     for name in jobs:
-        if name not in callees:
+        if name not in callees and name not in NOT_ROUTED:
             problems.append(f"{name}: pr-router.yml calls it but pr_router.json does not route it")
     if any(config.get("areas") for config in callees.values()):
         known = area_names()

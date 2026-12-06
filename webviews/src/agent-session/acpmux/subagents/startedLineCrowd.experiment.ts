@@ -3,8 +3,8 @@ import { defineExperiment } from "../../../experiments/experiment";
 
 /// How "{names} started working" (SubagentStartedLine.tsx) reads when three or more subagents start at
 /// once. Every name was a chip on one line, so seven of them were cut to a letter or two each ("M…, iO…,
-/// i…, T…, S…, E…, and Li… started working"; Leo, 2026-11-22: "this is so fucking awkward as ui.
-/// unilaterally, literally anything else would be a motherfucking improvement. go debate figure shit
+/// i…, T…, S…, E…, and Li… started working"; Leo, 2026-11-22: "this is so awkward as ui.
+/// unilaterally, literally anything else would be a improvement. go debate figure stuff
 /// out. try some variants."). Two names keep the sentence. Compare them in the gallery's
 /// `agent-pane.subagent-started-crowd`.
 export const startedLineCrowd = defineExperiment({

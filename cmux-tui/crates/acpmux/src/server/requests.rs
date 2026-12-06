@@ -2749,16 +2749,20 @@ async fn dispatch_method(
         }
         "_acpmux/place" => Ok(super::place::place(hub, &params).await),
         // Moves a chat from the place menu (`place_set.rs`): this machine's own clients only.
-        "_acpmux/place_set" | "_acpmux/place_undo" | "_acpmux/place_get"
+        "_acpmux/place_set"
+        | "_acpmux/place_undo"
+        | "_acpmux/place_get"
+        | "_acpmux/place_cancel"
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) =>
         {
             Err(RpcError::invalid_params(
-                "_acpmux/place_set, place_undo and place_get answer on this machine's unix socket and the app's own pane only",
+                "the _acpmux/place_* moves answer on this machine's unix socket and the app's own pane only",
             ))
         }
-        "_acpmux/place_set" => super::place_set::set(hub, &params).await,
-        "_acpmux/place_undo" => super::place_set::undo(hub, &params).await,
-        "_acpmux/place_get" => super::place_set::get(hub, &params).await,
+        m @ ("_acpmux/place_set"
+        | "_acpmux/place_undo"
+        | "_acpmux/place_get"
+        | "_acpmux/place_cancel") => super::place_set::route(hub, m, &params).await,
         // A new chat's place mode and where it starts with it (`chat_place.rs`): the composer's
         // place picker and chip, on the same sockets `_acpmux/place` answers on.
         "_acpmux/chat_place" | "_acpmux/chat_place_set"
@@ -3947,7 +3951,9 @@ async fn dispatch_method(
             heap(|| hub.set_session_hold(&s, held)).await
         }
         method::MUX_FLEET_HOLD => hub.set_fleet_hold(&params),
-        method::MUX_WATCH_TAKE_OVER => super::chats::watch_take_over(hub, &params).await,
+        method::MUX_WATCH_TAKE_OVER => {
+            super::chats::watch_take_over(hub, &params, conn.origin).await
+        }
         method::MUX_RELEASE_TO_WATCH => {
             super::chats::release_to_watch(hub, &params, conn.origin, conn.socket_peer).await
         }

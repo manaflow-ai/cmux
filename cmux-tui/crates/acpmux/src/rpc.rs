@@ -1247,6 +1247,15 @@ pub mod method {
     /// may skip its per-connect prompt for a device hub viewer of this account.
     pub const MUX_CONSENT_SCREEN_AUTO: &str = "_acpmux/consent_screen_auto";
     pub const MUX_MACHINE_CONSENT_GET: &str = "_acpmux/machine_consent_get";
+    /// Read grants and their asks (`server/read_grant.rs`): `{}` -> `{grants, asks}`. The app's
+    /// person-proven local connection only.
+    pub const MUX_READ_GRANTS_GET: &str = "_acpmux/read_grants_get";
+    /// `{machine, name?, folder, expiresAt?}` -> `{grant}`: the person grants a folder here.
+    pub const MUX_READ_GRANT_SET: &str = "_acpmux/read_grant_set";
+    /// `{id, allow, expiresAt?}` -> `{grant?}`: the person's answer to a read or owner ask.
+    pub const MUX_READ_GRANT_ANSWER: &str = "_acpmux/read_grant_answer";
+    /// `{id}` -> `{revoked}`: drops a grant or a pending ask. Any local, non-web caller.
+    pub const MUX_READ_GRANT_REVOKE: &str = "_acpmux/read_grant_revoke";
     /// The share host's status (`share_host/`): `{}` -> `acpmux.share-host.status/1`, what
     /// `acpmux share-host status` prints. Local socket only.
     pub const MUX_SHARE_HOST_STATUS: &str = "_acpmux/share_host_status";
@@ -1288,6 +1297,12 @@ pub mod method {
     /// account signing out, leaves its sign-in join and enrolls the next person, with its retry.
     /// Local socket only.
     pub const MUX_MACHINE_SIGNED_IN: &str = "_acpmux/machine_signed_in";
+    /// A join `acpmux host join` wrote while this daemon ran, taken live
+    /// (`server/machine_enroll.rs`, `acpmux host join --apply`): `{}` -> `{applied, relay, carrier}`.
+    /// The relay and hub carrier start from config.json's join with no restart, so an agent or a
+    /// link this daemon holds (a person's chat starting on a just-claimed Cloud machine) keeps
+    /// running. Local socket only.
+    pub const MUX_MACHINE_JOIN_APPLY: &str = "_acpmux/machine_join_apply";
     /// A browser on the web listener presents its own enrolled device credential
     /// (`server/web_device.rs`): `{credential, nonce?, signature?}` -> `{auth: "webDevice"}`. Once per connection;
     /// the connection's hub reads and prompts then go with that credential only. Web only.

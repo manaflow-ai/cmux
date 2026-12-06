@@ -37,7 +37,7 @@ extension WorkspacesList {
                 header.append(item)
             }
         }
-        var children: [UIMenuElement] = [UIMenu(title: menuHeader(ws, macName: macName, offline: status == .offline),
+        var children: [UIMenuElement] = [UIMenu(title: menuHeader(ws, macName: macName, offline: status == .offline, reason: mac(ws.macID)?.offlineReason),
                                                 options: .displayInline, children: header)]
         // Send Message… (the Mac's row action): a message to the Chief with a link to this workspace.
         if status != .offline, offered("sendMessage"), ChiefMessenger.shared.isAvailable, let subject = ChiefMessageAbout(workspace: ws) {
@@ -70,7 +70,7 @@ extension WorkspacesList {
             if creator.canDuplicate(ws), offered("duplicate") {
                 manage.append(action(WorkspaceCreator.duplicateTitle, "plus.square.on.square") { creator.duplicate(ws) })
                 // Only a workspace with a page: without one it is the same as Duplicate Workspace.
-                if ws.tabs.contains(where: { $0.kind == .browser }) {
+                if ws.tabStubs.contains(where: { $0.kind == .browser }) {
                     manage.append(action(WorkspaceCreator.duplicateTerminalsOnlyTitle, "terminal") {
                         creator.duplicate(ws, browsers: false)
                     })
@@ -281,7 +281,8 @@ extension WorkspacesList {
     /// The Mac's group Options folder: Collapse Others, Collapse All Groups, Expand All Groups,
     /// and Remove All Workspace Colors.
     private func groupOptions(_ group: MacWorkspaceGroup, macID: String) -> UIMenu? {
-        let groups = creator.shownGroups(on: macID)
+        // Empty groups' headers fold too, so they count here as well.
+        let groups = creator.foldableGroups(on: macID)
         var items: [UIMenuElement] = []
         if groups.count > 1, creator.canCollapseOthers(keeping: group, on: macID) {
             items.append(action("Collapse Others", "arrow.down.forward.and.arrow.up.backward") {

@@ -3051,6 +3051,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/place_cancel",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/chat_place",
       "params": true,
       "result": true
@@ -3189,6 +3195,30 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/read_grants_get",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/read_grant_set",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/read_grant_answer",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/read_grant_revoke",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/machine_consent_refused",
       "params": true,
       "result": true
@@ -3280,6 +3310,12 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_signed_in",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/machine_join_apply",
       "params": true,
       "result": true
     },
@@ -3547,6 +3583,11 @@
     {
       "kind": "notification",
       "name": "_acpmux/admission_waiting",
+      "params": true
+    },
+    {
+      "kind": "notification",
+      "name": "_acpmux/adopt_shown",
       "params": true
     },
     {
