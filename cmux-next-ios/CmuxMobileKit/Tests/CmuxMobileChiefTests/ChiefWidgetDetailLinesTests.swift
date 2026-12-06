@@ -93,28 +93,18 @@ import UIKit
         }
     }
 
+    /// SwiftUI's own renderer: a hosting view's `layer.render(in:)` draws a blank image in the test host
+    /// (round 3's first run), and `drawHierarchy` draws nothing there either.
     static func render(_ view: some View, width: CGFloat, style: UIUserInterfaceStyle) -> UIImage {
-        let host = UIHostingController(rootView: view.padding(14))
-        host.overrideUserInterfaceStyle = style
-        let size = host.sizeThatFits(in: CGSize(width: width + 28, height: 10_000))
-        let rect = CGRect(origin: .zero, size: size)
-        let window = UIWindow(frame: rect)
-        window.overrideUserInterfaceStyle = style
-        window.rootViewController = host
-        window.isHidden = false
-        host.view.frame = rect
-        host.view.backgroundColor = style == .dark ? .black : .white
-        window.layoutIfNeeded()
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 3
-        // `drawHierarchy` draws nothing in the test host, so render the layer tree under the window's look.
-        let image = UIGraphicsImageRenderer(bounds: rect, format: format).image { context in
-            (style == .dark ? UIColor.black : UIColor.white).setFill()
-            context.fill(rect)
-            window.traitCollection.performAsCurrent { host.view.layer.render(in: context.cgContext) }
-        }
-        window.isHidden = true
-        return image
+        let dark = style == .dark
+        let framed = view
+            .frame(width: width)
+            .padding(14)
+            .background(dark ? Color.black : Color.white)
+            .environment(\.colorScheme, dark ? .dark : .light)
+        let renderer = ImageRenderer(content: framed)
+        renderer.scale = 3
+        return renderer.uiImage ?? UIImage()
     }
 
     /// The share of pixels far from the background: light ink on black, dark ink on white.
