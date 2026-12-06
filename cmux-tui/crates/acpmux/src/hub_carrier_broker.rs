@@ -472,6 +472,9 @@ fn off() -> ServiceRefusal {
     )
 }
 
+/// How long a broker dial waits for the hub address book's first read after the daemon starts.
+const BOOK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The serving gate of a daemon: its config's `laneGhBroker` and its hub address book.
 pub struct ConfiguredBrokerGate {
     hub: Weak<crate::hub::Hub>,
@@ -489,7 +492,11 @@ impl LaneGhBrokerGate for ConfiguredBrokerGate {
         let hub =
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         let configured = hub.config.read().await.lane_gh_broker.clone();
-        let socket = admit(configured.as_deref(), &hub.mesh_book_machines(), from)?;
+        // A broker daemon that restarted has an empty address book until its first hub read; a dial in that
+        // window read as "the book does not name the dialing machine" (service.unknown_machine) and the
+        // dialer's carrier stayed refused (cmux34's lane-gh carrier, 2026-12-06). Wait for the first read.
+        let book = hub.mesh_book_machines_once_read(BOOK_WAIT).await.unwrap_or_default();
+        let socket = admit(configured.as_deref(), &book, from)?;
         // The broker makes a machine's socket only for a machine in its config; none is a
         // machine it does not serve, said as such rather than as a failed connect.
         let exists = {
