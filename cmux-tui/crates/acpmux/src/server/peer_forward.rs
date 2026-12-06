@@ -1083,10 +1083,8 @@ async fn forward_inner(
                     peer.name
                 )).with_data(json!({"reason": "peer_read_timeout", "retryable": true, "peer": peer.name, "method": m}))))
         } else if crate::peer::waits_on_turn(m) {
-            tokio::select! {
-                result = peer.request_on(m, p, on) => result,
-                () = conn.closed() => Err(RpcError::internal("the client closed the connection")),
-            }
+            super::remote_guard::owner_phone_app::wait_on_turn(hub, conn, peer.request_on(m, p, on))
+                .await
         } else {
             peer.request_on(m, p, on).await
         };
