@@ -148,7 +148,7 @@ jobs:
     name: cmux-next head compile report
     needs: compile-fleet
     if: ${{ !cancelled() && inputs.head == '' && needs.compile-fleet.outputs.verdict != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds issues and pull-requests write
     permissions:
       issues: write
       pull-requests: write
@@ -216,7 +216,7 @@ jobs:
     # never drops the record.
     name: cmux-next merged-unverified record
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_HEAD_COMPILE == 'on' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds issues and pull-requests write
     permissions:
       contents: read
       checks: read
