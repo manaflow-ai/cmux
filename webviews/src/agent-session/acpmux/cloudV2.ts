@@ -767,11 +767,12 @@ export function cloudV2StartPush(
 /// bridge listed, and an app that says signed in stays signed in when the bridge could not read its list (`error`: a
 /// refused team, Cloud v2 down), which only empties the list (cmux#75337: the picker read Sign in for Cloud to a
 /// signed-in person). Only for an app reply that names no state (an older app) does the bridge decide: a list it read
-/// says signed in, one it could not read does not.
-export function cloudV2ListSignedIn(own: unknown, listError?: string): boolean {
+/// says signed in; a failed list says nothing about auth. A disconnected account reader plus a team or service
+/// failure must stay unknown, never turn machine availability into a signed-out verdict.
+export function cloudV2ListSignedIn(own: unknown, listError?: string): boolean | undefined {
   const said = (own as { signedIn?: unknown } | null | undefined)?.signedIn;
   if (typeof said === "boolean") return said;
-  return !listError;
+  return listError ? undefined : true;
 }
 
 /// The names a v2 chat's page lists for the App (`pane.commandAvailability`) while its Terminal and Browser are its
