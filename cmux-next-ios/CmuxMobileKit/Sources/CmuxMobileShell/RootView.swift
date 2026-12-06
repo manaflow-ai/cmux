@@ -172,6 +172,10 @@ public struct RootView: View {
             }
         }
         .animation(theme.motion.gentle.animation.unlessReduceMotion, value: destination)
+        #if DEBUG
+        // SignInHandoffUITests: the app's frames from each change of screen (`HandoffMeter`).
+        .onChange(of: destination) { HandoffMeter.screenChanging() }
+        #endif
         .environment(\.mobileKeyboardFrameTracker, keyboard)
         // A fold or unfold changes the window's size classes with no rotation: the app's
         // orientations follow its layout class.
