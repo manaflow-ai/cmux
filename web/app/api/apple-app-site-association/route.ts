@@ -10,10 +10,15 @@
 
 /**
  * Apple team `7WLXT3NR37`: "cmux" (`com.cmux.app`), the App Store home of the
- * cmux-next iOS app, and "cmux INTERNAL" (`dev.cmux.app.internal`), its
- * TestFlight build. Both open the same agent links.
+ * cmux-next iOS app, "cmux INTERNAL" (`dev.cmux.app.internal`), its
+ * TestFlight build, and "cmux β" (`com.cmux.app.beta`), its public TestFlight
+ * beta. All three open the same agent links.
  */
-const APP_IDS = ["7WLXT3NR37.com.cmux.app", "7WLXT3NR37.dev.cmux.app.internal"];
+const APP_IDS = [
+  "7WLXT3NR37.com.cmux.app",
+  "7WLXT3NR37.dev.cmux.app.internal",
+  "7WLXT3NR37.com.cmux.app.beta",
+];
 
 /** The agent and screen link pages, bare and under a locale prefix (`/ja/deeplink/agent`). */
 const COMPONENTS = [
