@@ -32,7 +32,12 @@ public nonisolated struct CEFUnexportableKeyGroup: Sendable {
     }
 
     public static func current(bundleIdentifier: String?) -> String? {
-        resolve(bundleIdentifier: bundleIdentifier, entitlements: cachedProcessEntitlements)
+        guard let snapshot = cachedProcessEntitlements else { return nil }
+        return resolve(
+            bundleIdentifier: bundleIdentifier,
+            keychainAccessGroups: snapshot.keychainAccessGroups,
+            applicationIdentifier: snapshot.applicationIdentifier
+        )
     }
 
     /// Pure selection logic: prefers an exact `<teamPrefix>.<bundleID>` entry in
@@ -40,23 +45,35 @@ public nonisolated struct CEFUnexportableKeyGroup: Sendable {
     /// label (ignoring wildcards, placeholders, multi-dot prefixes, and `.webauthn`/
     /// `.shared` sub-groups), then falls back to `com.apple.application-identifier`.
     public static func resolve(bundleIdentifier: String?, entitlements: [String: Any]?) -> String? {
+        guard let entitlements else { return nil }
+        return resolve(
+            bundleIdentifier: bundleIdentifier,
+            keychainAccessGroups: entitlements["keychain-access-groups"] as? [String],
+            applicationIdentifier: entitlements["com.apple.application-identifier"] as? String
+        )
+    }
+
+    private static func resolve(
+        bundleIdentifier: String?,
+        keychainAccessGroups: [String]?,
+        applicationIdentifier: String?
+    ) -> String? {
         guard let bundleID = bundleIdentifier,
               !bundleID.isEmpty,
               !bundleID.contains("*"),
-              !bundleID.contains(where: \.isWhitespace),
-              let entitlements else { return nil }
+              !bundleID.contains(where: \.isWhitespace) else { return nil }
         let suffix = "." + bundleID
         func matches(_ candidate: String) -> Bool {
             guard candidate.hasSuffix(suffix), candidate.count > suffix.count else { return false }
             let prefix = candidate.dropLast(suffix.count)
             return !prefix.isEmpty && prefix.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
         }
-        if let groups = entitlements["keychain-access-groups"] as? [String] {
+        if let groups = keychainAccessGroups {
             for group in groups where matches(group) {
                 return group
             }
         }
-        if let appID = entitlements["com.apple.application-identifier"] as? String, matches(appID) {
+        if let appID = applicationIdentifier, matches(appID) {
             return appID
         }
         return nil
@@ -87,7 +104,12 @@ public nonisolated struct CEFUnexportableKeyGroup: Sendable {
         return group.withCString { set($0) } == 1
     }
 
-    private static let cachedProcessEntitlements: [String: Any]? = {
+    private struct ProcessEntitlementsSnapshot: Sendable {
+        let keychainAccessGroups: [String]?
+        let applicationIdentifier: String?
+    }
+
+    private static let cachedProcessEntitlements: ProcessEntitlementsSnapshot? = {
         var code: SecCode?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
         var staticCode: SecStaticCode?
@@ -96,7 +118,11 @@ public nonisolated struct CEFUnexportableKeyGroup: Sendable {
         guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
               let dict = info as? [String: Any],
               let team = dict[kSecCodeInfoTeamIdentifier as String] as? String,
-              !team.isEmpty else { return nil }
-        return dict[kSecCodeInfoEntitlementsDict as String] as? [String: Any]
+              !team.isEmpty,
+              let entitlements = dict[kSecCodeInfoEntitlementsDict as String] as? [String: Any] else { return nil }
+        return ProcessEntitlementsSnapshot(
+            keychainAccessGroups: entitlements["keychain-access-groups"] as? [String],
+            applicationIdentifier: entitlements["com.apple.application-identifier"] as? String
+        )
     }()
 }
