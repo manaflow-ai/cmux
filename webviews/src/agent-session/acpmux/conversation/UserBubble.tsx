@@ -43,6 +43,8 @@ import { liftInlineImages, withoutDataUris } from "../inlineImages";
 import { PendingDelivery } from "./PromptDelivery";
 import { resendsItself, usePendingShown } from "./promptDeliveryModel";
 import { ImageIcon, Pencil } from "./icons";
+import { Button } from "../../../ui/Button";
+import { Tooltip } from "../../../ui/Tooltip";
 import { ImageViewerContext } from "./imageViewerContext";
 import { useStableImage } from "./imageEntries";
 import { PromptText } from "./PromptText";
@@ -407,20 +409,22 @@ function shownSkills(row: AcpmuxRow, skills: SkillCatalog): AcpmuxRow {
 }
 
 /// Edit before it can be used: the Edit button's box and glyph, dimmed, its tooltip saying why
-/// (`reason`), as ForkButton's `unavailable` draws Fork. Nothing happens on a click.
+/// (`reason`, ui/Tooltip), as ForkButton's `unavailable` draws Fork. Nothing happens on a click.
 function UnavailableEdit({ reason }: { reason: string }) {
   const t = useT();
   return (
-    <button
-      type="button"
-      className="cv-iconbtn cv-iconbtn--compact cv-message-edit"
-      aria-label={`${t("message.edit")}: ${reason}`}
-      title={reason}
-      aria-disabled="true"
-      data-edit-state="unavailable"
-    >
-      <Pencil size={ROW_ICON} />
-    </button>
+    <Tooltip label={reason}>
+      <Button
+        bare
+        type="button"
+        className="cv-iconbtn cv-iconbtn--compact cv-message-edit"
+        aria-label={`${t("message.edit")}: ${reason}`}
+        aria-disabled="true"
+        data-edit-state="unavailable"
+      >
+        <Pencil size={ROW_ICON} />
+      </Button>
+    </Tooltip>
   );
 }
 
