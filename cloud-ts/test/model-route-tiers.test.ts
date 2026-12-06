@@ -489,3 +489,27 @@ test("machine-minute credits with no meter of its own (the hosted Cloud): the pl
     hosted.stop();
   }
 });
+
+test("a default model served both ways needs no agreement from a person on zero data retention", async () => {
+  // One provider can serve a model on a zero data retention route and on a shared-data one. The retention read then
+  // lists the model (shared-data mode serves it), and the router names it the default because zero data retention
+  // serves it too: the first chat starts with nothing to agree to.
+  const token = await jwt("tiers-both");
+  const was = state.consentAt;
+  const d = included as { default_model?: string };
+  state.consentAt = null;
+  d.default_model = "particle-ai/particle-1";
+  try {
+    const st = await get<InferenceStatus>(token, "/v1/model-route/inference", { [MODEL_ROUTE_ACCOUNT_HEADER]: token });
+    expect(st as unknown).toMatchObject({
+      state: "included",
+      tier: "zdr",
+      default: { agent: "claude", model: "particle-ai/particle-1", tier: "zdr", consent_needed: false },
+      offer: [{ id: "included:particle-ai/particle-1", tier: "zdr", preselect: "no_login" }],
+      retention: { available: true, active: false },
+    });
+  } finally {
+    delete d.default_model;
+    state.consentAt = was;
+  }
+});
