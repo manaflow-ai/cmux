@@ -59,6 +59,19 @@ public final class TerminalBenchProbe: @unchecked Sendable {
     /// probe is active; the agent CLI hybrid bench compares it with the Mac's screen.
     nonisolated(unsafe) public var readScreen: (@MainActor () -> [String]?)?
 
+    /// What a typing bench checks after each key (`TerminalFloodBench`): the cursor's column and
+    /// its row's text (caret drift), the scroll view's offset and whether the screen follows the
+    /// bottom (scroll jumps), and the screen's grid. Set with ``readScreen``.
+    public struct Caret: Sendable {
+        public var column: Int
+        public var line: String
+        public var offsetY: Double
+        public var following: Bool
+        public var cellHeight: Double
+        public var columns: Int
+    }
+    nonisolated(unsafe) public var readCaret: (@MainActor () -> Caret?)?
+
     /// Times the drain: from `since` until Ghostty has processed session byte
     /// `end`, read back as ``Snapshot/drainMs``. Already there: zero.
     public func timeDrain(until end: Int, since: CFTimeInterval) {

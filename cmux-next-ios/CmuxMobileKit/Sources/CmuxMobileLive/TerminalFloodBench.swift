@@ -83,6 +83,30 @@ final class TerminalFloodBench {
     /// Main-thread milliseconds of each native-path keystroke since the last second's row.
     private var keyMainMs: [Double] = []
     private var keyIndex = 0
+    /// After each key: the caret off the end of the typed text (cells), the scroll offset's move
+    /// while following the bottom (points), and the screen's columns (caret drift, scroll jumps).
+    private var caretOffCells: [Double] = []
+    private var scrollJumpsPt: [Double] = []
+    private var lastCaret: TerminalBenchProbe.Caret?
+    private var gridChanges = 0
+
+    /// The caret sits after `> ` and the typed text in the agent's input box (the fake Mac parks
+    /// it there). Counted once the row shows every key typed so far (its echo was drawn).
+    private func sampleCaret() {
+        guard let caret = probe.readCaret?() else { return }
+        defer { lastCaret = caret }
+        let letters = Array("the quick brown fox jumps over the lazy dog ")
+        let typed = String((0..<keyIndex).map { letters[$0 % letters.count] })
+        let shown = String(typed.suffix(42))
+        if let box = caret.line.range(of: "> " + shown) {
+            let expected = caret.line.distance(from: caret.line.startIndex, to: box.upperBound)
+            caretOffCells.append(Double(abs(caret.column - expected)))
+        }
+        if let last = lastCaret {
+            if last.columns != caret.columns { gridChanges += 1 }
+            if last.following, caret.following { scrollJumpsPt.append(abs(caret.offsetY - last.offsetY)) }
+        }
+    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -109,7 +133,11 @@ final class TerminalFloodBench {
             open: { DaemonClient(channel: daemon.main, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity) },
             openInput: { DaemonClient(channel: daemon.lane, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity) }
         )
-        model = TerminalModel(session: session, artifactSource: MockArtifactSource(), title: "flood bench")
+        // `-CmuxMobileFloodBenchProjecting`: the session the app builds for a live terminal
+        // (`PendingTerminalSession`), the phone's projection over the Mac's.
+        let projecting = CommandLine.arguments.contains("-CmuxMobileFloodBenchProjecting")
+        model = TerminalModel(session: projecting ? TerminalProjectingSession(inner: session) : session,
+                              artifactSource: MockArtifactSource(), title: "flood bench")
     }
 
     private func log(_ text: String) {
@@ -144,6 +172,8 @@ final class TerminalFloodBench {
             let letters = Array("the quick brown fox jumps over the lazy dog ")
             let key = String(letters[self.keyIndex % letters.count])
             self.keyIndex += 1
+            // The previous key's echo has been drawn by now (125 ms apart): check where it left the caret.
+            self.sampleCaret()
             if let ms = self.model.benchTypeNativeKey(key) { self.keyMainMs.append(ms) }
         }
         keys.start()
@@ -233,6 +263,13 @@ final class TerminalFloodBench {
             ] as [String: Any]
         }
         summary["pendingEchoesAtEnd"] = probe.take().pendingEchoes
+        summary["caret"] = [
+            "samples": caretOffCells.count, "offCellsMax": caretOffCells.max() ?? -1,
+            "offSamples": caretOffCells.filter { $0 > 0 }.count,
+            "scrollJumpMaxPt": scrollJumpsPt.max() ?? 0, "scrollJumps": scrollJumpsPt.filter { $0 > 0.5 }.count,
+            "gridChanges": gridChanges, "macResizes": daemon.macResizes,
+            "projecting": CommandLine.arguments.contains("-CmuxMobileFloodBenchProjecting"),
+        ] as [String: Any]
         summary["focused"] = focuses
         summary["frameLog"] = CommandLine.arguments.contains("-CmuxMobileFrameLog")
         summary["channels"] = ["main": daemon.main.counts(), "lane": daemon.lane.counts()]
@@ -389,6 +426,9 @@ final class FloodDaemon: @unchecked Sendable {
     private var agentScreen = AgentScreen()
     /// The fake PTY's grid, columns and rows (agent workload).
     private var agentGridNow: [Int] = [80, 40]
+    private var resizes = 0
+    /// Resizes of the fake Mac's PTY the phone asked for (a grid other than the one it had).
+    var macResizes: Int { agentLock.withLock { resizes } }
 
     var emittedTotal: Int { lock.withLock { emitted } }
 
@@ -458,6 +498,7 @@ final class FloodDaemon: @unchecked Sendable {
                 // The lease refresh claims the same size again: the PTY does not resize.
                 guard agentGridNow != [cols, rows] else { return }
                 agentGridNow = [cols, rows]
+                resizes += 1
                 agentScreen.forgetDrawn()
                 let replay = Data(agentScreen.redraw(rows: agentLiveRows).utf8)
                 lock.withLock { emitted += replay.count + 2 }
