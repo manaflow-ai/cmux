@@ -503,6 +503,15 @@ pub struct UsageStats {
     /// `costUsd24h` over the priced calls: what one call costs at list prices, USD.
     #[serde(rename = "costPerCallUsd24h")]
     pub cost_per_call_usd24h: Option<f64>,
+    /// Why the previous UTC hour's counts, else the 24-hour ones, are null; null when both are
+    /// known, and absent from an older acpmux. `not_read_to_end`: the transcript has a backlog left or
+    /// could not be read; `line_being_written`: its newest line is not ended yet;
+    /// `first_read_mid_file`: the first read began after the window did; `no_timed_line`: that
+    /// read found no line with a time yet; `lost_record`: a record that should count could not be
+    /// read; `subagent_unread`: a subagent's transcript could not be listed or read to its end;
+    /// `archived_recently`: only the compressed transcript is found, written within the window.
+    #[serde(default)]
+    pub unknown_why: Option<String>,
     /// Unix ms of the read these come from.
     pub updated_at: u64,
 }
