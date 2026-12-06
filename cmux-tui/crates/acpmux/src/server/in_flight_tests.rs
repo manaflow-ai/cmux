@@ -98,3 +98,18 @@ fn a_claimed_answer_is_not_cancelled_and_still_finishes() {
     assert!(!flights.finish(&lost));
     assert_eq!(flights.len(), 0);
 }
+
+/// A finished request is off the map before its task queues the answer: it stays owed until its
+/// ticket drops, so a take-over never fences ahead of that answer (`prompt_carry::settled`).
+#[test]
+fn a_finished_request_stays_owed_until_its_ticket_drops() {
+    let flights = InFlight::counted(Arc::new(AtomicUsize::new(0)));
+    let ticket = flights.begin(&json!(1), "_acpmux/status", None, None);
+    let duplicate = flights.begin(&json!(1), "_acpmux/status", None, None);
+    assert_eq!(flights.owed(), 2);
+    assert!(flights.finish(&ticket));
+    assert!(flights.is_idle(), "off the map");
+    assert_eq!(flights.owed(), 2, "its answer is not queued yet");
+    drop((ticket, duplicate));
+    assert_eq!(flights.owed(), 0);
+}

@@ -53,6 +53,9 @@ pub(crate) struct InFlight {
     gauge: Arc<AtomicUsize>,
     /// The ids answered lately, oldest first, at most [`ANSWERED_KEPT`] ([`InFlight::states`]).
     answered: Mutex<VecDeque<Id>>,
+    /// Tickets alive: requests whose task has not ended, so whose answer may not be queued yet
+    /// although [`Self::finish`] took it off the map ([`Self::owed`]).
+    owed: Arc<AtomicUsize>,
 }
 
 /// How many answered ids a connection keeps for `_acpmux/request_state`: far more than a client
@@ -68,6 +71,24 @@ pub(crate) struct Ticket {
     _slot: Option<OwnedSemaphorePermit>,
     /// Begun after the stop drained its table: the request answers the restart error at once.
     refused: bool,
+    _owed: Owed,
+}
+
+/// One request whose task still runs: counted in [`InFlight::owed`] until its ticket drops,
+/// after the task queued the answer.
+struct Owed(Arc<AtomicUsize>);
+
+impl Owed {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count.clone())
+    }
+}
+
+impl Drop for Owed {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// What takes a request's entry for its own answer ([`InFlight::claim`]): its key and
@@ -101,6 +122,7 @@ impl InFlight {
             drained: AtomicBool::new(false),
             gauge,
             answered: Mutex::default(),
+            owed: Arc::default(),
         }
     }
 
@@ -148,10 +170,22 @@ impl InFlight {
         let key = id.to_string();
         let mut map = self.map();
         if self.drained.load(Ordering::SeqCst) {
-            return Ticket { claim: None, cancel: rx, _slot: slot, refused: true };
+            return Ticket {
+                claim: None,
+                cancel: rx,
+                _slot: slot,
+                refused: true,
+                _owed: Owed::new(&self.owed),
+            };
         }
         if id.is_null() || map.contains_key(&key) {
-            return Ticket { claim: None, cancel: rx, _slot: slot, refused: false };
+            return Ticket {
+                claim: None,
+                cancel: rx,
+                _slot: slot,
+                refused: false,
+                _owed: Owed::new(&self.owed),
+            };
         }
         let generation = self.next.fetch_add(1, Ordering::Relaxed);
         map.insert(
@@ -173,6 +207,7 @@ impl InFlight {
             cancel: rx,
             _slot: None,
             refused: false,
+            _owed: Owed::new(&self.owed),
         }
     }
 
@@ -243,6 +278,12 @@ impl InFlight {
     /// already, [`Self::claim`]), false when a cancel answered the request already.
     pub(crate) fn finish(&self, ticket: &Ticket) -> bool {
         ticket.claim.as_ref().is_none_or(|claim| self.claim(claim))
+    }
+
+    /// How many requests' tasks still run: each holds its ticket until its answer is queued, so
+    /// one [`Self::finish`] took off the map counts here until then (`prompt_carry::settled`).
+    pub(crate) fn owed(&self) -> usize {
+        self.owed.load(Ordering::SeqCst)
     }
 
     /// Whether no request is in flight.
