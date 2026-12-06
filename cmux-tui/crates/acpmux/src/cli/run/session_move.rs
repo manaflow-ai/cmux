@@ -74,10 +74,14 @@ mod interrupts;
 #[path = "session_move_preflight.rs"]
 mod preflight;
 use link::SLOW_COPY;
+#[path = "session_move_data.rs"]
+mod data;
 #[path = "session_move_files.rs"]
 mod files;
 #[path = "session_move_folder.rs"]
 mod folder;
+#[path = "session_move_receipt.rs"]
+mod receipt;
 use folder::prepare;
 #[path = "session_move_lane.rs"]
 mod lane;
@@ -374,6 +378,14 @@ pub(crate) struct MoveArgs {
     pub send_env: Vec<String>,
 }
 
+impl MoveArgs {
+    /// An SSH checkout move carries work by default. A named existing folder is used as-is;
+    /// --leave-dirty explicitly leaves uncommitted work on the source.
+    fn carries_changes(&self) -> bool {
+        self.carry_changes || (!self.leave_dirty && self.cwd.is_none())
+    }
+}
+
 /// Where the chats being moved live: this machine, or (`--from`) a peer this machine reaches
 /// over ssh, whose daemon the move drives through a forward.
 #[derive(Clone, Debug)]
@@ -432,6 +444,9 @@ struct Outcome {
     resumed: Result<bool, String>,
     /// With `--carry-changes`: what was carried (`Carry::record`).
     carried: Option<Value>,
+    receipt: Option<Value>,
+    data_bytes: Option<(u64, u64)>,
+    data_paths: Vec<String>,
     error: Option<String>,
     error_code: Option<&'static str>,
     preflight: preflight::Preflight,
@@ -458,6 +473,9 @@ impl Outcome {
             reachable: None,
             resumed: Ok(false),
             carried: None,
+            receipt: None,
+            data_bytes: None,
+            data_paths: Vec::new(),
             error: None,
             error_code: None,
             preflight: preflight::Preflight::default(),
@@ -622,7 +640,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
                        "moved": o.moved, "dryRun": args.dry_run, "carried": o.carried,
                        "error": o.error, "errorCode": o.error_code,
                        "preflight": o.preflight, "interrupts": o.interrupts, "envLacking": o.env_lacking, "targetSessionId": o.there, "reachable": o.reachable,
-                       "stagesMs": o.stages.json(), "frozenMs": o.stages.frozen_ms()})
+                       "stagesMs": o.stages.json(), "frozenMs": o.stages.frozen_ms(), "receipt": o.receipt})
             })
             .collect();
         rows.splice(0..0, local_rows);
@@ -854,9 +872,19 @@ async fn move_one_from(
     home: &Path,
     targets: &mut Targets,
 ) -> Outcome {
+    let started = std::time::Instant::now();
+    let started_at = chrono::Utc::now().to_rfc3339();
     let mut o = Outcome::new(key);
     if let Err(e) = move_steps(src, source, key, args, home, targets, &mut o).await {
         o.error = Some(format!("{e:#}"));
+    }
+    if !args.dry_run {
+        let row = receipt::record(&o, source, started, &started_at);
+        if let Err(e) = receipt::append(&row) {
+            eprintln!("move: could not save move receipt: {e:#}");
+        }
+        tracing::info!(receipt = %row, "session move receipt");
+        o.receipt = Some(row);
     }
     o
 }

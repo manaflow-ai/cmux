@@ -8,7 +8,7 @@
 //!
 //! - `plain`: a small folder that is no git checkout (its files go as a pack);
 //! - `dirty`: a clone of a repository with an origin, with an uncommitted edit and two untracked
-//!   files (`--carry-changes`);
+//!   files (carried by default);
 //! - `no-origin`: a repository with commits and no origin, dirty the same way (its branches go as
 //!   a bundle).
 //!
@@ -156,12 +156,9 @@ struct Hop {
     error: Option<String>,
 }
 
-async fn hop(from: &Daemon, shim: &Path, scratch: &Path, id: &str, shape: &str) -> Hop {
+async fn hop(from: &Daemon, shim: &Path, scratch: &Path, id: &str, _shape: &str) -> Hop {
     let mut command = daemon_env::tokio_command(&from.home, daemon_env::Agents::Deny);
     command.args(["--json", "session", "move", id, "--machine", "target"]);
-    if shape != "plain" {
-        command.arg("--carry-changes");
-    }
     command
         .env(
             "PATH",
@@ -197,6 +194,11 @@ async fn hop(from: &Daemon, shim: &Path, scratch: &Path, id: &str, shape: &str) 
         .or_else(|| serde_json::from_str::<Value>(&stdout).ok())
         .unwrap_or(Value::Null);
     let row = receipt["moves"][0].clone();
+    if row["moved"] == true {
+        assert_eq!(row["receipt"]["schema"], "move-receipt/1", "{row}");
+        assert_eq!(row["receipt"]["outcome"], "moved", "{row}");
+        assert_eq!(row["receipt"]["source_retained"], true, "{row}");
+    }
     let error = if out.status.success() && row["moved"] == true {
         None
     } else {

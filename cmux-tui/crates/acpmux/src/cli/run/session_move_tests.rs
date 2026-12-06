@@ -348,7 +348,7 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     for (running, carry_changes, detached, expected) in [
         (true, false, false, Some("running_turn")),
-        (false, false, false, Some("dirty_worktree")),
+        (false, false, false, None),
         (false, true, false, None),
         (false, false, true, None),
     ] {

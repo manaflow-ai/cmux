@@ -1286,3 +1286,93 @@ fn an_edit_of_the_same_size_in_the_second_the_file_was_indexed_is_carried() {
     assert_eq!(carry.files, 1, "the edit is carried");
     assert!(String::from_utf8_lossy(&carry.patch).contains("+two"));
 }
+
+#[test]
+fn registered_untracked_data_uses_only_its_own_transfer() {
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    repo(src.path());
+    sh(
+        src.path(),
+        "mkdir -p data/nested data-other target && printf 'large' >data/nested/file && printf 'carry' >data-other/file && printf 'ignored' >target/cache && printf 'edit' >>kept.txt",
+    );
+    let roots = vec!["data".to_owned(), "target".to_owned()];
+    let pruned = |script: &str, input: &[u8]| {
+        let out = here(script, input)?;
+        if script == LIST_EXCLUDING_SCRIPT && out.ok {
+            let names = decode(out.stdout.lines().nth(1).unwrap()).unwrap();
+            assert!(!names.split(|b| *b == 0).any(|name| in_data_root(name, b"data")));
+        }
+        Ok(out)
+    };
+    let carry = snapshot_excluding(&pruned, src.path(), true, &roots).unwrap();
+    assert_eq!(carry.files, 2, "tracked edit and similarly named untracked sibling");
+    assert!(carry.left_out.is_empty());
+    sh(dst.path(), &format!("git clone -q --branch lane/t {} .", src.path().display()));
+    let out = apply(dst.path(), &carry);
+    assert!(out.ok, "{}", out.stderr);
+    assert!(!dst.path().join("data").exists());
+    assert!(!dst.path().join("target").exists());
+    assert_eq!(std::fs::read(dst.path().join("data-other/file")).unwrap(), b"carry");
+    assert!(src.path().join("data/nested/file").exists());
+}
+
+#[test]
+fn registered_roots_refuse_all_tracked_ownership_states_before_patch_read() {
+    for state in ["unchanged", "staged-add", "staged-delete", "unstaged-edit", "intent"] {
+        let src = tempfile::tempdir().unwrap();
+        repo(src.path());
+        sh(src.path(), "mkdir data && printf 'original' >data/file");
+        match state {
+            "staged-add" => {
+                sh(src.path(), "git add data/file");
+            }
+            "intent" => {
+                sh(src.path(), "git add -N data/file");
+            }
+            _ => {
+                sh(src.path(), "git add data/file && git commit -qm data");
+                match state {
+                    "staged-delete" => {
+                        sh(src.path(), "git rm -q data/file");
+                    }
+                    "unstaged-edit" => {
+                        sh(src.path(), "printf 'changed' >data/file");
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let index = std::fs::read(src.path().join(".git/index")).unwrap();
+        let no_patch = |script: &str, input: &[u8]| {
+            assert_ne!(script, PATCH_SCRIPT, "ownership must reject before content reads");
+            here(script, input)
+        };
+        let error = snapshot_excluding(&no_patch, src.path(), true, &["data".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("tracked or staged"), "{state}: {error}");
+        assert_eq!(std::fs::read(src.path().join(".git/index")).unwrap(), index, "{state}");
+    }
+}
+
+#[test]
+fn registered_data_path_matching_is_literal_and_component_bounded() {
+    assert!(in_data_root(b"data/child", b"data"));
+    assert!(in_data_root(b"data", b"data"));
+    assert!(!in_data_root(b"data-other/child", b"data"));
+    assert!(in_data_root(b"data/non-utf8-\xff", b"data"));
+    let src = tempfile::tempdir().unwrap();
+    repo(src.path());
+    sh(
+        src.path(),
+        "mkdir -p ':(glob)**' 'with space [*]' && printf 'data' >':(glob)**/file' && printf 'data' >'with space [*]/file' && ln -s /does-not-exist ':(glob)**/symlink'",
+    );
+    let carry =
+        snapshot_excluding(&here, src.path(), true, &[":(glob)**".into(), "with space [*]".into()])
+            .unwrap();
+    assert_eq!(carry.files, 0, "pathspec-like root must not select all tracked files");
+    for invalid in ["", "/data", "../data", "data/../other", "data/", "data//other"] {
+        assert!(snapshot_excluding(&here, src.path(), true, &[invalid.into()]).is_err());
+    }
+}

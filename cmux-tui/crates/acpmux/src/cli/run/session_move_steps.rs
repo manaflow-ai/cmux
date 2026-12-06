@@ -129,7 +129,7 @@ pub(super) async fn move_steps(
         &home,
         checkout.as_ref(),
         &remote.home,
-        args.leave_dirty || args.carry_changes,
+        args.leave_dirty || args.carries_changes(),
         target_cwd,
     )
     .map_err(|e| {
@@ -137,7 +137,7 @@ pub(super) async fn move_steps(
         // A detached HEAD or missing origin must never be shown as a proceed button.
         if o.preflight.dirty == Some(true)
             && !args.leave_dirty
-            && !args.carry_changes
+            && !args.carries_changes()
             && plan::plan_folder(&cwd, &home, checkout.as_ref(), &remote.home, true, target_cwd)
                 .is_ok()
         {
@@ -241,8 +241,37 @@ pub(super) async fn move_steps(
     if staged.is_none() {
         super::transfer::whole_freeze_refusal(&mut src_end, &id).await?;
     }
+    // Registered build/cache data pre-copies before the chat freezes. A checkout root,
+    // rather than its session subfolder, owns the relative lane-data paths.
     let stage = std::time::Instant::now();
-    let mut begun = begin_waiting(&mut src_end, &id, &name, watch, args, staged.as_ref()).await?;
+    let mut lane_data = if let Some(c) = &checkout {
+        waiting(
+            &name,
+            "pre-copying its lane data",
+            data::precopy(source.ssh(), &target.ssh, &c.top),
+        )
+        .await?
+    } else {
+        None
+    };
+    o.stages.add("data.precopy", stage);
+    if let Some(data) = &lane_data {
+        o.data_bytes = Some((data.bytes_copied, data.bytes_delta));
+        o.data_paths = data.paths();
+    }
+    let stage = std::time::Instant::now();
+    let mut begun =
+        match begin_waiting(&mut src_end, &id, &name, watch, args, staged.as_ref()).await {
+            Ok(begun) => begun,
+            Err(e) => {
+                if let Some(data) = &mut lane_data {
+                    if let Err(e) = data.cleanup(&target.ssh).await {
+                        tracing::warn!(error = %e, "lane-data stage cleanup failed");
+                    }
+                }
+                return Err(e);
+            }
+        };
     o.stages.add("freeze", stage);
     o.stages.froze();
     let stage = std::time::Instant::now();
@@ -258,11 +287,45 @@ pub(super) async fn move_steps(
         Ok(record) => record,
         Err(e) => {
             super::transfer::abort_move(&mut src_end, &id, &begun).await;
+            if let Some(data) = &mut lane_data {
+                if let Err(e) = data.cleanup(&target.ssh).await {
+                    tracing::warn!(error = %e, "lane-data stage cleanup failed");
+                }
+            }
             o.stages.thawed();
             return Err(e);
         }
     };
-    let (record, same_folder) = record;
+    let (mut record, same_folder) = record;
+    if let (Some(data), Some(c)) = (&mut lane_data, &checkout) {
+        let stage = std::time::Instant::now();
+        let finishing = async {
+            let there = record["cwd"].as_str().context("move target has no folder")?;
+            let mut top = PathBuf::from(there);
+            for _ in cwd
+                .strip_prefix(&c.top)
+                .context("session folder is outside its checkout")?
+                .components()
+            {
+                if !top.pop() {
+                    bail!("target folder is shorter than the source subfolder");
+                }
+            }
+            data.finish(source.ssh(), &target.ssh, &c.top, &top).await
+        };
+        let installed = waiting(&name, "finishing its lane data", finishing).await;
+        o.data_bytes = Some((data.bytes_copied, data.bytes_delta));
+        o.stages.add("data.delta", stage);
+        if let Err(e) = data.cleanup(&target.ssh).await {
+            tracing::warn!(error = %e, "lane-data stage cleanup failed");
+        }
+        if let Err(e) = installed {
+            super::transfer::abort_move(&mut src_end, &id, &begun).await;
+            o.stages.thawed();
+            return Err(e);
+        }
+        record.set("laneData", json!(o.data_paths));
+    }
     let there = record.get("cwd").and_then(Value::as_str).map(|cwd| super::transfer::There {
         cwd: cwd.to_owned(),
         same_folder,

@@ -1,6 +1,5 @@
 //! The chat's folder made on the target (`prepare`), split from `session_move.rs`: the checkout
-//! read, its branch pushed (or its bundle or files read), the folder made there, and with
-//! `--carry-changes` its uncommitted work applied. `session_move_steps.rs` runs it once the chat
+//! read, its branch pushed (or its bundle or files read), the folder made there, and its safe uncommitted work applied by default. `session_move_steps.rs` runs it once the chat
 //! is frozen.
 
 use super::*;
@@ -24,7 +23,7 @@ pub(super) async fn prepare(
         home,
         checkout.as_ref(),
         &remote.home,
-        args.leave_dirty || args.carry_changes,
+        args.leave_dirty || args.carries_changes(),
         args.cwd.as_deref(),
     )
     .map_err(|e| anyhow!(e))?;
@@ -118,14 +117,20 @@ pub(super) async fn prepare(
         base = Some((commit, *dirty, c.top.clone()));
     }
     if let Some((commit, dirty, top)) = base {
-        if args.carry_changes {
+        if args.carries_changes() {
             // Read after the freeze and push even when display status looks clean:
             // submodule.<name>.ignore can hide work the carry must refuse.
             let read = tokio::task::spawn_blocking({
                 let (top, ssh) = (top.clone(), source.ssh().map(str::to_owned));
+                let roots = o.data_paths.clone();
                 move || match ssh {
-                    None => carry::snapshot(&|script, input| run_here(script, input), &top, true),
-                    Some(ssh) => carry::snapshot(
+                    None => carry::snapshot_excluding(
+                        &|script, input| run_here(script, input),
+                        &top,
+                        true,
+                        &roots,
+                    ),
+                    Some(ssh) => carry::snapshot_excluding(
                         &|script, input| {
                             crate::cli::hosts::Remote::exec(
                                 &crate::cli::hosts::SshRemote(&ssh),
@@ -135,6 +140,7 @@ pub(super) async fn prepare(
                         },
                         &top,
                         false,
+                        &roots,
                     ),
                 }
             })
@@ -197,7 +203,7 @@ pub(super) async fn prepare(
     }
     o.cwd = Some(there.clone());
     record.set("cwd", json!(there));
-    let same = plan::same_folder(&folder, args.cwd.is_some(), packed_files, args.carry_changes);
+    let same = plan::same_folder(&folder, args.cwd.is_some(), packed_files, args.carries_changes());
     Ok((record, same))
 }
 
