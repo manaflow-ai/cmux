@@ -287,12 +287,15 @@ export function checkInput(schema: JsonSchema, value: unknown, path = "input"): 
   }
   if (actual === "object" && value !== null) {
     const record = value as Record<string, unknown>
-    for (const key of schema.required ?? []) if (!(key in record)) out.push(`${path}.${key}: required`)
+    // Own keys only: `constructor` or `toString` is not a property a schema declared, nor a present input.
+    for (const key of schema.required ?? []) if (!hasOwn(record, key)) out.push(`${path}.${key}: required`)
     for (const [key, item] of Object.entries(record)) {
-      const sub = schema.properties?.[key]
+      const sub = schema.properties && hasOwn(schema.properties, key) ? schema.properties[key] : undefined
       if (sub) out.push(...checkInput(sub, item, `${path}.${key}`))
       else if (schema.additionalProperties === false) out.push(`${path}.${key}: not allowed`)
     }
   }
   return out
 }
+
+const hasOwn = (record: object, key: string): boolean => Object.prototype.hasOwnProperty.call(record, key)

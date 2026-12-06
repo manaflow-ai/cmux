@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { callMcpTool, catalogFragment, mcpTools } from "../../../cmux-extension-sdk/typescript/src/tools.ts"
+import { callMcpTool, catalogFragment, checkInput, mcpTools } from "../../../cmux-extension-sdk/typescript/src/tools.ts"
 import { pack } from "../../tools/pack.ts"
 import { plugin } from "../../../../../examples/extensions/text-stats/src/plugin.ts"
 import { FakeHost } from "./fake-host.ts"
@@ -54,6 +54,15 @@ describe("text-stats as a Cloud MCP tool", () => {
 
   test("a call runs the same definition", async () => {
     expect(await callMcpTool(plugin, "local_text_stats_count", { text: "a b c" }, cloud)).toEqual({ words: 3, lines: 1, characters: 5 })
+  })
+
+  test("inherited names are neither declared properties nor present input", () => {
+    const schema = { type: "object" as const, properties: { text: { type: "string" as const } }, required: ["toString"], additionalProperties: false }
+    expect(checkInput(schema, { text: "a", constructor: 1, hasOwnProperty: 2 })).toEqual([
+      "input.toString: required",
+      "input.constructor: not allowed",
+      "input.hasOwnProperty: not allowed",
+    ])
   })
 
   test("a Mac-only tool is refused in Cloud however it is named", async () => {
