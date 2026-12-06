@@ -33,7 +33,13 @@ import UIKit
         while !done(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
     }
 
-    @Test func aCardThatKeepsChangingIsDrawnLessAndLessOften() async throws {
+    /// It counts drawings over 4 s of wall clock and waits 1.5 s for the left tab's drawing, so it runs alone
+    /// (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py): in the main pass of a whole kit, beside the
+    /// other `@MainActor` suites of CmuxMobileWorkspacesTests, the left tab was not drawn within 1.5 s ("renders 2,
+    /// before 2"), and alone it passed at the tip (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "times drawings on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func aCardThatKeepsChangingIsDrawnLessAndLessOften() async throws {
         let counter = Counter()
         let store = QuickSlidePreviewStore()
         let tab = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
