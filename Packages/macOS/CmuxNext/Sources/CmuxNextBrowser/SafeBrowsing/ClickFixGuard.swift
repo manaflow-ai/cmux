@@ -5,6 +5,7 @@ public import Foundation
 /// that place an obfuscated shell command on the clipboard so the user pastes
 /// it into a terminal or Run dialog.
 public nonisolated struct ClickFixGuard: Sendable {
+    public nonisolated init() {}
     public enum Kind: String, Hashable, Sendable {
         /// Encoded or hidden PowerShell downloader (`powershell -w hidden -enc ...`, `irm ... | iex`).
         case encodedPowerShell

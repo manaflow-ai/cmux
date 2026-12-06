@@ -23,7 +23,8 @@ extension BrowserLinkClickMapping {
 /// Chrome policies, and browser security preferences (`browser.safeBrowsing`,
 /// `browser.httpsFirst`).
 @MainActor
-public enum BrowserLinkClickPreference {
+public struct BrowserLinkClickPreference {
+    public init() {}
     /// Installs app-lifetime preference observers on `webKit` (replacing any
     /// prior observer so repeated calls never duplicate subscriptions).
     public static func follow(_ settings: SettingsController, webKit: WebKitEngine, cef: CEFEngine) {

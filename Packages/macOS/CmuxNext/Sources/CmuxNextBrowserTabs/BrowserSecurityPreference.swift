@@ -26,7 +26,8 @@ final class BrowserPreferenceLoops {
 /// to both browser engines and constructs the process's `SafeBrowsingService`
 /// without static singletons (CMUX-2524, CMUX-2526, CMUX-2530).
 @MainActor
-public enum BrowserSecurityPreference {
+public struct BrowserSecurityPreference {
+    public init() {}
     static func follow(_ settings: SettingsController, webKit: WebKitEngine, cef: CEFEngine, loops: BrowserPreferenceLoops) {
         let backend = SafeBrowsingConfiguration.resolve().map { SafeBrowsingHTTPBackend(configuration: $0) }
         let safeBrowsing = SafeBrowsingService(backend: backend)
