@@ -212,7 +212,7 @@ final class ClosedUnderYouUITests: XCTestCase {
     /// a shell that exited (close on exit), scrolled back, a browser page, the overview grid, the
     /// workspace closed on a chat page, with a draft, under a sheet (rename, palette, new tab), a
     /// tab then its workspace in a burst, a close missed while reconnecting, this phone's own close
-    /// (says nothing) and a chat opened from Home.
+    /// (says nothing) and a chat opened over the Chief tab's root (from Home until 2026-12-06).
     @MainActor func testEveryOtherPermutationLandsAndSaysSo() {
         continueAfterFailure = true
         struct Scene {
