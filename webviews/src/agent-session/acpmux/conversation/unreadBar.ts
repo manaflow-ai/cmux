@@ -22,8 +22,9 @@
 // attending reader (direct.ts `markSeenRows`), so the Mac and the iPhone read one cursor.
 //
 // The arm comes from, in order: the gallery's override (`globalThis.cmuxExperiments`), the app's
-// Debug choice (`agentPane.debug.unreadBar`, Cmd-Shift-P "Unread Bar: ...", pushed with
-// `applyUnreadBar`), then the experiment's other sources and its default.
+// Debug choice (`agentPane.debug.unreadBar`, Cmd-Shift-P "Unread Bar: ...", on the `composer` event),
+// then the experiment's other sources and its default. In the app the Debug choice always arrives,
+// so it is the one switch there; the others serve the gallery and a page with no host.
 import { useSyncExternalStore } from "react";
 import { experimentArm, isArm } from "../../../experiments/experiment";
 import { intl } from "../../../ui/intl";
@@ -47,9 +48,10 @@ export type UnreadBarConfig = {
   look: BarLook;
   words: BarWords;
   fade: "dwell" | "leave";
-  /// The floating banner, which also decides where the chat opens: off opens at the bar. Undefined
-  /// keeps the person's own setting (`agentPane.display.unreadBanner`).
-  banner?: UnreadBannerMode;
+  /// The floating banner this arm brings when the person's own setting (`agentPane.display.unreadBanner`)
+  /// is off, the default; a banner the person turned on or collapsed stays theirs. The banner also
+  /// decides where the chat opens: none opens at the bar. Undefined: the person's setting alone.
+  banner?: Exclude<UnreadBannerMode, "off">;
   drawsInPlace: boolean;
   arrivals: boolean;
 };
@@ -60,7 +62,6 @@ const ARMS: Record<Exclude<UnreadBarArm, "current">, UnreadBarConfig> = {
     look: "quiet",
     words: "new",
     fade: "dwell",
-    banner: "off",
     drawsInPlace: true,
     arrivals: true,
   },
@@ -69,7 +70,6 @@ const ARMS: Record<Exclude<UnreadBarArm, "current">, UnreadBarConfig> = {
     look: "labeled",
     words: "new-time",
     fade: "leave",
-    banner: "off",
     drawsInPlace: true,
     arrivals: true,
   },
@@ -87,7 +87,6 @@ const ARMS: Record<Exclude<UnreadBarArm, "current">, UnreadBarConfig> = {
     look: "pill",
     words: "new",
     fade: "dwell",
-    banner: "off",
     drawsInPlace: true,
     arrivals: true,
   },
@@ -137,9 +136,10 @@ export function useUnreadBar(): UnreadBarConfig {
   return unreadBarConfig(useSyncExternalStore(subscribe, unreadBarArm, unreadBarArm));
 }
 
-/// The banner in effect: the arm's, else the person's setting.
+/// The banner in effect: the person's setting, except that an arm with its own banner turns the
+/// default "off" into it. So the banner's chevron and the line's Show banner keep working.
 export const effectiveBanner = (config: UnreadBarConfig, setting: UnreadBannerMode): UnreadBannerMode =>
-  config.banner ?? setting;
+  setting === "off" && config.banner !== undefined ? config.banner : setting;
 
 /// Whether a return with something new to read opens the chat at the bar (else at the latest
 /// message, the banner to jump from).
@@ -169,11 +169,12 @@ export const clockLabel = (at: number): string =>
 export const realTime = (at: number | undefined): number | undefined =>
   at !== undefined && at > 1e12 ? at : undefined;
 
-/// How many messages to read arrived after the row `markId` (the latest row when the reader left the
-/// bottom), counted from the end back: news only (sinceNews.ts `isNews`: replies, others' messages,
-/// questions; never the person's own prompts or status lines). Reads at most `reach` rows, so the
-/// count is bounded however long the chat grows; a mark further back counts what that reach holds.
-/// Zero when the mark is the last row or there is none.
+/// How many messages to read arrived after the row `markId` (the newest news row when the reader left
+/// the bottom, `arrivalsMark`), counted from the end back: news only (sinceNews.ts `isNews`: replies,
+/// others' messages, questions; never the person's own prompts or status lines). Reads at most `reach`
+/// rows, so the count is bounded however long the chat grows; a mark further back than that counts
+/// what the reach holds. Zero when the mark is the last news row or there is none, and when the mark
+/// left the rows (a live row replaced, a turn folded): a guess there would be a wrong count.
 export function arrivalsAfter(
   rows: readonly AcpmuxRow[],
   markId: string | undefined,
@@ -187,5 +188,28 @@ export function arrivalsAfter(
     if (row.id === markId) return count;
     if (isNews(row)) count += 1;
   }
-  return count;
+  return stop > 0 ? count : 0;
+}
+
+/// Where arrivals count from when the reader leaves the bottom: the newest news row within `reach`
+/// (a reply or a message stays a row once it came; a live thinking row or a working line does not).
+/// Undefined while there is none yet: the caller marks again once there is.
+export function arrivalsMark(rows: readonly AcpmuxRow[], reach = SINCE_NEWS_REACH): string | undefined {
+  const stop = Math.max(0, rows.length - reach);
+  for (let index = rows.length - 1; index >= stop; index -= 1) if (isNews(rows[index]!)) return rows[index]!.id;
+  return undefined;
+}
+
+/// The time of the first news row under the line at `sinceIndex` (the first message the person did not
+/// see), as a real time; undefined for none or a fixture's small time. Reads at most `reach` rows.
+export function firstNewsAt(
+  rows: readonly AcpmuxRow[],
+  sinceIndex: number,
+  reach = SINCE_NEWS_REACH,
+): number | undefined {
+  if (sinceIndex < 0) return undefined;
+  const stop = Math.min(rows.length, sinceIndex + 1 + reach);
+  for (let index = sinceIndex + 1; index < stop; index += 1)
+    if (isNews(rows[index]!)) return realTime(rows[index]!.at);
+  return undefined;
 }

@@ -4,11 +4,13 @@
 // transcript drives them.
 import { afterEach, describe, expect, test } from "bun:test";
 import { type AcpmuxRow } from "../model";
-import { unreadBarLook } from "./unreadBar.experiment";
+import { type UnreadBarArm, unreadBarLook } from "./unreadBar.experiment";
 import {
   arrivalsAfter,
+  arrivalsMark,
   barShows,
   effectiveBanner,
+  firstNewsAt,
   opensAtBar,
   readsAtOnce,
   realTime,
@@ -74,14 +76,19 @@ describe("the arm in use", () => {
 });
 
 describe("where a chat opens", () => {
-  test("the quiet, labeled and pill arms open at the bar, whatever the banner setting", () => {
-    for (const arm of ["quiet", "labeled", "pill"] as const) {
-      expect(opensAtBar(unreadBarConfig(arm), "expanded")).toBe(true);
-      expect(opensAtBar(unreadBarConfig(arm), "off")).toBe(true);
+  test("the quiet, labeled and pill arms open at the bar with the default banner setting (off)", () => {
+    for (const arm of ["quiet", "labeled", "pill"] as const) expect(opensAtBar(unreadBarConfig(arm), "off")).toBe(true);
+  });
+
+  test("a banner the person turned on stays theirs on every arm: the chat opens at the latest message", () => {
+    for (const arm of Object.keys(unreadBarLook.arms) as UnreadBarArm[]) {
+      expect(effectiveBanner(unreadBarConfig(arm), "expanded")).toBe("expanded");
+      expect(effectiveBanner(unreadBarConfig(arm), "collapsed")).toBe("collapsed");
+      expect(opensAtBar(unreadBarConfig(arm), "expanded")).toBe(false);
     }
   });
 
-  test("the count arm opens at the latest message, with the expanded banner to jump up", () => {
+  test("the count arm turns the default off into the expanded banner, and opens at the latest message", () => {
     const count = unreadBarConfig("count");
     expect(opensAtBar(count, "off")).toBe(false);
     expect(effectiveBanner(count, "off")).toBe("expanded");
@@ -202,10 +209,44 @@ describe("messages that arrive while the reader is up in the history", () => {
     expect(arrivalsAfter(rows, mark.id)).toBe(50);
   });
 
+  test("a mark that left the rows (a live row replaced, a turn folded) counts nothing, not the whole reach", () => {
+    expect(arrivalsAfter([reply(), reply(), reply()], "gone-row")).toBe(0);
+  });
+
+  test("the mark is the newest message to read, never a live or status row after it", () => {
+    const last = reply("Latest.");
+    expect(arrivalsMark([reply(), last, toolRun(), ownPrompt()])).toBe(last.id);
+    expect(arrivalsMark([toolRun(), ownPrompt()])).toBeUndefined();
+    expect(arrivalsMark([])).toBeUndefined();
+  });
+
   test("older rows loaded above the view never change the count", () => {
     const mark = reply();
     const after = [reply(), reply()];
     const before = arrivalsAfter([mark, ...after], mark.id);
     expect(arrivalsAfter([reply("Loaded later."), reply("Older."), mark, ...after], mark.id)).toBe(before);
+  });
+});
+
+describe("since when", () => {
+  test("the bar's time is the first message to read under it, not the person's own prompt", () => {
+    const line = row("sinceDivider");
+    const prompt = row("user", { text: "go on", at: 1_765_000_000_000 });
+    const first = row("assistant", { text: "Done.", at: 1_765_000_720_000 });
+    const rows = [reply(), line, prompt, toolRun(), first, reply()];
+    expect(firstNewsAt(rows, 1)).toBe(1_765_000_720_000);
+  });
+
+  test("no time without a line, without news, or with a fixture's small time", () => {
+    expect(firstNewsAt([reply()], -1)).toBeUndefined();
+    expect(firstNewsAt([row("sinceDivider"), ownPrompt()], 0)).toBeUndefined();
+    expect(firstNewsAt([row("sinceDivider"), reply()], 0)).toBeUndefined();
+  });
+
+  test("a count update with no time clears the old time", () => {
+    noteUnreadMounted(MARK);
+    noteUnreadCount(MARK, 2, 1_765_000_000_000);
+    noteUnreadCount(MARK, 2, undefined);
+    expect(readUnread()?.firstAt).toBeUndefined();
   });
 });

@@ -109,7 +109,7 @@ export function noteUnreadNews(mark: string, news: boolean): void {
 export function noteUnreadCount(mark: string, count: number | undefined, firstAt?: number): void {
   const now = of(mark);
   if (now.read || count === undefined) return;
-  publish({ ...now, count, ...(firstAt !== undefined && { firstAt }) });
+  publish({ ...now, count, firstAt });
 }
 
 /// The line was on screen to a reader at the pane for the dwell (SinceDivider.tsx `useDissipate`):

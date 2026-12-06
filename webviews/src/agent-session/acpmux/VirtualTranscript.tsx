@@ -214,7 +214,7 @@ import { useComposerSettings } from "./composerSettings";
 import { type Folds } from "./conversation/viewFolds";
 import { noteSendFromLatest } from "./conversation/sendMorph";
 import { sinceDone } from "./conversation/unreadState";
-import { realTime } from "./conversation/unreadBar";
+import { firstNewsAt } from "./conversation/unreadBar";
 import {
   readUnread,
   subscribeUnread,
@@ -7671,7 +7671,7 @@ function TranscriptView({
     [rows, sinceIndex, sinceHasNews, sinceHeldKey],
   );
   // When the first message under the line came, for a bar that says since when (unreadBar.ts).
-  const sinceFirstAt = sinceIndex >= 0 ? realTime(rows[sinceIndex + 1]?.at) : undefined;
+  const sinceFirstAt = sinceHasNews ? firstNewsAt(rows, sinceIndex) : undefined;
   useLayoutEffect(() => {
     if (sinceKey === undefined || sinceRow === undefined) return;
     noteUnreadNews(sinceKey, sinceHasNews);

@@ -12,7 +12,7 @@ import { JumpDots } from "../conversation/JumpDots";
 import { useThinkingLook } from "../conversation/thinkingLook";
 import { ThinkingGlyph } from "../conversation/ThinkingGlyph";
 import { useLiveGlyphTrigger } from "../conversation/thinkingGlyphModel";
-import { arrivalsAfter, useUnreadBar } from "../conversation/unreadBar";
+import { arrivalsAfter, arrivalsMark, useUnreadBar } from "../conversation/unreadBar";
 import { newMessagesLabel } from "../conversation/newMessagesLabel";
 import type { AcpmuxRow } from "../model";
 
@@ -56,13 +56,15 @@ export function JumpToLatest({
 }) {
   const t = useT();
   const [look] = useState(() => experimentArm(jumpPairLook));
-  const counted = useUnreadBar().arrivals ? rows : undefined;
-  // The latest row when the button came (the reader left the bottom), per chat: a chat switch with
-  // the button up marks the new chat's latest row. Kept in render, idempotent.
+  // The lens look is a disc its filter is drawn for (FisheyeFilters): it keeps the arrow alone.
+  const counted = useUnreadBar().arrivals && look !== "lens" ? rows : undefined;
+  // The newest news row when the button came (the reader left the bottom), per chat (unreadBar.ts
+  // `arrivalsMark`): a chat switch with the button up marks the new chat's, and a chat with no news
+  // row yet marks again once one comes. Kept in render, idempotent.
   const mark = useRef<{ sessionId: string | undefined; rowId: string | undefined } | undefined>(undefined);
   if (!shown || counted === undefined) mark.current = undefined;
-  else if (mark.current === undefined || mark.current.sessionId !== sessionId)
-    mark.current = { sessionId, rowId: counted.at(-1)?.id };
+  else if (mark.current === undefined || mark.current.sessionId !== sessionId || mark.current.rowId === undefined)
+    mark.current = { sessionId, rowId: arrivalsMark(counted) };
   const markId = mark.current?.rowId;
   const arrivals = useMemo(
     () => (counted !== undefined && markId !== undefined ? arrivalsAfter(counted, markId) : 0),

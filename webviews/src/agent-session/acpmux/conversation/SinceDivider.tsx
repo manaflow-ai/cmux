@@ -233,7 +233,13 @@ export function SinceDivider({
       <ContextMenu items={unreadMenu(t, since.key, mode)} className="cv-since__menu">
         <p
           className="cv-since__line"
-          aria-label={words ?? `${label}, ${t("since.turns", { n: since.turns })}`}
+          // The count for VoiceOver whatever the bar draws (the quiet bar says only "New").
+          aria-label={
+            words ??
+            (count !== undefined && count > 0
+              ? `${label}, ${newMessagesLabel(t, count)}`
+              : `${label}, ${t("since.turns", { n: since.turns })}`)
+          }
           aria-hidden={shows ? undefined : true}
         >
           {drawn !== "pill" && <span className="cv-since__rule" aria-hidden="true" />}
