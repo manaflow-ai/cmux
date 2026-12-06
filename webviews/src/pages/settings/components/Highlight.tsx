@@ -1,9 +1,12 @@
+import { useContext } from "react";
 import { queryTerms } from "../search";
-import { escaped } from "./markingQuery";
+import { SearchMarks } from "./searchMarks";
 
-/** `text` with every occurrence of the query's terms wrapped in <mark>. */
-export function Highlight({ text, query }: { text: string; query: string }) {
-  const terms = queryTerms(query);
+const escaped = (term: string) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** `text` with every occurrence of the search's terms (SearchMarks) wrapped in <mark>. */
+export function Highlight({ text }: { text: string }) {
+  const terms = queryTerms(useContext(SearchMarks));
   if (terms.length === 0) return text;
   const pattern = new RegExp(`(${terms.map(escaped).join("|")})`, "gi");
   const parts = text.split(pattern);

@@ -1,0 +1,22 @@
+{
+  "id": "browser-keybar-fade",
+  "title": "A streamed browser page's key bar has the terminal key row's edges (classic's 24 pt leading fade, the same fade into Hide Keyboard, no system soft-edge band) over a solid backing: no band or line over a light, dark or error page",
+  "source": [
+    "regression:browser-keybar-fade"
+  ],
+  "kit": [
+    "CmuxMobileTerminalTests/KeyRowFadeTests",
+    "CmuxMobileTerminalTests/KeyRowDebugOffsetTests"
+  ],
+  "ui": [
+    "BrowserKeyRowFadeUITests",
+    "TerminalKeyRowFadeUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/KeyRowEdges.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamKeyBar.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/TerminalKeyBar.swift",
+    "cmux-next-ios/UITests/BrowserKeyRowFadeUITests.swift",
+    "cmux-next-ios/UITests/TerminalKeyRowFadeUITests.swift"
+  ]
+}

@@ -182,7 +182,7 @@ status=0
 failed=() not_run=()
 ran_total=0 skipped_total=0 tree_skipped=0 stop_at="" stop_why=""
 for group in "${groups[@]}"; do
-  IFS='|' read -ra members <<< "$group"
+  IFS='|' read -ra members < <(printf '%s\n' "$group")
   end="$(job_deadline_epoch)" why="the job's deadline"
   if [[ -z "$end" ]] || (( step_end < end )); then
     end=$step_end why="the step's timeout"

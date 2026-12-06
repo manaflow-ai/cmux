@@ -3,7 +3,7 @@
 # the seeded UI fuzz, or the replay of a saved repro. Run it ON a Tart host, never on a laptop.
 # Agents start it on the fleet with os-matrix.sh (a cmux-ci step of class vm).
 #
-# Usage: vm.sh [--majors 14,15,26,27] [--suite smoke|basics|fuzz|repro|exec|onboarding] [--seed N] [--steps N] [--minutes N]
+# Usage: vm.sh [--majors 14,14.0,15,26,27] [--suite smoke|basics|fuzz|repro|exec|onboarding] [--seed N] [--steps N] [--minutes N]
 #              [--repro NAME | --replay STEPS.jsonl | --probe NAME] [--work DIR] [--results FILE] [--keep-vm] BUILD
 #   BUILD      a cmux-next .app, a .zip with one, or a .dmg (a shipped nightly). The word `nightly`
 #              downloads the NIGHTLY feed's newest DMG (onboarding/nightly.py), `nightly:N` feed build N.
@@ -106,8 +106,8 @@ SSHB=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ER
 # Run inside the throwaway guest only: the apps macOS opens at first login, which would sit over the run.
 GUEST_QUIT_FIRST_LOGIN_APPS='pkill -x "System Settings" || true; pkill -x Terminal || true'
 
-image_ref() {  # FUZZ_IMAGE_<major> (e.g. ghcr.io/cirruslabs/macos-sonoma-vanilla:14.8.7) overrides the pin
-  local override; override=$(eval "echo \${FUZZ_IMAGE_$1:-}")
+image_ref() {  # FUZZ_IMAGE_<major, dots as _> (FUZZ_IMAGE_14_0=ghcr.io/cirruslabs/macos-sonoma-vanilla:14) overrides the pin
+  local override; override=$(eval "echo \${FUZZ_IMAGE_${1//./_}:-}")
   [[ -n "$override" ]] && { echo "$override"; return; }
   python3 -I -c 'import json,sys
 for i in json.load(open(sys.argv[1]))["images"]:
@@ -313,7 +313,7 @@ case "$BUILD" in
 esac
 export BUILD_ZIP
 
-IFS=, read -r -a majors <<<"$MAJORS"
+IFS=, read -r -a majors < <(printf '%s\n' "$MAJORS")
 if [[ "$SUITE" == exec ]] && ! compile_probe "$RUN/probe-bin"; then
   # No probe, no verdict: every major records the compile failure (and boots no VM).
   for major in "${majors[@]}"; do

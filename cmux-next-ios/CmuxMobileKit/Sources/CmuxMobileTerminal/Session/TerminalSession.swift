@@ -84,8 +84,8 @@ public enum TerminalConnectionState: Sendable, Equatable {
         }
     }
 
-    /// The quiet line by the composer once an outage has lasted
-    /// `QuietStatusGate.threshold` (nil: attached). Plain words, never a
+    /// The quiet line in the page's top toast once an outage has lasted
+    /// `LinkNoticeGrace.delay` (nil: attached). Plain words, never a
     /// transport error ("daemon channel closed").
     public var quietLine: String? {
         func named(_ mac: String?) -> String { mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac" }
@@ -98,16 +98,12 @@ public enum TerminalConnectionState: Sendable, Equatable {
         }
     }
 
-    /// The title pill's subtitle once an outage lasted
-    /// `QuietStatusGate.threshold` (nil: attached). A few words in place of
-    /// the working directory: the page itself gets no status row.
-    public var pillSubtitle: String? {
+    /// Whether the link is on its way (connecting or reconnecting), not given up or offline: the
+    /// quiet line's spinner shows only then.
+    public var isReaching: Bool {
         switch self {
-        case .connecting: return "Connecting…"
-        case .reattaching: return "Reattaching…"
-        case .offline: return "Mac offline"
-        case .failed: return "Can't connect"
-        case .attached: return nil
+        case .connecting, .reattaching: true
+        case .offline, .failed, .attached: false
         }
     }
 
@@ -234,6 +230,9 @@ public protocol TerminalSession: AnyObject {
     /// ``TerminalScrollPlace``), so a session that attaches with the latest
     /// screen first asks for at least that much history at once. Others ignore it.
     func requestHistoryRows(_ rows: Int)
+    /// When this session last took a key to send (``TerminalOutputBurst/now()``), so the
+    /// screen can show the key's echo without the burst hold. Nil: it does not say.
+    var lastKeyAt: TimeInterval? { get }
 }
 
 extension TerminalSession {
@@ -269,6 +268,8 @@ extension TerminalSession {
     public func requestHistoryRows(_ rows: Int) {}
 
     public var hostGridOwnerName: String? { nil }
+
+    public var lastKeyAt: TimeInterval? { nil }
 }
 
 /// Follows DEC private modes 47, 1047 and 1049 in a byte stream, across chunk

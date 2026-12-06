@@ -1,9 +1,6 @@
 {
   "why": "Uses of a row-motion ban in a transcript row component on 2026-11-27 (transcript-motion-model.md, \"What a row may not do\"), allowed until each moves to the list. Lower a count when you remove one; never raise it: mark a use that is not a row moving itself `// row-motion-ok: <why>` instead.",
   "files": {
-    "src/agent-session/acpmux/conversation/AnchoredTranscript.tsx": {
-      "create a ResizeObserver": 1
-    },
     "src/agent-session/acpmux/conversation/ChatFindBar.tsx": {
       "create a ResizeObserver": 2
     },
