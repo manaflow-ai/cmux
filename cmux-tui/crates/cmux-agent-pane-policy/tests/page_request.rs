@@ -223,6 +223,12 @@ fn new_tab_and_jump() {
     );
     refused("newTab.warm", json!({"warm": ""}));
     assert_eq!(
+        ask("newTab.shown", json!({"shown": false})),
+        json!({"case": "newTabShown", "shown": false})
+    );
+    refused("newTab.shown", json!({}));
+    refused("newTab.shown", json!({"shown": false, "x": 1}));
+    assert_eq!(
         ask("newTab.setTemplate", json!({"template": "t"})),
         json!({"case": "editNewTabTemplate", "template": "t"})
     );

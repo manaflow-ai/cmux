@@ -187,6 +187,7 @@
     "newTab.inputReady": "newTab.inputReady",
     "newTab.remember": "newTab.remember",
     "newTab.setTemplate": "newTab.setTemplate",
+    "newTab.shown": "newTab.shown",
     "newTab.toolbarMenu": "newTab.toolbarMenu",
     "newTab.touched": "newTab.touched",
     "newTab.warm": "newTab.warm",

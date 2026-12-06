@@ -49,11 +49,12 @@ public import CmuxNextDesignTokens
     }
 
     /// Whether the bar shows now: there is one and the page is a New Tab page.
-    var shows: Bool { view != nil && pane?.model.newTab != nil }
+    /// A page that already left its New Tab screen for a start (``AgentPaneModel/pageLeftNewTab``) has no bar.
+    var shows: Bool { view != nil && pane?.model.newTab != nil && pane?.model.pageLeftNewTab != true }
 
     private var shownHeight: CGFloat {
         if shows { return max(0, height()) }
-        guard pane?.model.newTab != nil, let reservedHeight else { return 0 }
+        guard pane?.model.newTab != nil, pane?.model.pageLeftNewTab != true, let reservedHeight else { return 0 }
         return max(0, reservedHeight())
     }
 
