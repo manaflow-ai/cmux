@@ -130,6 +130,7 @@ struct QuickSlideLandingTests {
         #expect(t.jumpRatio < 2.6, "\(t.jumpRatio)")
     }
 
+    #if os(iOS)
     /// iPhone Duo's inner display, landscape, the Workspaces list shown: the page runs under the list
     /// (320 points) and the side strip (84), its terminal in the 547-point band between. The dock's
     /// card is that band's shape, as the grid's cards are; its stills are the whole page at the card's
@@ -164,17 +165,18 @@ struct QuickSlideLandingTests {
         #expect(portrait.dockCardSize == QuickSlideLanding.cardSize(screen: screen.size))
         #expect(portrait.dockStillSize == portrait.dockCardSize)
     }
+    #endif
 
     /// The page's pop when another tab's page swaps in: 0.95 as it starts, 1 as it lands, a hair
     /// past 1 on the spring's overshoot, and a pop that starts before the last one landed starts at
-    /// 0.95 again (never under it). Worked out per frame from the animated count (`DockPopScale`).
+    /// 0.95 again (never under it). Worked out per frame from the animated count.
     @Test func thePagesPopRunsFromNinetyFivePercentToWhole() {
-        #expect(DockPopScale.scale(value: 3, target: 4) == 0.95)
-        #expect(abs(DockPopScale.scale(value: 3.5, target: 4) - 0.975) < 1e-9)
-        #expect(DockPopScale.scale(value: 4, target: 4) == 1)
-        #expect(DockPopScale.scale(value: 4.02, target: 4) > 1)
+        #expect(QuickSlideLanding.popScale(value: 3, target: 4) == 0.95)
+        #expect(abs(QuickSlideLanding.popScale(value: 3.5, target: 4) - 0.975) < 1e-9)
+        #expect(QuickSlideLanding.popScale(value: 4, target: 4) == 1)
+        #expect(QuickSlideLanding.popScale(value: 4.02, target: 4) > 1)
         // Another pop while one runs: from 3.6 toward 5.
-        #expect(DockPopScale.scale(value: 3.6, target: 5) == 0.95)
-        #expect(DockPopScale.scale(value: 5, target: 5) == 1)
+        #expect(QuickSlideLanding.popScale(value: 3.6, target: 5) == 0.95)
+        #expect(QuickSlideLanding.popScale(value: 5, target: 5) == 1)
     }
 }

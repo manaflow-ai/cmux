@@ -1156,10 +1156,9 @@ private struct DockPagePop: ViewModifier {
     }
 }
 
-/// The pop's scale in one frame: 0.95 as the newest pop starts (`value` one short of `target`), 1 as
-/// it lands (a spring's overshoot a hair past it). Nonisolated: `Animatable` is a nonisolated protocol;
-/// only the body runs on the main actor.
-nonisolated struct DockPopScale: ViewModifier, Animatable {
+/// The pop's scale in one frame (`QuickSlideLanding.popScale`). Nonisolated: `Animatable` is a
+/// nonisolated protocol; only the body runs on the main actor.
+private nonisolated struct DockPopScale: ViewModifier, Animatable {
     var value: Double
     var target: Double
     var active: Bool
@@ -1170,12 +1169,8 @@ nonisolated struct DockPopScale: ViewModifier, Animatable {
         set { value = newValue }
     }
 
-    static func scale(value: Double, target: Double) -> CGFloat {
-        0.95 + 0.05 * CGFloat(max(0, 1 - (target - value)))
-    }
-
     @MainActor func body(content: Content) -> some View {
-        content.scaleEffect(active ? Self.scale(value: value, target: target) : 1, anchor: anchor)
+        content.scaleEffect(active ? QuickSlideLanding.popScale(value: value, target: target) : 1, anchor: anchor)
     }
 }
 

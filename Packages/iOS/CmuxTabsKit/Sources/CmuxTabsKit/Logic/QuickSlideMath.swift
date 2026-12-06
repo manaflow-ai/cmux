@@ -322,6 +322,13 @@ enum QuickSlideLanding {
     /// The docked card's corner radius, and its hairline's opacity.
     static let cardRadius: CGFloat = 18
 
+    /// The card's page as it pops in (another tab's page swapped in) at animated count `value` of
+    /// `target` pops: 0.95 as the newest pop starts (`value` one short), 1 as it lands, a hair past 1
+    /// on a spring's overshoot. A pop that starts before the last one landed starts at 0.95 again.
+    static func popScale(value: Double, target: Double) -> CGFloat {
+        0.95 + 0.05 * CGFloat(max(0, 1 - (target - value)))
+    }
+
     /// The docked card: centered on the dock's focus (the point under the finger, behind its spring),
     /// kept `margin` in from the screen's sides (inside its side safe-area insets), `top` under the
     /// shelf; `open` (0 closed, 1 open)
