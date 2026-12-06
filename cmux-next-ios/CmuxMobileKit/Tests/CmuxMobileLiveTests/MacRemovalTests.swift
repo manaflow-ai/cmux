@@ -102,7 +102,7 @@ final class ServiceStub: URLProtocol, @unchecked Sendable {
     /// online, the linked Mac) and an old install (m2, offline), each with
     /// a cached workspace. The team load never answers, so only the test's
     /// own calls change the Mac lists.
-    func coordinator(store: AppStore) throws -> LiveCoordinator {
+    func coordinator(store: AppStore, pins: MacPins? = nil, push: PushKeys? = nil) throws -> LiveCoordinator {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cmux-mobile-removal-\(UUID().uuidString)")
         let snapshots = LiveSnapshotStore(directory: directory)
         let saved = Date(timeIntervalSince1970: 1_000)
@@ -119,7 +119,9 @@ final class ServiceStub: URLProtocol, @unchecked Sendable {
         return LiveCoordinator(
             store: store, api: api(), identity: DeviceIdentity(link: UUID().uuidString, presence: UUID().uuidString),
             userID: userID, deviceName: "iPhone", transport: .wireGuard, dialer: MockDialer(fail: false),
-            feedStore: FeedStore(items: []), snapshots: snapshots
+            feedStore: FeedStore(items: []),
+            keys: pins == nil ? nil : PhoneKeys(userID: userID, service: "test.removal.\(UUID())", store: MemorySecretStore(), enclave: false),
+            snapshots: snapshots, pins: pins, push: push
         )
     }
 
@@ -137,6 +139,31 @@ final class ServiceStub: URLProtocol, @unchecked Sendable {
     /// Lets every pending hop run, for checks that nothing comes back.
     func drain() async {
         for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(2)) } // test: a window for a hop that must not come back; load only shortens it
+    }
+
+    /// The Mac app's unpair (or another phone's Remove) reaches this phone as a presence
+    /// event: the phone forgets the Mac's keys too, as its own Remove does, instead of
+    /// trusting a deleted Mac's identity and pushes until reinstall.
+    @Test func aMacDeletedOnAnotherDeviceLosesItsPinAndPushTrust() throws {
+        let pins = MacPins(file: nil)
+        pins.pin("04aa", for: "m1")
+        pins.pin("04bb", for: "m2")
+        let push = PushKeys(store: PushMemoryStore(), enclave: false)
+        push.trust(mac: "m1", identityKey: "04aa", boxKey: nil, user: userID, phone: "p1")
+        push.trust(mac: "m2", identityKey: "04bb", boxKey: nil, user: userID, phone: "p1")
+        let store = emptyStore()
+        let live = try coordinator(store: store, pins: pins, push: push)
+        defer { live.stop() }
+        #expect(store.teams.flatMap(\.macs).map(\.id).sorted() == ["m1", "m2"])
+
+        live.presenceUpdate(.mac(LiveAPI.Mac(deviceId: "m1", name: "Studio", online: false, removed: true)), teamID: store.activeTeamID)
+
+        #expect(store.teams.flatMap(\.macs).map(\.id) == ["m2"])
+        #expect(pins.key(for: "m1") == nil)
+        #expect(push.trust()?.macs["m1"] == nil)
+        // The other Mac keeps its keys.
+        #expect(pins.key(for: "m2") == "04bb")
+        #expect(push.trust()?.macs["m2"] != nil)
     }
 
     @Test func removingTheLinkedMacDisconnectsCleanlyAndPurgesIt() async throws {
