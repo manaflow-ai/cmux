@@ -11,6 +11,7 @@ import { CLOUD_V2_HARNESS } from "./cloudV2";
 import { cloudV2MoveReason, type CloudV2MoveNow } from "./cloudV2Place";
 import type { OffloadKind } from "./environments";
 import { GIT_URL_FOLDER_PREFIX, githubFolderRepo } from "./githubRepos";
+import { errorMessage } from "./transportErrors";
 
 /// The bridge's option ids (extras.ts `CLOUD`).
 export const CLOUD_V2_OPTION = {
@@ -233,7 +234,9 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): 
     }
   } catch (error) {
     report(undefined);
-    port.notice(error instanceof Error ? error.message : String(error));
+    // The pane's words for a refusal it knows (a spent press reads "Click … again"), never the host's bare
+    // "Refused by the cmux host" (Leo, on his own Move to Cloud refused: "that move to cloud i did myself").
+    port.notice(errorMessage(error));
   }
   return true;
 }
@@ -248,7 +251,7 @@ export async function cloudV2SetPolicy(
   try {
     return await port.set(CLOUD_V2_OPTION.policy, policy);
   } catch (error) {
-    port.notice(error instanceof Error ? error.message : String(error));
+    port.notice(errorMessage(error));
     return undefined;
   }
 }

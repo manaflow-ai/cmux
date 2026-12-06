@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { CLOUD_V2_HARNESS } from "./cloudV2";
 import { extraConfigOptions } from "./agentOptions";
+import { translate } from "./i18n";
 import {
   CLOUD_V2_OPTION,
   cloudV2GitHubConnect,
@@ -383,4 +384,32 @@ test("an ask the bridge answers as already over is the move's end: nothing is re
   expect(await cloudV2Offload("move", p.port)).toBe(true);
   expect(p.reads()).toBe(0);
   expect(notices).toEqual(["no local chat to move"]);
+});
+
+// Leo, on his own Move to Cloud refused with a bare toast: "that move to cloud i did myself", and on any
+// bare refusal, paraphrased: why trip ourselves up. A host refusal reads as the pane's words
+// with the next step, never "Refused by the cmux host".
+test("a host refusal of a move is said as the pane's words for it, never the host's bare message", async () => {
+  const refusal = (code: string) =>
+    Object.assign(new Error("Refused by the cmux host"), { code, method: "session/set_config_option" });
+  for (const [code, key] of [
+    ["transport.gesture_required", "transport.gestureRequired"],
+    ["transport.method_refused", "transport.refused"],
+  ] as const) {
+    const p = pane({ sessionId: "c1", harness: "claude", cwd: "/w" }, [], {
+      set: async () => {
+        throw refusal(code);
+      },
+    });
+    expect(await cloudV2Offload("move", p.port)).toBe(true);
+    expect(p.notices).toEqual([translate(key)]);
+    expect(p.notices.join()).not.toContain("Refused by the cmux host");
+    const policy = pane({ sessionId: "b1", harness: CLOUD_V2_HARNESS }, [], {
+      set: async () => {
+        throw refusal(code);
+      },
+    });
+    await cloudV2SetPolicy("auto", policy.port);
+    expect(policy.notices).toEqual([translate(key)]);
+  }
 });

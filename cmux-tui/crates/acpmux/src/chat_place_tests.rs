@@ -121,3 +121,53 @@ fn move_asks_dedupe_replace_and_close() {
     assert!(asks.list().is_empty());
     assert_eq!(asked_message("mv-9"), "asked; approve in cmux (ask mv-9)");
 }
+
+/// An agent's tree ([`in_tree_of`]): its own chat, a chat it created, its sub-sessions and forks
+/// and theirs in turn; never its maker, a sibling, or another tree, and a link loop ends.
+#[test]
+fn an_agents_tree_holds_what_it_made_and_nothing_above_or_beside() {
+    // own made kid (created or sub-session); kid made grandkid; own was forked into fork;
+    // own was made by boss, who also made sibling. loop1 and loop2 name each other.
+    let makers = |id: &str| -> Vec<String> {
+        let up: &[&str] = match id {
+            "kid" => &["own"],
+            "grandkid" => &["kid"],
+            "fork" => &["own"],
+            "fork-of-kid" => &["kid", "boss"],
+            "own" => &["boss"],
+            "sibling" => &["boss"],
+            "loop1" => &["loop2"],
+            "loop2" => &["loop1"],
+            _ => &[],
+        };
+        up.iter().map(|s| (*s).to_owned()).collect()
+    };
+    for mine in ["own", "kid", "grandkid", "fork", "fork-of-kid"] {
+        assert!(in_tree_of("own", mine, makers), "{mine} is in own's tree");
+    }
+    for not_mine in ["boss", "sibling", "stranger", "loop1"] {
+        assert!(!in_tree_of("own", not_mine, makers), "{not_mine} is not in own's tree");
+    }
+    assert!(in_tree_of("loop1", "loop2", makers));
+    // A chain longer than the read bound is not walked to its end.
+    let far = |id: &str| -> Vec<String> {
+        let n: usize = id.parse().unwrap();
+        if n == 0 { Vec::new() } else { vec![(n - 1).to_string()] }
+    };
+    assert!(in_tree_of("0", "10", far));
+    assert!(!in_tree_of("0", &(TREE_READS + 10).to_string(), far));
+}
+
+/// The refusal names what an agent may move.
+#[test]
+fn the_refusal_says_what_an_agent_may_move() {
+    let c = consent(
+        Place::Local,
+        Place::Cloud,
+        Asker::Agent { own_chat: false, auto_cloud: true, enabled: true },
+    );
+    assert_eq!(c, Consent::Refused(NOT_IN_TREE));
+    for word in ["its own chat", "a chat it created", "sub-session or fork"] {
+        assert!(NOT_IN_TREE.contains(word), "{word}");
+    }
+}
