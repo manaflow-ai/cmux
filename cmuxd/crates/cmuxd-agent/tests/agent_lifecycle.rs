@@ -142,14 +142,23 @@ async fn real_acp_stdio_subprocess_jsonrpc_roundtrip() {
     let engine = AgentEngine::new();
     let sid = AgentSessionId::new("agt-acp-real");
 
-    // Tiny POSIX shell ACP JSON-RPC 2.0 responder verifying real stdio framing
+    // Tiny POSIX shell ACP JSON-RPC 2.0 responder verifying sequential handshake & returned sessionId
     let script = r#"
 while IFS= read -r line; do
   case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n'
+      ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"acp-real-sid-42"}}\n'
+      ;;
     *'"method":"session/prompt"'*)
-      printf '{"jsonrpc":"2.0","method":"session/update","params":{"text":"hello-from-acp-stdio"}}\n'
-      printf '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}\n'
-      exit 0
+      case "$line" in
+        *'"sessionId":"acp-real-sid-42"'*)
+          printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello-from-acp-stdio"}}}}\n'
+          printf '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}\n'
+          ;;
+      esac
       ;;
   esac
 done

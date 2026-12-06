@@ -195,14 +195,49 @@ impl TurnControl {
     }
 }
 
+/// Persistent per-session driver kept alive across turns (Claude Code, Codex app-server, ACP stdio).
+pub trait AgentSessionDriver: Send {
+    fn run_turn<'a>(
+        &'a mut self,
+        turn_id: String,
+        prompt: String,
+        ctrl: TurnControl,
+    ) -> BoxFuture<'a, Result<(), String>>;
+
+    fn update_config<'a>(
+        &'a mut self,
+        _model: Option<String>,
+        _effort: Option<String>,
+        _permission_mode: Option<String>,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn shutdown<'a>(&'a mut self) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
 /// Unified adapter trait implemented by ACP stdio, Claude Code, Codex, and Mock drivers.
 pub trait AgentAdapter: Send + Sync {
     fn kind(&self) -> AgentKind;
+
+    /// Construct a persistent multi-turn session driver for `spec`.
+    fn create_session(&self, spec: AgentStartSpec) -> Box<dyn AgentSessionDriver>;
+
+    /// One-shot convenience wrapper used by simple adapters/tests.
     fn run_turn(
         &self,
         spec: AgentStartSpec,
         turn_id: String,
         prompt: String,
         ctrl: TurnControl,
-    ) -> BoxFuture<'static, Result<(), String>>;
+    ) -> BoxFuture<'static, Result<(), String>> {
+        let mut driver = self.create_session(spec);
+        Box::pin(async move {
+            let res = driver.run_turn(turn_id, prompt, ctrl).await;
+            driver.shutdown().await;
+            res
+        })
+    }
 }

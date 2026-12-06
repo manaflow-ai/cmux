@@ -1,4 +1,5 @@
 public import CmuxNextCompat
+import CmuxNextDaemon
 public import Foundation
 
 /// Which acpmux executable this app runs, and whether it trusts it: the
@@ -100,9 +101,16 @@ nonisolated extension AcpmuxEnvironment {
     /// them when acpmux is missing, so they are written as a user types them.
     static let installDirectories = ["~/.local/bin", "~/.cargo/bin", "/opt/homebrew/bin", "/usr/local/bin"]
 
-    /// Search order: the bundled binary, then `PATH`, then the usual install
-    /// directories an app launched from Finder does not have on its `PATH`.
+    /// Search order:
+    /// - Default (`cmuxd` v2 primary): `CMUX_NEXT_DAEMON_V2_BIN`, then bundled/PATH/install `cmuxd` (never falls back to v1 `acpmux`).
+    /// - Escape hatch (`CMUX_NEXT_DAEMON_V1=1`): bundled/PATH/install `acpmux`.
     static func executableCandidates(bundledBinDirectory: URL?, environment: [String: String], userHome: URL) -> [URL] {
+        let v2Primary = CmuxDaemonV2Bridge.isV2PrimaryEnabled(environment: environment)
+        let binaryName = v2Primary ? "cmuxd" : "acpmux"
+        var candidates: [URL] = []
+        if v2Primary, let override = environment[CmuxDaemonV2Bridge.v2BinaryOverrideKey], !override.isEmpty {
+            candidates.append(URL(fileURLWithPath: override, isDirectory: false))
+        }
         var directories: [String] = []
         if let bundled = bundledBinDirectory { directories.append(bundled.path) }
         directories += (environment["PATH"] ?? "").split(separator: ":").map(String.init)
@@ -112,7 +120,8 @@ nonisolated extension AcpmuxEnvironment {
                 : directory
         }
         var seen: Set<String> = []
-        return directories.filter { !$0.isEmpty && seen.insert($0).inserted }
-            .map { URL(fileURLWithPath: $0, isDirectory: true).appending(path: "acpmux", directoryHint: .notDirectory) }
+        candidates += directories.filter { !$0.isEmpty && seen.insert($0).inserted }
+            .map { URL(fileURLWithPath: $0, isDirectory: true).appending(path: binaryName, directoryHint: .notDirectory) }
+        return candidates
     }
 }

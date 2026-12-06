@@ -1,14 +1,18 @@
+use cmuxd::acp_server::{AcpServerConfig, run_acp_daemon};
 use cmuxd::cli_ensure::{
     ServerAction, ServerCliCommand, print_help, print_version, resolve_state_dir, run_server_cli,
     session_socket_path,
 };
+use cmuxd::noise_server::NoiseServerConfig;
 use cmuxd::{DaemonConfig, DaemonServer, default_socket_path};
+use cmuxd_net::{PeerAuthStore, StaticKeypair};
 use std::path::PathBuf;
 use tokio::sync::watch;
 
 enum CliMode {
     RunDaemon(DaemonConfig),
     ServerCmd(ServerCliCommand),
+    AcpDaemon(AcpServerConfig),
     Exit(i32),
 }
 
@@ -21,6 +25,12 @@ fn parse_args() -> Result<CliMode, String> {
     let mut help_requested = false;
     let mut install_key_stdin = false;
     let mut exit_with_pid: Option<u32> = None;
+    let mut ready_fd: Option<i32> = None;
+    let mut person_key_fd: Option<i32> = None;
+    let mut listen_addr = "127.0.0.1:0".to_string();
+    let mut noise_listen: Option<String> = None;
+    let mut noise_key: Option<PathBuf> = None;
+    let mut allow_peers: Vec<String> = Vec::new();
     let mut positional: Vec<String> = Vec::new();
 
     let mut args = std::env::args().skip(1);
@@ -36,6 +46,30 @@ fn parse_args() -> Result<CliMode, String> {
             }
             "--session" => {
                 session = args.next().ok_or("--session requires a name")?;
+            }
+            "--ready-fd" => {
+                let val = args.next().ok_or("--ready-fd requires an integer")?;
+                ready_fd = Some(val.parse::<i32>().map_err(|_| "invalid --ready-fd")?);
+            }
+            "--person-key-fd" => {
+                let val = args.next().ok_or("--person-key-fd requires an integer")?;
+                person_key_fd = Some(val.parse::<i32>().map_err(|_| "invalid --person-key-fd")?);
+            }
+            "--listen" => {
+                listen_addr = args.next().ok_or("--listen requires host:port")?;
+            }
+            "--noise-listen" => {
+                noise_listen = Some(args.next().ok_or("--noise-listen requires host:port")?);
+            }
+            "--noise-key" => {
+                let val = args.next().ok_or("--noise-key requires a path")?;
+                noise_key = Some(PathBuf::from(val));
+            }
+            "--allow-peer" => {
+                let val = args
+                    .next()
+                    .ok_or("--allow-peer requires a base64 public key")?;
+                allow_peers.push(val);
             }
             "--json" => json_output = true,
             "--version" | "-V" => version_requested = true,
@@ -61,6 +95,41 @@ fn parse_args() -> Result<CliMode, String> {
     if version_requested {
         print_version(json_output);
         return Ok(CliMode::Exit(0));
+    }
+
+    if positional.first().map(String::as_str) == Some("daemon")
+        && positional.get(1).map(String::as_str) == Some("run")
+    {
+        let home_dir = std::env::var("ACPMUX_HOME")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                let base = std::env::var("HOME")
+                    .or_else(|_| std::env::var("USERPROFILE"))
+                    .unwrap_or_else(|_| "/tmp".to_string());
+                PathBuf::from(base).join(".acpmux")
+            });
+        let socket_path = socket_opt
+            .or_else(|| {
+                std::env::var("ACPMUX_SOCKET")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+            })
+            .unwrap_or_else(|| home_dir.join("acpmux.sock"));
+        let owner_app_pid = std::env::var("ACPMUX_OWNER_APP_PID")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            .or(exit_with_pid);
+        return Ok(CliMode::AcpDaemon(AcpServerConfig {
+            home_dir,
+            socket_path,
+            listen_addr,
+            ready_fd,
+            person_key_fd,
+            owner_app_pid,
+        }));
     }
 
     let state_dir = resolve_state_dir(state_opt);
@@ -90,12 +159,37 @@ fn parse_args() -> Result<CliMode, String> {
         }));
     }
 
+    let noise = if let Some(listen_addr) = noise_listen {
+        let key_path = noise_key.unwrap_or_else(|| {
+            state_dir
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("/tmp/cmuxd-v2"))
+                .join("noise-host.key")
+        });
+        let keypair = StaticKeypair::load_or_create(&key_path)
+            .map_err(|e| format!("failed to load noise key {}: {e}", key_path.display()))?;
+        let mut auth = PeerAuthStore::new();
+        for raw in &allow_peers {
+            let pk = StaticKeypair::decode_public_b64(raw)
+                .map_err(|e| format!("invalid --allow-peer key: {e}"))?;
+            auth.allow_peer(pk, "cli-peer");
+        }
+        Some(NoiseServerConfig {
+            listen_addr,
+            keypair,
+            auth,
+        })
+    } else {
+        None
+    };
+
     let socket_path = socket_opt.unwrap_or_else(default_socket_path);
     Ok(CliMode::RunDaemon(DaemonConfig {
         socket_path,
         state_dir,
         session_name: session,
         exit_with_pid,
+        noise,
     }))
 }
 
@@ -168,6 +262,16 @@ async fn main() {
         CliMode::Exit(code) => std::process::exit(code),
         CliMode::ServerCmd(cmd) => {
             let code = run_server_cli(cmd).await;
+            std::process::exit(code);
+        }
+        CliMode::AcpDaemon(acp_cfg) => {
+            let (tx, rx) = watch::channel(false);
+            let owner = acp_cfg.owner_app_pid;
+            tokio::spawn(async move {
+                wait_for_shutdown_signal(owner).await;
+                let _ = tx.send(true);
+            });
+            let code = run_acp_daemon(acp_cfg, rx).await;
             std::process::exit(code);
         }
         CliMode::RunDaemon(cfg) => cfg,

@@ -1,10 +1,22 @@
-use crate::adapter::{AgentAdapter, AgentEvent, AgentStartSpec, TranscriptEntry, TurnControl};
+use crate::adapter::{
+    AgentAdapter, AgentEvent, AgentSessionDriver, AgentStartSpec, TranscriptEntry, TurnControl,
+};
 use crate::engine::{AgentSessionStatus, SessionPhase};
 use crate::store::{AgentSessionRecord, AgentStore};
 use cmuxd_proto::PermissionDecision;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, mpsc, watch};
+
+pub(crate) enum WorkerMsg {
+    Turn(QueuedTurn),
+    UpdateConfig {
+        model: Option<String>,
+        effort: Option<String>,
+        permission_mode: Option<String>,
+    },
+    Shutdown,
+}
 
 pub(crate) struct QueuedTurn {
     pub turn_id: String,
@@ -163,74 +175,102 @@ pub(crate) async fn session_worker_loop(
     state: Arc<Mutex<SessionRuntime>>,
     store: Arc<Mutex<AgentStore>>,
     adapter: Arc<dyn AgentAdapter>,
-    mut queue_rx: mpsc::UnboundedReceiver<QueuedTurn>,
+    mut queue_rx: mpsc::UnboundedReceiver<WorkerMsg>,
     broadcast: broadcast::Sender<TranscriptEntry>,
 ) {
-    while let Some(turn) = queue_rx.recv().await {
-        let (spec, cancel_rx, perm_rx) = {
-            let mut rt = lock_unpoison(&state);
-            let (cancel_tx, cancel_rx) = watch::channel(false);
-            let (perm_tx, perm_rx) = mpsc::unbounded_channel();
-            rt.queued_turns = rt.queued_turns.saturating_sub(1);
-            rt.phase = SessionPhase::Running;
-            rt.active_turn_id = Some(turn.turn_id.clone());
-            rt.pending_permission_id = None;
-            rt.cancel_tx = Some(cancel_tx);
-            rt.perm_tx = Some(perm_tx);
-            (rt.spec.clone(), cancel_rx, perm_rx)
-        };
+    let mut driver: Option<Box<dyn AgentSessionDriver>> = None;
 
-        record_event(
-            &state,
-            &store,
-            &broadcast,
-            AgentEvent::TurnStarted {
-                turn_id: turn.turn_id.clone(),
-                prompt: turn.prompt.clone(),
-            },
-        );
-
-        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-        let ctrl = TurnControl {
-            events: ev_tx,
-            cancel: cancel_rx,
-            permissions: perm_rx,
-        };
-
-        let fwd_state = Arc::clone(&state);
-        let fwd_store = Arc::clone(&store);
-        let fwd_bcast = broadcast.clone();
-        let fwd = tokio::spawn(async move {
-            while let Some(ev) = ev_rx.recv().await {
-                record_event(&fwd_state, &fwd_store, &fwd_bcast, ev);
+    while let Some(msg) = queue_rx.recv().await {
+        match msg {
+            WorkerMsg::Shutdown => {
+                if let Some(mut d) = driver.take() {
+                    d.shutdown().await;
+                }
+                break;
             }
-        });
+            WorkerMsg::UpdateConfig {
+                model,
+                effort,
+                permission_mode,
+            } => {
+                if let Some(d) = driver.as_mut() {
+                    let _ = d.update_config(model, effort, permission_mode).await;
+                }
+            }
+            WorkerMsg::Turn(turn) => {
+                let (spec, cancel_rx, perm_rx) = {
+                    let mut rt = lock_unpoison(&state);
+                    let (cancel_tx, cancel_rx) = watch::channel(false);
+                    let (perm_tx, perm_rx) = mpsc::unbounded_channel();
+                    rt.queued_turns = rt.queued_turns.saturating_sub(1);
+                    rt.phase = SessionPhase::Running;
+                    rt.active_turn_id = Some(turn.turn_id.clone());
+                    rt.pending_permission_id = None;
+                    rt.cancel_tx = Some(cancel_tx);
+                    rt.perm_tx = Some(perm_tx);
+                    (rt.spec.clone(), cancel_rx, perm_rx)
+                };
 
-        let res = adapter
-            .run_turn(spec, turn.turn_id.clone(), turn.prompt, ctrl)
-            .await;
-        let _ = fwd.await;
+                record_event(
+                    &state,
+                    &store,
+                    &broadcast,
+                    AgentEvent::TurnStarted {
+                        turn_id: turn.turn_id.clone(),
+                        prompt: turn.prompt.clone(),
+                    },
+                );
 
-        if let Err(err) = res {
-            record_event(
-                &state,
-                &store,
-                &broadcast,
-                AgentEvent::SessionError {
-                    turn_id: Some(turn.turn_id),
-                    message: err,
-                },
-            );
+                let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+                let ctrl = TurnControl {
+                    events: ev_tx,
+                    cancel: cancel_rx,
+                    permissions: perm_rx,
+                };
+
+                let fwd_state = Arc::clone(&state);
+                let fwd_store = Arc::clone(&store);
+                let fwd_bcast = broadcast.clone();
+                let fwd = tokio::spawn(async move {
+                    while let Some(ev) = ev_rx.recv().await {
+                        record_event(&fwd_state, &fwd_store, &fwd_bcast, ev);
+                    }
+                });
+
+                let drv = driver.get_or_insert_with(|| adapter.create_session(spec));
+                let res = drv.run_turn(turn.turn_id.clone(), turn.prompt, ctrl).await;
+                let _ = fwd.await;
+
+                if let Err(err) = res {
+                    // Drop unhealthy driver so next turn respawns & resumes via persisted external_session_id.
+                    if let Some(mut old) = driver.take() {
+                        old.shutdown().await;
+                    }
+                    record_event(
+                        &state,
+                        &store,
+                        &broadcast,
+                        AgentEvent::SessionError {
+                            turn_id: Some(turn.turn_id),
+                            message: err,
+                        },
+                    );
+                }
+
+                let mut rt = lock_unpoison(&state);
+                rt.active_turn_id = None;
+                rt.pending_permission_id = None;
+                rt.cancel_tx = None;
+                rt.perm_tx = None;
+                if rt.phase == SessionPhase::Running {
+                    rt.phase = SessionPhase::Idle;
+                }
+            }
         }
+    }
 
-        let mut rt = lock_unpoison(&state);
-        rt.active_turn_id = None;
-        rt.pending_permission_id = None;
-        rt.cancel_tx = None;
-        rt.perm_tx = None;
-        if rt.phase == SessionPhase::Running {
-            rt.phase = SessionPhase::Idle;
-        }
+    if let Some(mut d) = driver.take() {
+        d.shutdown().await;
     }
 }
 

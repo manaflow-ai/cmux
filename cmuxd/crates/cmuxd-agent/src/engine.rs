@@ -5,7 +5,8 @@ use crate::codex::CodexAdapter;
 use crate::mock::MockAgentAdapter;
 use crate::store::{AgentSessionRecord, AgentStore, ChatSearchHit};
 use crate::worker::{
-    QueuedTurn, SessionRuntime, lock_unpoison, now_ms, session_worker_loop, snapshot_status,
+    QueuedTurn, SessionRuntime, WorkerMsg, lock_unpoison, now_ms, session_worker_loop,
+    snapshot_status,
 };
 use cmuxd_proto::{AgentKind, AgentSessionId, PermissionDecision};
 use serde::{Deserialize, Serialize};
@@ -66,7 +67,7 @@ pub struct AgentSessionStatus {
 
 struct SessionHandle {
     state: Arc<Mutex<SessionRuntime>>,
-    queue_tx: mpsc::UnboundedSender<QueuedTurn>,
+    queue_tx: mpsc::UnboundedSender<WorkerMsg>,
 }
 
 /// Unified agent session orchestrator managing turns, permissions, interrupts, durable storage & transcripts.
@@ -244,10 +245,10 @@ impl AgentEngine {
         let turn_id = format!("turn-{}", self.next_turn.fetch_add(1, Ordering::Relaxed));
         lock_unpoison(&state).queued_turns += 1;
         queue_tx
-            .send(QueuedTurn {
+            .send(WorkerMsg::Turn(QueuedTurn {
                 turn_id: turn_id.clone(),
                 prompt,
-            })
+            }))
             .map_err(|_| format!("session {session_id} worker closed"))?;
         Ok(turn_id)
     }
@@ -306,25 +307,30 @@ impl AgentEngine {
         effort: Option<String>,
         permission_mode: Option<String>,
     ) -> Result<AgentSessionStatus, String> {
-        let (state, _) = self.session_handle(session_id)?;
+        let (state, queue_tx) = self.session_handle(session_id)?;
         let (status, rec) = {
             let mut rt = lock_unpoison(&state);
-            if let Some(m) = model {
+            if let Some(ref m) = model {
                 rt.spec.model = Some(m.clone());
-                rt.record.model = Some(m);
+                rt.record.model = Some(m.clone());
             }
-            if let Some(e) = effort {
+            if let Some(ref e) = effort {
                 rt.spec.effort = Some(e.clone());
-                rt.record.effort = Some(e);
+                rt.record.effort = Some(e.clone());
             }
-            if let Some(pm) = permission_mode {
+            if let Some(ref pm) = permission_mode {
                 rt.spec.permission_mode = Some(pm.clone());
-                rt.record.permission_mode = Some(pm);
+                rt.record.permission_mode = Some(pm.clone());
             }
             rt.record.updated_at_ms = now_ms();
             (snapshot_status(&rt), rt.record.clone())
         };
         let _ = lock_unpoison(&self.store).upsert_session(rec);
+        let _ = queue_tx.send(WorkerMsg::UpdateConfig {
+            model,
+            effort,
+            permission_mode,
+        });
         Ok(status)
     }
 
@@ -354,10 +360,28 @@ impl AgentEngine {
         if let Some(tx) = &lock_unpoison(&handle.state).cancel_tx {
             let _ = tx.send(true);
         }
+        let _ = handle.queue_tx.send(WorkerMsg::Shutdown);
         if purge {
             let _ = lock_unpoison(&self.store).delete_session(session_id);
         }
         Ok(true)
+    }
+
+    /// Gracefully shut down all running persistent agent drivers (called on daemon exit).
+    pub fn shutdown_all(&self) {
+        let handles: Vec<SessionHandle> = lock_unpoison(&self.sessions)
+            .values()
+            .map(|h| SessionHandle {
+                state: Arc::clone(&h.state),
+                queue_tx: h.queue_tx.clone(),
+            })
+            .collect();
+        for h in handles {
+            if let Some(tx) = &lock_unpoison(&h.state).cancel_tx {
+                let _ = tx.send(true);
+            }
+            let _ = h.queue_tx.send(WorkerMsg::Shutdown);
+        }
     }
 
     pub fn status(&self, session_id: &AgentSessionId) -> Result<AgentSessionStatus, String> {
@@ -405,13 +429,7 @@ impl AgentEngine {
     fn session_handle(
         &self,
         session_id: &AgentSessionId,
-    ) -> Result<
-        (
-            Arc<Mutex<SessionRuntime>>,
-            mpsc::UnboundedSender<QueuedTurn>,
-        ),
-        String,
-    > {
+    ) -> Result<(Arc<Mutex<SessionRuntime>>, mpsc::UnboundedSender<WorkerMsg>), String> {
         let map = lock_unpoison(&self.sessions);
         let h = map
             .get(session_id)

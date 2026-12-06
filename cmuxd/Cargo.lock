@@ -245,6 +245,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 
@@ -253,6 +254,7 @@ name = "cmuxd-agent"
 version = "0.2.0"
 dependencies = [
  "cmuxd-proto",
+ "libc",
  "serde",
  "serde_json",
  "tokio",

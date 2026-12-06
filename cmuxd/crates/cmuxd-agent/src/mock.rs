@@ -1,4 +1,6 @@
-use crate::adapter::{AgentAdapter, AgentEvent, AgentStartSpec, BoxFuture, TurnControl};
+use crate::adapter::{
+    AgentAdapter, AgentEvent, AgentSessionDriver, AgentStartSpec, BoxFuture, TurnControl,
+};
 use cmuxd_proto::{AgentKind, PermissionDecision};
 use serde_json::json;
 use std::time::Duration;
@@ -11,19 +13,26 @@ use std::time::Duration;
 #[derive(Debug, Default)]
 pub struct MockAgentAdapter;
 
+struct MockSessionDriver;
+
+impl AgentSessionDriver for MockSessionDriver {
+    fn run_turn<'a>(
+        &'a mut self,
+        turn_id: String,
+        prompt: String,
+        ctrl: TurnControl,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(run_mock_turn(turn_id, prompt, ctrl))
+    }
+}
+
 impl AgentAdapter for MockAgentAdapter {
     fn kind(&self) -> AgentKind {
         AgentKind::Mock
     }
 
-    fn run_turn(
-        &self,
-        _spec: AgentStartSpec,
-        turn_id: String,
-        prompt: String,
-        ctrl: TurnControl,
-    ) -> BoxFuture<'static, Result<(), String>> {
-        Box::pin(run_mock_turn(turn_id, prompt, ctrl))
+    fn create_session(&self, _spec: AgentStartSpec) -> Box<dyn AgentSessionDriver> {
+        Box::new(MockSessionDriver)
     }
 }
 

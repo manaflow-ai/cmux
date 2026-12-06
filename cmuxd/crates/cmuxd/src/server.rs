@@ -1,6 +1,7 @@
 use crate::compat_v12::serve_unified_connection;
 use crate::compat_v12::tree::V12Meta;
 use crate::handlers::build_router;
+use crate::noise_server::{BoundNoiseListener, NoiseServerConfig};
 use crate::runtime::DaemonRuntime;
 use cmuxd_net::{LocalServer, NetError, default_local_endpoint};
 use cmuxd_proto::ClientId;
@@ -17,6 +18,7 @@ pub struct DaemonConfig {
     pub state_dir: Option<PathBuf>,
     pub session_name: String,
     pub exit_with_pid: Option<u32>,
+    pub noise: Option<NoiseServerConfig>,
 }
 
 impl Default for DaemonConfig {
@@ -26,6 +28,7 @@ impl Default for DaemonConfig {
             state_dir: None,
             session_name: "cmux-app".to_string(),
             exit_with_pid: None,
+            noise: None,
         }
     }
 }
@@ -40,6 +43,7 @@ pub struct DaemonServer {
     runtime: Arc<DaemonRuntime>,
     router: Arc<RpcRouter>,
     v12_meta: Arc<Mutex<V12Meta>>,
+    noise_cfg: Option<NoiseServerConfig>,
     next_client: AtomicU64,
 }
 
@@ -57,8 +61,13 @@ impl DaemonServer {
             runtime,
             router,
             v12_meta: Arc::new(Mutex::new(V12Meta::default())),
+            noise_cfg: config.noise,
             next_client: AtomicU64::new(1),
         })
+    }
+
+    pub fn router(&self) -> &Arc<RpcRouter> {
+        &self.router
     }
 
     pub fn socket_path(&self) -> &std::path::Path {
@@ -75,10 +84,23 @@ impl DaemonServer {
         mut shutdown: watch::Receiver<bool>,
     ) -> std::io::Result<()> {
         let (local_tx, mut local_rx) = watch::channel(false);
+        let noise_task = if let Some(ncfg) = self.noise_cfg {
+            let bound = BoundNoiseListener::bind(ncfg).await?;
+            eprintln!("cmuxd noise-xx listening on {}", bound.local_addr());
+            let rt_n = Arc::clone(&self.runtime);
+            let router_n = Arc::clone(&self.router);
+            let rx_n = local_rx.clone();
+            Some(tokio::spawn(async move {
+                bound.run_until_shutdown(rt_n, router_n, rx_n).await;
+            }))
+        } else {
+            None
+        };
         loop {
             tokio::select! {
                 _ = shutdown.changed() => {
                     if *shutdown.borrow() {
+                        let _ = local_tx.send(true);
                         break;
                     }
                 }
@@ -101,6 +123,10 @@ impl DaemonServer {
                 }
             }
         }
+        if let Some(handle) = noise_task {
+            let _ = handle.await;
+        }
+        self.runtime.agents.shutdown_all();
         self.runtime.terminals.close_all();
         self.runtime.compact_all();
         Ok(())

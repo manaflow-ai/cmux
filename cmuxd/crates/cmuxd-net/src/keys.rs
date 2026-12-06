@@ -35,6 +35,64 @@ impl StaticKeypair {
     pub fn public_b64(&self) -> String {
         B64.encode(&self.public)
     }
+
+    pub fn private_b64(&self) -> String {
+        B64.encode(&self.private)
+    }
+
+    /// Decode a base64-encoded 32-byte X25519 static public key.
+    pub fn decode_public_b64(encoded: &str) -> Result<Vec<u8>, NetError> {
+        let bytes = B64
+            .decode(encoded.trim())
+            .map_err(|e| NetError::Codec(format!("invalid base64 public key: {e}")))?;
+        if bytes.len() != 32 {
+            return Err(NetError::Codec(format!(
+                "expected 32-byte X25519 public key, got {}",
+                bytes.len()
+            )));
+        }
+        Ok(bytes)
+    }
+
+    /// Load a static X25519 keypair JSON file from disk, or generate and save one if missing.
+    pub fn load_or_create(path: &std::path::Path) -> Result<Self, NetError> {
+        if path.is_file() {
+            let raw = std::fs::read_to_string(path)?;
+            let val: serde_json::Value =
+                serde_json::from_str(&raw).map_err(|e| NetError::Codec(e.to_string()))?;
+            let priv_b64 = val
+                .get("private_b64")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| NetError::Codec("missing private_b64 in key file".into()))?;
+            let pub_b64 = val
+                .get("public_b64")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| NetError::Codec("missing public_b64 in key file".into()))?;
+            let private = B64
+                .decode(priv_b64.trim())
+                .map_err(|e| NetError::Codec(format!("invalid private_b64: {e}")))?;
+            let public = Self::decode_public_b64(pub_b64)?;
+            return Ok(Self { private, public });
+        }
+
+        let kp = Self::generate()?;
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let doc = serde_json::json!({
+            "pattern": NOISE_PATTERN,
+            "public_b64": kp.public_b64(),
+            "private_b64": kp.private_b64(),
+            "fingerprint": kp.fingerprint(),
+        });
+        std::fs::write(
+            path,
+            serde_json::to_string_pretty(&doc).map_err(|e| NetError::Codec(e.to_string()))?,
+        )?;
+        Ok(kp)
+    }
 }
 
 /// Derive a deterministic hex SHA-256 fingerprint for a static X25519 public key.
