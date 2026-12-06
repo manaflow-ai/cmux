@@ -826,6 +826,7 @@ import {
   type RunMode,
 } from "./sandboxRun";
 import { cloudChatHintDue, cloudChatHintShown, useCloudChatHint, useCloudChatHintClaim } from "./cloudChatHintModel";
+import { includedZdrHintTimes, useIncludedZdrHintClosed } from "./includedZdrHintModel";
 import { withCloudMachineSummary } from "./cloudSummary";
 import { callNative } from "./callNative";
 import { nativeUnsentPrompts } from "./unsentPrompts";
@@ -5466,6 +5467,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudIncludedOffer !== undefined &&
     cloudAgentPicked?.harness === cloudIncludedOffer.agent &&
     cloudAgentPicked.model === cloudIncludedOffer.model;
+  /// The zero data retention hint over the composer (includedZdrHintModel.ts): how many times more included usage
+  /// shared-data mode gives, for a Cloud chat on the plan's included model; undefined when the hint does not show.
+  const includedZdrHintClosed = useIncludedZdrHintClosed();
+  const includedZdrTimes = includedZdrHintTimes({
+    cloud: cloudV2Picked || isCloudV2Chat(snapshot.summary),
+    tiers: cloudIncluded,
+    model: isCloudV2Chat(snapshot.summary)
+      ? (snapshot.summary?.model ?? undefined)
+      : cloudV2Picked && cloudAgentPicked?.model
+        ? `${cloudAgentPicked.harness}/${cloudAgentPicked.model}`
+        : undefined,
+    dismissed: includedZdrHintClosed,
+  });
   useEffect(() => {
     if (!includedPicked) {
       includedPreselectedHere.current = false;
@@ -12234,6 +12248,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot,
     dictation,
     cloudHintShown,
+    includedZdrTimes: quick ? undefined : includedZdrTimes,
     showNewTab,
     composerModeRows,
     autoArrival: autoArrivalShown,
