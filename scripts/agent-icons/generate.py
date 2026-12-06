@@ -191,8 +191,11 @@ def load():
                 raise SourceError(f"brand {bid}: missing {key}")
         if entry["kind"] not in ("mark", "wordmark"):
             raise SourceError(f"brand {bid}: kind is mark or wordmark")
-        if not entry.get("import", {}).get("fetch"):
-            raise SourceError(f"brand {bid}: import.fetch is required (scripts/agent-icons/import.py re-imports from it)")
+        # cmux's own marks (Computer Use, Browser Use) have no owner to re-import from: svg/<id>.svg is the source.
+        own = entry["owner"] == "cmux" and bool(entry.get("import", {}).get("own"))
+        if not own and not entry.get("import", {}).get("fetch"):
+            raise SourceError(f"brand {bid}: import.fetch is required (scripts/agent-icons/import.py re-imports from it), "
+                              "or import.own for cmux's own art")
         for key in ("url", "file", "license"):
             if not entry["source"].get(key):
                 raise SourceError(f"brand {bid}: source.{key} is required")
@@ -384,7 +387,14 @@ def swift_rect(v):
 
 
 def swift_member(bid):
-    return bid if bid.isidentifier() else "`" + bid + "`"
+    """lowerCamelCase for a hyphenated id (`computer-use` -> computerUse), backticked if still a keyword or digit-led."""
+    head, *rest = re.split(r"[-_]", bid)
+    name = head + "".join(part[:1].upper() + part[1:] for part in rest)
+    return name if name.isidentifier() and name not in SWIFT_KEYWORDS else "`" + name + "`"
+
+
+SWIFT_KEYWORDS = {"default", "case", "class", "enum", "extension", "func", "import", "init", "let", "protocol",
+                  "public", "return", "self", "static", "struct", "switch", "var", "where", "while", "in", "is", "as"}
 
 
 def swift(brands, agents, lookup, cases):

@@ -81,6 +81,31 @@ class AgentMarkChecks(unittest.TestCase):
         self.assertEqual(len(glows), 11)  # filter0 to filter10 of the full-color file
         self.assertEqual({g["color"] for g in glows}, {"#FFE432", "#FC413D", "#00B95C", "#3186FF", "#FBBC04", "#749BFF", "#FFEE48"})
 
+    def test_cmux_tools_draw_their_own_vector_marks(self):
+        # Computer Use and Browser Use drew 192 px raster tiles in the agent menu (Lawrence 2026-12-05: "come up
+        # with better icons for these"); they draw cmux's own marks from this catalog now.
+        for bid in ("computer-use", "browser-use"):
+            self.assertIn(bid, self.by_id)
+            self.assertTrue(self.by_id[bid]["overlays"])
+        self.assertEqual(gen.swift_member("computer-use"), "computerUse")
+        self.assertEqual(gen.swift_member("claude"), "claude")
+
+    def test_only_cmux_art_skips_the_owner_import(self):
+        import json, shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "agent-icons"
+            shutil.copytree(gen.SOURCE, source)
+            manifest = json.loads((source / "manifest.json").read_text())
+            next(b for b in manifest["brands"] if b["id"] == "computer-use")["owner"] = "Someone Else"
+            (source / "manifest.json").write_text(json.dumps(manifest))
+            saved = gen.SOURCE, gen.REPO
+            gen.SOURCE, gen.REPO = source, Path(tmp)
+            try:
+                with self.assertRaisesRegex(gen.SourceError, "import.fetch is required"):
+                    gen.load()
+            finally:
+                gen.SOURCE, gen.REPO = saved
+
 
 if __name__ == "__main__":
     unittest.main()

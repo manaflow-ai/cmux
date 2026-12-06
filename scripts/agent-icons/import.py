@@ -320,6 +320,8 @@ def main():
         for brand in manifest["brands"]:
             if args.brand and brand["id"] not in args.brand:
                 continue
+            if "own" in brand["import"]:
+                continue  # cmux's own art: svg/<id>.svg is the source
             jobs = [(brand["id"], brand["import"], f"{brand['id']}.svg")]
             if "small" in brand:
                 jobs.append((brand["id"] + " small", brand["small"]["import"], f"{brand['id']}.small.svg"))

@@ -5,7 +5,7 @@ import Foundation
 
 extension AgentBrandID {
     /// Every brand with a mark, in manifest order.
-    public static let allCases: [AgentBrandID] = [.claude, .anthropic, .openai, .opencode, .pi, .omp, .hermes, .openclaw, .deepseek, .gemini, .antigravity, .cursor, .amp, .copilot, .github, .grok, .kiro, .factory, .qoder, .kimi, .meta, .codebuddy, .rovodev, .goose, .aider, .qwen, .mistral, .ollama, .openrouter, .lmstudio, .zai, .minimax, .morph, .groq, .together, .fireworks, .cerebras, .baseten, .nvidia, .huggingface, .vercel, .prime, .cloudflare, .bedrock, .azure]
+    public static let allCases: [AgentBrandID] = [.claude, .anthropic, .openai, .opencode, .pi, .omp, .hermes, .openclaw, .deepseek, .gemini, .antigravity, .cursor, .amp, .copilot, .github, .grok, .kiro, .factory, .qoder, .kimi, .meta, .codebuddy, .rovodev, .goose, .aider, .qwen, .mistral, .ollama, .openrouter, .lmstudio, .zai, .minimax, .morph, .groq, .together, .fireworks, .cerebras, .baseten, .nvidia, .huggingface, .vercel, .prime, .cloudflare, .bedrock, .azure, .computerUse, .browserUse]
     public static let claude = AgentBrandID(rawValue: "claude")
     public static let anthropic = AgentBrandID(rawValue: "anthropic")
     public static let openai = AgentBrandID(rawValue: "openai")
@@ -51,6 +51,8 @@ extension AgentBrandID {
     public static let cloudflare = AgentBrandID(rawValue: "cloudflare")
     public static let bedrock = AgentBrandID(rawValue: "bedrock")
     public static let azure = AgentBrandID(rawValue: "azure")
+    public static let computerUse = AgentBrandID(rawValue: "computer-use")
+    public static let browserUse = AgentBrandID(rawValue: "browser-use")
 }
 
 extension AgentBrandCatalog {
@@ -679,6 +681,38 @@ extension AgentBrandCatalog {
             glows: [],
             overlays: []
         ),
+        .computerUse: AgentBrandSpec(
+            name: "Computer Use",
+            isWordmark: false,
+            viewBox: AgentBrandRect(x: -0.61, y: -0.64, width: 16.8, height: 16.8),
+            tone: AgentBrandTone(dark: 0x2691FC, light: 0x2691FC),
+            paths: [
+                AgentBrandPathSpec(d: "M-0.46 2.4C-0.781 1.589 -0.583 0.664 0.043 0.056C0.668 -0.552 1.598 -0.724 2.4 -0.38L15.54 5.25C15.912 5.412 16.162 5.768 16.188 6.173C16.213 6.578 16.009 6.963 15.66 7.17L10.17 10.41C10.019 10.497 9.899 10.63 9.83 10.79L8.15 14.83C7.831 15.591 7.082 16.083 6.257 16.074C5.431 16.066 4.693 15.558 4.39 14.79Z"),
+            ],
+            small: nil,
+            tile: nil,
+            glows: [],
+            overlays: [
+                AgentBrandGradient(x1: 0, y1: 0, x2: 10.34, y2: 13.38, stops: [AgentBrandGradientStop(offset: 0, color: 0x62D8FB, opacity: 1), AgentBrandGradientStop(offset: 0.45, color: 0x2691FC, opacity: 1), AgentBrandGradientStop(offset: 1, color: 0x3060F6, opacity: 1)]),
+            ]
+        ),
+        .browserUse: AgentBrandSpec(
+            name: "Browser Use",
+            isWordmark: false,
+            viewBox: AgentBrandRect(x: 3, y: 3, width: 18, height: 18),
+            tone: AgentBrandTone(dark: 0x2691FC, light: 0x2691FC),
+            paths: [
+                AgentBrandPathSpec(d: "M12 3C7.029 3 3 7.029 3 12C3 16.971 7.029 21 12 21C16.971 21 21 16.971 21 12C21 7.029 16.971 3 12 3ZM12 5C15.866 5 19 8.134 19 12C19 15.866 15.866 19 12 19C8.134 19 5 15.866 5 12C5 8.134 8.134 5 12 5Z", evenOdd: true),
+                AgentBrandPathSpec(d: "M12 3C9.515 3 7.5 7.029 7.5 12C7.5 16.971 9.515 21 12 21C14.485 21 16.5 16.971 16.5 12C16.5 7.029 14.485 3 12 3ZM12 5C13.381 5 14.5 8.134 14.5 12C14.5 15.866 13.381 19 12 19C10.619 19 9.5 15.866 9.5 12C9.5 8.134 10.619 5 12 5Z", evenOdd: true),
+                AgentBrandPathSpec(d: "M3.5 11L20.5 11L20.5 13L3.5 13Z"),
+            ],
+            small: nil,
+            tile: nil,
+            glows: [],
+            overlays: [
+                AgentBrandGradient(x1: 5, y1: 3, x2: 19, y2: 21, stops: [AgentBrandGradientStop(offset: 0, color: 0x62D8FB, opacity: 1), AgentBrandGradientStop(offset: 0.45, color: 0x2691FC, opacity: 1), AgentBrandGradientStop(offset: 1, color: 0x3060F6, opacity: 1)]),
+            ]
+        ),
     ]
 
     /// Marks drawn at this many points or smaller use their `small` art.
@@ -699,6 +733,7 @@ extension AgentBrandCatalog {
         "azure": .azure,
         "baseten": .baseten,
         "bedrock": .bedrock,
+        "browser-use": .browserUse,
         "campfire": nil,
         "cerebras": .cerebras,
         "chatgpt": .openai,
@@ -713,6 +748,7 @@ extension AgentBrandCatalog {
         "codex": .openai,
         "codex-acp": .openai,
         "codex-cli": .openai,
+        "computer-use": .computerUse,
         "copilot": .copilot,
         "copilot-cli": .copilot,
         "cursor": .cursor,

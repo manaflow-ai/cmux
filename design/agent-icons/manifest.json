@@ -1420,6 +1420,90 @@
         ],
         "precision": 2
       }
+    },
+    {
+      "id": "computer-use",
+      "name": "Computer Use",
+      "owner": "cmux",
+      "kind": "mark",
+      "color": {
+        "tone": "#2691FC",
+        "overlays": [
+          {
+            "x1": 0,
+            "y1": 0,
+            "x2": 10.34,
+            "y2": 13.38,
+            "stops": [
+              [
+                0,
+                "#62D8FB",
+                1
+              ],
+              [
+                0.45,
+                "#2691FC",
+                1
+              ],
+              [
+                1,
+                "#3060F6",
+                1
+              ]
+            ]
+          }
+        ]
+      },
+      "source": {
+        "url": "https://cmux.com",
+        "file": "cmux's own art: the Computer Use cursor (the agent cursor of webviews/src/agent-session/acpmux/computerUse/cursorArt.tsx, cmux-computer-use's overlay.rs) without its tile, filled with its gradient (#62D8FB, #2691FC at 45%, #3060F6, tip to heel).",
+        "license": "cmux's own artwork."
+      },
+      "import": {
+        "own": "svg/computer-use.svg is the source; edit it there."
+      }
+    },
+    {
+      "id": "browser-use",
+      "name": "Browser Use",
+      "owner": "cmux",
+      "kind": "mark",
+      "color": {
+        "tone": "#2691FC",
+        "overlays": [
+          {
+            "x1": 5,
+            "y1": 3,
+            "x2": 19,
+            "y2": 21,
+            "stops": [
+              [
+                0,
+                "#62D8FB",
+                1
+              ],
+              [
+                0.45,
+                "#2691FC",
+                1
+              ],
+              [
+                1,
+                "#3060F6",
+                1
+              ]
+            ]
+          }
+        ]
+      },
+      "source": {
+        "url": "https://cmux.com",
+        "file": "cmux's own art: Browser Use's globe (ring, meridian and equator, 2 units thick on a 24 grid) without its tile, in the Computer Use cursor's gradient.",
+        "license": "cmux's own artwork."
+      },
+      "import": {
+        "own": "svg/browser-use.svg is the source; edit it there."
+      }
     }
   ],
   "agents": [

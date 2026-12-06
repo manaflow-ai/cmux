@@ -458,6 +458,30 @@ export const AGENT_BRANDS = {
       { d: "M17.2 1.61a1.1 1.1 0 0 0-1.06-.75h-7.8.03c.47 0 .9.3 1.05.75l6.75 20a1.1 1.1 0 0 1-1.06 1.46H15h7.9a1.1 1.1 0 0 0 1.05-1.46z" },
     ],
   },
+  "computer-use": {
+    name: "Computer Use",
+    viewBox: [-0.61, -0.64, 16.8, 16.8],
+    tone: "#2691FC",
+    paths: [
+      { d: "M-.46 2.4A2.16 2.16 0 0 1 2.4-.38l13.14 5.63a1.08 1.08 0 0 1 .12 1.92l-5.49 3.24a.81.81 0 0 0-.34.38l-1.68 4.04a2.03 2.03 0 0 1-3.76-.04z" },
+    ],
+    overlays: [
+      { x1: 0, y1: 0, x2: 10.34, y2: 13.38, stops: [[0, "#62D8FB", 1], [0.45, "#2691FC", 1], [1, "#3060F6", 1]] },
+    ],
+  },
+  "browser-use": {
+    name: "Browser Use",
+    viewBox: [3, 3, 18, 18],
+    tone: "#2691FC",
+    paths: [
+      { d: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 1 1 0-14z", evenOdd: true },
+      { d: "M12 3a4.5 9 0 1 0 0 18 4.5 9 0 1 0 0-18zm0 2a2.5 7 0 1 1 0 14 2.5 7 0 1 1 0-14z", evenOdd: true },
+      { d: "M3.5 11h17v2h-17z" },
+    ],
+    overlays: [
+      { x1: 5, y1: 3, x2: 19, y2: 21, stops: [[0, "#62D8FB", 1], [0.45, "#2691FC", 1], [1, "#3060F6", 1]] },
+    ],
+  },
 } as const satisfies Record<string, AgentBrandSpec>;
 
 export type AgentBrandId = keyof typeof AGENT_BRANDS;
@@ -478,6 +502,7 @@ export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> =
   "azure": "azure",
   "baseten": "baseten",
   "bedrock": "bedrock",
+  "browser-use": "browser-use",
   "campfire": null,
   "cerebras": "cerebras",
   "chatgpt": "openai",
@@ -492,6 +517,7 @@ export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> =
   "codex": "openai",
   "codex-acp": "openai",
   "codex-cli": "openai",
+  "computer-use": "computer-use",
   "copilot": "copilot",
   "copilot-cli": "copilot",
   "cursor": "cursor",
