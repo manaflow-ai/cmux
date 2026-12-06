@@ -19,6 +19,7 @@ import { canRender } from "./renderCardModel";
 import { renderFence } from "./renderCall";
 import { TourBlock } from "../repoTour/TourBlock";
 import { isTourFence } from "../repoTour/tourBlockModel";
+import { chatCardFallback, isChatCardFence } from "./chatCard";
 import { CompareButton, RemoteMedia } from "../chips/ReplyMedia";
 import { isRemoteMedia } from "../chips/replyMediaModel";
 import { CodeHandoff, PlainCode } from "./StreamingCode";
@@ -210,6 +211,12 @@ function Block({
         </BlockTail>
       );
     case "code": {
+      // A chat card (chatCard.ts): a closed ```cmux-card fence reads as its Markdown (its link, its picture table,
+      // its question and replies); the Mac's Home draws the card itself. A refused body stays code.
+      const cardText =
+        code !== "plain" && !block.open && isChatCardFence(block.lang) ? chatCardFallback(block.code) : undefined;
+      if (cardText !== undefined)
+        return <Blocks blocks={parseMarkdown(cardText)} opts={opts} depth={depth} trailing={trailing} />;
       // A repo tour (repoTour/): a ```cmux-tour fence is its card, a pending line while it streams,
       // never the streaming code it would otherwise draw as.
       if (code !== "plain" && isTourFence(block.lang, block.code, block.open === true))
