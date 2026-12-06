@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47634585596",
+  "recorded_at": "2026-12-06T11:41:10Z",
+  "reason": "cmux-tui cdada6d8a9da changes the image's cmux-tui (pinned 6ba80968c4c3)",
+  "dry_run": false,
+  "cmux_tui": "cdada6d8a9da4d7739f5165a8e85575ef60bcc5d",
+  "fixes": [
+    {
+      "sha": "684193bf5a42a942dfc4a2f5507963a239bcbd87",
+      "mergedAt": "2026-12-05T23:37:39-08:00",
+      "subject": "cmux next: the new tab page's omnibar row leaves when a prompt is sent (#75461)"
+    },
+    {
+      "sha": "b4397fa97837f84d32e5c6d9a025751ab751db2d",
+      "mergedAt": "2026-12-05T23:23:37-08:00",
+      "subject": "acpmux: read grants, one folder another machine may read without the control grant (#74929)"
+    },
+    {
+      "sha": "34f163c7daf5d1dbc5fdcf4738cd00c5fd6e3354",
+      "mergedAt": "2026-12-05T23:23:29-08:00",
+      "subject": "acpmux: any chat move just runs, the agent refusal is gone (#75424)"
+    },
+    {
+      "sha": "c0b8fb5bc90464ce28b61b51b80fed2ab6cfcaca",
+      "mergedAt": "2026-12-05T23:08:54-08:00",
+      "subject": "Included models: start with nothing to agree to, on any machine, and show in Settings and Billing (#75422)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T11:41:10Z",
+    "snapshot_id": "sh-c55765dff057474292218f2bf9306c82",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47634585596): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "adca4ad6fa98181cccb71ef446397e2d5478bf6d",
+    "image": "cloud-native-auto-cdada6d8-47634585596-1",
+    "revision": "ci-47634585596-1",
+    "at": "2026-12-06T11:41:10Z"
+  },
+  "rolled_back": false
+}
