@@ -3,7 +3,7 @@
 # the iPhone twin of `cmux app try PR` (cmuxterm-hq docs/design/ios-dev-channels.md).
 #
 #   cmux-next-ios/scripts/try.sh <PR number|PR URL|branch|sha|.> [--device-id UDID] [--target-worker W]
-#       [--backend ORIGIN] [--sign-in] [--urgent] [--dry-run]
+#       [--backend ORIGIN] [--sign-in] [--urgent] [--mac-build] [--sdk 26|27] [--dry-run]
 #   cmux-next-ios/scripts/try.sh status      what cmux Dev runs on each phone, and the last tries' times
 #   cmux-next-ios/scripts/try.sh list        the open iPhone pull requests to try, as JSON (cmux.ios-try.list.v1):
 #       number, title, author, head, updated_at, draft, and build: ahead (built ahead by
@@ -22,9 +22,14 @@
 # In order, from a Mac with the phone attached (USB, or the same network once paired in Xcode):
 #  1. Resolves the target to one pushed commit (a PR's head, a branch's tip; `.` is this checkout's
 #     HEAD, which must be pushed).
-#  2. Gets that commit's cmux Dev device app: from this Mac's cache, else one fleet simulator step
+#  2. Gets that commit's cmux Dev device app (nothing builds here): from this Mac's cache, else the Linux build
+#     pool (`cmux-ci ios-build --what device-app --tag dev --sdk 27`: no fleet Mac, no queue to speak of; --sdk
+#     picks the iOS SDK, default 27, the shipped app's), else one fleet simulator step
 #     (scripts/ci/cmux-next-ios-sim.sh try: the unsigned device app alone, no simulator), keyed by
-#     the commit, so a rerun or a second Mac reattaches to the same step. Nothing builds here.
+#     the commit, so a rerun or a second Mac reattaches to the same step. The fleet step is the fallback when the
+#     Linux build is not there (a cmux-ci client without device-app), gives no verdict or fails, and the run says
+#     why; --mac-build goes to it first. A cached app made by another route or SDK than the one asked for
+#     (--mac-build, --sdk) is built again.
 #     A commit whose cmux-next-ios-sim.sh predates the try mode (read before sending) builds through
 #     the older handoff mode with tag dev instead (same bundle id; it carries the dev:dev build space until the PR
 #     takes feat-cmux-next with the try mode) and the report says so. A cold build waits in the
@@ -37,8 +42,9 @@
 #     it. --sign-in launches it signed in with the `personal` profile (the first install needs it
 #     once; later tries keep the session). --backend ORIGIN points it at another Cloud backend on
 #     launch (a `preview-N`, a tailnet stack), as review.sh --backend does; the app keeps it.
-#  4. Prints one line per phone with each phase's seconds, and appends the run to
-#     ~/Library/Application Support/cmux-dev/cnx-ios-try/history.jsonl (`try.sh status` reads it).
+#  4. Prints where the app was built (route and iOS SDK) and one line per phone with each phase's seconds, and
+#     appends the run (route and SDK included) to ~/Library/Application Support/cmux-dev/cnx-ios-try/history.jsonl
+#     (`try.sh status` reads it, with cold Linux and fleet Mac builds apart).
 #
 # Exits 0 when every phone has the commit, 1 when a phone or the build failed, 2 on a usage error.
 # Its Linux tests: python3 ios/tests/test_cnx_review.py (TryScriptTests).
@@ -53,8 +59,15 @@ TRY_BUNDLE_ID=dev.cmux.mobile.dev
 TRY_REPO="${CNX_TRY_REPO:-manaflow-ai/cmux}"
 TRY_HOME="${CNX_TRY_HOME:-$HOME/Library/Application Support/cmux-dev/cnx-ios-try}"
 TRY_URGENT=0 TRY_TARGET="" TRY_SIGN_IN=0 TRY_DRY_RUN=0 TRY_HOW="" TRY_NOTE=""
+# How this run got the app (linux, mac or cache), its iOS SDK, and why the Linux build was not used.
+TRY_ROUTE="" TRY_SDK="" TRY_FALLBACK=""
 
 try_usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0"; }
+# The route flags a retry keeps (--mac-build, --sdk).
+try_flags() {
+  [[ "${IPHONE_MAC_BUILD:-0}" -eq 0 ]] || printf ' --mac-build'
+  [[ "${IPHONE_SDK_SET:-0}" -eq 0 ]] || printf ' --sdk %s' "$IPHONE_SDK"
+}
 try_die() { echo "try.sh: $*" >&2; exit 2; }
 now_s() { /usr/bin/python3 -c 'import time; print(f"{time.time():.1f}")'; }
 since() { /usr/bin/python3 -c "import sys,time; print(f'{time.time()-float(sys.argv[1]):.0f}')" "$1"; }
@@ -153,11 +166,45 @@ try_lock() {
   trap 'rm -rf "$STATE.lock"' EXIT
 }
 
-# The unsigned cmux Dev app for SHA at $STATE/device/CmuxMobileApp.app (cached per commit).
+# The cached app for SHA, unless this run asks for another route or SDK than the one that made it ($STATE/route,
+# $STATE/sdk; a cache from before the Linux route came from a fleet Mac).
+try_cache_usable() {
+  [[ -d "$STATE/device/CmuxMobileApp.app" ]] || return 1
+  local route sdk
+  route="$(cat "$STATE/route" 2>/dev/null || echo mac)"
+  sdk="$(cat "$STATE/sdk" 2>/dev/null || true)"
+  [[ -n "$sdk" ]] || sdk="$(app_sdk "$STATE/device/CmuxMobileApp.app")"
+  if [[ "$IPHONE_MAC_BUILD" -eq 1 && "$route" != mac ]]; then
+    echo "==> cmux Dev for $TRY_LABEL: the cached app came from the Linux build pool; --mac-build builds it on a fleet Mac"
+    return 1
+  fi
+  if [[ "$IPHONE_MAC_BUILD" -eq 0 && "$IPHONE_SDK_SET" -eq 1 && "${sdk%%.*}" != "$IPHONE_SDK" ]]; then
+    echo "==> cmux Dev for $TRY_LABEL: the cached app has iOS SDK $sdk; --sdk $IPHONE_SDK builds it again"
+    return 1
+  fi
+  TRY_ROUTE=cache TRY_SDK="$sdk"
+}
+
+# The unsigned cmux Dev app for SHA at $STATE/device/CmuxMobileApp.app (cached per commit): the Linux build pool
+# first (tag dev), else the fleet Mac step, saying why.
 try_get_app() {
-  if [[ -d "$STATE/device/CmuxMobileApp.app" ]]; then
+  if try_cache_usable; then
     TRY_HOW="cached on this Mac ($(cat "$STATE/how" 2>/dev/null || echo fleet))"
     return 0
+  fi
+  if [[ "$IPHONE_MAC_BUILD" -eq 0 ]]; then
+    local work="$STATE/linux-sdk$IPHONE_SDK"
+    if linux_build dev "$TRY_BUNDLE_ID" "$work" && linux_unpack "$work" "$TRY_BUNDLE_ID" "$STATE/device"; then
+      rm -f "$work/out/CmuxMobileApp-device-unsigned.app.zip"  # unpacked into the cache
+      TRY_ROUTE=linux TRY_SDK="$LINUX_SDK" TRY_HOW="$(linux_words)"
+      printf '%s\n' "$TRY_HOW" >"$STATE/how"
+      printf 'linux\n' >"$STATE/route"
+      printf '%s\n' "$LINUX_SDK" >"$STATE/sdk"
+      rm -f "$STATE/note"
+      return 0
+    fi
+    TRY_FALLBACK="$LINUX_WHY"
+    echo "==> cmux Dev for $TRY_LABEL: $LINUX_WHY; building it on a fleet Mac instead (--mac-build goes there first)"
   fi
   local mode step zip
   mode="$(try_script_mode)"
@@ -199,14 +246,15 @@ try_get_app() {
   rm -rf "$STATE/device.part"
   safe_unzip "$zip" "$STATE/device.part" >/dev/null 2>&1 || { rm -rf "$STATE/device.part"; TRY_FAIL="step $step's device app is not a safe zip"; return 1; }
   local bid
-  bid="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$STATE/device.part/CmuxMobileApp.app/Info.plist" 2>/dev/null ||
-    /usr/bin/python3 -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["CFBundleIdentifier"])' \
-      "$STATE/device.part/CmuxMobileApp.app/Info.plist" 2>/dev/null || true)"
+  bid="$(app_bundle_id "$STATE/device.part/CmuxMobileApp.app")"
   [[ "$bid" == "$TRY_BUNDLE_ID" ]] || { rm -rf "$STATE/device.part"; TRY_FAIL="step $step built $bid, not $TRY_BUNDLE_ID"; return 1; }
   rm -rf "$STATE/device" && mv "$STATE/device.part" "$STATE/device"
-  printf 'fleet step %s, %s mode\n' "$step" "$mode" >"$STATE/how"
+  TRY_ROUTE=mac TRY_SDK="$(app_sdk "$STATE/device/CmuxMobileApp.app")"
+  TRY_HOW="fleet Mac step $step ($mode mode), iOS SDK $TRY_SDK"
+  printf '%s\n' "$TRY_HOW" >"$STATE/how"
+  printf 'mac\n' >"$STATE/route"
+  printf '%s\n' "$TRY_SDK" >"$STATE/sdk"
   [[ -z "$TRY_NOTE" ]] || printf '%s\n' "$TRY_NOTE" >"$STATE/note"
-  TRY_HOW="fleet step $step ($mode mode)"
 }
 
 # Sign, install and launch on one phone; TRY_LINE or TRY_REASON.
@@ -251,11 +299,15 @@ try_phone() {
 try_record() {
   local result="$1" total="$2" build="$3" phones="$4"
   mkdir -p "$TRY_HOME"
-  /usr/bin/python3 -I - "$TRY_HOME/history.jsonl" "$result" "$total" "$build" "$phones" "$SHA" "$TRY_LABEL" "$TRY_HOW" <<'PY'
+  /usr/bin/python3 -I - "$TRY_HOME/history.jsonl" "$result" "$total" "$build" "$phones" "$SHA" "$TRY_LABEL" "$TRY_HOW" \
+    "$TRY_ROUTE" "$TRY_SDK" "$TRY_FALLBACK" <<'PY'
 import json, sys, time
-path, result, total, build, phones, sha, label, how = sys.argv[1:]
+path, result, total, build, phones, sha, label, how, route, sdk, fallback = sys.argv[1:]
 row = {"schema": "cmux.ios-try.run.v1", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "result": result,
-       "sha": sha, "target": label, "how": how, "total_s": float(total), "build_s": float(build), "phones": int(phones)}
+       "sha": sha, "target": label, "how": how, "route": route, "sdk": sdk, "total_s": float(total),
+       "build_s": float(build), "phones": int(phones)}
+if fallback:
+    row["fallback"] = fallback
 with open(path, "a") as f:
     f.write(json.dumps(row) + "\n")
 PY
@@ -270,8 +322,11 @@ rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 for r in rows[-10:]:
     print(f"{r['at']}  {r['result']:4}  {r['total_s']:>6.0f} s total, {r['build_s']:>6.0f} s build  {r['target']}  ({r['how']})")
 ok = [r for r in rows if r["result"] == "ok"]
-for name, sel in (("built ahead or cached", [r for r in ok if r["how"].startswith("cached")]),
-                  ("cold (fleet build)", [r for r in ok if not r["how"].startswith("cached")])):
+# Rows from before the Linux route carry no route: a cached one says so in how, the rest came from a fleet Mac.
+route = lambda r: r.get("route") or ("cache" if r["how"].startswith("cached") else "mac")
+for name, sel in (("built ahead or cached", [r for r in ok if route(r) == "cache"]),
+                  ("cold (Linux build)", [r for r in ok if route(r) == "linux"]),
+                  ("cold (fleet Mac build)", [r for r in ok if route(r) == "mac"])):
     if sel:
         t = sorted(r["total_s"] for r in sel)
         print(f"{name}: n={len(t)} p50={statistics.median(t):.0f} s max={t[-1]:.0f} s")
@@ -329,6 +384,8 @@ try_main() {
       --backend) BACKEND_ARG="${2:-}"; [[ -n "$BACKEND_ARG" ]] || try_die "--backend needs a value"; shift 2 ;;
       --sign-in) TRY_SIGN_IN=1; shift ;;
       --urgent) TRY_URGENT=1; shift ;;
+      --mac-build) IPHONE_MAC_BUILD=1; shift ;;
+      --sdk) IPHONE_SDK="${2:-}" IPHONE_SDK_SET=1; [[ "$IPHONE_SDK" == 26 || "$IPHONE_SDK" == 27 ]] || try_die "--sdk takes 26 or 27"; shift 2 ;;
       --dry-run) TRY_DRY_RUN=1; shift ;;
       -h|--help|help) try_usage; exit 0 ;;
       status) try_status; exit 0 ;;
@@ -338,6 +395,8 @@ try_main() {
     esac
   done
   [[ -n "$TRY_TARGET" ]] || { try_usage >&2; try_die "name a PR, branch or commit"; }
+  [[ $IPHONE_MAC_BUILD -eq 0 || $IPHONE_SDK_SET -eq 0 ]] ||
+    echo "try.sh: --sdk picks the Linux build's SDK; the fleet Mac step (--mac-build) builds with its own Xcode" >&2
   SLUG=dev
   if ! xcrun --find devicectl >/dev/null 2>&1 && [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -347,8 +406,10 @@ try_main() {
   try_resolve "$TRY_TARGET"
   review_resolve_backend
   STATE="$TRY_HOME/$SHA"
+  local route_words="built on the Linux build pool with iOS SDK $IPHONE_SDK, else a fleet Mac"
+  [[ "$IPHONE_MAC_BUILD" -eq 0 ]] || route_words="built on a fleet Mac (--mac-build)"
   if [[ $TRY_DRY_RUN -eq 1 ]]; then
-    echo "try.sh: would put $TRY_LABEL on every connected iPhone as cmux Dev ($TRY_BUNDLE_ID); cache $STATE"
+    echo "try.sh: would put $TRY_LABEL on every connected iPhone as cmux Dev ($TRY_BUNDLE_ID), $route_words; cache $STATE"
     exit 0
   fi
   if [[ $TRY_SIGN_IN -eq 1 ]]; then
@@ -368,7 +429,7 @@ try_main() {
   tb="$(now_s)"
   TRY_FAIL=""
   if ! try_get_app; then
-    echo "cmux Dev: BLOCKED: $TRY_FAIL; retry: cmux-next-ios/scripts/try.sh $TRY_TARGET"
+    echo "cmux Dev: BLOCKED: $TRY_FAIL; retry: cmux-next-ios/scripts/try.sh $TRY_TARGET$(try_flags)"
     try_record fail "$(since "$t0")" "$(since "$tb")" 0
     exit 1
   fi
@@ -376,7 +437,7 @@ try_main() {
   [[ -n "$TRY_NOTE" ]] || TRY_NOTE="$(cat "$STATE/note" 2>/dev/null || true)"
   echo "==> cmux Dev for $TRY_LABEL: $TRY_HOW, ${build_s} s"
   if [[ $have_phones -eq 0 || ${#REVIEW_TARGETS[@]} -eq 0 ]]; then
-    echo "cmux Dev: built ($TRY_HOW), but BLOCKED: no connected iPhone; connect and unlock one, then rerun: cmux-next-ios/scripts/try.sh $TRY_TARGET"
+    echo "cmux Dev: built ($TRY_HOW), but BLOCKED: no connected iPhone; connect and unlock one, then rerun: cmux-next-ios/scripts/try.sh $TRY_TARGET$(try_flags)"
     try_record nophone "$(since "$t0")" "$build_s" 0
     exit 1
   fi
@@ -386,12 +447,13 @@ try_main() {
     if try_phone "$udid" "$label"; then
       lines+=("$TRY_LINE"); n=$((n + 1))
     else
-      lines+=("$label: BLOCKED: $TRY_REASON; retry: cmux-next-ios/scripts/try.sh $TRY_TARGET --device-id $udid"); failed=1
+      lines+=("$label: BLOCKED: $TRY_REASON; retry: cmux-next-ios/scripts/try.sh $TRY_TARGET$(try_flags) --device-id $udid"); failed=1
     fi
   done
   local total
   total="$(since "$t0")"
   echo "==> cmux Dev: $TRY_LABEL in ${total} s (build ${build_s} s: $TRY_HOW)"
+  [[ -z "$TRY_FALLBACK" ]] || echo "    fallback: $TRY_FALLBACK; built on a fleet Mac instead"
   [[ -z "$TRY_NOTE" ]] || echo "    note: $TRY_NOTE"
   [[ -z "$BACKEND_URL" ]] || echo "    backend: $BACKEND_REPORT"
   for label in "${lines[@]}"; do echo "iPhone: $label"; done

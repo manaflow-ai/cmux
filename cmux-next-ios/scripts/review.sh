@@ -6,6 +6,15 @@
 #   cmux-next-ios/scripts/review.sh --tag <task-slug> [--device-id <udid>] [--target-worker <worker>]
 #       [--workspace <PR URL>]   (default: the branch's PR, else cmux-next-ios-review/<task-slug>)
 #       [--manual-pairing | --approve-first | --no-auth] [--backend <origin|tag-stack|dev>] [--forbid-tailnet] [--urgent]
+#       [--mac-build] [--sdk 26|27]
+#
+# --mac-build / --sdk: where the iPhone app is built. By default the Linux build pool makes it
+#   (`cmux-ci ios-build --what device-app --tag <tag> --sdk 27`: no fleet Mac, no simulator queue), with the iOS
+#   SDK --sdk names (default 27, the SDK the shipped app builds with). That route has no simulator check: the
+#   report's Simulator line says "not run" and why, which is not a failure. When the Linux build is not there
+#   (a cmux-ci client without device-app, exit 2), gives no verdict (69, 75, 124) or fails (1), the fleet Mac
+#   step below builds it instead, with its simulator check, and the iPhone app line says why. --mac-build goes
+#   to the fleet Mac step first.
 #
 # --urgent: a person waits on the phone now. The iPhone step goes ahead of the simulator queue
 #   (cmux-ci run --urgent) and the Mac build moves up the Mac queue (cmux-ci promote), each logged with
@@ -60,7 +69,9 @@
 #
 # In order (each phone's failure is its own blocker; the others go on):
 #  1. Fleet, at the pushed HEAD: the tagged Mac dev build (`cmux-ci build cmux`, then
-#     `cmux-ci publish-hq`, Tag Opener http://127.0.0.1:17320/<tag>) and, in one simulator step,
+#     `cmux-ci publish-hq`, Tag Opener http://127.0.0.1:17320/<tag>) and, beside it, the iPhone app from
+#     the Linux build pool (above; a passed build of this head is reused). With --mac-build, or when the
+#     Linux build falls back, in one simulator step
 #     the iPhone app (scripts/ci/cmux-next-ios-sim.sh handoff: Demo configuration with the DEBUG
 #     developer surface, bundle dev.cmux.mobile.<tag>, display name "cmux <tag>", an unsigned
 #     device app) plus the fleet simulator check: signed in with the agent account's session, then
@@ -146,6 +157,11 @@ BACKEND_PHONE_URL="" BACKEND_PHONE_MOBILE_URL=""
 PHONE_MODE=paired
 # --forbid-tailnet: a link whose peer is a tailnet or CGNAT address fails (handoff_receipt.py --forbid-tailnet).
 FORBID_TAILNET=0
+# Where the iPhone app is built (try.sh shares these): IPHONE_MAC_BUILD is --mac-build, IPHONE_ROUTE the route taken
+# (linux, or mac once the Linux build fell back), IPHONE_SDK the Linux build's iOS SDK (--sdk; IPHONE_SDK_SET when
+# given), REPORT_IPHONE the report's words for it, IPHONE_FALLBACK why the Linux build was not used.
+IPHONE_MAC_BUILD=0 IPHONE_ROUTE=linux IPHONE_SDK=27 IPHONE_SDK_SET=0 REPORT_IPHONE="not built" IPHONE_FALLBACK=""
+LINUX_WHY="" LINUX_SDK="" LINUX_XCODE="" LINUX_SECONDS=""
 
 # shellcheck source=scripts/lib/mobile-attach.sh
 source "$REPO_ROOT/scripts/lib/mobile-attach.sh"
@@ -184,6 +200,7 @@ review_report() {
   printf '==> Review ready (tag: %s)\n' "$SLUG"
   printf 'Dev build:  %s   (%s, head %s)\n' "$link" "$REPORT_MAC" "${SHA:-unknown}"
   printf 'Backend:    %s; Mac app: %s\n' "$BACKEND_REPORT" "$REPORT_BACKEND_MAC"
+  printf 'iPhone app: %s\n' "$REPORT_IPHONE"
   printf 'Simulator:  %s\n' "$REPORT_SIM"
   local first=1 line
   while IFS= read -r line; do
@@ -208,6 +225,8 @@ retry_command() {
   [[ -z "$TARGET_WORKER" ]] || printf ' --target-worker %s' "$TARGET_WORKER"
   [[ -z "$BACKEND_ARG" ]] || printf ' --backend %s' "$BACKEND_ARG"
   [[ "${URGENT:-0}" -eq 0 ]] || printf ' --urgent'
+  [[ "${IPHONE_MAC_BUILD:-0}" -eq 0 ]] || printf ' --mac-build'
+  [[ "${IPHONE_SDK_SET:-0}" -eq 0 ]] || printf ' --sdk %s' "$IPHONE_SDK"
 }
 
 # --urgent: the reason the fleet logs for raising this hand-off's steps (cmux-ci run --urgent, cmux-ci promote).
@@ -544,6 +563,118 @@ sim_download() {
   rm -f "$STATE/ios.zip"
   cmux_ci artifact "$SIM_STEP" "$STATE/ios.zip" >/dev/null ||
     { REPORT_SIM="BLOCKED: step $SIM_STEP passed but its artifact did not download; retry: $(retry_command)"; return 1; }
+}
+
+# --- the iPhone app from the Linux build pool ---------------------------------
+# `cmux-ci ios-build --what device-app --ref SHA --tag TAG --sdk 26|27 --out DIR` builds the unsigned device app on
+# the Linux build pool: no fleet Mac, no simulator queue. It exits 0 built (DIR holds
+# CmuxMobileApp-device-unsigned.app.zip, CmuxMobileApp.app at its top, and device-app.json, schema
+# cmux.ios-device-app.v1), 1 failed (compile or assemble), 2 usage (a client from before device-app), 69 no verdict,
+# 75 still queued, 124 timed out. Tag dev is the cmux Dev app (dev.cmux.mobile.dev, display name "cmux Dev", no dev
+# tag), any other tag the hand-off app (dev.cmux.mobile.<tag>, "cmux <tag>", dev tag <tag>). Anything but a checked
+# build falls back to the fleet Mac step, and says why: a Linux-only failure never blocks the person. A failed build
+# (exit 1) is remembered for its commit and SDK ($work/failed), so a rerun goes straight to the fleet Mac.
+
+# The bundle id (CFBundleIdentifier) of an app, or nothing.
+app_bundle_id() {
+  /usr/bin/python3 -I -c 'import plistlib, sys
+try:
+    print(plistlib.load(open(sys.argv[1] + "/Info.plist", "rb")).get("CFBundleIdentifier", ""))
+except Exception:
+    print("")' "$1" 2>/dev/null || true
+}
+
+# The iOS SDK an app was built with (Info.plist DTPlatformVersion, else DTSDKName's number), or "unknown".
+app_sdk() {
+  /usr/bin/python3 -I -c 'import plistlib, re, sys
+try:
+    p = plistlib.load(open(sys.argv[1] + "/Info.plist", "rb"))
+except Exception:
+    p = {}
+print(str(p.get("DTPlatformVersion") or re.sub(r"^[a-z]+", "", str(p.get("DTSDKName") or ""))) or "unknown")' "$1" 2>/dev/null ||
+    echo unknown
+}
+
+# Build it. Args: tag, bundle id, work dir (WORK/out, WORK/linux.log). 0 with LINUX_SDK, LINUX_XCODE and
+# LINUX_SECONDS from its device-app.json; 1 with LINUX_WHY.
+linux_build() {
+  local tag="$1" bundle="$2" work="$3" rc=0 check last
+  LINUX_WHY="" LINUX_SDK="" LINUX_XCODE="" LINUX_SECONDS=""
+  mkdir -p "$work"
+  if [[ -s "$work/failed" ]]; then
+    LINUX_WHY="the Linux build of this commit failed before ($(head -n 1 "$work/failed"); $work/linux.log; rm $work/failed to try it again)"
+    return 1
+  fi
+  rm -rf "$work/out"
+  mkdir -p "$work/out"
+  local args=(ios-build --what device-app --ref "$SHA" --tag "$tag" --sdk "$IPHONE_SDK" --out "$work/out")
+  # Trying hq's recipe before it lands (cmux-ci ios-build --recipes-from-checkout).
+  [[ "${CNX_IOS_DEVICE_APP_RECIPES_FROM_CHECKOUT:-0}" != 1 ]] || args+=(--recipes-from-checkout)
+  echo "==> iPhone app: Linux build pool, iOS SDK $IPHONE_SDK (cmux-ci ios-build --what device-app --tag $tag; log: $work/linux.log)"
+  cmux_ci "${args[@]}" </dev/null >"$work/linux.log" 2>&1 || rc=$?
+  last="$({ grep -v '^[[:space:]]*$' "$work/linux.log" 2>/dev/null || true; } | tail -n 1 | cut -c1-200)"
+  case "$rc" in
+    0) ;;
+    1)
+      printf 'exit 1: %s\n' "${last:-no output}" >"$work/failed"
+      LINUX_WHY="the Linux build failed (exit 1, compile or assemble: ${last:-no output}; $work/linux.log)"
+      return 1 ;;
+    2) LINUX_WHY="this cmux-ci client has no Linux device-app build (exit 2: ${last:-a usage error}; update cmux-ci)"; return 1 ;;
+    69) LINUX_WHY="the Linux build pool gave no verdict (exit 69)"; return 1 ;;
+    75) LINUX_WHY="the Linux build is still queued (exit 75)"; return 1 ;;
+    124) LINUX_WHY="the Linux build timed out (exit 124)"; return 1 ;;
+    *) LINUX_WHY="the Linux build ended with exit $rc (${last:-no output}; $work/linux.log)"; return 1 ;;
+  esac
+  check="$(/usr/bin/python3 -I "$SCRIPT_DIR/handoff_receipt.py" read-device-app "$work/out/device-app.json" \
+    --tag "$tag" --sha "$SHA" --bundle-id "$bundle" --sdk "$IPHONE_SDK" 2>&1)" ||
+    { LINUX_WHY="the Linux build's ${check##*$'\n'}"; return 1; }
+  { IFS= read -r LINUX_SDK; IFS= read -r LINUX_XCODE; IFS= read -r LINUX_SECONDS; } <<<"$check"
+}
+
+# The built app into DEST. Args: work dir, bundle id, dest. A safe zip with CmuxMobileApp.app at its top and BUNDLE's
+# id, unzipped beside DEST and moved in only once it checks: a run that dies midway never leaves a partial or wrong
+# app where the next run looks. 1 with LINUX_WHY.
+linux_unpack() {
+  local work="$1" bundle="$2" dest="$3" bid
+  rm -rf "$dest.part"
+  safe_unzip "$work/out/CmuxMobileApp-device-unsigned.app.zip" "$dest.part" >/dev/null 2>&1 ||
+    { rm -rf "$dest.part"; LINUX_WHY="the Linux build's device app is missing or not a safe zip"; return 1; }
+  bid="$(app_bundle_id "$dest.part/CmuxMobileApp.app")"
+  [[ "$bid" == "$bundle" ]] ||
+    { rm -rf "$dest.part"; LINUX_WHY="the Linux build made ${bid:-no app}, not $bundle"; return 1; }
+  rm -rf "$dest" && mv "$dest.part" "$dest"
+}
+
+# The report's words for the Linux build.
+linux_words() { printf 'Linux build pool, iOS SDK %s (Xcode %s, built in %s s)' "$LINUX_SDK" "${LINUX_XCODE:-unknown}" "${LINUX_SECONDS:-?}"; }
+
+# This tag's iPhone app from the Linux build pool, into $STATE/device; a build of this head that passed here is
+# reused ($STATE/linux-sdk<N>/built). The route has no simulator check: the Simulator line says so, not a failure.
+review_linux_app() {
+  local work="$STATE/linux-sdk$IPHONE_SDK"
+  if [[ -s "$work/built" && -s "$work/out/CmuxMobileApp-device-unsigned.app.zip" ]]; then
+    { IFS= read -r LINUX_SDK; IFS= read -r LINUX_XCODE; IFS= read -r LINUX_SECONDS; } <"$work/built"
+    echo "==> iPhone app: reusing this head's Linux build (iOS SDK $LINUX_SDK)"
+  else
+    rm -f "$work/built"
+    linux_build "$SLUG" "$BUNDLE_ID" "$work" || return 1
+  fi
+  linux_unpack "$work" "$BUNDLE_ID" "$STATE/device" || { rm -f "$work/built"; return 1; }
+  printf '%s\n%s\n%s\n' "$LINUX_SDK" "$LINUX_XCODE" "$LINUX_SECONDS" >"$work/built"
+  REPORT_IPHONE="$(linux_words)"
+  REPORT_SIM="not run: the iPhone app came from the Linux build pool, which has no simulator check (--mac-build builds it on a fleet Mac with the simulator check)"
+}
+
+# The report's words for the fleet Mac step's iPhone app: its step, SDK, and why it was used.
+review_mac_iphone_words() {
+  local sdk=unknown
+  [[ ! -d "$STATE/device/CmuxMobileApp.app" ]] || sdk="$(app_sdk "$STATE/device/CmuxMobileApp.app")"
+  REPORT_IPHONE="fleet Mac step ${SIM_STEP:-not created} (handoff mode), iOS SDK $sdk"
+  if [[ -n "$IPHONE_FALLBACK" ]]; then
+    REPORT_IPHONE="$REPORT_IPHONE (FALLBACK: $IPHONE_FALLBACK)"
+  else
+    REPORT_IPHONE="$REPORT_IPHONE (--mac-build)"
+  fi
 }
 
 # Unzip an archive into a fresh directory, refusing absolute paths, `..`, and symlinks that point
@@ -1074,10 +1205,14 @@ main() {
       --no-auth) PHONE_MODE=none; shift ;;
       --forbid-tailnet) FORBID_TAILNET=1; shift ;;
       --backend) BACKEND_ARG="${2:-}"; [[ -n "$BACKEND_ARG" ]] || die "--backend needs a value"; shift 2 ;;
+      --mac-build) IPHONE_MAC_BUILD=1 IPHONE_ROUTE=mac; shift ;;
+      --sdk) IPHONE_SDK="${2:-}" IPHONE_SDK_SET=1; [[ "$IPHONE_SDK" == 26 || "$IPHONE_SDK" == 27 ]] || die "--sdk takes 26 or 27"; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) echo "review.sh: unknown argument $1" >&2; usage >&2; exit 2 ;;
     esac
   done
+  [[ $IPHONE_MAC_BUILD -eq 0 || $IPHONE_SDK_SET -eq 0 ]] ||
+    echo "review.sh: --sdk picks the Linux build's SDK; the fleet Mac step (--mac-build) builds with its own Xcode" >&2
   [[ -n "$TAG" ]] || { usage >&2; die "--tag is required"; }
   cmux_attach_validate_dev_tag "$TAG" || exit 2
   SLUG="$(cmux_attach__slug "$TAG")"
@@ -1128,10 +1263,23 @@ review_run() {
 
   mkdir -p "$STATE"
   local mac_ok=1 ios_ok=1 target sim_reused=0
-  if sim_reusable; then sim_reused=1; else fleet_start_sim; fi
-  { fleet_submit_mac && fleet_finish_mac; } || mac_ok=0
-  [[ $sim_reused -eq 1 ]] || fleet_finish_sim || ios_ok=0
-  [[ $ios_ok -eq 0 ]] || read_ios_artifact || ios_ok=0
+  # The iPhone app: the Linux build pool, while the Mac build runs; the fleet Mac step (with its simulator check)
+  # first with --mac-build, or once the Linux build falls back.
+  if [[ "$IPHONE_ROUTE" == mac ]]; then
+    if sim_reusable; then sim_reused=1; else fleet_start_sim; fi
+  fi
+  fleet_submit_mac || mac_ok=0
+  if [[ "$IPHONE_ROUTE" == linux ]] && ! review_linux_app; then
+    IPHONE_ROUTE=mac IPHONE_FALLBACK="$LINUX_WHY"
+    echo "==> iPhone app: $LINUX_WHY; building it on a fleet Mac instead, with its simulator check (--mac-build goes there first)"
+    if sim_reusable; then sim_reused=1; else fleet_start_sim; fi
+  fi
+  [[ $mac_ok -eq 0 ]] || fleet_finish_mac || mac_ok=0
+  if [[ "$IPHONE_ROUTE" == mac ]]; then
+    [[ $sim_reused -eq 1 ]] || fleet_finish_sim || ios_ok=0
+    [[ $ios_ok -eq 0 ]] || read_ios_artifact || ios_ok=0
+    review_mac_iphone_words
+  fi
   review_await_backend
   if [[ $NO_PHONE -eq 1 ]]; then
     finish || exit 1
