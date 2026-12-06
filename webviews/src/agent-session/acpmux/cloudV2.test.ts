@@ -450,3 +450,30 @@ test("a clone failure names the GitHub repository, never the machine's loopback 
     }),
   ).toMatchObject({ message: "clone of github.com/acme/app failed" });
 });
+
+test("on: a start with no model login is never refused here; the included model goes to the bridge as picked", async () => {
+  // Zero setup (included inference): the first Cloud's client-side Set up Cloud pre-empt (cloudServed.ts
+  // `readyGatedCloudCall`: no connection serves the family, refuse at once) sits in the classic start only. With
+  // v2 on the start never reaches it: whether a model login is needed is the backend's answer (it runs the plan's
+  // included model when there is none), so a person with no login gets no card from the page.
+  const refusedHere: CloudStart[] = [];
+  const gated = (request: CloudStart): Promise<CloudStartAnswer> => {
+    refusedHere.push(request);
+    return Promise.resolve({ ok: false, code: "cloud_setup_required", details: { family: "claude" } });
+  };
+  const v2 = port();
+  const answer = await cloudV2Start(gated, v2.value)(
+    { task: "fix it", home: true, harness: "claude", model: "particle-ai/particle-1" },
+    "k1",
+  );
+  expect(answer).toEqual({ ok: true });
+  expect(refusedHere).toEqual([]);
+  expect(v2.opened[0]?.[2].model).toBe("claude/particle-ai/particle-1");
+  expect(v2.sent).toEqual([{ text: "fix it", chips: 0 }]);
+  // The picker with Cloud picked gates nothing either: v2's entries are each pickable (ComposerPickers.tsx), and
+  // no picker reads what the first Cloud serves while v2 is on (App.tsx).
+  const pickers = readFileSync(join(import.meta.dir, "ComposerPickers.tsx"), "utf8");
+  expect(pickers).toMatch(/const legacyCloud = onCloud && !cloudServed && !v2;/);
+  const app = readFileSync(join(import.meta.dir, "App.tsx"), "utf8");
+  expect(app).toMatch(/cloudPickerActive && !cloudV2On\(snapshot\.catalog\) \? cloudPickerSetup : undefined/);
+});
