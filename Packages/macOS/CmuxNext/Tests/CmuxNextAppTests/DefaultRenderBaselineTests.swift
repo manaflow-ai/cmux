@@ -73,13 +73,72 @@ import Testing
         }
     }
 
+    /// `value` as `String(describing:)` prints it, except that a Set's elements and a Dictionary's entries are listed
+    /// in sorted order. Swift seeds each hash table per instance and per process, so the plain description of an equal
+    /// set changes order from run to run, and the baseline line with it.
     static func describe(_ value: Any) -> String {
         let mirror = Mirror(reflecting: value)
         if mirror.displayStyle == .optional {
             guard let some = mirror.children.first?.value else { return "nil" }
             return describe(some)
         }
-        return String(describing: value).replacingOccurrences(of: "\n", with: " ")
+        return canonical(value, nested: false).replacingOccurrences(of: "\n", with: " ")
+    }
+
+    /// The standard library's description of `value` (`print` at the top, `debugPrint` inside), rebuilt from its
+    /// Mirror only where a Set or Dictionary with two or more entries sits inside it; everything else keeps the
+    /// standard text, so the baseline changes only where the order did.
+    static func canonical(_ value: Any, nested: Bool) -> String {
+        guard holdsUnorderedEntries(value) else { return nested ? String(reflecting: value) : String(describing: value) }
+        let mirror = Mirror(reflecting: value)
+        let children = Array(mirror.children)
+        let typeName = nested ? String(reflecting: type(of: value)) : String(describing: type(of: value))
+        func inner(_ child: Any) -> String { canonical(child, nested: true) }
+        switch mirror.displayStyle {
+        case .set:
+            return "Set([" + children.map { inner($0.value) }.sorted().joined(separator: ", ") + "])"
+        case .dictionary:
+            let entries = children.map { entry -> String in
+                let pair = Array(Mirror(reflecting: entry.value).children)
+                return "\(inner(pair[0].value)): \(inner(pair[1].value))"
+            }
+            return "[" + entries.sorted().joined(separator: ", ") + "]"
+        case .collection:
+            return "[" + children.map { inner($0.value) }.joined(separator: ", ") + "]"
+        case .optional:
+            return "Optional(\(inner(children[0].value)))"
+        case .tuple:
+            return "(" + children.map { child in
+                guard let label = child.label, !label.hasPrefix(".") else { return inner(child.value) }
+                return "\(label): \(inner(child.value))"
+            }.joined(separator: ", ") + ")"
+        case .enum:
+            let payload = children[0]
+            let name = (nested ? "\(typeName)." : "") + (payload.label ?? "")
+            let isTuple = Mirror(reflecting: payload.value).displayStyle == .tuple
+            return isTuple ? name + inner(payload.value) : "\(name)(\(inner(payload.value)))"
+        default:
+            return typeName + "(" + children.map { "\($0.label ?? "_"): \(inner($0.value))" }.joined(separator: ", ") + ")"
+        }
+    }
+
+    /// Whether `value`'s standard description lists a hash-ordered collection of two or more entries. A class or a
+    /// type with its own description prints its own text, not its fields, and counts as a leaf.
+    static func holdsUnorderedEntries(_ value: Any) -> Bool {
+        let mirror = Mirror(reflecting: value)
+        switch mirror.displayStyle {
+        case .set?, .dictionary?:
+            return mirror.children.count > 1 || mirror.children.contains { holdsUnorderedEntries($0.value) }
+        case .collection?, .optional?, .tuple?:
+            return mirror.children.contains { holdsUnorderedEntries($0.value) }
+        case .struct?, .enum?:
+            if value is CustomDebugStringConvertible || value is CustomStringConvertible || value is TextOutputStreamable {
+                return false
+            }
+            return mirror.children.contains { holdsUnorderedEntries($0.value) }
+        default:
+            return false
+        }
     }
 
     /// Equal sets with their own storage, as separate app runs build them: Swift seeds each Set's and Dictionary's
