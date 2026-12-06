@@ -135,6 +135,7 @@
 .github/workflows/cmux-next-frame-pacing.yml
 .github/workflows/cmux-next-generated-catch-up.yml
 .github/workflows/cmux-next-guards.yml
+.github/workflows/cmux-next-head-compile.yml
 .github/workflows/cmux-next-hot-verify.yml
 .github/workflows/cmux-next-hourly-full-tier.yml
 .github/workflows/cmux-next-ios-kit.yml
@@ -505,6 +506,7 @@ ci/steps.d/ios-matrix-protocol.reads
 ci/steps.toml
 ci/test-reads.txt
 cmux-next-ios/AGENTS.md
+cmux-next-ios/App/**
 cmux-next-ios/App/ChiefVoiceIntents.swift
 cmux-next-ios/App/CmuxMobileApp-Production.entitlements
 cmux-next-ios/App/CmuxMobileApp-TestFlight-Links.entitlements
@@ -808,7 +810,6 @@ cmux-tui/crates/cmux-tui-core/src/mux/presentation.rs
 cmux-tui/crates/cmux-tui-core/src/mux/presentation/git_heads.rs
 cmux-tui/crates/cmux-tui-core/src/resource_router/content.rs
 cmux-tui/crates/cmux-tui-core/src/server.rs
-cmux-tui/crates/cmux-tui-core/src/server/agent_session_start.rs
 cmux-tui/crates/cmux-tui-core/src/server/cmd_workspaces.rs
 cmux-tui/crates/cmux-tui-core/src/server/phone_carrier.rs
 cmux-tui/crates/cmux-tui-core/src/state/tabs.rs
