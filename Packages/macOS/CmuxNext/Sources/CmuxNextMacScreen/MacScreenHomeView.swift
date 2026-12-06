@@ -10,6 +10,8 @@ public struct MacScreenHomeActions {
     public var openDevice: (String, SessionScope?) -> Void = { _, _ in }
     /// Show one of the user's devices in a new tab.
     public var openDeviceInNewTab: (String, SessionScope?) -> Void = { _, _ in }
+    /// Opens the host's macOS permission pane for a grant it reported missing.
+    public var openGrant: ((String, HubScreenShare.Grant) -> Void)?
     /// Sign In under Your Devices while this Mac is signed out of cmux.
     public var signIn: () -> Void = {}
     /// What that Sign In signs in to ("Signs in to cmux.com"), the line under it.

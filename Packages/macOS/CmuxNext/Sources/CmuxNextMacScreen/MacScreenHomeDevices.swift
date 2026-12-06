@@ -46,19 +46,25 @@ struct MacScreenHomeSnapshot: Equatable {
         var setup = MacScreenDeviceSetupRow.none
         /// The hub's platform (nil: a record from before platforms; `glyph`, `viewable` read it).
         var platform: DevicePlatform?
+        var screenShare: HubScreenShare?
+        var lastSeenAt: Date?
 
         /// The row of `device`, one of the user's devices, with this Mac's access to it.
         init(_ device: HubDevice, access: MacScreenAccess, hubConnected: Bool = true, setup: MacScreenDeviceSetupRow = .none) {
             self.init(id: device.id, name: device.name, isPhone: device.platform == .ios, online: device.online,
                       macScreenShared: device.macScreenShared, access: access,
-                      symbol: DeviceGlyphKind(name: device.kind)?.symbol, onlineKnown: hubConnected, setup: setup, platform: device.platform)
+                      symbol: DeviceGlyphKind(name: device.kind)?.symbol, onlineKnown: hubConnected, setup: setup,
+                      platform: device.platform, screenShare: device.screenShare, lastSeenAt: device.lastSeenAt)
         }
 
         init(id: String, name: String, isPhone: Bool, online: Bool, macScreenShared: Bool = true,
-             access: MacScreenAccess, symbol: String? = nil, onlineKnown: Bool = true, setup: MacScreenDeviceSetupRow = .none, platform: DevicePlatform? = nil) {
+             access: MacScreenAccess, symbol: String? = nil, onlineKnown: Bool = true, setup: MacScreenDeviceSetupRow = .none,
+             platform: DevicePlatform? = nil, screenShare: HubScreenShare? = nil, lastSeenAt: Date? = nil) {
             self.id = id; self.name = name; self.isPhone = isPhone; self.online = online
             self.macScreenShared = macScreenShared; self.access = access; self.symbol = symbol
             self.onlineKnown = onlineKnown; self.setup = setup; self.platform = platform
+            self.screenShare = screenShare
+            self.lastSeenAt = !online && screenShare != nil ? lastSeenAt : nil
         }
     }
 
@@ -216,10 +222,9 @@ struct MacScreenHomeSnapshot: Equatable {
         !store.hasUsedBefore && !isSharing
     }
 
-    /// The devices the page lists: every other Mac, online or not, sharing or not, so the page can say how to
-    /// reach it; a phone only when it shares, since its row could only say to turn on what a phone cannot.
+    /// The devices the Screen Sharing surfaces list. A host can explicitly report that it cannot share.
     static func listed(_ devices: [HubDevice]) -> [HubDevice] {
-        devices.filter { $0.platform != .ios || $0.macScreenShared }
+        devices.filter { $0.screenShare?.state != .unsupported && ($0.platform != .ios || $0.macScreenShared) }
     }
 
     /// What the home page says while Mac Screen cannot work: it needs a
@@ -254,7 +259,12 @@ extension MacScreenHomeView {
             content = MacScreenStack.make(.vertical, spacing: 8, alignment: .leading, [MacScreenHomeParts.note(text), signIn.withBackendLine(actions.signInBackend)])
         case let .list(list):
             // A long list builds only the rows in view (`MacScreenLazyRows`); the classic look (a debug look) builds all.
-            let items = look == .classic ? list.map { d in MacScreenLazyRows.Item(kind: d.id) { self.classicRow(d, placement: placement) } } : quietRows(list, look: look)
+            let items = look == .classic ? list.map { device in
+                MacScreenLazyRows.Item(kind: device.id) {
+                    if device.screenShare != nil { return self.quietRow(device, state: Self.rowState(device)) }
+                    return self.classicRow(device, placement: placement)
+                }
+            } : quietRows(list, look: look)
             content = MacScreenLazyRows.content(items, eager: look == .classic, separator: colors.borders ? { [weak self] in self?.rowSeparator() ?? NSView() } : nil,
                                                 paint: { [weak self] in self?.paint($0) }, resized: { [weak self] in self?.needsLayout = true })
         }
@@ -267,6 +277,10 @@ extension MacScreenHomeView {
     enum RowState: Equatable {
         /// Online, sharing, and it lets this Mac ask: name, dot, View Only and Full Control.
         case usable
+        /// The daemon says the host is ready to share.
+        case readyToShare
+        case needsGrant
+        case notInstalled
         /// Online, sharing off: one word, no buttons.
         case sharingOff
         /// Online, and it does not let this Mac in: one word, no buttons.
@@ -283,26 +297,37 @@ extension MacScreenHomeView {
         guard device.online || !device.onlineKnown else { return .offline }
         if !device.viewable { return .notViewable }
         if !device.access.allowsRequests { return .blocked }
+        if let screenShare = device.screenShare {
+            guard device.macScreenShared else { return .sharingOff }
+            switch screenShare.state {
+            case .granted: return .readyToShare
+            case .needsGrant: return .needsGrant
+            case .notInstalled: return .notInstalled
+            case .unsupported: return .notViewable
+            }
+        }
         return device.macScreenShared ? .usable : .sharingOff
     }
 
     /// Viewable Macs first, then online ones that are not, then offline ones (folded, listed or counted by `look`).
     private func quietRows(_ list: [MacScreenHomeSnapshot.Device], look: MacScreenDevicesLook) -> [MacScreenLazyRows.Item] {
-        let order: [RowState] = [.usable, .sharingOff, .blocked, .notViewable]
+        let order: [RowState] = [.readyToShare, .usable, .needsGrant, .sharingOff, .blocked, .notInstalled, .notViewable]
         let row = { [weak self] (d: MacScreenHomeSnapshot.Device, state: RowState) in
             MacScreenLazyRows.Item(kind: "\(state)\(d.setup.showsStart)" + (d.setup.run == nil ? "" : d.id)) { self?.quietRow(d, state: state) ?? NSView() }
         }
         var views = order.flatMap { state in list.filter { Self.rowState($0) == state }.map { row($0, state) } }
         let offline = list.filter { Self.rowState($0) == .offline }
-        guard !offline.isEmpty else { return views }
+        views += offline.filter { $0.screenShare != nil }.map { row($0, .offline) }
+        let legacyOffline = offline.filter { $0.screenShare == nil }
+        guard !legacyOffline.isEmpty else { return views }
         switch look {
         case .quiet:
-            views.append(MacScreenLazyRows.Item(view: offlineGroupRow(count: offline.count)))
-            if offlineExpanded { views += offline.map { row($0, .offline) } }
+            views.append(MacScreenLazyRows.Item(view: offlineGroupRow(count: legacyOffline.count)))
+            if offlineExpanded { views += legacyOffline.map { row($0, .offline) } }
         case .offlineLines, .classic:
-            views += offline.map { row($0, .offline) }
+            views += legacyOffline.map { row($0, .offline) }
         case .onlineOnly:
-            let count = MacScreenText(String(format: L.t("macScreen.home.offlineCount", "%d offline"), offline.count),
+            let count = MacScreenText(String(format: L.t("macScreen.home.offlineCount", "%d offline"), legacyOffline.count),
                                       font: MacScreenType.caption, ink: \.tertiary)
             count.setAccessibilityIdentifier("macScreen.home.offlineCount")
             views.append(MacScreenLazyRows.Item(view: MacScreenStack.make(.horizontal, spacing: 0, alignment: .centerY, [count, MacScreenSpacer()],
@@ -326,8 +351,26 @@ extension MacScreenHomeView {
         let id = device.id
         // Set Up cmux sits in the More menu, and Start cmux on NAME is an offline row's one button: the only
         // thing that row can do now. A blocked row gets neither (`blocking`), a sharing-off row stays one word.
-        let setup = device.setup.blocking(allowsRequests: device.access.allowsRequests)
+        let setup = device.screenShare == nil ? device.setup.blocking(allowsRequests: device.access.allowsRequests) : .none
         switch state {
+        case .readyToShare:
+            views.append(MacScreenButton(L.t("macScreen.home.shareDevice", "Share"), role: .primary,
+                                         id: "macScreen.home.share.\(device.name)") { [weak self] in
+                self?.shareDevice(device)
+            })
+        case .needsGrant:
+            let label = MacScreenText(Self.grantTitle(device.screenShare), font: MacScreenType.caption, ink: \.secondary)
+            label.setAccessibilityIdentifier("macScreen.home.missingGrant.\(device.name)")
+            views.append(label)
+            if let openGrant = actions.openGrant, let grant = Self.firstMacGrant(device.screenShare) {
+                views.append(MacScreenButton(L.t("macScreen.home.allowOnDevice", "Allow Screen Sharing…"), compact: true,
+                                             id: "macScreen.home.openGrant.\(device.name)") {
+                    openGrant(device.id, grant)
+                })
+            }
+        case .notInstalled:
+            views.append(MacScreenText(L.t("macScreen.home.helperMissing", "Screen sharing unavailable"),
+                                       font: MacScreenType.caption, ink: \.secondary))
         case .usable:
             views.append(MacScreenButton(L.t("macScreen.hub.view", "View Only"), id: "macScreen.home.view.\(device.name)") { [weak self] in
                 self?.actions.openDevice(id, .view)
@@ -349,15 +392,21 @@ extension MacScreenHomeView {
             // One step its host takes, not just a grey word (Leo, 2026-11-18: "idk why that was greyed").
             let fix: ScreenPicker.Fix = state == .blocked ? .deviceAccess : .shareThisMac
             let host = device.name
-            views.append(MacScreenButton(L.t("macScreen.guide.setUp", "Set Up…"), compact: true, id: "macScreen.home.setUp.\(device.name)") { [weak self] in
-                guard let self, let hub = devices?.box.hub else { return }
-                let thisMac = MacScreenHostSetupGuide.ThisMac(id: hub.identity.id, name: hub.thisDevice?.name ?? hub.deviceName)
-                MacScreenHostSetupGuide(host: host, fix: fix, thisMac: thisMac).present(in: window)
-            })
+            if device.screenShare == nil {
+                views.append(MacScreenButton(L.t("macScreen.guide.setUp", "Set Up…"), compact: true, id: "macScreen.home.setUp.\(device.name)") { [weak self] in
+                    guard let self, let hub = devices?.box.hub else { return }
+                    let thisMac = MacScreenHostSetupGuide.ThisMac(id: hub.identity.id, name: hub.thisDevice?.name ?? hub.deviceName)
+                    MacScreenHostSetupGuide(host: host, fix: fix, thisMac: thisMac).present(in: window)
+                })
+            }
         case .notViewable:
             views.append(notViewableWord(device))
         case .offline:
-            if setup.showsStart { views.append(startButton(device, compact: true)) }
+            if device.screenShare != nil {
+                let label = MacScreenText(Self.offlineTitle(lastSeenAt: device.lastSeenAt), font: MacScreenType.caption, ink: \.secondary)
+                label.setAccessibilityIdentifier("macScreen.home.offline.\(device.name)")
+                views.append(label)
+            } else if setup.showsStart { views.append(startButton(device, compact: true)) }
         }
         let vertical: CGFloat = offline ? 6 : 10
         let stack = MacScreenStack.make(.horizontal, spacing: 10, alignment: .centerY, views,
@@ -382,7 +431,39 @@ extension MacScreenHomeView {
             body.bottomAnchor.constraint(equalTo: row.bottomAnchor),
         ])
         if state == .usable { row.onDoubleClick = { [weak self] in self?.actions.openDevice(id, nil) } }
+        if state == .readyToShare { row.onDoubleClick = { [weak self] in self?.shareDevice(device) } }
         return row
+    }
+
+    private func shareDevice(_ device: MacScreenHomeSnapshot.Device) {
+        let scope: SessionScope? = switch device.access.scope {
+        case .full: .full
+        case .view: .view
+        case .ask, .none: nil
+        }
+        actions.openDevice(device.id, scope)
+    }
+
+    static func firstMacGrant(_ share: HubScreenShare?) -> HubScreenShare.Grant? {
+        [.screenRecording, .accessibility].first { share?.missing.contains($0.rawValue) == true }
+    }
+
+    static func grantTitle(_ share: HubScreenShare?) -> String {
+        let missing = Set(share?.missing ?? [])
+        if missing.contains(HubScreenShare.Grant.screenRecording.rawValue), missing.contains(HubScreenShare.Grant.accessibility.rawValue) {
+            return L.t("macScreen.home.grantBoth", "Screen Recording and Accessibility")
+        }
+        switch firstMacGrant(share) {
+        case .screenRecording: return L.t("macScreen.home.screenRecording", "Screen Recording")
+        case .accessibility: return L.t("macScreen.home.accessibility", "Accessibility")
+        case .portal, nil: return L.t("macScreen.home.permissionNeeded", "Screen sharing permission needed")
+        }
+    }
+
+    static func offlineTitle(lastSeenAt: Date?) -> String {
+        guard let lastSeenAt else { return L.t("macScreen.home.offline", "Offline") }
+        return String(format: L.t("macScreen.home.offlineSeen", "Offline · seen %@"),
+                      lastSeenAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))
     }
 
     /// The quiet look's one row for every offline Mac: a chevron, "Offline" and the count; a click opens it.
