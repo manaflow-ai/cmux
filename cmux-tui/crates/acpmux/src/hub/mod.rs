@@ -986,15 +986,16 @@ pub struct TurnInfo {
 /// Options for `Hub::prompt_with`.
 #[derive(Default)]
 pub struct PromptOptions {
-    /// Internal guard checked after asynchronous prompt setup and immediately before acceptance.
-    /// Public only so callers outside the crate can build options with `..Default::default()`;
-    /// it can only refuse a prompt, never admit one.
+    /// Checked after async prompt setup, just before acceptance; it can only refuse a prompt.
+    /// Public only so callers outside the crate can use `..Default::default()`.
     #[doc(hidden)]
     pub race_guard: Option<Arc<dyn Fn() -> Result<(), RpcError> + Send + Sync>>,
     /// The prompt's admission, taken by the RPC layer before it resolves prompt uploads
     /// (`prompt_admission.rs`: bounded both ways).
     #[doc(hidden)]
     pub admission: Option<Arc<prompt_admission::Admission>>,
+    /// Restored from its queue row at startup: never admitted twice (`turns.rs`).
+    pub restoring_queue: bool,
     /// Native-prepared Cloud turn capability; held in memory until claim/finish only.
     pub cloud_turn: Option<crate::cloud_rewind::CloudTurnEnvelope>,
     /// Client-chosen id (`_meta.acpmux.promptId`); generated when absent.
@@ -1002,21 +1003,19 @@ pub struct PromptOptions {
     /// The delivery id for a message sent through `_acpmux/send_queue`; direct prompts use the
     /// prompt id when no separate delivery id exists.
     pub message_id: Option<String>,
-    /// Called once, as soon as the prompt is recorded (queued or started),
-    /// with `{sessionId, promptId, turnId, queued, position?, steer?}`, or
-    /// `{sessionId, promptId, duplicate: true}` for a prompt id seen before.
+    /// Called once, as soon as the prompt is recorded (queued or started), with `{sessionId,
+    /// promptId, turnId, queued, position?, steer?}`, or `{sessionId, promptId, duplicate: true}`
+    /// for a prompt id seen before.
     pub on_accepted: Option<Box<dyn FnOnce(Value) + Send>>,
-    /// The client sends this prompt id again (`_meta.acpmux.resend`), for
-    /// example after its daemon connection closed: also look in the
-    /// session's log, which outlives a daemon restart.
+    /// The client sends this prompt id again (`_meta.acpmux.resend`), say after its daemon
+    /// connection closed: also look in the session's log, which outlives a daemon restart.
     pub resend: bool,
     /// The rules the prompt runs under, checked again at dispatch.
     pub control: Control,
     /// A native Cloud mobile prompt: apply the phone's asking-mode policy,
     /// including to a prompt that waited in the queue.
     pub cloud_mobile: bool,
-    /// Whether this prompt came from a gated app/Web path and must be checked
-    /// again when a queued turn is dispatched.
+    /// Whether this prompt came from a gated app/Web path: checked again when its turn dispatches.
     pub trust_gate: bool,
     /// A steer that must not become a queued prompt
     /// (`_meta.acpmux.steerOnly`): refused (`steer.unavailable`) when the
