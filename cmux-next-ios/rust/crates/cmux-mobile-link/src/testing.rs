@@ -34,6 +34,8 @@ pub struct FakeOptions {
     /// Remove `version` from wg-init and wg-resp, so each side takes the
     /// other for an older peer (protocol version 0).
     pub strip_wg_version: bool,
+    /// Remove `pqKey` from wg-init: the phone is an older one, which offers no ML-KEM key.
+    pub strip_pq_key: bool,
     /// What `GET /v1/ice` returns besides Cloudflare STUN (a [`TestTurn`]).
     pub ice_servers: Vec<crate::api::IceServer>,
     /// Refuse every relay join with `503 relay_off` (the Worker's kill switch).
@@ -77,6 +79,8 @@ struct State {
     relay_frames: u64,
     /// `going_offline` words each device said, in order (PROTOCOL.md "Why a Mac is offline").
     offline_said: Vec<(String, String)>,
+    /// Every forwarded signal's payload, in order.
+    signals: Vec<Value>,
 }
 
 pub struct FakeSignaling {
@@ -164,6 +168,11 @@ impl FakeSignaling {
     }
 
     /// The `going_offline` words `device` said, in order.
+    /// Every forwarded signal's payload, in order (as the peer received it).
+    pub fn signals(&self) -> Vec<Value> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).signals.clone()
+    }
+
     pub fn offline_said(&self, device: &str) -> Vec<String> {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.offline_said.iter().filter(|(who, _)| who == device).map(|(_, why)| why.clone()).collect()
@@ -308,6 +317,12 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
                 {
                     payload.remove("version");
                 }
+                if options.strip_pq_key
+                    && value["payload"]["kind"] == "wg-init"
+                    && let Some(payload) = value["payload"].as_object_mut()
+                {
+                    payload.remove("pqKey");
+                }
                 if options.strip_direct_endpoints
                     && matches!(value["payload"]["kind"].as_str(), Some("wg-init" | "wg-resp"))
                 {
@@ -315,6 +330,7 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
                     value["payload"]["endpoints"] = if relayed.is_array() { relayed } else { json!([]) };
                 }
                 let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.signals.push(value["payload"].clone());
                 let existing = state.sessions.get(&session).cloned();
                 let admitted = match &existing {
                     Some((a, b)) => (a == &device && b == &to) || (b == &device && a == &to),
