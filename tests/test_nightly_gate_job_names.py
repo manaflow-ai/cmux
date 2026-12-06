@@ -19,6 +19,9 @@ class NightlyGateJobNames(unittest.TestCase):
         self.assertIsNotNone(m, "GATE_JOBS list missing from promote-nightly-next.mjs")
         names = re.findall(r"'([^']+)'", m.group(1))
         self.assertTrue(names, "GATE_JOBS is empty")
+        if not GATE_WORKFLOW.exists():
+            # main carries no cmux-next.yml (the gate workflow lives on feat-cmux-next); this check runs there.
+            self.skipTest("cmux-next.yml is not in this checkout (main); feat-cmux-next runs this check")
         workflow = GATE_WORKFLOW.read_text()
         jobs = set(re.findall(r"^    name: (cmux-next [^\n]*Release compile[^\n]*)$", workflow, re.M))
         missing = [n for n in names if n not in jobs]
