@@ -540,6 +540,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/AudioSessionRecorder.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/VoiceBuild.swift
+cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/**
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LiveTests.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/**
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/WorkspaceGroupTests.swift

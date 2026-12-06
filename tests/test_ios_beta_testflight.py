@@ -1,0 +1,457 @@
+#!/usr/bin/env python3
+"""cmux β (com.cmux.app.beta, App Store Connect 6843544087), the public TestFlight beta: its RC workflows and rules.
+
+.github/workflows/ios-beta-testflight.yml cuts a release candidate for the team's internal group, and
+.github/workflows/ios-beta-promote.yml puts a build the team checked in front of the public, through Beta App Review.
+What these hold (Aziz, 2026-12-06: "ensure that it only runs on trigger by us since we will be doing RCs for it";
+each RC goes to the team first, then that same build goes public):
+
+- both workflows run only on workflow_dispatch (their push trigger only registers them), every job skips
+  otherwise, and a `guard` job that every other job needs runs first: an admin or a maintainer, never a bot;
+- the build workflow never reaches the public: no public choice, no external group, no Beta App Review;
+- the promotion never archives, signs or uploads, and refuses a build that is not processed and in the team's group;
+- project.yml's Beta configuration is cmux β's identity (bundle, name, profiles), AppStore's build otherwise;
+- scripts/ci/ios_beta_testflight.py: the people check, the version and RC rules, the build number, the note.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import importlib.util
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("ios_beta_testflight", ROOT / "scripts/ci/ios_beta_testflight.py")
+b = importlib.util.module_from_spec(SPEC)
+sys.modules["ios_beta_testflight"] = b
+SPEC.loader.exec_module(b)
+
+BUILD_WORKFLOW = ROOT / ".github/workflows/ios-beta-testflight.yml"
+PROMOTE_WORKFLOW = ROOT / ".github/workflows/ios-beta-promote.yml"
+NOW = dt.datetime(2026, 12, 6, 4, 15, 0, tzinfo=dt.timezone.utc)
+SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def load(path: Path) -> dict:
+    doc = yaml.safe_load(path.read_text())
+    doc["on"] = doc.pop(True, doc.get("on"))  # YAML 1.1 reads the bare key `on` as true
+    return doc
+
+
+def steps_text(job: dict) -> str:
+    return "\n".join(str(step.get("run", "")) + str(step.get("with", "")) for step in job.get("steps", []))
+
+
+class Workflows(unittest.TestCase):
+    def check_dispatch_only(self, path: Path) -> dict:
+        doc = load(path)
+        self.assertEqual(set(doc["on"]), {"workflow_dispatch", "push"}, path.name)
+        self.assertEqual(doc["on"]["push"], {"branches": ["rc/cnx-ios-builder"]}, path.name)
+        jobs = doc["jobs"]
+        self.assertIn("guard", jobs, path.name)
+        self.assertNotIn("needs", jobs["guard"], f"{path.name}: the guard runs first")
+        for name, job in jobs.items():
+            condition = str(job.get("if", ""))
+            self.assertIn("github.event_name == 'workflow_dispatch'", condition, f"{path.name}:{name} runs on push")
+            self.assertIn("github.ref == 'refs/heads/rc/cnx-ios-builder'", condition, f"{path.name}:{name}")
+            self.assertNotIn("always()", condition, f"{path.name}:{name}")
+            if name != "guard":
+                needs = job.get("needs")
+                needs = [needs] if isinstance(needs, str) else needs or []
+                self.assertIn("guard", needs, f"{path.name}:{name} does not wait for the guard")
+                self.assertIn("needs.guard.result == 'success'", condition, f"{path.name}:{name}")
+            self.assertIn("timeout-minutes", job, f"{path.name}:{name}")
+        return doc
+
+    def test_both_run_only_on_dispatch_behind_the_guard(self):
+        self.check_dispatch_only(BUILD_WORKFLOW)
+        self.check_dispatch_only(PROMOTE_WORKFLOW)
+
+    def test_the_guard_checks_the_people_who_started_the_run(self):
+        for path, command in ((BUILD_WORKFLOW, "guard --ref"), (PROMOTE_WORKFLOW, "guard-promote --build-number")):
+            guard = load(path)["jobs"]["guard"]
+            text = steps_text(guard)
+            self.assertIn(f"ios_beta_testflight.py {command}", text, path.name)
+            env = {k: v for step in guard["steps"] for k, v in (step.get("env") or {}).items()}
+            self.assertEqual(env.get("ACTOR"), "${{ github.actor }}", path.name)
+            self.assertEqual(env.get("TRIGGERING_ACTOR"), "${{ github.triggering_actor }}", path.name)
+            self.assertNotIn("environment", guard, f"{path.name}: the guard holds no secret")
+
+    def test_the_build_reaches_only_the_team(self):
+        doc = load(BUILD_WORKFLOW)
+        inputs = doc["on"]["workflow_dispatch"]["inputs"]
+        self.assertEqual(set(inputs), {"sha", "version", "rc", "what_to_test", "base"})
+        self.assertNotIn("distribute", inputs, "the team checks every build before the public gets it")
+        text = BUILD_WORKFLOW.read_text()
+        for word in ("betaAppReviewSubmissions", "--public-group", "IOS_BETA_PUBLIC_GROUP", "submit"):
+            self.assertNotIn(word, text)
+        upload = doc["jobs"]["upload"]
+        self.assertIn("ios_beta_testflight.py distribute", steps_text(upload))
+        self.assertIn("--team-group \"$TEAM_GROUP\"", steps_text(upload))
+        self.assertEqual(upload["env"]["TEAM_GROUP"], "${{ vars.IOS_BETA_TEAM_GROUP || 'cmux team' }}")
+
+    def test_the_build_signs_cmux_beta_with_its_own_identity(self):
+        doc = load(BUILD_WORKFLOW)
+        upload, archive = doc["jobs"]["upload"], doc["jobs"]["archive"]
+        self.assertEqual(upload["env"]["ASC_APP_ID"], "${{ vars.IOS_BETA_APP_ID || '6843544087' }}")
+        self.assertEqual(archive["env"]["APP_ID"], "${{ vars.IOS_BETA_APP_ID || '6843544087' }}")
+        self.assertEqual(upload["env"]["CMUX_MOBILE_PROFILE_NAME"], "cmux Beta CI")
+        self.assertEqual(upload["env"]["CMUX_MOBILE_CONTENT_EXTENSION_PROFILE_NAME"], "cmux Beta CI Notification Content")
+        self.assertEqual(upload["env"]["CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_NAME"], "cmux Beta CI Notification Service")
+        self.assertEqual(upload["environment"], "release")
+        signer = steps_text(upload)
+        self.assertIn("--config Beta --ref \"$SHA\" --app-id \"$ASC_APP_ID\" --bundle-id com.cmux.app.beta "
+                      "--app-name \"cmux β\"", signer)
+        self.assertIn("asc_ensure_signing.py --bundle-id com.cmux.app.beta", signer)
+        archiver = steps_text(archive)
+        self.assertIn("--config Beta --bundle-id com.cmux.app.beta", archiver)
+        self.assertIn("--unsigned --no-asc", archiver)
+        self.assertNotIn("environment", archive, "the archive builds the RC's code with no secret")
+        self.assertNotIn("secrets.", str(archive))
+        for name in ("6783338052", "6791408425", "6757092429", "6830475502", "com.cmux.app ", "dev.cmux.app.internal"):
+            self.assertNotIn(name, BUILD_WORKFLOW.read_text() + PROMOTE_WORKFLOW.read_text(), name)
+
+    def test_inputs_reach_shell_only_through_env(self):
+        for path in (BUILD_WORKFLOW, PROMOTE_WORKFLOW):
+            for name, job in load(path)["jobs"].items():
+                for step in job.get("steps", []):
+                    self.assertNotIn("${{ inputs.", str(step.get("run", "")), f"{path.name}:{name}:{step.get('name')}")
+
+    def test_promotion_never_builds_and_refuses_before_it_changes_anything(self):
+        doc = load(PROMOTE_WORKFLOW)
+        self.assertEqual(set(doc["on"]["workflow_dispatch"]["inputs"]), {"build_number", "what_to_test"})
+        self.assertEqual(set(doc["jobs"]), {"guard", "promote"})
+        text = PROMOTE_WORKFLOW.read_text()
+        for word in ("testflight-build.sh", "xcodebuild", "asc_ensure_signing", "IOS_DISTRIBUTION_CERTIFICATE",
+                     "upload-artifact", "download-artifact", "codesign"):
+            self.assertNotIn(word, text)
+        promote = doc["jobs"]["promote"]
+        self.assertEqual(promote["environment"], "release")
+        step = next(s for s in promote["steps"] if "promote" in str(s.get("run", "")))
+        self.assertEqual(step["env"]["TEAM_GROUP"], "${{ vars.IOS_BETA_TEAM_GROUP || 'cmux team' }}")
+        self.assertEqual(step["env"]["PUBLIC_GROUP"], "${{ vars.IOS_BETA_PUBLIC_GROUP || 'Public Beta' }}")
+        self.assertEqual(step["env"]["APP_ID"], "${{ vars.IOS_BETA_APP_ID || '6843544087' }}")
+
+
+class BetaConfiguration(unittest.TestCase):
+    PROJECT = yaml.safe_load((ROOT / "cmux-next-ios/project.yml").read_text())
+
+    def test_identity(self):
+        self.assertEqual(self.PROJECT["configs"]["Beta"], "release")
+        beta = self.PROJECT["settings"]["configs"]["Beta"]
+        self.assertEqual(beta["CMUX_MOBILE_APP_BUNDLE_ID"], "com.cmux.app.beta")
+        self.assertEqual(beta["CMUX_MOBILE_DISPLAY_NAME"], "cmux β")
+        self.assertEqual(beta["CMUX_MOBILE_INSTANCE_LABEL"], "BETA")
+        self.assertEqual(beta["CMUX_MOBILE_APP_PROFILE"], "cmux Beta CI")
+        self.assertEqual(beta["CMUX_MOBILE_CONTENT_EXTENSION_PROFILE"], "cmux Beta CI Notification Content")
+        self.assertEqual(beta["CMUX_MOBILE_SERVICE_EXTENSION_PROFILE"], "cmux Beta CI Notification Service")
+        b.parse_version(beta["MARKETING_VERSION"])
+
+    def test_appstores_build_otherwise(self):
+        settings = self.PROJECT["settings"]["configs"]
+        beta, store = settings["Beta"], settings["AppStore"]
+        for key in ("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "SWIFT_OPTIMIZATION_LEVEL", "CMUX_MOBILE_API_BASE",
+                    "CMUX_MOBILE_CLOUD_API_BASE", "CMUX_MOBILE_TAG"):
+            self.assertEqual(beta.get(key), store.get(key), key)
+        for target in ("CmuxMobileApp", "CmuxMobileNotificationContent", "CmuxMobileNotificationService"):
+            configs = self.PROJECT["targets"][target]["settings"]["configs"]
+            self.assertEqual(configs["Beta"], configs["AppStore"], target)
+
+    def test_export_compliance_is_answered_for_every_configuration(self):
+        info = self.PROJECT["targets"]["CmuxMobileApp"]["info"]["properties"]
+        self.assertIs(info.get("ITSAppUsesNonExemptEncryption"), False)
+
+    def test_testflight_build_takes_the_beta_configuration_on_the_production_backend(self):
+        script = (ROOT / "cmux-next-ios/scripts/testflight-build.sh").read_text()
+        self.assertIn("  TestFlight|AppStore|Beta)\n", script)
+        self.assertIn("[[ $config == AppStore ]] && submittable=1", script, "Beta is TestFlight only")
+
+
+class People(unittest.TestCase):
+    def test_admins_and_maintainers_only(self):
+        roles = {"aziz": "admin", "lawrence": "maintain", "dev": "write", "reader": "read"}.get
+        self.assertEqual(b.check_people(["aziz", "aziz"], roles), [])
+        self.assertEqual(b.check_people(["lawrence", "aziz"], roles), [])
+        self.assertEqual(len(b.check_people(["dev"], roles)), 1)
+        self.assertEqual(len(b.check_people(["stranger"], roles)), 1)
+        # A person re-running someone else's dispatch is checked too.
+        self.assertEqual(len(b.check_people(["aziz", "dev"], roles)), 1)
+
+    def test_never_a_bot(self):
+        roles = lambda login: "admin"  # noqa: E731
+        self.assertIn("bot", b.check_people(["github-actions[bot]"], roles)[0])
+        self.assertIn("bot", b.check_people(["aziz", "cmux-bot[bot]"], roles)[0])
+        self.assertEqual(b.check_people(["", ""], roles), ["no actor named"])
+
+    def fake_api(self, *, role="admin", on_branch=True, tag_sha=SHA):
+        calls = []
+
+        def api(path):
+            calls.append(path)
+            if "/collaborators/" in path:
+                return {"role_name": role}
+            if path.startswith(f"repos/{b.REPO}/compare/"):
+                return {"status": "ahead" if on_branch else "diverged", "behind_by": 0 if on_branch else 3}
+            if path == f"repos/{b.REPO}/git/ref/tags/v-beta-1":
+                return {"ref": "refs/tags/v-beta-1"}
+            if path == f"repos/{b.REPO}/commits/refs/tags/v-beta-1":
+                return {"sha": tag_sha}
+            if path == f"repos/{b.REPO}/commits/{SHA}":
+                return {"sha": SHA}
+            return None
+        return api, calls
+
+    def test_guard_resolves_a_commit_or_a_tag_on_the_branch(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"GITHUB_OUTPUT": f"{tmp}/o"}):
+            api, _ = self.fake_api()
+            self.assertEqual(b.cmd_guard(SHA, "1.1.0", "1", ["aziz"], api), 0)
+            api, _ = self.fake_api()
+            self.assertEqual(b.cmd_guard("v-beta-1", "1.1.0", "2", ["aziz"], api), 0)
+            self.assertEqual(Path(f"{tmp}/o").read_text().splitlines(), [f"sha={SHA}", f"sha={SHA}"])
+
+    def test_guard_refuses_before_reading_the_commit_when_the_person_may_not(self):
+        api, calls = self.fake_api(role="write")
+        self.assertEqual(b.cmd_guard(SHA, "1.1.0", "1", ["dev"], api), 1)
+        self.assertFalse(any("/commits/" in c or "/compare/" in c for c in calls))
+
+    def test_guard_refuses_a_commit_off_the_branch_a_branch_name_and_bad_inputs(self):
+        api, _ = self.fake_api(on_branch=False)
+        self.assertEqual(b.cmd_guard(SHA, "1.1.0", "1", ["aziz"], api), 1)
+        api, _ = self.fake_api()
+        self.assertEqual(b.cmd_guard("feat-cmux-next", "1.1.0", "1", ["aziz"], api), 1)
+        self.assertEqual(b.cmd_guard(SHA, "1.1", "1", ["aziz"], api), 1)
+        self.assertEqual(b.cmd_guard(SHA, "1.1.0", "0", ["aziz"], api), 1)
+        self.assertEqual(b.cmd_guard(SHA, "1.1.0", "1000", ["aziz"], api), 1)
+
+    def test_promote_guard(self):
+        api, _ = self.fake_api()
+        self.assertEqual(b.cmd_guard_promote("20261206041500.1", ["aziz"], api), 0)
+        self.assertEqual(b.cmd_guard_promote("1.1.0; rm", ["aziz"], api), 1)
+        api, _ = self.fake_api(role="triage")
+        self.assertEqual(b.cmd_guard_promote("20261206041500.1", ["dev"], api), 1)
+
+
+class Plan(unittest.TestCase):
+    def test_the_first_rc(self):
+        number, _ = b.plan("1.1.0", 1, ["1.0"], {}, [], NOW)
+        self.assertEqual(number, "20261206041500.1")
+
+    def test_never_below_the_highest_version(self):
+        with self.assertRaisesRegex(ValueError, "below 1.2.0"):
+            b.plan("1.1.0", 1, [], {"1.2.0": ["20261206000000.1"]}, [], NOW)
+        with self.assertRaisesRegex(ValueError, "below 1.5"):
+            b.plan("1.1.0", 1, ["1.5"], {}, [], NOW)
+
+    def test_each_rc_above_the_versions_last(self):
+        trains = {"1.1.0": ["20261206000000.1", "20261206010000.2"]}
+        self.assertEqual(b.plan("1.1.0", 3, [], trains, [], NOW)[0], "20261206041500.3")
+        with self.assertRaisesRegex(ValueError, "RC 3"):
+            b.plan("1.1.0", 2, [], trains, [], NOW)
+        # A new version starts its RCs again.
+        self.assertEqual(b.plan("1.2.0", 1, [], trains, [], NOW)[0], "20261206041500.1")
+
+    def test_the_build_number_climbs_when_the_clock_does_not(self):
+        number, _ = b.plan("1.1.0", 2, [], {"1.1.0": ["20261206041500.1"]}, ["20261206041500.1"], NOW)
+        self.assertEqual(number, "20261206041501.2")
+
+    def test_the_build_number_fits_app_store_connect(self):
+        number, _ = b.plan("1.1.0", 999, [], {}, [], NOW)
+        self.assertLessEqual(len(number), 18)
+        self.assertRegex(number, b.LANE_BUILD)
+
+
+class FakeAsc:
+    """cmux β in App Store Connect, answered by path; records every call."""
+
+    def __init__(self, *, build_state="VALID", internal="READY_FOR_BETA_TESTING", external="READY_FOR_BETA_SUBMISSION",
+                 record=(b.APP_NAME, b.BUNDLE_ID), team_all=True, linked=(), whats_new=None, number="20261206041500.1",
+                 testers=None, refuse_invite=()):
+        self.calls = []
+        self.testers = [{"id": i, "attributes": {"state": state}} for i, state in
+                        (testers if testers is not None else [("t1", "NOT_INVITED"), ("t2", "INSTALLED")])]
+        self.refuse_invite = set(refuse_invite)
+        self.record, self.internal, self.external = record, internal, external
+        self.number = number
+        self.build = {"id": "b1", "attributes": {"version": number, "processingState": build_state,
+                                                 "usesNonExemptEncryption": None, "expired": False}}
+        self.compliance = None
+        self.groups = [
+            {"id": "team", "attributes": {"name": b.TEAM_GROUP, "isInternalGroup": True, "hasAccessToAllBuilds": team_all}},
+            {"id": "public", "attributes": {"name": b.PUBLIC_GROUP, "isInternalGroup": False,
+                                            "publicLink": "https://testflight.apple.com/join/example"}}]
+        self.linked = {"team": list(linked), "public": []}
+        self.localization = None if whats_new is None else {"id": "l1", "attributes": {"locale": "en-US", "whatsNew": whats_new}}
+
+    def writes(self):
+        return [c for c in self.calls if c[0] != "GET"]
+
+    def call(self, method, path, body=None, seconds=90):
+        self.calls.append((method, path, body))
+        if method == "PATCH" and path == "/v1/builds/b1":
+            self.compliance = body["data"]["attributes"]["usesNonExemptEncryption"]
+        elif path == "/v1/betaBuildLocalizations" and method == "POST":
+            self.localization = {"id": "l1", "attributes": {"locale": "en-US", "whatsNew": body["data"]["attributes"]["whatsNew"]}}
+        elif path == "/v1/betaBuildLocalizations/l1" and method == "PATCH":
+            self.localization["attributes"]["whatsNew"] = body["data"]["attributes"]["whatsNew"]
+        elif path.startswith("/v1/betaGroups/") and method == "POST":
+            self.linked[path.split("/")[3]].append({"id": body["data"][0]["id"]})
+        elif path == "/v1/betaAppReviewSubmissions" and method == "POST":
+            self.external = "WAITING_FOR_BETA_REVIEW"
+        elif path == "/v1/betaTesterInvitations" and method == "POST":
+            tester = body["data"]["relationships"]["betaTester"]["data"]["id"]
+            assert body["data"]["relationships"]["app"]["data"]["id"] == b.APP_ID
+            if tester in self.refuse_invite:
+                raise RuntimeError("App Store Connect POST /v1/betaTesterInvitations answered 409 ['STATE_ERROR']")
+            next(t for t in self.testers if t["id"] == tester)["attributes"]["state"] = "INVITED"
+        else:
+            raise AssertionError(f"unexpected {method} {path}")
+        return {}
+
+    def get(self, path, **query):
+        self.calls.append(("GET", path, query))
+        if path == f"/v1/apps/{b.APP_ID}":
+            return {"data": {"attributes": {"name": self.record[0], "bundleId": self.record[1]}}}
+        if path.endswith("/betaGroups"):
+            return {"data": self.groups}
+        if path == "/v1/builds":
+            return {"data": [self.build] if query.get("filter[version]") == self.number else []}
+        if path == "/v1/builds/b1":
+            return {"data": {"attributes": {"usesNonExemptEncryption": self.compliance}}}
+        if path == "/v1/builds/b1/betaBuildLocalizations":
+            return {"data": [self.localization] if self.localization else []}
+        if path == "/v1/builds/b1/buildBetaDetail":
+            return {"data": {"attributes": {"internalBuildState": self.internal, "externalBuildState": self.external}}}
+        if path == "/v1/betaGroups/team/betaTesters":
+            assert "email" not in query.get("fields[betaTesters]", ""), "the run never reads testers' emails"
+            return {"data": self.testers}
+        if path.startswith("/v1/betaGroups/") and path.endswith("/relationships/builds"):
+            return {"data": self.linked[path.split("/")[3]]}
+        raise AssertionError(f"unexpected GET {path}")
+
+
+class Quiet(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        patcher = mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(self.dir / "o"), "GITHUB_STEP_SUMMARY": str(self.dir / "s")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class Distribute(Quiet):
+    def test_team_only_with_what_to_test_and_compliance(self):
+        note = self.dir / "note.txt"
+        note.write_text(f"{b.lead('1.1.0', 1, SHA)}\n\nChanges.")
+        asc = FakeAsc()
+        self.assertEqual(b.cmd_distribute(b.APP_ID, "20261206041500.1", note, b.TEAM_GROUP, asc=asc, sleep=lambda s: None), 0)
+        self.assertIs(asc.compliance, False)
+        self.assertEqual(asc.localization["attributes"]["whatsNew"], note.read_text().strip())
+        paths = [c[1] for c in asc.writes()]
+        self.assertNotIn("/v1/betaAppReviewSubmissions", paths)
+        self.assertFalse(any("/betaGroups/public" in p for p in paths), "the build never reaches the public group")
+
+    def test_invites_the_team_testers_not_invited_yet(self):
+        note = self.dir / "note.txt"
+        note.write_text("x")
+        asc = FakeAsc(testers=[("t1", "NOT_INVITED"), ("t2", "INVITED"), ("t3", "INSTALLED"), ("t4", "NOT_INVITED")],
+                      refuse_invite={"t4"})
+        self.assertEqual(b.cmd_distribute(b.APP_ID, "20261206041500.1", note, b.TEAM_GROUP, asc=asc, sleep=lambda s: None), 0)
+        invites = [body["data"]["relationships"]["betaTester"]["data"]["id"] for m, p, body in asc.writes()
+                   if p == "/v1/betaTesterInvitations"]
+        self.assertEqual(invites, ["t1", "t4"])
+        self.assertEqual([t["attributes"]["state"] for t in asc.testers], ["INVITED", "INVITED", "INSTALLED", "NOT_INVITED"])
+        summary = (self.dir / "s").read_text()
+        self.assertIn("testers invited now 1, already invited 2, NOT INVITED 1", summary)
+        # Invited once the team can install the build: App Store Connect refuses an invite before that.
+        paths = [p for _, p, _ in asc.calls]
+        self.assertLess(paths.index("/v1/builds/b1/buildBetaDetail"), paths.index("/v1/betaTesterInvitations"))
+
+    def test_refuses_another_record_and_an_empty_note(self):
+        note = self.dir / "note.txt"
+        note.write_text("x")
+        with self.assertRaises(SystemExit):
+            b.cmd_distribute(b.APP_ID, "20261206041500.1", note, b.TEAM_GROUP, asc=FakeAsc(record=("cmux", "com.cmux.app")))
+        note.write_text("  ")
+        with self.assertRaises(SystemExit):
+            b.cmd_distribute(b.APP_ID, "20261206041500.1", note, b.TEAM_GROUP, asc=FakeAsc())
+
+
+class Promote(Quiet):
+    NOTE = f"{b.lead('1.1.0', 1, SHA)}\n\nChanges since the last cmux β build."
+
+    def test_promotes_a_build_the_team_has(self):
+        asc = FakeAsc(whats_new=self.NOTE)
+        self.assertEqual(b.cmd_promote(b.APP_ID, "20261206041500.1", None, b.TEAM_GROUP, b.PUBLIC_GROUP, asc=asc), 0)
+        writes = [(m, p) for m, p, _ in asc.writes()]
+        self.assertEqual(writes, [("POST", "/v1/betaGroups/public/relationships/builds"),
+                                  ("POST", "/v1/betaAppReviewSubmissions")])
+        self.assertEqual(asc.localization["attributes"]["whatsNew"], self.NOTE, "no text given: the note stays")
+
+    def test_new_text_keeps_the_first_line(self):
+        asc = FakeAsc(whats_new=self.NOTE)
+        self.assertEqual(b.cmd_promote(b.APP_ID, "20261206041500.1", "Try the new terminal.", b.TEAM_GROUP,
+                                       b.PUBLIC_GROUP, asc=asc), 0)
+        self.assertEqual(asc.localization["attributes"]["whatsNew"],
+                         f"{b.lead('1.1.0', 1, SHA)}\n\nTry the new terminal.")
+
+    def test_a_group_that_links_the_build_counts(self):
+        asc = FakeAsc(team_all=False, linked=[{"id": "b1"}], whats_new=self.NOTE)
+        self.assertEqual(b.cmd_promote(b.APP_ID, "20261206041500.1", None, b.TEAM_GROUP, b.PUBLIC_GROUP, asc=asc), 0)
+
+    def assert_refused(self, asc, number="20261206041500.1", text=None):
+        self.assertEqual(b.cmd_promote(b.APP_ID, number, text, b.TEAM_GROUP, b.PUBLIC_GROUP, asc=asc), 1)
+        self.assertEqual(asc.writes(), [], "a refusal changes nothing")
+
+    def test_refuses_a_build_still_processing_or_missing(self):
+        self.assert_refused(FakeAsc(build_state="PROCESSING", internal="PROCESSING", whats_new=self.NOTE))
+        self.assert_refused(FakeAsc(whats_new=self.NOTE), number="20261206041500.2")
+
+    def test_refuses_a_build_not_in_the_team_group(self):
+        self.assert_refused(FakeAsc(team_all=False, whats_new=self.NOTE))
+        self.assert_refused(FakeAsc(internal="MISSING_EXPORT_COMPLIANCE", whats_new=self.NOTE))
+
+    def test_refuses_a_rejected_build_and_a_build_without_a_note(self):
+        self.assert_refused(FakeAsc(external="BETA_REJECTED", whats_new=self.NOTE))
+        self.assert_refused(FakeAsc())
+
+    def test_a_build_already_in_review_is_not_submitted_twice(self):
+        asc = FakeAsc(whats_new=self.NOTE, external="WAITING_FOR_BETA_REVIEW")
+        self.assertEqual(b.cmd_promote(b.APP_ID, "20261206041500.1", None, b.TEAM_GROUP, b.PUBLIC_GROUP, asc=asc), 0)
+        self.assertNotIn("/v1/betaAppReviewSubmissions", [p for _, p, _ in asc.writes()])
+
+    def test_refuses_the_wrong_groups(self):
+        asc = FakeAsc(whats_new=self.NOTE)
+        with self.assertRaises(SystemExit):
+            b.cmd_promote(b.APP_ID, "20261206041500.1", None, b.PUBLIC_GROUP, b.TEAM_GROUP, asc=asc)
+        self.assertEqual(asc.writes(), [])
+
+
+class Notes(unittest.TestCase):
+    def test_the_first_line_names_the_rc_and_the_commit_the_next_rc_starts_from(self):
+        first = b.lead("1.1.0", 2, SHA)
+        self.assertEqual(first, f"cmux β 1.1.0 RC 2, feat-cmux-next {SHA[:12]}.")
+        self.assertEqual(b.notes_lib.recorded_sha(first), SHA[:12])
+
+    def test_a_persons_text_follows_the_first_line_within_the_limit(self):
+        note = b.compose("1.1.0", 1, SHA, "x" * 5000)
+        self.assertTrue(note.startswith(b.lead("1.1.0", 1, SHA) + "\n\n"))
+        self.assertLessEqual(b.notes_lib.ui_len(note), b.NOTE_LIMIT)
+
+    def test_the_default_note_lists_changes_since_the_last_beta(self):
+        commits = [{"oid": "c1", "subject": "Terminal keeps its scroll position (#1)", "files": ["cmux-next-ios/App/x.swift"]}]
+        intro, groups = b.changes(SHA, "f" * 40, commits, {})
+        self.assertEqual(intro, "Changes since the last cmux β build (ffffffffffff):")
+        self.assertTrue(groups)
+        intro, _ = b.changes(SHA, None, commits, {})
+        self.assertTrue(intro.startswith("The first cmux β build."))
+
+
+if __name__ == "__main__":
+    unittest.main()
