@@ -27,7 +27,7 @@ import Testing
         var last = heap(), agreeing = 0
         let end = ContinuousClock.now + .seconds(3)
         while agreeing < 2, ContinuousClock.now < end {
-            usleep(20_000)
+            usleep(20_000) // test: the gap between heap reads; a heap that never settles ends at 3 s with its last read
             let now = heap()
             agreeing = abs(now - last) < 65_536 ? agreeing + 1 : 0
             last = now
