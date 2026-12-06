@@ -42,6 +42,30 @@ final class ClosedUnderYouUITests: XCTestCase {
         }
     }
 
+    /// The shown terminal is the first tab of its pane and the Mac closes it: the page lands on the
+    /// next tab of that pane (as the Mac's close does), and that tab's page draws (its composer and
+    /// key row are there and can be tapped), not a black page under the top bar until another tab
+    /// is opened (seen on a real Mac and phone when the landing ran inside an animation).
+    @MainActor func testLandingOnTheNextTabOfItsPaneDrawsThatPage() {
+        for dark in [false, true] {
+            let mode = dark ? "dark" : "light"
+            let app = launch("closed-terminal-next", dark: dark)
+            let field = app.textViews["terminal.composer.field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 30), "\(mode): the terminal page opened\n\(app.debugDescription)")
+            XCTAssertEqual(selectedTab(app), "t-strip-solo", "\(mode): it opened on “server”, the first tab of its pane")
+            attach(app, "next-\(mode)-1-before")
+            XCTAssertTrue(closeNotice(app).waitForExistence(timeout: 12), "\(mode): the close is said at once")
+            XCTAssertTrue(text(app, "“server” was closed on Mac Studio").exists, "\(mode): what closed\n\(app.debugDescription)")
+            XCTAssertTrue(waitFor(5) { self.selectedTab(app) == "t-strip-tests" }, "\(mode): the next tab of the pane, not \(self.selectedTab(app) ?? "none")")
+            XCTAssertTrue(waitFor(5) { field.exists && field.isHittable }, "\(mode): the landed page draws its composer\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["terminal.key.keyboard"].exists, "\(mode): and its key row")
+            let window = app.windows.firstMatch.frame
+            XCTAssertTrue(window.contains(field.frame), "\(mode): on screen, not on a page beside it (\(field.frame) in \(window))")
+            attach(app, "next-\(mode)-2-landed")
+            app.terminate()
+        }
+    }
+
     /// An agent chat showing an approval when the Mac closes its tab: the chat goes at once (no
     /// 10 s wait, no "closed" card) to the tab beside it, and the toast says so.
     @MainActor func testChatTabClosedWithApprovalShowingLandsAtOnce() {

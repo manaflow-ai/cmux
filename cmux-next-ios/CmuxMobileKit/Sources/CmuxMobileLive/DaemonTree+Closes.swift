@@ -76,12 +76,33 @@ extension DaemonTree {
 }
 
 extension DaemonEvent {
+    /// A `surface-exited` line: its surface, and how its program ended (`end.kind`).
+    public struct SurfaceEnd: Equatable, Sendable {
+        public var surface: Int
+        /// The daemon's `end.kind`: `exited` (the program ended by itself, with its code),
+        /// `signaled` (killed, as a close kills it), `host_lost`; nil when the line has no end.
+        public var kind: String?
+
+        public init(surface: Int, kind: String? = nil) {
+            self.surface = surface
+            self.kind = kind
+        }
+
+        /// The program ended by itself: with close on exit, that is why its tab closed.
+        public var endedByItself: Bool { kind == "exited" }
+        /// The Mac lost the terminal's host: its tabs stay.
+        public var hostLost: Bool { kind == "host_lost" }
+    }
+
     /// The surface a `surface-exited` line names (its program ended; with close on exit, its tab
     /// closes next). The event itself re-lists the tree (`parse`); this reads only its surface.
-    public static func exitedSurface(_ line: Data) -> Int? {
+    public static func exitedSurface(_ line: Data) -> Int? { surfaceEnd(line)?.surface }
+
+    /// A `surface-exited` line's surface and end.
+    public static func surfaceEnd(_ line: Data) -> SurfaceEnd? {
         guard line.range(of: Data("surface-exited".utf8)) != nil,
               let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-              object["event"] as? String == "surface-exited" else { return nil }
-        return object["surface"] as? Int
+              object["event"] as? String == "surface-exited", let surface = object["surface"] as? Int else { return nil }
+        return SurfaceEnd(surface: surface, kind: (object["end"] as? [String: Any])?["kind"] as? String)
     }
 }

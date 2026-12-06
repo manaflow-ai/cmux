@@ -127,16 +127,15 @@ extension WorkspaceTabsSource {
         return store.workspaces.contains { $0.macID == macID && $0.id != own && $0.tabStubs.contains { $0.id == id } }
     }
 
-    /// The page moves to `id`: as a tab the person picked (the kit pages to it and lets the
-    /// closed page's keyboard go), with no motion in the background or with Reduce Motion.
+    /// The page moves to `id` the way every tab this screen opens from code does (Go to Tab, a
+    /// link, a tab closed here): the kit's own strip slides its chip to it (Reduce Motion: no
+    /// slide), and the page is the landed tab's own live page from its first frame. Not inside an
+    /// outer animation: on a real Mac, a page landing on the next tab of the closed tab's pane
+    /// under `withAnimation` stayed black (its live page never drew) until another tab opened.
     private func land(on id: String) {
         // The closed page's keyboard goes with it; the page landed on raises none of its own.
         dismissKeyboard()
-        if sceneActive {
-            withAnimation(CmuxMobileTheme.standard.motion.snappy.animation.unlessReduceMotion) { selectedTabID = id }
-        } else {
-            selectedTabID = id
-        }
+        selectedTabID = id
         store.noteOpened(tabID: id, in: workspaceID)
         // VoiceOver reads the page now on screen (the notice is announced as it shows).
         UIAccessibility.post(notification: .layoutChanged, argument: nil)
@@ -175,6 +174,8 @@ extension WorkspaceTabsSource {
 
     private func leave(notice: CloseNotice, shown: Workspace) {
         guard !leavingClosed else { return }
+        // Under a page pushed over it (Screens, Panes, a group's page) this screen already said it
+        // went (`screenDisappeared`): the list releases the held row once it is the screen.
         closeCovers()
         dismissKeyboard()
         let others = shown.tabs.map(\.id).filter { $0 != selectedTabID }
@@ -233,11 +234,23 @@ extension WorkspaceTabsSource {
     func armCloseNoticeClock() {
         closeNoticeClock?.cancel()
         closeNoticeClock = nil
-        guard sceneActive, !leavingClosed, let notice = closeNotice, let lifetime = notice.lifetime else { return }
+        guard sceneActive, !leavingClosed, !closeNoticeYields, let notice = closeNotice, let lifetime = notice.lifetime else { return }
         closeNoticeClock = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: lifetime) } catch { return }
             guard let self, self.closeNotice?.id == notice.id else { return }
             withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { self.closeNotice = nil }
+        }
+    }
+
+    /// The list read the link again (`refreshTabs`): a notice waiting under the connection's line
+    /// has no clock, and gets one when its Mac is back; one that can be read keeps its own.
+    func syncCloseNoticeClock() {
+        guard closeNotice != nil else { return }
+        if closeNoticeYields {
+            closeNoticeClock?.cancel()
+            closeNoticeClock = nil
+        } else if closeNoticeClock == nil {
+            armCloseNoticeClock()
         }
     }
 

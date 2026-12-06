@@ -343,6 +343,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if openingTabID != opening { openingTabID = opening }
         // What shows closed on the Mac: the page lands, or the screen leaves (+ClosedUnderYou).
         guard landIfClosed(published, linked: linked) else { return }
+        // A notice waiting under the connection's line gets its clock when the Mac is back.
+        syncCloseNoticeClock()
         // A request that arrives while the screen is up is taken here only when the tab on screen
         // is gone (a new workspace's placeholder tab became the Mac's real one). Otherwise it is
         // for the next screen of this workspace, which opens on it and takes it in `opened()`. A
@@ -1724,7 +1726,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack {
             browser(tab).goBack()
         } else {
-            exit()
+            exitOnce()
         }
     }
 
@@ -1735,7 +1737,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     // MARK: Page history (TabsKitHistoryStyle: the Thumb Dock ships)
 
     /// Back under a style that keeps it for leaving: the workspace list, whatever the page's history.
-    public func leave(_ id: TabsKitTab.ID) { exit() }
+    public func leave(_ id: TabsKitTab.ID) { exitOnce() }
 
     public func goBackInPage(_ id: TabsKitTab.ID) {
         if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack { browser(tab).goBack() }

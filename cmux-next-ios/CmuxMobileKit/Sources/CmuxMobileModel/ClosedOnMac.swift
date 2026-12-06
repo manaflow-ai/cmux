@@ -210,6 +210,13 @@ extension AppStore {
 
     /// The closed workspace the person was in is off screen now: its held row goes from the list
     /// (the list animates it away).
+    /// The list is the screen again (no workspace page is up): every held row goes. A workspace
+    /// closed under a page pushed over its screen never hears its screen go (it went when the
+    /// page was pushed), so the list lets its row go here.
+    public func releaseHeldClosedRows() {
+        for id in heldClosedRows { releaseClosedRow(id) }
+    }
+
     public func releaseClosedRow(_ id: String, macID: String? = nil) {
         guard heldClosedRows.remove(id) != nil else { return }
         if let index = workspaces.firstIndex(where: { $0.id == id && (macID == nil || $0.macID == macID) }) {

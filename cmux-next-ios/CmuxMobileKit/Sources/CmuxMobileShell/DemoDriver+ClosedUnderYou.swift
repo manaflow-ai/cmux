@@ -18,7 +18,7 @@ import UIKit
 ///   down, and the link comes back with the tab listed again.
 extension DemoDriver {
     nonisolated static let closedUnderYouNames: Set<String> = [
-        "closed-terminal-typing", "closed-terminal-draft", "closed-terminal-scrolled", "closed-terminal-exit",
+        "closed-terminal-typing", "closed-terminal-draft", "closed-terminal-scrolled", "closed-terminal-exit", "closed-terminal-next",
         "closed-chat-composing", "closed-chat-approval", "closed-browser", "closed-browser-find", "closed-overview",
         "closed-workspace-tab", "closed-workspace-page", "closed-workspace-draft", "closed-workspace-rename",
         "closed-workspace-palette", "closed-workspace-newtab", "closed-last-tab", "closed-last-tab-empty",
@@ -53,6 +53,13 @@ extension DemoDriver {
                 macCloses(tabs: ["t-strip-solo"], in: "ws-strip", processExited: true)
                 return
             }
+            macCloses(tabs: ["t-strip-solo"], in: "ws-strip")
+        case "closed-terminal-next":
+            // The real pair's case 1: the shown terminal is the first of one pane of three, and
+            // the Mac's close lands on the next tab of that pane (a real Mac's page stayed black).
+            shapeStripAsOnePane(["t-strip-solo", "t-strip-tests", "t-strip-git"])
+            await openClosedStrip("t-strip-solo")
+            await closeAfterState()
             macCloses(tabs: ["t-strip-solo"], in: "ws-strip")
         case "closed-chat-composing", "closed-chat-approval":
             useMockChats(waiting: name == "closed-chat-approval")
@@ -196,6 +203,19 @@ extension DemoDriver {
 
     static func draftKey(_ tab: String) -> String { ComposerDraftStore.key(macID: closedMac, tabID: tab) }
 
+    /// The strip workspace as `ids` alone, in one pane, in that order.
+    private func shapeStripAsOnePane(_ ids: [String]) {
+        guard let index = shell.store.workspaces.firstIndex(where: { $0.id == "ws-strip" }) else { return }
+        var workspace = shell.store.workspaces[index]
+        workspace.tabs = ids.compactMap { id in workspace.tabs.first { $0.id == id } }
+        workspace.activeTabID = ids.first
+        workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+            WorkspaceLayout.Pane(id: 1, tabIDs: ids, activeTabID: ids.first, isFocused: true),
+        ], root: .pane(1))])
+        shell.store.replaceWorkspaces(macID: Self.closedMac,
+                                      with: shell.store.workspaces.filter { $0.macID == Self.closedMac }.map { $0.id == workspace.id ? workspace : $0 })
+    }
+
     private func openClosedStrip(_ tab: String) async {
         await openClosedWorkspace("ws-strip", tab: tab)
     }
@@ -253,11 +273,12 @@ extension DemoDriver {
     }
 
     /// Runs `body` as the app enters the background (`didEnterBackgroundNotification`, on main),
-    /// then returns.
+    /// then returns; after 40 s without one, returns without running it.
     private func whenInBackground(_ body: @escaping @MainActor @Sendable () -> Void) async {
         final class Observer: @unchecked Sendable { var token: NSObjectProtocol? }
         let observer = Observer()
         await withCheckedContinuation { (entered: CheckedContinuation<Void, Never>) in
+            // Each path takes the token on main first: the continuation resumes once.
             observer.token = NotificationCenter.default.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
             ) { _ in
@@ -268,6 +289,14 @@ extension DemoDriver {
                     body()
                     entered.resume()
                 }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(40))
+                guard let token = observer.token else { return }
+                observer.token = nil
+                NotificationCenter.default.removeObserver(token)
+                closedStep("no background within 40 s")
+                entered.resume()
             }
         }
     }

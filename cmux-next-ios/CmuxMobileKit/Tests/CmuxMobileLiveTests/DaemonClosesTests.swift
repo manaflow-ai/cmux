@@ -150,8 +150,8 @@ import Testing
             said.append((closes, exited))
             listedWhenSaid.append(sync.tree?.workspaces.first { $0.id == "rig-ws-2" }?.tabs.contains { $0.id == tab } ?? false)
         }
-        sync.receiveLine(Data(#"{"event":"tab-closed","workspace":2,"surface":\#(surface)}"#.utf8))
-        sync.receiveLine(Data(#"{"event":"surface-exited","surface":\#(surface),"end":{"code":0}}"#.utf8))
+        sync.receiveLine(Data(#"{"event":"tab-closed","workspace":2,"screen":2,"pane":2,"index":0,"surface":\#(surface)}"#.utf8))
+        sync.receiveLine(Data(#"{"event":"surface-exited","surface":\#(surface),"end":{"kind":"exited","code":0}}"#.utf8))
         sync.receiveLine(Data(#"{"event":"workspace-closed","workspace":3}"#.utf8))
         await sync.waitForUpdates()
         #expect(said.count == 3)
@@ -176,11 +176,43 @@ import Testing
         let surface = try #require(tree.surfaces[tab])
         var said: [(DaemonCloses, Set<String>)] = []
         sync.onClosed = { closes, exited in said.append((closes, exited)) }
-        sync.receiveLine(Data(#"{"event":"surface-exited","surface":\#(surface)}"#.utf8))
-        sync.receiveLine(Data(#"{"event":"tab-closed","workspace":2,"surface":\#(surface)}"#.utf8))
+        sync.receiveLine(Data(#"{"event":"surface-exited","surface":\#(surface),"end":{"kind":"exited","code":0}}"#.utf8))
+        sync.receiveLine(Data(#"{"event":"tab-closed","workspace":2,"screen":2,"pane":2,"index":0,"surface":\#(surface)}"#.utf8))
         await sync.waitForUpdates()
+        // Said once, with why: the list without the tab says nothing more.
         #expect(said.count == 1)
         #expect(said.first?.0.tabs == [tab: "rig-ws-2"])
         #expect(said.first?.1 == [tab])
+    }
+
+    /// A close kills the tab's program (`end.kind` `signaled`): its end, after the close, is not
+    /// why it closed, and says nothing more (Cmd-W on a terminal the daemon runs stays "closed on").
+    @MainActor @Test(.timeLimit(.minutes(1))) func aProgramKilledByItsCloseSaysNothingMore() async throws {
+        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 3, rows: 3))
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
+        await sync.refresh()
+        await sync.waitForUpdates()
+        let tree = try #require(sync.tree)
+        let tab = try #require(tree.workspaces.first { $0.id == "rig-ws-2" }?.tabs.first).id
+        let surface = try #require(tree.surfaces[tab])
+        var said: [(DaemonCloses, Set<String>)] = []
+        sync.onClosed = { closes, exited in said.append((closes, exited)) }
+        sync.receiveLine(Data(#"{"event":"tab-closed","workspace":2,"screen":2,"pane":2,"index":0,"surface":\#(surface)}"#.utf8))
+        sync.receiveLine(Data(#"{"event":"surface-exited","surface":\#(surface),"end":{"kind":"signaled","signal":1}}"#.utf8))
+        await sync.waitForUpdates()
+        #expect(said.count == 1)
+        #expect(said.first?.0.tabs == [tab: "rig-ws-2"])
+        #expect(said.first?.1.isEmpty == true, "closed on the Mac, not by its process")
+    }
+
+    @Test func aSurfaceEndReadsHowItsProgramEnded() {
+        func end(_ json: String) -> DaemonEvent.SurfaceEnd? { DaemonEvent.surfaceEnd(Data(json.utf8)) }
+        #expect(end(#"{"event":"surface-exited","surface":7,"end":{"kind":"exited","code":0}}"#) == .init(surface: 7, kind: "exited"))
+        #expect(end(#"{"event":"surface-exited","surface":7,"end":{"kind":"exited","code":0}}"#)?.endedByItself == true)
+        #expect(end(#"{"event":"surface-exited","surface":7,"end":{"kind":"signaled","signal":9}}"#)?.endedByItself == false)
+        #expect(end(#"{"event":"surface-exited","surface":7,"end":{"kind":"host_lost"}}"#)?.hostLost == true)
+        #expect(end(#"{"event":"surface-exited","surface":7}"#)?.kind == nil)
+        #expect(end(#"{"event":"tab-closed","surface":7}"#) == nil)
     }
 }

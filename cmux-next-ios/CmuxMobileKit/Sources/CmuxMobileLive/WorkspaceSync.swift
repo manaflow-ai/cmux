@@ -452,7 +452,7 @@ public final class WorkspaceSync {
             for await line in events {
                 guard !Task.isCancelled else { break }
                 let event = DaemonEvent.parse(line.data)
-                let exited = event == .treeChanged ? DaemonEvent.exitedSurface(line.data) : nil
+                let exited = event == .treeChanged ? DaemonEvent.surfaceEnd(line.data) : nil
                 await self?.receive(event, sequence: line.sequence, from: client, exited: exited)
             }
             // The stream ends with its channel. An unbind of this sync's own cancels this task first.
@@ -629,6 +629,7 @@ public final class WorkspaceSync {
         topologyHeld = false
         heldForMotionSince = nil
         connectionSerial += 1
+        forgetAllExits()
         if asksWaiting { handOnAsks() }
         initializing = false
         dirty = false
@@ -694,7 +695,7 @@ public final class WorkspaceSync {
         await candidate.close()
     }
 
-    private func receive(_ event: DaemonEvent, sequence: UInt64, from client: DaemonClient, exited: Int? = nil) {
+    private func receive(_ event: DaemonEvent, sequence: UInt64, from client: DaemonClient, exited: DaemonEvent.SurfaceEnd? = nil) {
         guard self.client === client else { return }
         if let exited { noteExited(exited) }
         enqueue(event, sequence: sequence)
@@ -709,24 +710,39 @@ public final class WorkspaceSync {
         let now = Date()
         forgetExits(before: now.addingTimeInterval(-Self.exitPairing))
         let exited = Set(closes.tabs.keys.filter { tab in current.surfaces[tab].map { exitedSurfaces[$0] != nil } ?? false })
-        for (tab, workspace) in closes.tabs where !exited.contains(tab) {
-            if let surface = current.surfaces[tab] { closedByEvent[surface] = (tab, workspace, now) }
+        for (tab, workspace) in closes.tabs {
+            guard let surface = current.surfaces[tab] else { continue }
+            if exited.contains(tab) {
+                // Said with its close: the list without it says nothing more (`noteExitCloses`).
+                exitedSurfaces[surface] = nil
+            } else {
+                closedByEvent[surface] = (tab, workspace, now)
+            }
         }
         onClosed(closes, exited)
     }
 
     /// A program ended on the Mac (`surface-exited`). A terminal the Mac's daemon runs itself says
-    /// its tab's close first: that close is said already, and this says why (close on exit). One
-    /// the Mac hosts says this first and then lists the tree without the tab, with no close
-    /// event: the list without it says it (`noteExitCloses`).
-    private func noteExited(_ surface: Int) {
+    /// its tab's close first and this after: when its program ended by itself (`end.kind`
+    /// `exited`), that is why it closed (close on exit). A close kills its program too (a signal):
+    /// that says nothing more. One the Mac hosts says this first and then lists the tree without
+    /// the tab, with no close event: the list without it says it (`noteExitCloses`).
+    private func noteExited(_ end: DaemonEvent.SurfaceEnd) {
         let now = Date()
         forgetExits(before: now.addingTimeInterval(-Self.exitPairing))
-        if let closed = closedByEvent.removeValue(forKey: surface) {
-            onClosed?(DaemonCloses(tabs: [closed.tab: closed.workspace]), [closed.tab])
+        if let closed = closedByEvent.removeValue(forKey: end.surface) {
+            if end.endedByItself { onClosed?(DaemonCloses(tabs: [closed.tab: closed.workspace]), [closed.tab]) }
             return
         }
-        exitedSurfaces[surface] = now
+        // A host the Mac lost keeps its tabs: nothing closes after it.
+        guard !end.hostLost else { return }
+        exitedSurfaces[end.surface] = now
+    }
+
+    /// A line going takes its programs' ends with it: the next line's first list is read on its own.
+    private func forgetAllExits() {
+        exitedSurfaces = [:]
+        closedByEvent = [:]
     }
 
     private func forgetExits(before cutoff: Date) {
@@ -751,7 +767,7 @@ public final class WorkspaceSync {
     /// One line of the daemon's event stream, read as the line's task reads it (tests).
     func receiveLine(_ line: Data) {
         let event = DaemonEvent.parse(line)
-        if event == .treeChanged, let exited = DaemonEvent.exitedSurface(line) { noteExited(exited) }
+        if event == .treeChanged, let exited = DaemonEvent.surfaceEnd(line) { noteExited(exited) }
         enqueue(event, sequence: nil)
     }
 

@@ -175,9 +175,18 @@ struct WorkspacesScreen: View {
                 }
         }
         // The list is the screen again: no workspace page is up (one left under a page pushed
-        // over it, then popped to the list with it, never said so itself).
+        // over it, then popped to the list with it, never said so itself). A closed workspace's
+        // held row goes once the pop has shown the list (`releaseHeldClosedRows`).
         .onChange(of: shell.workspacesPath.isEmpty) { _, isEmpty in
-            if isEmpty { shell.store.workspaceOnScreen = nil }
+            guard isEmpty else { return }
+            shell.store.workspaceOnScreen = nil
+            guard !shell.store.heldClosedRows.isEmpty else { return }
+            let store = shell.store
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(450))
+                guard shell.workspacesPath.isEmpty else { return }
+                withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { store.releaseHeldClosedRows() }
+            }
         }
     }
 
