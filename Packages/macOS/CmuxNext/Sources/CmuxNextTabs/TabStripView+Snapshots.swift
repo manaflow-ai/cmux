@@ -24,8 +24,6 @@ extension TabStripView {
         var needsYouMark = DesignSettings.shared.attention.mark
         /// The glow breathes only while loops run (Reduce Motion, speed off).
         var animatesLoops = Motion.indicators.animatesLoops
-        /// How a tab's color draws (`appearance.colorStyle`).
-        var colorStyle = ColorStyle.tunable.value
     }
 
     /// Model fields whose change triggers a sync. Equal arrays that share

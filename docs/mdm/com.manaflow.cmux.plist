@@ -9014,13 +9014,14 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>leftRail</string>
+			<string>glass</string>
 			<key>pfm_description</key>
 			<string>How a workspace's color shows in the sidebar.</string>
 			<key>pfm_name</key>
 			<string>workspaceColors.indicatorStyle</string>
 			<key>pfm_range_list</key>
 			<array>
+				<string>glass</string>
 				<string>dot</string>
 				<string>leftRail</string>
 				<string>fill</string>

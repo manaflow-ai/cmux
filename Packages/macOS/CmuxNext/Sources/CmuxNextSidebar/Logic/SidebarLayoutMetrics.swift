@@ -144,11 +144,8 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var showsTimestamps = false
     /// `sidebar.showColors`: off, a row draws no workspace color (`WorkspaceIcon.uncolored`).
     public var showsColors = true
-    /// `workspaceColors.indicatorStyle`: a colored row's dot, leading rail or full-row fill (#25653).
-    public var colorIndicator: WorkspaceColorIndicatorStyle = .leftRail
-    /// The Debug tab and workspace color style (`appearance.colorStyle`): another than ``ColorStyle/current`` draws
-    /// its own mark (``WorkspaceRailLook/init(style:)``), whatever ``colorIndicator`` says.
-    public var colorStyle: ColorStyle = .current
+    /// `workspaceColors.indicatorStyle`: a colored row's glass tint, dot, leading rail or full-row fill (#25653).
+    public var colorIndicator: WorkspaceColorIndicatorStyle = .glass
     /// The start of today: the last-activity element shows a time for today,
     /// else a date. A day, not the current time, so options stay equal.
     /// With `relativeTimes`, the current minute instead.
@@ -238,19 +235,8 @@ nonisolated extension SidebarLayoutOptions {
         if !showsTimestamps { (content.time, content.badgeTime) = (nil, nil) }
         if !showsColors {
             content.icon = content.icon?.uncolored
-        } else if let look = WorkspaceRailLook(style: colorStyle), let color = ws.color ?? ws.icon?.color {
-            // A Debug color style draws its own mark; the bare swatch would say the color twice.
-            (content.rowColor, content.colorStyle, content.railLook) = (color, .leftRail, look)
-            if case .swatch? = content.icon { content.icon = nil }
-        } else if colorStyle == .dot, case .swatch? = content.icon {
-            // The Dot style: the swatch before the name says the color.
-        } else if colorStyle == .dot, let color = ws.color ?? ws.icon?.color {
-            // The Dot style on a row whose symbol, emoji or favicon takes the dot's slot: the dot follows the name.
-            (content.rowColor, content.colorStyle, content.railLook) = (color, .leftRail, .dotAfterTitle)
-        } else if colorIndicator == .dot {
-            // The dot: the swatch icon says the color.
-        } else if let color = ws.color ?? ws.icon?.color {
-            // The rail or the fill says the color, so a bare swatch would say it twice; a symbol or emoji stays.
+        } else if colorIndicator != .dot, let color = ws.color ?? ws.icon?.color {
+            // The glass, the rail or the fill says the color, so a bare swatch would say it twice; a symbol or emoji stays.
             (content.rowColor, content.colorStyle) = (color, colorIndicator)
             if case .swatch? = content.icon { content.icon = nil }
         }

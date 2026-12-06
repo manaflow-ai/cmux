@@ -109,8 +109,6 @@ extension SidebarViewComponents {
             look = SidebarSectionTunables.currentLook
             drawsLines = Borders.drawsLines
             preferences = design.sidebarSections
-            // Read in the tracked render, so switching the Debug style redraws the list at once.
-            preferences.colorStyle = ColorStyle.tunable.value
             suppressedApps = model.suppressedApps
             metrics = .standard
             fontSize = SidebarStyle.titleFont.pointSize

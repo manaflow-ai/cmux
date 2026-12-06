@@ -6,8 +6,7 @@ import Foundation
 import Testing
 
 /// Shots of the Sidebar States Playground's "Workspace colors" sheet (Lawrence 2026-11-20, "make many versions of
-/// 'colors' we need this to be better"; 2026-12-04, "show me many variations and i will pick the best one"): each
-/// tab and workspace color style (``ColorStyle``, rows at rest, hovered, selected, unread and pinned) drawn by the
+/// 'colors' we need this to be better"): each treatment (``WorkspaceColorPlaygroundSection/variants``) drawn by the
 /// playground's own renderer with real ``WorkspaceRowView``s at the default density and text size, in the light and
 /// dark sheets' themes, written as `NN-<appearance>.png` (`00-light.png` is the app's own look) with `variants.tsv`
 /// naming each. `CMUX_TEST_REQUIRE_GUI=1`; bundled to `workspace-color-gallery.tar` for `cmux-ci run --artifact`.

@@ -44,7 +44,7 @@ extension GroupColor {
     /// A selected workspace row's color bar stands at most this far from the sidebar: stronger than at rest.
     nonisolated public static let railEmphasizedContrast = 3.0
 
-    /// A workspace row's color bar (`workspaceColors.indicatorStyle` `leftRail`, the default) in `tokens`.
+    /// A workspace row's color bar (`workspaceColors.indicatorStyle` `leftRail`) in `tokens`.
     ///
     /// The swatch is taken toward the sidebar until it stands at most ``railRestContrast`` from it
     /// (``railEmphasizedContrast`` when `emphasized`, a selected row), so a picked color reads as a quiet mark
@@ -56,12 +56,10 @@ extension GroupColor {
     ///   - tokens: The theme the row draws in.
     ///   - emphasized: Whether the row is selected (or a drop target), so its bar steps up.
     ///   - muted: Halve the swatch's OKLCH chroma first, for a softer, grayer bar at the same contrast.
-    ///   - palette: The ``ColorStyle`` palette the swatch comes from (the app's own by default).
     /// - Returns: The bar's opaque color.
-    nonisolated public func railRGB(_ tokens: ThemeTokens, emphasized: Bool, muted: Bool = false,
-                                    palette: ColorStylePalette = .app) -> ThemeRGB {
-        let ground = Self.ground(tokens)
-        var swatch = styleRGB(palette, tokens: tokens)
+    nonisolated public func railRGB(_ tokens: ThemeTokens, emphasized: Bool, muted: Bool = false) -> ThemeRGB {
+        let ground = tokens.sidebarBackground.composited(over: tokens.windowBackground.withAlpha(1)).withAlpha(1)
+        var swatch = swatchRGB(tokens).withAlpha(1)
         if muted {
             // Half the chroma at the same lightness and hue: a softer, grayer hue that still names the color.
             let lch = swatch.oklch
@@ -79,14 +77,13 @@ extension GroupColor {
         return swatch.mixed(toward: ground, high)
     }
 
-    /// ``railRGB(_:emphasized:muted:palette:)`` in the active theme scope (the app theme outside one).
+    /// ``railRGB(_:emphasized:muted:)`` in the active theme scope (the app theme outside one).
     ///
     /// - Parameters:
     ///   - emphasized: Whether the row is selected (or a drop target).
     ///   - muted: Halve the swatch's chroma first (the Sidebar States Playground's muted looks).
-    ///   - palette: The ``ColorStyle`` palette the swatch comes from.
-    public func railColor(emphasized: Bool, muted: Bool = false, palette: ColorStylePalette = .app) -> NSColor {
-        railRGB(Self.activeTokens, emphasized: emphasized, muted: muted, palette: palette).nsColor
+    public func railColor(emphasized: Bool, muted: Bool = false) -> NSColor {
+        railRGB(Self.activeTokens, emphasized: emphasized, muted: muted).nsColor
     }
 
     /// The color where it marks content (tab tints, space avatars and dots, profile dots).

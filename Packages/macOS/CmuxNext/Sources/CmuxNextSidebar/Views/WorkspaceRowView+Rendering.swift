@@ -342,7 +342,6 @@ extension WorkspaceRowView {
         // The text and marks give way to the controls and to the drive button beside them.
         let coverStart = overlayStart.map { min($0, driveStart ?? $0) }
         title.setTrailingOcclusion(coverStart.map { max(0, title.frame.maxX - ($0 - Metrics.space1)) } ?? 0, animated: fades)
-        layoutColorTag(coverStart: coverStart)
         updateCalmTitleTip()
         startMarqueeAfterLayout()
         subtitle.wantsLayer = true

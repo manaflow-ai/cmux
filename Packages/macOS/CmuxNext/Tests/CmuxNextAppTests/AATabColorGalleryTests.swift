@@ -5,9 +5,8 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// Shots of the Tab Bar Playground's Tab Colors page (Lawrence 2026-12-04, "we need to come up with better designs for
-/// tab/workspace colors, show me many variations and i will pick the best one"): the real strip in every
-/// ``ColorStyle``, a pinned tab and tabs in each palette color with one selected and one unread, dark and light,
+/// Shots of the Tab Bar Playground's Tab Colors page (Lawrence 2026-12-05 picked the glass tint in #75022): the real
+/// strip, a pinned tab and tabs in each palette color with one selected and one unread, dark and light,
 /// written as `NN-<appearance>.png` with `variants.tsv` naming each. `CMUX_TEST_REQUIRE_GUI=1`; bundled to
 /// `tab-color-gallery.tar` for `cmux-ci run --artifact`.
 @MainActor @Suite(.serialized, .closesItsWindows) struct AATabColorGalleryTests {
@@ -21,7 +20,7 @@ import Testing
         try? FileManager.default.removeItem(at: out)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let variants = TabColorPlaygroundVariants().all
-        #expect(variants.count == ColorStyle.allCases.count)
+        #expect(!variants.isEmpty)
         var names = ["index\tvariant"]
         for (index, variant) in variants.enumerated() { names.append(String(format: "%02d", index) + "\t" + variant.name) }
         for dark in [true, false] {

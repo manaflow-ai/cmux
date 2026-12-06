@@ -24,7 +24,7 @@ enum TabBarPlaygroundSection: Int, CaseIterable {
     case folderCorners
     /// How wide a tab grows in a roomy bar: three max widths (Leo 2026-11-24, "why half of the space taken up by blank!?").
     case tabMaxWidth
-    /// How a tab's color draws: every tab and workspace color style (Lawrence 2026-12-04).
+    /// How a colored tab draws: its glass tint (Lawrence 2026-12-05, #75022).
     case tabColors
 
     var title: String {
