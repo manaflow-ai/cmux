@@ -4,6 +4,7 @@ import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileMarkdown
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import Observation
 import OSLog
@@ -394,10 +395,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         view.register(FeedFoldCell.self, forCellReuseIdentifier: FeedFoldCell.reuseID)
         // Row cells are not registered: the provider takes one from the reuse pool, else the spare
         // made before the first scroll (`spare`), else a new one.
+        // The system's control plays its own arm haptic; the pacer keeps it turning for at least
+        // `RefreshPacer.minimumVisible`, however soon the Feed's read answers.
         let refresh = UIRefreshControl()
+        let pacer = RefreshPacer()
         refresh.addAction(UIAction { [weak self, weak refresh] _ in
             Task { @MainActor in
-                await self?.store.refresh()
+                await pacer.run { await self?.store.refresh() }
                 refresh?.endRefreshing()
             }
         }, for: .valueChanged)
@@ -3243,7 +3247,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     func rowRespond(_ id: String, optionID: String) {
         guard let item = items[id], case .permission(let request) = item.kind,
-              let option = request.phoneOptions.first(where: { $0.id == optionID }) else { return }
+              let option = request.options.first(where: { $0.id == optionID }) else { return }
         store.respond(id, option: option)
     }
 

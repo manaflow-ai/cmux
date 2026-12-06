@@ -283,7 +283,7 @@ fn own_phone(hub: &Hub, name: &str) -> (String, String) {
 
 /// The owner's paired phone sends to a Claude chat started on the Mac and it runs; it changes
 /// its mode and stops it as the Mac would (Leo, 2026-11-14, refused with "Only the cmux app on
-/// this Mac can control a Claude chat started on this Mac": "wtf do i do these options dont do
+/// this Mac can control a Claude chat started on this Mac": "why do i do these options dont do
 /// anything").
 #[tokio::test]
 async fn the_owners_paired_phone_controls_a_claude_chat_the_mac_started() {
@@ -349,8 +349,9 @@ async fn a_removed_phone_is_refused() {
     let r = phone.prompt(&s, "before").await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
     hub.pairing.revoke(&id).unwrap();
+    // Its open connection runs nothing more (`server/pairing.rs` `gate`).
     let r = phone.prompt(&s, "after").await;
-    assert_eq!(reason(&r), "remote.local_claude_session", "{r}");
+    assert_eq!(reason(&r), "device.revoked", "{r}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

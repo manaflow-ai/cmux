@@ -134,7 +134,7 @@ OWNED_SECRET_JOBS = {
     'generate-nightly-deltas': "Sparkle keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
     'publish-nightly': "release and feed credentials in the push run; the signer's label",
     'nightly-next-pkg': "the .pkg's Installer identity (RFD 0134 cut 2, #54859); the signer's label, after publish",
-    'republish-nightly-deltas': "the signer's label on nightly-next, the JIT nightly label for classic and RC (NIGHTLY_NEXT_ONLY_OWNED)",
+    'republish-nightly-deltas': "the nightly's reserved Linux label on every track (RESERVED_LINUX_CONTROLS)",
 }
 # Parser anchors: a regression in holds_secret that empties the derived sets would empty the checks with them.
 SECRET_ANCHORS = {'decide', 'build-sign-notarize-nightly', 'publish-nightly', 'publish-nightly-next-github'}
@@ -476,7 +476,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         self.assertNotIn('CI_NIGHTLY_SIGNING_POOL', str(DOC['jobs']))
 
     def test_ghostty_helper_takes_owned_macos_26_then_the_nightly_slot(self):
-        # Leo: "bro WHAT THE FUCK IS THE POINT OF 15???????? WHY". The helper builds with
+        # Leo: "bro what is the point of 15???????? WHY". The helper builds with
         # Zig 0.16.0 against the macOS 26 SDK, so it takes build-nightly-app's owned pools
         # and falls back to the owned nightly slot: never macOS 15, never a hosted Mac, never Blacksmith.
         def helper(**changes):
@@ -780,7 +780,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                           DOC['concurrency']['group'])
         self.assertEqual(group('main'), 'nightly-build-nightly-shared-full')
         # Every nightly-next push shares one group: a waiting push run is replaced by a newer one, so only the
-        # newest head builds (Leo, 2026-11-05: "why do multiple merges even build the f***ing nightlies anyway?").
+        # newest head builds (Leo, 2026-11-05: "why do multiple merges even build the nightlies anyway?").
         self.assertEqual(group('nightly-next', '39124573091'), 'nightly-build-nightly-next-push')
         self.assertEqual(group('nightly-next', '39124573091'), group('nightly-next', '39124573100'))
         self.assertNotEqual(group('main'), group('nightly-next', '39124573091'))
@@ -1061,7 +1061,7 @@ class PrimaryPreparationOnFleetLinux(unittest.TestCase):
 class DaemonBesideTheApp(unittest.TestCase):
     """build-nightly-remote-daemon (a Go cross-compile on Linux) builds while build-nightly-app compiles,
     not after it: its queue and build sat between the app and signing (Leo, 2026-10-31, on "the daemon
-    built alongside the app": "just do whatever hurries all this shit up"). Both take the run's build
+    built alongside the app": "just do whatever hurries all this stuff up"). Both take the run's build
     number from resolve-nightly-cmux-tui-client, so a re-run of only one of them (the owned-pool rescue
     re-runs the app's picker and its dependents) still names the same daemon assets."""
 
@@ -1174,6 +1174,14 @@ CONTROL_ROUTE_EXEMPT = {
                             '(test_no_signing_job_reads_an_owned_runner_variable pins it)',
     'promote-nightly-next-acked': 'retired (if: false) twin of promote-nightly-next, same route',
 }
+# Credentialed Linux controls whose every manaflow-ai route is the nightly's reserved Linux label (RESERVED_LINUX), which
+# no pull request job may name (tests/test_ci_nightly_labels_reserved.py): checked as the nightly-only pool is, every
+# attempt and every RUNNER_POOLS value, forks on hosted Ubuntu. job -> why.
+RESERVED_LINUX_CONTROLS = {
+    'republish-nightly-deltas': "R2 and feed uploads need no Mac; #75070 folded its signer arm "
+                                "(vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER, set nowhere) out, and #75351 moved the JIT "
+                                "label it took to the reserved one (test_nightly_next_republish_off_signer.py)",
+}
 CONTROL_SCOPES = {
     'attest-nightly-remote-daemon': ('permissions', {'contents': 'read', 'attestations': 'write', 'id-token': 'write'}),
     'route-visual-gate-nightly': ('environment', {'name': 'ci-routing-agent', 'deployment': False}),
@@ -1197,6 +1205,7 @@ def control_route_failures(doc):
     """Each credentialed control whose route can leave the nightly-only pool, with the reason."""
     failures = {}
     for job in sorted(credentialed_control_jobs(doc) - set(CONTROL_ROUTE_EXEMPT)):
+        expected = RESERVED_LINUX if job in RESERVED_LINUX_CONTROLS else NIGHTLY_ONLY
         cells = workflow_jobs.runs_on_cells(doc['jobs'][job])
         if not cells:
             failures[job] = 'runs-on has a matrix value nothing resolves' if cells is None else 'no runs-on'
@@ -1213,7 +1222,7 @@ def control_route_failures(doc):
                 for attempt in (1, 2, 3):
                     for variable in ('', NIGHTLY_ONLY):
                         got = control_select(doc, job, pool, attempt, variable=variable, runs_on=runs_on)
-                        if got != NIGHTLY_ONLY and job not in failures:
+                        if got != expected and job not in failures:
                             failures[job] = f'attempt {attempt} with RUNNER_POOLS={pool!r} takes {got!r}'
             got = control_select(doc, job, 'not json', owner='someone', runs_on=runs_on)
             if got != HOSTED and job not in failures:
@@ -1234,6 +1243,11 @@ class CredentialedControls(unittest.TestCase):
                 self.assertIn(job, CREDENTIALED_CONTROL_JOBS)
                 self.assertTrue(reason.strip())
                 self.assertTrue(runs_on_text(DOC['jobs'][job], job).endswith(f"|| '{NIGHTLY_SLOT}' }}}}"))
+        for job, reason in RESERVED_LINUX_CONTROLS.items():
+            with self.subTest(job=job):
+                self.assertIn(job, CREDENTIALED_CONTROL_JOBS)
+                self.assertTrue(reason.strip())
+                self.assertEqual(control_select(DOC, job), RESERVED_LINUX)
 
     def test_every_control_takes_our_nightly_pool_and_forks_take_hosted(self):
         self.assertEqual(control_route_failures(DOC), {})

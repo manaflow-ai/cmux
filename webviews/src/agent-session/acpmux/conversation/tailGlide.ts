@@ -555,7 +555,7 @@ export function createTailGlide(): TailGlide {
         gliding.forEach((part, index) => (part.start += drawn[index]! - drawnY(part.row)));
       }
       // Out of the view, a row is drawn at its place at once: no glide plays where nobody sees it
-      // (Leo, 2026-11-22: "some bullshit ABOVE folds...? and plays an animation!?"). Uses the drawn box
+      // (Leo, 2026-11-22: "some nonsense ABOVE folds...? and plays an animation!?"). Uses the drawn box
       // now and where its glide would start; a row whose span misses the view glides for no one. One
       // view read and one box read per moving row.
       const shown = readView?.();

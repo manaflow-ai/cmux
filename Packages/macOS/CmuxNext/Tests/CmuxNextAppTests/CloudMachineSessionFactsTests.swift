@@ -6,7 +6,7 @@ import Foundation
 import Observation
 import Testing
 
-/// Leo, 2026-11-29: "damn weren't we migrating more shit off the main thread we'd better keep hill climbing that as well as just
+/// Leo, 2026-11-29: "weren't we migrating more stuff off the main thread we'd better keep hill climbing that as well as just
 /// generally finding more efficiency wins where we can fundamentally". A session keeps its record's facts (one Rust round trip a
 /// record, not one a read); `allows` answers as the record's own rules do, follows a new record, and still wakes its observers.
 @MainActor @Suite struct CloudMachineSessionFactsTests {
