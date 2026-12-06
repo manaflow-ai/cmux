@@ -53,11 +53,13 @@ struct HomeActionCardCaptureTests {
                                           createdAt: base, updatedAt: base, readCursors: [:], readCursorTimes: [:])
         var core = ProjectionCore(me: me)
         let (conv, w) = core.install(ConversationID("conv_capture"), items: items, summary: summary)
-        let frame = NSRect(x: 0, y: 0, width: 620, height: 260)
+        let frame = NSRect(x: 0, y: 0, width: 620, height: 340)
         let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let controller = ChatController(host: HostView(frame: frame), wake: NoWake())
+        // An offscreen window has no display link: run frame work at once.
+        controller.nextFrame = { $0() }
         window.contentView = controller.host
         controller.install(conv, windowStart: w.start, total: w.total)
         settle(controller)
@@ -70,6 +72,20 @@ struct HomeActionCardCaptureTests {
         controller.demo?.collection.layoutIfNeeded()
         controller.host.displayIfNeeded()
         CATransaction.flush()
+    }
+
+    /// Lets the off-main row measures and row bitmaps land: yields to the main queue until the picture stops
+    /// changing (or a bounded number of turns).
+    private func landed(_ controller: ChatController) async throws {
+        var last = try picture(controller.host).dataProvider?.data as Data?
+        var still = 0
+        for _ in 0..<4_000 where still < 40 {
+            await Task.yield()
+            settle(controller)
+            let now = try picture(controller.host).dataProvider?.data as Data?
+            still = now == last ? still + 1 : 0
+            last = now
+        }
     }
 
     /// The first point (scan order) on the card.
@@ -122,14 +138,16 @@ struct HomeActionCardCaptureTests {
         #expect(CGImageDestinationFinalize(dest), "\(name) not written")
     }
 
-    @Test func beforeAndAfter() throws {
+    @Test func beforeAndAfter() async throws {
         for (dark, look) in [(true, "dark"), (false, "light")] {
             CustomRows.unregister(HomeActionCardRowProvider.kind)
             let (beforeWindow, before) = controller(dark: dark)
+            try await landed(before)
             try write([picture(before.host)], to: "before-\(look).png", type: .png)
             withExtendedLifetime(beforeWindow) {}
             HomeActionCardRowProvider.install()
             let (afterWindow, after) = controller(dark: dark)
+            try await landed(after)
             #expect(cardPoint(after) != nil, "no card in the \(look) transcript")
             try write([picture(after.host)], to: "after-\(look).png", type: .png)
             withExtendedLifetime(afterWindow) {}
@@ -153,6 +171,7 @@ struct HomeActionCardCaptureTests {
         let client = HomeDevBuildClient(base: base)
         client.openLink = { _ in Issue.record("the card opened a link") }
         let (window, controller) = controller(dark: true)
+        try await landed(controller)
         let p = try #require(cardPoint(controller), "no card drawn")
         var frames: [CGImage] = [try picture(controller.host)]
         var delays: [Double] = [1.2]

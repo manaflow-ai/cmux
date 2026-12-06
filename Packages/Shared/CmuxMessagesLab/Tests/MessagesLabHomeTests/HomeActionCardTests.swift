@@ -285,6 +285,12 @@ import Testing
         var samples: [Double] = []
         for i in 0..<1_000 {
             card.state = states[checked: i % states.count] ?? .init()
+            if card.state.phase == .downloading {
+                // A live download: a new percent each time (no state repeats, as each whole percent redraws).
+                card.state.percent = i % 101
+                card.state.receivedBytes = Int64(i % 101) * 3_660_000
+                card.state.totalBytes = 366_000_000
+            }
             card.style = i % 2 == 0 ? .card : .button
             let t0 = DispatchTime.now().uptimeNanoseconds
             renderer.draw(card, in: ctx, origin: .zero, width: 380, dark: i % 4 < 2)

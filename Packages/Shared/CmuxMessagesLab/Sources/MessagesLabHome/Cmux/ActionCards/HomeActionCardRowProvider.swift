@@ -7,13 +7,36 @@ import os
 /// (the specular edge), a soft shadow, and controls that are small-radius rectangles (never
 /// capsules). The progress is the button's fill, so the eye stays on the one control.
 ///
-/// The provider is stateless: every state is in the payload (``HomeActionCardState``), which
-/// ``HomeProjection`` replaces as the opener reports, so each whole percent redraws one row.
+/// Every state is in the payload (``HomeActionCardState``), which ``HomeProjection`` replaces as the
+/// opener reports, so each whole percent redraws one row. What does not change with the state (the glass,
+/// shadow, glyph tile, title, button body) is drawn once per card shape into a cached plate; a redraw is the
+/// plate, the progress fill and two short lines of text.
 final class HomeActionCardRowProvider: TranscriptCustomRowProvider {
     static let kind = "cmux.actionCard"
 
     /// The glass's gradients and glyph bitmaps, made once for this provider (row bitmaps draw on many threads).
     let glass = HomeGlass()
+    /// Byte counts for the download line (formatting is thread safe; one formatter, not one per call).
+    private let bytes: ByteCountFormatter = {
+        let f = ByteCountFormatter()
+        f.countStyle = .file
+        return f
+    }()
+
+    /// What a plate depends on: the look, the size, the appearance, the device scale, the ink and the
+    /// words and glyphs that do not change with the percent.
+    private struct PlateKey: Hashable {
+        var style: HomeActionCardStyle
+        var width: Int
+        var dark: Bool
+        var scale: Int
+        var ink: Int
+        var title: String
+        var glyph: String
+        var dot: Int
+    }
+    // Lock carve-out: plates are made once and read from the row bitmap threads.
+    private let plates = OSAllocatedUnfairLock<[PlateKey: CGImage]>(initialState: [:])
 
     @MainActor static func install() {
         if CustomRows.provider(kind) == nil { CustomRows.register(HomeActionCardRowProvider()) }
@@ -40,8 +63,8 @@ final class HomeActionCardRowProvider: TranscriptCustomRowProvider {
         card.pullRequest.map(CmuxStrings.actionCardDevBuildPR) ?? CmuxStrings.actionCardDevBuild
     }
 
-    /// What the state line says ("Downloading 37% · 129 MB of 349 MB").
-    static func status(_ s: HomeActionCardState) -> String? {
+    /// What the state line says ("Downloading 37% · 129 MB / 349 MB").
+    static func status(_ s: HomeActionCardState, bytes: ByteCountFormatter? = nil) -> String? {
         switch s.phase {
         case .unknown: return nil
         case .absent: return CmuxStrings.actionCardAbsent
@@ -51,8 +74,8 @@ final class HomeActionCardRowProvider: TranscriptCustomRowProvider {
             var line = CmuxStrings.actionCardDownloading
             if let p = s.percent { line += " \(p)%" }
             if let r = s.receivedBytes, let t = s.totalBytes, t > 0 {
-                line += " \u{00B7} " + ByteCountFormatter.string(fromByteCount: r, countStyle: .file) + " / "
-                    + ByteCountFormatter.string(fromByteCount: t, countStyle: .file)
+                func text(_ n: Int64) -> String { bytes?.string(fromByteCount: n) ?? ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+                line += " \u{00B7} " + text(r) + " / " + text(t)
             }
             return line
         case .preparing: return CmuxStrings.actionCardPreparing
@@ -127,75 +150,134 @@ final class HomeActionCardRowProvider: TranscriptCustomRowProvider {
         draw(card, in: ctx, origin: rect.origin, width: rect.width, dark: context.isDark)
     }
 
-    /// Draws `card` with its top-left at `origin` in a y-down context. Pure but for the glass's caches; any thread.
+    /// Draws `card` with its top-left at `origin` in a y-down context: the cached plate, then what the state
+    /// changes. Any thread.
     func draw(_ card: HomeActionCard, in ctx: CGContext, origin: CGPoint, width: CGFloat, dark: Bool) {
         let l = Self.layout(card.style, width: width)
-        let shape = l.card.offsetBy(dx: origin.x, dy: origin.y)
         // The transcript's own ink when it draws in this look; a gallery cell of the other look gets a plain one.
         let ink = Fixture.lightAppearance == !dark ? Fixture.incomingText : NSColor(white: dark ? 0.92 : 0.12, alpha: 1)
-        glass.panel(ctx, shape, radius: l.radius, dark: dark)
-        switch card.style {
-        case .card: drawCard(card, ctx, l, origin: origin, ink: ink, dark: dark)
-        case .button: drawButton(card, ctx, l, origin: origin, ink: ink, dark: dark)
+        let device = ctx.userSpaceToDeviceSpaceTransform
+        let scale = CrashGuard.int(hypot(device.a, device.b).rounded(), in: 1...8)
+        if let plate = plate(card, l, ink: ink, dark: dark, scale: scale) {
+            ctx.saveGState()
+            ctx.translateBy(x: origin.x, y: origin.y + l.size.height)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.interpolationQuality = .none
+            ctx.draw(plate, in: CGRect(origin: .zero, size: l.size))
+            ctx.restoreGState()
         }
+        let box = l.card.offsetBy(dx: origin.x, dy: origin.y)
+        switch card.style {
+        case .card:
+            let button = l.button.offsetBy(dx: origin.x, dy: origin.y)
+            if let p = Self.progress(card.state) { glass.fill(ctx, button, radius: 9, fraction: p, dark: dark) }
+            let textX = box.minX + 58, detailX = textX + (HomeGlass.statusDot(card.state.phase) == nil ? 0 : 10)
+            let quiet = !card.state.isBusy && card.state.phase != .failed
+            // Quiet: "tag · state". Working or failed: the state alone, so the percent or the reason shows.
+            let detail = quiet ? [card.id, Self.status(card.state)].compactMap { $0 }.joined(separator: " \u{00B7} ")
+                : Self.status(card.state, bytes: bytes) ?? ""
+            let room = max(20, button.minX - 10 - detailX)
+            Self.text(detail, font: Self.detailFont, color: ink.withAlphaComponent(0.6), x: detailX, baseline: box.minY + 42,
+                      maxWidth: room, cut: quiet ? .middle : .end, in: ctx)
+            let font = Self.buttonFont
+            Self.text(Self.buttonTitle(card.state), font: font, color: ink, centerX: button.midX,
+                      baseline: button.midY + (font.ascender + font.descender) / 2, maxWidth: button.width - 8, in: ctx)
+        case .button:
+            if let p = Self.progress(card.state) { glass.fill(ctx, box, radius: l.radius, fraction: p, dark: dark) }
+            let titleFont = Self.titleFont
+            let lead: String = switch card.state.phase {
+            case .downloading: CmuxStrings.actionCardDownloading + " \(card.state.percent ?? 0)%"
+            case .unknown, .absent, .installed: card.label.isEmpty ? CmuxStrings.actionCardOpen : card.label
+            default: Self.status(card.state) ?? card.label
+            }
+            let x = box.minX + 38
+            Self.text(lead, font: titleFont, color: ink, x: x, baseline: box.midY + (titleFont.ascender + titleFont.descender) / 2,
+                      maxWidth: max(20, box.maxX - 12 - Self.trailingWidth(card, box) - 10 - x), cut: .end, in: ctx)
+        }
+    }
+
+    /// The card's fixed part at its size, made once (glass, shadow, glyph, title, the button body).
+    private func plate(_ card: HomeActionCard, _ l: Layout, ink: NSColor, dark: Bool, scale: Int) -> CGImage? {
+        let rgb = ink.usingColorSpace(.sRGB) ?? ink
+        func byte(_ v: CGFloat) -> Int { CrashGuard.int(v * 255, in: 0...255) }
+        let glyph: String = switch (card.style, card.state.phase) {
+        case (.card, .failed): "exclamationmark.triangle.fill"
+        case (.card, _): "shippingbox.fill"
+        case (.button, .ready): "arrow.up.forward.app.fill"
+        case (.button, .failed): "arrow.clockwise"
+        case (.button, _): "play.fill"
+        }
+        let dot = switch card.state.phase { case .ready: 1; case .failed: 2; default: 0 }
+        let key = PlateKey(style: card.style, width: CrashGuard.int((l.size.width * 2).rounded(), in: 0...100_000), dark: dark,
+                           scale: scale, ink: byte(rgb.redComponent) << 24 | byte(rgb.greenComponent) << 16
+                            | byte(rgb.blueComponent) << 8 | byte(rgb.alphaComponent),
+                           title: card.style == .card ? Self.title(card) : card.pullRequest.map { "#\($0)" } ?? card.id,
+                           glyph: glyph, dot: dot)
+        if let cached = plates.withLock({ $0[key] }) { return cached }
+        let px = (width: CrashGuard.int((l.size.width * CGFloat(scale)).rounded(.up), in: 0...16_384),
+                  height: CrashGuard.int((l.size.height * CGFloat(scale)).rounded(.up), in: 0...16_384))
+        guard px.width > 0, px.height > 0,
+              let ctx = CGContext(data: nil, width: px.width, height: px.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)
+        else { return nil }
+        // y-down points, like the row bitmap.
+        ctx.translateBy(x: 0, y: CGFloat(px.height))
+        ctx.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+        let box = l.card
+        glass.panel(ctx, box, radius: l.radius, dark: dark)
+        switch card.style {
+        case .card:
+            let tile = CGRect(x: box.minX + 11, y: box.midY - 18, width: 36, height: 36)
+            glass.tile(ctx, tile, radius: 10, dark: dark)
+            glass.symbol(ctx, glyph, in: tile, pointSize: 15, color: ink.withAlphaComponent(0.9))
+            let textX = tile.maxX + 11
+            Self.text(key.title, font: Self.titleFont, color: ink, x: textX, baseline: box.minY + 25,
+                      maxWidth: max(20, l.button.minX - 10 - textX), cut: .end, in: ctx)
+            if let color = HomeGlass.statusDot(card.state.phase) {
+                ctx.setFillColor(color.cgColor)
+                ctx.fillEllipse(in: CGRect(x: textX, y: box.minY + 37.5, width: 6, height: 6))
+            }
+            glass.button(ctx, l.button, radius: 9, dark: dark, progress: nil)
+        case .button:
+            glass.symbol(ctx, glyph, in: CGRect(x: box.minX + 12, y: box.midY - 9, width: 18, height: 18), pointSize: 13, color: ink)
+            let font = Self.detailFont, w = Self.trailingWidth(card, box)
+            Self.text(key.title, font: font, color: ink.withAlphaComponent(0.55), x: box.maxX - 12 - w,
+                      baseline: box.midY + (Self.titleFont.ascender + Self.titleFont.descender) / 2, maxWidth: w, cut: .middle, in: ctx)
+        }
+        guard let image = ctx.makeImage() else { return nil }
+        plates.withLock { if $0.count >= 64 { $0.removeAll() }; $0[key] = image }
+        return image
     }
 
     private static var titleFont: NSFont { HomeFonts.system(ofSize: 13, weight: .semibold) }
     private static var detailFont: NSFont { HomeFonts.system(ofSize: 11) }
     private static let buttonFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
 
-    private func drawCard(_ card: HomeActionCard, _ ctx: CGContext, _ l: Layout, origin: CGPoint, ink: NSColor, dark: Bool) {
-        let box = l.card.offsetBy(dx: origin.x, dy: origin.y)
-        // The glyph tile: a smaller glass square with the build glyph.
-        let tile = CGRect(x: box.minX + 11, y: box.midY - 18, width: 36, height: 36)
-        glass.tile(ctx, tile, radius: 10, dark: dark)
-        glass.symbol(ctx, card.state.phase == .failed ? "exclamationmark.triangle.fill" : "shippingbox.fill",
-                         in: tile, pointSize: 15, color: ink.withAlphaComponent(0.9))
-        let button = l.button.offsetBy(dx: origin.x, dy: origin.y)
-        let textX = tile.maxX + 11
-        let room = max(20, button.minX - 10 - textX)
-        TextDraw.line(HomeFileCard.truncated(Self.title(card), font: Self.titleFont, width: room, keepExtension: false), font: Self.titleFont,
-                      color: ink, x: textX, baseline: box.minY + 25, in: ctx)
-        var detailX = textX
-        if let dot = HomeGlass.statusDot(card.state.phase) {
-            ctx.setFillColor(dot.cgColor)
-            ctx.fillEllipse(in: CGRect(x: detailX, y: box.minY + 37.5, width: 6, height: 6))
-            detailX += 10
-        }
-        let detail = [card.id, Self.status(card.state)].compactMap { $0 }.joined(separator: " \u{00B7} ")
-        TextDraw.line(HomeFileCard.truncated(detail, font: Self.detailFont, width: room - (detailX - textX), keepExtension: false), font: Self.detailFont,
-                      color: ink.withAlphaComponent(0.6), x: detailX, baseline: box.minY + 42, in: ctx)
-        glass.button(ctx, button, radius: 9, dark: dark, progress: Self.progress(card.state))
-        let word = Self.buttonTitle(card.state)
-        let font = Self.buttonFont
-        TextDraw.line(word, font: font, color: ink, x: button.midX - TextDraw.width(word, font: font) / 2,
-                      baseline: button.midY + (font.ascender + font.descender) / 2, in: ctx)
+    /// The Button look's trailing label width ("#74371", or the tag), at most 40% of the button.
+    private static func trailingWidth(_ card: HomeActionCard, _ box: CGRect) -> CGFloat {
+        min(TextDraw.width(card.pullRequest.map { "#\($0)" } ?? card.id, font: detailFont), box.width * 0.4)
     }
 
-    private func drawButton(_ card: HomeActionCard, _ ctx: CGContext, _ l: Layout, origin: CGPoint, ink: NSColor, dark: Bool) {
-        let box = l.card.offsetBy(dx: origin.x, dy: origin.y)
-        if let p = Self.progress(card.state) { glass.fill(ctx, box, radius: l.radius, fraction: p, dark: dark) }
-        let glyph = CGRect(x: box.minX + 12, y: box.midY - 9, width: 18, height: 18)
-        let symbol: String = switch card.state.phase {
-        case .ready: "arrow.up.forward.app.fill"
-        case .failed: "arrow.clockwise"
-        default: "play.fill"
+    /// One line of text in a y-down context, cut to `maxWidth` with an ellipsis in one pass (one line build,
+    /// plus one more only when it does not fit). Centred on `centerX` when given, else from `x`.
+    private static func text(_ s: String, font: NSFont, color: NSColor, x: CGFloat = 0, centerX: CGFloat? = nil, baseline: CGFloat,
+                             maxWidth: CGFloat, cut: CTLineTruncationType = .end, in ctx: CGContext) {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        var line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: attributes))
+        var width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        if width > maxWidth {
+            let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attributes))
+            if let cutLine = CTLineCreateTruncatedLine(line, Double(maxWidth), cut, token) {
+                line = cutLine
+                width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            }
         }
-        glass.symbol(ctx, symbol, in: glyph, pointSize: 13, color: ink)
-        let titleFont = Self.titleFont, detailFont = Self.detailFont
-        let baseline = box.midY + (titleFont.ascender + titleFont.descender) / 2
-        let lead: String = switch card.state.phase {
-        case .downloading: CmuxStrings.actionCardDownloading + " \(card.state.percent ?? 0)%"
-        case .unknown, .absent, .installed: card.label.isEmpty ? CmuxStrings.actionCardOpen : card.label
-        default: Self.status(card.state) ?? card.label
-        }
-        let trailing = card.pullRequest.map { "#\($0)" } ?? card.id
-        let trailingWidth = min(TextDraw.width(trailing, font: detailFont), box.width * 0.4)
-        let room = max(20, box.maxX - 12 - trailingWidth - 10 - (glyph.maxX + 8))
-        TextDraw.line(HomeFileCard.truncated(lead, font: titleFont, width: room, keepExtension: false), font: titleFont, color: ink,
-                      x: glyph.maxX + 8, baseline: baseline, in: ctx)
-        TextDraw.line(HomeFileCard.truncated(trailing, font: detailFont, width: trailingWidth, keepExtension: false), font: detailFont,
-                      color: ink.withAlphaComponent(0.55), x: box.maxX - 12 - trailingWidth, baseline: baseline, in: ctx)
+        ctx.saveGState()
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        ctx.textPosition = CGPoint(x: centerX.map { $0 - width / 2 } ?? x, y: baseline)
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
     }
 
     /// The button's fill fraction while a download or prepare runs.
