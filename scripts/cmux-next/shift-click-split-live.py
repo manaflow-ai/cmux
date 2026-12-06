@@ -11,7 +11,7 @@ own mouse handlers. Checks:
   1. Shift-click on a link opens it in a new split right of the terminal (one pane becomes two,
      the right one shows the page), recorded as `browser-split:`;
   2. a second Shift-click reuses that split: a tab there, never a third pane;
-  3. Shift-click on plain text opens nothing (it stays a selection);
+  3. Shift-click off any link (an empty row) opens nothing (it stays a selection);
   4. Shift-click on a link in an agent chat goes the same way (`browser-split:`);
   5. Open Link in Split Right (`browser.link.openInSplit`, the menu row, palette and CLI) from the
      terminal lands in the same right pane.
@@ -107,8 +107,9 @@ def row_of(text):
 
 
 def shift_click(text):
-    """Shift-hover (the link filter answers), then a Shift-click on column 4 of the row that shows `text`."""
-    row = row_of(text)
+    """Shift-hover (the link filter answers), then a Shift-click on column 4 of the row that shows `text`
+    (an int: that viewport row)."""
+    row = text if isinstance(text, int) else row_of(text)
     check(row is not None, f"the terminal shows {text!r}")
     rpc("debug.terminal.links", {"clear": True})
     for _ in range(2):
@@ -116,6 +117,7 @@ def shift_click(text):
         time.sleep(0.5)  # test harness: the filter's off-main answer and the pointer sent again
     reply = rpc("debug.terminal.links", {"tab": TERMINAL, "click": [4, row], "keys": ["shift"]})
     safe_print(f"shift-click row {row} ({text}): hovered={reply.get('hovered')!r}", flush=True)
+    shift_click.hovered = reply.get("hovered")
     time.sleep(1.5)  # sleep-ok: observation window; the open runs after the click returns
     return rpc("debug.terminal.links").get("opened") or []
 
@@ -207,8 +209,11 @@ try:
     snap("2-second-shift-click")
 
     # 3. Shift-click on plain text opens nothing.
-    opened = shift_click("plain words here")
-    check(opened == [], f"Shift-click on plain text opens nothing ({opened})")
+    # An empty row well below the output: the shell's redraws after the split move the printed lines, and
+    # the text this script reads lags the screen, so a text row could be a link by the time of the click.
+    opened = shift_click(30)
+    check(shift_click.hovered is None, f"no link under the pointer on the empty row ({shift_click.hovered!r})")
+    check(opened == [], f"Shift-click off any link opens nothing ({opened})")
     check(len(panes()) == 2, f"plain text adds no pane ({len(panes())})")
     snap("3-plain-text")
 
