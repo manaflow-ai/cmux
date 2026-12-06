@@ -37,8 +37,14 @@ fn records(events: &[Value]) -> Vec<(u64, String, Value)> {
 }
 
 /// A chat of `TURNS` long turns and a short last one on a daemon with `source_vars`, moved to one
-/// with `target_vars` by `acpmux session move` with `ACPMUX_MOVE_HISTORY_LATER=1`.
-async fn moved(tag: &str, source_vars: &[(&str, &str)], target_vars: &[(&str, &str)]) -> Moved {
+/// with `target_vars` by `acpmux session move` with `history_later_env` (`None` leaves
+/// `ACPMUX_MOVE_HISTORY_LATER` unset so the default applies).
+async fn moved_with_env(
+    tag: &str,
+    source_vars: &[(&str, &str)],
+    target_vars: &[(&str, &str)],
+    history_later_env: Option<&str>,
+) -> Moved {
     let policy = "approve-all";
     let target = Daemon::with_env(&format!("{tag}t"), None, json!({}), target_vars, policy).await;
     let source =
@@ -64,8 +70,11 @@ async fn moved(tag: &str, source_vars: &[(&str, &str)], target_vars: &[(&str, &s
         )
         .env("ACPMUX_HOME", &source.home)
         .env("ACPMUX_SOCKET", &source.socket)
-        .env("ACPMUX_MOVE_HISTORY_LATER", "1")
+        .env_remove("ACPMUX_MOVE_HISTORY_LATER")
         .kill_on_drop(true);
+    if let Some(value) = history_later_env {
+        command.env("ACPMUX_MOVE_HISTORY_LATER", value);
+    }
     let out = tokio::time::timeout(Duration::from_secs(90), command.output())
         .await
         .expect("session move completed")
@@ -80,6 +89,11 @@ async fn moved(tag: &str, source_vars: &[(&str, &str)], target_vars: &[(&str, &s
     assert_eq!(receipt["moves"][0]["moved"], true, "{receipt}");
     assert_eq!(receipt["moves"][0]["targetSessionId"], id.as_str(), "{receipt}");
     Moved { source, target, id, before, stderr }
+}
+
+/// Default `acpmux session move` (`ACPMUX_MOVE_HISTORY_LATER` unset: on by default).
+async fn moved(tag: &str, source_vars: &[(&str, &str)], target_vars: &[(&str, &str)]) -> Moved {
+    moved_with_env(tag, source_vars, target_vars, None).await
 }
 
 /// The target's log holds every record the source held before the move, at its seq, as it was;
@@ -173,6 +187,15 @@ async fn a_history_later_move_to_an_older_target_moves_whole() {
 #[tokio::test]
 async fn a_history_later_move_from_an_older_source_moves_whole() {
     let moved = moved("hls", &[(HIDE, LATER)], &[]).await;
+    assert!(!moved.stderr.contains("history arrived"), "{}", moved.stderr);
+    let there = whole_on_the_target(&moved).await;
+    assert!(history_arrived(&there).is_none(), "no history followed");
+}
+
+/// Both sides new, with `ACPMUX_MOVE_HISTORY_LATER=0`: opts out cleanly to a whole move.
+#[tokio::test]
+async fn a_history_later_move_can_be_switched_off() {
+    let moved = moved_with_env("hl0", &[], &[], Some("0")).await;
     assert!(!moved.stderr.contains("history arrived"), "{}", moved.stderr);
     let there = whole_on_the_target(&moved).await;
     assert!(history_arrived(&there).is_none(), "no history followed");
