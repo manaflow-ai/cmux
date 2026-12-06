@@ -497,6 +497,10 @@ public struct RootView: View {
         log.info("Stack teams: \(teams.count, privacy: .public)")
         // The review demo account keeps its demo space (accountChanged).
         guard !auth.isReviewDemo else { return }
+        #if DEBUG
+        // The mock account on the live path (MockLive) keeps the team MockLive gave it: Stack lists none.
+        if live != nil, auth.isMock { return }
+        #endif
         if let live {
             // Live: Macs come from the cmux-next-ios service, never the samples. An
             // account with no team uses its personal space, once that is known.

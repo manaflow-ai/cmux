@@ -1,5 +1,6 @@
 // DEBUG only: mock mode's account on the real live path, with faults, for the in-action states report.
 #if os(iOS) && DEBUG
+import CmuxMobileChief
 import CmuxMobileLive
 import CmuxMobileModel
 import CmuxMobileTransport
@@ -18,6 +19,7 @@ import Foundation
 ///   and every redial hangs / connects, drops, fails for a while and comes back / takes N seconds.
 /// - `svc=hang|fail|delete-fail`: the cmux service never answers / answers 503 (to everything, or to removals).
 /// - `chief=fail`: the Mac's Home list channel does not open.
+/// - `folders=garbage`: the Mac's folder answers are not its JSON.
 /// - `macs=offline|asleep|quit|teammate|none|two`: the Mac Studio is offline (with that reason), is a
 ///   teammate's, the team has no Macs, or the MacBook Pro is online too.
 /// - `daemon=mute|empty|starting|restoring`: the Mac's daemon answers nothing / lists no workspaces / is still starting.
@@ -38,6 +40,12 @@ enum MockLive {
     /// The coordinator for mock mode's account, or nil when no fault asked for it.
     static func coordinator(store: AppStore) -> LiveCoordinator? {
         guard let mode = MockFaults.mode("live") else { return nil }
+        // The account's data comes from the live path alone, as a live account's does.
+        store.teams = []
+        store.activeTeamID = ""
+        store.workspaces = []
+        // `chief=fail`: Home's rows kept from an earlier read (its cache), so the failed read shows over them.
+        if MockFaults.mode("chief") == "fail" { MacHomeFeed.shared.seedKeptRowsForDemo(count: 8, macID: studio) }
         let directory = FileManager.default.temporaryDirectory.appending(path: "mock-live-\(UUID().uuidString)")
         let snapshots = LiveSnapshotStore(directory: directory)
         if mode != "fresh" {
@@ -228,6 +236,16 @@ final class MockLiveLink: MacLink, @unchecked Sendable {
         case "auth":
             channel = MockLiveChannel(id: id) { _ in [] }
             MockLivePairing.run(on: channel)
+        case "version":
+            // The Mac's host: link protocol 2, and it serves folders.
+            channel = MockLiveChannel(id: id) { _ in [] }
+            channel.push(Data(#"{"link":2,"hostd":"0.9","capabilities":["folders-v1","folders-switch-v1"]}"#.utf8))
+            channel.end(nil)
+        case "folders" where MockFaults.mode("folders") == "garbage":
+            // `folders=garbage`: the Mac answers a folder op with a frame that is not its JSON.
+            channel = MockLiveChannel(id: id) { _ in [] }
+            channel.push(Data("<<not json>>".utf8))
+            channel.end(nil)
         case "chief" where MockFaults.mode("chief") == "fail":
             // The Mac's Home list does not open (`chief=fail`).
             throw LinkError(code: "closed", message: "The Mac closed the channel")

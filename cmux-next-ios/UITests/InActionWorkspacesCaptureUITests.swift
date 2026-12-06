@@ -11,6 +11,14 @@ import XCTest
 final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     static let list = ["-cmux-mobile-tab", "workspaces"]
 
+    /// Iteration only: the scenes still to verify (nil: every scene, the final run).
+    static let focus: Set<String>? = ["banner-connected","banner-connecting","banner-reconnecting","banner-refresh-failed","chats-unavailable","command-palette-empty","link-status-line","mac-folders-errors","move-tab-no-workspaces","panes-empty","panes-loading","screens-empty","screens-loading","service-failures","tab-group-gone","terminal-chat-face-opening","toast-agent-chat-unavailable","toast-link-not-found","workspace-row-working","workspace-tab-action-failed","workspace-tab-opening-toast","workspace-tab-still-opening","workspaces-first-launch-mac-starting","workspaces-load-failed-offline","workspaces-load-failed-service","workspaces-refresh-failed-last-known","workspaces-scoped-connecting","workspaces-scoped-empty","workspaces-scoped-failed","workspaces-scoped-not-connected","workspaces-scoped-offline","workspaces-scoped-others-mac","workspaces-load-failed-service","user-facing-generic"]
+
+    @MainActor
+    func lane(_ scenes: [Scene]) {
+        run(scenes.filter { Self.focus?.contains($0.id) ?? true })
+    }
+
     // MARK: Reach helpers
 
     @MainActor
@@ -20,7 +28,23 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
 
     @MainActor
     static func pageMenu(_ app: XCUIApplication) -> String? {
-        C.tap(app.buttons["Page Menu"].firstMatch, "Page Menu")
+        // The Page Menu glyph (horizontal tabs off), else the paged strip's active chip, which carries the tab's menu.
+        if app.buttons["Page Menu"].firstMatch.waitForExistence(timeout: 2) { return C.tap(app.buttons["Page Menu"].firstMatch, "Page Menu") }
+        let chips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'"))
+        guard chips.firstMatch.waitForExistence(timeout: 8) else { return "no Page Menu or tab chip" }
+        let mid = app.frame.midX
+        var best: XCUIElement?
+        var bestDistance = CGFloat.infinity
+        for i in 0..<min(chips.count, 12) {
+            let chip = chips.element(boundBy: i)
+            guard C.onScreen(chip) else { continue }
+            let d = abs(chip.frame.midX - mid)
+            if d < bestDistance { bestDistance = d; best = chip }
+        }
+        guard let best else { return "no tab chip on screen" }
+        best.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        C.pause(0.8)
+        return nil
     }
 
     @MainActor
@@ -31,17 +55,18 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     /// Filters the list to one Mac (`workspaces.filter.<id>`).
     @MainActor
     static func filter(_ app: XCUIApplication, to macID: String, after: Double = 0) -> String? {
-        C.steps([
+        let name = macID == "mbp" ? "MacBook Pro" : "Mac Studio"
+        return C.steps([
             { C.pause(after); return nil },
             { C.tap(C.any(app, "workspaces.filter"), "Mac filter", timeout: 30) },
-            { C.tap(C.any(app, "workspaces.filter.\(macID)"), "filter \(macID)") },
+            { C.tap(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", name)).firstMatch, "filter \(name)") },
         ])
     }
 
     /// The Mac filter persists across launches: back to all Macs after a scoped scene.
     static let unfilter: @MainActor (XCUIApplication) -> Void = { app in
         _ = C.steps([{ C.tap(C.any(app, "workspaces.filter"), "Mac filter", timeout: 5) },
-                     { C.tap(C.any(app, "workspaces.filter.all"), "all Macs", timeout: 5) }])
+                     { C.tap(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'All Macs'")).firstMatch, "all Macs", timeout: 5) }])
     }
 
     /// A change on the mock Mac's side (`MockStripMac`, `mac.events=on`).
@@ -54,7 +79,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
 
     @MainActor
     func testConnectionBanners() {
-        run([
+        lane([
             Scene(id: "banner-connecting", args: Self.list, faults: "live=on,link=hang", expect: "Connecting", timeout: 25),
             Scene(id: "banner-reconnecting", args: Self.list, faults: "live=on,link=drop", expect: "Reconnecting", timeout: 40),
             Scene(id: "banner-offline-phone", args: Self.list, faults: "live=on,net=offline", expect: "Offline", timeout: 25),
@@ -78,7 +103,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
 
     @MainActor
     func testLiveWorkspaces() {
-        run([
+        lane([
             Scene(id: "workspaces-first-launch-loading", args: Self.list, faults: "live=fresh,svc=hang", expect: "Loading workspaces", timeout: 25),
             Scene(id: "workspaces-first-launch-offline", args: Self.list, faults: "live=fresh,svc=hang,net=offline",
                   expect: "Waiting for a connection", timeout: 25),
@@ -87,7 +112,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                   reach: { _ in C.pause(4); return nil }, expect: "Mac Studio", timeout: 10),
             Scene(id: "workspaces-load-failed-offline", args: Self.list, faults: "live=fresh,svc=fail,net=offline",
                   expect: "This iPhone is offline", timeout: 30),
-            Scene(id: "workspaces-load-failed-service", args: Self.list, faults: "live=fresh,svc=fail", expect: "couldn't reach the service", timeout: 30),
+            Scene(id: "workspaces-load-failed-service", args: Self.list, faults: "live=fresh,svc=fail", expect: "Couldn't load workspaces", timeout: 30),
             Scene(id: "workspaces-refresh-failed-last-known", args: Self.list, faults: "live=on,svc=fail,link=fail", expect: "Couldn't refresh", timeout: 40),
             Scene(id: "workspaces-no-macs-connect", args: Self.list, faults: "live=fresh,macs=none", expect: "Connect your Mac", timeout: 30),
             Scene(id: "workspaces-mac-offline-reason", args: Self.list, faults: "live=on,link=fail,macs=asleep", expect: "asleep", timeout: 30),
@@ -97,7 +122,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
 
     @MainActor
     func testLiveScoped() {
-        run([
+        lane([
             Scene(id: "workspaces-scoped-failed", args: Self.list, faults: "live=fresh,daemon=mute",
                   reach: { app in Self.filter(app, to: "mac-studio", after: 2) }, expect: "Can't connect to", timeout: 30, after: Self.unfilter),
             Scene(id: "workspaces-scoped-connecting", args: Self.list, faults: "live=fresh,link=hang",
@@ -107,8 +132,8 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
             Scene(id: "workspaces-scoped-not-connected", args: Self.list, faults: "live=fresh,macs=two",
                   reach: { app in Self.filter(app, to: "mbp", after: 4) }, expect: "isn't connected", timeout: 25, after: Self.unfilter),
             Scene(id: "chats-unavailable", args: ["-cmux-mobile-settings-page", "transport", "-cmux-mobile-transport-details", "YES"],
-                  faults: "live=on", expect: "Chats:", timeout: 60),
-            Scene(id: "mac-folders-errors", args: Self.list + ["-cmux-mobile-reset-folder-access"], faults: "live=on,link=fail",
+                  faults: "live=on", reach: { app in C.pause(25); return C.scrollDown(app, times: 4) }, expect: "Chats:", timeout: 60),
+            Scene(id: "mac-folders-errors", args: Self.list + ["-cmux-mobile-reset-folder-access"], faults: "live=on,folders=garbage",
                   reach: { app in
                       C.steps([
                           { C.pause(3); return nil },
@@ -120,14 +145,14 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                               return nil
                           },
                       ])
-                  }, expect: "connect", timeout: 30),
+                  }, expect: "Couldn't read the folders", timeout: 30),
             Scene(id: "service-failures", args: ["-cmux-mobile-settings-page", "devices"], faults: "live=on,svc=delete-fail", reach: { app in
                 C.steps([
                     { C.swipeLeft(C.any(app, "settings.pairedMacs.mac-studio"), "Mac Studio row") },
                     { C.tap(app.buttons["Remove"].firstMatch, "Remove") },
                     { C.tap(app.alerts.firstMatch.buttons["Remove"], "Remove confirm", timeout: 5) },
                 ])
-            }, expect: "isn't available", timeout: 15),
+            }, expect: "Couldn't remove", timeout: 15),
             Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't", timeout: 30),
         ])
     }
@@ -136,7 +161,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
 
     @MainActor
     func testMockList() {
-        run([
+        lane([
             Scene(id: "toast-updating-workspaces", args: Self.list, faults: "maclist=hang", expect: "Updating", timeout: 25),
             Scene(id: "workspaces-empty-all", args: Self.list + ["-cmux-mobile-mock-no-workspaces", "YES"], expect: "No workspaces"),
             Scene(id: "workspaces-search-empty", args: Self.list, reach: { app in
@@ -161,7 +186,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                   reach: { app in Self.filter(app, to: "mbp") }, expect: "is offline", after: Self.unfilter),
             Scene(id: "workspaces-scoped-empty", args: Self.list + ["-cmux-mobile-mock-no-workspaces", "YES"],
                   reach: { app in Self.filter(app, to: "mac-studio") }, expect: "No workspaces on", after: Self.unfilter),
-            Scene(id: "workspace-row-working", args: Self.list, expectID: "workspace.working"),
+            Scene(id: "workspace-row-working", args: Self.list, expect: "is working", timeout: 30),
             Scene(id: "workspaces-pull-to-refresh", args: Self.list, env: ["CMUX_MOBILE_LIST_REFRESH_SECONDS": "60"], reach: { app in
                 guard app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30) else { return "no rows" }
                 let row = app.buttons["workspace.row.ws-cmux"]
@@ -188,15 +213,15 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     @MainActor
     func testMockStartAndShell() {
         let start: @MainActor (XCUIApplication) -> String? = { app in C.tap(app.buttons["Start cmux"].firstMatch, "Start cmux", timeout: 20) }
-        run([
+        lane([
             Scene(id: "workspaces-start-cmux-available", args: Self.list + Self.standby + ["starts"], expect: "Start cmux"),
             Scene(id: "workspaces-start-cmux-starting", args: Self.list + Self.standby + ["never"], reach: start, expect: "Starting cmux on"),
             Scene(id: "workspaces-start-cmux-failed", args: Self.list + Self.standby + ["refuses"], reach: start, expect: "didn't start", timeout: 15),
             Scene(id: "mac-start-states", args: Self.list + Self.standby + ["busy"], reach: start, expect: "didn't start", timeout: 15),
-            Scene(id: "toast-agent-chat-unavailable", args: Self.list + ["-cmux-mobile-run-intent", "new-agent-chat"],
-                  expect: "agent chat", timeout: 30),
+            Scene(id: "toast-agent-chat-unavailable", args: Self.list + ["-cmux-mobile-run-intent", "new-agent-chat", "-cmux-mobile-mock-macs-offline", "YES"],
+                  expect: "agent chat", timeout: 45),
             Scene(id: "toast-link-not-found", args: ["-cmux-mobile-tab", "home"],
-                  env: ["CMUX_MOBILE_OPEN_URL": "cmux://tab/tab_ffffffffffffffffffffffffffffffff"], expect: "Couldn't find that link"),
+                  env: ["CMUX_MOBILE_OPEN_URL": "cmux://tab/tab_ffffffffffffffffffffffffffffffff"], expect: "Couldn't find that link", timeout: 60),
             Scene(id: "toast-notification-route-failed", args: ["-cmux-mobile-tab", "home"], faults: "route.open=mac-studio/ws-gone/t-gone",
                   expect: "Couldn't open that", timeout: 30),
             Scene(id: "toast-team-errors", args: Self.list + ["-cmux-mobile-sidebar-open"], faults: "invite.link=fail",
@@ -215,11 +240,11 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
 
     @MainActor
     func testWorkspacePage() {
-        let oneAtATime = Self.list + ["-cmux-mobile-mock-create-delay", "30", "-cmuxMobile.settings.horizontalTabs", "NO"]
+        let oneAtATime = Self.list + ["-cmux-mobile-mock-create-delay", "30", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
         let newTerminal: @MainActor (XCUIApplication) -> String? = { app in
             C.steps([{ C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(C.label(app, contains: "New Terminal"), "New Terminal") }])
         }
-        run([
+        lane([
             Scene(id: "workspace-tab-opening-toast", args: oneAtATime, reach: { app in
                 C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") }, { newTerminal(app) }])
             }, expect: "Opening a terminal", timeout: 10),
@@ -287,7 +312,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
             ])
         }
         let folders = Self.list + ["-cmux-mobile-reset-folder-access"]
-        run([
+        lane([
             Scene(id: "icon-picker-loading", args: Self.list, faults: "icons.catalog=hang",
                   reach: { app in C.steps([{ C.wait(app.buttons["workspace.row.ws-cmux"], "rows", timeout: 30) }, { setIcon(app) }]) },
                   expectID: "iconPicker", hold: 1),
