@@ -19,6 +19,7 @@ export type MinimapListViewProps = {
   marks: ReturnType<typeof usePromptMarks>;
   fallbackLabel: string;
   onJump: (index: number) => void;
+  onHoverTick: (index: number) => void;
   onFocusTick: (index: number) => void;
   onBlurTick: (index: number) => void;
   onScrollTop: (top: number) => void;
@@ -34,6 +35,7 @@ export function TimelineMinimapList({
   marks,
   fallbackLabel,
   onJump,
+  onHoverTick,
   onFocusTick,
   onBlurTick,
   onScrollTop,
@@ -72,6 +74,7 @@ export function TimelineMinimapList({
               data-focus-ring="tick"
               aria-label={slot.turn.prompt || fallbackLabel}
               onClick={() => onJump(slot.index)}
+              onPointerEnter={() => onHoverTick(slot.index)}
               onFocus={() => onFocusTick(slot.index)}
               onBlur={() => onBlurTick(slot.index)}
             >

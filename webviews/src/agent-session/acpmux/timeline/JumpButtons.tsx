@@ -1,5 +1,6 @@
 // Jump to latest and Jump up buttons built on cmux's ui/Button + ui/Tooltip with glass surface slots.
-import React, { useState } from "react";
+import type React from "react";
+import { useState, type ReactElement } from "react";
 import { useT } from "../i18n";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
@@ -18,6 +19,45 @@ import { useLiveGlyphTrigger } from "../conversation/thinkingGlyphModel";
 
 const JUMP_LATEST_SIZE = 32;
 
+const canMountGlassTooltip = () =>
+  typeof getComputedStyle === "function" && typeof requestAnimationFrame === "function";
+
+function wrapWithJumpTooltip(label: string, shown: boolean, button: ReactElement): ReactElement {
+  if (!canMountGlassTooltip()) return button;
+  return (
+    <Tooltip label={label} side="top" disabled={!shown}>
+      {button}
+    </Tooltip>
+  );
+}
+
+function dockLiftStyle(lift: number): React.CSSProperties | undefined {
+  return lift > 0 ? ({ "--acpmux-dock-space": `${lift}px` } as React.CSSProperties) : undefined;
+}
+
+function JumpWorkingMark({
+  working,
+  thinking,
+  glyphTrigger,
+}: {
+  working: boolean;
+  thinking: ReturnType<typeof useThinkingLook>;
+  glyphTrigger: ReturnType<typeof useLiveGlyphTrigger>;
+}) {
+  if (!working) return null;
+  if (thinking.jumpButton === "glyph" && thinking.glyph) {
+    return (
+      <ThinkingGlyph
+        className="cv-jump-glyph"
+        doc={thinking.glyph}
+        trigger={glyphTrigger}
+        size={thinking.glyphSize > 0 ? thinking.glyphSize : undefined}
+      />
+    );
+  }
+  return thinking.jumpButton === "dots" ? <JumpDots /> : null;
+}
+
 export function JumpToLatest({
   shown,
   working,
@@ -35,42 +75,35 @@ export function JumpToLatest({
   const [look] = useState(() => experimentArm(jumpPairLook));
   const thinking = useThinkingLook();
   const glyphTrigger = useLiveGlyphTrigger();
-  const glyph = working && thinking.jumpButton === "glyph" ? thinking.glyph : null;
-  const dots = working && (thinking.jumpButton === "dots" || glyph !== null);
   if (needsYou && needsYou.count > 0) return <NeedsYouPill {...needsYou} shown={shown} lift={lift} onJump={onJump} />;
+
   const label = t(working ? "transcript.jumpLatestWorking" : "transcript.jumpLatest");
   const lens = look === "lens";
+  const dots =
+    working && (thinking.jumpButton === "dots" || (thinking.jumpButton === "glyph" && thinking.glyph !== null));
+  const button = (
+    <Button
+      bare
+      ref={leaveOnScreenRef}
+      className={lens ? "ui-glass ui-glass-fisheye acpmux-jump-latest" : "ui-glass acpmux-jump-latest"}
+      data-look={look}
+      data-shown={shown ? "" : undefined}
+      data-working-dots={dots ? "" : undefined}
+      data-focus-ring="none"
+      style={dockLiftStyle(lift)}
+      aria-label={label}
+      inert={!shown}
+      onClick={(event) => onJump(event.currentTarget === document.activeElement)}
+    >
+      <Slot slot={jumpToBottomSlot} props={{ shown, working }} />
+      <JumpWorkingMark working={working} thinking={thinking} glyphTrigger={glyphTrigger} />
+      {look === "labeled" && <span className="acpmux-jump-latest__label">{t("transcript.jumpLatest")}</span>}
+    </Button>
+  );
   return (
     <>
       {lens && <FisheyeFilters size={JUMP_LATEST_SIZE} />}
-      <Tooltip label={label} side="top" disabled={!shown || typeof getComputedStyle !== "function"}>
-        <Button
-          bare
-          ref={leaveOnScreenRef}
-          className={lens ? "ui-glass ui-glass-fisheye acpmux-jump-latest" : "ui-glass acpmux-jump-latest"}
-          data-look={look}
-          data-shown={shown ? "" : undefined}
-          data-working-dots={dots ? "" : undefined}
-          data-focus-ring="none"
-          style={lift > 0 ? ({ "--acpmux-dock-space": `${lift}px` } as React.CSSProperties) : undefined}
-          aria-label={label}
-          inert={!shown}
-          onClick={(event) => onJump(event.currentTarget === document.activeElement)}
-        >
-          <Slot slot={jumpToBottomSlot} props={{ shown, working }} />
-          {glyph ? (
-            <ThinkingGlyph
-              className="cv-jump-glyph"
-              doc={glyph}
-              trigger={glyphTrigger}
-              size={thinking.glyphSize > 0 ? thinking.glyphSize : undefined}
-            />
-          ) : (
-            dots && <JumpDots />
-          )}
-          {look === "labeled" && <span className="acpmux-jump-latest__label">{t("transcript.jumpLatest")}</span>}
-        </Button>
-      </Tooltip>
+      {wrapWithJumpTooltip(label, shown, button)}
     </>
   );
 }
@@ -90,25 +123,24 @@ export function JumpUp({
   const label = t(back ? "transcript.jumpBack" : "transcript.jumpUp");
   const [look] = useState(() => experimentArm(jumpPairLook));
   if (look === "single") return null;
-  return (
-    <Tooltip label={label} side="top" disabled={!shown || typeof getComputedStyle !== "function"}>
-      <Button
-        bare
-        className="ui-glass acpmux-jump-latest acpmux-jump-up"
-        data-look={look}
-        data-shown={shown ? "" : undefined}
-        data-back={back ? "" : undefined}
-        data-focus-ring="none"
-        style={lift > 0 ? ({ "--acpmux-dock-space": `${lift}px` } as React.CSSProperties) : undefined}
-        aria-label={label}
-        inert={!shown}
-        onClick={onJump}
-      >
-        <span className="acpmux-jump-latest__arrow" aria-hidden="true">
-          <ArrowDown size={14} />
-        </span>
-        {look === "labeled" && <span className="acpmux-jump-latest__label">{label}</span>}
-      </Button>
-    </Tooltip>
+  const button = (
+    <Button
+      bare
+      className="ui-glass acpmux-jump-latest acpmux-jump-up"
+      data-look={look}
+      data-shown={shown ? "" : undefined}
+      data-back={back ? "" : undefined}
+      data-focus-ring="none"
+      style={dockLiftStyle(lift)}
+      aria-label={label}
+      inert={!shown}
+      onClick={onJump}
+    >
+      <span className="acpmux-jump-latest__arrow" aria-hidden="true">
+        <ArrowDown size={14} />
+      </span>
+      {look === "labeled" && <span className="acpmux-jump-latest__label">{label}</span>}
+    </Button>
   );
+  return wrapWithJumpTooltip(label, shown, button);
 }

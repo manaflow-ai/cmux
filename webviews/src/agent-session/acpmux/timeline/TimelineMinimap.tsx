@@ -1,7 +1,8 @@
 // Pretext-free left/right timeline scrubber rail backed directly by @tanstack/virtual-core.
 // Reuses cmux's authentic threadMinimap tokens, ZipperWave, glass PreviewCard, RailShowControl,
 // bookmarks, and prompt-index lazy loading with zero PlacedLayout coupling.
-import React, { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { ContextMenu } from "../../../ui/ContextMenu";
 import { useMessageScroller } from "../../../ui/chat/messageScrollerContext";
 import { useChatDisplay, useRailControl, useRailShow, useThreadMinimapArm } from "../chatDisplay";
@@ -20,7 +21,6 @@ import {
   railScrollTop,
   railShowsOffered,
   railTop,
-  replyPreview,
   visibleTurns,
   type MinimapTurn,
   type ReplyBlock,
@@ -28,23 +28,30 @@ import {
 import { usePromptMarks } from "../threadMinimap/promptMarks";
 import { RailShowControl } from "../threadMinimap/RailShowControl";
 import { RAIL_SHOW_LABEL } from "../threadMinimap/railShowLabels";
-import { RAIL_ACCESSIBILITY_ID, railEdge, useRailSide } from "../threadMinimap/railSide";
-import { reducedMotion } from "../threadMinimap/scrollMotion";
+import { RAIL_ACCESSIBILITY_ID, useRailSide } from "../threadMinimap/railSide";
 import { tickRanges } from "../threadMinimap/tickWindow";
 import "../threadMinimap/threadMinimap.css";
+import {
+  buildMinimapNavDataAttrs,
+  buildMinimapRailStyle,
+  deriveMinimapCardState,
+  ensureMinimapController,
+  jumpToMinimapEntry,
+  prefetchMinimapPreview,
+  requestPromptIndexOnce,
+} from "./timelineMinimapActions";
 import {
   INITIAL_MINIMAP_UI,
   MinimapController,
   buildMinimapModel,
   buildMinimapSlots,
   buildVirtualRowTops,
-  isRelatedTargetInside,
+  createMinimapPointerHandlers,
   jumpToVirtualTurn,
   minimapUiReducer,
   readMinimapExperiments,
   resolveMinimapPlacement,
-  rowIndexAtClientY,
-  turnSeqFromId,
+  shouldHideMinimap,
 } from "./timelineMinimapHelpers";
 import { TimelineMinimapCard, TimelineMinimapList } from "./TimelineMinimapParts";
 
@@ -61,6 +68,67 @@ export type TimelineMinimapProps = {
   topInset: number;
   readOnly?: boolean;
 };
+
+function useMinimapSyncEffects(args: {
+  entries: ReturnType<typeof buildMinimapModel>["entries"];
+  sessionId: string;
+  topInset: number;
+  virtualizer: ReturnType<typeof useMessageScroller>["virtualizer"];
+  controllerRef: React.MutableRefObject<MinimapController | null>;
+  listRef: React.MutableRefObject<HTMLOListElement | null>;
+  overflow: boolean;
+  hovered: number | undefined;
+  scrubbing: boolean;
+  bandFirst: number;
+  bandLast: number;
+  count: number;
+  height: number;
+  dispatch: React.Dispatch<Parameters<typeof minimapUiReducer>[1]>;
+}) {
+  const {
+    entries,
+    sessionId,
+    topInset,
+    virtualizer,
+    controllerRef,
+    listRef,
+    overflow,
+    hovered,
+    scrubbing,
+    bandFirst,
+    bandLast,
+    count,
+    height,
+    dispatch,
+  } = args;
+
+  useLayoutEffect(() => {
+    const ctrl = ensureMinimapController(controllerRef);
+    const pendingId = ctrl.getPendingJump(sessionId);
+    if (!pendingId) return;
+    const foundIdx = entries.findHeld((turn) => turn.id === pendingId);
+    const matched = foundIdx >= 0 ? entries.at(foundIdx) : undefined;
+    if (matched && matched.index >= 0) {
+      ctrl.clearPendingJump();
+      jumpToVirtualTurn({ virtualizer, turn: matched, topInset });
+    }
+  }, [entries, sessionId, topInset, virtualizer, controllerRef]);
+
+  useLayoutEffect(() => {
+    const listNode = listRef.current;
+    if (!listNode || !overflow || hovered !== undefined || scrubbing) return;
+    const targetTop = railScrollTop({ first: bandFirst, last: bandLast }, count, height, listNode.scrollTop, ROW_PITCH);
+    if (Math.abs(listNode.scrollTop - targetTop) > 0.5) {
+      listNode.scrollTop = targetTop;
+      dispatch({ type: "scroll", top: targetTop });
+    }
+  }, [bandFirst, bandLast, count, height, overflow, hovered, scrubbing, listRef, dispatch]);
+
+  useEffect(() => {
+    const ctrl = ensureMinimapController(controllerRef);
+    return () => ctrl.dispose();
+  }, [sessionId, controllerRef]);
+}
 
 export function TimelineMinimap({
   rows,
@@ -91,10 +159,7 @@ export function TimelineMinimap({
   const listRef = useRef<HTMLOListElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<MinimapController | null>(null);
-  const getController = () => {
-    if (controllerRef.current === null) controllerRef.current = new MinimapController();
-    return controllerRef.current;
-  };
+  const getController = () => ensureMinimapController(controllerRef);
   const [ui, dispatch] = useReducer(minimapUiReducer, INITIAL_MINIMAP_UI);
   const [previews, setPreviews] = useState<Readonly<Record<string, readonly ReplyBlock[]>>>({});
   const scroller = virtualizer.getScrollElement();
@@ -117,87 +182,76 @@ export function TimelineMinimap({
   const overflow = count * ROW_PITCH > height;
   const placement = resolveMinimapPlacement({ paneWidth: viewportWidth, display, scale, side });
 
-  useLayoutEffect(() => {
-    const ctrl = getController();
-    const pendingId = ctrl.getPendingJump(sessionId);
-    if (!pendingId) return;
-    const foundIdx = entries.findHeld((turn) => turn.id === pendingId);
-    const matched = foundIdx >= 0 ? entries.at(foundIdx) : undefined;
-    if (matched && matched.index >= 0) {
-      ctrl.clearPendingJump();
-      jumpToVirtualTurn({ virtualizer, turn: matched, topInset });
-    }
-  }, [entries, sessionId, topInset, virtualizer]);
+  useMinimapSyncEffects({
+    entries,
+    sessionId,
+    topInset,
+    virtualizer,
+    controllerRef,
+    listRef,
+    overflow,
+    hovered: ui.hovered,
+    scrubbing: ui.scrubbing,
+    bandFirst: band.first,
+    bandLast: band.last,
+    count,
+    height,
+    dispatch,
+  });
 
-  useLayoutEffect(() => {
-    const listNode = listRef.current;
-    if (!listNode || !overflow || ui.hovered !== undefined || ui.scrubbing) return;
-    const targetTop = railScrollTop(
-      { first: band.first, last: band.last },
-      count,
-      height,
-      listNode.scrollTop,
-      ROW_PITCH,
-    );
-    if (Math.abs(listNode.scrollTop - targetTop) > 0.5) {
-      listNode.scrollTop = targetTop;
-      dispatch({ type: "scroll", top: targetTop });
-    }
-  }, [band.first, band.last, count, height, overflow, ui.hovered, ui.scrubbing]);
-
-  useEffect(() => {
-    const ctrl = getController();
-    return () => ctrl.dispose();
-  }, [sessionId]);
-
-  if (readOnly || arm === "off" || count < MIN_PROMPTS || viewportHeight <= 0 || height < ROW_PITCH) {
+  if (
+    shouldHideMinimap({ readOnly, arm, count, viewportHeight, height, minPrompts: MIN_PROMPTS, rowPitch: ROW_PITCH })
+  ) {
     return null;
   }
 
-  const warmIndexOnce = () => {
-    if (!loadPromptIndex || entries.pendingCount <= 0 || !getController().shouldAskIndex(sessionId)) return;
-    void loadPromptIndex();
-  };
+  const warmIndexOnce = () => requestPromptIndexOnce(loadPromptIndex, entries.pendingCount, getController(), sessionId);
 
-  const jumpToTick = (index: number) => {
-    const turn = entries.at(index);
-    if (!turn) return;
-    const ctrl = getController();
-    if (turn.index >= 0) {
-      ctrl.clearPendingJump();
-      jumpToVirtualTurn({ virtualizer, turn, topInset });
-      return;
-    }
-    if (turn.pending) {
-      ctrl.setPendingJump(sessionId, turn.id);
-      warmIndexOnce();
-      return;
-    }
-    const seq = turnSeqFromId(turn.id);
-    if (seq !== undefined && loadThrough) {
-      ctrl.setPendingJump(sessionId, turn.id);
-      void loadThrough(seq);
-    }
-  };
-
-  const maybeLoadPreview = (turn: MinimapTurn) => {
-    if (turn.pending || turn.reply.length > 0 || !loadTurnPreview || previews[turn.key]) return;
-    const seq = turnSeqFromId(turn.id);
-    if (seq === undefined) return;
-    void loadTurnPreview(seq).then((text) => {
-      if (!text) return;
-      setPreviews((prev) => (prev[turn.key] ? prev : { ...prev, [turn.key]: replyPreview(text) }));
+  const jumpToTick = (index: number) =>
+    jumpToMinimapEntry({
+      index,
+      entries,
+      controller: getController(),
+      virtualizer,
+      sessionId,
+      topInset,
+      warmIndexOnce,
+      loadThrough,
     });
-  };
 
-  const activeIndex = ui.hovered ?? ui.focused;
-  const activeTurn = activeIndex !== undefined ? entries.at(activeIndex) : undefined;
+  const maybeLoadPreview = (turn: MinimapTurn) =>
+    prefetchMinimapPreview({
+      turn,
+      previews,
+      loadTurnPreview,
+      onLoaded: (key, blocks) => setPreviews((prev) => (prev[key] ? prev : { ...prev, [key]: blocks })),
+    });
+
+  const pointerHandlers = createMinimapPointerHandlers({
+    count,
+    entries,
+    scrubbing: ui.scrubbing,
+    railRef,
+    listRef,
+    cardRef,
+    getController,
+    dispatch,
+    warmIndexOnce,
+    jumpToTick,
+    maybeLoadPreview,
+  });
+
+  const cardState = deriveMinimapCardState({ entries, ui, previews, boxTop, foot, viewportHeight });
   const ranges = tickRanges(count, ui.listScrollTop, height, [ui.hovered, ui.focused], ROW_PITCH);
   const fades = railFades({ first: band.first, last: band.last }, count, height, ui.listScrollTop, ROW_PITCH);
   const fadeReach = railFadeReach(count, height, ui.listScrollTop, ROW_PITCH);
-  const slots = buildMinimapSlots({ entries, ranges, band, activeIndex });
+  const slots = buildMinimapSlots({ entries, ranges, band, activeIndex: cardState.activeIndex });
   const railWidth = Math.max(ROW_WIDTH, placement.width);
-  const cardCenter = activeIndex !== undefined ? boxTop + (activeIndex + 0.5) * ROW_PITCH - ui.listScrollTop : boxTop;
+  const navAttrs = buildMinimapNavDataAttrs({ side, hovered: ui.hovered, scrubbing: ui.scrubbing, show });
+  const clearHover = () => {
+    getController().releaseWave();
+    dispatch({ type: "hover", index: undefined });
+  };
 
   return (
     <div className="acpmux-minimap">
@@ -207,58 +261,9 @@ export function TimelineMinimap({
           id={RAIL_ACCESSIBILITY_ID}
           className="acpmux-minimap__rail"
           aria-label={t("minimap.label")}
-          data-side={side}
-          data-hovering={ui.hovered !== undefined || undefined}
-          data-scrubbing={ui.scrubbing || undefined}
-          data-reduce={reducedMotion() || undefined}
-          data-show={show === "prompts" ? undefined : show}
-          style={
-            {
-              ...railEdge(side, placement.left),
-              top: boxTop,
-              width: railWidth,
-              height,
-              "--acpmux-minimap-lit": exp.lit,
-              "--acpmux-minimap-mark": exp.mark.bar,
-              "--acpmux-minimap-mark-dot": exp.mark.dot,
-            } as React.CSSProperties
-          }
-          onPointerEnter={warmIndexOnce}
-          onPointerMove={(event) => {
-            const idx = rowIndexAtClientY(listRef.current, count, event.clientY);
-            if (idx === undefined) return;
-            dispatch({ type: "hover", index: idx });
-            const turn = entries.at(idx);
-            if (turn) maybeLoadPreview(turn);
-            if (ui.scrubbing) jumpToTick(idx);
-            else
-              getController().aimWave(
-                () => railRef.current,
-                () => listRef.current,
-                () => count,
-                event.clientY,
-              );
-          }}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            const idx = rowIndexAtClientY(listRef.current, count, event.clientY);
-            if (idx === undefined) return;
-            event.currentTarget.setPointerCapture(event.pointerId);
-            dispatch({ type: "scrubStart", index: idx });
-            getController().leaveWave();
-            jumpToTick(idx);
-          }}
-          onPointerUp={(event) => {
-            if (!ui.scrubbing) return;
-            if (event.currentTarget.hasPointerCapture(event.pointerId))
-              event.currentTarget.releasePointerCapture(event.pointerId);
-            dispatch({ type: "scrubEnd" });
-          }}
-          onPointerLeave={(event) => {
-            if (ui.scrubbing || isRelatedTargetInside(cardRef.current, event.relatedTarget)) return;
-            getController().releaseWave();
-            dispatch({ type: "hover", index: undefined });
-          }}
+          style={buildMinimapRailStyle({ side, left: placement.left, boxTop, railWidth, height, exp })}
+          {...navAttrs}
+          {...pointerHandlers}
         >
           {controlOn && (
             <RailShowControl
@@ -281,28 +286,31 @@ export function TimelineMinimap({
             marks={marks}
             fallbackLabel={t("minimap.label")}
             onJump={jumpToTick}
+            onHoverTick={(index) => {
+              warmIndexOnce();
+              dispatch({ type: "hover", index });
+              const turn = entries.at(index);
+              if (turn) maybeLoadPreview(turn);
+            }}
             onFocusTick={(index) => dispatch({ type: "focus", index })}
             onBlurTick={(index) => dispatch({ type: "blur", index })}
             onScrollTop={(top) => dispatch({ type: "scroll", top })}
           />
-          {activeTurn && activeIndex !== undefined && !ui.scrubbing && (
+          {cardState.visibleCard && (
             <TimelineMinimapCard
               cardRef={cardRef}
               railRef={railRef}
-              activeTurn={activeTurn}
-              activeIndex={activeIndex}
+              activeTurn={cardState.visibleCard.activeTurn}
+              activeIndex={cardState.visibleCard.activeIndex}
               cardX={placement.left + railWidth + 8}
-              cardCenter={cardCenter}
-              viewportHeight={foot || viewportHeight}
+              cardCenter={cardState.cardCenter}
+              viewportHeight={cardState.cardViewportHeight}
               scroller={scroller}
-              reply={activeTurn.reply.length > 0 ? activeTurn.reply : (previews[activeTurn.key] ?? [])}
+              reply={cardState.cardReply}
               railLeft={placement.left}
               side={side}
               marks={marks}
-              onLeave={() => {
-                getController().releaseWave();
-                dispatch({ type: "hover", index: undefined });
-              }}
+              onLeave={clearHover}
             />
           )}
         </nav>

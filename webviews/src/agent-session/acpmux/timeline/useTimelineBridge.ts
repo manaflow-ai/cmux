@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type Ref } from "react";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import type { ChatVirtualizerHandle } from "../../../ui/chat/useChatVirtualizer";
+import { keepTabOnScreen } from "../../../ui/tabReach";
 import {
   clearFindHighlights,
   findMemberRowId,
@@ -295,12 +296,19 @@ export function useTimelineBridge({
     applyFindHighlights(scroller, rows, find);
   }, [virtualizer, rows, virtualItems, find, userInputSeqRef, findAnchorScheduler]);
 
+  const scrollerForTabGuard = virtualizer.getScrollElement();
   useEffect(() => {
-    return () => {
+    if (!scrollerForTabGuard) return;
+    return keepTabOnScreen(scrollerForTabGuard);
+  }, [scrollerForTabGuard]);
+
+  useEffect(
+    () => () => {
       clearFindHighlights();
       findAnchorScheduler.clear();
-    };
-  }, [findAnchorScheduler]);
+    },
+    [findAnchorScheduler],
+  );
 
   const repaintFindHighlights = () => {
     const current = latestFindRef.current;

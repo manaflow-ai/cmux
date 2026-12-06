@@ -1,6 +1,7 @@
 // Clean, pretext-free agent chat timeline built on @tanstack/virtual-core (anchorTo: "end"),
 // shadcn MessageScroller compound primitives, and cmux's preserved visual tokens and row renderers.
-import React, { useRef, useState, type CSSProperties, type MutableRefObject } from "react";
+import type React from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import {
   MessageScroller,
   MessageScrollerContent,
@@ -9,41 +10,43 @@ import {
 } from "../../../ui/chat/MessageScroller";
 import { useMessageScroller } from "../../../ui/chat/messageScrollerContext";
 import { useElementHeight } from "../../../ui/chat/useElementHeight";
-import { SHOWN_SCROLLER_ATTRIBUTE } from "../../../scrollers";
-import { WEB_SWAP_KEPT_SCROLL } from "../../../pages/shared/webSwap";
-import { ChatFindBar } from "../conversation/ChatFindBar";
 import type { LiveLinePulseContext } from "../conversation/liveLinePulse";
 import { newReferenceScopeCache, referenceScopes, type ReferenceScopeCache } from "../conversation/bareReferences";
+import { stopReadingAloud } from "../conversation/readAloud";
 import { writeScrollTop } from "../conversation/scrollController";
-import { UnreadBanner } from "../conversation/SinceDivider";
-import { foldCovers, retryTargetIn } from "../conversation/turns";
+import { retryTargetIn } from "../conversation/turns";
 import { useRowRepositories } from "../conversation/useRowRepositories";
-import { WaitSpinner } from "../conversation/WaitSpinner";
 import { useStreamAppendDeclaration } from "../devMotionAudit";
 import { useT } from "../i18n";
-import { finalFooterId, isLiveLine, REST_GAP, rowFrameKey, SINCE_DIVIDER, type AcpmuxRow } from "../model";
-import { PANE_MARK_DELAY_MS } from "../paneLoadingTiming";
+import { finalFooterId, REST_GAP, rowFrameKey, type AcpmuxRow } from "../model";
+import { acpmuxPerf } from "../perf";
 import { useCountedRender } from "../perfRender";
 import { defaultRegistry, readOnlyRegistry } from "../rows/registry";
+import { noteReaderScroll, releaseReaderScroll } from "../summary/heldWhileScrolling";
 import { experimentArm } from "../../../experiments/experiment";
 import { jumpUpButton } from "../jumpUp.experiment";
 import type { ChatTimelineProps } from "./chatTimelineTypes";
 import { JumpToLatest, JumpUp } from "./JumpButtons";
 import { LiveTailStore } from "./liveTailStore";
-import { OlderLoadingMark } from "./OlderLoadingMark";
-import {
-  EMPTY_ROW_SELECTION,
-  handleTimelineRowKeyDown,
-  resolveFindRevealTarget,
-  type RowSelectionState,
-} from "./rowNavigation";
+import { classifyRowEntrances } from "./rowEntrance";
+import { EMPTY_ROW_SELECTION, resolveFindRevealTarget, type RowSelectionState } from "./rowNavigation";
 import { estimateRowHeight } from "./rowSpacing";
-import { TimelineJumpControls, TimelineProviders } from "./timelineHelpers";
+import {
+  buildTimelineViewportAttrs,
+  deriveTimelineChrome,
+  TimelineJumpControls,
+  TimelineProviders,
+  TimelineShellTopChrome,
+  TimelineViewportChrome,
+  useStableRowHandlers,
+  useTurnHoverReveal,
+} from "./timelineHelpers";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { RowContent } from "./TimelineRow";
 import { TimelineRowList } from "./TimelineRowList";
 import { OLDER_SPINNER_BOX } from "./transcriptLoading";
 import { useLiveRows } from "./useLiveRows";
+import { useOlderHistoryAsk } from "./useOlderHistoryAsk";
 import { useTimelineBridge, type ScrollAnchor } from "./useTimelineBridge";
 import { useTimelineScroll } from "./useTimelineScroll";
 import "../jumpPair.css";
@@ -66,6 +69,7 @@ type InnerProps = ChatTimelineProps & {
   rowIndexById: ReadonlyMap<string, number>;
   dockSpace: number;
   userInputSeqRef: MutableRefObject<number>;
+  wheelUpAtTopRef: MutableRefObject<() => void>;
 };
 
 function ChatTimelineInner(props: InnerProps) {
@@ -75,6 +79,7 @@ function ChatTimelineInner(props: InnerProps) {
     rowIndexById,
     dockSpace,
     userInputSeqRef,
+    wheelUpAtTopRef,
     streams = false,
     liveTailStore,
     sessionId,
@@ -97,6 +102,8 @@ function ChatTimelineInner(props: InnerProps) {
   const { virtualItems, totalSize, jumpShown: virtualJumpShown } = virtualizer.snapshot;
   const registry = props.registry ?? (readOnly ? readOnlyRegistry : defaultRegistry);
   const [selection, setSelection] = useState<RowSelectionState>(EMPTY_ROW_SELECTION);
+  const [entranceToken] = useState<object>(() => ({}));
+  const entranceClasses = classifyRowEntrances(entranceToken, sessionId, rows, loading);
 
   const getIndexById = (id: string) => rowIndexById.get(id) ?? -1;
 
@@ -131,7 +138,7 @@ function ChatTimelineInner(props: InnerProps) {
     userInputSeqRef,
   });
 
-  const syncTimelineScroll = useTimelineScroll({
+  const olderAsk = useOlderHistoryAsk({
     virtualizer,
     rows,
     totalSize,
@@ -141,36 +148,37 @@ function ChatTimelineInner(props: InnerProps) {
     onLoadOlder: props.onLoadOlder,
     canLoadNewer,
     onLoadNewer: props.onLoadNewer,
+  });
+
+  useLayoutEffect(() => {
+    wheelUpAtTopRef.current = olderAsk.askOnWheelUpAtTop;
+  }, [wheelUpAtTopRef, olderAsk]);
+
+  const syncTimelineScroll = useTimelineScroll({
+    virtualizer,
+    rows,
+    virtualItems,
+    sessionId,
+    sends,
+    olderAsk,
     onAnchor: props.onAnchor,
     onFollowingAnchor: props.onFollowingAnchor,
     onSeenRows: props.onSeenRows,
     onKeepFrom: props.onKeepFrom,
   });
+
+  const turnHover = useTurnHoverReveal(virtualizer, rows);
+  const rowHandlers = useStableRowHandlers({
+    rows,
+    rowIndexById,
+    selection,
+    setSelection,
+    virtualizer,
+    onToggleActivity: props.onToggleActivity,
+  });
+
   const showJumpUp = jumpButton && experimentArm(jumpUpButton) === "on";
   const findRevealValue = resolveFindRevealTarget(rows, rowIndexById, reveal, find, repaintFindHighlights);
-
-  const toggleActivityRow = (id: string) => {
-    const idx = rowIndexById.get(id);
-    const clicked = idx !== undefined ? rows[idx] : undefined;
-    props.onToggleActivity(id, clicked ? foldCovers(clicked) : undefined);
-  };
-
-  const focusTimelineRow = (id: string) => {
-    setSelection((prev) =>
-      prev.activeId === id ? prev : { activeId: id, anchorId: prev.anchorId ?? id, selectedIds: prev.selectedIds },
-    );
-  };
-
-  const stepRowKeyboard = (index: number, event: React.KeyboardEvent<HTMLElement>) => {
-    handleTimelineRowKeyDown({
-      index,
-      event,
-      rows,
-      selection,
-      setSelection,
-      scrollToIndex: (targetIndex) => virtualizer.scrollToIndex(targetIndex, { align: "auto" }),
-    });
-  };
 
   const jumpToLatestRow = (focused: boolean) => {
     if (canLoadNewer && props.onReturnToLatest) {
@@ -180,19 +188,32 @@ function ChatTimelineInner(props: InnerProps) {
     if (focused) props.focusComposer?.();
   };
 
-  const sinceRow = sinceKey ? rows.find((row) => row.kind === SINCE_DIVIDER && row.id === sinceKey) : undefined;
-  const sinceIndex = sinceRow ? (rowIndexById.get(sinceRow.id) ?? -1) : -1;
-  const sinceOffscreen = sinceIndex >= 0 && virtualItems.length > 0 && sinceIndex < virtualItems[0]!.index;
-  const firstMountedIndex = virtualItems[0]?.index ?? -1;
-  const showOlderSpinner = canLoadOlder && !isAtEnd && rows.length > 0 && firstMountedIndex === 0;
-  const liveLineMounted = virtualItems.some((item) => {
-    const row = rows[item.index];
-    return row !== undefined && isLiveLine(row);
+  const { sinceRow, sinceIndex, sinceOffscreen, showOlderSpinner, liveLineMounted, scrollerStyle, tabStopId } =
+    deriveTimelineChrome({
+      rows,
+      rowIndexById,
+      virtualItems,
+      sinceKey,
+      canLoadOlder,
+      isAtEnd,
+      dockSpace,
+      activeId: selection.activeId,
+    });
+  const handleJumpUp = () => {
+    if (sinceIndex >= 0) props.onJumpToSince?.();
+    else if (rows.length > 0) virtualizer.scrollToIndex(0, { align: "start" });
+  };
+  const showEmptyLoader = loading && rows.length === 0;
+  const unreadMark = sinceOffscreen ? sinceRow : undefined;
+  const viewportAttrs = buildTimelineViewportAttrs({
+    liveLineMounted,
+    readOnly,
+    jumpShown,
+    dockSpace,
+    canLoadOlder,
+    minimapBeside,
+    hasAnchor: Boolean(props.onAnchor),
   });
-  const scrollerStyle = (dockSpace > 0 ? { "--acpmux-dock-space": `${dockSpace}px` } : undefined) as
-    | CSSProperties
-    | undefined;
-  const tabStopId = selection.activeId ?? (virtualItems[0] ? rows[virtualItems[0].index]?.id : undefined);
 
   return (
     <TimelineProviders
@@ -203,33 +224,22 @@ function ChatTimelineInner(props: InnerProps) {
       findReveal={findRevealValue}
     >
       <MessageScroller className="acpmux-transcript" data-read-only-transcript={readOnly ? "" : undefined}>
-        {props.corner && (
-          <div className="acpmux-view-corner acpmux-timeline-corner" data-zone="top-end">
-            {props.corner}
-          </div>
-        )}
-        {sinceOffscreen && sinceRow?.since && sinceKey && props.onJumpToSince && (
-          <UnreadBanner
-            mark={sinceKey}
-            turns={sinceRow.since.turns}
-            firstNewAt={rows[sinceIndex + 1]?.at ?? sinceRow.at}
-            onJump={props.onJumpToSince}
-          />
-        )}
+        <TimelineShellTopChrome
+          corner={props.corner}
+          unreadRow={unreadMark}
+          sinceKey={sinceKey}
+          firstNewAt={rows[sinceIndex + 1]?.at}
+          onJumpToSince={props.onJumpToSince}
+        />
         <MessageScrollerViewport
           className="acpmux-scroll"
           role="feed"
           aria-label={t("transcript.label")}
-          data-live-line={liveLineMounted || undefined}
-          data-read-only-transcript={readOnly ? "" : undefined}
-          data-jump-shown={jumpShown || undefined}
-          data-docked={dockSpace > 0 || undefined}
-          data-loads-older={canLoadOlder || undefined}
-          data-minimap-beside={minimapBeside || undefined}
           style={scrollerStyle}
           onScroll={syncTimelineScroll}
-          {...{ [SHOWN_SCROLLER_ATTRIBUTE]: "" }}
-          {...(props.onAnchor ? { [WEB_SWAP_KEPT_SCROLL]: "kept" } : {})}
+          onPointerOver={turnHover.onPointerOver}
+          onPointerLeave={turnHover.onPointerLeave}
+          {...viewportAttrs}
         >
           {showMinimap && (
             <TimelineMinimap
@@ -246,13 +256,14 @@ function ChatTimelineInner(props: InnerProps) {
               readOnly={readOnly}
             />
           )}
-          {find?.open && <ChatFindBar find={find} />}
-          {loading && rows.length === 0 && (
-            <output className="acpmux-transcript-loading" aria-label={t("transcript.loading")}>
-              <WaitSpinner size={20} loading delayMs={PANE_MARK_DELAY_MS} />
-            </output>
-          )}
-          {showOlderSpinner && <OlderLoadingMark label={t("transcript.loadingOlder")} style={{ top: topInset + 4 }} />}
+          <TimelineViewportChrome
+            find={find}
+            showEmptyLoader={showEmptyLoader}
+            loadingLabel={t("transcript.loading")}
+            showOlderSpinner={showOlderSpinner}
+            loadingOlderLabel={t("transcript.loadingOlder")}
+            topInset={topInset}
+          />
           <MessageScrollerContent className="acpmux-thread acpmux-spacer">
             {(visibleItems) => (
               <TimelineRowList
@@ -266,15 +277,16 @@ function ChatTimelineInner(props: InnerProps) {
                 finalFooter={finalFooter}
                 selection={selection}
                 tabStopId={tabStopId}
+                entranceClasses={entranceClasses}
                 githubRepository={props.githubRepository}
                 rowRepositories={rowRepositories}
                 referenceScopeCache={referenceScopeCache}
                 scopeOf={scopeOf}
-                onToggleActivity={toggleActivityRow}
+                onToggleActivity={rowHandlers.onToggleActivity}
                 onLoadFold={props.onLoadFold}
                 onOpenDiff={props.onOpenDiff}
-                onFocusRow={focusTimelineRow}
-                onRowKeyDown={stepRowKeyboard}
+                onFocusRow={rowHandlers.onFocusRow}
+                onRowKeyDown={rowHandlers.onRowKeyDown}
               />
             )}
           </MessageScrollerContent>
@@ -286,13 +298,7 @@ function ChatTimelineInner(props: InnerProps) {
             working={working}
             needsYou={props.needsYou}
             dockSpace={dockSpace}
-            onJumpUp={() => {
-              if (sinceIndex >= 0) {
-                props.onJumpToSince?.();
-              } else if (rows.length > 0) {
-                virtualizer.scrollToIndex(0, { align: "start" });
-              }
-            }}
+            onJumpUp={handleJumpUp}
             onJumpLatest={jumpToLatestRow}
           />
         )}
@@ -302,10 +308,20 @@ function ChatTimelineInner(props: InnerProps) {
 }
 
 export function ChatTimeline(props: ChatTimelineProps) {
+  if (acpmuxPerf.enabled) acpmuxPerf.render("transcript:body");
   useCountedRender("transcript");
   useStreamAppendDeclaration(props.working === true);
 
+  useEffect(
+    () => () => {
+      stopReadingAloud();
+      releaseReaderScroll();
+    },
+    [props.sessionId],
+  );
+
   const userInputSeqRef = useRef(0);
+  const wheelUpAtTopRef = useRef<() => void>(() => undefined);
   const [internalTailStore] = useState(() => new LiveTailStore());
   const tailStore = props.liveTailStore ?? internalTailStore;
   const { rows, livePulse } = useLiveRows(props.rows, Boolean(props.streams), tailStore);
@@ -325,6 +341,10 @@ export function ChatTimeline(props: ChatTimelineProps) {
   const getIndexById = (id: string) => rowIndexById.get(id) ?? -1;
   const noteUserInput = () => {
     userInputSeqRef.current += 1;
+    noteReaderScroll();
+  };
+  const handleWheelUpAtTop = () => {
+    wheelUpAtTopRef.current();
   };
 
   const initialIdx = props.openAt ? rowIndexById.get(props.openAt.rowId) : undefined;
@@ -335,6 +355,7 @@ export function ChatTimeline(props: ChatTimelineProps) {
     <MessageScrollerProvider
       key={props.sessionId ?? "__default__"}
       count={rows.length}
+      items={rows}
       getItemKey={getItemKey}
       estimateSize={estimateSize}
       getIndexById={getIndexById}
@@ -346,6 +367,7 @@ export function ChatTimeline(props: ChatTimelineProps) {
       onWriteScrollTop={writeTimelineScrollTop}
       onFollowingChange={props.onFollowingChange}
       onUserInput={noteUserInput}
+      onWheelUpAtTop={handleWheelUpAtTop}
       initialIndex={initialIndex}
       initialOffsetInItem={props.openAt?.offset ?? 0}
     >
@@ -357,6 +379,7 @@ export function ChatTimeline(props: ChatTimelineProps) {
         rowIndexById={rowIndexById}
         dockSpace={dockSpace}
         userInputSeqRef={userInputSeqRef}
+        wheelUpAtTopRef={wheelUpAtTopRef}
       />
     </MessageScrollerProvider>
   );

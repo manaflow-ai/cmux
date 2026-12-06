@@ -1,5 +1,6 @@
 // Pure geometry, turn-index, and placement helpers for the pretext-free TimelineMinimap rail.
 // Reads row offsets directly from @tanstack/virtual-core — zero pretext, zero PlacedLayout.
+import type React from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import type { ChatVirtualizerHandle } from "../../../ui/chat/useChatVirtualizer";
 import type { ChatDisplay } from "../chatDisplay";
@@ -22,6 +23,7 @@ import {
   tickProgress,
   type MinimapTurn,
   type MinimapTurns,
+  type ReplyBlock,
   type RowTops,
   type TurnBand,
 } from "../threadMinimap/model";
@@ -278,4 +280,89 @@ export function jumpToVirtualTurn(args: {
     return;
   }
   virtualizer.scrollToIndex(turn.index, { align: "start" });
+}
+
+export function shouldHideMinimap(args: {
+  readOnly: boolean;
+  arm: string;
+  count: number;
+  viewportHeight: number;
+  height: number;
+  minPrompts: number;
+  rowPitch: number;
+}): boolean {
+  return (
+    args.readOnly ||
+    args.arm === "off" ||
+    args.count < args.minPrompts ||
+    args.viewportHeight <= 0 ||
+    args.height < args.rowPitch
+  );
+}
+
+export function resolveCardReply(
+  activeTurn: MinimapTurn | undefined,
+  previews: Readonly<Record<string, readonly ReplyBlock[]>>,
+): readonly ReplyBlock[] {
+  if (!activeTurn) return [];
+  return activeTurn.reply.length > 0 ? activeTurn.reply : (previews[activeTurn.key] ?? []);
+}
+
+export function createMinimapPointerHandlers(args: {
+  count: number;
+  entries: ReturnType<typeof buildMinimapModel>["entries"];
+  scrubbing: boolean;
+  railRef: { current: HTMLElement | null };
+  listRef: { current: HTMLOListElement | null };
+  cardRef: { current: HTMLDivElement | null };
+  getController: () => MinimapController;
+  dispatch: (action: MinimapUiAction) => void;
+  warmIndexOnce: () => void;
+  jumpToTick: (index: number) => void;
+  maybeLoadPreview: (turn: MinimapTurn) => void;
+}) {
+  const endScrub = (event: React.PointerEvent<HTMLElement>) => {
+    if (!args.scrubbing) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    args.dispatch({ type: "scrubEnd" });
+  };
+  return {
+    onPointerEnter: args.warmIndexOnce,
+    onPointerMove: (event: React.PointerEvent<HTMLElement>) => {
+      const idx = rowIndexAtClientY(args.listRef.current, args.count, event.clientY);
+      if (idx === undefined) return;
+      args.dispatch({ type: "hover", index: idx });
+      const turn = args.entries.at(idx);
+      if (turn) args.maybeLoadPreview(turn);
+      if (args.scrubbing) args.jumpToTick(idx);
+      else
+        args.getController().aimWave(
+          () => args.railRef.current,
+          () => args.listRef.current,
+          () => args.count,
+          event.clientY,
+        );
+    },
+    onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
+      if (event.button !== 0) return;
+      const idx = rowIndexAtClientY(args.listRef.current, args.count, event.clientY);
+      if (idx === undefined) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      args.dispatch({ type: "scrubStart", index: idx });
+      args.getController().leaveWave();
+      args.jumpToTick(idx);
+    },
+    onPointerUp: endScrub,
+    onPointerCancel: endScrub,
+    onLostPointerCapture: () => {
+      if (args.scrubbing) args.dispatch({ type: "scrubEnd" });
+    },
+    onPointerLeave: (event: React.PointerEvent<HTMLElement>) => {
+      if (args.scrubbing || isRelatedTargetInside(args.cardRef.current, event.relatedTarget)) return;
+      args.getController().releaseWave();
+      args.dispatch({ type: "hover", index: undefined });
+    },
+  };
 }

@@ -1,40 +1,124 @@
-// Viewport scroll handler for ChatTimeline: tracks following state, debounced session-restore
-// anchor, visible row reporting, and bidirectional history pagination directly in onScroll (zero useEffect).
+// Viewport scroll handler & visible-row/keep-from reporter for ChatTimeline.
+// Reports onSeenRows and onKeepFrom on mount, session switch, send, row updates, and scroll;
+// guards hidden viewports (clientHeight <= 0); and delegates bidirectional history paging.
 import { useEffect, useLayoutEffect, useRef, type UIEvent } from "react";
+import type { VirtualItem } from "@tanstack/react-virtual";
 import type { ChatVirtualizerHandle } from "../../../ui/chat/useChatVirtualizer";
 import type { AcpmuxRow } from "../model";
 import { SCROLL_ANCHOR_SETTLE_MS } from "../virtualTranscriptModel";
+import type { OlderHistoryAskHandle } from "./useOlderHistoryAsk";
 import type { ScrollAnchor } from "./useTimelineBridge";
 
 const SCROLL_END_THRESHOLD = 80;
-const OLDER_PREFETCH_RATIO = 0.3;
 
 export type TimelineScrollParams = {
   virtualizer: ChatVirtualizerHandle;
   rows: readonly AcpmuxRow[];
-  totalSize: number;
+  virtualItems: readonly VirtualItem[];
   sessionId?: string;
-  canLoadOlder: boolean;
-  historyFrom?: number;
-  onLoadOlder?: (fill: boolean, rising: boolean, near: boolean) => Promise<void>;
-  canLoadNewer: boolean;
-  onLoadNewer?: () => Promise<void>;
+  sends: number;
+  olderAsk: OlderHistoryAskHandle;
   onAnchor?: (anchor: ScrollAnchor | null) => void;
   onFollowingAnchor?: (anchor: ScrollAnchor | null) => void;
   onSeenRows?: (rows: readonly AcpmuxRow[]) => void;
   onKeepFrom?: (rowId: string | null, at?: number) => void;
 };
 
+function visibleRowBounds(
+  rows: readonly AcpmuxRow[],
+  virtualItems: readonly VirtualItem[],
+  scrollTop: number,
+  clientHeight: number,
+): { firstIdx: number; lastIdx: number } {
+  if (rows.length === 0 || clientHeight <= 0) return { firstIdx: -1, lastIdx: -1 };
+  const viewBottom = scrollTop + clientHeight;
+  let firstIdx = -1;
+  let lastIdx = -1;
+  for (const item of virtualItems) {
+    if (item.index < 0 || item.index >= rows.length) continue;
+    if (item.end <= scrollTop || item.start >= viewBottom) continue;
+    if (firstIdx < 0) firstIdx = item.index;
+    lastIdx = item.index;
+  }
+  if (firstIdx < 0 && virtualItems.length > 0) {
+    const first = virtualItems[0]!.index;
+    const last = virtualItems[virtualItems.length - 1]!.index;
+    if (first >= 0 && last < rows.length && first <= last) {
+      return { firstIdx: first, lastIdx: last };
+    }
+  }
+  return { firstIdx, lastIdx };
+}
+
+function reportVisibleAndKeepState(args: {
+  virtualizer: ChatVirtualizerHandle;
+  sessionId: string | undefined;
+  onSeenRows: ((rows: readonly AcpmuxRow[]) => void) | undefined;
+  onKeepFrom: ((rowId: string | null, at?: number) => void) | undefined;
+  seenRangeRef: { current: string };
+  lastKeepKeyRef: { current: string };
+  node: HTMLDivElement | null;
+  currentRows: readonly AcpmuxRow[];
+  items: readonly VirtualItem[];
+  totalSize: number;
+  followingNow: boolean;
+}) {
+  const {
+    virtualizer,
+    sessionId,
+    onSeenRows,
+    onKeepFrom,
+    seenRangeRef,
+    lastKeepKeyRef,
+    node,
+    currentRows,
+    items,
+    totalSize,
+    followingNow,
+  } = args;
+  if (!onSeenRows && !onKeepFrom) return;
+  if (!node || node.clientHeight <= 0 || currentRows.length === 0) return;
+  // While following after a send/append, the spacer DOM may still hold the previous commit's height
+  // for one commit; project the settled bottom scrollTop from the virtualizer's live totalSize.
+  const effectiveTop = followingNow
+    ? Math.max(node.scrollTop, Math.max(0, totalSize - node.clientHeight))
+    : node.scrollTop;
+  let { firstIdx, lastIdx } = visibleRowBounds(currentRows, items, effectiveTop, node.clientHeight);
+  const topByOffset = virtualizer.getVirtualItemForOffset(effectiveTop);
+  if (topByOffset && topByOffset.index >= 0 && topByOffset.index < currentRows.length) {
+    if (firstIdx < 0 || topByOffset.index > firstIdx) firstIdx = topByOffset.index;
+    if (lastIdx < firstIdx) lastIdx = currentRows.length - 1;
+  }
+  if (firstIdx < 0 || lastIdx < firstIdx) return;
+
+  if (onSeenRows) {
+    const firstId = currentRows[firstIdx]?.id ?? "";
+    const lastId = currentRows[lastIdx]?.id ?? "";
+    const rangeKey = `${sessionId ?? ""}:${firstId}:${lastId}:${firstIdx}:${lastIdx}:${currentRows.length}`;
+    if (rangeKey !== seenRangeRef.current) {
+      seenRangeRef.current = rangeKey;
+      onSeenRows(currentRows.slice(firstIdx, lastIdx + 1));
+    }
+  }
+
+  if (onKeepFrom) {
+    const firstRow = currentRows[firstIdx];
+    const keepId = followingNow ? (firstRow?.id ?? null) : null;
+    const keepKey = `${sessionId ?? ""}:${followingNow ? 1 : 0}:${keepId ?? ""}`;
+    if (keepKey !== lastKeepKeyRef.current) {
+      lastKeepKeyRef.current = keepKey;
+      onKeepFrom(keepId, followingNow ? firstRow?.at : undefined);
+    }
+  }
+}
+
 export function useTimelineScroll({
   virtualizer,
   rows,
-  totalSize,
+  virtualItems,
   sessionId,
-  canLoadOlder,
-  historyFrom,
-  onLoadOlder,
-  canLoadNewer,
-  onLoadNewer,
+  sends,
+  olderAsk,
   onAnchor,
   onFollowingAnchor,
   onSeenRows,
@@ -42,11 +126,9 @@ export function useTimelineScroll({
 }: TimelineScrollParams) {
   const lastFollowingRef = useRef(true);
   const lastScrollTopRef = useRef<number | null>(null);
-  const olderInFlightCursorRef = useRef<number | string | null>(null);
-  const olderAskRef = useRef(0);
-  const newerInFlightRef = useRef(false);
   const anchorTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const seenRangeRef = useRef<string>("");
+  const lastKeepKeyRef = useRef<string>("");
   const liveRowsRef = useRef(rows);
   const liveOnAnchorRef = useRef(onAnchor);
 
@@ -54,6 +136,33 @@ export function useTimelineScroll({
     liveRowsRef.current = rows;
     liveOnAnchorRef.current = onAnchor;
   }, [rows, onAnchor]);
+
+  // Reset range deduplication on session switch so the new chat reports its own rows immediately.
+  useLayoutEffect(() => {
+    seenRangeRef.current = "";
+    lastKeepKeyRef.current = "";
+    lastFollowingRef.current = true;
+    lastScrollTopRef.current = null;
+  }, [sessionId]);
+
+  // Report visible rows and oldest kept row on mount, session switch, send, and row/range updates.
+  useLayoutEffect(() => {
+    const snap = virtualizer.getSnapshot();
+    const node = virtualizer.getScrollElement();
+    reportVisibleAndKeepState({
+      virtualizer,
+      sessionId,
+      onSeenRows,
+      onKeepFrom,
+      seenRangeRef,
+      lastKeepKeyRef,
+      node,
+      currentRows: rows,
+      items: snap.virtualItems.length > 0 ? snap.virtualItems : virtualItems,
+      totalSize: snap.totalSize,
+      followingNow: snap.isFollowing,
+    });
+  }, [virtualizer, rows, virtualItems, sessionId, sends, onSeenRows, onKeepFrom]);
 
   useEffect(
     () => () => {
@@ -67,8 +176,11 @@ export function useTimelineScroll({
 
   return function syncTimelineScroll(event: UIEvent<HTMLDivElement>) {
     const node = event.currentTarget;
-    const scrollTop = node.scrollTop;
     const clientHeight = node.clientHeight;
+    // Hidden pane (display: none / clientHeight === 0): never corrupt follow or saved anchor.
+    if (clientHeight <= 0) return;
+
+    const scrollTop = node.scrollTop;
     const rising = lastScrollTopRef.current !== null && scrollTop < lastScrollTopRef.current;
     lastScrollTopRef.current = scrollTop;
 
@@ -92,7 +204,7 @@ export function useTimelineScroll({
       anchorTimerRef.current = setTimeout(() => {
         anchorTimerRef.current = undefined;
         const report = liveOnAnchorRef.current;
-        if (!report || !node.isConnected) return;
+        if (!report || !node.isConnected || node.clientHeight <= 0) return;
         const settledTop = node.scrollTop;
         const settledAtEnd = node.scrollHeight - node.clientHeight - settledTop <= SCROLL_END_THRESHOLD;
         if (settledAtEnd) {
@@ -106,55 +218,20 @@ export function useTimelineScroll({
       }, SCROLL_ANCHOR_SETTLE_MS);
     }
 
-    // Report visible rows & oldest kept row for history window management.
-    if (onSeenRows || onKeepFrom) {
-      const viewBottom = scrollTop + clientHeight;
-      let firstIdx = -1;
-      let lastIdx = -1;
-      for (const item of virtualizer.snapshot.virtualItems) {
-        if (item.end <= scrollTop || item.start >= viewBottom) continue;
-        if (firstIdx < 0) firstIdx = item.index;
-        lastIdx = item.index;
-      }
-      if (firstIdx >= 0 && lastIdx >= firstIdx) {
-        const rangeKey = `${sessionId ?? ""}:${firstIdx}:${lastIdx}:${rows.length}`;
-        if (rangeKey !== seenRangeRef.current) {
-          seenRangeRef.current = rangeKey;
-          onSeenRows?.(rows.slice(firstIdx, lastIdx + 1));
-          const firstRow = rows[firstIdx];
-          onKeepFrom?.(atEndNow ? null : (firstRow?.id ?? null), firstRow?.at);
-        }
-      }
-    }
-
-    // Trigger upward pagination directly in onScroll with top-30% & 2-viewport prefetch margin.
-    if (canLoadOlder && onLoadOlder && clientHeight > 0) {
-      const threshold = Math.max(clientHeight * 2, totalSize * OLDER_PREFETCH_RATIO);
-      const near = scrollTop <= clientHeight;
-      const fill = totalSize <= clientHeight * 1.25;
-      const cursorKey = historyFrom ?? `len:${rows.length}`;
-      if ((scrollTop <= threshold || fill) && olderInFlightCursorRef.current !== cursorKey) {
-        olderInFlightCursorRef.current = cursorKey;
-        const ask = ++olderAskRef.current;
-        window.__cmuxOlderTrace?.("ask", performance.now(), ask);
-        void onLoadOlder(fill, rising, near).finally(() => {
-          window.__cmuxOlderTrace?.("settled", performance.now(), ask);
-          if (olderInFlightCursorRef.current === cursorKey) {
-            olderInFlightCursorRef.current = null;
-          }
-        });
-      }
-    }
-
-    // Trigger forward pagination when reading inside an older sliding window.
-    if (canLoadNewer && onLoadNewer && clientHeight > 0) {
-      const remainingBelow = node.scrollHeight - clientHeight - scrollTop;
-      if (remainingBelow <= clientHeight * 2 && !newerInFlightRef.current) {
-        newerInFlightRef.current = true;
-        void onLoadNewer().finally(() => {
-          newerInFlightRef.current = false;
-        });
-      }
-    }
+    const snap = virtualizer.getSnapshot();
+    reportVisibleAndKeepState({
+      virtualizer,
+      sessionId,
+      onSeenRows,
+      onKeepFrom,
+      seenRangeRef,
+      lastKeepKeyRef,
+      node,
+      currentRows: rows,
+      items: snap.virtualItems,
+      totalSize: snap.totalSize,
+      followingNow: snap.isFollowing && atEndNow,
+    });
+    olderAsk.checkOnScroll(node, rising);
   };
 }

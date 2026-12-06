@@ -4,7 +4,8 @@ const POINTER_HOLD_QUIET_MS = 1_000;
 
 export type ViewportListenerCallbacks = {
   onScroll: () => void;
-  onWheelUp: () => void;
+  onWheelUp: (event: WheelEvent) => void;
+  onWheelDown: () => void;
   onPointerHoldChange: (active: boolean) => void;
 };
 
@@ -23,7 +24,8 @@ export function attachViewportListeners(node: HTMLDivElement, callbacks: Viewpor
 
   const onScroll = () => {
     callbacks.onScroll();
-    if (pendingRafCheck !== undefined) {
+    if (typeof requestAnimationFrame !== "function") return;
+    if (pendingRafCheck !== undefined && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(pendingRafCheck);
     }
     pendingRafCheck = requestAnimationFrame(() => {
@@ -34,7 +36,9 @@ export function attachViewportListeners(node: HTMLDivElement, callbacks: Viewpor
 
   const onWheel = (event: WheelEvent) => {
     if (event.deltaY < 0) {
-      callbacks.onWheelUp();
+      callbacks.onWheelUp(event);
+    } else if (event.deltaY > 0) {
+      callbacks.onWheelDown();
     }
   };
 
@@ -72,7 +76,7 @@ export function attachViewportListeners(node: HTMLDivElement, callbacks: Viewpor
     node.removeEventListener("pointerdown", onPointerDown);
     ownerDoc.removeEventListener("pointerup", onPointerUp);
     ownerDoc.removeEventListener("pointercancel", onPointerUp);
-    if (pendingRafCheck !== undefined) {
+    if (pendingRafCheck !== undefined && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(pendingRafCheck);
       pendingRafCheck = undefined;
     }

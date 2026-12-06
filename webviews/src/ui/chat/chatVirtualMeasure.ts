@@ -1,71 +1,31 @@
-// Types, immutable snapshot equality, and DOM measurement helpers for useChatVirtualizer.
+// DOM measurement, viewport observation, scroll writing, and parked-anchor math for useChatVirtualizer.
 import {
   elementScroll,
   observeElementRect,
-  type ScrollToOptions,
   type VirtualItem,
   type Virtualizer,
+  type VirtualizerOptions,
 } from "@tanstack/react-virtual";
+import {
+  JUMP_HIDE_THRESHOLD,
+  type ChatVirtualizerOptions,
+  type ParkedAnchor,
+  type VirtualKey,
+} from "./chatVirtualTypes";
 
-export type VirtualKey = string | number | bigint;
-export type ScrollToIndexOptions = ScrollToOptions;
-
-export type ChatVirtualSnapshot = Readonly<{
-  virtualItems: readonly VirtualItem[];
-  totalSize: number;
-  isAtEnd: boolean;
-  isFollowing: boolean;
-  jumpShown: boolean;
-  distanceFromEnd: number;
-  scrollOffset: number;
-  viewportWidth: number;
-  viewportHeight: number;
-}>;
-
-export type ChatVirtualizerOptions = {
-  count: number;
-  getItemKey: (index: number) => VirtualKey;
-  estimateSize: (index: number) => number;
-  overscan?: number;
-  paddingStart?: number;
-  paddingEnd?: number;
-  scrollEndThreshold?: number;
-  followOnAppend?: boolean | ScrollBehavior;
-  /** Optional scroll writer hook so chat timelines can route all scroll writes through one owner. */
-  onWriteScrollTop?: (element: HTMLElement, top: number) => void;
-  /** Called synchronously whenever sticky follow mode changes (including explicit park or RAF reconcile). */
-  onFollowingChange?: (following: boolean) => void;
-  /** Called when direct user scroll/wheel input occurs so callers can cancel pending reveals. */
-  onUserInput?: () => void;
-  /** Initial index + sub-row offset to align on mount instead of jumping straight to the end. */
-  initialIndex?: number;
-  initialOffsetInItem?: number;
-};
-
-export type ChatVirtualizerHandle = Readonly<{
-  snapshot: ChatVirtualSnapshot;
-  getSnapshot: () => ChatVirtualSnapshot;
-  viewportRef: (node: HTMLDivElement | null) => (() => void) | void;
-  measureElement: (node: HTMLElement | null) => (() => void) | void;
-  scrollToEnd: (options?: { behavior?: ScrollBehavior }) => void;
-  scrollToIndex: (index: number, options?: ScrollToIndexOptions) => void;
-  scrollToOffset: (offset: number, options?: ScrollToOptions) => void;
-  /** Explicitly leave follow mode without moving scrollTop (e.g. Find selected a visible match). */
-  park: () => void;
-  /** Returns true when item `index` is already fully inside the current viewport. */
-  isIndexVisible: (index: number) => boolean;
-  getScrollElement: () => HTMLDivElement | null;
-  getVirtualItemForOffset: (offset: number) => VirtualItem | undefined;
-  getItemStart: (index: number) => number | undefined;
-  getItemEnd: (index: number) => number | undefined;
-}>;
-
-export type ParkedAnchor = {
-  key: VirtualKey;
-  index: number;
-  start: number;
-  offsetInViewport: number;
-};
+export {
+  EMPTY_SNAPSHOT,
+  JUMP_HIDE_THRESHOLD,
+  buildChatSnapshot,
+  sameSnapshot,
+  sameVirtualItems,
+  type ChatVirtualSnapshot,
+  type ChatVirtualizerHandle,
+  type ChatVirtualizerOptions,
+  type ParkedAnchor,
+  type ScrollToIndexOptions,
+  type VirtualKey,
+} from "./chatVirtualTypes";
 
 export function captureViewportAnchor(
   el: HTMLDivElement | null,
@@ -88,6 +48,7 @@ export function resolveAnchoredScroll(
   anchor: ParkedAnchor,
   virtualizer: Virtualizer<HTMLDivElement, HTMLElement>,
   lastKnownScrollTop: number,
+  allowUnappliedDelta: boolean,
 ): { current: VirtualItem; desired: number } | null {
   const cache = virtualizer.measurementsCache;
   let current: VirtualItem | undefined = cache[anchor.index];
@@ -99,92 +60,89 @@ export function resolveAnchoredScroll(
   const domMaxScroll = el.scrollHeight > 0 ? Math.max(0, el.scrollHeight - el.clientHeight) : maxScroll;
   // Distinguish a browser clamp when content above shrinks from an unapplied user wheel/scroll delta.
   const clampedLastKnown = Math.min(lastKnownScrollTop, domMaxScroll);
-  const unappliedUserDelta = el.scrollTop - clampedLastKnown;
+  const unappliedUserDelta = allowUnappliedDelta ? el.scrollTop - clampedLastKnown : 0;
   const desired = Math.min(maxScroll, Math.max(0, current.start - anchor.offsetInViewport + unappliedUserDelta));
   return { current, desired };
 }
 
-export const JUMP_HIDE_THRESHOLD = 24;
+export function isShrinkInducedClamp(
+  el: HTMLDivElement,
+  virtualizer: Virtualizer<HTMLDivElement, HTMLElement>,
+  lastKnownScrollTop: number,
+  liveTop: number,
+): boolean {
+  const maxScroll = Math.max(0, virtualizer.getTotalSize() - el.clientHeight);
+  const domMaxScroll = el.scrollHeight > 0 ? Math.max(0, el.scrollHeight - el.clientHeight) : maxScroll;
+  return lastKnownScrollTop > domMaxScroll + 0.25 && Math.abs(liveTop - domMaxScroll) <= 0.5;
+}
 
-export function buildChatSnapshot(args: {
-  virtualizer: Virtualizer<HTMLDivElement, HTMLElement>;
-  scrollElement: HTMLDivElement | null;
-  showThreshold: number;
+export function computeLatestScrollOffset(
+  el: HTMLDivElement | null,
+  virtualizer: Virtualizer<HTMLDivElement, HTMLElement>,
+): number {
+  const height = el?.clientHeight ?? virtualizer.scrollRect?.height ?? 0;
+  const contentHeight = Math.max(virtualizer.getTotalSize(), el?.scrollHeight ?? 0);
+  return Math.max(0, contentHeight - height);
+}
+
+export function buildChatVirtualizerOptions(args: {
+  opts: ChatVirtualizerOptions;
   isFollowing: boolean;
-  prevJumpShown: boolean;
-}): { snapshot: ChatVirtualSnapshot; jumpShown: boolean } {
-  const { virtualizer, scrollElement, showThreshold, isFollowing, prevJumpShown } = args;
-  const items = virtualizer.getVirtualItems();
-  const totalSize = virtualizer.getTotalSize();
-  const scrollOffset = scrollElement ? scrollElement.scrollTop : (virtualizer.scrollOffset ?? 0);
-  const viewportWidth = scrollElement?.clientWidth ?? virtualizer.scrollRect?.width ?? 0;
-  const viewportHeight = scrollElement?.clientHeight ?? virtualizer.scrollRect?.height ?? 0;
-  const distanceFromEnd = scrollElement
-    ? Math.max(0, totalSize - viewportHeight - scrollOffset)
-    : virtualizer.getDistanceFromEnd();
-  const isAtEnd = scrollElement ? distanceFromEnd <= showThreshold : true;
-  let jumpShown = prevJumpShown;
-  if (!scrollElement || distanceFromEnd <= JUMP_HIDE_THRESHOLD) {
-    jumpShown = false;
-  } else if (distanceFromEnd > showThreshold) {
-    jumpShown = true;
-  }
-  const snapshot: ChatVirtualSnapshot = Object.freeze({
-    virtualItems: items.length === 0 ? EMPTY_SNAPSHOT.virtualItems : Object.freeze([...items]),
-    totalSize,
-    isAtEnd,
-    isFollowing,
-    jumpShown,
-    distanceFromEnd,
-    scrollOffset,
-    viewportWidth,
-    viewportHeight,
-  });
-  return { snapshot, jumpShown };
+  pointerHoldActive: boolean;
+  getScrollElement: () => HTMLDivElement | null;
+  estimateSize: (index: number) => number;
+  getItemKey: (index: number) => VirtualKey;
+  observeElementRect: VirtualizerOptions<HTMLDivElement, HTMLElement>["observeElementRect"];
+  observeElementOffset: VirtualizerOptions<HTMLDivElement, HTMLElement>["observeElementOffset"];
+  scrollToFn: VirtualizerOptions<HTMLDivElement, HTMLElement>["scrollToFn"];
+  onChange: () => void;
+}): VirtualizerOptions<HTMLDivElement, HTMLElement> {
+  const { opts, isFollowing, pointerHoldActive } = args;
+  const canAutoFollow = isFollowing && !pointerHoldActive && (opts.followOnAppend ?? true);
+  return {
+    count: opts.count,
+    getScrollElement: args.getScrollElement,
+    estimateSize: args.estimateSize,
+    getItemKey: args.getItemKey,
+    overscan: opts.overscan ?? 6,
+    paddingStart: opts.paddingStart ?? 0,
+    paddingEnd: opts.paddingEnd ?? 0,
+    scrollEndThreshold: canAutoFollow ? (opts.scrollEndThreshold ?? 80) : -1,
+    anchorTo: "end",
+    followOnAppend: canAutoFollow,
+    useCachedMeasurements: true,
+    observeElementRect: args.observeElementRect,
+    observeElementOffset: args.observeElementOffset,
+    measureElement: measureChatElement,
+    scrollToFn: args.scrollToFn,
+    onChange: args.onChange,
+  };
 }
 
-export const EMPTY_SNAPSHOT: ChatVirtualSnapshot = Object.freeze({
-  virtualItems: Object.freeze([]),
-  totalSize: 0,
-  isAtEnd: true,
-  isFollowing: true,
-  jumpShown: false,
-  distanceFromEnd: 0,
-  scrollOffset: 0,
-  viewportWidth: 0,
-  viewportHeight: 0,
-});
-
-export function sameVirtualItems(a: readonly VirtualItem[], b: readonly VirtualItem[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    const left = a[i]!;
-    const right = b[i]!;
-    if (
-      left.key !== right.key ||
-      left.index !== right.index ||
-      left.start !== right.start ||
-      left.size !== right.size ||
-      left.end !== right.end
-    ) {
-      return false;
-    }
+export function reconcileParkedAnchorState(args: {
+  el: HTMLDivElement | null;
+  anchor: ParkedAnchor | null;
+  isFollowing: boolean;
+  virtualizer: Virtualizer<HTMLDivElement, HTMLElement>;
+  lastKnownScrollTop: number;
+  allowUnappliedDelta: boolean;
+}): { anchor: ParkedAnchor | null; lastKnownScrollTop: number } {
+  const { el, anchor, isFollowing, virtualizer, lastKnownScrollTop, allowUnappliedDelta } = args;
+  if (!el || !anchor || isFollowing || el.clientHeight <= 0) return { anchor, lastKnownScrollTop };
+  const resolved = resolveAnchoredScroll(el, anchor, virtualizer, lastKnownScrollTop, allowUnappliedDelta);
+  if (!resolved) {
+    const missing = !virtualizer.measurementsCache.some((item) => item.key === anchor.key);
+    return { anchor: missing ? captureViewportAnchor(el, virtualizer) : anchor, lastKnownScrollTop };
   }
-  return true;
-}
-
-export function sameSnapshot(a: ChatVirtualSnapshot, b: ChatVirtualSnapshot): boolean {
-  return (
-    a.totalSize === b.totalSize &&
-    a.isAtEnd === b.isAtEnd &&
-    a.isFollowing === b.isFollowing &&
-    a.jumpShown === b.jumpShown &&
-    a.distanceFromEnd === b.distanceFromEnd &&
-    a.scrollOffset === b.scrollOffset &&
-    a.viewportWidth === b.viewportWidth &&
-    a.viewportHeight === b.viewportHeight &&
-    sameVirtualItems(a.virtualItems, b.virtualItems)
-  );
+  const { current, desired } = resolved;
+  if (Math.abs(el.scrollTop - desired) > 0.5 || Math.abs((virtualizer.scrollOffset ?? 0) - desired) > 0.5) {
+    virtualizer.scrollToOffset(desired);
+  }
+  const liveTop = el.scrollTop;
+  return {
+    lastKnownScrollTop: liveTop,
+    anchor: { key: current.key, index: current.index, start: current.start, offsetInViewport: current.start - liveTop },
+  };
 }
 
 export function observeChatViewportRect(
@@ -197,10 +155,19 @@ export function observeChatViewportRect(
       ? { width: el.clientWidth || rect.width, height: el.clientHeight }
       : rect;
   const cleanup = observeElementRect(instance, (rect) => cb(fallback(rect)));
+  let globalObserver: ResizeObserver | undefined;
+  const GlobalRO = globalThis.ResizeObserver;
+  if (el && typeof GlobalRO === "function" && GlobalRO !== el.ownerDocument?.defaultView?.ResizeObserver) {
+    globalObserver = new GlobalRO(() => cb({ width: el.clientWidth, height: el.clientHeight }));
+    globalObserver.observe(el);
+  }
   if (el && el.getBoundingClientRect().height === 0 && el.clientHeight > 0) {
     cb({ width: el.clientWidth, height: el.clientHeight });
   }
-  return cleanup;
+  return () => {
+    globalObserver?.disconnect();
+    cleanup?.();
+  };
 }
 
 function readMarginBottom(element: HTMLElement): number {
@@ -231,14 +198,15 @@ export function scrollChatElement(args: {
   instance: Virtualizer<HTMLDivElement, HTMLElement>;
   writer: ((element: HTMLElement, top: number) => void) | undefined;
   lastKnownScrollTop: number;
+  allowUnappliedDelta: boolean;
   onSettled: (scrollTop: number, notify: boolean) => void;
 }): void {
-  const { offset, options, instance, writer, lastKnownScrollTop, onSettled } = args;
+  const { offset, options, instance, writer, lastKnownScrollTop, allowUnappliedDelta, onSettled } = args;
   const el = instance.scrollElement;
   if (!el) return;
   const adj = options.adjustments ?? 0;
   let target = offset + adj;
-  if (adj !== 0) {
+  if (adj !== 0 && allowUnappliedDelta) {
     // Preserve any unapplied compositor wheel/scroll delta when Virtualizer.resizeItem adjusts scrollTop
     // before the async scroll event arrives, without double-applying a shrink-induced browser clamp.
     const maxScroll = Math.max(0, instance.getTotalSize() - el.clientHeight);
@@ -264,15 +232,30 @@ export function computeDomFollowTransition(args: {
   viewportHeight: number;
   showThreshold: number;
   parkedExplicitly: boolean;
+  allowFollowReengage: boolean;
 }): "unfollow" | "follow" | "keep" {
-  const { scrollTop, lastKnownScrollTop, totalSize, scrollHeight, viewportHeight, showThreshold, parkedExplicitly } =
-    args;
+  const {
+    scrollTop,
+    lastKnownScrollTop,
+    totalSize,
+    scrollHeight,
+    viewportHeight,
+    showThreshold,
+    parkedExplicitly,
+    allowFollowReengage,
+  } = args;
   const distanceFromEnd = Math.max(0, Math.max(totalSize, scrollHeight) - viewportHeight - scrollTop);
   const movedUp = scrollTop < lastKnownScrollTop - 0.5;
   const movedDown = scrollTop > lastKnownScrollTop + 0.5;
   if (movedUp && distanceFromEnd > JUMP_HIDE_THRESHOLD) return "unfollow";
   if ((movedUp || movedDown) && distanceFromEnd > showThreshold) return "unfollow";
-  if (movedDown && distanceFromEnd <= JUMP_HIDE_THRESHOLD && !parkedExplicitly && totalSize > viewportHeight) {
+  if (
+    allowFollowReengage &&
+    movedDown &&
+    distanceFromEnd <= JUMP_HIDE_THRESHOLD &&
+    !parkedExplicitly &&
+    totalSize > viewportHeight
+  ) {
     return "follow";
   }
   return "keep";

@@ -7,7 +7,7 @@
 // This store exposes immutable snapshots via useSyncExternalStore and binds the scroll viewport
 // through a React 19 ref cleanup callback, keeping 100% of callers compiler-optimizable.
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
-import type { ChatVirtualizerHandle, ChatVirtualizerOptions } from "./chatVirtualMeasure";
+import type { ChatVirtualSnapshot, ChatVirtualizerHandle, ChatVirtualizerOptions } from "./chatVirtualMeasure";
 import { ChatVirtualStore } from "./chatVirtualStore";
 
 export type {
@@ -18,9 +18,14 @@ export type {
   VirtualKey,
 } from "./chatVirtualMeasure";
 
-export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
+export function useChatVirtualStoreSync(
+  store: ChatVirtualStore,
+  options: ChatVirtualizerOptions,
+  totalSize: number,
+): void {
   const {
     count,
+    items,
     getItemKey,
     estimateSize,
     overscan,
@@ -31,16 +36,16 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     onWriteScrollTop,
     onFollowingChange,
     onUserInput,
+    onWheelUpAtTop,
     initialIndex,
     initialOffsetInItem,
   } = options;
-  const [store] = useState(() => new ChatVirtualStore(options));
-  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
 
   // External system sync: push reactive list options into @tanstack/virtual-core before paint.
   useLayoutEffect(() => {
     store.updateOptions({
       count,
+      items,
       getItemKey,
       estimateSize,
       overscan,
@@ -51,12 +56,14 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       onWriteScrollTop,
       onFollowingChange,
       onUserInput,
+      onWheelUpAtTop,
       initialIndex,
       initialOffsetInItem,
     });
   }, [
     store,
     count,
+    items,
     getItemKey,
     estimateSize,
     overscan,
@@ -67,15 +74,18 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     onWriteScrollTop,
     onFollowingChange,
     onUserInput,
+    onWheelUpAtTop,
     initialIndex,
     initialOffsetInItem,
   ]);
 
   // Keep scrollTop atomic with React's DOM commit of spacer height and item tops before paint.
   useLayoutEffect(() => {
-    store.syncScrollAfterCommit(snapshot.totalSize);
-  }, [store, snapshot.totalSize]);
+    store.syncScrollAfterCommit(totalSize);
+  }, [store, totalSize]);
+}
 
+function createVirtualizerHandle(store: ChatVirtualStore, snapshot: ChatVirtualSnapshot): ChatVirtualizerHandle {
   return {
     snapshot,
     getSnapshot: store.getSnapshot,
@@ -91,4 +101,19 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     getItemStart: store.getItemStart,
     getItemEnd: store.getItemEnd,
   };
+}
+
+export function useChatVirtualStore(options: ChatVirtualizerOptions): {
+  store: ChatVirtualStore;
+  virtualizer: ChatVirtualizerHandle;
+} {
+  const [store] = useState(() => new ChatVirtualStore(options));
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
+  return { store, virtualizer: createVirtualizerHandle(store, snapshot) };
+}
+
+export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
+  const { store, virtualizer } = useChatVirtualStore(options);
+  useChatVirtualStoreSync(store, options, virtualizer.snapshot.totalSize);
+  return virtualizer;
 }

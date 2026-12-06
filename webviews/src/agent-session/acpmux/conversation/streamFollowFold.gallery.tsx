@@ -62,10 +62,7 @@ export default componentEntry<Record<string, never>>({
       reason: "The scripted turn streams and folds for about eight seconds, then settles.",
     },
   },
-  covers: [
-    "agent-session/acpmux/VirtualTranscript.tsx#VirtualTranscript",
-    "agent-session/acpmux/conversation/followChase.ts#createFollowChase",
-  ],
+  covers: ["agent-session/acpmux/timeline/ChatTimeline.tsx#ChatTimeline"],
   load: async () => StreamFollowFold,
   pane: true,
   styles: () =>

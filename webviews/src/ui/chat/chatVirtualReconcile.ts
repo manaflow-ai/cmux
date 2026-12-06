@@ -1,0 +1,201 @@
+// Pure lifecycle, DOM scroll reconciliation, and viewport input wiring extracted from ChatVirtualStore.
+import type { Virtualizer } from "@tanstack/react-virtual";
+import { attachViewportListeners } from "./chatVirtualListeners";
+import {
+  JUMP_HIDE_THRESHOLD,
+  computeDomFollowTransition,
+  computeLatestScrollOffset,
+  measureChatElementSync,
+  type ChatVirtualizerOptions,
+  type VirtualKey,
+} from "./chatVirtualMeasure";
+import type { JumpMomentumGuard } from "./chatVirtualMomentum";
+
+export type StoreLifecycleHost = {
+  readonly momentum: JumpMomentumGuard;
+  readonly virtualizer: Virtualizer<HTMLDivElement, HTMLElement>;
+  getScrollElement(): HTMLDivElement | null;
+  getOptions(): ChatVirtualizerOptions;
+  isMounted(): boolean;
+  isFollowing(): boolean;
+  isParkedExplicitly(): boolean;
+  isPointerHoldActive(): boolean;
+  hasDownwardInput(): boolean;
+  hasParkedAnchor(): boolean;
+  getLastKnownScrollTop(): number;
+  setLastKnownScrollTop(top: number): void;
+  setParkedExplicitly(value: boolean): void;
+  setDownwardInput(value: boolean): void;
+  setUnprocessedWheelDelta(value: boolean): void;
+  setFollowing(next: boolean): void;
+  captureParkedAnchor(): void;
+  reconcileParkedAnchorAfterResize(): void;
+  writeScrollDirect(target: number): void;
+  refreshSnapshot(emit: boolean): void;
+  handlePointerHoldChange(active: boolean): void;
+  reconcileMountedMeasurements(): void;
+  getItemStart(index: number): number | undefined;
+  scrollToEnd(): void;
+};
+
+export function handleStoreViewportResize(
+  host: StoreLifecycleHost,
+  rect: { width: number; height: number },
+  lastSize: string,
+): string {
+  const nextSize = `${rect.width}x${rect.height}`;
+  if (rect.height <= 0 || nextSize === lastSize) return lastSize;
+  host.reconcileMountedMeasurements();
+  const el = host.getScrollElement();
+  if (host.isFollowing() && !host.isPointerHoldActive() && el) {
+    const latest = computeLatestScrollOffset(el, host.virtualizer);
+    if (Math.abs(el.scrollTop - latest) > 0.5) {
+      host.writeScrollDirect(latest);
+      host.refreshSnapshot(true);
+    }
+  }
+  return nextSize;
+}
+
+export function applyInitialScrollPosition(host: StoreLifecycleHost, count: number): void {
+  const opts = host.getOptions();
+  const initialIndex = opts.initialIndex;
+  const initialOffsetInItem = opts.initialOffsetInItem ?? 0;
+  if (initialIndex !== undefined && initialIndex >= 0 && initialIndex < count) {
+    host.setParkedExplicitly(true);
+    host.setFollowing(false);
+    const start = host.getItemStart(initialIndex);
+    if (start !== undefined && initialOffsetInItem !== 0) {
+      host.writeScrollDirect(Math.max(0, start + initialOffsetInItem));
+    } else {
+      host.virtualizer.scrollToIndex(initialIndex, { align: "start" });
+    }
+    host.captureParkedAnchor();
+    return;
+  }
+  host.scrollToEnd();
+}
+
+export function reconcileStoreDomScroll(host: StoreLifecycleHost): void {
+  host.setUnprocessedWheelDelta(false);
+  const el = host.getScrollElement();
+  if (!el || !host.isMounted() || el.clientHeight <= 0) return;
+  if (host.isFollowing() && host.momentum.isHolding(performance.now())) {
+    const latest = computeLatestScrollOffset(el, host.virtualizer);
+    if (Math.abs(el.scrollTop - latest) > 0.5) host.writeScrollDirect(latest);
+    host.refreshSnapshot(true);
+    return;
+  }
+  const scrollTop = el.scrollTop;
+  const transition = computeDomFollowTransition({
+    scrollTop,
+    lastKnownScrollTop: host.getLastKnownScrollTop(),
+    totalSize: host.virtualizer.getTotalSize(),
+    scrollHeight: el.scrollHeight,
+    viewportHeight: el.clientHeight,
+    showThreshold: host.getOptions().scrollEndThreshold ?? 80,
+    parkedExplicitly: host.isParkedExplicitly(),
+    allowFollowReengage: host.hasDownwardInput() || host.isPointerHoldActive(),
+  });
+  host.setLastKnownScrollTop(scrollTop);
+  if (transition === "unfollow") {
+    host.setDownwardInput(false);
+    host.setParkedExplicitly(false);
+    host.setFollowing(false);
+    host.captureParkedAnchor();
+  } else if (transition === "follow") {
+    host.setDownwardInput(false);
+    host.setFollowing(true);
+  } else if (!host.isFollowing()) {
+    host.captureParkedAnchor();
+  }
+  host.refreshSnapshot(true);
+}
+
+export function syncStoreScrollAfterCommit(
+  host: StoreLifecycleHost,
+  committedTotalSize: number,
+  totalChanged: boolean,
+): void {
+  const el = host.getScrollElement();
+  if (!host.isMounted() || !el || el.clientHeight <= 0) return;
+  if (host.isFollowing() && !host.isPointerHoldActive()) {
+    const effectiveHeight = Math.max(committedTotalSize, el.scrollHeight);
+    const latest = Math.max(0, effectiveHeight - el.clientHeight);
+    if (Math.abs(el.scrollTop - latest) > 0.5) {
+      host.writeScrollDirect(latest);
+      host.refreshSnapshot(true);
+    }
+  } else if (totalChanged && !host.isFollowing()) {
+    host.reconcileParkedAnchorAfterResize();
+    host.refreshSnapshot(true);
+  }
+}
+
+export function syncUnmountedItemEstimates(args: {
+  prevItems: readonly unknown[] | undefined;
+  nextItems: readonly unknown[] | undefined;
+  virtualizer: Virtualizer<HTMLDivElement, HTMLElement>;
+  mountedNodes: ReadonlyMap<string, HTMLElement>;
+  readItemKey: (index: number) => VirtualKey;
+  readEstimateSize: (index: number) => number;
+}): boolean {
+  const { prevItems, nextItems, virtualizer, mountedNodes, readItemKey, readEstimateSize } = args;
+  if (!prevItems || !nextItems || prevItems === nextItems || prevItems.length !== nextItems.length) return false;
+  let changed = false;
+  const cache = virtualizer.measurementsCache;
+  const len = Math.min(nextItems.length, cache.length);
+  for (let i = 0; i < len; i += 1) {
+    if (prevItems[i] === nextItems[i]) continue;
+    const key = String(readItemKey(i));
+    const node = mountedNodes.get(key);
+    if (node && node.isConnected && measureChatElementSync(node, virtualizer) !== undefined) continue;
+    const nextEst = readEstimateSize(i);
+    const curSize = cache[i]?.size;
+    if (curSize !== undefined && Math.abs(curSize - nextEst) > 0.25) {
+      virtualizer.resizeItem(i, nextEst);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+export function attachStoreViewportInput(host: StoreLifecycleHost, node: HTMLDivElement): () => void {
+  return attachViewportListeners(node, {
+    onScroll: () => reconcileStoreDomScroll(host),
+    onWheelUp: (event) => {
+      if (host.momentum.noteWheelUp(event.deltaY, performance.now())) {
+        if (host.isFollowing()) {
+          host.writeScrollDirect(computeLatestScrollOffset(node, host.virtualizer));
+          host.refreshSnapshot(true);
+        }
+        return;
+      }
+      host.setUnprocessedWheelDelta(true);
+      host.setDownwardInput(false);
+      const opts = host.getOptions();
+      opts.onUserInput?.();
+      if (node.scrollTop <= 0) opts.onWheelUpAtTop?.();
+      const wasFollowing = host.isFollowing();
+      host.setParkedExplicitly(false);
+      host.setFollowing(false);
+      if (wasFollowing || !host.hasParkedAnchor()) host.captureParkedAnchor();
+      host.refreshSnapshot(true);
+    },
+    onWheelDown: () => {
+      host.momentum.clear();
+      host.setUnprocessedWheelDelta(true);
+      host.setDownwardInput(true);
+      host.getOptions().onUserInput?.();
+      if (!host.isFollowing() && node.clientHeight > 0) {
+        const distanceFromEnd = Math.max(0, computeLatestScrollOffset(node, host.virtualizer) - node.scrollTop);
+        if (distanceFromEnd <= JUMP_HIDE_THRESHOLD) {
+          host.setParkedExplicitly(false);
+          host.setFollowing(true);
+          host.refreshSnapshot(true);
+        }
+      }
+    },
+    onPointerHoldChange: (active) => host.handlePointerHoldChange(active),
+  });
+}

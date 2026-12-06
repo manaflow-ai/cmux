@@ -33,10 +33,11 @@
   left: calc(var(--cv-inset) + var(--cv-lead) - var(--cv-lead-outset));
   right: var(--cv-inset-end, var(--cv-inset));
   box-sizing: border-box;
+  --acpmux-row-gap: var(--grid-gap-block);
   margin-top: 0;
   margin-left: 0;
   margin-right: 0;
-  margin-bottom: var(--grid-gap-block);
+  margin-bottom: var(--acpmux-row-gap);
   min-height: 0;
   padding-top: 0;
   padding-bottom: 0;
@@ -44,23 +45,36 @@
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="none"] {
-  margin-bottom: 0;
+  --acpmux-row-gap: 0px;
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="footer"] {
-  margin-bottom: var(--grid-gap-footer);
+  --acpmux-row-gap: var(--grid-gap-footer);
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="run"] {
-  margin-bottom: var(--grid-gap-run);
+  --acpmux-row-gap: var(--grid-gap-run);
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="block"] {
-  margin-bottom: var(--grid-gap-block);
+  --acpmux-row-gap: var(--grid-gap-block);
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="turn"] {
-  margin-bottom: var(--grid-gap-turn);
+  --acpmux-row-gap: var(--grid-gap-turn);
+}
+
+.acpmux-thread > .acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
+  --acpmux-row-gap: 0px;
+}
+
+.acpmux-row__gap {
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  height: var(--acpmux-row-gap, 0px);
+  pointer-events: auto;
+  user-select: none;
 }
 
 /* Composable shadcn-style chat primitives styled strictly with cmux tokens. */

@@ -3,14 +3,30 @@
 // MessageScrollerContent -> MessageScrollerItem + MessageScrollerButton),
 // backed solely by TanStack Virtual (@tanstack/virtual-core) so exactly ONE scroll writer
 // owns scrollTop, prepend anchoring, follow-on-append, and row measurement.
-import { useLayoutEffect, useRef, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type HTMLAttributes,
+  type ReactNode,
+  type Ref,
+} from "react";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import { cx } from "../cx";
 import { MessageScrollerContext, useMessageScroller } from "./messageScrollerContext";
-import { useChatVirtualizer, type ScrollToIndexOptions, type VirtualKey } from "./useChatVirtualizer";
+import type { ChatVirtualStore } from "./chatVirtualStore";
+import {
+  useChatVirtualStore,
+  useChatVirtualStoreSync,
+  type ChatVirtualizerOptions,
+  type ScrollToIndexOptions,
+  type VirtualKey,
+} from "./useChatVirtualizer";
 
 export type MessageScrollerProviderProps = {
   count: number;
+  items?: readonly unknown[];
   getItemKey: (index: number) => VirtualKey;
   estimateSize: (index: number) => number;
   /** Optional index lookup by durable messageId for scrollToMessage(id). */
@@ -23,13 +39,28 @@ export type MessageScrollerProviderProps = {
   onWriteScrollTop?: (element: HTMLElement, top: number) => void;
   onFollowingChange?: (following: boolean) => void;
   onUserInput?: () => void;
+  onWheelUpAtTop?: () => void;
   initialIndex?: number;
   initialOffsetInItem?: number;
   children: ReactNode;
 };
 
+function MessageScrollerStoreSync({
+  store,
+  options,
+  totalSize,
+}: {
+  store: ChatVirtualStore;
+  options: ChatVirtualizerOptions;
+  totalSize: number;
+}) {
+  useChatVirtualStoreSync(store, options, totalSize);
+  return null;
+}
+
 export function MessageScrollerProvider({
   count,
+  items,
   getItemKey,
   estimateSize,
   getIndexById,
@@ -41,12 +72,14 @@ export function MessageScrollerProvider({
   onWriteScrollTop,
   onFollowingChange,
   onUserInput,
+  onWheelUpAtTop,
   initialIndex,
   initialOffsetInItem,
   children,
 }: MessageScrollerProviderProps) {
-  const virtualizer = useChatVirtualizer({
+  const storeOptions: ChatVirtualizerOptions = {
     count,
+    items,
     getItemKey,
     estimateSize,
     overscan,
@@ -57,26 +90,34 @@ export function MessageScrollerProvider({
     onWriteScrollTop,
     onFollowingChange,
     onUserInput,
+    onWheelUpAtTop,
     initialIndex,
     initialOffsetInItem,
-  });
-
-  const scrollToMessage = (messageId: string, options?: ScrollToIndexOptions): boolean => {
-    const idx = getIndexById ? getIndexById(messageId) : -1;
-    if (idx < 0) return false;
-    virtualizer.scrollToIndex(idx, { align: "center", ...options });
-    return true;
   };
+  const { store, virtualizer } = useChatVirtualStore(storeOptions);
 
-  const contextValue = {
-    virtualizer,
-    scrollToMessage,
-    scrollToEnd: virtualizer.scrollToEnd,
-    isAtEnd: virtualizer.snapshot.isAtEnd,
-    distanceFromEnd: virtualizer.snapshot.distanceFromEnd,
-  };
+  const contextValue = useMemo(() => {
+    const scrollToMessage = (messageId: string, options?: ScrollToIndexOptions): boolean => {
+      const idx = getIndexById ? getIndexById(messageId) : -1;
+      if (idx < 0) return false;
+      virtualizer.scrollToIndex(idx, { align: "center", ...options });
+      return true;
+    };
+    return {
+      virtualizer,
+      scrollToMessage,
+      scrollToEnd: virtualizer.scrollToEnd,
+      isAtEnd: virtualizer.snapshot.isAtEnd,
+      distanceFromEnd: virtualizer.snapshot.distanceFromEnd,
+    };
+  }, [virtualizer, getIndexById]);
 
-  return <MessageScrollerContext.Provider value={contextValue}>{children}</MessageScrollerContext.Provider>;
+  return (
+    <MessageScrollerContext.Provider value={contextValue}>
+      <MessageScrollerStoreSync store={store} options={storeOptions} totalSize={virtualizer.snapshot.totalSize} />
+      {children}
+    </MessageScrollerContext.Provider>
+  );
 }
 
 export function MessageScroller({ className, children, ...rest }: HTMLAttributes<HTMLDivElement>) {
