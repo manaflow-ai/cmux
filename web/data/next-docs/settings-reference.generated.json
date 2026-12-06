@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 905,
+  "count": 906,
   "sections": [
     {
       "id": "general",
@@ -8756,6 +8756,18 @@
           "kind": "toggle",
           "default": false,
           "group": "iPhone"
+        },
+        {
+          "key": "mobile.phoneAlerts",
+          "title": "Ring iPhone for Agent Questions",
+          "help": "While you use this Mac, an agent's question or permission request reaches your iPhone without a sound. When you lock this Mac, it sleeps, or you leave it for 2 minutes, your iPhone rings for each one still open.",
+          "kind": "choice",
+          "default": "whenAway",
+          "group": "iPhone",
+          "values": [
+            "whenAway",
+            "always"
+          ]
         },
         {
           "key": "mobile.phoneFolderAccess",
