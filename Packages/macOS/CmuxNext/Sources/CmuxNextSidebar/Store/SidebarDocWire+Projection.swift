@@ -3,7 +3,7 @@ import Foundation
 /// The mirror's `project` reply (cmux-layout-reducer `sidebar_doc::project`): one window's rows, regrouped in Rust
 /// into the sections the list draws. Records come in their document wire form (`Section`, `Item`).
 extension SidebarDocWire {
-    nonisolated struct Projection: Decodable {
+    nonisolated struct Projection: Decodable, Sendable {
         var sections: [ProjectedSection]
         var machines: [String: [Node]]
         var items: [Member]
@@ -29,26 +29,26 @@ extension SidebarDocWire {
 
     /// The workspace list (`like`: the first machine section, whose spacing it shows), or a band section and its
     /// top-level items.
-    nonisolated struct ProjectedSection: Decodable {
+    nonisolated struct ProjectedSection: Decodable, Sendable {
         var type: String
         var like: Section?
         var section: Section?
         var items: [BandItem]?
     }
 
-    nonisolated struct BandItem: Decodable {
+    nonisolated struct BandItem: Decodable, Sendable {
         var item: Item
         /// The space a Pinned link, tab or app draws in.
         var room: String?
     }
 
-    nonisolated struct Member: Decodable {
+    nonisolated struct Member: Decodable, Sendable {
         var ref: SidebarDocWorkspaceRef
         var item: String
     }
 
     /// A machine section's node: a workspace (its ref and item id), a group, or a link (its item record).
-    nonisolated enum Node: Decodable {
+    nonisolated enum Node: Decodable, Sendable {
         case workspace(SidebarDocWorkspaceRef, item: String)
         case group(Group)
         case link(Item)
@@ -65,7 +65,7 @@ extension SidebarDocWire {
         }
     }
 
-    nonisolated struct Group: Decodable {
+    nonisolated struct Group: Decodable, Sendable {
         var id: String
         var name: String
         var color: String?
@@ -86,7 +86,7 @@ extension SidebarDocWire {
         }
     }
 
-    nonisolated struct Listed: Decodable {
+    nonisolated struct Listed: Decodable, Sendable {
         var item: Item
         var after: String?
     }

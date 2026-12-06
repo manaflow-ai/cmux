@@ -27,7 +27,10 @@
 //!   view.
 //! - `project`: a view request's rows on the shown document as the sections
 //!   the app's list draws (`sidebar_doc::project`); its rows become the last
-//!   view's, as `view`'s do.
+//!   view's, as `view`'s do. The answer is `{gen, delta}`: what changed since
+//!   the projection of generation `since`, the last one this mirror answered
+//!   (`sidebar_doc::project_delta`), or `{gen, full}` when `since` is not that
+//!   generation. `live` may be left out to reuse the last answer's live set.
 //! - `plan`: the ops of New Subgroup or of a remote group on the shown
 //!   document (`sidebar_doc::plan`): `{"ok":true,"ops":[...]}` or
 //!   `{"refusal":"<code>"}`.
@@ -39,12 +42,28 @@
 use super::{
     Doc, Item, Op, Section, accept,
     plan::{self, PlanRequest},
-    project, reduce,
-    view::{self, Row, ViewRequest},
+    project::{self, Projection},
+    project_delta, reduce,
+    view::{self, LiveWorkspace, Row, ViewRequest, WindowFilter},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+/// `project`'s input: a view request, and the generation the caller holds.
+#[derive(Deserialize)]
+struct ProjectRequest {
+    #[serde(default)]
+    since: Option<u64>,
+    #[serde(default)]
+    live: Option<Vec<LiveWorkspace>>,
+    #[serde(default)]
+    window: WindowFilter,
+    #[serde(default)]
+    filter: Option<String>,
+    #[serde(default)]
+    collapsed: Option<Vec<String>>,
+}
 
 #[derive(Debug)]
 struct Intent {
@@ -68,6 +87,9 @@ pub struct Mirror {
     /// relaunch never collide with ones the daemon stored earlier.
     local_prefix: String,
     rows: Vec<Row>,
+    /// The last `project` answer (its live workspaces and its projection), at `generation`.
+    projected: Option<(Vec<LiveWorkspace>, Projection)>,
+    generation: u64,
 }
 
 fn refusal(reason: &str) -> Value {
@@ -346,10 +368,41 @@ impl Mirror {
     }
 
     pub fn project(&mut self, input: &[u8]) -> Value {
-        match self.view_rows(input) {
-            Ok(()) => json!(project::project(&self.shown, &self.rows)),
-            Err(e) => e,
-        }
+        let request: ProjectRequest = match serde_json::from_slice(input) {
+            Ok(request) => request,
+            Err(e) => return error(e),
+        };
+        let base = self.projected.take().filter(|_| request.since == Some(self.generation));
+        let live = match (request.live, &base) {
+            (Some(live), _) => live,
+            (None, Some((live, _))) => live.clone(),
+            (None, None) => {
+                return error("a project without live needs the generation it follows");
+            }
+        };
+        let view = ViewRequest {
+            live,
+            window: request.window,
+            filter: request.filter,
+            collapsed: request.collapsed,
+        };
+        self.rows = view::view(&self.shown, &view);
+        let next = project::project(&self.shown, &self.rows);
+        let reply = match &base {
+            Some((_, last)) => {
+                let delta = project_delta::diff(last, &next);
+                if !delta.is_empty() {
+                    self.generation += 1;
+                }
+                json!({"gen": self.generation, "delta": delta})
+            }
+            None => {
+                self.generation += 1;
+                json!({"gen": self.generation, "full": next})
+            }
+        };
+        self.projected = Some((view.live, next));
+        reply
     }
 
     pub fn plan(&mut self, input: &[u8]) -> Value {

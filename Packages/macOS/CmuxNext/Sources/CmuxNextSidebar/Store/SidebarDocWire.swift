@@ -68,7 +68,7 @@ nonisolated enum SidebarDocWire {
         }
     }
 
-    struct Section: Decodable {
+    struct Section: Decodable, Sendable {
         var id: String
         var kind: Tagged
         var title: String?
@@ -122,7 +122,7 @@ nonisolated enum SidebarDocWire {
     }
 
     /// An arrangement: the doc's layout name (`"grid"`), or the layout's object form.
-    struct Arrangement: Decodable {
+    struct Arrangement: Decodable, Sendable {
         var value: SectionArrangement
 
         init(from decoder: any Decoder) throws {
@@ -135,7 +135,7 @@ nonisolated enum SidebarDocWire {
         }
     }
 
-    struct Item: Decodable {
+    struct Item: Decodable, Sendable {
         var id: String
         var section: String
         var parent: String?
@@ -180,8 +180,10 @@ nonisolated enum SidebarDocWire {
         }
     }
 
-    /// A tagged value and its fields, whatever form the tag takes.
-    struct Tagged: Decodable {
+    /// A tagged value and its fields, whatever form the tag takes. `@unchecked`: `fields` is `[String: Any]`, which
+    /// cannot be `Sendable`, but it only ever holds what `AnyJSON` decoded (immutable String, Double, Bool, NSNull
+    /// and arrays and dictionaries of them) and is never mutated in place after decoding.
+    struct Tagged: Decodable, @unchecked Sendable {
         var tag: String
         var fields: [String: Any] = [:]
 
@@ -214,8 +216,9 @@ nonisolated enum SidebarDocWire {
         }
     }
 
-    /// Any JSON value, as Foundation objects.
-    struct AnyJSON: Decodable {
+    /// Any JSON value, as Foundation objects. `@unchecked`: `Any` cannot be `Sendable`; `value` is only ever an
+    /// immutable JSON value (String, Double, Bool, NSNull, and arrays and dictionaries of them).
+    struct AnyJSON: Decodable, @unchecked Sendable {
         var value: Any
 
         init(from decoder: any Decoder) throws {
