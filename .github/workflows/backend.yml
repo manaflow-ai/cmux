@@ -409,7 +409,7 @@ jobs:
           ran=$(python3 -c 'import glob, json, os, sys
           files = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], f"api-workerd-{sys.argv[1]}-*.json"))
           print("\n".join(sorted(os.path.relpath(t["name"]) for t in json.load(open(files[0]))["testResults"])) if len(files) == 1 else "")' "$SHARD")
-          want=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --list-shard --vitest-root backend/apps/api --vitest-shard "$SHARD/12" | sort)
+          want=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job "api-workerd-$SHARD-of-12" --list-shard --vitest-root backend/apps/api --vitest-shard "$SHARD/12" | sort)
           if [ -n "$ran" ] && [ "$ran" = "$want" ]; then
             echo "clean=true" >> "$GITHUB_OUTPUT"
           else
