@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../cmux-tui/crates/cmux-app-host/schema/v2/cmux-app.schema.json",
+  "manifestVersion": 2,
+  "id": "local/text-stats",
+  "name": { "en": "Text stats" },
+  "version": "0.1.0",
+  "description": { "en": "Counts words, lines and characters. One definition gives an agent tool, a CLI verb and a palette action on this Mac, and the same tool in Cloud." },
+  "tagline": { "en": "One tool definition for the Mac and Cloud" },
+  "publisher": { "name": "cmux examples", "url": "https://cmux.com" },
+  "repository": "https://github.com/manaflow-ai/cmux",
+  "license": "MIT",
+  "icon": { "symbol": "textformat.123" },
+  "categories": ["productivity", "agents"],
+  "keywords": ["text", "words", "count", "tools", "example"],
+  "engines": { "cmux": "^2.0" },
+  "runtime": { "main": "dist/main.js" },
+  "catalog": "catalog.json",
+  "cli": { "name": "text-stats" },
+  "scopes": {
+    "workspace:read": "Read your workspace titles when you run Count Words in Workspace Titles.",
+    "notification:write": "Show the count as a cmux notification.",
+    "mcp:expose": "Let agents you run count the words of a text."
+  },
+  "activation": ["onOp:local.text_stats.count", "onOp:local.text_stats.workspace_words"],
+  "files": ["dist/", "catalog.json"]
+}

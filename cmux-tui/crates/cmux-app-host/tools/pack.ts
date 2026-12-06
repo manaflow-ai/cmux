@@ -10,16 +10,18 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join, resolve } from "node:path"
 import type { BunPlugin } from "bun"
 
-/** The folder's own `cmux-extension-sdk` (node_modules, tsconfig `paths`) first, else `sdk`. */
+/** The folder's own `cmux-extension-sdk` (node_modules, tsconfig `paths`) first, else `sdk` (its subpaths beside it). */
 function sdkFallback(sdk: string): BunPlugin {
   return {
     name: "cmux-extension-sdk-fallback",
     setup(build) {
-      build.onResolve({ filter: /^cmux-extension-sdk$/ }, (args) => {
+      // `cmux-extension-sdk/tools` (and any other subpath) is a sibling file of the entry.
+      build.onResolve({ filter: /^cmux-extension-sdk(\/[a-z-]+)?$/ }, (args) => {
         try {
           return { path: Bun.resolveSync(args.path, dirname(args.importer)) }
         } catch {
-          return { path: sdk }
+          const sub = args.path.slice("cmux-extension-sdk/".length)
+          return { path: sub ? join(dirname(sdk), `${sub}.ts`) : sdk }
         }
       })
     }
