@@ -116,13 +116,33 @@ class OptOutsTest(unittest.TestCase):
         self.assertNotIn("NEW_RED_ONLY_LINES", (ROOT / "ci/steps.toml").read_text())
 
     def test_every_new_red_only_step_runs_the_wrapper_by_its_table_name(self):
-        t = tomllib.loads((ROOT / "ci/steps.toml").read_text())["step"]
+        t = all_steps()
         users = [k for k, v in t.items() if "new_red_only.sh" in v["run"]]
         self.assertGreaterEqual(len(users), 14)
         for k in users:
             # a step's inputs cover the wrapper by its path, a glob, or its generated inputs_from list
             listed = t[k]["inputs"] + ((ROOT / t[k]["inputs_from"]).read_text().split() if t[k].get("inputs_from") else [])
             self.assertTrue(any(fnmatch.fnmatchcase("scripts/ci/new_red_only.sh", g) for g in listed), k)
+
+    def test_a_land_gate_that_runs_one_test_file_compares_with_the_base(self):
+        # The land gates check runs at every landing head. A lone test file run bare there goes red on a red the base
+        # already has: next-acpmux-test-shards failed every acpmux pull request on five ungated modules none of them
+        # added. Through new_red_only.sh it fails only on a line the base lacks.
+        exempt = {
+            "ci-step-table-land": "the step table itself: a base red there is the pipeline's own break, fixed first",
+        }
+        lone = re.compile(r"\s*python3( -I)? tests/test_\w+\.py\s*")
+        bare = [k for k, v in all_steps().items()
+                if v.get("land_gate") and k not in exempt and lone.fullmatch(v["run"])]
+        self.assertEqual(bare, [], "run these land gates through scripts/ci/new_red_only.sh NAME -- CMD")
+
+
+def all_steps() -> dict:
+    """ci/steps.toml with each ci/steps.d/NAME.toml beside it (ci_steps.ENTRIES)."""
+    steps = dict(tomllib.loads((ROOT / "ci/steps.toml").read_text())["step"])
+    for p in sorted((ROOT / "ci/steps.d").glob("*.toml")):
+        steps.update(tomllib.loads(p.read_text()).get("step", {}))
+    return steps
 
 
 if __name__ == "__main__":
