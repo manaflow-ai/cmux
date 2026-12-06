@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxHomeCore
 import Foundation
 import Network
+import os
 import Testing
 @testable import MessagesLabHome
 
@@ -104,7 +105,7 @@ import Testing
 
     @Test func aClickOnTheCardOpensTheBuildAndNoPage() throws {
         let (window, controller) = controller(Self.report)
-        var tapped: [PartRef] = [], pages: [URL] = []
+        var tapped: [MessagesLabHome.PartRef] = [], pages: [URL] = []
         controller.actionCardAction = { tapped.append($0) }
         controller.onOpenLink = { url, _ in pages.append(url) }
         let p = try #require(cardPoint(controller), "no card drawn in the transcript")
@@ -156,11 +157,10 @@ import Testing
 
         func start() async {
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                let once = NSLock()
-                var resumed = false
+                let resumed = OSAllocatedUnfairLock(initialState: false)
                 listener.stateUpdateHandler = { state in
                     guard case .ready = state else { return }
-                    once.withLock { if !resumed { resumed = true; done.resume() } }
+                    if resumed.withLock({ was in defer { was = true }; return !was }) { done.resume() }
                 }
                 listener.start(queue: .global())
             }
