@@ -956,7 +956,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     // Stopped while it uploaded: it came back to the composer already.
                     if self.stoppedPromptIDs.remove(promptID) != nil { return }
                     self.giveBack(text: text, attachments: attachments, promptID: promptID,
-                                  reason: AcpmuxSessionSource.message(error))
+                                  reason: AcpmuxSessionSource.message(error, macName: self.summary.macName))
                     return
                 }
                 await self.sendPrompt(HeldPrompt(text: text, attachments: attachments, promptID: promptID,
@@ -1034,7 +1034,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 }
             } catch {
                 if AcpmuxSessionSource.isFullAccessRefusal(error) { hub.fullAccessRefused() }
-                self.emitLocal(.clientError(AcpmuxSessionSource.message(error)))
+                self.emitLocal(.clientError(AcpmuxSessionSource.message(error, macName: self.summary.macName)))
             }
         }
     }
@@ -1131,7 +1131,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let fullAccess = Self.isFullAccessRefusal(error)
         if fullAccess { hub?.fullAccessRefused() }
         giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
-                 reason: fullAccess ? AgentChatStore.fullAccessOffPromptNotice : Self.message(error))
+                 reason: fullAccess ? AgentChatStore.fullAccessOffPromptNotice : Self.message(error, macName: summary.macName))
     }
 
     /// Keeps a prompt for the next link, in the order it was sent; it comes back to the
@@ -1662,7 +1662,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         } catch let error as AcpmuxConnection.RPCError {
             throw AgentFeatureUnavailable(error.message)
         } catch {
-            throw AgentFeatureUnavailable(Self.message(error))
+            throw AgentFeatureUnavailable(Self.message(error, macName: summary.macName))
         }
     }
 
@@ -1813,8 +1813,22 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
     }
 
-    /// Display copy for a refused call.
-    static func message(_ error: any Error) -> String {
+    /// Display copy for a refused call, said on its own: the chat's top notice, a send that came
+    /// back, a toast, an alert. A link failure is its sentence-case line, naming `macName` when
+    /// given ("Reconnecting to Studio Mac…", ``LinkController/line(_:macName:)``); the lower-case
+    /// fragment once showed under a chat's title as "reconnecting to the Mac" (Aziz, 2026-12-05).
+    static func message(_ error: any Error, macName: String? = nil) -> String {
+        refusal(error) ?? LinkController.line(error, macName: macName)
+    }
+
+    /// The same copy inside a sentence of the caller's ("…didn't show here: <reason>. Check…"):
+    /// a link failure is its lower-case fragment (``LinkController/reason(_:)``).
+    static func reason(_ error: any Error) -> String {
+        refusal(error) ?? LinkController.reason(error)
+    }
+
+    /// A refusal's own words (an approval, an RPC's reason or the agent's), or nil for a link failure.
+    private static func refusal(_ error: any Error) -> String? {
         if error is AcpmuxHub.PeerAllowOnceOnly {
             return "From an iPhone you can allow this other machine's request once, or deny it. Choose Allow once."
         }
@@ -1835,7 +1849,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             // RPCError's copy (reasons, "Already answered", an agent's JSON error) lives on the type.
             if let text = error.errorDescription { return text }
         }
-        return LinkController.reason(error)
+        return nil
     }
 
     func linkDown() {
@@ -2312,7 +2326,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         log.info("attach \(self.sessionID, privacy: .public) after \(read.after, privacy: .public): \(page.count, privacy: .public) records, through \(page.last?["seq"]?.numberValue ?? 0, privacy: .public), held \(self.held.count, privacy: .public), failed \(pages.failure != nil, privacy: .public)")
         if let failure = pages.failure {
             // Said once per run of failures, not on every retry.
-            if failures == 0 { emit(.clientError(Self.message(failure))) }
+            if failures == 0 { emit(.clientError(Self.message(failure, macName: summary.macName))) }
             // A first attach's page is the newest records, with a gap before them until the
             // older pages are in: nothing of it is applied. A reattach's is the oldest after
             // `lastSeq`: what was read has no gap and is applied.
