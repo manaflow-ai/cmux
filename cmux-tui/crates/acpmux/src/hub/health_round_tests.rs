@@ -48,3 +48,18 @@ async fn a_health_round_that_changed_nothing_tells_nobody() {
     hub.health_round().await;
     assert!(changes.try_recv().is_err(), "an unchanged health check announced");
 }
+
+/// A check always moves its clocks; anything else it saw differently is a change.
+#[test]
+fn only_what_a_check_saw_makes_it_a_change() {
+    let same = crate::harness_health::same_observations;
+    assert!(
+        same(&[row("1.0.0", 1)], &[row("1.0.0", 2)]),
+        "a new check time alone counted as a change"
+    );
+    assert!(!same(&[row("1.0.0", 1)], &[row("1.1.0", 1)]), "a new version did not count");
+    let mut signed_out = row("1.0.0", 1);
+    signed_out.auth = Auth::SignedOut;
+    assert!(!same(&[row("1.0.0", 1)], &[signed_out]), "a sign-out did not count");
+    assert!(!same(&[row("1.0.0", 1)], &[]), "a harness that went did not count");
+}
