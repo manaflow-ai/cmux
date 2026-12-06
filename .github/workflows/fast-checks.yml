@@ -568,6 +568,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/cargo_package_workspace_check.py
             scripts/ci/cargo-mem-clamp.sh
+            scripts/ci/cargo-disk-room.py
           sparse-checkout-cone-mode: false
 
       # FAST_CHECKS_OUT is an empty directory the command may write files to (screenshots,
@@ -644,6 +645,11 @@ jobs:
                       run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count())
                   write_receipt(result)
                   raise SystemExit(refused)
+          # Free the cargo target dir's disk before a command that builds: a slot's disk is small and an earlier job's
+          # debug target fills it. Prunes incremental state first, the whole target when that is not enough.
+          room = pathlib.Path(os.environ.get('GITHUB_WORKSPACE', '/nonexistent'), '.fast-checks-cargo-tools', 'scripts', 'ci', 'cargo-disk-room.py')
+          if sys.platform == 'linux' and room.is_file() and 'cargo' in command_text:
+              subprocess.run(['python3', str(room)], check=False)
           started_at = time.time()
           start = time.monotonic()
           def child_env():
@@ -670,6 +676,9 @@ jobs:
                   if not link.exists():
                       link.symlink_to(clamp.resolve())
                   env['PATH'] = str(shim) + os.pathsep + env.get('PATH', '')
+              # A debug build writes incremental state a cold CI build never reuses; it filled a slot's disk ("No space
+              # left on device", runs 47678376512 and 47680304968, at -j2). A command that sets it keeps its value.
+              env.setdefault('CARGO_INCREMENTAL', '0')
               return env
 
           command = subprocess.Popen(
