@@ -113,26 +113,6 @@ def as_json(text: str):
         return None
 
 
-def as_table(text: str) -> dict:
-    """A `key  value` table (`cmux app call debug.device_hub '{"action":"state"}'` prints one; its devices
-    and tabs values are JSON), as a dict; a JSON object answer as is. Run 46546421017 read this table as
-    JSON and kept nothing of the hub's devices or its last error."""
-    whole = as_json(text)
-    if isinstance(whole, dict):
-        return whole
-    table: dict = {}
-    for line in text.splitlines():
-        parts = line.strip().split(None, 1)
-        if not parts or not re.fullmatch(r"[a-z_][a-z0-9_]*", parts[0]):
-            continue
-        value = parts[1].strip() if len(parts) > 1 else ""
-        try:
-            table[parts[0]] = json.loads(value)
-        except ValueError:
-            table[parts[0]] = value
-    return table
-
-
 def call(method: str, params: dict, timeout: float = 30):
     # --json: without it `app call` prints a table, so every parsed answer here was None (run 46546421017's
     # debug.device_hub read came back empty, and debug.dialog's list would have too).
@@ -454,8 +434,7 @@ if code2 != 0:
     viewing_extra["mac_screen"] = as_json(mac_state) or mac_state[-1500:]
     # Run 46490250259: the tab ended at hubRefused(notFound) for a device the hub had shared on this team; the
     # app's own hub list (ids, names, online, shared; no secret) says whether this app's hub knows it at all.
-    _, hub_state, _ = cmux("app", "call", "debug.device_hub", json.dumps({"action": "state"}), timeout=30)
-    hub = as_table(hub_state)
+    hub = call("debug.device_hub", {"action": "state"}) or {}
     viewing_extra["hub_devices"] = [{k: d.get(k) for k in ("id", "name", "platform", "online", "shared")}
                                     for d in (hub.get("devices") or []) if isinstance(d, dict)]
     viewing_extra["hub_status"] = {k: hub.get(k) for k in ("status", "connection", "last_error") if k in hub}

@@ -139,11 +139,6 @@ export interface Options {
   sha: string
   /** A root-owned script run as the disposable user while the machine is joined (before the revoke), or "". */
   bench?: string
-  /** A tagged dev build's hub data space (`dev:<slug>`), given to every child as CMUX_BUILD_SPACE: the join,
-   * the daemon and its share host, and the viewer and guest. A dev build's viewer (the timing run's tagged
-   * app) only finds devices of its own space, so its target must register there (run 46546421017's viewer:
-   * "device hub 404 not_found: device not found" for a device online in the default space). */
-  buildSpace?: string
   /** Share mode: the run's root-owned cmux-rd (the joined home's ~/.local/bin/cmux-rd links to it, unless
    * `install`), the viewer's disposable user and home, and the device hub. With `install`, the join line's
    * cmux-rd step (the root-owned machine-join.sh) installs the host's cmux-rd from the channel, whose
@@ -369,9 +364,6 @@ class Refused extends Error {}
 class Failed extends Error {}
 
 /** The refusal for an invocation, or undefined: the origin is development only, the names are plain. */
-/** cmux_build_space::BuildSpace::parse's grammar. */
-export const BUILD_SPACE = /^dev:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
-
 export function refusal(opts: Options): string | undefined {
   if (opts.origin !== DEV_PLATFORM) return `origin must be ${DEV_PLATFORM}`
   if (!NAME.test(opts.name)) return "name must be 1-63 letters, digits, dot, underscore or dash"
@@ -381,7 +373,6 @@ export function refusal(opts: Options): string | undefined {
   if (!opts.acpmux.startsWith("/")) return "acpmux must be an absolute path"
   if (!opts.evidence.startsWith("/")) return "evidence must be an absolute path"
   if (opts.bench && (!opts.bench.startsWith("/") || opts.bench.includes(".."))) return "bench must be an absolute path"
-  if (opts.buildSpace && !BUILD_SPACE.test(opts.buildSpace)) return "build space must be dev:<slug>"
   if (opts.share) {
     const sh = opts.share
     if (sh.hub !== DEV_DEVICE_HUB) return `device hub must be ${DEV_DEVICE_HUB}`
@@ -541,13 +532,11 @@ export async function runE2E(
   }
 
   const childEnv = { PATH: CHILD_PATH }
-  const spaceEnv = opts.buildSpace ? [`CMUX_BUILD_SPACE=${opts.buildSpace}`] : []
   // Everything runs as the disposable user, reads included: a path that user controls (a symlink, say)
   // reaches nothing beyond what that user could read anyway. Nothing here runs as root.
   const asUserTool = (args: string[]) => [
     "sudo", "-n", "-u", opts.user, "--", "/usr/bin/env", "-i", "-C", opts.home,
     `HOME=${opts.home}`, `USER=${opts.user}`, `LOGNAME=${opts.user}`, `PATH=${CHILD_PATH}`, "LANG=C.UTF-8",
-    ...spaceEnv,
     ...args
   ]
   const asUser = (args: string[]) => asUserTool([opts.acpmux, ...args])
@@ -897,7 +886,6 @@ export async function runE2E(
   const asViewerIn = (sh: NonNullable<Options["share"]>, home: string, args: string[]) => [
     "sudo", "-n", "-u", sh.viewerUser, "--", "/usr/bin/env", "-i", "-C", home,
     `HOME=${home}`, `USER=${sh.viewerUser}`, `LOGNAME=${sh.viewerUser}`, `PATH=${CHILD_PATH}`, "LANG=C.UTF-8", `DISPLAY=${VIEWER_DISPLAY}`,
-    ...spaceEnv,
     ...args
   ]
   /** `cmux-rd view --list` as one account (its access token on stdin only), from `home`. */
@@ -1187,7 +1175,6 @@ export async function runE2E(
   try {
     const why = refusal(opts)
     if (why) throw new Refused(why)
-    if (opts.buildSpace) say(`build space ${opts.buildSpace}: the join, the daemon, its share host and the viewers name it to the hub`)
     const email = env.CMUX_UITEST_STACK_EMAIL ?? ""
     const password = env.CMUX_UITEST_STACK_PASSWORD ?? ""
     if (!email || !password) throw new Refused("CMUX_UITEST_STACK_EMAIL and CMUX_UITEST_STACK_PASSWORD must be set")
@@ -1533,7 +1520,6 @@ export function parseArgs(argv: string[]): Options {
     runId: value("--run"),
     sha: value("--sha"),
     bench: value("--bench"),
-    ...(argv.includes("--build-space") ? { buildSpace: value("--build-space") } : {}),
     ...(argv.includes("--share-cmux-rd")
       ? {
           share: {
