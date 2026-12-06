@@ -151,6 +151,9 @@ public final class ControlSnapshotStore: Sendable {
     /// `isReady` runs under the store's lock: keep it a cheap read.
     public func snapshot(where isReady: @escaping @Sendable (ControlSnapshot) -> Bool,
                          deadline: ContinuousClock.Instant) async -> ControlSnapshot? {
+        if isStale, let refresh = refresher.load() {
+            await refresh()
+        }
         let (ready, id) = state.withLock { state -> (ControlSnapshot?, UInt64) in
             if isReady(state.snapshot) { return (state.snapshot, 0) }
             state.nextWaiter &+= 1
@@ -174,7 +177,12 @@ public final class ControlSnapshotStore: Sendable {
                     state.waiters.append(Waiter(id: id, isReady: isReady, continuation: continuation))
                     return .none
                 }
-                if case .some(let result) = now { continuation.resume(returning: result) }
+                if case .some(let result) = now {
+                    continuation.resume(returning: result)
+                } else if isStale, let refresh = refresher.load() {
+                    // task-owner: one-shot refresh after waiter registration to close stale-check TOCTOU; ends after one publishIfStale
+                    Task { await refresh() }
+                }
             }
         } onCancel: {
             resolve(id, with: nil)

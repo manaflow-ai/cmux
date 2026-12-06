@@ -58,6 +58,13 @@ public final class ControlWorkspaceInfoCache {
     /// Runs after an entry went stale: cached entries are not re-read by the
     /// publisher's own tracking, so their changes must schedule the publish.
     public var onStale: @MainActor () -> Void = {}
+    /// Synchronous dirty hook run inside any mutation before the coalesced hop.
+    private nonisolated let dirtyHandler = Mutex<(@Sendable () -> Void)?>(nil)
+    /// Connects this cache to `snapshots`: mutations synchronously mark it stale before `onStale`.
+    public func connect(to snapshots: ControlSnapshotStore, onStale: @escaping @MainActor () -> Void) {
+        self.onStale = onStale; dirtyHandler.store { [weak snapshots] in snapshots?.markStale() }
+    }
+    public func disconnect() { dirtyHandler.store(nil); onStale = {} }
     /// Search Tabs' agent chat titles, kept per workspace like the entries; a stale one schedules a publish
     /// through the same coalesced hop (``scheduleStaleHop()``).
     public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.scheduleStaleHop() }
@@ -126,6 +133,7 @@ public final class ControlWorkspaceInfoCache {
     /// run inside the mutation). The flag clears before `onStale` runs, so a mark made during or
     /// after that publish queues the next hop.
     nonisolated func scheduleStaleHop() {
+        dirtyHandler.load()?()
         let first = hopPending.withLock { pending in
             defer { pending = true }
             return !pending
