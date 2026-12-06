@@ -48,7 +48,7 @@ final class NativeScrollEdgeParityUITests: UIStateCaptureCase {
         }
     }
 
-    static let tabsLabel = NSPredicate(format: "label ==[c] 'Tabs'")
+    static var tabsLabel: NSPredicate { NSPredicate(format: "label ==[c] 'Tabs'") }
 
     /// The mock workspace's strip of tabs, opened on its first tab (the agent chat).
     @MainActor
