@@ -60,6 +60,7 @@ mkdir -p "$work/side" "$work/chat"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)
 side="$root/scripts/cmux-next/side-instance.sh"
 name="movematrix"
 cleanup() {
+  [[ -n "${codex_stub_pid:-}" ]] && kill "$codex_stub_pid" >/dev/null 2>&1
   [[ -n "${app:-}" && -n "${config:-}" ]] && python3 scripts/measure/cloud-mvp-nightly-readback.py keychain-end \
     --app "$app" --config "$config" --out "$out" >/dev/null 2>&1
   "$side" stop "$name" >/dev/null 2>&1 || true
@@ -135,9 +136,20 @@ launch_env=()
 if [[ ",$harness," == *",codex,"* && -s "$out/harness-install-codex.log" ]]; then
   codex_bin="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
   if [[ -x "$codex_bin" ]]; then
+    # No real model and no real login in CI (Leo, 11-30): the codex rows answer from the model stub, as in
+    # cloud-journey's --model stub. Here: a stub on this Mac and a CODEX_HOME of the profile's own (the worker's
+    # ~/.codex is untouched); cloud-move-matrix.py --codex-stub sets up the same on the machine it makes.
+    codex_home_arg=()
+    if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$work/codex-home" "$out" 2>"$out/codex-stub.err")"; then
+      codex_stub_pid="${stub##* }"
+      codex_home_arg=(--home "$work/codex-home")
+      echo "CMM codex stub: $stub"
+    else
+      echo "CMM codex stub refused: $(tail -n 1 "$out/codex-stub.err")"
+    fi
     # The codex example is codex-acp's argv; the installed program is the codex CLI, which acpmux bridges only
     # as `codex app-server` (bare, it is the TUI: "Error: stdin is not a terminal", run 47638093411).
-    if "$cli" acp harness add codex --example codex --command "$codex_bin" --arg app-server --force >"$out/codex-profile.log" 2>&1; then
+    if "$cli" acp harness add codex --example codex --command "$codex_bin" --arg app-server ${codex_home_arg[@]+"${codex_home_arg[@]}"} --force >"$out/codex-profile.log" 2>&1; then
       echo "CMM codex profile: $codex_bin"
     else
       echo "CMM codex profile refused: $(tail -n 1 "$out/codex-profile.log")"
@@ -203,7 +215,7 @@ elif [[ "$ready" == 2 ]]; then
 else
   python3 scripts/measure/cloud-move-matrix.py --app "$app" --control-socket "$("$side" socket "$name")" \
     --scenario "$scenarios" --harness "$harness" ${claude_profile[@]+"${claude_profile[@]}"} \
-    ${harness_down[@]+"${harness_down[@]}"} --work "$work/matrix" --out "$out" 2>&1 | tee "$out/run.log"
+    ${harness_down[@]+"${harness_down[@]}"} ${codex_stub_pid:+--codex-stub} --work "$work/matrix" --out "$out" 2>&1 | tee "$out/run.log"
   status=${PIPESTATUS[0]}
 fi
 if [[ "$status" != 0 ]]; then
