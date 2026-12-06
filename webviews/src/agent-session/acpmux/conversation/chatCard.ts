@@ -3,6 +3,8 @@
 // CLI writes it in cmux-tui cli/chat_send/card.rs). The Mac's Home transcript draws the cards; this pane shows each
 // card's Markdown (its link, its picture table, its question and replies), so a reader never sees the JSON.
 
+import { intl } from "../../../ui/intl";
+
 export const CHAT_CARD_FENCE = "cmux-card";
 const MAX_BODY_BYTES = 16 * 1024;
 const REASONS = new Set(["money", "legal", "destructive", "credential", "setup"]);
@@ -28,12 +30,10 @@ class Refused extends Error {
   }
 }
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 /// Characters as a reader sees them (grapheme clusters), as Swift's `count` and the CLI count them.
 function characters(text: string): number {
   let count = 0;
-  for (const _ of graphemes.segment(text)) count += 1;
+  for (const _ of intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)) count += 1;
   return count;
 }
 
