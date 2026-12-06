@@ -297,7 +297,7 @@ pub use workspace_registry::{
     JournalCheckpoint, JournalClass, JournalContentRef, JournalEventSchema,
     JournalHookDeliveryPolicy, JournalHookExec, JournalHookFilter, JournalHookManifest,
     JournalHookRegex, JournalHookRetry, JournalIngress, JournalProducer, JournalProducerManifest,
-    JournalReplayPolicy, JournalSegment, JournalSensitivity, JournalSubject,
+    JournalReplayPolicy, JournalSegment, JournalSensitivity, JournalSubject, LAUNCH_SNAPSHOT_FILE,
     PersistentSessionStateReset, PersistentSessionStateResetPreview,
     PersistentSessionStateResetter, PresentationSnapshot, ProjectionCommit, RegistryCommit,
     RegistryCompactError, RegistryCompaction, RegistryEvent, RegistryQuarantined, RegistrySnapshot,
