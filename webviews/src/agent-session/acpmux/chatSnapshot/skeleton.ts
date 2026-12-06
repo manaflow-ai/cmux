@@ -67,6 +67,38 @@ export function copyPrompt(copy: ParentNode): HTMLElement | undefined {
   return draft.length > 0 ? undefined : prompt;
 }
 
+/// Puts the field on `rect` (the prompt's box in the window), at the prompt's size and never more.
+function placeField(field: HTMLElement, rect: { left: number; top: number; width: number; height: number }): void {
+  field.style.left = `${rect.left}px`;
+  field.style.top = `${rect.top}px`;
+  field.style.width = `${rect.width}px`;
+  field.style.height = `${rect.height}px`;
+  field.style.maxHeight = `${rect.height}px`;
+}
+
+/// Keeps the field on its prompt. The field is `position: fixed` and was placed once, from the prompt's box when
+/// the copy painted; a pane that is laid out or resized after that (a chat's pane takes its size as it opens, and
+/// a long chat's copy waits for its live page for seconds) left a transparent, focused field, and so its blinking
+/// caret, where the prompt used to be: mid-pane, over the empty transcript. It follows the window's size, and
+/// stops when it is gone or its prompt is (the copy ended: the field then waits over the live prompt as it was).
+function followPrompt(view: Window, field: HTMLElement, prompt: HTMLElement): void {
+  const fit = () => {
+    if (!field.isConnected) return stop();
+    if (!prompt.isConnected) return;
+    const rect = prompt.getBoundingClientRect();
+    // A prompt with no size is not laid out (yet): the field keeps its last place rather than collapse.
+    if (rect.width > 0 && rect.height > 0) placeField(field, rect);
+  };
+  const observer = typeof view.ResizeObserver === "function" ? new view.ResizeObserver(fit) : undefined;
+  const stop = () => {
+    view.removeEventListener("resize", fit);
+    observer?.disconnect();
+  };
+  view.addEventListener("resize", fit);
+  observer?.observe(view.document.documentElement);
+  observer?.observe(prompt);
+}
+
 /// Draws the field over `prompt` (in the copy, laid out and shown); returns it, or undefined when the
 /// prompt has no size. Focuses it when nothing else in the page has focus, as the live composer
 /// takes an idle focus when it is up (composerFocus.ts).
@@ -95,10 +127,11 @@ export function drawSkeleton(doc: Document, copy: ParentNode, prompt: HTMLElemen
   // until the live composer came (seconds in a busy app). Its text scrolls inside, the caret's line in view, as the
   // live prompt's does at its cap; the live composer grows to all of it at the handover.
   field.style.cssText =
-    `${copied};position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;` +
-    `height:${rect.height}px;max-height:${rect.height}px;` +
+    `${copied};position:fixed;` +
     "box-sizing:border-box;margin:0;border:0;outline:none;background:transparent;overflow:auto;" +
     "white-space:pre-wrap;overflow-wrap:anywhere;z-index:var(--layer-debug, 2147483000);";
+  placeField(field, rect);
+  followPrompt(view, field, prompt);
   // Each edit hides or shows both placeholders under it: the copy's, and the live prompt's (through the
   // root's attribute) once the copy is gone and the field waits over the live composer (live.ts
   // `handOverSkeleton`). Checked once at the handover, a word typed after it drew over the live
