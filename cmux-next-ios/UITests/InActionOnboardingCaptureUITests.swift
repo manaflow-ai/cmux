@@ -549,21 +549,30 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
             if stack.exists { stack.tap(); pause(2) }
             platter = platter.waitForExistence(timeout: 4) ? platter : springboard.buttons.matching(identifier: "ListCell").matching(match).firstMatch
         }
-        if platter.waitForExistence(timeout: 4) {
-            platter.press(forDuration: 1.2)
-        } else {
-            // Not listed: cmux in front posts it again and shows it as a banner, which is pulled down to its long look.
-            XCUIDevice.shared.press(.home)
-            pause(1)
-            app.terminate()
-            app.launch()
-            let banner = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView").matching(match).firstMatch
-            guard banner.waitForExistence(timeout: 20) else { return "no permission notification (Notification Center or banner)" }
-            banner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.2, thenDragTo: banner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 6.0)),
-                       withVelocity: .slow, thenHoldForDuration: 0.5)
-        }
         let card = springboard.descendants(matching: .any).matching(identifier: "cmux.push.approval").firstMatch
+        // A held press on the platter's middle (a short or moving one reads as a swipe and shows Open).
+        func hold(_ element: XCUIElement) -> Bool {
+            for seconds in [2.0, 3.0] {
+                guard element.exists else { return false }
+                element.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).press(forDuration: seconds)
+                if card.waitForExistence(timeout: 5) { return true }
+            }
+            return false
+        }
+        if platter.waitForExistence(timeout: 4), hold(platter) { return nil }
+        // Not opened from the list: cmux in front posts it again as a banner, which is held, then pulled down.
+        XCUIDevice.shared.press(.home)
+        pause(1)
+        app.terminate()
+        app.launch()
+        let banner = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView").matching(match).firstMatch
+        guard banner.waitForExistence(timeout: 20) else { return "no permission notification (Notification Center or banner)" }
+        if hold(banner) { return nil }
+        if banner.exists {
+            banner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.6, thenDragTo: banner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 6.0)),
+                       withVelocity: .slow, thenHoldForDuration: 1.0)
+        }
         return card.waitForExistence(timeout: 10) ? nil : "the long look shows no approval card"
     }
 
