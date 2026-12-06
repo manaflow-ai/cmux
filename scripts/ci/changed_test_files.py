@@ -50,6 +50,9 @@ CONFIG = {
     },
     "route_hook": lambda path, kind, read: _route(path, kind, read),
     "command_hook": lambda path, root: _command(path, root),
+    "replay_before": "pr-workflows",
+    "replay_runners": {"py": r"run_python_test_lane\.py|focused_tests\.py"},
+    "replay_before_hook": lambda path, read: _ran_before(path, read),
 }
 
 
@@ -81,13 +84,12 @@ def _route(path: str, kind: str, read):
     """cmux's own routes: the Python registry's lanes, and webviews tests (ci-web.yml runs a changed one itself)."""
     if kind == "py" and path.startswith("tests/"):
         entry = _registry(read).get(path)
-        if entry is None:
-            return None  # not registered: runs here like any other Python test file
-        lane = entry.get("lane", "")
-        if lane == "linux-guard":
-            return ("run", "")
-        why = entry.get("reason") or f"its lane {lane} runs it (tests/test-execution.d)"
-        return ("allowed", f"lane {lane}: {why}")
+        lane = (entry or {}).get("lane", "")
+        if lane.startswith("macos"):
+            return ("allowed", f"lane {lane} needs macOS; its workflow runs it (tests/test-execution.d)")
+        # linux-guard runs through its lane runner; manual, legacy or unregistered runs by itself: a manual entry
+        # means no workflow step runs it, so its own change is the one time CI does.
+        return ("run", "")
     if kind == "js" and path.startswith("webviews/"):
         return ("routed", "ci-web.yml react-apps-check: webviews_affected.py runs a changed test file itself")
     return None
@@ -95,8 +97,19 @@ def _route(path: str, kind: str, read):
 
 def _command(path: str, root):
     if path.startswith("tests/") and path.endswith(".py"):
-        return (["python3", "scripts/ci/run_python_test_lane.py", "--lane", "linux-guard", "--path", path], root)
+        entry = _registry(disk(root)).get(path) or {}
+        if entry.get("lane") == "linux-guard":
+            return (["python3", "scripts/ci/run_python_test_lane.py", "--lane", "linux-guard", "--path", path], root)
     return None
+
+
+def _ran_before(path: str, read):
+    """The replay's "before" for a tests/ Python file: the registry at that commit names its lane. linux-guard and the
+    macOS lanes ran it; manual, legacy or no entry means no workflow step did."""
+    if not (path.startswith("tests/") and path.endswith(".py")):
+        return None
+    lane = (_registry(read).get(path) or {}).get("lane", "")
+    return lane == "linux-guard" or lane.startswith("macos")
 # --------------------------------------------------------------------------------------------------------------------
 ROOT = Path(__file__).resolve().parents[CONFIG["depth"]]
 

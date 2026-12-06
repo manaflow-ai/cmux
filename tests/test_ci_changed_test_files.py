@@ -245,14 +245,35 @@ class CmuxRoutes(unittest.TestCase):
         cmd, _ = ctf.command("tests/test_ci_changed_test_files.py", ctf.ROOT)
         self.assertEqual(cmd[:4], ["python3", "scripts/ci/run_python_test_lane.py", "--lane", "linux-guard"])
 
-    def test_a_manual_lane_python_test_is_reported_with_its_reason(self):
+    def test_a_manual_lane_python_test_runs_by_itself(self):
+        # A manual entry means no workflow step runs it: its own change is the one time CI does.
         reg = ctf._registry(ctf.disk(ctf.ROOT))
-        manual = sorted(p for p, e in reg.items() if e.get("lane") == "manual")
+        manual = sorted(p for p, e in reg.items() if e.get("lane") == "manual" and (ctf.ROOT / p).is_file())
         if not manual:
             self.skipTest("no manual entry")
-        r = self.route(manual[0])
-        self.assertIn(manual[0], r["allowed"], r)
-        self.assertIn("lane manual", r["allowed"][manual[0]])
+        self.assertEqual(self.route(manual[0])["run"], [manual[0]])
+        cmd, _ = ctf.command(manual[0], ctf.ROOT)
+        self.assertNotIn("scripts/ci/run_python_test_lane.py", cmd)
+
+    def test_a_macos_lane_python_test_is_reported_with_its_reason(self):
+        reg = ctf._registry(ctf.disk(ctf.ROOT))
+        mac = sorted(p for p, e in reg.items() if str(e.get("lane", "")).startswith("macos"))
+        if not mac:
+            self.skipTest("no macOS entry")
+        r = self.route(mac[0])
+        self.assertIn(mac[0], r["allowed"], r)
+        self.assertIn("needs macOS", r["allowed"][mac[0]])
+
+    def test_the_replay_counts_a_manual_lane_test_as_unrun_before(self):
+        reg = ctf._registry(ctf.disk(ctf.ROOT))
+        read = ctf.disk(ctf.ROOT)
+        manual = next((p for p, e in reg.items() if e.get("lane") == "manual"), None)
+        guard = next((p for p, e in reg.items() if e.get("lane") == "linux-guard"), None)
+        if manual:
+            self.assertIs(ctf.CONFIG["replay_before_hook"](manual, read), False)
+        if guard:
+            self.assertIs(ctf.CONFIG["replay_before_hook"](guard, read), True)
+        self.assertIsNone(ctf.CONFIG["replay_before_hook"]("webviews/test/a.test.ts", read))
 
     def test_a_python_test_outside_tests_runs_itself(self):
         files = ctf.tracked(ctf.ROOT)

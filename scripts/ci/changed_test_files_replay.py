@@ -89,11 +89,40 @@ def named(path: str, text: str) -> bool:
     return False
 
 
+USES = re.compile(r"uses:\s*['\"]?\./(\.github/workflows/[\w.-]+\.ya?ml)")
+
+
+def pr_workflow_texts(read, files) -> list[tuple[str, dict]]:
+    """[(text, filters)] for each pull-request workflow at a commit, its text joined with the reusable workflows it
+    calls (`uses: ./.github/workflows/X.yml`, one level and their callees)."""
+    out = []
+    for f in files:
+        if not (f.startswith(".github/workflows/") and f.endswith((".yml", ".yaml"))):
+            continue
+        text = read(f)
+        filters = ctf.pr_filters(text) if text else {}
+        if not filters:
+            continue
+        seen, todo, parts = {f}, USES.findall(text), [text]
+        while todo:
+            callee = todo.pop()
+            if callee in seen:
+                continue
+            seen.add(callee)
+            t = read(callee)
+            if t:
+                parts.append(t)
+                todo.extend(USES.findall(t))
+        out.append(("\n".join(parts), filters))
+    return out
+
+
 def replay(root: Path, ref: str, n: int, subject: str | None = None) -> dict:
     blobs = Blobs(root)
     commits = git(root, "log", "--first-parent", f"-{n}", "--format=%H%x09%s", ref).strip().split("\n")
     tiered = set(ctf.CONFIG.get("tiered", []))
     allow_now = ctf.allowed(ctf.disk(root)(ctf.CONFIG["allow"]) or "")
+    flows_memo: dict = {}
     rows = []
     matched = 0
     for line in commits:
@@ -125,10 +154,35 @@ def replay(root: Path, ref: str, n: int, subject: str | None = None) -> dict:
         before = ctf.route([p for p in tests if ctf.kind_of(p) in ctf.CONFIG.get("runners", {})], root,
                            exists=lambda p: True, read=read, files=list(files), config=before_cfg) \
             if ctf.CONFIG.get("runners") else {"routed": {}}
+        pr_flows = None
+        if ctf.CONFIG.get("replay_before") == "pr-workflows":
+            key = "|".join(files[f][1] for f in sorted(files) if f.startswith(".github/workflows/"))
+            if key not in flows_memo:
+                flows_memo.clear()  # one tree's flows at a time: consecutive commits usually share them
+                flows_memo[key] = pr_workflow_texts(read, files)
+            pr_flows = flows_memo[key]
         for p in tests:
             if ctf.allow_reason(allow, p) is not None:
                 continue
             by_suite = any(k == ctf.kind_of(p) and re.search(rx, p) for k, rx, _ in ctf.CONFIG["suites"])
+            ran = ctf.CONFIG["replay_before_hook"](p, read) if ctf.CONFIG.get("replay_before_hook") else None
+            if ran is not None:  # the repository knows (a registry at that commit says where it ran, or that nothing did)
+                if not ran:
+                    full.append(p)
+                    cheap.append(p)
+                continue
+            if pr_flows is not None:
+                # Only what a pull request's own workflows run: one that starts for this path (its reusable callees
+                # included) names the file, or runs its kind's runner.
+                runner = {**ctf.CONFIG.get("runners", {}), **ctf.CONFIG.get("replay_runners", {})}.get(ctf.kind_of(p))
+                in_untiered = any(
+                    any(f is None or ctf.admits(f[1], p, ignore=f[0] == "paths-ignore") for f in filters.values())
+                    and (named(p, text) or (runner and re.search(runner, text)))
+                    for text, filters in pr_flows)
+                if not in_untiered:
+                    full.append(p)
+                    cheap.append(p)
+                continue
             in_untiered = named(p, untiered) or p in before["routed"]
             if not (in_untiered or by_suite or named(p, tiered_text)):
                 full.append(p)
