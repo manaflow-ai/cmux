@@ -1127,50 +1127,46 @@ private nonisolated struct DockPreviewPage: View, Equatable {
         }
         .opacity(dimmed ? 0.55 : 1)
         .animation(.easeOut(duration: 0.12), value: dimmed)
-        // One page at a time: a new tab swaps in place and pops (0.95 to 1) on a spring.
+        // One page at a time: a new tab swaps in place and pops (from 0.95 to 1 and back) on a spring.
         .modifier(DockPagePop(entry: entry, pops: !reduceMotion && pops, anchor: UnitPoint(x: shownMidX, y: 0.5)))
     }
 }
 
-/// The pop of the card's page when another tab's page swaps in (`entry` changes): 0.95 to 1 on a
-/// spring, about the middle of what the card shows. Its scale is worked out in a body on every frame
-/// (`DockPopScale`, animatable), never animated by SwiftUI as the scale effect's own value, as a
-/// `phaseAnimator` did: animated that way, the page kept its place on screen while the card moved on
-/// under the finger, cut at the card's old edge with the dim showing beside it, and slid into the card
-/// once the card stopped (iPhone Duo, 40 frames of one slide, by up to 59 points).
+/// The card's page, about the middle of what the card shows: at 0.95 between tabs, and when another
+/// tab's page swaps in (`entry` changes) it springs to 1 and back (`DockPagePopCurve`), as the
+/// `phaseAnimator([0.95, 1.0], trigger: entry)` it replaces did. No pop (Reduce Motion, the landing): 1.
+/// Keyframes, worked out on every frame: the phase animator animated the scale as an effect of its
+/// own, and while it ran the page kept its place on screen as the card moved on under the finger, cut
+/// at the card's old edge with the dim showing beside it (iPhone Duo, 40 frames of one slide, by up to
+/// 59 points; the iPhone too). A scale worked out by an animatable modifier never reached the screen
+/// (fleet run a4cb9def: the logged scale ran 0.95 to 1, the recorded page stayed at 1).
 private struct DockPagePop: ViewModifier {
     var entry: Int
     /// Pops at all (no Reduce Motion, not while the card lands).
     var pops: Bool
     var anchor: UnitPoint
-    /// Pops so far: each runs from the count before it to the new one.
-    @State private var count: Double = 0
 
     func body(content: Content) -> some View {
-        content
-            .modifier(DockPopScale(value: count, target: count, active: pops, anchor: anchor))
-            .onChange(of: entry) {
-                guard pops else { return }
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) { count += 1 }
-            }
+        content.keyframeAnimator(initialValue: DockPagePopCurve.rest, trigger: entry) { page, scale in
+            page.scaleEffect(pops ? scale : 1, anchor: anchor)
+        } keyframes: { _ in
+            DockPagePopCurve.keyframes
+        }
     }
 }
 
-/// The pop's scale in one frame (`QuickSlideLanding.popScale`). Nonisolated: `Animatable` is a
-/// nonisolated protocol; only the body runs on the main actor.
-private nonisolated struct DockPopScale: ViewModifier, Animatable {
-    var value: Double
-    var target: Double
-    var active: Bool
-    var anchor: UnitPoint
+/// The card page's pop: from where it rests to 1 and back, each way on the phase animator's spring for
+/// as long as the phase animator gave it (the spring's settling time, 0.44 s; measured on iPhone: the
+/// page held 1 for 0.44 to 0.48 s after the swap, then went back to 0.95 in 0.15 s).
+enum DockPagePopCurve {
+    static let rest: CGFloat = 0.95
+    static let spring = Spring(response: 0.22, dampingRatio: 0.8)
 
-    var animatableData: Double {
-        get { value }
-        set { value = newValue }
-    }
-
-    @MainActor func body(content: Content) -> some View {
-        content.scaleEffect(active ? QuickSlideLanding.popScale(value: value, target: target) : 1, anchor: anchor)
+    static var keyframes: some Keyframes<CGFloat> {
+        KeyframeTrack {
+            SpringKeyframe<CGFloat>(1, duration: spring.settlingDuration, spring: spring)
+            SpringKeyframe<CGFloat>(rest, duration: spring.settlingDuration, spring: spring)
+        }
     }
 }
 

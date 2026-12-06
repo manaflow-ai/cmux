@@ -1,6 +1,9 @@
 @testable import CmuxTabsKit
 import CoreGraphics
 import Foundation
+#if os(iOS)
+import SwiftUI
+#endif
 import Testing
 
 /// The dock's landing (I22, Aziz 2026-12-03: "the tab rect ends up in the wrong place and wrong
@@ -165,18 +168,20 @@ struct QuickSlideLandingTests {
         #expect(portrait.dockCardSize == QuickSlideLanding.cardSize(screen: screen.size))
         #expect(portrait.dockStillSize == portrait.dockCardSize)
     }
-    #endif
 
-    /// The page's pop when another tab's page swaps in: 0.95 as it starts, 1 as it lands, a hair
-    /// past 1 on the spring's overshoot, and a pop that starts before the last one landed starts at
-    /// 0.95 again (never under it). Worked out per frame from the animated count.
-    @Test func thePagesPopRunsFromNinetyFivePercentToWhole() {
-        #expect(QuickSlideLanding.popScale(value: 3, target: 4) == 0.95)
-        #expect(abs(QuickSlideLanding.popScale(value: 3.5, target: 4) - 0.975) < 1e-9)
-        #expect(QuickSlideLanding.popScale(value: 4, target: 4) == 1)
-        #expect(QuickSlideLanding.popScale(value: 4.02, target: 4) > 1)
-        // Another pop while one runs: from 3.6 toward 5.
-        #expect(QuickSlideLanding.popScale(value: 3.6, target: 5) == 0.95)
-        #expect(QuickSlideLanding.popScale(value: 5, target: 5) == 1)
+    /// The card's page pops as the phase animator it replaced did (measured on iPhone, fleet run
+    /// a4cb9def): at rest 0.95; at the swap it springs to 1 within 0.15 s, holds it until the
+    /// spring settles (0.44 s), and is back at 0.95 0.15 s later.
+    @Test func theDocksPagePopsToWholeAndBackToNinetyFivePercent() {
+        let pop = KeyframeTimeline(initialValue: DockPagePopCurve.rest) { DockPagePopCurve.keyframes }
+        let settle = DockPagePopCurve.spring.settlingDuration
+        #expect(DockPagePopCurve.rest == 0.95)
+        #expect(pop.value(time: 0) == 0.95)
+        #expect(abs(pop.value(time: 0.15) - 1) < 0.002)
+        #expect(abs(pop.value(time: settle - 0.01) - 1) < 0.001)
+        #expect(abs(pop.value(time: settle + 0.15) - 0.95) < 0.002)
+        #expect(abs(pop.value(time: pop.duration) - 0.95) < 0.0005)
+        #expect(abs(pop.duration - 2 * settle) < 1e-9)
     }
+    #endif
 }
