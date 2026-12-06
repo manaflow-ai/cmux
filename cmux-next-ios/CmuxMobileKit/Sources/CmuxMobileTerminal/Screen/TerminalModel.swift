@@ -228,6 +228,9 @@ public final class TerminalModel {
         joystickEngine.send = { [weak self] direction in self?.joystick(direction) }
         collector = TerminalArtifactCollector { [weak self] list in self?.artifacts = list }
         sizeClaimer = TerminalSizeClaimer(clock: ContinuousClock()) { [weak self] claims in
+            #if os(iOS) && DEBUG
+            if let self { EdgeSwipeProbe.note("cl_" + String(self.title.filter { $0.isLetter }.prefix(6)), (claims ? "C1" : "C0") + "m" + String(UInt(bitPattern: ObjectIdentifier(self).hashValue) % 10000)) }
+            #endif
             self?.session.setClaimsSize(claims)
         }
     }
@@ -245,6 +248,10 @@ public final class TerminalModel {
         pageShown = shown
         sizeClaimer.set(pageShown: shown)
     }
+    #if DEBUG
+    /// DIAG: the claimer's and the session's claim state.
+    public var diagClaim: String { "m" + String(UInt(bitPattern: ObjectIdentifier(self).hashValue) % 10000) + "|" + sizeClaimer.diagState + "|" + session.diagClaimState }
+    #endif
     /// The page is on screen, settled and taking input (``setPageShown(_:)``).
     @ObservationIgnored public private(set) var pageShown = false
 

@@ -455,6 +455,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         model.setAppActive(appActive)
         model.setAppObscured(appObscured)
         let host = TerminalTabHost(model: model)
+        #if DEBUG
+        EdgeSwipeProbe.note("gt", "host-" + tab.id + "-m" + String(UInt(bitPattern: ObjectIdentifier(model).hashValue) % 10000) + (live != nil ? "L" : "P"))
+        #endif
         // A cooled tab's reader goes back to their rows (a live host only: a
         // placeholder never draws them and keeps the place for the live one).
         if live != nil, let place = scrollPlaces.removeValue(forKey: tab.id) { host.restoreScrollPlace(place) }
@@ -540,6 +543,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
 
     /// Drops a tab's host: its Mac attach stops, its frames go.
     private func release(_ id: String) {
+        #if DEBUG
+        EdgeSwipeProbe.note("gt", "rel-" + id)
+        #endif
         let key = hostFrameKeys.removeValue(forKey: id)
         let mac = hostMacs[id]
         hosts.removeValue(forKey: id)?.model.session.stop()
@@ -623,6 +629,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Ghostty surface go, its last frame stays for the card and for the page
     /// when it is shown again (a new host, attached in the background).
     private func cool(_ id: String) {
+        #if DEBUG
+        EdgeSwipeProbe.note("gt", "cool-" + id)
+        #endif
         guard let host = hosts.removeValue(forKey: id) else { return }
         let key = hostFrameKeys.removeValue(forKey: id)
         if let key { frameLifecycle.cooled(tabID: id, frameKey: key) }

@@ -157,6 +157,10 @@ public enum TerminalConnectionState: Sendable, Equatable {
 /// stands in until it exists; the scripted mock exists only in DEBUG builds.
 @MainActor
 public protocol TerminalSession: AnyObject {
+    #if DEBUG
+    /// DIAG: the session's claim state.
+    var diagClaimState: String { get }
+    #endif
     /// The program running in the foreground, for the composer placeholder ("Send to zsh").
     var programName: String { get }
     /// Whether the program is on the alternate screen now.
@@ -354,3 +358,9 @@ public struct AlternateScreenDetector: Sendable {
         return isActive == before ? nil : isActive
     }
 }
+
+#if DEBUG
+public extension TerminalSession {
+    var diagClaimState: String { "-" }
+}
+#endif

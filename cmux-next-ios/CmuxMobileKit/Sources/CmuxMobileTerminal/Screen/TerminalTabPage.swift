@@ -108,6 +108,12 @@ public struct TerminalTabPage: View {
         self.isNeighbour = isNeighbour
     }
 
+    private func diag(_ token: String) {
+        #if DEBUG
+        EdgeSwipeProbe.note("pv_" + String(host.model.title.filter { $0.isLetter }.prefix(6)), token + "m" + String(UInt(bitPattern: ObjectIdentifier(host.model).hashValue) % 10000))
+        #endif
+    }
+
     public var body: some View {
         @Bindable var model = host.model
         EmbeddedTerminalControllerView(host: host, insets: insets, isInteractive: isInteractive)
@@ -120,14 +126,15 @@ public struct TerminalTabPage: View {
             // "Terminal size claims"). A neighbour says so before it says it
             // is not shown, so one never shown releases at once.
             .onAppear {
+                diag("ap" + (isInteractive ? "1" : "0") + (isNeighbour ? "n" : "") + (isCovered ? "c" : ""))
                 host.model.setPageNeighbour(isNeighbour)
                 host.model.setCoveredByWorkspace(isCovered)
                 host.model.setPageShown(isInteractive)
             }
-            .onChange(of: isNeighbour) { _, neighbour in host.model.setPageNeighbour(neighbour) }
-            .onChange(of: isCovered) { _, covered in host.model.setCoveredByWorkspace(covered) }
-            .onChange(of: isInteractive) { _, interactive in host.model.setPageShown(interactive) }
-            .onDisappear { host.model.setPageShown(false) }
+            .onChange(of: isNeighbour) { _, neighbour in diag(neighbour ? "n1" : "n0"); host.model.setPageNeighbour(neighbour) }
+            .onChange(of: isCovered) { _, covered in diag(covered ? "c1" : "c0"); host.model.setCoveredByWorkspace(covered) }
+            .onChange(of: isInteractive) { _, interactive in diag(interactive ? "i1" : "i0"); host.model.setPageShown(interactive) }
+            .onDisappear { diag("dis"); host.model.setPageShown(false) }
             .ignoresSafeArea()
             .background(Color.black)
             // Not attached, the page as last seen on this phone (or a skeleton for a terminal

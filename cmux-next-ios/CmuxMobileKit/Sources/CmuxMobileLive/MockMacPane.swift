@@ -161,6 +161,11 @@ final class MockMacPane: @unchecked Sendable {
         func reply(_ data: [String: Any]) -> Data { Self.line(["id": id, "ok": true, "data": data]) }
         let surface = object["surface"] as? Int
         let size = (object["cols"] as? Int).flatMap { columns in (object["rows"] as? Int).map { Grid(columns: columns, rows: $0) } }
+        if cmd == "attach-surface" || cmd == "resize-surface" || cmd == "release-surface-size" {
+            let short = cmd == "attach-surface" ? "A" : cmd == "resize-surface" ? "R" : "X"
+            let token = "c" + String(channel.id) + short + String(surface ?? -1) + (size != nil ? "s" : "")
+            DispatchQueue.main.async { EdgeSwipeProbe.note("macReq", token) }
+        }
         switch cmd {
         case "identify":
             send(channel, [reply(["capabilities": ["attach-initial-size", "size-lease-v2", "size-lease-v1", "shared-sizing-v1"]])])
@@ -314,6 +319,20 @@ final class MockMacPane: @unchecked Sendable {
             return Array(changed)
         }
         for surface in changed { announce(surface) }
+        let diag: String = lock.withLock {
+            var rows: [String] = []
+            for v in viewers.values.sorted(by: { $0.channel.id < $1.channel.id }) {
+                let surfaces: String = v.surfaces.sorted().map(String.init).joined(separator: "/")
+                var claims: [String] = []
+                for (surface, claim) in v.claims.sorted(by: { $0.key < $1.key }) {
+                    claims.append(String(surface) + ":" + String(Int(now.timeIntervalSince(claim.renewed))))
+                }
+                let closed: String = v.channel.isClosed ? "x" : ""
+                rows.append("c" + String(v.channel.id) + closed + "[" + surfaces + "]{" + claims.joined(separator: "/") + "}")
+            }
+            return rows.joined(separator: ",")
+        }
+        DispatchQueue.main.async { EdgeSwipeProbe.set("macViewers", diag.isEmpty ? "-" : diag) }
         // An idle agent draws nothing more until its grid changes (its spinner stopped):
         // a frame drawn wrong stays wrong.
     }

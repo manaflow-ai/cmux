@@ -1,3 +1,6 @@
+#if os(iOS) && DEBUG
+import CmuxMobileDesign
+#endif
 import CmuxMobileModel
 import CmuxMobileTerminal
 import CmuxMobileTransport
@@ -391,6 +394,44 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         Task { await attach() }
     }
 
+    /// DIAG: an event of this session.
+    func diagNote(_ token: String) {
+        #if os(iOS) && DEBUG
+        let tag = String(UInt(bitPattern: ObjectIdentifier(self).hashValue) % 10000)
+        EdgeSwipeProbe.note("ev" + String(surface), tag + "-" + token)
+        #endif
+    }
+
+    #if DEBUG
+    /// DIAG: the claim state.
+    public var diagClaimState: String {
+        func b(_ v: Bool) -> String { v ? "1" : "0" }
+        var parts: [String] = []
+        parts.append("o" + String(UInt(bitPattern: ObjectIdentifier(self).hashValue) % 10000))
+        parts.append("s" + String(surface))
+        parts.append("att" + b(attached))
+        parts.append("atg" + b(attaching))
+        parts.append("cs" + b(claimsSize))
+        parts.append("sc" + b(sizeClaimed))
+        parts.append("h" + b(handler != nil))
+        parts.append("ah" + b(ahead != nil))
+        parts.append("awc" + b(aheadWantsClaim))
+        parts.append("cl" + b(client != nil))
+        parts.append("dr" + b(draining))
+        parts.append("ob" + String(outbox.count))
+        parts.append("lt" + b(leaseTask != nil))
+        parts.append("hold" + b(reclaimHold.isHolding))
+        parts.append("mk" + b(macKeepsGrid))
+        parts.append("rc" + String(reportedColumns ?? -1))
+        let size: String = lastSize.map { String($0.columns) + "x" + String($0.rows) } ?? "-"
+        parts.append("ls" + size)
+        parts.append("gu" + b(gaveUp))
+        parts.append("end" + b(ended))
+        parts.append("op" + b(outputPaused))
+        return parts.joined(separator: ",")
+    }
+    #endif
+
     // MARK: Attach ahead (`TerminalAttachAhead`)
 
     /// Started ahead of its page (``startAhead(spoiled:)``) and not adopted yet: what the
@@ -412,6 +453,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// the Mac's pane is not resized for a tab nobody opened.
     public func startAhead(spoiled: @escaping @MainActor () -> Void) -> Bool {
         guard handler == nil, !ended else { return false }
+        diagNote("AHEAD")
         aheadWantsClaim = claimsSize
         setClaimsSize(false)
         ahead = TerminalAheadEvents()
@@ -615,6 +657,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             aheadWantsClaim = claims
             return
         }
+        diagNote(claims ? "SC1" : "SC0")
         guard claims != claimsSize else { return }
         claimsSize = claims
         claimGeneration &+= 1
@@ -641,6 +684,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     }
 
     public func stop() {
+        diagNote("STOP")
         ahead = nil
         aheadSpoiled = nil
         adoptedGridHeld = false
@@ -1098,6 +1142,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             // the screen hears `.attached`, which forgets a held composer send.
             expireInput()
             attached = true
+            diagNote("ATT" + (attachedWithSize != nil ? "s" : "n"))
             settleReclaimHold()
             refusingInput = false
             everAttached = true
@@ -1203,6 +1248,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// session attaches again by itself (``scheduleAutoReattach(_:)``), or
     /// when a new link calls ``reconnect()``, whichever comes first.
     private func channelEnded(_ client: DaemonClient) {
+        diagNote(self.client === client ? "END" : "endold")
         guard self.client === client else { return }
         self.client = nil
         dropInputLane()
@@ -1304,6 +1350,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// The screen is behind: stop reading output from the Mac until it
     /// catches up (the link's own flow control then holds the Mac back).
     public func setOutputPaused(_ paused: Bool) {
+        if paused != outputPaused { diagNote(paused ? "PAUSE" : "resume") }
         outputPaused = paused
         inbox?.setPaused(paused)
     }
@@ -1390,6 +1437,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
               !outbox.contains(where: { if case .size = $0 { true } else { false } }) else { return }
         // A claim sent moments ago is still being answered; the hold's deadline covers it.
         if let lastClaimAt, ContinuousClock.now - lastClaimAt < claimAnswerWindow { return }
+        diagNote("RECLAIM")
         log.notice("surface \(self.surface, privacy: .public): the Mac sent a grid the phone did not ask for, claiming \(size.columns, privacy: .public)x\(size.rows, privacy: .public) again")
         sizeClaimed = true
         startLeaseRefresh()
@@ -1447,9 +1495,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// leaves the size to the Mac's lease.
     private func releaseNow() {
         guard attached, replacing == nil, let client else {
+            diagNote("RELq")
             enqueue(.release)
             return
         }
+        diagNote("REL")
         let surface = surface
         releasesInFlight += 1
         Task { [weak self] in
@@ -1548,11 +1598,13 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     // queued the current size, so this one is stale (it
                     // would resize the Mac twice).
                     guard claimsSize, generation == claimGeneration else {
+                        diagNote("RSstale")
                         draining = false
                         drain()
                         return
                     }
                     cmd = "resize-surface"
+                    diagNote("RS")
                     log.notice("surface \(surface, privacy: .public): resize-surface sent \(columns, privacy: .public)x\(rows, privacy: .public) cause=\(self.everAttached && self.attachRetries == 0 ? "requested" : "attach", privacy: .public)")
                     sizeClaimed = true
                     startLeaseRefresh()

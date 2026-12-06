@@ -11,6 +11,16 @@ import UIKit
 public enum EdgeSwipeProbe {
     public static let enabled = CommandLine.arguments.contains("-cmux-edge-probe")
 
+    /// DIAG: appends `token` to the `name` list (the last 40), stamped with the uptime.
+    public static func note(_ name: String, _ token: String) {
+        guard enabled else { return }
+        var list = (values[name] ?? "").split(separator: "/").map(String.init)
+        let stamp = String(Int(ProcessInfo.processInfo.systemUptime * 10) % 100000)
+        list.append(stamp + ":" + token)
+        if list.count > 40 { list.removeFirst(list.count - 40) }
+        set(name, list.joined(separator: "/"))
+    }
+
     private static var counts: [String: Int] = [:]
     private static var values: [String: String] = [:]
 

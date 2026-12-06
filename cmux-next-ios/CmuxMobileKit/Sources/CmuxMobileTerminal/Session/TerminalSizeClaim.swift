@@ -92,6 +92,21 @@ public final class TerminalSizeClaimer<C: Clock> where C.Duration == Duration {
 
     public var claims: Bool { debounce.claims }
 
+    /// DIAG: the debounce's state.
+    public var diagState: String {
+        func b(_ v: Bool) -> String { v ? "1" : "0" }
+        var parts: [String] = []
+        parts.append("ps" + b(debounce.pageShown))
+        parts.append("aa" + b(debounce.appActive))
+        parts.append("cv" + b(debounce.covered))
+        parts.append("ob" + b(debounce.obscured))
+        parts.append("nb" + b(debounce.neighbour))
+        parts.append("es" + b(debounce.everShown))
+        parts.append("cl" + b(debounce.claims))
+        parts.append("pend" + b(pending != nil))
+        return parts.joined(separator: ",")
+    }
+
     public func set(pageShown: Bool) {
         guard debounce.pageShown != pageShown else { return }
         debounce.pageShown = pageShown

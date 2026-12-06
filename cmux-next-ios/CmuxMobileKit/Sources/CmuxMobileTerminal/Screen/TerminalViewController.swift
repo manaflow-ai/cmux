@@ -2558,7 +2558,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 MainActor.assumeIsolated { self?.probeGrids() }
             }
         }
+        let diagKey = "pg_" + String(model.title.filter { $0.isLetter }.prefix(6))
+        EdgeSwipeProbe.set(diagKey, "w" + (view.window != nil ? "1" : "0") + "|" + model.diagClaim)
         guard view.window != nil, model.pageShown else { return }
+        EdgeSwipeProbe.set("termWho", diagKey)
         let rows = surface.debugActiveRows()
         if let row = rows.last(where: { $0.contains("laid out at ") }), let range = row.range(of: "laid out at ") {
             EdgeSwipeProbe.set("termContent", String(row[range.upperBound...].prefix { $0.isNumber || $0 == "x" }))
