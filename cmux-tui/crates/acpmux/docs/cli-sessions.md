@@ -99,6 +99,24 @@ boundary); `--no-steer` queues it instead.
 | Label it | `cmux agent session tag review-27310 pr=27310` |
 | How many sub-sessions it runs and queues | `cmux agent session limits coord` |
 | Export it as a bundle; import the folder it prints elsewhere | `cmux agent session export coord --dest ~/bundles` |
+| Its last reply, without reading its log | `cmux agent session last-message coord` |
+| Its turns, one line each | `cmux agent session history coord` |
+| Other agents' messages to it, in threads | `cmux agent session inbox coord` |
+| Let its idle agent exit now; bring it back | `cmux agent session pause coord`, then `session wake coord` |
+| Hold it: no turn until its person asks; lift the hold | `cmux agent session hold coord`, then `session release coord` |
+| Run the prompts a failed turn held | `cmux agent session resume coord` |
+| Set the icon every surface draws for it | `cmux agent session icon coord sf:leaf.fill` |
+| Cap other agents' messages into a running turn | `cmux agent session turn-cap coord` |
+| Per-tool permission rules above the policy | `cmux agent session rules coord` |
+| Move it to another machine with its history, queue, draft and worktree | `cmux agent session move coord --machine big-box` (also `cmux move`) |
+| Move it between Local, Cloud and AutoCloud | `cmux agent session place coord --on cloud` (`session place-set` as the place menu does) |
+| Move it to the daemon at another socket | `cmux agent session transfer coord --to /path/to/acpmux.sock` |
+| Move this machine's excess chats to machines with room | `cmux agent session rebalance` |
+| Settle it (archived, on the Settled shelf); bring it back | `cmux agent session settle coord`, then `session unsettle coord` |
+| Whether auto-settle applies to it | `cmux agent session auto-settle coord` |
+| Deleted chats that can still come back; bring one back | `cmux agent session deleted`, then `session undelete coord` |
+| Decide what to do with a session that died owning work | `cmux agent session route coord` |
+| Queue a session on a mesh host; read its receipt | `cmux agent session start coord --machine big-box`, then `session receipt MESSAGE_ID` |
 
 `session stop --if-idle` stops nothing while the session has a turn (one admitted but not started
 yet included, or one its harness started itself), a queued prompt, a pending permission, an agent
@@ -117,5 +135,6 @@ it (`stop_if_idle_unsupported`, exit 1).
 An allow, and an answer to an agent's question, are accepted only from the cmux app; from the CLI,
 `session deny` rejects a request and `session answer` prints the questions. A session's limits are
 changed by the cmux app or by a session above it in its family.
+Every acpmux command with its `cmux` spelling: [acpmux commands in cmux](cmux-commands.md).
 See also [hosts](cli-hosts.md), [harnesses](cli-harnesses.md), [the daemon](cli-daemon.md) and
 [tasks and other work](cli-work.md).
