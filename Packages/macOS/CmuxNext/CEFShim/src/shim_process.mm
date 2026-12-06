@@ -454,14 +454,14 @@ int cmux_shim_set_keychain_item(const char* service, const char* account) {
 
 int cmux_shim_set_unexportable_key_access_group(const char* group) {
   // API 44 (CMUX-2534): must be called before CefInitialize; empty/null rejected.
-  if (!fork_api().set_unexportable_key_access_group || !group || !*group) {
+  if (fork_api().version < 44 || !fork_api().set_unexportable_key_access_group || !group || !*group) {
     return 0;
   }
   return fork_api().set_unexportable_key_access_group(group) == 1 ? 1 : 0;
 }
 
 int cmux_shim_dbsc_is_supported(void) {
-  if (!fork_api().dbsc_is_supported) {
+  if (fork_api().version < 44 || !fork_api().dbsc_is_supported) {
     return -1;
   }
   return fork_api().dbsc_is_supported();

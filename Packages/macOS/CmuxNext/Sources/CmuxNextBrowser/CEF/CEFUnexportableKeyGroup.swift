@@ -16,35 +16,63 @@ nonisolated struct CEFShimDBSC: Sendable {
 /// Chromium's Secure Enclave unexportable keys used by Device Bound Session
 /// Credentials (DBSC, CMUX-2534, CEF fork API 44).
 ///
-/// Only groups actually granted by the running binary's signed entitlements are
-/// returned so unsigned/ad-hoc test binaries never pass a fabricated group that
+/// Only groups actually granted by a team-signed binary's entitlements are
+/// returned so unsigned/ad-hoc binaries never pass a fabricated group that
 /// macOS would reject with `errSecMissingEntitlement` (-34018).
 public nonisolated struct CEFUnexportableKeyGroup: Sendable {
     public init() {}
 
-    /// Reads the current signed process's entitlements and returns the exact
-    /// `<teamID>.<bundleID>` access group if granted.
-    public static func current(bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> String? {
-        resolve(bundleIdentifier: bundleIdentifier, entitlements: currentProcessEntitlements())
+    /// Minimum CEF fork API version exporting DBSC keychain group hooks.
+    public static let minimumForkAPIVersion: Int32 = 44
+
+    /// Reads the current team-signed process's entitlements (cached once) and returns
+    /// the exact `<teamID>.<bundleID>` access group if granted.
+    public static func current() -> String? {
+        current(bundleIdentifier: Bundle.main.bundleIdentifier)
     }
 
-    /// Pure selection logic: prefers an exact `<prefix>.<bundleID>` entry in
-    /// `keychain-access-groups` (ignoring wildcards and `.webauthn`/`.shared`
-    /// sub-groups), then falls back to an exact `com.apple.application-identifier`
-    /// matching `<prefix>.<bundleID>`.
+    public static func current(bundleIdentifier: String?) -> String? {
+        resolve(bundleIdentifier: bundleIdentifier, entitlements: cachedProcessEntitlements)
+    }
+
+    /// Pure selection logic: prefers an exact `<teamPrefix>.<bundleID>` entry in
+    /// `keychain-access-groups` where `<teamPrefix>` is a single ASCII alphanumeric
+    /// label (ignoring wildcards, placeholders, multi-dot prefixes, and `.webauthn`/
+    /// `.shared` sub-groups), then falls back to `com.apple.application-identifier`.
     public static func resolve(bundleIdentifier: String?, entitlements: [String: Any]?) -> String? {
-        guard let bundleID = bundleIdentifier, !bundleID.isEmpty, let entitlements else { return nil }
+        guard let bundleID = bundleIdentifier,
+              !bundleID.isEmpty,
+              !bundleID.contains("*"),
+              !bundleID.contains(where: \.isWhitespace),
+              let entitlements else { return nil }
         let suffix = "." + bundleID
+        func matches(_ candidate: String) -> Bool {
+            guard candidate.hasSuffix(suffix), candidate.count > suffix.count else { return false }
+            let prefix = candidate.dropLast(suffix.count)
+            return !prefix.isEmpty && prefix.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        }
         if let groups = entitlements["keychain-access-groups"] as? [String] {
-            for group in groups where !group.contains("*") && group.hasSuffix(suffix) && group.count > suffix.count {
+            for group in groups where matches(group) {
                 return group
             }
         }
-        if let appID = entitlements["com.apple.application-identifier"] as? String,
-           !appID.contains("*"), appID.hasSuffix(suffix), appID.count > suffix.count {
+        if let appID = entitlements["com.apple.application-identifier"] as? String, matches(appID) {
             return appID
         }
         return nil
+    }
+
+    /// Lazy entrypoint used by `CEFRuntime.initialize`: gates on real keychain,
+    /// API >= 44, and resolved shim symbol BEFORE calling `SecCodeCopySelf` so DEV
+    /// and pre-API-44 launches perform zero main-thread codesign I/O.
+    @discardableResult
+    static func configureIfSupported(
+        useMockKeychain: Bool,
+        forkAPIVersion: Int32,
+        set: (@convention(c) (UnsafePointer<CChar>?) -> Int32)?
+    ) -> Bool {
+        guard !useMockKeychain, forkAPIVersion >= minimumForkAPIVersion, let set else { return false }
+        return apply(group: current(), useMockKeychain: false, set: set)
     }
 
     /// Passes `group` to the CEF fork before `CefInitialize`. No-ops on mock
@@ -59,14 +87,16 @@ public nonisolated struct CEFUnexportableKeyGroup: Sendable {
         return group.withCString { set($0) } == 1
     }
 
-    private static func currentProcessEntitlements() -> [String: Any]? {
+    private static let cachedProcessEntitlements: [String: Any]? = {
         var code: SecCode?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
         var staticCode: SecStaticCode?
         guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
         var info: CFDictionary?
         guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-              let dict = info as? [String: Any] else { return nil }
+              let dict = info as? [String: Any],
+              let team = dict[kSecCodeInfoTeamIdentifier as String] as? String,
+              !team.isEmpty else { return nil }
         return dict[kSecCodeInfoEntitlementsDict as String] as? [String: Any]
-    }
+    }()
 }

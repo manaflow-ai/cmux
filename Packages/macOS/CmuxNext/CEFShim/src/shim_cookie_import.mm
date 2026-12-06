@@ -90,17 +90,25 @@ class WriteWhenReady : public CefCompletionCallback {
       tally->Finish();
       return;
     }
-    const auto set_partitioned = fork_api().set_partitioned_cookie;
+    const auto set_partitioned =
+        fork_api().version >= kSecurityParityApiVersion ? fork_api().set_partitioned_cookie : nullptr;
     for (int i = 0; i < count; ++i) {
       CefRefPtr<CefDictionaryValue> entry = list_->GetDictionary(i);
       if (!entry) {
         tally->Done(false);
         continue;
       }
-      const std::string partition_site =
-          entry->HasKey("partition_top_level_site")
-              ? entry->GetString("partition_top_level_site").ToString()
-              : std::string();
+      std::string partition_site;
+      if (entry->HasKey("partition_top_level_site")) {
+        const CefValueType part_type = entry->GetType("partition_top_level_site");
+        if (part_type == VTYPE_STRING) {
+          partition_site = entry->GetString("partition_top_level_site").ToString();
+        } else if (part_type != VTYPE_NULL) {
+          // Non-string, non-null partition key must fail closed rather than downgrade to unpartitioned.
+          tally->Done(false);
+          continue;
+        }
+      }
       const bool secure = entry->GetBool("secure");
       const CookieImportRoute route =
           DecideCookieImportRoute(partition_site, set_partitioned != nullptr, secure);
@@ -114,12 +122,23 @@ class WriteWhenReady : public CefCompletionCallback {
         const std::string value = entry->GetString("value").ToString();
         const std::string domain = entry->GetString("domain").ToString();
         const std::string path = entry->GetString("path").ToString();
+        if (HasEmbeddedNul(url) || HasEmbeddedNul(name) || HasEmbeddedNul(value) ||
+            HasEmbeddedNul(domain) || HasEmbeddedNul(path)) {
+          tally->Done(false);
+          continue;
+        }
+        int has_cross_site = 1;  // fail-closed conservative cross-site default if omitted
+        if (entry->HasKey("has_cross_site_ancestor")) {
+          if (entry->GetType("has_cross_site_ancestor") != VTYPE_BOOL) {
+            tally->Done(false);
+            continue;
+          }
+          has_cross_site = entry->GetBool("has_cross_site_ancestor") ? 1 : 0;
+        }
         const int httponly = entry->GetBool("httponly") ? 1 : 0;
-        const int same_site = entry->GetInt("same_site");
+        const int same_site = SanitizeCookieSameSite(entry->GetInt("same_site"));
         const int has_expires = entry->GetBool("has_expires") ? 1 : 0;
         const int64_t expires = Microseconds(entry, "expires");
-        const int has_cross_site =
-            entry->HasKey("has_cross_site_ancestor") && entry->GetBool("has_cross_site_ancestor") ? 1 : 0;
         tally->AddRef();
         const int dispatched = set_partitioned(
             profile_cache_path_.c_str(), url.c_str(), name.c_str(), value.c_str(),
