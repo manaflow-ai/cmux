@@ -373,8 +373,10 @@ pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcE
         Some(back) => json!({"lastReturn": back}),
         None => json!({}),
     };
+    // Only a person's client shows them the chat (`shows_person`, cmux#66105).
     if visible
         && attending
+        && (author.is_some() || a_person(conn))
         && let Some(through) = hub.read_through(&s, crate::hub::reader_of(author.as_ref()))
     {
         done.set("readThrough", json!(through));

@@ -5342,8 +5342,11 @@ export class AcpmuxDirectClient {
               // its own cursor, went over replies they had read there (review of cmux#75845).
               const through = done?.readThrough;
               const to = typeof through === "number" && (typeof read !== "number" || through > read) ? through : read;
-              if (to !== read && typeof to === "number" && to > (this.readThrough(sessionId) ?? -1))
-                this.takeCursor(sessionId, { readThrough: to });
+              if (to !== read && typeof to === "number" && to > (this.readThrough(sessionId) ?? -1)) {
+                this.cursor = { sessionId, seq: to };
+                // A pane that stayed on screen keeps its view (`attentionChanged`), as `takeReturn` does.
+                if (pageShown()) this.markSeen(sessionId, stayed);
+              }
               this.takeReturn(sessionId, done?.lastReturn, stayed, to);
             }
             // `_acpmux/lagged {reason: "hidden"}` is queued before this reply (server/view.rs), so

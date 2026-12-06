@@ -218,6 +218,12 @@ async fn a_view_that_shows_the_chat_answers_the_persons_cursor() {
         json!(last),
         "the phone's read"
     );
-    drop((desk, phone, s));
+    // An agent's client reads the chat for itself: the person's place is not its to draw.
+    let mut agent =
+        Client::connect_with(&hub, hello(crate::cli_caller::CLI_NAME, Some("agent"))).await;
+    agent.ok(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0, "visible": true})).await;
+    let shown = json!({"sessionId": id, "visible": true, "attending": true});
+    assert_eq!(agent.ok(method::MUX_VIEW, shown).await.get("readThrough"), None, "no person");
+    drop((desk, phone, agent, s));
     hub.shutdown_all().await;
 }
