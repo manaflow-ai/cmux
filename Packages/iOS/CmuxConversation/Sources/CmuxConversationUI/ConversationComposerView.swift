@@ -219,6 +219,23 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         set { plusGlass.isHidden = newValue }
     }
 
+    /// `scrollView`'s bottom scroll edge container, behind the plus and field glass over the same
+    /// rect (`addBottomEdge(for:)`).
+    private(set) var edgeShelf: UIView?
+
+    /// Makes the composer `scrollView`'s bottom scroll edge element, so its soft edge follows the
+    /// composer like a system toolbar's, through a shelf behind the glass (`BottomEdgeShelf`). Never
+    /// the composer or a view holding it: glass in a scroll edge container takes the edge's own glass
+    /// style, which on iOS 26 drew a draft taller than about 70 pt lighter with a bright rim.
+    @available(iOS 26.0, *)
+    func addBottomEdge(for scrollView: UIScrollView) {
+        edgeShelf?.removeFromSuperview()
+        let shelf = BottomEdgeShelf(scrollView: scrollView)
+        insertSubview(shelf, at: 0)
+        edgeShelf = shelf
+        setNeedsLayout()
+    }
+
     var hasContent: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
@@ -461,6 +478,12 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             updateHeight()
         }
         layoutAudioStage(resting: row, sideInset: sideInset)
+        // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
+        // The plus from its center and bounds (the audio stage scales it; a frame under a transform is
+        // undefined).
+        let plus = CGRect(x: plusGlass.center.x - plusGlass.bounds.width / 2, y: plusGlass.center.y - plusGlass.bounds.height / 2,
+                          width: plusGlass.bounds.width, height: plusGlass.bounds.height)
+        edgeShelf?.frame = plus.union(fieldGlass.frame)
     }
 
     /// Recording or reviewing an audio message reshapes the row the way

@@ -277,7 +277,7 @@ def per_ref_saves() -> list[str]:
                 if str(inputs.get("path", "")).startswith(".same-tree/"):
                     continue
                 # The iOS verify park marker (cmux-next-ios-verify-auto.yml, #65950/#67026) is an empty file whose key
-                # names the parked pull request head; cmux-next-ios-verify-requeue.yml lists the keys and never restores
+                # names the parked pull request head; cmux-next-ios-verify-auto.yml#requeue lists the keys and never restores
                 # the contents, so a per-pull-request copy holds no bytes in the 10 GB store.
                 if str(inputs.get("path", "")) == "${{ runner.temp }}/ios-verify-parked":
                     continue
