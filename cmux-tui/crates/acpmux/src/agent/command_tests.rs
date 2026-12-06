@@ -119,8 +119,14 @@ fn a_session_exports_tool_identity_aliases() {
     )
     .unwrap();
     let env: std::collections::BTreeMap<_, _> = command_env(&command).into_iter().collect();
-    assert_eq!(env.get(crate::agent_tools::AGENT_SESSION_ENV).map(String::as_str), Some("session-id"));
-    assert_eq!(env.get(crate::agent_tools::AGENT_SESSION_ID_ENV).map(String::as_str), Some("session-id"));
+    assert_eq!(
+        env.get(crate::agent_tools::AGENT_SESSION_ENV).map(String::as_str),
+        Some("session-id")
+    );
+    assert_eq!(
+        env.get(crate::agent_tools::AGENT_SESSION_ID_ENV).map(String::as_str),
+        Some("session-id")
+    );
     assert_eq!(env.get(crate::agent_tools::AGENT_HARNESS_ENV).map(String::as_str), Some("codex"));
 }
 
