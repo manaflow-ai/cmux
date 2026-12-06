@@ -69,6 +69,9 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// The turn's prompt is another agent's message (its `_meta.provenance`, or the lane-gh
     /// broker's label): the transcript draws its card, not the person's bubble.
     case promptFrom(turnId: String, incoming: AgentIncoming)
+    /// The turn's prompt is a background command's end that acpmux brought the agent
+    /// (`bg-done-<task>`): the transcript draws the Mac's one line for it, not a card (``AgentBackgroundEnd``).
+    case backgroundEnd(turnId: String, end: AgentBackgroundEnd)
     case queued(text: String, promptId: String, position: Int)
     /// The prompt left the queue: it ran (`dequeued`) or never will (`queue_removed`,
     /// `queue_declined`).

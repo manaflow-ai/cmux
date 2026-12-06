@@ -13,14 +13,18 @@ import Foundation
 /// - `agent-link-offline`: the same read finds the Mac offline;
 /// - `agent-bg-done`: a running turn with three background commands' ends waiting behind it
 ///   (`bg-done-<task>`, acpmux's notices) and one message of the person's queued.
+/// - `agent-bg-done-ran`: four such ends after they ran as the agent's turns: one acknowledged,
+///   one that failed and was answered, one finished whose exit is not verified, one still running.
 /// Only the live code reads the bytes; the scene makes nothing else up.
 extension DemoDriver {
-    nonisolated static let linkNoticeNames: Set<String> = ["agent-link-timeout", "agent-link-offline", "agent-bg-done"]
+    nonisolated static let linkNoticeNames: Set<String> = ["agent-link-timeout", "agent-link-offline", "agent-bg-done",
+                                                                     "agent-bg-done-ran"]
 
     func linkNotice(_ name: String) async {
         let attach: DemoAcpmuxChannel.Attach = switch name {
         case "agent-link-timeout": .fails("timeout")
         case "agent-link-offline": .fails("offline")
+        case "agent-bg-done-ran": .answers(DemoAcpmuxChannel.backgroundTurns)
         default: .answers(DemoAcpmuxChannel.backgroundEnds)
         }
         let hub = AcpmuxHub()
@@ -100,6 +104,44 @@ final class DemoAcpmuxChannel: LinkChannel, @unchecked Sendable {
     func receive() async throws -> Data? { await iterator.next() }
 
     func close(code: String, reason: String) async { continuation.finish() }
+
+    /// The person's turn that started background commands, then their ends as acpmux brings them
+    /// to the agent once each runs (hub/bg_notify.rs: prompt id `bg-done-<task>`, the notice's
+    /// text, provenance and outcome): acknowledged ("Noted."), failed and answered, finished with
+    /// its exit not verified, and one still running.
+    static var backgroundTurns: [[String: Any]] {
+        func say(_ text: String, _ id: String) -> [String: Any] {
+            ["dir": "in", "kind": "agent_message_chunk", "msg": ["method": "session/update", "params": ["update": [
+                "sessionUpdate": "agent_message_chunk", "messageId": id, "content": ["type": "text", "text": text],
+            ]]]]
+        }
+        func turn(_ id: String, prompt: [String: Any], reply: String?, ends: Bool = true) -> [[String: Any]] {
+            var records: [[String: Any]] = [["dir": "mux", "kind": "user_message", "msg": prompt.merging(["turnId": id]) { _, new in new }],
+                                            ["dir": "mux", "kind": "turn_started", "msg": ["turnId": id]]]
+            if let reply { records.append(say(reply, "\(id)-m")) }
+            if ends { records.append(["dir": "mux", "kind": "turn_result", "msg": ["turnId": id, "status": "completed"]]) }
+            return records
+        }
+        func end(_ task: String, _ description: String, _ title: String, outcome: String) -> [String: Any] {
+            let severity = outcome == "finished" ? "info" : "warn"
+            let head = severity == "warn" ? "[notice from acpmux · WARN] \(title)" : "[notice from acpmux] \(title)"
+            return ["promptId": "bg-done-\(task)", "text": "\(head)\nTask \(task): \(description)\nthe last lines of its output",
+                    "_meta": ["provenance": ["kind": "notice", "bgTaskId": task, "bgTaskDescription": description,
+                                             "notice": ["sender": "acpmux", "severity": severity, "title": title, "outcome": outcome]]]]
+        }
+        return turn("t1", prompt: ["promptId": "p1", "text": "Run the link bench and both test suites in the background, then tell me what fails."],
+                    reply: "Started the link bench, the Swift tests and the simulator UI tests in the background. I'll report when they end.")
+            + turn("t2", prompt: end("bg-bench-2", "Run the link bench", "Background command finished: scripts/bench/link.sh (exit 0)",
+                                     outcome: "finished"), reply: "Noted.")
+            + turn("t3", prompt: end("bg-ci-1", "Run the Swift tests", "Background command finished: cmux-ci test -- swift test (exit 1)",
+                                     outcome: "failed"),
+                   reply: "Two tests fail in `LinkErrorLineTests`: the offline line lost its capital. I'm fixing `displayLine` now.")
+            + turn("t4", prompt: end("bg-ui-3", "Run the simulator UI tests",
+                                     "Background command finished: cmux-ci test -- xcodebuild test | tee ui.log (exit 0; this command's exit may not be its own)",
+                                     outcome: "unverified"), reply: "Noted.")
+            + turn("t5", prompt: end("bg-lint-4", "Lint the Swift sources", "Background command finished: swiftlint (exit 0)", outcome: "finished"),
+                   reply: nil, ends: false)
+    }
 
     /// A turn running a background wait, three background commands' ends queued behind it as
     /// acpmux queues them (hub/bg_notify.rs: prompt id `bg-done-<task>`, a notice from acpmux),
