@@ -437,3 +437,27 @@ fn ops_refuse_unknown_ops_and_bad_requests() {
         Err(ops::OpError::Invalid(_))
     ));
 }
+
+/// Lawrence 2026-12-06: "hold shift click should just open in split to right". `splitRight` asks the
+/// host for the split right of the page, whatever `layout.linkPlacement` says, in both engines; a
+/// script's request (no user gesture) keeps Chrome's new window.
+#[test]
+fn split_right_is_an_action_with_its_own_disposition() {
+    let action: LinkAction =
+        serde_json::from_value(json!("splitRight")).expect("there is no splitRight link action");
+    let disposition = action.new_tab_disposition().expect("splitRight opens no tab");
+    assert_eq!(serde_json::to_value(disposition).unwrap(), json!("splitRight"));
+    let mapping = ClickMapping { shift_click: action, ..ClickMapping::CHROME };
+    assert_eq!(
+        cef_placement(CefDisposition::NewWindow, true, click(Gesture::Shift), 1.0, &mapping),
+        tab(disposition)
+    );
+    assert_eq!(
+        cef_placement(CefDisposition::NewWindow, false, None, 1.0, &mapping),
+        tab(NewTabDisposition::NewWindow)
+    );
+    assert_eq!(
+        webkit_link_click(mods(false, true, false), 0, &mapping),
+        WebKitLinkClick::Open { disposition }
+    );
+}

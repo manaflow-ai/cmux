@@ -119798,6 +119798,7 @@
     {
       "accepts" : [
         "linkPlacement",
+        "splitRight",
         "backgroundTab",
         "foregroundTab",
         "newWindow",
@@ -119813,6 +119814,13 @@
             "text" : "Same as Open Links and Files"
           },
           "value" : "linkPlacement"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.link.splitRight",
+            "text" : "Split Right"
+          },
+          "value" : "splitRight"
         },
         {
           "title" : {
@@ -119979,6 +119987,7 @@
     {
       "accepts" : [
         "linkPlacement",
+        "splitRight",
         "backgroundTab",
         "foregroundTab",
         "newWindow",
@@ -119994,6 +120003,13 @@
             "text" : "Same as Open Links and Files"
           },
           "value" : "linkPlacement"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.link.splitRight",
+            "text" : "Split Right"
+          },
+          "value" : "splitRight"
         },
         {
           "title" : {
@@ -120160,6 +120176,7 @@
     {
       "accepts" : [
         "linkPlacement",
+        "splitRight",
         "backgroundTab",
         "foregroundTab",
         "newWindow",
@@ -120175,6 +120192,13 @@
             "text" : "Same as Open Links and Files"
           },
           "value" : "linkPlacement"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.link.splitRight",
+            "text" : "Split Right"
+          },
+          "value" : "splitRight"
         },
         {
           "title" : {
@@ -120215,7 +120239,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "newWindow",
+      "default" : "splitRight",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.links",
@@ -120340,6 +120364,7 @@
     {
       "accepts" : [
         "linkPlacement",
+        "splitRight",
         "backgroundTab",
         "foregroundTab",
         "newWindow",
@@ -120355,6 +120380,13 @@
             "text" : "Same as Open Links and Files"
           },
           "value" : "linkPlacement"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.link.splitRight",
+            "text" : "Split Right"
+          },
+          "value" : "splitRight"
         },
         {
           "title" : {
@@ -120521,6 +120553,7 @@
     {
       "accepts" : [
         "linkPlacement",
+        "splitRight",
         "backgroundTab",
         "foregroundTab",
         "newWindow",
@@ -120536,6 +120569,13 @@
             "text" : "Same as Open Links and Files"
           },
           "value" : "linkPlacement"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.link.splitRight",
+            "text" : "Split Right"
+          },
+          "value" : "splitRight"
         },
         {
           "title" : {
