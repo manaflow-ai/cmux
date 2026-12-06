@@ -7,7 +7,7 @@ public final class OnboardingEndWaiters {
     public init() {}
 
     /// Returns at once unless `presented`, else once ``finished()`` runs (the onboarding completed or was skipped).
-    public func wait(presented: Bool) async {
+    public func untilEnded(presented: Bool) async {
         guard presented else { return }
         await withCheckedContinuation { waiters.append($0) }
     }
