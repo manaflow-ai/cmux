@@ -724,6 +724,10 @@ path = "tests/test_ci_linux_guard_routing.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_linux_overflow_switch_read.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_linux_pool_spill.py"
 lane = "manual"
 reason = "Cross-branch integration: the end-to-end cases need RUNNER_POOL_POLICY_ROOT pointing at the trusted main policy checkout; the spill rules run without it. Run python3 -m unittest tests.test_ci_linux_pool_spill with that variable set. Kept out of CI under the 2026-10-23 no-new-CI rule, since lifted."

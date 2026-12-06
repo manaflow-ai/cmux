@@ -596,24 +596,6 @@
       "constrained_by": "Kept in the maintainers' notes.",
       "empty_falls_back_to": "needs.pick-classic-sign-runner.outputs.runner, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression."
     },
-    "ios-internal-nightly.yml:pick-archive-runner.dedicated": {
-      "labels": [
-        "vars.CI_IOS_INTERNAL_RUNNER"
-      ],
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "vars.MACOS_RUNNER_26, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression; the archive reads the pick only on the attempt it was made for (pick-archive-runner.outputs.attempt), so a re-run takes the same vars.MACOS_RUNNER_26-then-literal chain, and the picker is continue-on-error, so a failed pick reads as empty. vars.MACOS_RUNNER_26 is checked as a declared variable on its own."
-    },
-    "ios-internal-nightly.yml:pick-archive-runner.fallback": {
-      "labels": [
-        "vars.MACOS_RUNNER_26",
-        "blacksmith-6vcpu-macos-26",
-        "cmux-mac",
-        "xcode-27.2"
-      ],
-      "array_pin": "glaeda-runner-",
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "the picker emits the fleet capability array [cmux-mac, xcode-27.2] when a live Xcode 27 runner exists."
-    },
     "ios-beta-testflight.yml:pick-archive-runner.fallback": {
       "labels": [
         "vars.MACOS_RUNNER_26",
@@ -624,24 +606,6 @@
       "array_pin": "glaeda-runner-",
       "constrained_by": "Kept in the maintainers' notes.",
       "empty_falls_back_to": "the picker emits the fleet capability array [cmux-mac, xcode-27.2] when a live Xcode 27 runner exists; an empty output (the pick failed) takes the same array literal in the runs-on expression."
-    },
-    "ios-cmux-testflight.yml:pick-archive-runner.dedicated": {
-      "labels": [
-        "vars.CI_IOS_INTERNAL_RUNNER"
-      ],
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "vars.MACOS_RUNNER_26, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression; the archive reads the pick only on the attempt it was made for (pick-archive-runner.outputs.attempt), so a re-run takes the same vars.MACOS_RUNNER_26-then-literal chain, and the picker is continue-on-error, so a failed pick reads as empty. vars.MACOS_RUNNER_26 is checked as a declared variable on its own."
-    },
-    "ios-cmux-testflight.yml:pick-archive-runner.fallback": {
-      "labels": [
-        "vars.MACOS_RUNNER_26",
-        "blacksmith-6vcpu-macos-26",
-        "cmux-mac",
-        "xcode-27.2"
-      ],
-      "array_pin": "glaeda-runner-",
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "the picker emits the fleet capability array [cmux-mac, xcode-27.2] when a live Xcode 27 runner exists."
     },
     "nightly.yml:route-visual-gate-nightly.runs_on": {
       "labels": [
