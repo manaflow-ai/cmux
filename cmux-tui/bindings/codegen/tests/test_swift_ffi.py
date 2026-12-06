@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from codegen.swift_ffi import generate
-from codegen.swift_ffi.emit import HEADER_MARK, BindingError, Emitter
-from codegen.swift_ffi.rust_types import read_crate
+# cmux-tui/bindings, so `codegen` imports when this file runs alone (`python3 FILE`, the changed test files run).
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from codegen.swift_ffi import generate  # noqa: E402
+from codegen.swift_ffi.emit import HEADER_MARK, BindingError, Emitter  # noqa: E402
+from codegen.swift_ffi.rust_types import read_crate  # noqa: E402
 
 CODEGEN = Path(__file__).resolve().parents[1]
 REPO = CODEGEN.parents[2]
@@ -254,6 +258,17 @@ class MethodTests(unittest.TestCase):
                       '        return call("window_workspace_close_prompt", facts, as: Reply.self)?.prompt\n', text)
         bindings = generate.load_bindings(generate.HERE / "window_rules.json")
         bindings["methods"] = {"bulkClose": {"op": "window_workspace_bulk_close", "args": "_ id", "reply": "BulkClose"}}
+        with self.assertRaises(BindingError):
+            generate.render(bindings, REPO)
+
+    def test_a_reply_that_reads_its_own_tag_is_not_wrapped_in_it(self) -> None:
+        # pipPage (#67922) wrapped PipPage, whose own decoder reads `decision`, in `Reply { decision: PipPage }`: the
+        # inner decode met the bare string, the call answered nil, and every media card Picture in Picture run was
+        # refused "No video" (PictureInPictureTests, PictureInPictureSettingOffTests).
+        self.assertIn("    public func pipPage(_ facts: WindowRules.PipFacts) -> WindowRules.PipPage? {\n"
+                      '        call("window_browser_pip_page", facts, as: WindowRules.PipPage.self)\n    }', self.rendered())
+        bindings = generate.load_bindings(generate.HERE / "window_rules.json")
+        bindings["methods"] = {"pipPage": {"op": "window_browser_pip_page", "field": "decision", "reply": "PipPage"}}
         with self.assertRaises(BindingError):
             generate.render(bindings, REPO)
 

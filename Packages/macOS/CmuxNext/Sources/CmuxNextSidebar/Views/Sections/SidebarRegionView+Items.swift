@@ -72,16 +72,11 @@ extension SidebarRegionView {
 
 /// A band's clip view: it reports each move of what the band shows (a wheel, a scroller drag, a programmatic scroll, a
 /// resize), so the band's items realize with it (`SidebarRegionView.realizesItems(in:)`).
-final class SidebarBandClipView: NSClipView {
+final class SidebarBandClipView: ViewportClipView {
     var onMove: (() -> Void)?
 
-    override func setBoundsOrigin(_ newOrigin: NSPoint) {
-        super.setBoundsOrigin(newOrigin)
-        onMove?()
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
+    override func viewportDidChange() {
+        super.viewportDidChange()
         onMove?()
     }
 }

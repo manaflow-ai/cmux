@@ -106,9 +106,16 @@ struct PictureInPictureSettingOffTests {
         // The media card's run (it acts on the tab the card shows) reaches the page while on.
         let cardRun = ActionInvocation(arguments: [PictureInPictureHandlers.cardArgument: .bool(true)])
         var before = floats()
+        var refusals: [String] = []
+        let shownRefusal = services.registry.refusalObserver
+        services.registry.refusalObserver = { reason, quiet in refusals.append(reason); shownRefusal?(reason, quiet) }
+        defer { services.registry.refusalObserver = shownRefusal } // a thrown wait leaves no test observer behind
         #expect(services.registry.perform(id, invocation: cardRun))
         try await Task.sleep(for: .milliseconds(200))
-        #expect(floats() == before + 1, "the card's run never reached the page with the setting on")
+        let cardsTab = services.cache.pageRequests.sidebarNowPlaying.shownTab
+        let reached = "refused \(refusals), card's tab \(cardsTab.map { "\($0)" } ?? "none") (the tab is \(tab.id)), \(describe())"
+        #expect(floats() == before + 1, "the card's run never reached the page with the setting on: \(reached)")
+        services.registry.refusalObserver = shownRefusal
         before = floats()
         // The hub stays open (its menu holds the card) while the setting turns off.
         let hub = BrowserMediaMenu.menu(services, rows: BrowserMediaRows())
