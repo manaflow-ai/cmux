@@ -258,18 +258,21 @@ pub fn add_to_initialize(request: &mut Value, providers: &[Provider]) {
     }
 }
 
-/// The daemon's one client for every provider: keep-alive connections, no proxy (a provider is
-/// the person's own endpoint, usually loopback).
-fn client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .no_proxy()
-            .pool_idle_timeout(Duration::from_secs(90))
-            .pool_max_idle_per_host(32)
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    })
+/// The daemon's one client for every provider: keep-alive connections, through the egress gate
+/// (docs/privacy.md, Egress gate). A provider's host is the person's own (usually loopback):
+/// [`post`] names it to the gate before it sends. Err only where reqwest has no TLS backend.
+fn client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            cmux_egress::client_builder("acpmux::hook_providers")
+                .pool_idle_timeout(Duration::from_secs(90))
+                .pool_max_idle_per_host(32)
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 /// What one request to a provider came to, before [`OnError`] decides a failure.
@@ -288,7 +291,13 @@ pub async fn post(
     env: &BTreeMap<String, String>,
     bound: Duration,
 ) -> Reply {
-    let mut request = client().post(&provider.url).timeout(bound).json(input);
+    let client = match client() {
+        Ok(c) => c,
+        Err(e) => return Reply::Failed(format!("no HTTP client: {e}")),
+    };
+    // The provider's URL is one the person registered: its host passes the gate.
+    cmux_egress::allow_named(&provider.url);
+    let mut request = client.post(&provider.url).timeout(bound).json(input);
     for (k, v) in provider.request_headers(env) {
         request = request.header(k, v);
     }
