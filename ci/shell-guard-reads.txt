@@ -94,6 +94,7 @@ cmux-tui/build-support/notices/REVIEW.md
 cmux-tui/build-support/notices/toolchains/toolchain_notices.py
 cmux-tui/build-support/notices/toolchains/toolchains.json
 cmux-tui/crates/acpmux/Cargo.toml
+cmux-tui/crates/acpmux/data/protected-folders.json
 cmux-tui/crates/cmux-launch-preread/Cargo.toml
 cmux-tui/crates/cmux-remote-browser-host/Cargo.lock
 cmux-tui/crates/cmux-tailnet/go-version
@@ -128,6 +129,7 @@ plans/cmux-next/web-ota.md
 schemas/keymap/key-styles.json
 scripts/agent-pane/bundle.mjs
 scripts/agent-pane/paneCssComments.mjs
+scripts/agent-pane/prerenderNewTab.mjs
 scripts/agent-pane/snapshotCss.mjs
 scripts/agent-pane/tailwind-css.mjs
 scripts/blacksmith-testbox-busy.sh

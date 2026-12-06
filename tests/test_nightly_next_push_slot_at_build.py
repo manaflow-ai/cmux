@@ -168,9 +168,11 @@ for name, ctx in (("a push run", context()), ("the loop's retry", context("workf
                             "nightly-next-one-push-cmux15"),
                            ({f"{PICK}.host": "ultra1", f"{PICK}.attempt": "1", "github.run_attempt": "2"},
                             "nightly-next-one-push-cmux15")):
-        group = substitute(one_group, {**ctx, **pick_ctx, "vars.NIGHTLY_NEXT_SLOTS": "2"})
-        if group != want:
-            failures.append(f"{name}'s nightly-next-one with {pick_ctx} must take the slot {want}, got {group!r}")
+        for slots in ("2", "3", "4"):
+            group = substitute(one_group, {**ctx, **pick_ctx, "vars.NIGHTLY_NEXT_SLOTS": slots})
+            if group != want:
+                failures.append(f"{name}'s nightly-next-one with {pick_ctx} and slots={slots} must take the slot {want}, "
+                                f"got {group!r}")
         for count, mini in (("", ""), ("1", ""), ("2", "one-mini")):
             group = substitute(one_group, {**ctx, **pick_ctx, "vars.NIGHTLY_NEXT_SLOTS": count, "vars.CI_NIGHTLY_MINI": mini})
             if group != "nightly-next-one-push":

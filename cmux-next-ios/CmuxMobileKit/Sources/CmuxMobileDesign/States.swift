@@ -257,8 +257,12 @@ extension View {
     /// y - 12. It takes its own room: the content below (a list) is inset
     /// by the banner's height at every text size, so it covers nothing (R2-4).
     /// A swipe up or sideways, or a tap, hides it until the state changes.
+    ///
+    /// SwiftUI content gets the room as a safe-area inset. A UIKit list that runs under the bars
+    /// (`ignoresSafeArea`, the Workspaces list) ignores that inset too; it reads the slot's height
+    /// from `\.cmuxMobileBannerInset` and carries it with ``BannerContentInset``.
     public func cmuxMobileBanner(_ state: ConnectionBannerState?, retry: (() -> Void)? = nil) -> some View {
-        safeAreaInset(edge: .top, spacing: 0) { BannerHost(state: state, retry: retry) }
+        modifier(BannerSlot(state: state, retry: retry))
     }
 
     /// Shows a toast under the top safe area for 3 s. One at a time; newest replaces.
@@ -267,11 +271,27 @@ extension View {
     }
 }
 
+/// A page's notice (``PageNotice``) as its screen's top toast, over the page: the connection
+/// banner's look and dismissal, which ``View/cmuxMobileBanner(_:retry:)`` shows taking its own
+/// room above a list. A dismissal hides it until it changes and runs the notice's `dismiss`.
+public struct ConnectionToast: View {
+    let notice: PageNotice?
+
+    public init(_ notice: PageNotice?) {
+        self.notice = notice
+    }
+
+    public var body: some View {
+        BannerHost(state: notice?.state, retry: notice?.action, onDismiss: notice?.dismiss)
+    }
+}
+
 /// The connection banner's slot: dismissible like every toast (`cmuxMobileDismissibleToast`); a
 /// dismissed state stays hidden until the state changes (to no banner, or to another one).
-private struct BannerHost: View {
+struct BannerHost: View {
     let state: ConnectionBannerState?
     let retry: (() -> Void)?
+    let onDismiss: (() -> Void)?
     @State private var dismissed: ConnectionBannerState?
 
     var body: some View {
@@ -280,7 +300,10 @@ private struct BannerHost: View {
                 ConnectionBanner(state, retry: retry)
                     .cmuxMobileDismissibleToast(entry: .top, announcement: state.text,
                                                tapDismisses: !(state.offersRetry && retry != nil)) {
-                        withAnimation(theme.motion.snappy.animation.unlessReduceMotion) { dismissed = state }
+                        withAnimation(theme.motion.snappy.animation.unlessReduceMotion) {
+                            dismissed = state
+                            onDismiss?()
+                        }
                     }
                     .padding(.top, 8)
                     .padding(.bottom, 8)

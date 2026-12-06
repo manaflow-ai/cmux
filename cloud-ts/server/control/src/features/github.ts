@@ -6,7 +6,9 @@ import {
   GITHUB_TOKEN_USER,
   type GithubAccessDetail,
   type GithubAccount,
+  type GitIdentity,
   type GithubAccountsSync,
+  cleanGitIdentity,
   type GithubConnectRequest,
   type GithubConnectResponse,
   type GithubCredentialSource,
@@ -120,6 +122,8 @@ type Login = {
   reach: Map<string, { access: "push" | "pull" | "none"; at: number }>;
   accounts: GithubAccount[]; // every gh account to sync to the machine
   synced: boolean; // the client sent its accounts (not only a token)
+  /** GitHub's own name and noreply address for the login: what a commit is by when the client named neither. */
+  profile?: GitIdentity;
 };
 type Device = { deviceCode: string; interval: number; expiresAt: number; nextAt: number; teamId: string; threadId: string | null; state: GithubDevicePoll["state"]; user?: string | null };
 type Minted = { token: string; expiresAt: number };
@@ -170,6 +174,8 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   const minted = new Map<string, Minted>(); // `${installationId}|${repoName or "*"}`
   const logins = new Map<string, Login>(); // sessionId -> the person's own token (memory only)
   const loginNotes = new Map<string, { state: "none" | "not_carried"; rejected?: boolean }>();
+  /** sessionId -> the git name and email the client named (memory only: the client sends them again). */
+  const identities = new Map<string, GitIdentity>();
   const devices = new Map<string, Device>(); // pollId -> a device sign-in in progress (memory only)
   // Where the deployment sets a sealing key, the two maps above are also kept encrypted (seal.ts): a runtime
   // that drops memory when idle (edge) would otherwise lose a login seconds after it was sent.
@@ -177,7 +183,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   let deviceStore: Sealed<Device> | null = null;
   const keepLogin = (sessionId: string, l: Login) => {
     logins.set(sessionId, l);
-    loginStore?.put(sessionId, { token: l.token, user: l.user, accounts: l.accounts, synced: l.synced });
+    loginStore?.put(sessionId, { token: l.token, user: l.user, accounts: l.accounts, synced: l.synced, ...(l.profile ? { profile: l.profile } : {}) });
   };
   const dropLogin = (sessionId: string) => {
     logins.delete(sessionId);
@@ -400,20 +406,23 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     const dotcom = accounts.filter((a) => a.host === "github.com");
     const token = tokenIn || (dotcom.find((a) => a.active) ?? dotcom[0])?.token || null;
     let user: string | null = null;
+    let profile: GitIdentity | undefined;
     if (token) {
-      const r = await gh<{ login?: string }>("GET", "/user", token).catch(() => null);
+      const r = await gh<{ login?: string; id?: number; name?: string | null; email?: string | null }>("GET", "/user", token).catch(() => null);
       if (r && r.status === 401) {
         dropLogin(sessionId);
         loginNotes.set(sessionId, { state: "not_carried", rejected: true });
         return { user: null, rejected: true };
       }
       user = (r?.status === 200 && r.body.login) || null;
+      // The address GitHub gives every account, so a commit is theirs without showing a private one.
+      if (user) profile = cleanGitIdentity({ name: r!.body.name || user, email: r!.body.email || (typeof r!.body.id === "number" ? `${r!.body.id}+${user}@users.noreply.github.com` : `${user}@users.noreply.github.com`) });
     } else if (!accounts.length) throw new GithubError("github_error", "no token");
     // The token alone (an older client): it is the active github.com account.
     if (token && !accounts.some((a) => a.token === token)) accounts = [{ host: "github.com", user: user ?? "", token, active: true }, ...accounts.map((a) => (a.host === "github.com" ? { ...a, active: false } : a))];
     // gh needs a user name per account: the active one's comes from GitHub when the client had none.
     accounts = accounts.map((a) => (a.token === token && !a.user && user ? { ...a, user } : a)).filter((a) => a.user);
-    keepLogin(sessionId, { token, user, reach: new Map(), accounts, synced: !!accountsIn?.length });
+    keepLogin(sessionId, { token, user, reach: new Map(), accounts, synced: !!accountsIn?.length, ...(profile ? { profile } : {}) });
     loginNotes.delete(sessionId);
     return { user, rejected: false };
   }
@@ -424,6 +433,19 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     if (!machineId || !l?.accounts.length) return;
     const body: GithubAccountsSync = { sessionId, accounts: l.accounts };
     if (ctx.sendToMachine(machineId, { op: "ext", ns: GITHUB_NS, type: "accounts", body })) syncedMachines.add(machineId);
+  }
+
+  /** The identity a session's commits are by: what the client named, each missing field from the carried login. */
+  function identityOf(sessionId: string): GitIdentity | undefined {
+    const own = identities.get(sessionId);
+    const profile = logins.get(sessionId)?.profile;
+    return cleanGitIdentity({ name: own?.name ?? profile?.name, email: own?.email ?? profile?.email });
+  }
+
+  /** The session's git identity to its machine (written where the machine has none of its own). */
+  function pushIdentity(sessionId: string, machineId: string | null | undefined) {
+    const identity = identityOf(sessionId);
+    if (machineId && identity) ctx.sendToMachine(machineId, { op: "ext", ns: GITHUB_NS, type: "identity", body: identity });
   }
 
   function forgetLogin(sessionId: string, machineId?: string | null) {
@@ -455,6 +477,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       source,
       needs,
       ...(login?.synced ? { accounts: login.accounts.map(({ host, user, active }) => ({ host, user, active })) } : {}),
+      ...(identityOf(t.sessionId) ? { identity: identityOf(t.sessionId) } : {}),
     };
   }
 
@@ -489,12 +512,33 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     }
   }
 
+  /** What a start request carries for its session: the person's login, gh accounts and git identity. Safe to call twice. */
+  async function carry(sessionId: string, machineId: string, req: unknown) {
+    const g = (req as (CreateThreadRequest & GithubThreadOptions) | null | undefined)?.github;
+    if (!g || typeof g !== "object") return;
+    const identity = cleanGitIdentity(g.identity);
+    if (identity) identities.set(sessionId, identity);
+    if ((typeof g.token === "string" && g.token) || (Array.isArray(g.accounts) && g.accounts.length)) {
+      const token = typeof g.token === "string" && g.token ? g.token : undefined;
+      const accounts = cleanAccounts(g.accounts);
+      delete g.token; // no later feature or log sees the person's tokens
+      delete g.accounts;
+      const r = await setLogin(sessionId, token, accounts);
+      if (!r.rejected) pushAccounts(sessionId, machineId);
+    } else if ((g.login === "none" || g.login === "not_carried") && !logins.has(sessionId)) {
+      loginNotes.set(sessionId, { state: g.login });
+    }
+  }
+
   const provider: GitCredentialProvider = async (a, c) => {
     if (c !== ctx) return null; // another control plane in this process
     const repo = repoOfUrl(a.url);
     if (!repo) return null;
     try {
-      const machineId = a.sessionId ? ctx.control.listThreads().find((t) => t.sessionId === a.sessionId)?.machineId : undefined;
+      const machineId = a.machineId ?? (a.sessionId ? ctx.control.listThreads().find((t) => t.sessionId === a.sessionId)?.machineId : undefined);
+      // The clone runs in another feature's `beforeSessionStart`, which a host may order before this one's: the
+      // login the start request carries is taken here, so the clone has it either way.
+      if (a.req && a.sessionId && machineId) await carry(a.sessionId, machineId, a.req);
       const cred = await credentialFor({ teamId: a.teamId, repo, sessionId: a.sessionId, machineId });
       return { token: cred.token, username: GITHUB_TOKEN_USER };
     } catch {
@@ -807,15 +851,23 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     "PUT /v1/github/threads/:id/login": async (req, rc) => {
       const t = threadFor(req.params.id!, rc.principal);
       if (!t) return json({ error: "not found" }, 404);
-      const b = (await req.json().catch(() => ({}))) as { token?: string; accounts?: GithubAccount[] };
+      const b = (await req.json().catch(() => ({}))) as { token?: string; accounts?: GithubAccount[]; identity?: GitIdentity };
       const token = typeof b.token === "string" && b.token ? b.token : undefined;
       const accounts = cleanAccounts(b.accounts);
-      if (!token && !accounts.length) return json({ error: "token or accounts is required" }, 400);
+      const identity = cleanGitIdentity(b.identity);
+      if (identity) identities.set(t.sessionId, identity);
+      if (!token && !accounts.length) {
+        // The identity alone (a computer with no GitHub login, or one that is not carried).
+        if (!identity) return json({ error: "token, accounts or identity is required" }, 400);
+        pushIdentity(t.sessionId, t.machineId);
+        return json(await threadStatus(t));
+      }
       const r = await setLogin(t.sessionId, token, accounts);
       // The machine may hold an App answer (or a refusal) for this session: ask again. A refused
       // login also takes its accounts off the machine; an accepted one replaces them.
       if (t.machineId) ctx.sendToMachine(t.machineId, { op: "ext", ns: GITHUB_NS, type: "forget", body: { sessionId: t.sessionId, ...(r.rejected ? {} : { keepAccounts: true }) } });
       if (!r.rejected) pushAccounts(t.sessionId, t.machineId);
+      pushIdentity(t.sessionId, t.machineId);
       return json(await threadStatus(t));
     },
     "DELETE /v1/github/threads/:id/login": async (req, rc) => {
@@ -883,19 +935,9 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     machineEnv: (): Record<string, string> => (cfg && cfg.web !== "https://github.com" ? { CLOUD_TS_GITHUB_WEB_URL: cfg.web } : {}),
 
     async beforeSessionStart({ thread, machine, req }) {
-      const g = (req as CreateThreadRequest & GithubThreadOptions).github;
-      if (g && typeof g === "object") {
-        if ((typeof g.token === "string" && g.token) || (Array.isArray(g.accounts) && g.accounts.length)) {
-          const token = typeof g.token === "string" && g.token ? g.token : undefined;
-          const accounts = cleanAccounts(g.accounts);
-          delete g.token; // no later feature or log sees the person's tokens
-          delete g.accounts;
-          const r = await setLogin(thread.sessionId, token, accounts);
-          if (!r.rejected) pushAccounts(thread.sessionId, machine.id);
-        } else if ((g.login === "none" || g.login === "not_carried") && !logins.has(thread.sessionId)) {
-          loginNotes.set(thread.sessionId, { state: g.login });
-        }
-      }
+      await carry(thread.sessionId, machine.id, req);
+      // Before the agent's first turn: a commit it makes is the person's.
+      pushIdentity(thread.sessionId, machine.id);
       const repo = repoOf(thread);
       if (!repo) return; // no env: a session without one keeps its warm harness
       try {

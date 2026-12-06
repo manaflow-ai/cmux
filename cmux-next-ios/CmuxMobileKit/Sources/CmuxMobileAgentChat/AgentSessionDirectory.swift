@@ -72,11 +72,27 @@ public final class AgentSessionDirectory {
         macID.isEmpty ? id : "\(macID)\u{1}\(id)"
     }
 
+    /// Redials a Mac by id (the shell sets it to the live link's retry while signed in): a chat of a
+    /// known Mac takes it as its toast's Retry (``AgentChatStore/reconnect``), so its connection
+    /// line may show after the link's grace. Nil: no Retry, and the line waits the shared bound.
+    @ObservationIgnored public var reconnect: (@MainActor (String) -> Void)? {
+        didSet { for store in stores.values { wireReconnect(store, macID: store.summary.macID) } }
+    }
+
+    private func wireReconnect(_ store: AgentChatStore, macID: String) {
+        guard let reconnect, !macID.isEmpty else {
+            store.reconnect = nil
+            return
+        }
+        store.reconnect = { reconnect(macID) }
+    }
+
     public func store(for summary: AgentSessionSummary) -> AgentChatStore {
         _ = generation
         let key = Self.key(id: summary.id, macID: summary.macID)
         if let store = stores[key] { return store }
         let store = AgentChatStore(source: makeSource(summary))
+        wireReconnect(store, macID: summary.macID)
         // Kept for the tab while the person is elsewhere: it spills and answers memory warnings
         // on its own, as the chat on screen does.
         store.boundsMemoryOffScreen()
@@ -94,6 +110,7 @@ public final class AgentSessionDirectory {
 
     /// `store` is the tab's chat from now on (a tab this phone opened before its Mac made it).
     public func adopt(_ store: AgentChatStore, id: String, macID: String = "") {
+        wireReconnect(store, macID: macID)
         stores[Self.key(id: id, macID: macID)] = store
         generation += 1
     }

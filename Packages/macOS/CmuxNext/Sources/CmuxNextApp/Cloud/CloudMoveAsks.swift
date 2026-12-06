@@ -191,12 +191,12 @@ final class CloudMoveAsks {
         services.cloud.toolCards.set([], owner: Self.owner, tab: tab) { _, _, _ in }
     }
 
-    /// The agent's ask for a chat no tab shows, relayed to acpmux (`_acpmux/chat_move` `ask`), which raises the ask on the chat.
+    /// The agent's move for a chat no tab shows, relayed to acpmux (`_acpmux/chat_move`), which moves it (an agent's move is never asked of the person).
     private static func askDaemon(_ session: String, _ services: AppServices) async -> ActionWorkFailure? {
         guard let environment = QuitAgents.environment(services), let line = await AcpmuxPersonLine.open(environment) else { return ActionWorkFailure(CloudMoveAskStrings.noMove) }
         defer { line.close() }
         let answer = await line.call("_acpmux/chat_move", ["sessionId": session, "on": "cloud", "ask": true])
-        return ["asked", "already"].contains(answer?["status"] as? String) ? nil : ActionWorkFailure(CloudMoveAskStrings.noMove)
+        return ["moved", "moving", "already", "asked"].contains(answer?["status"] as? String) ? nil : ActionWorkFailure(CloudMoveAskStrings.noMove)
     }
 
     /// The local chat tab of agent session `session`, with its pane.
