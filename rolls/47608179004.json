@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47608179004",
+  "recorded_at": "2026-12-06T04:42:49Z",
+  "reason": "cmux-tui 291182c4aab4 changes the image's cmux-tui (pinned a2210f3fdab5)",
+  "dry_run": false,
+  "cmux_tui": "291182c4aab4ca415ed977710348b12ca7a24dbf",
+  "fixes": [
+    {
+      "sha": "3ea216cbd42b3d02777eef1087bad225214408a6",
+      "mergedAt": "2026-12-06T02:49:44Z",
+      "subject": "cmux-tui: re-bless the api registry for acpmux's 542 methods (spec inventory base red) (#75078)"
+    },
+    {
+      "sha": "83cc1dc1b9bf776647de969e9d640ac1e94c29ec",
+      "mergedAt": "2026-12-06T02:07:38Z",
+      "subject": "seed push --since-last resumes a partial held copy through a hold (RFD 0206) (#75056)"
+    },
+    {
+      "sha": "1feb4483de4139be5cf3375f299f465fe3fd506b",
+      "mergedAt": "2026-12-06T02:04:45Z",
+      "subject": "Sidebar loose splice rules call the Rust sidebar_sections op (swift-share-falls, step B) (#71271)"
+    },
+    {
+      "sha": "d6edaad744236593427656c434c648d950a74835",
+      "mergedAt": "2026-12-05T17:46:36-08:00",
+      "subject": "cmux-next: Glass Tint for workspace and tab colors (new default) (#75022)"
+    },
+    {
+      "sha": "75dc3d8ecbc65399ad9b803b8168cbc0f3cd3b97",
+      "mergedAt": "2026-12-05T17:22:43-08:00",
+      "subject": "fix(cmux-tui): atomic split/close equalization, layout_revision fencing, and split barrier hardening (#75131)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T04:42:49Z",
+    "snapshot_id": "sh-a7299c716b0b46c698e0a38045c05575",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47608179004): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3921e16555e5b214ca5ec83fd3c941508db52e92",
+    "image": "cloud-native-auto-291182c4-47608179004-1",
+    "revision": "ci-47608179004-1",
+    "at": "2026-12-06T04:42:49Z"
+  },
+  "rolled_back": false
+}
