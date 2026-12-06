@@ -17,101 +17,133 @@ import XCTest
 /// email sheet fully up in one frame, setup in the next); no frame is the bare background; the screen
 /// that arrives does not move once it is there. A screenshot loop read one frame in five, which cannot
 /// tell a sheet that vanished from one that slid away fast. Light and dark. The run's `video` films
-/// it; `reducemotion=1` runs it with Reduce Motion.
+/// it; `reducemotion=1` runs it with Reduce Motion. A host that starves the app's main thread gives
+/// frames that cannot show the motion: the route is tried again, and skipped with that reason if no
+/// try gives a verdict.
 final class SignInHandoffUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
         XCUIDevice.shared.orientation = .portrait
     }
 
+    /// Routes whose every try ran on a host that starved the app's main thread (`HandoffFrames.starved`).
+    private var starvedRoutes: [String] = []
+
     /// Email code to setup: Aziz's route.
-    @MainActor func testEmailCodeHandsOffToSetup() {
+    @MainActor func testEmailCodeHandsOffToSetup() throws {
         for look in ["light", "dark"] { emailRoute(look, setupDone: false) }
+        try skipIfStarved()
     }
 
-    @MainActor func testEmailCodeHandsOffToSetupAtAccessibilityText() {
+    @MainActor func testEmailCodeHandsOffToSetupAtAccessibilityText() throws {
         emailRoute("light", setupDone: false, largeType: true)
+        try skipIfStarved()
     }
 
     /// An account that finished setup before (on this phone) goes straight to Home.
-    @MainActor func testEmailCodeHandsOffToHomeForAReturningAccount() {
+    @MainActor func testEmailCodeHandsOffToHomeForAReturningAccount() throws {
         emailRoute("dark", setupDone: true)
+        try skipIfStarved()
     }
 
-    @MainActor func testProviderHandsOffToSetup() {
+    @MainActor func testProviderHandsOffToSetup() throws {
         for look in ["light", "dark"] { providerRoute(look, setupDone: false) }
+        try skipIfStarved()
     }
 
-    @MainActor func testProviderHandsOffToHomeForAReturningAccount() {
+    @MainActor func testProviderHandsOffToHomeForAReturningAccount() throws {
         providerRoute("light", setupDone: true)
+        try skipIfStarved()
     }
 
-    @MainActor func testSignOutHandsBackToWelcome() {
+    @MainActor func testSignOutHandsBackToWelcome() throws {
         for look in ["light", "dark"] { signOutRoute(look) }
+        try skipIfStarved()
+    }
+
+    /// A route is tried again when its frames came from a starved main thread, which cannot show the
+    /// motion (the render server runs it unread); after `tries` such tries it has no verdict, and the
+    /// test is skipped with that reason rather than passed or failed.
+    private static let tries = 3
+
+    @MainActor private func retrying(_ name: String, _ route: @MainActor (_ attempt: Int) -> Bool) {
+        for attempt in 1...Self.tries where route(attempt) { return }
+        starvedRoutes.append(name)
+    }
+
+    @MainActor private func skipIfStarved() throws {
+        guard !starvedRoutes.isEmpty else { return }
+        throw XCTSkip("no verdict for \(starvedRoutes.joined(separator: ", ")): the host starved the app's main thread on \(Self.tries) tries (a gap over \(Int(HandoffFrames.starvedGapMs)) ms, or under \(HandoffFrames.minFrames) frames read in the meter's run)")
     }
 
     // MARK: Routes
 
     @MainActor private func emailRoute(_ look: String, setupDone: Bool, largeType: Bool = false) {
         let name = "email\(setupDone ? "-returning" : "")\(largeType ? "-ax" : "")-\(look)"
-        let app = launch(look, signedIn: false, setupDone: setupDone, largeType: largeType, extra: ["-cmux-mobile-email", "someone@example.com"])
-        defer { app.terminate() }
-        let checkEmail = app.staticTexts["Check your email"]
-        XCTAssertTrue(checkEmail.waitForExistence(timeout: 40), "\(name): the code step\n\(app.debugDescription)")
-        let field = app.textFields["Code"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "\(name): the code field\n\(app.debugDescription)")
-        _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
-        // A fresh simulator covers its first letter keyboard with the "slide to type" tip.
-        let tip = app.buttons["Continue"].firstMatch
-        if tip.waitForExistence(timeout: 1.5) { tip.tap() }
-        field.typeText("42424")
-        pause(0.8)
-        mark("\(name): the code's last character")
-        field.typeText("2")
-        let arrived = setupDone ? app.tabBars.firstMatch : app.buttons["setup.intro.continue"]
-        let frames = meterFrames(app, name)
-        XCTAssertTrue(arrived.waitForExistence(timeout: 10), "\(name): signed in, \(setupDone ? "Home" : "setup")\n\(app.debugDescription)")
-        XCTAssertFalse(checkEmail.exists, "\(name): the code step is gone once \(setupDone ? "Home" : "setup") is there")
-        XCTAssertFalse(app.buttons["Continue with email"].exists, "\(name): Welcome is gone once \(setupDone ? "Home" : "setup") is there")
-        judge(name, frames: frames, app: app, arrived: arrived, still: !setupDone)
+        retrying(name) { attempt in
+            let app = launch(look, signedIn: false, setupDone: setupDone, largeType: largeType, extra: ["-cmux-mobile-email", "someone@example.com"])
+            defer { app.terminate() }
+            let checkEmail = app.staticTexts["Check your email"]
+            XCTAssertTrue(checkEmail.waitForExistence(timeout: 40), "\(name): the code step\n\(app.debugDescription)")
+            let field = app.textFields["Code"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "\(name): the code field\n\(app.debugDescription)")
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+            // A fresh simulator covers its first letter keyboard with the "slide to type" tip.
+            let tip = app.buttons["Continue"].firstMatch
+            if tip.waitForExistence(timeout: 1.5) { tip.tap() }
+            field.typeText("42424")
+            pause(0.8)
+            mark("\(name): the code's last character")
+            field.typeText("2")
+            let arrived = setupDone ? app.tabBars.firstMatch : app.buttons["setup.intro.continue"]
+            let frames = meterFrames(app, name)
+            XCTAssertTrue(arrived.waitForExistence(timeout: 10), "\(name): signed in, \(setupDone ? "Home" : "setup")\n\(app.debugDescription)")
+            XCTAssertFalse(checkEmail.exists, "\(name): the code step is gone once \(setupDone ? "Home" : "setup") is there")
+            XCTAssertFalse(app.buttons["Continue with email"].exists, "\(name): Welcome is gone once \(setupDone ? "Home" : "setup") is there")
+            return judge(name, attempt: attempt, frames: frames, app: app, arrived: arrived, still: !setupDone)
+        }
     }
 
     @MainActor private func providerRoute(_ look: String, setupDone: Bool) {
         let name = "provider\(setupDone ? "-returning" : "")-\(look)"
-        let app = launch(look, signedIn: false, setupDone: setupDone)
-        defer { app.terminate() }
-        let google = app.buttons["Continue with Google"]
-        XCTAssertTrue(google.waitForExistence(timeout: 40), "\(name): Welcome\n\(app.debugDescription)")
-        pause(3.5)  // the welcome's intro settles
-        mark("\(name): Continue with Google")
-        google.tap()
-        let arrived = setupDone ? app.tabBars.firstMatch : app.buttons["setup.intro.continue"]
-        let frames = meterFrames(app, name)
-        XCTAssertTrue(arrived.waitForExistence(timeout: 10), "\(name): signed in\n\(app.debugDescription)")
-        XCTAssertFalse(google.exists, "\(name): Welcome is gone once the next screen is there")
-        judge(name, frames: frames, app: app, arrived: arrived, still: !setupDone)
+        retrying(name) { attempt in
+            let app = launch(look, signedIn: false, setupDone: setupDone)
+            defer { app.terminate() }
+            let google = app.buttons["Continue with Google"]
+            XCTAssertTrue(google.waitForExistence(timeout: 40), "\(name): Welcome\n\(app.debugDescription)")
+            pause(3.5)  // the welcome's intro settles
+            mark("\(name): Continue with Google")
+            google.tap()
+            let arrived = setupDone ? app.tabBars.firstMatch : app.buttons["setup.intro.continue"]
+            let frames = meterFrames(app, name)
+            XCTAssertTrue(arrived.waitForExistence(timeout: 10), "\(name): signed in\n\(app.debugDescription)")
+            XCTAssertFalse(google.exists, "\(name): Welcome is gone once the next screen is there")
+            return judge(name, attempt: attempt, frames: frames, app: app, arrived: arrived, still: !setupDone)
+        }
     }
 
     @MainActor private func signOutRoute(_ look: String) {
         let name = "sign-out-\(look)"
-        let app = launch(look, signedIn: true, setupDone: true, extra: ["-cmux-mobile-tab", "settings"])
-        defer { app.terminate() }
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 40), "\(name): Settings\n\(app.debugDescription)")
-        // The row is at the end of the list, drawn once scrolled to.
-        let logout = app.buttons["settings.logout"]
-        for _ in 0..<10 where !(logout.exists && logout.isHittable) { app.swipeUp() }
-        XCTAssertTrue(logout.isHittable, "\(name): Sign out in Settings\n\(app.debugDescription)")
-        logout.tap()
-        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Sign out' AND identifier != 'settings.logout'")).firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "\(name): the confirmation\n\(app.debugDescription)")
-        pause(1.0)
-        mark("\(name): Sign out")
-        confirm.tap()
-        let welcome = app.buttons["Continue with email"]
-        let frames = meterFrames(app, name)
-        XCTAssertTrue(welcome.waitForExistence(timeout: 10), "\(name): Welcome\n\(app.debugDescription)")
-        XCTAssertFalse(app.tabBars.firstMatch.exists, "\(name): Home is gone once Welcome is there")
-        judge(name, frames: frames, app: app, arrived: welcome, still: true)
+        retrying(name) { attempt in
+            let app = launch(look, signedIn: true, setupDone: true, extra: ["-cmux-mobile-tab", "settings"])
+            defer { app.terminate() }
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 40), "\(name): Settings\n\(app.debugDescription)")
+            // The row is at the end of the list, drawn once scrolled to.
+            let logout = app.buttons["settings.logout"]
+            for _ in 0..<10 where !(logout.exists && logout.isHittable) { app.swipeUp() }
+            XCTAssertTrue(logout.isHittable, "\(name): Sign out in Settings\n\(app.debugDescription)")
+            logout.tap()
+            let confirm = app.buttons.matching(NSPredicate(format: "label == 'Sign out' AND identifier != 'settings.logout'")).firstMatch
+            XCTAssertTrue(confirm.waitForExistence(timeout: 10), "\(name): the confirmation\n\(app.debugDescription)")
+            pause(1.0)
+            mark("\(name): Sign out")
+            confirm.tap()
+            let welcome = app.buttons["Continue with email"]
+            let frames = meterFrames(app, name)
+            XCTAssertTrue(welcome.waitForExistence(timeout: 10), "\(name): Welcome\n\(app.debugDescription)")
+            XCTAssertFalse(app.tabBars.firstMatch.exists, "\(name): Home is gone once Welcome is there")
+            return judge(name, attempt: attempt, frames: frames, app: app, arrived: welcome, still: true)
+        }
     }
 
     // MARK: Judging
@@ -119,7 +151,9 @@ final class SignInHandoffUITests: XCTestCase {
     /// Judges the meter's frames (see the class comment), and that the arrived screen stays put after.
     /// `still`: the screen that arrives has nothing moving of its own (setup's first page, Welcome),
     /// so it must not change once settled; Home's mock content may.
-    @MainActor private func judge(_ name: String, frames: [MeterFrame]?, app: XCUIApplication, arrived: XCUIElement, still: Bool) {
+    /// Returns false when the frames came from a starved main thread (no verdict; the route is tried again).
+    @MainActor private func judge(_ name: String, attempt: Int, frames: [MeterFrame]?, app: XCUIApplication, arrived: XCUIElement,
+                                  still: Bool) -> Bool {
         pause(0.5)
         let frame = arrived.frame
         let settled = XCUIScreen.main.screenshot()
@@ -130,8 +164,16 @@ final class SignInHandoffUITests: XCTestCase {
         if still, let a = HandoffPixels(settled.image, width: 118), let b = HandoffPixels(later.image, width: 118) {
             XCTAssertLessThan(a.distance(b), 1.0, "\(name): the screen changed after it settled")
         }
-        guard let frames else { return }
-        guard let verdict = HandoffFrames(frames) else { return XCTFail("\(name): the meter's frames could not be read") }
+        guard let frames else { return true }
+        guard let verdict = HandoffFrames(frames) else {
+            XCTFail("\(name): the meter's frames could not be read")
+            return true
+        }
+        if verdict.starved {
+            print("T48-HANDOFF \(name) starved (try \(attempt) of \(Self.tries)) \(verdict.summary)")
+            attach("\(name)-starved\(attempt)", frames: frames, verdict: verdict)
+            return false
+        }
         print("T48-HANDOFF \(name) \(verdict.summary)")
         attach(name, frames: frames, verdict: verdict)
         XCTAssertGreaterThan(verdict.span, 6, "\(name): the screens before and after differ (\(verdict.summary))")
@@ -148,6 +190,7 @@ final class SignInHandoffUITests: XCTestCase {
             XCTAssertTrue(verdict.movedAfterArriving.isEmpty,
                           "\(name): the screen moved after it arrived: frames \(verdict.movedAfterArriving) (\(verdict.summary))")
         }
+        return true
     }
 
     // MARK: Helpers
@@ -301,6 +344,11 @@ private struct HandoffFrames {
     /// that frame (the recording shows the slide over 16 frames).
     static let judgedGapMs = 50.0
     static let arrivedShare = 0.9
+    /// A main thread held over a second, or under this many frames read in the meter's 2 s run: the host
+    /// starved the app (seen at a load average near 550: 3 frames in 2 s), and the frames cannot show the
+    /// motion. Home's first build holds it 0.45 to 0.8 s on a busy host; base runs read 65 frames or more.
+    static let starvedGapMs = 1000.0
+    static let minFrames = 40
     /// Frames read between the last one at the screen being left and the first at the next screen,
     /// unless the motion went on unread (`movedUnread`): then the frames read are no count of it.
     static let minBetweenFrames = 2
@@ -366,6 +414,8 @@ private struct HandoffFrames {
             distances.indices.filter { $0 > first && distances[$0] > max(1.5, 0.04 * scale) }
         } ?? []
     }
+
+    var starved: Bool { times.count < Self.minFrames || (gaps.max() ?? 0) > Self.starvedGapMs }
 
     var summary: String {
         let sorted = gaps.dropFirst().sorted()
