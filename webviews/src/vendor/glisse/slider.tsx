@@ -92,6 +92,7 @@ function rehearse(root: HTMLElement, busy: () => boolean): Rehearsal {
   const run = (done: (drew?: boolean) => void) => {
     if (quiet() || busy() || unseen(root)) return done();
     copy = understudy(root);
+    copy.setAttribute("data-lifted", "");
     // What the slider's own lens has drawn stays with the slider.
     for (const drawn of copy.querySelectorAll(".lg-drawn")) drawn.remove();
     const part = (selector: string) => copy!.querySelector<HTMLElement>(selector)!;
@@ -171,6 +172,7 @@ export const Slider: ForwardRefExoticComponent<SliderProps & RefAttributes<HTMLI
       const lifted = Math.min(1, Math.max(0, amount));
       thumb.style.scale = String(0.6 + 0.4 * amount);
       root.style.setProperty("--lg-lift", String(lifted));
+      root.toggleAttribute("data-lifted", amount > 0.01);
       // Drawn, the lifted glass is nearly clear, as the system's is.
       face.style.opacity = String(1 - (drawn ? 0.95 : 0.85) * lifted);
       lens.setActive((active = amount > 0.01));

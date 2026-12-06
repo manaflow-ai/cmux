@@ -26,9 +26,8 @@ export interface SwitchProps
   onCheckedChange?: (checked: boolean) => void;
 }
 
-// How far the thumb travels across the track: 57.9 of the 160 it's drawn at, at the scale it's shown at (see
-// --lg-scale in styles.css), which makes the switch a whole 26px high and its thumb sit level in it.
-const TRAVEL = 57.9 * (26 / 67);
+// cmux (local change, README.md): macOS Tahoe 44x20 switch geometry (26x16 pill knob, 2px inset -> 14px travel).
+const TRAVEL = 14;
 const unit = (value: number) => Math.min(1, Math.max(0, value));
 
 // Lifted, the thumb is a lens. As in Aave's switch, it shows the track drawn
@@ -77,6 +76,7 @@ function rehearse(el: HTMLButtonElement, travel: () => number, busy: () => boole
   const run = (done: (drew?: boolean) => void) => {
     if (quiet() || busy() || unseen(el)) return done();
     copy = understudy(el);
+    copy.setAttribute("data-lifted", "");
     const part = (selector: string) => copy!.querySelector<HTMLElement>(selector)!;
     const thumb = part(".lg-switch-thumb");
     // The copy's knob moves by its transform alone (cmux: the live knob's travel is its `translate`).
@@ -160,7 +160,8 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
 
     const initial = latest.current.checked ? 1 : 0;
     const position = createSpring(initial, 1000, 80, (value) => {
-      x = value * latest.current.travel;
+      // cmux (local change, README.md): clamp in paint too so spring velocity never pushes the knob past the track.
+      x = unit(value) * latest.current.travel;
       paint();
     });
     const color = createSpring(initial, 1000, 80, (value) => {
@@ -171,6 +172,7 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
       scale = 0.65 + 0.25 * value;
       face.style.opacity = String(1 - 0.85 * unit(value));
       el.style.setProperty("--lg-lift", String(unit(value)));
+      el.toggleAttribute("data-lifted", value > 0.01);
       lens.setActive(value > 0.01);
       paint();
     });
@@ -261,8 +263,8 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
       if (!gesture.moved && Math.abs(dx) < 4) return;
       gesture.moved = true;
       const value = gesture.from + dx / latest.current.travel;
-      const overshoot = value < 0 ? value : value > 1 ? value - 1 : 0;
-      position.set(unit(value) + overshoot / 22);
+      // cmux (local change, README.md): clamp drag strictly to the track [0, 1] so the knob never leaves the track.
+      position.set(unit(value));
       color.set(value > 0.5 ? 1 : 0);
     };
 

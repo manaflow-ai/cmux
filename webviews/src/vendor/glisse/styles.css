@@ -1107,6 +1107,14 @@
   position: absolute;
   border-radius: 999px;
   pointer-events: none;
+  /* cmux (local change, README.md): no backdrop-filter at rest (the white face is opaque), so resting
+     switches and sliders never create nested backdrop layers that punch through overlapping menus. */
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.lg-switch[data-lifted] .lg-switch-thumb,
+.lg-slider[data-lifted] .lg-slider-thumb {
   -webkit-backdrop-filter: blur(var(--lg-thumb-blur)) brightness(calc(1 + 0.15 * var(--lg-settled))) saturate(1.5);
   backdrop-filter: blur(var(--lg-thumb-blur)) brightness(calc(1 + 0.15 * var(--lg-settled))) saturate(1.5);
 }
@@ -1150,18 +1158,12 @@
 /* Switch */
 
 .lg-switch {
-  /* Drawn 160 by 67, at the scale that makes it a whole, even 26px high (and
-     62 wide). Its thumb is drawn apart from its track (it's transformed, and
-     frosts what's behind it), and a browser sets each on the pixel grid by
-     itself: at 25.125px high, half of which is a fraction of a px, the thumb
-     came to rest as much as half a px low, more room over it than under. The
-     thumb's travel in switch.tsx is at this scale too. */
-  --lg-scale: calc(26 / 67);
+  /* cmux (local change, README.md): macOS Tahoe 44x20 switch geometry (26x16 pill knob, 2px inset,
+     14px travel in switch.tsx). */
   position: relative;
   flex: none;
-  width: calc(160px * var(--lg-scale));
-  height: calc(67px * var(--lg-scale));
-  height: round(calc(67px * var(--lg-scale)), 2px);
+  width: 44px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -1175,14 +1177,14 @@
 .lg-switch::before {
   content: "";
   position: absolute;
-  inset: min(0px, calc((67px * var(--lg-scale) - 44px) / 2)) -8px;
+  inset: -10px -6px;
 }
 
 /* What the lifted thumb refracts: the track, with room around it for the
    whole lens, since Safari paints none of a filter outside its element. */
 .lg-switch-bed {
   position: absolute;
-  inset: -6px -12px;
+  inset: -4px -8px;
   pointer-events: none;
 }
 
@@ -1195,7 +1197,7 @@
 /* Off, the track is the page's grey unless --lg-off says otherwise; on, it's
    --lg-on, which fades in over it. */
 .lg-switch-track {
-  inset: 6px 12px;
+  inset: 4px 8px;
   background: var(--lg-off, var(--lg-track));
 }
 
@@ -1217,16 +1219,18 @@
    a transform moves it back. */
 .lg-switch-inset .lg-switch-track {
   inset: 0;
-  width: calc((100% - 24px) * (0.85 + 0.1 * var(--lg-lift, 0)));
-  height: calc((100% - 12px) * 0.75 * (0.525 + 0.45 * var(--lg-lift, 0)));
+  width: calc((100% - 16px) * (0.85 + 0.1 * var(--lg-lift, 0)));
+  height: calc((100% - 8px) * 0.75 * (0.525 + 0.45 * var(--lg-lift, 0)));
   margin: auto;
 }
 
+/* 40x24.615 at scale(0.65) = 26x16 resting pill knob, centered vertically with 2px inset on all sides
+   (-5 + 40 * 0.175 = +2px left inset; 2 + 14 + 26 = 42px -> 2px right inset in the 44px track). */
 .lg-switch-thumb {
   top: 50%;
-  left: calc(-21.95px * var(--lg-scale));
-  width: calc(146px * var(--lg-scale));
-  height: calc(92px * var(--lg-scale));
+  left: -5px;
+  width: 40px;
+  height: calc(16px / 0.65);
   transform: translate(0, -50%) scale(0.65);
 }
 
@@ -1235,12 +1239,13 @@
 }
 
 .lg-switch[aria-checked="true"] .lg-switch-thumb {
-  transform: translate(calc(57.9px * var(--lg-scale)), -50%) scale(0.65);
+  transform: translate(14px, -50%) scale(0.65);
 }
 
 .lg-switch:disabled {
-  opacity: 0.35;
+  opacity: 0.45;
   cursor: default;
+  pointer-events: none;
 }
 
 /* Slider */

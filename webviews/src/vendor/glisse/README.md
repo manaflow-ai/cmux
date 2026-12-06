@@ -41,6 +41,11 @@ Keep edits small and list each here, so a later sync from upstream stays easy.
    `instanceof HTMLAnchorElement`. That global is the page's own only in a browser; in a DOM that
    installs only some globals (the Settings tests' jsdom) it threw, so a click on a segment chose
    nothing.
+9. `switch.tsx`, `slider.tsx`, `styles.css`: macOS Tahoe 44×20 switch dimensions (26×16 resting pill
+   knob, 2 px inset, 14 px travel), drag and spring paint clamped strictly to `[0, 1]` so the knob
+   never leaves the track, and `data-lifted` gates thumb `backdrop-filter` (with `rehearse()`
+   setting `data-lifted` on its offscreen copy) so resting controls never punch through overlapping
+   pop-up menus.
 
 ## Where cmux uses it
 
