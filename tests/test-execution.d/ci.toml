@@ -63,11 +63,6 @@ path = "tests/test_ci_app_build_manifest.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_shadow_release_publisher.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_shadow_release_publisher.py"
-
-[[test]]
 path = "tests/test_ci_app_input_digest.py"
 lane = "linux-guard"
 
@@ -144,6 +139,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_cargo_mem_env_sourced.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_cargo_step_reads.py"
 lane = "linux-guard"
 
 [[test]]
@@ -586,10 +585,6 @@ path = "tests/test_ci_ios_loading_placeholders.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_source_scanners_route.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_ios_presence_claims.py"
 lane = "linux-guard"
 
@@ -603,6 +598,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_sim_udid.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_source_scanners_route.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1434,6 +1433,11 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 path = "tests/test_ci_setup_bun_cache_layout.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_ci_setup_bun_cache_layout.py yourself after changing the workflow steps it reads."
+
+[[test]]
+path = "tests/test_ci_shadow_release_publisher.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_shadow_release_publisher.py"
 
 [[test]]
 path = "tests/test_ci_shard1_background.py"
