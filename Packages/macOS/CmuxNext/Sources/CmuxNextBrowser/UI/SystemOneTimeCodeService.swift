@@ -20,7 +20,7 @@ struct SystemOneTimeCodeService {
     }
 
     private static let log = Logger(subsystem: "com.cmuxterm.app.next", category: "one-time-code")
-    private static let frameworkPath = "/System/Library/PrivateFrameworks/SafariPlatformSupport.framework/SafariPlatformSupport"
+    private nonisolated static let frameworkPath = "/System/Library/PrivateFrameworks/SafariPlatformSupport.framework/SafariPlatformSupport"
 
     private typealias Show = @convention(c) (AnyObject, Selector, CGRect, NSView, @escaping @convention(block) (NSString?) -> Void) -> Void
     private typealias Dismiss = @convention(c) (AnyObject, Selector) -> Void
