@@ -1828,7 +1828,8 @@ pub enum ExecCmd {
     /// checkout, once with CMUX_EXEC_ROUTE=local and once routed, and compare exit code, output
     /// and the resulting file tree. One row per case, then `identical N/M`; exits 1 unless every
     /// case was routed and none differed beyond its documented divergence. Run it in a Cloud
-    /// machine session with run VMs on: elsewhere the routed side runs here and proves nothing.
+    /// machine session with run VMs on, or on an exec host source (`placement/exec_hosts.rs`):
+    /// elsewhere the routed side runs here and proves nothing.
     Conformance {
         /// Only these cases (repeatable); default every case.
         #[arg(long = "case", value_name = "NAME")]

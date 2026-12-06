@@ -326,6 +326,23 @@ pub fn portable(
     (sent, out_held)
 }
 
+/// Whether `name` is one this process's environment holds back from an exec host
+/// ([`portable`]), on an exec host source; always false elsewhere. The conformance suite's
+/// `whole-env` case leaves these out (`exec_conformance::NORMALIZED`).
+pub fn held_here(name: &[u8]) -> bool {
+    static HELD: OnceLock<Vec<String>> = OnceLock::new();
+    let held = HELD.get_or_init(|| {
+        if plan().is_none() {
+            return Vec::new();
+        }
+        let env: Vec<Vec<u8>> =
+            std::env::vars().map(|(k, v)| format!("{k}={v}").into_bytes()).collect();
+        let home = std::env::var("HOME").unwrap_or_default();
+        portable(&env, &[], &home, "", "").1
+    });
+    held.iter().any(|h| h.as_bytes() == name)
+}
+
 /// `data` with every `from` replaced by `to` (the working copy's path to the checkout's).
 pub fn rewrite(data: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     if from.is_empty() {
