@@ -533,6 +533,11 @@ public final class LiveCoordinator {
             trust: { [weak owner] cwd in
                 guard let owner else { throw LinkError(code: "offline", message: "Not connected to the Mac") }
                 try await owner.acpmux.trustFolder(cwd)
+            },
+            markedUntrusted: { [weak owner] cwd in
+                // A read that fails asks the question, as before; the Mac records the answer.
+                guard let owner else { return false }
+                return (try? await owner.acpmux.isMarkedUntrusted(cwd)) == true
             })
         // Read at Send from the Mac's daemon (`identify`), never the host's `version` list, which
         // names no daemon feature: that read made every current Mac say "Update cmux" (2026-12-04).

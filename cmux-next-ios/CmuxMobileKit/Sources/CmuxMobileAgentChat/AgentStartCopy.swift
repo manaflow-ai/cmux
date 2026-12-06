@@ -19,6 +19,12 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.notTrusted \(folder)", bundle: .module)
     }
 
+    /// A message that came back because the person marked its folder Don't Trust: the phone asks
+    /// no trust question over that answer; it changes on the Mac.
+    public static func markedUntrusted(_ folder: String) -> String {
+        String(localized: "mobile.agentChat.start.markedUntrusted \(folder)", bundle: .module)
+    }
+
     /// The Mac's own question before a chat starts in the home folder itself.
     public static var homeTitle: String { String(localized: "mobile.agentChat.start.homeTitle", bundle: .module) }
     public static var homeBody: String { String(localized: "mobile.agentChat.start.homeBody", bundle: .module) }

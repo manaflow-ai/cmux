@@ -663,19 +663,25 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         guard let session = reply["sessionId"]?.stringValue, !session.isEmpty else {
             throw WorkspaceCreationError("The Mac didn't start the chat")
         }
+        // The chat stands on the harness's default model if the Mac refuses this one, and on the
+        // agent's own value for any other pick it refuses; the chat says why when it opens.
+        var refused: [String] = []
         if let model {
-            // The chat stands on the harness's default model if the Mac refuses this one.
             do {
                 _ = try await acpmux.request("session/set_model", .object(["sessionId": .string(session), "modelId": .string(model)]),
                                              timeout: .seconds(20))
             } catch {
-                creationLog.error("set_model \(model, privacy: .public) refused: \(AcpmuxSessionSource.message(error), privacy: .public)")
+                let said = AcpmuxSessionSource.message(error)
+                creationLog.error("set_model \(model, privacy: .public) refused: \(said, privacy: .public)")
+                refused.append(said)
             }
         }
-        await Self.applyStartSettings(start, to: session, choice: choice) { method, params in
+        let settingsRefused = await Self.applyStartSettings(start, to: session, choice: choice) { method, params in
             _ = try await acpmux.request(method, params, timeout: .seconds(20))
         }
+        refused += settingsRefused
         acpmux.noteStartedHere(session)
+        acpmux.noteRefusedPicks(refused, session: session)
         return (choice.id, session)
     }
 
@@ -692,9 +698,11 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     /// The effort, mode and options the phone picked, set on the new chat before its first prompt,
     /// each only when the Mac offers it (as the Mac's composer applies its held picks). A refusal
-    /// leaves the agent's own value: the chat stands, as with a refused model.
+    /// leaves the agent's own value: the chat stands, as with a refused model. Returns the Mac's
+    /// words for each refusal, for the chat to show (T45: none is dropped without a word).
+    @discardableResult
     static func applyStartSettings(_ start: AgentChatStart, to session: String, choice: AgentHarnessChoice,
-                                   send: @Sendable (String, JSONValue) async throws -> Void) async {
+                                   send: @Sendable (String, JSONValue) async throws -> Void) async -> [String] {
         var requests: [(String, JSONValue)] = []
         if let effort = start.effort, choice.efforts(model: start.model).contains(where: { $0.id == effort }) {
             // acpmux finds the agent's own effort option for `effort` (`model_options.rs`).
@@ -713,13 +721,17 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
                 "sessionId": .string(session), "configId": .string(id), "value": .string(value),
             ])))
         }
+        var refused: [String] = []
         for (method, params) in requests {
             do {
                 try await send(method, params)
             } catch {
-                creationLog.error("\(method, privacy: .public) refused: \(AcpmuxSessionSource.message(error), privacy: .public)")
+                let said = AcpmuxSessionSource.message(error)
+                creationLog.error("\(method, privacy: .public) refused: \(said, privacy: .public)")
+                refused.append(said)
             }
         }
+        return refused
     }
 
     /// acpmux could not reach the model service the agent's route needs (`route.unavailable`):
@@ -1536,9 +1548,10 @@ extension LiveWorkspaceCreationBackend {
                     resolved = catalog.resolve(start, folder: folder ?? "")?.harness
                 }
                 if let resolved {
-                    await Self.applyStartSettings(start, to: session, choice: resolved) { method, params in
+                    let refused = await Self.applyStartSettings(start, to: session, choice: resolved) { method, params in
                         _ = try await acpmux.request(method, params, timeout: .seconds(20))
                     }
+                    acpmux.noteRefusedPicks(refused, session: session)
                 }
             }
             acpmux?.noteStartedHere(session)

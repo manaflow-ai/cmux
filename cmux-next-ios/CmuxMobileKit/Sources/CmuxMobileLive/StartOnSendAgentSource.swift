@@ -18,7 +18,8 @@ private let startLog = Logger(subsystem: "dev.cmux.mobile", category: "agent-sta
 ///   chat on the session's source once the Mac's tree lists the binding.
 /// - The home folder itself asks the Mac's own "Start in your home folder?" in the chat (the
 ///   permission bar); Use Home Folder starts again with it confirmed.
-/// - A folder no agent was trusted in yet: the messages come back, to trust it on the Mac.
+/// - A folder no agent was trusted in yet: the Mac's "Trust this folder?" in the chat; a folder
+///   the person marked Don't Trust: the messages come back saying so, with no question.
 /// - The Mac offline: the messages wait ("Waiting for <Mac>…") and go once it is back. A start
 ///   that fails, Don't Start, Stop, or a Mac too old to start it: every waiting message comes
 ///   back to the composer with the chat's one-line why. None is ever dropped.
@@ -45,17 +46,22 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         /// Records the person's Trust Folder for `cwd` on the Mac (acpmux `acp.trust.set`), as the
         /// Mac's pane does for its own trust question. nil: the folder's start comes back untrusted.
         public var trust: (@MainActor (_ cwd: String) async throws -> Void)?
+        /// Whether the person marked `cwd` Don't Trust (acpmux `acp.trust.get`): the start then
+        /// comes back saying so, with no trust question. nil, or a read that fails: asked.
+        public var markedUntrusted: (@MainActor (_ cwd: String) async -> Bool)?
 
         public init(startWith: @escaping @MainActor (_ homeConfirmed: Bool, _ start: AgentChatStart) async throws -> AppTabStartResult,
                     sessionSource: @escaping @MainActor (_ session: String) -> (any AgentSessionSource)?,
                     waitForMac: @escaping @MainActor () async -> Bool,
                     choices: NewChatPicker.Read? = nil,
-                    trust: (@MainActor (_ cwd: String) async throws -> Void)? = nil) {
+                    trust: (@MainActor (_ cwd: String) async throws -> Void)? = nil,
+                    markedUntrusted: (@MainActor (_ cwd: String) async -> Bool)? = nil) {
             self.startWith = startWith
             self.sessionSource = sessionSource
             self.waitForMac = waitForMac
             self.choices = choices
             self.trust = trust
+            self.markedUntrusted = markedUntrusted
         }
 
         /// A start that takes no picks (a source with no picker).
@@ -275,6 +281,14 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 // should be allowed by default"): no trip to the Mac to trust a folder.
                 guard hooks.trust != nil, !trustAnswered.contains(cwd) else {
                     giveBack(AgentStartCopy.notTrusted(Self.folderName(cwd)))
+                    return
+                }
+                // The Mac refuses an unknown folder and one the person marked Don't Trust alike;
+                // only the unknown one is asked. Don't Trust is the person's answer: kept.
+                let marked = await hooks.markedUntrusted?(cwd) == true
+                if Task.isCancelled { return }
+                if marked {
+                    giveBack(AgentStartCopy.markedUntrusted(Self.folderName(cwd)))
                     return
                 }
                 asks += 1

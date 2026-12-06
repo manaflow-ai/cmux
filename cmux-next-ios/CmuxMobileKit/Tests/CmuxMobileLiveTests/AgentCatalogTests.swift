@@ -439,11 +439,13 @@ import Testing
         }
     }
 
+    /// T45 review: the refusal comes back, for the chat to show (``RefusedStartPickTests``).
     @Test func aRefusalLeavesTheRestToBeSet() async {
         let sent = Sent(refuse: "effort")
         let start = AgentChatStart(harness: "claude", model: "opus", effort: "high", options: ["fast-mode": "on"])
-        await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: claude) { try await sent.send($0, $1) }
+        let refused = await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: claude) { try await sent.send($0, $1) }
         #expect(await sent.calls.map { $0.1["configId"]?.stringValue } == ["effort", "fast-mode"])
+        #expect(refused.count == 1)
     }
 }
 

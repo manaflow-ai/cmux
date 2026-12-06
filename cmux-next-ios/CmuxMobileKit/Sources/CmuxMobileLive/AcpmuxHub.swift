@@ -85,6 +85,10 @@ public final class AcpmuxHub {
     @ObservationIgnored private(set) var startedHere: [String] = []
 
     func forgetStartedHere(_ sessionID: String) { startedHere.removeAll { $0 == sessionID } }
+    /// The Mac's refusals of picks for chats not open here yet (``noteRefusedPicks(_:session:)``).
+    @ObservationIgnored var refusedPicks: [(session: String, messages: [String])] = []
+    /// Whether a chat of `sessionID` is open now (one of its sources has a reader).
+    func isOpen(_ sessionID: String) -> Bool { (sources[sessionID] ?? []).contains { $0.source?.hasReaders == true } }
 
     /// Sessions whose first message this phone is sending (New Task), until that send ends
     /// (its turn finished, or it failed). Observed: the chat leaves its starting state with it.
@@ -456,7 +460,7 @@ public final class AcpmuxHub {
 
     // A retained source can have readers using a freshly attached replay generation.
     // Session actions must reach them as well as readers of the original generation.
-    fileprivate func emitLocal(_ event: AgentSessionEvent, sessionID: String) {
+    func emitLocal(_ event: AgentSessionEvent, sessionID: String) {
         for entry in sources[sessionID] ?? [] { entry.source?.receiveLocal(event) }
     }
 
@@ -603,6 +607,14 @@ public final class AcpmuxHub {
         _ = try await request("acp.trust.set", .object(["cwd": .string(cwd), "level": .string("trusted")]))
     }
 
+    /// Whether the person marked `cwd` Don't Trust (acpmux `acp.trust.get`: its own decision,
+    /// `untrusted`); the phone then asks no trust question over that answer (T45 review).
+    public func isMarkedUntrusted(_ cwd: String) async throws -> Bool {
+        let answer = try await request("acp.trust.get", .object(["cwd": .string(cwd)]))
+        guard case .bool(true)? = answer["decided"] else { return false }
+        return answer["level"]?.stringValue == "untrusted"
+    }
+
     /// Declines a question (its reject option). A phone may always decline,
     /// while an answer needs the Mac's person proof.
     public func decline(_ question: AgentQuestion) async throws {
@@ -683,6 +695,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Readers whose stream is still open (``events()``): a chat closing ends its stream, and
     /// with none left nothing waits for an older page (``readerLeft()``).
     private var readers = 0
+    var hasReaders: Bool { readers > 0 }
     fileprivate var replay = AcpmuxReplay<AgentSessionEvent>(limit: AcpmuxSessionSource.replayEventLimit)
     private var lastSeq = 0
     /// The chat keeps the name its chat showed (acpmux titles.rs `KEPT`, a fork's title): its agent's own
@@ -913,6 +926,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 self?.readerLeft()
             }
         }
+        // The Mac refused a pick made before the chat opened here (its start's): the first reader says why.
+        if let refused = hub?.takeRefusedPicks(sessionID) { continuation.yield(.clientError(refused)) }
         return stream
     }
 
@@ -1024,7 +1039,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     _ = try await hub.request("_acpmux/queue_edit", .object(["sessionId": session, "op": .string("resume")]))
                 }
             } catch {
-                self.emitLocal(.clientError(AcpmuxSessionSource.message(error)))
+                switch intent {
+                case .setModel, .setMode, .setConfigOption:
+                    // A pick a new chat got before it opened here (StartOnSend's late picks) shows when it opens.
+                    hub.noteRefusedPicks([AcpmuxSessionSource.message(error)], session: self.sessionID)
+                default:
+                    self.emitLocal(.clientError(AcpmuxSessionSource.message(error)))
+                }
             }
         }
     }
