@@ -99,6 +99,7 @@ mod fanout_encode_tests;
 #[cfg(test)]
 #[path = "fanout_row_tests.rs"]
 mod fanout_row_tests;
+mod read_grant;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
 #[path = "ephemeral_restart_tests.rs"]
@@ -213,7 +214,6 @@ mod plan_build;
 mod processes;
 mod project_new;
 mod prompt_cancel;
-mod prompt_coach;
 mod pull_request_actions;
 pub(crate) mod queue_gauge;
 mod races;
@@ -290,6 +290,8 @@ mod wake_move;
 // What one change costs the watchers at 100, 1,000 and 3,000 sessions (manual).
 #[cfg(unix)]
 mod unix_bind;
+#[cfg(unix)]
+mod unix_serve;
 #[cfg(test)]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
@@ -1387,85 +1389,9 @@ pub async fn serve_unix(hub: Arc<Hub>, listener: UnixListener) -> Result<()> {
 }
 
 #[cfg(unix)]
-pub async fn serve_unix_with_v2(
-    hub: Arc<Hub>,
-    listener: UnixListener,
-    v2: Option<Arc<acpmux_core::life::V2>>,
-) -> Result<()> {
-    // The daemon's beat (`daemon/hung_holder.rs`), written as this loop accepts: no timer on an
-    // idle daemon; a loop not polled, or failing every accept (EMFILE), writes none.
-    let mut beat = crate::daemon::hung_holder::AcceptBeat::start();
-    loop {
-        let (stream, _) = match listener.accept().await {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::warn!("accept failed: {e}");
-                tokio::time::sleep(accept_retry_delay(&e)).await;
-                continue;
-            }
-        };
-        beat.accepted();
-        serve_accepted(hub.clone(), stream, v2.clone());
-    }
-}
-
-/// Serve one connection of the daemon socket: one the listener accepted, or one the previous
-/// daemon accepted and handed over at a take-over (`conn_handover.rs`). Its peer is read from
-/// the socket either way, so it is the client's, and either way it must be this user.
+pub(crate) use unix_serve::serve_accepted_restored;
 #[cfg(unix)]
-pub(crate) fn serve_accepted(
-    hub: Arc<Hub>,
-    stream: tokio::net::UnixStream,
-    v2: Option<Arc<acpmux_core::life::V2>>,
-) {
-    serve_accepted_restored(hub, stream, v2, None);
-}
-
-/// [`serve_accepted`] of a connection handed over with the state its initialized client had
-/// (`conn_capture.rs`).
-#[cfg(unix)]
-pub(crate) fn serve_accepted_restored(
-    hub: Arc<Hub>,
-    stream: tokio::net::UnixStream,
-    v2: Option<Arc<acpmux_core::life::V2>>,
-    restored: Option<serde_json::Value>,
-) {
-    // The socket's mode admits this user only; the peer's uid says so again (one
-    // getsockopt, its pid read from the same answer below).
-    let cred = stream.peer_cred();
-    // On macOS tokio reads the pid (LOCAL_PEERPID) in the same call, so a pid it cannot read lost
-    // the uid too and refused a peer that is this user (a Nightly's customize chat never started:
-    // "refused a socket peer that is not this user uid=None"). The uid alone decides.
-    let uid = match &cred {
-        Ok(c) => Some(c.uid()),
-        Err(_) => {
-            use std::os::fd::AsRawFd;
-            unix_bind::peer_uid(stream.as_raw_fd())
-        }
-    };
-    let cred_err = cred.as_ref().err().map(|e| e.to_string());
-    let cred = cred.ok();
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    let own = unsafe { libc::geteuid() };
-    if !peer_uid_allowed(uid, own) {
-        tracing::warn!(uid = ?uid, cred_err = ?cred_err, "refused a socket peer that is not this user");
-        return;
-    }
-    tokio::spawn(async move {
-        // Named by its audit token, read once here, never by pid.
-        let peer = {
-            use std::os::fd::AsRawFd;
-            cmux_link::app_caller::peer_token(stream.as_raw_fd())
-        };
-        // A root peer of a Cloud machine's daemon may carry the person key (`daemon/provision.rs`).
-        let provisioner = crate::daemon::provision::accept_provisioner(&stream);
-        let socket_peer = cred
-            .and_then(|c| c.pid())
-            .and_then(|p| u32::try_from(p).ok())
-            .map_or(SocketPeer::Unknown, SocketPeer::Pid);
-        stream::serve_stream_from(hub, stream, peer, provisioner, socket_peer, v2, restored).await;
-    });
-}
+pub use unix_serve::serve_unix_with_v2;
 
 static INDEX_HTML: cmux_embed::PackedStr =
     cmux_embed::packed_str!(include_str!("../../web/index.html"));
@@ -2002,11 +1928,29 @@ pub async fn serve_ws_gated(
                 if auth.is_local_app(&hello) {
                     origin = Origin::LocalApp;
                     proof = ConnAuth::LocalApp;
+                    auth.pane_proved();
                 } else if auth.from_page(&hello) {
-                    // The pane read no token or another launch's: every Claude chat of this
-                    // machine refuses it (D13). Said here, so the log explains the refusal.
+                    // The pane read no token or another launch's. Served so, it was remote-origin
+                    // for its whole life and every Claude chat of this machine refused the
+                    // person's own prompt (D13; Leo, 2026-12-06, on the Mac the chat started on).
+                    // The token goes back in its file if it is not there, and the app's own pane
+                    // is closed instead: it connects again, reads the file anew, and its prompt
+                    // journal sends what was on the way. Only an app that cannot read the token at
+                    // all (`closes_unproved_pane`) is served as remote-origin, as a dev page is.
+                    let fault = auth.pane_fault(&hello);
+                    let file = auth.restore_file();
+                    let restored = file == local_app::TokenFile::Restored;
+                    if auth.from_bundled_pane(&hello) && auth.closes_unproved_pane(restored) {
+                        tracing::warn!(
+                            "a pane connection from {peer} {fault} (without this launch's LocalApp token; its file {file}): closed, so the app connects again with it"
+                        );
+                        drop(out_tx);
+                        let _ = stop.send(());
+                        let _ = writer.await;
+                        return;
+                    }
                     tracing::warn!(
-                        "a pane connection from {peer} without this launch's LocalApp token: served as remote-origin"
+                        "a pane connection from {peer} {fault} (without this launch's LocalApp token; its file {file}): served as remote-origin"
                     );
                 }
                 first = frame.map(|f| local_app::strip_token(&f));

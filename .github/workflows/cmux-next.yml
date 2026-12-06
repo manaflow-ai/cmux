@@ -244,7 +244,6 @@ on:
       - scripts/cmux-next/gen-settings-sources.py
       - scripts/cmux-next/gen-agent-pane-policy-swift.py
       - cmux-tui/crates/cmux-agent-pane-policy/policy.json
-      - scripts/cmux-next/gen-phone-lane-fields.py
       - cmux-tui/spec/sdk-schema.json
       - cmux-tui/crates/cmux-window-rules/src/**
       - cmux-tui/bindings/codegen/swift_ffi/**
@@ -656,7 +655,6 @@ on:
       - scripts/cmux-next/gen-settings-sources.py
       - scripts/cmux-next/gen-agent-pane-policy-swift.py
       - cmux-tui/crates/cmux-agent-pane-policy/policy.json
-      - scripts/cmux-next/gen-phone-lane-fields.py
       - cmux-tui/spec/sdk-schema.json
       - cmux-tui/crates/cmux-window-rules/src/**
       - cmux-tui/bindings/codegen/swift_ffi/**
@@ -994,7 +992,7 @@ jobs:
     if: ${{ (always() && !cancelled() && inputs.same_tree_sha == '') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(vars.CI_CONTROLLER_PR_GATES == '1' && (vars.CI_LAND_TIER || '1') != '0' && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_DRAFT_CHEAP_TIER || '1') != '0' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'labeled' && github.event.action != 'unlabeled' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !contains(github.event.pull_request.labels.*.name, 'dev-build') && !contains(github.event.pull_request.labels.*.name, 'ready-to-land')) }}
     name: cmux-next path routing
     # Why: note-358
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Why: 2026-11-26-path-route-git-stall.md
     env:
       GH_HTTP_DEADLINE_S: "660"  # head_tier.py reads through gh_http: give up inside timeout-minutes
@@ -1699,7 +1697,7 @@ jobs:
     if: ${{ ((!cancelled() && inputs.dev_daily != true && inputs.tip_swift_suite != true && inputs.tip_daemon_suite != true && inputs.same_tree_sha == '' && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && format('{0}', vars.CMUX_NEXT_BASE_TIER_COALESCE) != '0')) && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))) && !(vars.CI_CMUX_NEXT_AT_LAND == '1' && github.base_ref == 'feat-cmux-next' && github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ready-to-land')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next checks (god files, concurrency, crash safety, l10n)
     # Why: note-396
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Why: note-349
     # Why: 3026-11-27-checks-timeout-20.md
     timeout-minutes: 30
@@ -2009,12 +2007,6 @@ jobs:
         continue-on-error: true
         run: bash -e scripts/ci/cmux-next-steps/checks-settings-source-copies.sh
 
-      # Why: 2026-11-24-checks-40.md, note-151
-      - name: Phone lane field allowlist
-        id: phone-lane-fields
-        continue-on-error: true
-        run: python3 -I scripts/cmux-next/gen-phone-lane-fields.py --check
-
       # Why: note-152
       - name: Backdrop art export
         id: backdrop-art
@@ -2266,7 +2258,6 @@ jobs:
             ${{ steps.design-scale-parity.outcome }}|Design scale parity
             ${{ steps.protected-folders.outcome }}|Protected-folder copies
             ${{ steps.settings-sources.outcome }}|Settings source copies
-            ${{ steps.phone-lane-fields.outcome }}|Phone lane field allowlist
             ${{ steps.backdrop-art.outcome }}|Backdrop art export
             ${{ steps.stale-pcm-cleanup.outcome }}|Stale scheme PCM cleanup
             ${{ steps.script-tests.outcome }}|Script tests (pin-cmux-tui, embed-cef, ensure-cef store)
@@ -5484,7 +5475,7 @@ jobs:
     needs: [path_route, swift-test, daemon-test]
     if: ${{ !cancelled() && ((needs.path_route.outputs.generated_host == 'swift-test' && needs.swift-test.result != 'skipped' || needs.path_route.outputs.generated_host == 'daemon-test' && needs.daemon-test.result != 'skipped')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next generated files (shared build)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:
@@ -6258,6 +6249,12 @@ jobs:
         if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
         env:
           CMUX_NEXT_ACPMUX_ARCHS: arm64
+          # acpmux-tree-cache.sh: restores read this; saves sign, on feat-cmux-next pushes and dispatches only
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+          AWS_ACCESS_KEY_ID: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
+          AWS_SECRET_ACCESS_KEY: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
+          CI_CACHE_R2_ENDPOINT: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' && format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) || '' }}
         run: bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-build-in-tree-acpmux-for-the-app-bundle.sh
 
       # Why: 2026-11-24-cmux-scheme-compile-4.md, note-75
@@ -6594,7 +6591,7 @@ jobs:
     needs: [cmux-scheme-compile]
     if: ${{ !cancelled() && (inputs.dev_daily != true && needs.cmux-scheme-compile.result != 'skipped') && !(vars.CI_CMUX_NEXT_AT_LAND == '1' && github.base_ref == 'feat-cmux-next' && github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ready-to-land')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next crash ends the app
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 3
     permissions: {}
     steps:
@@ -6853,6 +6850,12 @@ jobs:
         if: steps.dev-product.outputs.hit != 'true'
         env:
           CMUX_NEXT_ACPMUX_ARCHS: arm64
+          # acpmux-tree-cache.sh: restores read this; saves sign, on feat-cmux-next pushes and dispatches only
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+          AWS_ACCESS_KEY_ID: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
+          AWS_SECRET_ACCESS_KEY: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
+          CI_CACHE_R2_ENDPOINT: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' && format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) || '' }}
         run: bash -e scripts/ci/cmux-next-steps/dev-landing-compile-build-in-tree-acpmux-for-the-app-bundle.sh
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.dev-product.outputs.hit != 'true'

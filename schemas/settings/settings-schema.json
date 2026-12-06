@@ -1490,8 +1490,7 @@
               "agentPane.scrollToBottomOnSend",
               "agentPane.followUpMode",
               "agentPane.display.ownHarnessUpdatesOnly",
-              "agentPane.display.queueing",
-              "agentPane.display.promptCoach"
+              "agentPane.display.queueing"
             ],
             "title" : {
               "key" : "settings.pageGroup.messageBox",
@@ -77043,147 +77042,6 @@
     },
     {
       "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : true,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.agentChat",
-        "text" : "Agent Chat"
-      },
-      "help" : {
-        "key" : "settings.agentPane.display.promptCoach.help",
-        "text" : "After a chat with many corrections, shows a better first prompt."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "agentPane.display.promptCoach",
-      "keywords" : [
-        "agent",
-        "chat",
-        "acp",
-        "prompt",
-        "coach",
-        "rewrite",
-        "corrections",
-        "tips",
-        "one shot",
-        "first prompt",
-        "copy"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "agentPane",
-        "display",
-        "promptCoach"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "appearance",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:agentPane.display.promptCoach"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.agentPane.display.promptCoach",
-        "text" : "Prompt Coach"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
         "thinking",
         "rotate",
         "custom"
@@ -95005,6 +94863,7 @@
     },
     {
       "accepts" : [
+        "glass",
         "dot",
         "leftRail",
         "fill"
@@ -95012,6 +94871,13 @@
       "agent_refusal" : null,
       "agent_settable" : true,
       "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.workspaceColorGlass",
+            "text" : "Glass Tint"
+          },
+          "value" : "glass"
+        },
         {
           "title" : {
             "key" : "settings.choice.workspaceColorDot",
@@ -95037,7 +94903,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "leftRail",
+      "default" : "glass",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.sidebar",
@@ -95059,6 +94925,7 @@
         "row",
         "background",
         "rail",
+        "glass",
         "bar",
         "dot",
         "highlight",

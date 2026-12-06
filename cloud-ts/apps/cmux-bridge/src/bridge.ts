@@ -20,11 +20,16 @@ import type {
   ToolContent,
 } from "@cloud-ts/protocol";
 import { SIZES } from "@cloud-ts/protocol";
-import { MODEL_LOGIN_EVENT } from "@cloud-ts/protocol/ext/model-route";
+import {
+  MODEL_LOGIN_EVENT,
+  type AccountTokenUpdate,
+  MODEL_ROUTE_ACCOUNT_TOKEN,
+  MODEL_ROUTE_NS,
+} from "@cloud-ts/protocol/ext/model-route";
 import type { Refusal } from "@cloud-ts/protocol/ext/plan";
 import { type AccountAuth, accountAuth } from "./auth.ts";
-import { SharedBrowser } from "./browser-shared.ts";
-import { BrowserProxy, type BrowserRoute, streamDial } from "./browser.ts";
+import { SharedBrowser, type ProxyOwner } from "./browser-shared.ts";
+import { BrowserProxy, type BrowserRoute, streamDial, egressAsk, type Egress } from "./browser.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
@@ -66,9 +71,11 @@ export type BridgeOptions = {
   /** With no `token`: the command that prints the cmux account's token (auth.ts). */
   tokenCommand?: string[];
   /** The Cloud browser's proxy as a process the computer's bridges share (browser-shared.ts): its state file and how it is started. None: this bridge's own. */
-  sharedBrowser?: { file: string; start: (file: string) => void };
+  sharedBrowser?: { file: string; start: (file: string) => void; owner?: ProxyOwner };
   /** The shell command that opens a thread's machine terminal, less its `--thread ID` (config.ts `terminalCommand`). */
   terminalCommand?: string;
+  /** The same as a program and its arguments (config.ts `terminalArgv`), for a host that runs it as the tab's program. */
+  terminalArgv?: string[];
   /** Harness a new chat runs on the machine unless the chat picks another. */
   agent: AgentKind;
   size: MachineSize;
@@ -239,8 +246,13 @@ export class Bridge {
   private readonly extras: Extras;
   /** The Cloud browser's proxy on this computer (browser.ts), and its port once it listens. */
   private readonly browser: BrowserProxy | SharedBrowser;
+  /** Whether the Cloud browser's proxy carries every host of a tab to the machine (browser.ts `egressAsk`). */
+  private readonly egress: Egress;
+  private readonly egressYes = new Set<string>();
   private browserPort: number | undefined;
   private readonly browserAsked = new Set<string>();
+  /** The cmux account's latest token (sendAccountToken). */
+  private accountToken: string | undefined;
   /** The person's own model login, sent with a start and kept fresh (model-login.ts). */
   private readonly logins: ModelLogins;
   /** Where a start's time goes, said on stderr with CMUX_CLOUD_V2_TIMING=1 (timing.ts). */
@@ -253,9 +265,11 @@ export class Bridge {
     this.t = timing(o.env ?? process.env);
     const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
     this.account = opts;
-    this.auth = accountAuth(opts, o.tokenCommand, { log: o.log });
+    this.auth = accountAuth(opts, o.tokenCommand, { log: o.log, onToken: (token) => this.sendAccountToken(token) });
     this.client = new CloudClient(opts);
-    const own = new BrowserProxy(streamDial(opts), (line) => this.log(line));
+    const dial = streamDial(opts);
+    this.egress = egressAsk(() => this.client.call("GET", "/v1/capabilities"), dial);
+    const own = new BrowserProxy(dial, (line) => this.log(line), undefined, this.egress);
     this.browser = o.sharedBrowser ? new SharedBrowser({ ...o.sharedBrowser, fallback: own, log: (line) => this.log(line) }) : own;
     this.store = new SessionStore(o.statePath);
     this.harnessFile = join(dirname(o.statePath), "harnesses.json");
@@ -272,6 +286,7 @@ export class Bridge {
       put: (threadId, credentials) => this.client.call("PUT", `/v1/model-route/threads/${threadId}/credentials`, credentials),
       baseUrl: o.baseUrl,
       log: (line) => this.log(line),
+      included: (agent, model) => this.includedPick(agent, model),
     });
     // Folders too big to copy are served from this computer as their machines read them (folders.ts).
     resumeProjections(this.client, o.statePath, (line) => this.log(line));
@@ -315,6 +330,19 @@ export class Bridge {
 
   private log(line: string) {
     this.o.log?.(line);
+  }
+
+  /**
+   * Hands the cmux account's fresh token to the control plane's model route (`account.token`), so a Claude chat with no
+   * login of its own runs on the models the person's cmux plan includes. Only a token the bridge minted as the account
+   * (never a fixed API token); sent on each mint and before each thread start, never awaited: a control plane without
+   * the route answers nothing, and the token's next mint sends it again.
+   */
+  private sendAccountToken(token: string | undefined) {
+    if (!token || !this.auth?.byCommand) return;
+    this.accountToken = token;
+    if (!this.live) this.live = this.client.live((m) => this.onControl(m));
+    void this.live.ext(MODEL_ROUTE_NS, MODEL_ROUTE_ACCOUNT_TOKEN, { token } satisfies AccountTokenUpdate).catch(() => {});
   }
 
   // ---------- ACP: requests from cmux ----------
@@ -594,6 +622,22 @@ export class Bridge {
     return s;
   }
 
+  private includedOffers?: { at: number; offers: { agent: string; model: string }[] };
+  /**
+   * Whether a picked model is one the plan includes (the control plane's offer). Included models are named by their
+   * provider (`particle-ai/particle-1`), so a harness's own model names are never asked about.
+   */
+  private async includedPick(agent: string, model: string): Promise<boolean> {
+    const name = model.startsWith(`${agent}/`) ? model.slice(agent.length + 1) : model;
+    if (!name.includes("/")) return false;
+    if (!this.includedOffers || Date.now() - this.includedOffers.at > 60_000) {
+      const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
+      const offers = (Array.isArray(said?.offer) ? said.offer : []).flatMap((o) => (typeof o.agent === "string" && typeof o.model === "string" ? [{ agent: o.agent, model: o.model }] : []));
+      this.includedOffers = { at: Date.now(), offers };
+    }
+    return this.includedOffers.offers.some((o) => o.agent === agent && o.model === name);
+  }
+
   /**
    * Modes, models and config options as cmux's pickers read them. Before the thread exists
    * they are the harness's defaults and lists as machines report them; once it runs, the
@@ -672,6 +716,9 @@ export class Bridge {
         // What kind of machine the chat is on: its size by name and in numbers, for the page's machine card.
         size: { id: s.size, ...SIZES[s.size] },
         terminal: s.threadId && this.o.terminalCommand ? `${this.o.terminalCommand} --thread ${s.threadId}` : null,
+        // The same terminal as argv: a host that knows it runs it as the tab's program and types nothing.
+        // The machine is named too when known: the terminal then opens without asking which machine the chat is on.
+        terminalArgv: s.threadId && this.o.terminalArgv ? [...this.o.terminalArgv, "--thread", s.threadId, ...(s.thread?.machineId ? ["--machine", s.thread.machineId] : [])] : null,
         browser: this.browserRoute(s),
         // A start Cloud refused by a rule the page has a card for (sign in, a plan, a size, a limit): its code,
         // words and details, as the control plane said them (protocol ext/plan.ts).
@@ -692,12 +739,13 @@ export class Bridge {
     const machine = s.thread?.machineId;
     if (!machine) return null;
     const known = this.browser.known(machine, this.browserPort);
-    if (known) return { ...known, machine };
+    if (known) return { ...known, machine, ...(this.egressYes.has(machine) ? { egress: true as const } : {}) };
     if (!this.browserAsked.has(machine)) {
       this.browserAsked.add(machine);
-      void this.browser.route(machine).then(
-        (route) => {
+      void Promise.all([this.browser.route(machine), this.egress(machine)]).then(
+        ([route, egress]) => {
           this.browserPort = route.port;
+          if (egress) this.egressYes.add(machine);
           this.announce(s);
         },
         (e) => this.log(`browser: no proxy: ${(e as Error).message}`),
@@ -892,7 +940,7 @@ export class Bridge {
     s.refusal = undefined;
     try {
       const { text, content } = promptParts(await this.rejoin(s, p.prompt));
-      await this.extras.beforePrompt(s as ExtSession);
+      await this.t.span("prompt.before", () => this.extras.beforePrompt(s as ExtSession));
       if (!s.threadId) {
         // The start's reads run side by side: the plan's answer, this computer's GitHub login, the folder and
         // the model login. A start the plan refuses still sends nothing and makes no thread: the folder it read
@@ -968,6 +1016,8 @@ export class Bridge {
           ...extra,
           ...(forked ? { context: forked } : {}),
         };
+        // The account's token reaches the model route before the thread's first model call.
+        this.sendAccountToken(this.accountToken);
         const credentials = await login;
         if (stopped()) {
           s.stage = undefined;
@@ -990,9 +1040,13 @@ export class Bridge {
         if (turn.cancelled) void this.client.cancel(thread.id).catch(() => {});
       } else {
         // Events of earlier turns are already shown: only what follows this prompt is new.
-        if (!s.subscribed) this.subscribe(s, await this.within(this.lastSeq(s), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread"));
-        // A control plane that restarted since the start holds no login for this thread: it gets it again first.
-        await this.logins.deliver(s.id, s.threadId, s.agent, s.model);
+        const seen = s.subscribed ? undefined : this.t.span("prompt.last_seq", () => this.within(this.lastSeq(s), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread"));
+        seen?.catch(() => {});
+        // A control plane that restarted since the start holds no login for this thread: it gets it again first,
+        // while the thread's place in its log is read.
+        const delivered = this.t.span("prompt.login", () => this.logins.deliver(s.id, s.threadId!, s.agent, s.model));
+        if (seen) this.subscribe(s, await seen);
+        await delivered;
         await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
       }
     } catch (e) {
