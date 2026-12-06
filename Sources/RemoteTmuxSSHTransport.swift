@@ -487,8 +487,14 @@ actor RemoteTmuxSSHTransport {
 
         let outFD = outPipe.fileHandleForReading.fileDescriptor
         let errFD = errPipe.fileHandleForReading.fileDescriptor
-        let outRead = Task.detached { Self.drain(fd: outFD, maxBytes: Self.maxCapturedOutputBytes) }
-        let errRead = Task.detached { Self.drain(fd: errFD, maxBytes: Self.maxCapturedOutputBytes) }
+        // A process that exits can leave a child holding its output open, and the drains would wait
+        // for that child's EOF. Closing a descriptor does not wake a read already blocked on it, so
+        // a cancelled caller wakes the drains through this pipe instead.
+        let wake = RemoteTmuxDrainWake()
+        defer { wake.close() }
+        let wakeFD = wake.readFD
+        let outRead = Task.detached { Self.drain(fd: outFD, wakeFD: wakeFD, maxBytes: Self.maxCapturedOutputBytes) }
+        let errRead = Task.detached { Self.drain(fd: errFD, wakeFD: wakeFD, maxBytes: Self.maxCapturedOutputBytes) }
         let cancellation = RemoteTmuxProcessCancellation(
             process: process,
             stdout: outPipe.fileHandleForReading,
@@ -527,15 +533,20 @@ actor RemoteTmuxSSHTransport {
             try Task.checkCancellation()
         } catch {
             cancellation.cancel()
-            outRead.cancel()
-            errRead.cancel()
+            wake.signal()
             _ = await outRead.value
             _ = await errRead.value
             throw error
         }
 
-        let outData = await outRead.value
-        let errData = await errRead.value
+        let (outData, errData) = await withTaskCancellationHandler {
+            (await outRead.value, await errRead.value)
+        } onCancel: {
+            wake.signal()
+        }
+        // Cancelled while the output was still open: what was read is partial, and the caller has
+        // stopped waiting for it.
+        try Task.checkCancellation()
         return RemoteTmuxCommandResult(
             exitCode: exitCode,
             stdout: String(decoding: outData, as: UTF8.self),
@@ -547,13 +558,22 @@ actor RemoteTmuxSSHTransport {
     ///
     /// Uses the raw `read(2)` so nothing non-`Sendable` crosses the task
     /// boundary; the owning `Pipe` keeps `fd` open for the duration.
-    private static func drain(fd: Int32, maxBytes: Int) -> Data {
+    private static func drain(fd: Int32, wakeFD: Int32, maxBytes: Int) -> Data {
         var data = Data()
         var remaining = max(0, maxBytes)
         let bufferSize = 65_536
         var buffer = [UInt8](repeating: 0, count: bufferSize)
         while true {
-            if Task.isCancelled { break }
+            var fds = [
+                pollfd(fd: fd, events: Int16(POLLIN), revents: 0),
+                pollfd(fd: wakeFD, events: Int16(POLLIN), revents: 0),
+            ]
+            let ready = poll(&fds, 2, -1)
+            if ready < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+            if fds[1].revents != 0 { break } // woken: the caller stopped waiting
             let count = buffer.withUnsafeMutableBytes { ptr -> Int in
                 read(fd, ptr.baseAddress, bufferSize)
             }
