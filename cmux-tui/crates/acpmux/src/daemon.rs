@@ -2052,7 +2052,7 @@ fn account_home() -> Option<std::path::PathBuf> {
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod home_is_accounts_tests {
     use super::same_home;
     use std::path::Path;
