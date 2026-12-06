@@ -19,9 +19,11 @@ fi
 #
 # A retry of a commit feat-cmux-next has moved past rebuilds a source the tip may already have fixed (run 45589863477
 # rebuilt 92c8d92d9, whose Cargo.toml the tip had fixed, while 6c8931ce2 waited). So when feat-cmux-next moved, ask
-# main's tick to promote the newest buildable commit instead: its push run takes the group's pending place and builds
-# it. Only a failed commit that is still the tip (likely a flake) is retried as itself. An unread tip, or a tick that
-# cannot be asked, retries as before.
+# main's tick to promote the newest buildable commit first, then still dispatch the retry: the retry's resolve step
+# (resolve-leave-build-slot.sh, LOOP_RETRY) waits for that promotion and leaves to it, or builds this commit when the
+# tick has nothing newer to promote. Exiting after the ask stopped the loop whenever the tick promoted nothing: run
+# 47119512554 of a036303e9 (2026-12-03) was refused on its signer after 3600 s, the tick found every newer commit
+# unpromotable (app FFI pin lag, unpublished cmux-tui trees), and no nightly-next build started for over 2 h.
 read -r -a backoff < <(printf '%s\n' "${RETRY_BACKOFF_SECONDS:-30 60 120 240}")
 attempt=0
 asked_tick=
@@ -38,10 +40,10 @@ while :; do
       if [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" != "$SHA" ]]; then
         if bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "${GH_CALL_SECONDS:-30}" \
             gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main; then
-          echo "feat-cmux-next moved to $tip: no retry of $SHA; asked main's tick to promote the newest buildable commit"
-          exit 0
+          echo "feat-cmux-next moved to $tip: asked main's tick to promote the newest buildable commit; the retry of $SHA leaves to it, or builds $SHA when nothing newer is promotable"
+        else
+          echo "::warning::could not ask main's nightly-next tick; retrying $SHA as before"
         fi
-        echo "::warning::could not ask main's nightly-next tick; retrying $SHA as before"
       fi
     fi
     echo "retry $tries of 2 after run $RUN_ID attempt $RUN_ATTEMPT: build the nightly-next head again"

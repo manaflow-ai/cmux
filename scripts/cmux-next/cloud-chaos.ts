@@ -1285,6 +1285,22 @@ async function machineAtStall(ctx: ChaosContext): Promise<string> {
   return r.stdout.trim().split("\n").join(" | ").slice(0, 8000) || "nothing read";
 }
 
+/** Read the guest's terminal copy without deleting it when the control-plane read is transiently unavailable. */
+export async function readMachineSha256(exec: ChaosExec, guest: string, file: string, budgetMs = 30_000, pauseMs = 1_000): Promise<{ hash: string | null; detail: string; tries: number }> {
+  let tries = 0;
+  let detail = "";
+  for (const until = Date.now() + budgetMs; ;) {
+    tries++;
+    const r = await exec(`${guest}sha256sum ${shq(file)} 2>&1`, 30_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+    const hash = /^([0-9a-f]{64})\s/.exec(r.stdout)?.[1];
+    if (hash) return { hash, detail: "", tries };
+    detail = (r.stdout + r.stderr).trim().slice(-200);
+    if (Date.now() + pauseMs >= until) break;
+    await sleep(pauseMs);
+  }
+  return { hash: null, detail, tries };
+}
+
 async function terminalVerdict(ctx: ChaosContext, term: SeqTerminal | null, startError: string): Promise<LossVerdict> {
   if (!term) return { ok: false, text: `terminal: not started: ${startError}` };
   const count = async () => {
@@ -1294,10 +1310,11 @@ async function terminalVerdict(ctx: ChaosContext, term: SeqTerminal | null, star
   let machineLines = 0;
   for (const until = Date.now() + 90_000; Date.now() < until && machineLines < term.n; await sleep(2_000)) machineLines = await count();
   await term.finish(() => term.lines(), 30_000);
-  // Every line is read: the terminal may end now.
-  const r = await ctx.exec(`sha256sum ${shq(term.file)} 2>&1; ${SeqTerminal.releaseCommand(term.file)}; rm -f ${shq(term.file)} ${shq(`${term.file}.done`)}`, 30_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
-  const machineSha256 = /^([0-9a-f]{64})\s/.exec(r.stdout)?.[1];
-  if (!machineSha256) return { ok: false, text: `terminal: the machine copy could not be read: ${r.stdout.slice(-200)}` };
+  // Read the copy before releasing and deleting it. A transient exec refusal must not erase the evidence before a retry.
+  const machine = await readMachineSha256(ctx.exec, ctx.guest, term.file);
+  await ctx.exec(`${ctx.guest}${SeqTerminal.releaseCommand(term.file)}; rm -f ${shq(term.file)} ${shq(`${term.file}.done`)}`, 30_000).catch(() => undefined);
+  if (!machine.hash) return { ok: false, text: `terminal: the machine copy could not be read${machine.detail ? `: ${machine.detail}` : ""}` };
+  const machineSha256 = machine.hash;
   const v = judgeTerminal({ n: term.n, reads: term.reads, machineSha256, sha256: (t) => createHash("sha256").update(t).digest("hex") });
   return term.error && !v.ok ? { ok: false, text: `${v.text} (last read error: ${term.error})` } : v;
 }

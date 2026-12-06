@@ -504,7 +504,7 @@ impl Machine {
         let dir = self.home.join(".config/cmux/agent-auth");
         private_dir(&dir)?;
         write_private(&dir.join(agent.name()), b"team\n")?;
-        match std::fs::remove_file(self.home.join(".cache/cmux/agent-access")) {
+        match crate::home_fs::remove_file(self.home.join(".cache/cmux/agent-access")) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(true),
         }

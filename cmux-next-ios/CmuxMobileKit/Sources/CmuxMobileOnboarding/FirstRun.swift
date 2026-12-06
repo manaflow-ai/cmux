@@ -52,16 +52,21 @@ struct IntroStep: View {
         }
         .background(theme.colors.bg.color.ignoresSafeArea())
         .toolbar {
-            // Hidden on the last page, where Continue already leaves.
-            if pageAfter != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Skip", action: next)
-                        .accessibilityIdentifier("setup.intro.skip")
-                }
+            // Hidden on the last page, where Continue already leaves. The item stays in the bar,
+            // unseen and without its glass: a bar left with no item collapsed and the strip jumped
+            // up and grew (Aziz 2026-12-02: "preserve the top inset"). `.toolbarVisibility(.visible)`
+            // kept the empty bar's height on iPhone, but not on iPhone Duo's inner display, a
+            // regular width, where the empty bar took none.
+            ToolbarItem(placement: .topBarTrailing) {
+                let last = pageAfter == nil
+                Button("Skip", action: next)
+                    .accessibilityIdentifier("setup.intro.skip")
+                    .opacity(last ? 0 : 1)
+                    .disabled(last)
+                    .accessibilityHidden(last)
             }
+            .sharedBackgroundVisibility(pageAfter == nil ? .hidden : .automatic)
         }
-        // The bar stays when Skip leaves it: with no item, it collapsed on the last page and the
-        // strip jumped up and grew (Aziz 2026-12-02: "preserve the top inset").
         .toolbarVisibility(.visible, for: .navigationBar)
         #if DEBUG
         // The recorded onboarding demo leaves the strip in one step, as Skip does.
@@ -106,7 +111,9 @@ struct IntroStep: View {
                     .scrollTargetLayout()
                 }
                 .contentMargins(.horizontal, peek, for: .scrollContent)
-                .scrollTargetBehavior(.viewAligned)
+                // One page per swipe, as a pager. `.viewAligned`'s automatic limit holds only in a
+                // compact width: on iPhone Duo's inner display (regular) a fling crossed every page.
+                .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
                 .scrollPosition(id: $page)
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
@@ -203,7 +210,7 @@ struct IntroTourPage: Identifiable, Sendable {
     static let all: [IntroTourPage] = [
         IntroTourPage(id: "terminal", image: "OnboardingTourTerminal", title: "Your terminals",
                       detail: "Type, scroll back, stop a process.",
-                      shows: "A terminal of the Mac, open on the phone, with its key row."),
+                      shows: "Codex in a terminal of the Mac, open on the phone, with its key row."),
         IntroTourPage(id: "agent", image: "OnboardingTourAgent", title: "Your agent sessions",
                       detail: "Answer your agents' questions, review the diff.",
                       shows: "A Claude Code session on the Mac, asking which transport to use, under its diff."),

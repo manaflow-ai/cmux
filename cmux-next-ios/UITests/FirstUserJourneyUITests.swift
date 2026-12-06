@@ -1,7 +1,7 @@
 import XCTest
 
 /// The first-user journey on iPhone: what a new person sees and taps, from a
-/// fresh install through sign-in, setup, pairing, Home and its tabs, a chat,
+/// fresh install through sign-in, setup, pairing, Chief and the other tabs, a chat,
 /// Settings and every Settings page, the Face ID lock, and the app's error
 /// states, at the default, the smallest and the largest text size.
 ///
@@ -139,7 +139,7 @@ final class FirstUserJourneyUITests: XCTestCase {
         }
         if !app.tabBars.firstMatch.waitForExistence(timeout: 10) {
             red(cell, "error-without-next-step", where: "onboarding", step: "finish setup",
-                detail: "setup did not end on Home (pages seen: \(seen.joined(separator: ",")))", app: app)
+                detail: "setup did not end on Chief (pages seen: \(seen.joined(separator: ",")))", app: app)
         }
         note(cell, "pages seen: \(seen.joined(separator: ","))")
         app.terminate()
@@ -187,15 +187,16 @@ final class FirstUserJourneyUITests: XCTestCase {
         finish(cell)
     }
 
-    /// Home and the tab bar's other tabs, each walked control by control.
+    /// Chief (the first tab, the main Chief's conversation) and the tab bar's other tabs, each
+    /// walked control by control. Chief's messages and message box are walked by testE_Chat.
     @MainActor
-    func testD_HomeAndTabs() throws {
-        for tab in ["home", "workspaces", "feed"] {
+    func testD_ChiefAndTabs() throws {
+        for tab in ["chief", "workspaces", "feed"] {
             // Three cells share this test: each gets a third of its budget.
             testDeadline = min(Date().addingTimeInterval(Self.testBudget / 3 + 20), Self.journeyDeadline ?? .distantFuture)
             let cell = "ios/\(tab)"
             begin(cell)
-            let app = launch(arguments: ["-cmux-mobile-tab", tab])
+            let app = launch(arguments: Self.tabArguments(tab))
             guard app.tabBars.firstMatch.waitForExistence(timeout: 30) else {
                 red(cell, "crash", where: tab, step: "open \(tab)", detail: "the shell never showed: \(onScreen(app))", app: app)
                 app.terminate()
@@ -206,11 +207,11 @@ final class FirstUserJourneyUITests: XCTestCase {
             judge(cell, where: tab, step: "open \(tab)", app: app)
             app.terminate()
             walk(cell, where: tab, reach: {
-                let app = self.launch(arguments: ["-cmux-mobile-tab", tab])
+                let app = self.launch(arguments: Self.tabArguments(tab))
                 _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
                 self.settle(app)
                 return app
-            }, skip: ["home.row.delete"], skipPrefixes: ["home.row.swipe."])
+            }, skipPrefixes: ["conversation.message.", "conversation.composer."])
             finish(cell)
         }
     }
@@ -273,8 +274,7 @@ final class FirstUserJourneyUITests: XCTestCase {
             return app
         }, skip: destructive)
         let pages = ["account", "team", "transport", "devices", "terminal", "terminalSizing", "composer", "notifications",
-                     "acknowledgements", "chiefCalls", "screenSharing", "accentColor", "cloudMachines", "automations",
-                     "longPressMenus"]
+                     "acknowledgements", "accentColor"]  // Chief Calls, Long-Press Menus: hidden for v1
         for page in pages where !outOfTime {
             let app = launch(arguments: ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", page])
             settle(app)
@@ -358,8 +358,8 @@ final class FirstUserJourneyUITests: XCTestCase {
         let cell = "ios/ssh-host"
         begin(cell)
         var found = false
-        for tab in ["settings", "workspaces", "home"] {
-            let app = launch(arguments: ["-cmux-mobile-tab", tab])
+        for tab in ["settings", "workspaces", "chief"] {
+            let app = launch(arguments: Self.tabArguments(tab))
             _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
             let ssh = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "label CONTAINS[c] 'SSH' OR label CONTAINS[c] 'Add host' OR label CONTAINS[c] 'Remote host'"))
@@ -374,27 +374,27 @@ final class FirstUserJourneyUITests: XCTestCase {
             app.terminate()
         }
         if !found {
-            skipCell(cell, "no SSH or remote-host screen in the NEXT iPhone app's Settings, Workspaces or Home")
+            skipCell(cell, "no SSH or remote-host screen in the NEXT iPhone app's Settings, Workspaces or Chief")
         }
         finish(cell)
     }
 
     /// The error states a new person meets: offline first launch, a failed
-    /// first load, a failed refresh, Workspaces, Feed, a terminal and Home
-    /// with the Mac gone, a message sent offline, and the recovery screens.
+    /// first load, a failed refresh, Workspaces, Feed and a terminal with the Mac gone, Chief with
+    /// no Mac or not started on it, a message sent offline, and the recovery screens.
     @MainActor
     func testI_ErrorStates() throws {
         let cell = "ios/errors"
         begin(cell)
         let demos = ["retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-workspaces",
-                     "retry-feed", "retry-terminal", "retry-home-offline", "offline-send"]
+                     "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "offline-send"]
         for demo in demos where !outOfTime {
             let app = launch(arguments: ["-cmux-mobile-demo", demo])
             settle(app, timeout: 8)
             judge(cell, where: "errors/\(demo)", step: "open \(demo)", app: app, spinner: false)
             app.terminate()
         }
-        for scene in ["states", "card", "cloud", "home", "chiefoff", "signedout", "terminal"] where !outOfTime {
+        for scene in ["states", "card", "cloud", "home", "signedout", "terminal"] where !outOfTime {
             let app = launch(arguments: ["-cmux-mobile-recovery-gallery", scene])
             settle(app, timeout: 5)
             judge(cell, where: "errors/recovery-\(scene)", step: "recovery gallery \(scene)", app: app, spinner: false)
@@ -415,7 +415,7 @@ final class FirstUserJourneyUITests: XCTestCase {
             let screens: [(String, Bool, Bool, [String])] = [
                 ("sign-in", false, true, []),
                 ("onboarding", true, false, []),
-                ("home", true, true, ["-cmux-mobile-tab", "home"]),
+                ("chief", true, true, ["-cmux-mobile-tab", "chief"]),
                 ("workspaces", true, true, ["-cmux-mobile-tab", "workspaces"]),
                 ("settings", true, true, ["-cmux-mobile-tab", "settings"]),
                 ("chat", true, true, ["-cmux-mobile-demo", "chief-open"]),
@@ -738,6 +738,11 @@ final class FirstUserJourneyUITests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Opens on `tab`; the Feed is hidden unless its DEV switch is on (FeedGate), so it turns it on.
+    static func tabArguments(_ tab: String) -> [String] {
+        ["-cmux-mobile-tab", tab] + (tab == "feed" ? ["-devswitch.features.feed", "on"] : [])
+    }
 
     /// The mock account (DEBUG builds only), signed in past setup or signed
     /// out on sign-in, in English, never restoring the last tab.

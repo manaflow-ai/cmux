@@ -4,15 +4,16 @@ import { expect, test } from "bun:test";
 import { placeOf, type MoveView, type PlaceState } from "../place/placeModel";
 import {
   anyMachineMenuRow,
-  failedLines,
-  failedText,
   machineChipDot,
   machineChipState,
   machineChipStateWith,
   machineMenuRows,
   machineWhere,
   moveDestinationName,
+  otherMoveTargets,
   shownMachineName,
+  failedLines,
+  failedText,
 } from "./machineChipModel";
 import { isRawMachineId } from "../machineCardText";
 
@@ -183,6 +184,53 @@ test("Cancel names where the move goes, never the machine the chat is leaving, a
   // Coming back: this Mac by name when the move carries none.
   expect(moveDestinationName({ to: "", direction: "toLocal" }, "Studio", "Cloud")).toBe("Studio");
   expect(moveDestinationName({ to: "Studio", direction: "toLocal" }, "Laptop", "Cloud")).toBe("Studio");
+});
+
+test("finishing moves hide Cancel, and status-only moves/failures drive menu rows", () => {
+  const on = { cancel: false, toCloud: false, devices: false, nowhere: false, failed: false, retry: false };
+  const base = { onCloud: false, move: undefined, canMoveToCloud: true, canBringBack: false, devices: 0 };
+  // A move marked finishing cannot be cancelled even if canCancel is still true.
+  expect(
+    machineMenuRows({ ...base, move: { state: "moving", canCancel: true, finishing: true, canRetry: false } }),
+  ).toEqual(on);
+  // Status-only moving (without place.move) still blocks starting another move and offers Cancel when cancellable.
+  expect(
+    machineMenuRows({
+      ...base,
+      status: {
+        session_id: "s",
+        home: "this_mac",
+        phase: "moving",
+        move: { direction: "to_cloud", cancellable: true },
+        size: { mode: "auto" },
+        sleep: { mode: "auto" },
+      },
+    }),
+  ).toEqual({ ...on, cancel: true });
+  // Status-only move_failed (without place.move) shows the failed line and Retry, not Move to Cloud.
+  expect(
+    machineMenuRows({
+      ...base,
+      status: {
+        session_id: "s",
+        home: "this_mac",
+        phase: "move_failed",
+        size: { mode: "auto" },
+        sleep: { mode: "auto" },
+      },
+    }),
+  ).toEqual({ ...on, failed: true, retry: true });
+});
+
+test("otherMoveTargets excludes local and the current machine case-insensitively", () => {
+  const targets = [
+    { id: "local", label: "Studio", kind: "local" as const },
+    { id: "vm-1", label: "Atlas-Box", kind: "cloud" as const },
+    { id: "vm-2", label: "gpu-box", kind: "cloud" as const },
+    { id: "atlas-box", label: "Friendly", kind: "cloud" as const },
+  ];
+  expect(otherMoveTargets(targets, { kind: "cloud", name: "atlas-box" }).map((t) => t.id)).toEqual(["vm-2"]);
+  expect(otherMoveTargets(targets, { kind: "cloud" }, "ATLAS-BOX").map((t) => t.id)).toEqual(["vm-2"]);
 });
 
 // Leo's move to Cloud, 2026-12-03: the Cloud machine refused the chat's agent profile ("claude-sr2"). The chip said

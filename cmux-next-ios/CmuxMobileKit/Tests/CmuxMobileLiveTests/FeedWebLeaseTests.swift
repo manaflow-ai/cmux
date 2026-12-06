@@ -136,6 +136,9 @@ extension FeedWebEngineBoundTests {
             let shown = Self.onScreenCells(table).compactMap { cell in Self.webHost(in: cell).map { (cell, $0) } }
             let views = shown.map { Self.heldView($0.1) }
             let before = Self.renderer.census
+            // This Feed's hosts while it left, kept to the end: the web views made for them are counted, not the
+            // census's, which other suites' Feeds and warm-ups add to in the same process (T43).
+            let hostsBefore = Self.webHosts(in: table)
             let feed = rig.window.rootViewController
             rig.window.rootViewController = UIViewController()
             await Self.frames(rig.window, 10)
@@ -152,14 +155,15 @@ extension FeedWebEngineBoundTests {
             }
             let same = zip(shown, views).filter { pair in pair.1 != nil && Self.heldView(pair.0.1) === pair.1 }.count
             let after = Self.renderer.census
+            let made = Self.made(for: hostsBefore + Self.webHosts(in: table), since: before.created)
             Attachment.record(lines.joined(separator: "\n"), named: "webbound-return-frames.txt")
-            Self.report("return", "rest=\(rest.line) rows=\(shown.count) keptAway=\(keptAway) sameView=\(same) made=\(after.created - before.created) standIn=\(standIn.prefix(6))")
+            Self.report("return", "rest=\(rest.line) rows=\(shown.count) keptAway=\(keptAway) sameView=\(same) made=\(made) madeInProcess=\(after.created - before.created) standIn=\(standIn.prefix(6))")
             let heldBefore = views.filter { $0 != nil }.count
             #expect(!shown.isEmpty && heldBefore == shown.count, "\(shown.count - heldBefore) of \(shown.count) rows on screen held no web view before leaving")
             #expect(keptAway == shown.count, "\(shown.count - keptAway) rows gave their web views up when the Feed left the window")
             #expect(standIn.isEmpty, "frames after coming back with a row not showing its drawing: \(standIn.prefix(8))")
             #expect(same == shown.count, "\(shown.count - same) rows came back in another web view")
-            #expect(after.created == before.created, "coming back made \(after.created - before.created) web views")
+            #expect(made == 0, "coming back made \(made) web views for the Feed's rows")
         }
     }
 
@@ -337,6 +341,55 @@ extension FeedWebEngineBoundTests {
             #expect(drawn != nil, "no row on screen drew")
             #expect(drawn?.isAccessibilityElement == false, "a drawn body still reads as text over its web view")
             #expect(exposed, "a drawn body's web view hides its accessibility tree")
+        }
+    }
+
+    // MARK: L10: a row deleted with an animation
+
+    /// A stack folding away deletes its older rows with an animation (they slide under the fold line): each keeps
+    /// its drawing until it is gone, never its text stand-in.
+    @Test func aMathRowDeletedWithAnAnimationKeepsItsDrawingUntilItIsGone() async {
+        // m0 to m4 from one chat: m0 leads, its fold line stands for m1 to m4.
+        // 24 events: 20 rows and a fold line standing for 4.
+        await Self.withRig(rows: 24, "fold-out", item: { index, salt in
+            var item = Self.mathItem(index, salt: salt)
+            if index < 5 { item.tabID = "stack" }
+            return item
+        }, shown: 21) { rig in
+            let table = rig.table, list = rig.list
+            list.setStack(head: "m0", expanded: true)
+            await Self.wait(seconds: 5, in: rig.window) { table.numberOfRows(inSection: 1) == 25 }
+            await Self.settled(rig.window, list)
+            let leaving = Self.onScreenCells(table).compactMap { cell -> (String, UITableViewCell, WebMarkdownUIView)? in
+                guard let id = (cell as? FeedRowCell)?.layout?.key.item.id, ["m1", "m2", "m3", "m4"].contains(id),
+                      let host = Self.webHost(in: cell), host.isPainted else { return nil }
+                return (id, cell, host)
+            }
+            list.setStack(head: "m0", expanded: false)
+            var lines: [String] = []
+            var standIn: [String] = []
+            var animatingFrames = 0
+            for frame in 0 ..< 90 {
+                rig.window.layoutIfNeeded()
+                var states: [String] = []
+                for (id, cell, host) in leaving {
+                    let animating = cell.superview != nil && !cell.isHidden && table.indexPath(for: cell) == nil
+                        && cell.frame.intersects(table.bounds) && (cell.layer.presentation()?.opacity ?? 1) > 0.01
+                    guard animating else { states.append("\(id)=gone"); continue }
+                    let state = host.isPainted ? "web" : host.isShowingFallback ? "text" : "none"
+                    states.append("\(id)=\(state)")
+                    if state != "web" { standIn.append("frame \(frame) \(id) \(state)") }
+                }
+                if states.contains(where: { !$0.hasSuffix("=gone") }) { animatingFrames += 1 }
+                lines.append("frame=\(frame) \(states.joined(separator: " "))")
+                if frame > 5, states.allSatisfy({ $0.hasSuffix("=gone") }) { break }
+                await Self.frames(rig.window, 1)
+            }
+            Attachment.record(lines.joined(separator: "\n"), named: "webbound-fold-out-frames.txt")
+            Self.report("fold-out", "leaving=\(leaving.map(\.0)) animatingFrames=\(animatingFrames) standIn=\(standIn.prefix(6))")
+            #expect(!leaving.isEmpty, "no drawn row of the stack was on screen to fold away")
+            #expect(animatingFrames > 0, "no row was caught animating out")
+            #expect(standIn.isEmpty, "frames in which a row animating out showed its text or nothing: \(standIn.prefix(8))")
         }
     }
 }

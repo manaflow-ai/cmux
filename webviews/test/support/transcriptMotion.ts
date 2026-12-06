@@ -25,7 +25,7 @@
 // - `scroll-start`: an animation started on a row while the reader scrolled (input within SCROLL_START_MS,
 //   view moved), with no press/key on it and no new data: rows that mount, re-measure or are placed as
 //   they scroll in draw in place (rules 2-4).
-//   Leo, 2026-11-22: "i scroll down, some bullshit ABOVE folds...? and plays an animation!?"
+//   Leo, 2026-11-22: "i scroll down, some nonsense ABOVE folds...? and plays an animation!?"
 // Each flag names the steps just before it (marks) and what grew beside it (cause).
 //
 // The layout-motion contract (handbook undeclared-layout-move; cmux#48683) is the same idea with declared

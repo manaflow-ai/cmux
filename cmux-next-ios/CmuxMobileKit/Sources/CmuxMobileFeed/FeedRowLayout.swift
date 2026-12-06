@@ -37,6 +37,17 @@ struct FeedRowLayout: @unchecked Sendable {
     /// Reply is in the footer (`FeedItem.takesReply`), and whether it is disabled (a terminal reply on its way).
     let footerHasReply: Bool
     let footerReplyEnabled: Bool
+    /// The row is a stack's fold line: nothing above is drawn (`FeedFoldCell`).
+    var fold: Fold?
+
+    struct Fold {
+        var title: NSAttributedString
+        var titleFrame: CGRect
+        /// The disclosure chevron, centered under the avatars.
+        var chevron: CGRect
+        var expanded: Bool
+        var spoken: String
+    }
 
     struct Quote {
         var frame: CGRect
@@ -228,8 +239,36 @@ extension FeedRowLayout.Answer {
 
 extension FeedRowLayout {
     static func make(_ key: FeedRowKey, styles: NativeTextStyles, scale: CGFloat) -> FeedRowLayout {
+        if let fold = key.state.fold { return foldLine(key, fold, styles: styles, scale: scale) }
         var builder = FeedRowBuilder(key: key, styles: styles, scale: scale)
         return builder.build()
+    }
+
+    /// A stack's fold line: one line of secondary text in the rows' text column with a chevron under
+    /// the avatars, a 44 pt target (taller at the accessibility text sizes), then the rows' divider.
+    static func foldLine(_ key: FeedRowKey, _ fold: FeedFold, styles: NativeTextStyles, scale: CGFloat) -> FeedRowLayout {
+        let width = CGFloat(key.width), columnX: CGFloat = 16 + 40 + 12
+        let columnWidth = columnWidth(rowWidth: width)
+        let font = styles.font(.subheadline)
+        let line = ceil(font.lineHeight)
+        let height = max(44, line + 20)
+        let title = NSAttributedString(string: fold.title, attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel])
+        let divider = 1 / max(scale, 1)
+        let agent = key.item.agentName
+        var layout = FeedRowLayout(
+            key: key, height: height + divider, dividerY: height,
+            column: CGRect(x: columnX, y: 0, width: columnWidth, height: height),
+            avatar: .zero, header: .zero, menuButton: .zero, quote: nil, chip: nil,
+            body: Body(content: .inline(NSAttributedString()), frame: .zero, fullHeight: 0, overflowing: false, showMore: nil),
+            answer: .none, error: nil, replies: nil, replySending: nil, replyFailure: nil, composer: nil, footer: .zero,
+            footerHasReply: false, footerReplyEnabled: false
+        )
+        layout.fold = Fold(
+            title: title, titleFrame: CGRect(x: columnX, y: (height - line) / 2, width: columnWidth, height: line),
+            chevron: CGRect(x: 16 + 20 - 10, y: height / 2 - 10, width: 20, height: 20), expanded: fold.expanded,
+            spoken: agent.isEmpty ? fold.title : "\(fold.title) from \(agent)"
+        )
+        return layout
     }
 
     /// The column's width for a row `width` points wide.
@@ -501,21 +540,27 @@ private struct FeedRowBuilder {
             }
             var card: FeedRowLayout.CommandCard?
             var partTop: CGFloat?
+            // Every answer the agent offers, lasting grants too (T45, Aziz: "Everything
+            // should be allowed by default"), two to a row so a third or fourth stays readable.
+            let options = request.options
+            let perRow = min(max(options.count, 1), Self.answersPerRow)
+            let rows = CGFloat((max(options.count, 1) + perRow - 1) / perRow)
+            let buttonsHeight = rows * 44 + (rows - 1) * 8
             if let command = request.toolCall.command {
                 let built = commandCard(command)
-                partTop = place(built.frame.height + 8 + 44)
+                partTop = place(built.frame.height + 8 + buttonsHeight)
                 card = built
                 card?.frame.origin = CGPoint(x: columnX, y: partTop ?? 0)
             }
-            let buttonsTop = partTop.map { $0 + (card?.frame.height ?? 0) + 8 } ?? place(44)
-            let options = request.phoneOptions
-            let count = CGFloat(max(options.count, 1))
+            let buttonsTop = partTop.map { $0 + (card?.frame.height ?? 0) + 8 } ?? place(buttonsHeight)
+            let count = CGFloat(perRow)
             let each = (columnWidth - 8 * (count - 1)) / count
             let font = styles.font(.headline)
             let buttons = options.enumerated().map { index, option in
                 let kind: FeedRowLayout.CapsuleButton.Kind = option.kind == .allowOnce ? .primary : (option.isAllow ? .secondary : .destructive)
                 let title = attributed(Self.feedTitle(option), font, capsuleColor(kind), alignment: .center)
-                return capsule(option.id, title, kind: kind, x: columnX + CGFloat(index) * (each + 8), y: buttonsTop, width: each)
+                let column = CGFloat(index % perRow), row = CGFloat(index / perRow)
+                return capsule(option.id, title, kind: kind, x: columnX + column * (each + 8), y: buttonsTop + row * (44 + 8), width: each)
             }
             return .permission(card: card, buttons: buttons)
         default:
@@ -523,12 +568,16 @@ private struct FeedRowBuilder {
         }
     }
 
-    /// The Mac agent pane's words: "Allow once", "Deny".
+    /// The most answer buttons side by side in one row.
+    static let answersPerRow = 2
+
+    /// The Mac agent pane's words: "Allow once", "Always allow", "Deny", "Always deny".
     static func feedTitle(_ option: ACPPermissionOption) -> String {
         switch option.kind {
         case .allowOnce: "Allow once"
-        case .allowAlways: "Allow for this chat"
-        case .rejectOnce, .rejectAlways: "Deny"
+        case .allowAlways: "Always allow"
+        case .rejectOnce: "Deny"
+        case .rejectAlways: "Always deny"
         }
     }
 

@@ -24,6 +24,10 @@ on:
       - images/cmux-vm/channels/**
       - images/cmux-vm/promote.ts
       - .github/workflows/release-rails.yml
+      # Workflows its tests read (test/backend-sparse-checkout.test.ts): a change to one runs the test that
+      # reads it, not the next unrelated push (#70065 broke it on 12-01; the base went red on 12-03).
+      - .github/workflows/backend.yml
+      - .github/workflows/cloud-journey-prod.yml
   push:
     branches: [main, feat-cmux-next]
     # Tag pushes ran it before the branch filter (path filters do not apply to
@@ -42,13 +46,17 @@ on:
       - images/cmux-vm/channels/**
       - images/cmux-vm/promote.ts
       - .github/workflows/release-rails.yml
+      # Workflows its tests read (test/backend-sparse-checkout.test.ts): a change to one runs the test that
+      # reads it, not the next unrelated push (#70065 broke it on 12-01; the base went red on 12-03).
+      - .github/workflows/backend.yml
+      - .github/workflows/cloud-journey-prod.yml
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # Style guards (lint, format, size, drift) warn everywhere but main and release tags, which stay strict (Leo

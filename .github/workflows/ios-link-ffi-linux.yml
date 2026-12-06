@@ -58,11 +58,12 @@ jobs:
       - name: Install git (the input key reads the commit)
         if: ${{ github.event_name == 'pull_request' }}
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: |
           # Before the checkout, so not the apt-retry script: each apt-get is bounded at 40 s and a failed try (a mirror
-          # mid-sync) updates again, so both tries fit the step's 3 minutes (tests/test_ci_workflow_apt_mirror_sync.py).
-          for try in 1 2; do timeout 40 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 40 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git ca-certificates && break; [ "$try" = 2 ] || sleep 10; done >/dev/null 2>&1 || true
+          # mid-sync, or the 40 s bound cut dpkg mid-unpack) finishes dpkg (60 s) and updates again, so both tries fit
+          # the step's 4 minutes (tests/test_ci_workflow_apt_mirror_sync.py); apt-retry.sh finishes dpkg first too.
+          for try in 1 2; do timeout 40 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 40 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git ca-certificates && break; [ "$try" = 2 ] || { timeout 60 dpkg --configure -a || true; sleep 10; }; done >/dev/null 2>&1 || true
           git config --global --add safe.directory '*' 2>/dev/null || true
 
       - name: Checkout
@@ -74,7 +75,7 @@ jobs:
         run: |
           bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ca-certificates curl build-essential pkg-config libssl-dev python3
           # rust-toolchain.toml pins the version; rustup installs it on first cargo call.
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          curl -fsSL https://sh.rustup.rs | RUSTUP_INIT_SKIP_SUDO_CHECK=yes sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       # A green result of the same inputs is this job's verdict again: a base merge whose merged-in commits touch
@@ -134,11 +135,12 @@ jobs:
       - name: Install git (the input key reads the commit)
         if: ${{ github.event_name == 'pull_request' }}
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: |
           # Before the checkout, so not the apt-retry script: each apt-get is bounded at 40 s and a failed try (a mirror
-          # mid-sync) updates again, so both tries fit the step's 3 minutes (tests/test_ci_workflow_apt_mirror_sync.py).
-          for try in 1 2; do timeout 40 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 40 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git ca-certificates && break; [ "$try" = 2 ] || sleep 10; done >/dev/null 2>&1 || true
+          # mid-sync, or the 40 s bound cut dpkg mid-unpack) finishes dpkg (60 s) and updates again, so both tries fit
+          # the step's 4 minutes (tests/test_ci_workflow_apt_mirror_sync.py); apt-retry.sh finishes dpkg first too.
+          for try in 1 2; do timeout 40 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 40 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git ca-certificates && break; [ "$try" = 2 ] || { timeout 60 dpkg --configure -a || true; sleep 10; }; done >/dev/null 2>&1 || true
           git config --global --add safe.directory '*' 2>/dev/null || true
 
       - name: Checkout
@@ -149,7 +151,7 @@ jobs:
       - name: Install build tools
         run: |
           bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ca-certificates curl build-essential pkg-config libssl-dev python3 git
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          curl -fsSL https://sh.rustup.rs | RUSTUP_INIT_SKIP_SUDO_CHECK=yes sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: The commit the NEXT nightly was built from
