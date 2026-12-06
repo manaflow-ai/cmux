@@ -78,7 +78,19 @@ export type CloudFolder = {
   machine: string;
   stage?: string;
   disabled?: boolean;
+  /// The machine's own home, offered for a machine with no folder a chat worked in: a row of Add project's
+  /// "Folder on a Cloud machine" only, never of the folder menu itself.
+  home?: true;
+  /// What tells this machine from another beside its name: the chat it ran last.
+  note?: string;
 };
+
+/// The Cloud folders the folder menu itself lists, under their machines' names: the folders chats worked in. A
+/// machine's bare home (`home`) is offered under Add project only: listed here, every machine with no such folder
+/// was a section of one row reading "~ /home/cmux".
+export function menuCloudFolders(folders: readonly CloudFolder[]): CloudFolder[] {
+  return folders.filter((folder) => !folder.home);
+}
 
 export function cloudSourceFolders(
   sessions: readonly { peer?: string; cwd?: string; host?: string }[],

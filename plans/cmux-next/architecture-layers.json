@@ -115,6 +115,7 @@
     "CmuxNextHomeModel": {"layer": "ui", "mixes": ["domain"], "plan": "Home models with no views (design/home.md); domain once HomeAgentGlance reads IconName from a target below ui (CmuxNextIcons is ui)"},
     "CmuxNextFilesUI": {"layer": "ui"},
     "CmuxNextTerminalComments": {"layer": "ui"},
+    "CmuxNextTerminalSharing": {"layer": "ui", "mixes": ["domain"], "note": "maps the daemon's size state for the terminal view; binds terminal.connectedDevices"},
     "CmuxNextFocusUI": {"layer": "ui"},
     "CmuxNextSettingsWindow": {"layer": "ui"},
     "CmuxNextOnboarding": {"layer": "ui"},

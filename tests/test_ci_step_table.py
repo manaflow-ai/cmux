@@ -2911,8 +2911,12 @@ class MacJobTest(unittest.TestCase):
         # The CmuxNext CI target graph's --check needs swift package dump-package: routed by the manifest, the graph,
         # the test sources and its script, and it asks for no Swift tier (no build, only the dump).
         own_inputs = {"ci-target-graph"}
+        # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
+        # catalogs (globs), and it asks for no Swift tier (no build).
+        own_catalog = {"ios-stable-assets-car"}
         self.assertEqual(sorted(s.name for s in steps),
-                         ["ci-target-graph", "head-compile-verdicts-macos", "lifecycle-accounts-walk", "mac-fast-tier"])
+                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car",
+                          "lifecycle-accounts-walk", "mac-fast-tier"])
         for step in [s for s in steps if s.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
@@ -2931,7 +2935,14 @@ class MacJobTest(unittest.TestCase):
                     if "*" not in path:
                         self.assertTrue((ROOT / path).is_file(), path)
                 self.assertNotIn("mac_tiers.py", step.run)
-        steps = [s for s in steps if s.name not in named_only | own_files | own_inputs]
+        for step in [s for s in steps if s.name in own_catalog]:
+            with self.subTest(step=step.name):
+                self.assertTrue(step.inputs and step.blocks)
+                for path in step.inputs:
+                    if "*" not in path:
+                        self.assertTrue((ROOT / path).is_file(), path)
+                self.assertNotIn("mac_tiers.py", step.run)
+        steps = [s for s in steps if s.name not in named_only | own_files | own_inputs | own_catalog]
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
@@ -2943,7 +2954,7 @@ class MacJobTest(unittest.TestCase):
         self.assertTrue(ci_steps.load().steps["mac-fast-tier"].alone)
 
     def test_the_canary_compiles_on_the_build_fleet_not_a_mac(self) -> None:
-        # Leo, 2026-11-25: "stop waiting on ci to get these fucking things in" (the Mac queue was 175 deep).
+        # Leo, 2026-11-25: "stop waiting on ci to get these things in" (the Mac queue was 175 deep).
         canary = ci_steps.load().steps["swift-canary"]
         self.assertEqual(canary.job, "linux")
         self.assertTrue(canary.remote)  # its fleet wait runs beside the other linux steps
@@ -2956,7 +2967,7 @@ class MacJobTest(unittest.TestCase):
         self.assertNotIn("swift_canary", json.dumps(job))
 
     def test_no_fleet_pass_falls_back_to_a_mac(self) -> None:
-        # Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we fucked up logic for
+        # Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we messed up logic for
         # linux and whatnot is still fine".
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         linux, fb = wf["jobs"]["linux"], wf["jobs"]["mac-fallback"]

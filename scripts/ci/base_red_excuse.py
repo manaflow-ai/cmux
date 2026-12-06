@@ -10086,14 +10086,18 @@ def base_caller(repo: str, base: str, run: dict, name: str, github=None) -> tupl
     return called_push_check(repo, base, file, name, github)
 
 
-def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now: datetime | None = None) -> str | None:
+def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now: datetime | None = None,
+                  stale: bool = False) -> str | None:
     """For RUN's workflow in BASE_DISPATCH: the state of its base dispatch, starting one when none is running and
     none started within BASE_DISPATCH_EVERY (RUNS: its BASE runs, newest first, as list_base_runs read them). None for
-    any other workflow, base or repo."""
+    any other workflow, base or repo, unless STALE: the base's newest verdict for it is older than the PR's
+    merge-base (before_merge_base), which only a new base run can fix, so any repo's workflow is dispatched on the
+    base tip (cmux-platform#3449 waited 2.3 h on a path-filtered 'backend gateway checks' that main had not run).
+    A workflow without a workflow_dispatch trigger refuses the dispatch, and that reads as the Refused below."""
     file = workflow_file(run)
-    if repo != HOME_REPO or file is None:
+    if file is None or (not stale and repo != HOME_REPO):
         return None
-    if (base, file) not in BASE_DISPATCH:
+    if not stale and (base, file) not in BASE_DISPATCH:
         return None
     dispatched = [found for found in runs if found.get("event") == "workflow_dispatch"]
     if (pending := next((found for found in dispatched if found.get("status") != "completed"), None)) is not None:
@@ -10675,10 +10679,31 @@ def stale_tested_base(repo: str, tested_base: str | None, base_run: dict, github
 # failure among its own (compare_window, one verdict); the first base verdict after the tested base is green and
 # tested a commit ahead of it; that commit is the fix sha written in the receipt. Any read that fails, or any rule
 # that does not hold, leaves the stale-base refusal standing.
+# Red elsewhere after it (2026-12-05, hq#48560 and hq#48604): main's go workflow was red at 'go vet' for minutes (a
+# duplicate map key, a missing import) and at 'go test' for days, so its newest verdict was red at another step and
+# never green, and both PRs, which change no Go, were refused as their own red. The first verdict after the tested
+# base may be red too, when every step the head failed passed there (steps_green_in): the step was the base's red at
+# the tested base and fixed after it; the job's other red is the base's own. The same holds when the base's newest
+# verdict is red at another step (judge's placed window, once no verdict of it holds the head's failure).
 FIXED_AFTER_RUNS = 100  # base runs listed per slice of time after the tested base's commit time (one page)
 FIXED_AFTER_SLICE_MINUTES = 10  # one slice: a busy base ran 33 runs of one workflow in the 10 min after (measured)
 FIXED_AFTER_HOURS = 3  # the slices read, oldest first, until the first verdict after the tested base
 FIXED_AFTER_JOB_READS = 8  # job lists read before and after the tested base, together
+
+
+def steps_green_in(head_job: dict, base_job: dict) -> list[str] | None:
+    """The names of the steps HEAD_JOB failed (failed_step_keys), sorted, when BASE_JOB ran every one and each passed
+    there; None when the head failed no named step, or any of them did not pass on BASE_JOB (absent, failed, skipped,
+    cancelled, or a step name BASE_JOB holds twice)."""
+    names = sorted({step for step, _ in failed_step_keys(head_job)})
+    if not names or not all(names):
+        return None
+    said: dict[str, list] = {}
+    for step in base_job.get("steps") or []:
+        said.setdefault(str(step.get("name") or ""), []).append(step.get("conclusion"))  # step-name: classify
+    if all(said.get(step) == ["success"] for step in names):
+        return names
+    return None
 
 
 def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: tuple, view: "FailedView",
@@ -10785,9 +10810,13 @@ def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: t
         raise Refused(f"no {base} verdict for it in the {FIXED_AFTER_HOURS} h after the tested base "
                       f"{tested_base[:12]} was found")
     green_run, green_job = first
+    fixed_steps = None
     if green_job.get("conclusion") != "success":
-        raise Refused(f"the first {base} verdict after the tested base, run {green_run['id']}, is "
-                      f"{green_job.get('conclusion')}")
+        fixed_steps = (steps_green_in(view.job, green_job) if green_job.get("conclusion") == "failure" else None)
+        if fixed_steps is None:
+            raise Refused(f"the first {base} verdict after the tested base, run {green_run['id']}, is "
+                          f"{green_job.get('conclusion')}"
+                          + (" on a step this head failed" if green_job.get("conclusion") == "failure" else ""))
     fix = tested_sha(green_run)
     if not re.fullmatch(r"[0-9a-f]{40}", fix):
         raise Refused(f"run {green_run['id']}'s tested commit is unknown")
@@ -10795,8 +10824,10 @@ def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: t
     if not isinstance(compared, dict) or compared.get("status") != "ahead":
         raise Refused(f"{fix[:12]} is not ahead of the tested base {tested_base[:12]}")
     # The fix is a commit in TESTED_BASE..FIX (FIX's own verdict is the first green one); both shas in full.
+    green = ("green" if fixed_steps is None else
+             f"green on every step this head failed ({', '.join(fixed_steps)[:300]}), red elsewhere: the base's own")
     return (f"excused '{name}': red on its tested base, fixed after it (fix in {tested_base}..{fix}: {base} run "
-            f"{green_run['id']} at {fix} is the first verdict after the tested base, green; red at or before it in "
+            f"{green_run['id']} at {fix} is the first verdict after the tested base, {green}; red at or before it in "
             f"run {red_run['id']} with the same failure: {same})")
 
 
@@ -11644,7 +11675,7 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                     except Refused as green_why:
                         why = Refused(f"{why}; green since: {green_why}")
                 if (stale := before_merge_base(repo, base, sha, base_run, github, evidence)) is not None:
-                    dispatch = base_dispatch(repo, base, workflow_info, evidence.runs(workflow), github)
+                    dispatch = base_dispatch(repo, base, workflow_info, evidence.runs(workflow), github, stale=True)
                     raise Refused(f"'{name}' has no {base} verdict at or after this PR's merge-base yet: the newest, "
                                   f"a pass in run {base_run['id']}, {stale}; re-check once a {base} run at or after "
                                   "the merge-base has a verdict for it" + (f": {dispatch}" if dispatch else "")
@@ -11824,6 +11855,22 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                                                        run_reads, verdict_repo=vrepo)) is not None:
                         audit.append(same)
                         break
+                    # The base's newest verdict is red, not the way this head is, and this head's run tested an older
+                    # base: its red may be the base's at that commit, fixed after it (fixed_after_tested_base's
+                    # "red elsewhere after it"). A rule that does not hold leaves the refusal below as it was.
+                    if stale_tested_base(repo, got.tested_base, window[0][0], github) is not None:
+                        try:
+                            audit.append(fixed_after_tested_base(
+                                repo, vrepo, base, base_name, head, view, got.tested_base, window[0][0],
+                                base_workflow, github, base_jobs, evidence, suites, run_reads,
+                                chromium_without_diagnostics=chromium_without_diagnostics, flake_state=flake_state,
+                                workflow_name=workflow_info.get("name", "")))
+                            break
+                        except (JobBudgetCut, *rate_limited_classes(), *unread_classes(),
+                                *broker_refused_classes()):
+                            raise  # a read that never happened: the timed retry or tool error, as on every path
+                        except Exception as not_fixed:  # noqa: BLE001 (any other failure: the refusal stands)
+                            why = Refused(f"{why}; not fixed after its tested base: {not_fixed}")
                     try:
                         audit.append(by_step())
                         break

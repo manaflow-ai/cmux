@@ -34,6 +34,12 @@ struct WorkspaceTabPage: View {
                     source.remember(context.safeAreaInsets, pageSize: context.pageSize)
                     source.pageAppeared(tabID)
                 }
+                // The chrome's insets settle after the first appearance (the top bar's inset follows
+                // the safe area, zero on a cold launch's first pass): the page notice sits under the
+                // bar's settled edge, never over it.
+                .onChange(of: context.safeAreaInsets) { _, insets in
+                    source.remember(insets, pageSize: context.pageSize)
+                }
         }
     }
 
@@ -45,7 +51,7 @@ struct WorkspaceTabPage: View {
             let surface = source.surface(tab.id)
             AgentChatTranscript(
                 store: source.chatStore(tab, workspace), surface: surface,
-                topInset: insets.top + 8,
+                topInset: insets.top + 8, chromeBottom: insets.top,
                 onUserScroll: { context.reportScroll(fingerDelta: $0) }
             )
             .background(CmuxMobileChatBackdrop())
@@ -87,7 +93,7 @@ struct WorkspaceTabPage: View {
                 let metrics = TabsKitTheme.mobile.metrics
                 StreamedBrowserPage(model: model, insets: insets,
                                     controls: row ? BrowserBottomRow.controls(metrics) : .init(size: metrics.control, side: metrics.topSideInset),
-                                    keyboardButton: !row,
+                                    keyboardButton: !row, isActive: context.isActivePage,
                                     reportScroll: { context.reportScroll(fingerDelta: $0) })
             } else {
                 BrowserPage(model: source.localBrowser(tab), insets: insets, isZoomGestureActive: context.isZoomGestureActive,
@@ -107,7 +113,7 @@ struct WorkspaceTabPage: View {
     }
 
     /// A terminal tab's terminal face. Nothing is ever drawn over it: a shell the Mac says ended
-    /// shows its last screen, and the line by the composer says "Process exited" with Restart
+    /// shows its last screen, and the page's top toast says "Process exited" with Restart
     /// Shell Here, as the Mac's status line does (Aziz, 2026-12-03: "get rid of this shell
     /// completed completely, I should never see this").
     private func terminalPage(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {

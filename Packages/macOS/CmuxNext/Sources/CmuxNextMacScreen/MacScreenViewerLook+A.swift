@@ -4,8 +4,8 @@ import CmuxNextDesign
 import CmuxNextWakeups
 import Observation
 
-/// Look A, "Quiet glass, picture first" (Leo 2026-11-21: "we need far better ui/ux for our shit! our screen shared scren
-/// look slike ass"): the picture takes the whole pane, letterboxed on the window's material; one 28 pt glass toolbar floats
+/// Look A, "Quiet glass, picture first" (Leo 2026-11-21: "we need far better ui/ux for our stuff! our screen shared scren
+/// look slike bad"): the picture takes the whole pane, letterboxed on the window's material; one 28 pt glass toolbar floats
 /// over its top and fades out while live and idle; View | Control is a segmented control; control shows as a focus edge
 /// and a corner pill; transient states are a small mark and one line, lasting ones a raised label with one primary button.
 ///

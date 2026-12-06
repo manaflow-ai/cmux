@@ -1507,6 +1507,10 @@ export type AcpmuxSnapshot = {
     /// Watched Claude/Codex desktop session acpmux delivers replies into (`bridgedWatch`): replies
     /// go to the app, taking nothing over.
     bridged?: boolean;
+    /// A terminal holds this chat's own conversation (`heldByTerminal`): one process at a time runs it, so the
+    /// chat takes no reply until it takes the conversation back (Switch to Chat, a reply, or the terminal's
+    /// agent ending).
+    held?: boolean;
     /// Chat handed to a cmux terminal (`terminalWatch`): both are live views of one session, so
     /// the chat takes prompts (into the terminal's harness) with no View Only banner.
     terminal?: boolean;
@@ -1893,6 +1897,9 @@ const META_ROW_PT = gridLength("transcript-action-control");
 const metaRow = () => META_ROW_PT * chromeScale;
 /// A reply footer's line: its 32 buttons (transcriptGrid.ts `TRANSCRIPT_FOOTER_CONTROL`).
 const footerRow = () => TRANSCRIPT_FOOTER_CONTROL * chromeScale;
+/// A prompt's response annotations chip row over its bubble (UserBubble.tsx, annotations.css): the
+/// 32 chip and its 8 gap.
+const annotationChipRow = () => 40 * chromeScale;
 /// Connect GitHub card above a footer: its line and button, in the failure card's padding.
 const GITHUB_CONNECT_CARD = 56;
 const MESSAGE_GAP = 0;
@@ -3527,6 +3534,14 @@ function measuredRowHeight(
       : height + TURN_GAP - (row.kind === "activity" || isLineRow(row) ? TOOL_RUN_BOTTOM : MESSAGE_GAP);
   // A task's result is one 26px line, however long its prompt (offer/SuggestedTasks.tsx).
   if (row.received) return finish(metaRow());
+  // A prompt sent with response annotations draws its words alone, under the annotations' chip.
+  if (row.kind === "user" && row.text && parseAnnotatedPrompt(row.text)) {
+    const words = withoutAnnotationsRow(row);
+    return (
+      measuredRowHeight(words, width, cache, beforeFooter, lastTurn, sessionId, continuation, actions) +
+      annotationChipRow()
+    );
+  }
   // A turn's footer carries its answer's text for Copy (conversation/turns.ts); it draws one line.
   if (row.kind === "turnSummary") {
     if (isOverlayFooter(row)) return 0;
@@ -3706,7 +3721,7 @@ function measuredRowHeight(
   const usedPrepared = new Set<string>();
   let keptPrepared: Set<string> | undefined;
   // A long prompt shut on its fold draws its first lines and Show more (collapsedPromptHeight), so if its head is past the fold, only the head is lexed and measured.
-  // Measured whole, a draft of thousands of lines laid out every line in the send's task, delaying the composer's collapse (Leo, 2026-11-22: "THE FUCSKING COLLAPSING OF THE FUCKING COMPOSER / IT TAKES TOO FUCKING LONG").
+  // Measured whole, a draft of thousands of lines laid out every line in the send's task, delaying the composer's collapse (Leo, 2026-11-22: "The fucsking collapsing of the composer / it takes too long").
   // A head not past the fold (very wide bubble) measures the whole text.
   const foldLimit = COLLAPSED_PROMPT_LINES * metrics().lineHeight + 1;
   const shutLong =
@@ -4783,7 +4798,7 @@ export function scrollLeadRanges(
   trail = 0,
 ): RowRange[] {
   const lead = Math.min(Math.abs(delta) * steps, maxLead);
-  // A scroll moving over a view a frame never shows the rows between views: a jump, however far the cap reaches. Flings of 1,500 to 3,000 px a frame built up to 4 views of lead, about 3x the rows any frame drew, and the next layout read paid their restyle (Leo, 2026-11-16: "as in i scroll up and it loads the shit").
+  // A scroll moving over a view a frame never shows the rows between views: a jump, however far the cap reaches. Flings of 1,500 to 3,000 px a frame built up to 4 views of lead, about 3x the rows any frame drew, and the next layout read paid their restyle (Leo, 2026-11-16: "as in i scroll up and it loads the stuff").
   const jumping = Math.abs(delta) > Math.min(maxLead, viewportHeight);
   if (!jumping && Math.abs(delta) * steps <= maxLead) {
     const behind = delta === 0 ? 0 : trail;
@@ -4855,7 +4870,7 @@ import {
 } from "./conversation/turns";
 import type { Walkthrough } from "./conversation/walkthroughModel";
 import type { AcpmuxSessionEntry } from "./sessionList";
-import { agentName } from "./agents";
+import { agentName, chatAgentName } from "./agents";
 import { type Translate, translate, currentLanguage } from "./i18n";
 import { recapHeight } from "./conversation/recapPoints";
 import { lastBlockBoundary } from "./conversation/incrementalMarkdown";
@@ -4888,10 +4903,11 @@ import { receivedLook } from "./conversation/receivedLook";
 import { MESSAGE_PREVIEW_LINE_PT, messageLineLook } from "./conversation/messageLineLook";
 import { ROW_METRIC } from "./rowMetric";
 import { replyHeight } from "./replyHeight";
+import { parseAnnotatedPrompt, withoutAnnotationsRow } from "./annotations/annotationModel";
 import { isDiagram, isUnlabeledLang } from "./conversation/codeShape";
 import type { SurgeHold } from "./conversation/surgeHold";
 
-/// Pane's fallback accessible name and problem-only header status. A retrying handshake (`connecting:`) says nothing here: retries are quiet, and a lasting failure is the line above the composer (HostError.tsx HostUnavailableLine), never a header Reconnecting (Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD"). `hostRecovering`: the pane is re-asking the host after its daemon went away, so a dropped socket is quiet too.
+/// Pane's fallback accessible name and problem-only header status. A retrying handshake (`connecting:`) says nothing here: retries are quiet, and a lasting failure is the line above the composer (HostError.tsx HostUnavailableLine), never a header Reconnecting (Leo, 2026-10-29: "Stop showing nonsense on load"). `hostRecovering`: the pane is re-asking the host after its daemon went away, so a dropped socket is quiet too.
 export function paneHeader(
   snapshot: AcpmuxSnapshot,
   t: Translate = translate,
@@ -4899,7 +4915,10 @@ export function paneHeader(
 ): { title: string; status: string; detail?: string } {
   const harness = snapshot.summary?.harness;
   const title = harness
-    ? agentName(harness, snapshot.catalog?.find((entry) => entry.id === harness)?.name)
+    ? chatAgentName(
+        { harness, model: snapshot.summary?.model },
+        snapshot.catalog?.find((entry) => entry.id === harness)?.name,
+      )
     : t("header.agentChat");
   // Initial connecting, retrying and normal turn events are quiet.
   const connection = snapshot.connection;
