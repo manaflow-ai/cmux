@@ -12,7 +12,16 @@
         {
           "image-name": "band-rc.svg",
           "name": "Band",
-          "glass": false
+          "glass": false,
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
         }
       ],
       "shadow": {
