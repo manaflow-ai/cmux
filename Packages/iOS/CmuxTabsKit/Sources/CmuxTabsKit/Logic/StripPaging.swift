@@ -162,6 +162,30 @@ struct StripPaging: Equatable {
         return widths[i] + (widths[j] - widths[i]) * t
     }
 
+    /// Where the last chip (New Tab) starts in the strip's own coordinates while the row sits at
+    /// offset `x`: in its place once the row brings it in, and until then held at the trailing
+    /// edge with `peek` points of it in view (Aziz, 2026-12-04: "ensure that a part of it is always
+    /// visible"), never over the chip in the middle. The chips before it slide under it.
+    func heldLastStart(offset x: CGFloat, peek: CGFloat) -> CGFloat? {
+        guard let start = starts.last else { return nil }
+        let middleEnd = anchor + highlightWidth(position: position(offset: x)) / 2
+        return min(start - x, max(viewport - peek, middleEnd + 2))
+    }
+
+    /// How much of the last chip's (New Tab's) title shows while the row sits at offset `x`, 0 to 1:
+    /// none while any of the title would reach the strip's soft trailing edge (`edge` points wide),
+    /// all of it once its end is `ramp` points clear of that edge, fading in between. Held at the
+    /// trailing edge or beside the current tab, the chip is its "+" alone, never a title cut under
+    /// Tabs (App Store frames, 2026-12-05: "+ Ne" beside "bakery-site", "+ N" beside "Claude Code");
+    /// the title fades in as the row brings the chip in. `inset`: the chip's room after its title
+    /// (its padding).
+    func lastTitleOpacity(offset x: CGFloat, peek: CGFloat, inset: CGFloat, edge: CGFloat, ramp: CGFloat) -> CGFloat {
+        guard let start = heldLastStart(offset: x, peek: peek), let width = widths.last else { return 1 }
+        let clearance = (viewport - edge) - (start + width - inset)
+        guard ramp > 0 else { return clearance >= 0 ? 1 : 0 }
+        return min(1, max(0, clearance / ramp))
+    }
+
     /// The row's full width.
     var contentWidth: CGFloat {
         guard let start = starts.last, let width = widths.last else { return leadingPad + trailingPad }

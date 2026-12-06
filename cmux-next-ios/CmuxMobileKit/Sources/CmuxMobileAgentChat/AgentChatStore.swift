@@ -28,6 +28,14 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var retry: Retry?
     /// Tool calls drawn by something else (the subagent row that a spawn call started).
     public var hiddenToolCalls: Set<String> = []
+    /// Notes acpmux wrote before this turn's prompt and after the turn before it ended with
+    /// none to hold them (a permission policy the harness can't keep, logged as the chat
+    /// started): drawn above the prompt, where the Mac's transcript has them.
+    public var leadNotices: [AgentNotice] = []
+    /// Notes acpmux wrote after the turn ended and before the next began (a compaction the prompt
+    /// cache timer ran while the chat sat idle, a host's line): drawn under the turn's footer,
+    /// outside its "Worked for" fold, where the Mac's transcript has them.
+    public var trailNotices: [AgentNotice] = []
 
     public init(id: String, prompt: String, promptID: String? = nil, attachments: [AgentAttachment] = [], promptAt: Date) {
         self.id = id
@@ -41,11 +49,22 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
         public var attempt: Int
         public var maxAttempts: Int
         public var status: Int?
+        /// The model answered and is full or rate limited (acpmux's `line: busy`), not out of reach.
+        public var busy: Bool?
 
-        /// "Retrying (2 of 10)", with the HTTP status when the agent gave one.
+        public init(attempt: Int, maxAttempts: Int, status: Int?, busy: Bool? = nil) {
+            self.attempt = attempt
+            self.maxAttempts = maxAttempts
+            self.status = status
+            self.busy = busy
+        }
+
+        /// The Mac's live line while the harness retries (`thinkingModel.ts` `retryParts`): one calm
+        /// line that stays the same from one retry to the next, "Waiting for capacity" for a full or
+        /// rate-limited model, else "Model API unavailable, retrying…". No count or error on it.
         public var label: String {
-            let count = maxAttempts > 0 ? "\(attempt) of \(maxAttempts)" : "\(attempt)"
-            return status.map { "Retrying (\(count), error \($0))" } ?? "Retrying (\(count))"
+            let isBusy = busy ?? (status == 429 || status == 529)
+            return isBusy ? "Waiting for capacity" : "Model API unavailable, retrying\u{2026}"
         }
     }
 
@@ -109,6 +128,14 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
         return nil
     }
 
+    /// The compaction still running in the turn, if any: its live line says "Compacting conversation…".
+    public var liveCompaction: AgentNotice.Compaction? {
+        for case .notice(let notice) in items.reversed() {
+            if case .compaction(let compaction) = notice.kind { return compaction.state == .running ? compaction : nil }
+        }
+        return nil
+    }
+
     /// The final answer text (copy, share).
     public var answerMarkdown: String {
         items.compactMap {
@@ -128,9 +155,12 @@ public enum TurnItem: Hashable, Sendable, Codable, Identifiable {
     case subagents(id: String, ids: [String])
     /// A message steered into the running turn, where it went in (the Mac's steered row).
     case steer(SteeredMessage)
+    /// A note acpmux wrote into the chat where it happened (``AgentNotice``).
+    case notice(AgentNotice)
 
     public var id: String {
         switch self {
+        case .notice(let notice): "n-\(notice.id)"
         case .steer(let message): "st-\(message.promptID)"
         case .subagents(let id, _): "s-\(id)"
         case .message(let id, _): "m-\(id)"
@@ -295,7 +325,7 @@ public final class AgentChatStore {
     }
     /// Every subagent seen, nested ones included, in start order.
     public private(set) var subagents: [AgentSubagent] = []
-    /// The newest refused intent, shown over the composer until the next send.
+    /// The newest refused intent, said in the chat's top toast (``pageNotice``) until the next send.
     public var clientError: String?
     /// What the chat says when the Mac refused a send for this phone's Full-access setting
     /// (acpmux `remote.full_access_required`): the mobile host asks for it only for what makes a
@@ -368,6 +398,9 @@ public final class AgentChatStore {
     private var currentMessageID: String?
     /// Retained output belongs to the failed attempt, even when chunks carry no message ID.
     private var startsNewAttempt = false
+    /// acpmux's next attempt (`auto_resume`) whose turn before it is not shown (an older page has
+    /// it): its `userMessage` opens a turn without the attempt's instructions as the person's words.
+    @ObservationIgnored private var unplacedAttemptID: String?
     /// The turn the latest `userMessage` opened (nil for a steer into a running turn): the one a `promptFrom` may mark.
     @ObservationIgnored private var promptedTurnID: String?
     /// The steer the latest `userMessage` put into a running turn: the one a `promptFrom` may mark.
@@ -377,32 +410,47 @@ public final class AgentChatStore {
     /// grid card and the subagent screens share them).
     @ObservationIgnored public let diffs = ChatDiffCache()
 
-    /// Says when a dropped or catching-up chat may show its line (after 10 s);
-    /// its rows stay on screen the whole time.
+    /// Says when a catching-up chat, or a dropped one with nothing to tap, may show its line: the
+    /// shared quiet bound (``QuietStatusGate/threshold``, 10 s). Its rows stay on screen the whole time.
     @ObservationIgnored public let quietStatus: QuietStatusGate
+    /// Says when a dropped chat with Retry (``reconnect``) may show its line: the link's grace
+    /// (``LinkNoticeGrace/delay``, 3.5 s), as the Workspaces toast and a terminal's line do (Aziz,
+    /// 2026-12-04: the top toast "only after a grace period of about 3–4 s").
+    @ObservationIgnored public let linkGrace: QuietStatusGate
+    /// Redials the chat's Mac: the toast's Retry (set by ``AgentSessionDirectory``). Without it (a
+    /// cloud chat) a dropped chat's line is a state the person can do nothing about, so it waits the
+    /// shared quiet bound (docs/handbook/connection-state-with-no-action-or-bound.md in cmuxterm-hq).
+    @ObservationIgnored public var reconnect: (@MainActor () -> Void)?
 
-    /// The chat's one quiet status line by the composer: nil while live and for the first
-    /// ``QuietStatusGate/threshold`` of an outage or a catch-up (the kept rows show
-    /// meanwhile), then what it waits for. A chat with nothing kept shows its loading state
-    /// instead (``AgentChatLoadingState``).
+    /// The chat's one quiet status line, in its top toast (``pageNotice``): nil while live; then,
+    /// while the kept rows show, "Connecting to {Mac}…" once the link has been down for its gate
+    /// (``linkGrace`` with Retry, else ``quietStatus``), or "Updating…" once a catch-up has lasted
+    /// the shared quiet bound. A chat with nothing kept shows its loading state instead
+    /// (``AgentChatLoadingState``).
     public var connectionLine: String? {
-        guard quietStatus.isShown, hasTurns else { return nil }
-        if summary.status == .disconnected { return "Connecting to \(summary.macName)…" }
-        return isLoadingHistory ? "Updating…" : nil
+        guard hasTurns else { return nil }
+        if summary.status == .disconnected {
+            return (reconnect == nil ? quietStatus : linkGrace).isShown ? "Connecting to \(summary.macName)…" : nil
+        }
+        return isLoadingHistory && quietStatus.isShown ? "Updating…" : nil
     }
 
-    /// Feeds ``quietStatus`` from the link and history state.
+    /// Feeds ``quietStatus`` and ``linkGrace`` from the link and history state.
     private func updateQuietStatus() {
         quietStatus.update(down: summary.status == .disconnected || isLoadingHistory)
+        linkGrace.update(down: summary.status == .disconnected)
     }
 
-    public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate()) {
+    public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate(),
+                linkGrace: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
         self.source = source
         self.summary = source.summary
         self.isLoadingHistory = source.loadsHistory
         self.isStarting = source.isStarting
         self.quietStatus = quietStatus
+        self.linkGrace = linkGrace
         quietStatus.update(down: source.summary.status == .disconnected || source.loadsHistory)
+        linkGrace.update(down: source.summary.status == .disconnected)
         let stream = source.events()
         task = Task { [weak self] in
             for await event in stream {
@@ -552,6 +600,16 @@ public final class AgentChatStore {
     }
 
     public var effortOption: ACPConfigOption? { configOptions.first(where: \.isEffort) }
+
+    /// A chat that has not started (an agent tab no one sent a message in): the harness its first
+    /// message starts, whose Mac choices the picker shows (``AgentSessionEvent/newChatPicker(harness:loading:)``).
+    public private(set) var newChatHarness: String?
+    /// The Mac has not answered with the new chat's choices yet: the picker shows it loads.
+    public private(set) var newChatPickerLoading = false
+    /// Every agent the chat's Mac lists, with its models (``AgentSessionEvent/harnessChoices(_:)``,
+    /// or read for a started chat by its tab, ``AgentChatTabActions/agents``): the composer's picker
+    /// offers the others below the chat's own, as the Mac's picker lists every harness.
+    public internal(set) var harnessChoices: [AgentHarnessChoice] = []
 
     // MARK: Intents
 
@@ -829,6 +887,16 @@ public final class AgentChatStore {
     /// The models Retry with another model offers (the Mac shows it only with two or more).
     public var retryModels: [ACPModelInfo] { models.count > 1 ? models : [] }
     public func setMode(_ id: String) { source.send(.setMode(id)) }
+    /// Another agent's model picked before the first message (nil: that agent's own start model):
+    /// the first message starts that agent on it.
+    public func setHarness(_ id: String, model: String?) { source.send(.setHarness(id, model: model)) }
+    /// A pick made in the chat this one took the place of (``NewChatPicker/pickIntents``).
+    public func replayPick(_ intent: AgentClientIntent) {
+        switch intent {
+        case .setHarness, .setModel, .setMode, .setConfigOption: source.send(intent)
+        default: break
+        }
+    }
     public func setConfig(_ id: String, value: String) { source.send(.setConfigOption(id: id, value: value)) }
     public func removeQueued(_ id: String) { source.send(.removeQueued(promptId: id)) }
 
@@ -942,8 +1010,14 @@ public final class AgentChatStore {
         if gapFiller != nil { noteNewer(event) }
         switch event {
         case .turnRetried(let previousTurnID, let turnID):
-            guard let index = turns.indices.last, turns[index].id == previousTurnID,
-                  turns[index].status == .failed else { break }
+            // acpmux's next attempt continues the turn it names whatever the chat has of that
+            // turn's end (a read that stopped at a long turn's prompt has no result for it yet, so
+            // it shows running): its prompt is acpmux's words to the agent, never the person's, and
+            // the Mac draws no row for it (direct.ts, conversation/turns.ts).
+            guard let index = turns.indices.last, turns[index].id == previousTurnID else {
+                unplacedAttemptID = turnID
+                break
+            }
             // Keep the original input and partial work: the daemon may continue a cut turn.
             // Its new user_message is an attempt, not another user-authored turn.
             turns[index].id = turnID
@@ -967,12 +1041,14 @@ public final class AgentChatStore {
             // A steer into a running turn shares its id: only the message that opened the turn is its prompt.
             promptedTurnID = nil
             steeredPrompt = nil
+            let unplacedAttempt = unplacedAttemptID == turnId
+            unplacedAttemptID = nil
             // A turn on disk (`spillOlder`) is not new: a replay that brings its prompt again
             // must not add it a second time, at the bottom.
             if let index = turns.firstIndex(where: { $0.id == turnId }) {
                 // Another prompt id is a message steered in: it draws where it went in (once, a
                 // replay brings it again). A retried attempt's message is not one.
-                if !startsNewAttempt, let opened = turns[index].promptID, opened != promptId,
+                if !startsNewAttempt, !unplacedAttempt, let opened = turns[index].promptID, opened != promptId,
                    !turns[index].items.contains(where: { if case .steer(let m) = $0 { m.promptID == promptId } else { false } }) {
                     let sent = Self.sentAttachments(sentAttachments[promptId], recorded: attachments)
                     turns[index].items.append(.steer(SteeredMessage(promptID: promptId, text: text, attachments: sent, at: at)))
@@ -987,9 +1063,29 @@ public final class AgentChatStore {
                 }
                 promptedTurnID = turnId
                 startsNewAttempt = false
-                turns.append(AgentTurn(id: turnId, prompt: text, promptID: promptId,
-                                       attachments: Self.sentAttachments(sentAttachments[promptId], recorded: attachments),
-                                       promptAt: at))
+                var turn = AgentTurn(id: turnId, prompt: text, promptID: promptId,
+                                     attachments: Self.sentAttachments(sentAttachments[promptId], recorded: attachments),
+                                     promptAt: at)
+                if unplacedAttempt {
+                    // acpmux's attempt at a turn not shown: its work draws, its instructions do
+                    // not (a card with no message draws no prompt row).
+                    turn.prompt = ""
+                    turn.incoming = AgentIncoming(messages: [], raw: text)
+                }
+                turn.leadNotices = pendingLeadNotices
+                pendingLeadNotices = []
+                // A compaction still running between turns as the next starts ends unheard (the
+                // Mac's "noted as failed"): its end, if it comes, replaces it.
+                if let previous = turns.indices.last {
+                    for index in turns[previous].trailNotices.indices {
+                        guard case .compaction(var compaction) = turns[previous].trailNotices[index].kind,
+                              compaction.state == .running else { continue }
+                        compaction.state = .failed
+                        compaction.inferred = true
+                        turns[previous].trailNotices[index].kind = .compaction(compaction)
+                    }
+                }
+                turns.append(turn)
             }
             // The turn holds them now.
             sentAttachments[promptId] = nil
@@ -1004,6 +1100,12 @@ public final class AgentChatStore {
         case .dequeued(let promptId):
             queue.removeAll { $0.id == promptId }
             if gapFiller != nil { gapLeftQueue.insert(promptId) }
+        case .steerWithdrawn(let promptId):
+            removeItem { if case .steer(let m) = $0 { m.promptID == promptId } else { false } }
+            if steeredPrompt?.promptID == promptId { steeredPrompt = nil }
+        case .messageSuperseded(let messageId):
+            // Later chunks under the new id start their own row (`currentMessageID` is still the old id).
+            removeItem { if case .message(let id, _) = $0 { id == messageId } else { false } }
         case .queueUpdated(let promptId, let text):
             // Newer than any edit the gap holds, whether or not the gap showed the prompt yet.
             if gapFiller != nil { gapLaterQueueText[promptId] = text }
@@ -1017,9 +1119,11 @@ public final class AgentChatStore {
                 $0.status = .running
             }
             summary.status = .running
-        case .retrying(let attempt, let maxAttempts, let status):
+        case .retrying(let attempt, let maxAttempts, let status, let busy):
             guard let index = turns.indices.last, turns[index].status == .running else { return }
-            turns[index].retry = AgentTurn.Retry(attempt: attempt, maxAttempts: maxAttempts, status: status)
+            turns[index].retry = AgentTurn.Retry(attempt: attempt, maxAttempts: maxAttempts, status: status, busy: busy)
+        case .notice(let notice):
+            applyNotice(notice)
         case .turnSeq(let turnId, let seq):
             turnSeqs[turnId] = seq
         case .promptFrom(let turnId, let incoming):
@@ -1062,6 +1166,15 @@ public final class AgentChatStore {
                     case .permission(var record) where record.resolution == nil:
                         record.resolution = .cancelled
                         turn.items[index] = .permission(record)
+                    // A compaction whose end the turn's end came before: it ended, neither failed
+                    // nor completed is claimed ("Compaction ended", the Mac's inferred note).
+                    case .notice(var notice) where notice.isRunningCompaction:
+                        if case .compaction(var compaction) = notice.kind {
+                            compaction.state = .failed
+                            compaction.inferred = true
+                            notice.kind = .compaction(compaction)
+                            turn.items[index] = .notice(notice)
+                        }
                     default:
                         break
                     }
@@ -1139,6 +1252,11 @@ public final class AgentChatStore {
             offeredModes = modes
             self.modes = ACPMode.phoneChoices(modes, current: current, fullAccess: fullAccess)
             currentModeID = current
+        case .newChatPicker(let harness, let loading):
+            if newChatHarness != harness { newChatHarness = harness }
+            if newChatPickerLoading != loading { newChatPickerLoading = loading }
+        case .harnessChoices(let harnesses):
+            if harnessChoices != harnesses { harnessChoices = harnesses }
         case .earlierHistory(let earlier):
             sourceHasEarlier = earlier
             refreshEarlierHistory()
@@ -1424,6 +1542,8 @@ public final class AgentChatStore {
     }
     /// Their ids.
     @ObservationIgnored private var spilledTurnIDs: Set<String> = []
+    /// Notes acpmux wrote before the chat's first prompt, held for that turn (`AgentTurn.leadNotices`).
+    @ObservationIgnored private var pendingLeadNotices: [AgentNotice] = []
     /// The untitled chat's title, when its first turn is on disk. ("Agent Edits" covers the
     /// turns in memory, as it covers only the pages read from the Mac.)
     @ObservationIgnored private var spilledFirstPrompt: String?
@@ -1940,6 +2060,66 @@ public final class AgentChatStore {
         return true
     }
 
+    /// A note acpmux wrote (``AgentNotice``), under the newest turn where it happened. One row per
+    /// compaction, as the Mac's (`direct.ts`): its end, or Claude Code's repeat that it is still
+    /// compacting, updates the newest running note; an end heard after the turn ended settles the
+    /// note the turn's end called ended.
+    private func applyNotice(_ notice: AgentNotice) {
+        guard let last = turns.indices.last else {
+            // Before the chat's first prompt: it leads that turn.
+            pendingLeadNotices.removeAll { $0.id == notice.id }
+            pendingLeadNotices.append(notice)
+            return
+        }
+        // Where a note already drawn sits: a turn's items or the notes after its end.
+        enum Slot { case item(Int, Int), trail(Int, Int) }
+        func read(_ slot: Slot) -> AgentNotice? {
+            switch slot {
+            case .item(let turn, let index): if case .notice(let row) = turns[turn].items[index] { row } else { nil }
+            case .trail(let turn, let index): turns[turn].trailNotices[index]
+            }
+        }
+        func write(_ slot: Slot, _ row: AgentNotice) {
+            switch slot {
+            case .item(let turn, let index): turns[turn].items[index] = .notice(row)
+            case .trail(let turn, let index): turns[turn].trailNotices[index] = row
+            }
+        }
+        // Only the newest turn's notes and the one before it can still be open; newest first.
+        var slots: [Slot] = []
+        for turnIndex in turns.indices.reversed().prefix(2) {
+            slots += turns[turnIndex].trailNotices.indices.reversed().map { Slot.trail(turnIndex, $0) }
+            slots += turns[turnIndex].items.indices.reversed().compactMap { index in
+                if case .notice = turns[turnIndex].items[index] { Slot.item(turnIndex, index) } else { nil }
+            }
+        }
+        // A record read again (a reattach's overlap) replaces its row.
+        if let slot = slots.first(where: { read($0)?.id == notice.id }) {
+            write(slot, notice)
+            return
+        }
+        // One row per compaction (direct.ts): its end, or Claude Code's repeated "compacting",
+        // replaces the newest one still running, or one a turn's end said ended unheard.
+        if case .compaction(let next) = notice.kind {
+            for slot in slots {
+                guard var row = read(slot), case .compaction(let prior) = row.kind else { continue }
+                let open = prior.state == .running || (prior.inferred && next.state != .running)
+                guard open else { break }
+                var merged = next
+                if next.state == .running { merged.reason = next.reason ?? prior.reason }
+                row.kind = .compaction(merged)
+                write(slot, row)
+                return
+            }
+        }
+        // In the running turn where it happened; after an ended turn, under it.
+        if turns[last].status == .running {
+            turns[last].items.append(.notice(notice))
+        } else {
+            turns[last].trailNotices.append(notice)
+        }
+    }
+
     private func appendItem(_ item: TurnItem) {
         guard !turns.isEmpty else { return }
         turns[turns.count - 1].items.append(item)
@@ -1961,6 +2141,14 @@ public final class AgentChatStore {
             }
         }
         return false
+    }
+
+    /// Takes the items that `matches` out of the newest turn that has one.
+    private func removeItem(_ matches: (TurnItem) -> Bool) {
+        for turnIndex in turns.indices.reversed() where turns[turnIndex].items.contains(where: matches) {
+            turns[turnIndex].items.removeAll(where: matches)
+            return
+        }
     }
 
     private func updateItems(_ transform: (TurnItem) -> TurnItem?) {

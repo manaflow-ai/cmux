@@ -66,6 +66,10 @@ public struct ChiefSettingsView: View {
     }
 
     private var hasControl: Bool { session.control != nil }
+    /// The App Review demo account's Chief (``ReviewDemoChiefBackend``): it answers in the phone, so it has no
+    /// Mac control channel and no model to pick, yet it is not offline. Its page says where it runs and shows
+    /// no "Connect to your Mac" row (App Review reads that as a broken Chief, I31 reviewer walk 2026-12-05).
+    private var isReviewDemo: Bool { session.backend is ReviewDemoChiefBackend }
     private var name: String { session.title ?? session.identity.title }
 
     public var body: some View {
@@ -103,7 +107,7 @@ public struct ChiefSettingsView: View {
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
-        .toolbar(.visible, for: .navigationBar)
+        .navigationBarOwned(.visible)
         .toolbar {
             // Messages' Edit: Chief's name and avatar, on a Mac that sets them.
             if hasControl {
@@ -218,10 +222,11 @@ public struct ChiefSettingsView: View {
             if !session.isConnected { return session.unavailableReason ?? String(localized: "Connecting to cmux Cloud") }
             return session.isWorking ? String(localized: "Working in cmux Cloud") : String(localized: "Runs in cmux Cloud")
         }
+        let mac = session.macName ?? String(localized: "your Mac")
+        if isReviewDemo { return String(localized: "Runs on \(mac)") }
         guard hasControl else {
             return session.unavailableReason ?? String(localized: "Not connected to your Mac")
         }
-        let mac = session.macName ?? String(localized: "your Mac")
         // A run with tools and no typing is work too (``ChiefSession/isWorking``).
         if session.isWorking { return String(localized: "Working on \(mac)") }
         return String(localized: "Runs on \(mac)")
@@ -232,6 +237,9 @@ public struct ChiefSettingsView: View {
             if session.runsInCloud {
                 Text("This Chief runs in cmux Cloud.")
                     .foregroundStyle(.secondary)
+            } else if isReviewDemo {
+                // No model row: the demo Chief answers in the phone (the header keeps its name and status).
+                EmptyView()
             } else if !hasControl {
                 Text("Connect to your Mac to choose Chief's model.")
                     .foregroundStyle(.secondary)
@@ -482,7 +490,8 @@ public struct ChiefSettingsView: View {
             default: break
             }
         }
-        if let backend = error as? ConversationBackendError, backend.code == -1 { return backend.message }
+        // The offline Chief's own reason: -1 while its link comes back, -3 with no Mac to take it.
+        if let backend = error as? ConversationBackendError, backend.code == -1 || backend.code == -3 { return backend.message }
         // No answer from the Mac is not Chief refusing (the old copy blamed Chief for a dropped link).
         switch ChiefEngineProblem(error) {
         case .macUnreachable: return String(localized: "Can't reach your Mac. Make sure it's awake and connected, then try again.")

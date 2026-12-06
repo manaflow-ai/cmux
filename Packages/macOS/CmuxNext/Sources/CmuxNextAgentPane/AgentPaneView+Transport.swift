@@ -195,14 +195,13 @@ extension AgentPaneView {
             return judgeChromium(event, eventWindow: eventWindow)
         }
         guard let window, eventWindow === window else { return }
+        let shown: NSView? = page.map { p in p.chromiumPage.flatMap { !$0.contentView.isHidden && !p.drawsInOwnWindow && $0.contentView.window === window ? $0.contentView : nil } ?? (p.showsChromium ? nil : p.webKitViewIfLoaded) } ?? webKitViewIfLoaded
         switch event.type {
         case .keyDown:
-            // A repeat (held or posted) ends the Set Up press: Send on a repeat never opens setup.
             if event.isARepeat { return model.transport.gestures.repeatedKey() }
-            guard let wk = webKitViewIfLoaded, (window.firstResponder as? NSView)?.isDescendant(of: wk) == true, showsForInput else { return }
+            guard let shown, (window.firstResponder as? NSView)?.isDescendant(of: shown) == true, showsForInput else { return }
         default:
-            guard let wk = webKitViewIfLoaded, wk.bounds.contains(wk.convert(event.locationInWindow, from: nil)), showsForInput,
-                  ownsClick(at: event.locationInWindow, in: window) else { return }
+            guard let shown, shown.bounds.contains(shown.convert(event.locationInWindow, from: nil)), showsForInput, ownsClick(at: event.locationInWindow, in: window) else { return }
         }
         if !model.hostTouch.marked { model.hostTouch.mark(by: event) } // `showsForInput` above: a parked page has the pane's frame too, and gets no input
         // Repeats belong to the original press, whose DOM proof may still be redeeming.
@@ -249,6 +248,7 @@ extension AgentPaneView {
     private func ownsClick(at point: CGPoint, in window: NSWindow) -> Bool {
         guard let content = window.contentView else { return false }
         var view = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+        if let bar = topBar.view, let hit = view, hit.isDescendant(of: bar) { return false }
         while let current = view, !(current is AgentPaneView) { view = current.superview }
         return view === self
     }

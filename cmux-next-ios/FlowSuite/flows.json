@@ -31,7 +31,7 @@
       "id": "browser-site-data-destination",
       "title": "Open on iPhone hands sign-in data to the destination browser store and cancels obsolete handoffs",
       "source": ["regression:21"],
-      "kit": ["CmuxMobileWorkspacesTests/NativeBrowserTabTests"],
+      "kit": ["CmuxMobileWorkspacesTests/NativeBrowserTabTests", "CmuxMobileWorkspacesTests/MacSignInConsentTests"],
       "ui": [],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
@@ -130,6 +130,18 @@
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/**"
+      ]
+    },
+    {
+      "id": "terminal-keybar-customize",
+      "title": "Customize Keys: the key row's trailing key opens the sheet; remove, reorder, add from the catalog, custom keys, kept after a relaunch, Reset to Default",
+      "source": ["aziz:keybar-customize-2026-12-03"],
+      "kit": ["CmuxMobileTerminalTests/KeyBarLayoutTests"],
+      "ui": ["KeyBarCustomizeUITests"],
+      "build_for_testing": true,
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift"
       ]
     },
     {
