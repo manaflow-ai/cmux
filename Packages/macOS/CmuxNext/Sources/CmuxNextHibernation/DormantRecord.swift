@@ -6,7 +6,7 @@ package import Foundation
 /// owner (acpmux for a chat, the page's history for a browser tab) and draws the frame until it paints.
 ///
 /// Leo, 2026-11-22 (goals/infinite-tabs-flat.md): "i also want us to keep pursuing the ability to have infinite
-/// f***ing tabs and workspaces and shit without getting starved of cpu/ram". 100 hidden agent chats each kept
+/// tabs and workspaces and stuff without getting starved of cpu/ram". 100 hidden agent chats each kept
 /// their last frame as an encoded image in app memory (`AgentPaneLaunchImages`, a PNG for a capture with alpha:
 /// about 0.5 to 2 MB a chat at 2x, with no bound); the browser tabs' pictures had already moved to disk.
 ///

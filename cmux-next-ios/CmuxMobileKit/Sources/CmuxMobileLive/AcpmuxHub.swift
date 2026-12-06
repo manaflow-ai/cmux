@@ -832,11 +832,21 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         endHistory()
     }
 
+    /// Why the turns this chat shows can't be caught up from (the kept copy is "too old", or the
+    /// Mac's log "rewound" past them), while the newest page is read to take their place. They stay
+    /// on screen until that page is here (``dropKept(because:)`` then runs in the turn that applies
+    /// it): dropped when the gap was found, the rebuilt chat had nothing to draw and said
+    /// "Loading chat…" for the length of that read, over a transcript already drawn (a launch,
+    /// 2026-12-04).
+    private var staleKept: String?
+
     /// The kept copy is too old to catch up from (or the Mac's log went back past it): this source
     /// forgets it and everything it applied, its readers stop (a store showing the kept turns would
-    /// otherwise get the newest page on top of them), the chat's store is rebuilt, and the next read
-    /// is a first attach.
+    /// otherwise get the newest page on top of them) and the chat's store is rebuilt. Called with the
+    /// newest page in hand (``staleKept``), which the caller applies next in the same turn, so the
+    /// rebuilt store opens on it.
     private func dropKept(because why: String = "too old") {
+        staleKept = nil
         log.info("kept copy of \(self.sessionID, privacy: .public) \(why, privacy: .public) at \(self.lastSeq, privacy: .public): opening on the newest page")
         keptRestored = false
         gapTask?.cancel()
@@ -956,7 +966,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     // Stopped while it uploaded: it came back to the composer already.
                     if self.stoppedPromptIDs.remove(promptID) != nil { return }
                     self.giveBack(text: text, attachments: attachments, promptID: promptID,
-                                  reason: AcpmuxSessionSource.message(error))
+                                  reason: AcpmuxSessionSource.message(error, macName: self.summary.macName))
                     return
                 }
                 await self.sendPrompt(HeldPrompt(text: text, attachments: attachments, promptID: promptID,
@@ -1001,6 +1011,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     _ = try await hub.request("session/set_model", .object(["sessionId": session, "modelId": .string(id)]))
                     // The menu's check follows the pick (no record carries the model change).
                     if !self.knownModels.isEmpty { self.emitLocal(.modelsAvailable(self.knownModels, current: id)) }
+                case .setHarness:
+                    // A started chat keeps its agent: the composer opens a new chat on the other.
+                    break
                 case .retryWithModel(let model, let text, let attachments, let promptID):
                     // As the Mac's Retry with another model: the move first; a refusal (acpmux's
                     // own words, e.g. a Claude chat the Mac started) sends nothing.
@@ -1031,7 +1044,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 }
             } catch {
                 if AcpmuxSessionSource.isFullAccessRefusal(error) { hub.fullAccessRefused() }
-                self.emitLocal(.clientError(AcpmuxSessionSource.message(error)))
+                self.emitLocal(.clientError(AcpmuxSessionSource.message(error, macName: self.summary.macName)))
             }
         }
     }
@@ -1128,7 +1141,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let fullAccess = Self.isFullAccessRefusal(error)
         if fullAccess { hub?.fullAccessRefused() }
         giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
-                 reason: fullAccess ? AgentChatStore.fullAccessOffPromptNotice : Self.message(error))
+                 reason: fullAccess ? AgentChatStore.fullAccessOffPromptNotice : Self.message(error, macName: summary.macName))
     }
 
     /// Keeps a prompt for the next link, in the order it was sent; it comes back to the
@@ -1659,7 +1672,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         } catch let error as AcpmuxConnection.RPCError {
             throw AgentFeatureUnavailable(error.message)
         } catch {
-            throw AgentFeatureUnavailable(Self.message(error))
+            throw AgentFeatureUnavailable(Self.message(error, macName: summary.macName))
         }
     }
 
@@ -1810,8 +1823,22 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
     }
 
-    /// Display copy for a refused call.
-    static func message(_ error: any Error) -> String {
+    /// Display copy for a refused call, said on its own: the chat's top notice, a send that came
+    /// back, a toast, an alert. A link failure is its sentence-case line, naming `macName` when
+    /// given ("Reconnecting to Studio Mac…", ``LinkController/line(_:macName:)``); the lower-case
+    /// fragment once showed under a chat's title as "reconnecting to the Mac" (Aziz, 2026-12-05).
+    static func message(_ error: any Error, macName: String? = nil) -> String {
+        refusal(error) ?? LinkController.line(error, macName: macName)
+    }
+
+    /// The same copy inside a sentence of the caller's ("…didn't show here: <reason>. Check…"):
+    /// a link failure is its lower-case fragment (``LinkController/reason(_:)``).
+    static func reason(_ error: any Error) -> String {
+        refusal(error) ?? LinkController.reason(error)
+    }
+
+    /// A refusal's own words (an approval, an RPC's reason or the agent's), or nil for a link failure.
+    private static func refusal(_ error: any Error) -> String? {
         if error is AcpmuxHub.PeerAllowOnceOnly {
             return "From an iPhone you can allow this other machine's request once, or deny it. Choose Allow once."
         }
@@ -1832,7 +1859,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             // RPCError's copy (reasons, "Already answered", an agent's JSON error) lives on the type.
             if let text = error.errorDescription { return text }
         }
-        return LinkController.reason(error)
+        return nil
     }
 
     func linkDown() {
@@ -1980,6 +2007,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func nextRead(_ generation: Int) -> CatchUpRead? {
         guard generation == self.generation else { return nil }
         refillPending = false
+        // What the chat shows is being replaced: the newest page, read as a first attach.
+        if staleKept != nil { return CatchUpRead(sessionID: sessionID, after: 0) }
         return CatchUpRead(sessionID: sessionID, after: lastSeq, allowGap: gapFill == nil,
                            fromKept: keptRestored)
     }
@@ -2140,9 +2169,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func caughtUp(_ pages: CatchUpPages, _ read: CatchUpRead, _ generation: Int) -> Bool {
         guard generation == self.generation else { return false }
         if pages.keptTooOld {
-            dropKept()
+            // The kept turns stay until the newest page is read (`staleKept`).
+            staleKept = "too old"
             return true
         }
+        // The newest page that replaces what the chat shows is here: the old turns go and it is
+        // applied in this turn. A failed read keeps them, and the retry reads the page again.
+        if let why = staleKept, read.firstAttach, pages.failure == nil { dropKept(because: why) }
         // The Mac's log now ends before records this chat applied: its machine came back from a
         // hard stop on what it had synced (a Cloud machine's power loss, a disk restored on
         // resume), and its new records reuse the seqs of the lost ones. Every record up to
@@ -2151,7 +2184,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         // on (direct.ts, "the journal of ... went back to").
         if !read.firstAttach, pages.failure == nil, let end = pages.result["lastSeq"]?.numberValue, Int(end) < read.after {
             log.info("attach \(self.sessionID, privacy: .public): the log ends at \(Int(end), privacy: .public), before \(read.after, privacy: .public) applied")
-            dropKept(because: "rewound")
+            staleKept = "rewound"
             return true
         }
         guard apply(pages, read) else {
@@ -2309,7 +2342,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         log.info("attach \(self.sessionID, privacy: .public) after \(read.after, privacy: .public): \(page.count, privacy: .public) records, through \(page.last?["seq"]?.numberValue ?? 0, privacy: .public), held \(self.held.count, privacy: .public), failed \(pages.failure != nil, privacy: .public)")
         if let failure = pages.failure {
             // Said once per run of failures, not on every retry.
-            if failures == 0 { emit(.clientError(Self.message(failure))) }
+            if failures == 0 { emit(.clientError(Self.message(failure, macName: summary.macName))) }
             // A first attach's page is the newest records, with a gap before them until the
             // older pages are in: nothing of it is applied. A reattach's is the oldest after
             // `lastSeq`: what was read has no gap and is applied.
