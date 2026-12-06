@@ -16,6 +16,7 @@ import json
 import re
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -240,6 +241,28 @@ class SignerOrderTests(unittest.TestCase):
     def test_the_workflow_passes_the_variable_to_the_pick(self):
         text = (ROOT / ".github/workflows/nightly.yml").read_text()
         self.assertIn("NIGHTLY_NEXT_SIGNER_ORDER: ${{ vars.NIGHTLY_NEXT_SIGNER_ORDER }}", text)
+
+
+class ReservedHostTests(unittest.TestCase):
+    """NIGHTLY_NEXT_SIGNER_EXCLUDE: a reserved host is never picked and never hedges, even with signer runners online."""
+
+    def test_host_set_drops_malformed_names(self):
+        self.assertEqual(pick_mod.host_set(" cmux30 , ,Bad Name,ultra1"), frozenset({"cmux30", "ultra1"}))
+        self.assertEqual(pick_mod.host_set(None), frozenset())
+
+    def test_a_reserved_host_is_never_picked_or_hedged(self):
+        runners = fleet(**{"cmux30_glaeda": runner("cmux30-glaeda")})
+        with mock.patch.object(pick_mod, "EXCLUDED", frozenset({"cmux30", "cmux15"})):
+            self.assertNotIn("cmux30", pick_mod.signers(runners))
+            self.assertNotIn("cmux15", pick_mod.signers(runners))
+            host, pin, _ = pick_mod.pick(runners, [])
+            self.assertEqual(host, "ultra1")
+            self.assertNotIn("cmux30", pin)
+            self.assertEqual(pick_mod.hedge(runners, [], "ultra1")[0], "")
+
+    def test_workflow_passes_the_variable(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("NIGHTLY_NEXT_SIGNER_EXCLUDE: ${{ vars.NIGHTLY_NEXT_SIGNER_EXCLUDE }}", text)
 
 
 class EvaluateTests(unittest.TestCase):
