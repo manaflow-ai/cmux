@@ -4,7 +4,7 @@
     hot-verify.py plan --source dir:PATH|pr:N|sha:SHA [--repo CMUX_CLONE] [--app APP | --base COMMIT] [--json]
     hot-verify.py look --source dir:PATH|pr:N|sha:SHA --app APP --out DIR [--repo CMUX_CLONE] [--side NAME]
                        [--kit DIR] [--state STEPS.json] [--no-video] [--watch] [--pr N --record [--no-post]]
-                       [--head-app APP] [--readback]
+                       [--head-app APP | --prebuilt-fleet-app APP] [--readback]
     hot-verify.py run --source dir:PATH|pr:N|sha:SHA --app APP --side NAME [--repo CMUX_CLONE] [--label TEXT]
     hot-verify.py extract --side NAME [--out FILE.patch]
     hot-verify.py stop --side NAME [--remove]
@@ -2913,6 +2913,11 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             built_app = real_app(args.head_app)
             if built_app is None:
                 raise LookError(f"--head-app {args.head_app} is not an app")
+        elif built and getattr(args, "prebuilt_fleet_app", None):
+            # A caller (cmuxterm-hq's hot-verify kit) built the head's fleet app already, outside its cache lock.
+            built_app = real_app(args.prebuilt_fleet_app)
+            if built_app is None:
+                raise LookError(f"--prebuilt-fleet-app {args.prebuilt_fleet_app} is not an app")
         elif built:
             # First, so a build that fails or times out costs no copy and no shots.
             with phases("app-build"):
@@ -3756,6 +3761,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--head-app", help="the head's Swift swapped into a copy of --app (scripts/measure/"
                    "ui-proof-look.sh): the look's after copy for a plan whose build only a swap needs, instead of "
                    "a fleet app build")
+    p.add_argument("--prebuilt-fleet-app", help="the head's fleet app a caller built (build_swift_app's result) "
+                   "before this look: used as the after app for a Swift-only plan instead of building one here")
     p.set_defaults(func=command_look_recorded)
     p = sub.add_parser("run")
     p.add_argument("--source", required=True)

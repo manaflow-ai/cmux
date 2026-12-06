@@ -160,11 +160,11 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agents.trust.autoTrust` | boolean | `false` |  | Trust My Own Folders Without Asking. Agents start in folders under your project roots, and in repositories owned by your organizations, without asking. Other folders ask first. |
 | `agents.trust.projectRoots` | array | `[]` |  | Trusted Project Roots. Everything inside these folders is trusted. Use full paths or ~/ paths. |
 | `agents.trust.ownOrgs` | array | `[]` |  | Trusted GitHub Owners. A repository is trusted when all of its GitHub remotes belong to these users or organizations. |
-| `mobile.allowIPhoneConnections` | boolean | `true` |  | Allow iPhone Connections. The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once. |
-| `mobile.siteDataHandoff` | boolean | `false` |  | Share Cookies and Site Data on iPhone. When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site. |
+| `mobile.allowIPhoneConnections` | boolean | `true` |  | Allow iPhone Connections. The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once. |
+| `mobile.siteDataHandoff` | boolean | `true` |  | Share Cookies and Site Data on iPhone. When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site. |
 | `mobile.phoneFolderAccess` | boolean | `true` |  | Let iPhones Browse Folders. After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones. |
 | `mobile.autoApprovePhones` | boolean | `false` |  | Approve Phone Requests Automatically. A new phone signed in to your account connects without asking you first, and so do phones already waiting. Other accounts never connect. |
-| `mobile.startFromPhone` | boolean | `false` |  | Let Your Phone Start cmux. When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep. |
+| `mobile.startFromPhone` | boolean | `true` |  | Let Your Phone Start cmux. When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep. |
 | `mobile.terminalSizing` | string | `"smallest"` | `smallest`, `mac`, `latest`, `priority` | Terminal Size When Shared. The size of a terminal shown on this Mac and a phone at once. |
 | `mobile.terminalSizingOrder` | array | `[]` |  | Terminal Size Priority. The devices a shared terminal sizes to first, highest first. |
 | `layout.splitSizing` | string | `"even"` | `even`, `halve` | Split Sizing. Even gives every pane in the column the same size after a split. |

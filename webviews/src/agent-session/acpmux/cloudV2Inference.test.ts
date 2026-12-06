@@ -112,6 +112,8 @@ const four = (over: Partial<Record<string, "zdr" | "retained">> = {}) =>
       tier: over[model!] ?? ("zdr" as const),
       rank,
       ...(rank === 0 ? { preselect: "no_login" } : {}),
+      // The backend lists the first model's reasoning levels; the rest list none (an earlier backend).
+      ...(rank === 0 ? { efforts: ["none", "low", "medium", "high"], default_effort: "medium" } : {}),
     })),
   });
 const note = (tier: "zdr" | "retained") =>
@@ -142,7 +144,16 @@ test("the picker lists the included models under their provider's own entry, fir
     mark: "particle",
     pickable: true,
     models: [
-      { id: "particle-ai/particle-1", name: "Particle-1", shortName: "Particle-1", included: note("zdr") },
+      // The row carries the offer's reasoning levels and default: the picker's Reasoning column lists them, since the
+      // agent that runs the model offers none for it. A model the backend lists no levels for has none.
+      {
+        id: "particle-ai/particle-1",
+        name: "Particle-1",
+        shortName: "Particle-1",
+        included: note("zdr"),
+        efforts: ["none", "low", "medium", "high"],
+        defaultEffort: "medium",
+      },
       {
         id: "deepseek-ai/deepseek-v41-flash-1017",
         name: "DeepSeek V4.1 Flash",

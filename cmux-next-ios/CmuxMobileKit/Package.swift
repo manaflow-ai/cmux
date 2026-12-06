@@ -275,7 +275,7 @@ let package = Package(
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
         ]),
         .testTarget(name: "CmuxMobileScreenSharingTests", dependencies: [
-            "CmuxMobileScreenSharing",
+            "CmuxMobileScreenSharing", "CmuxMobileDesign",
             .product(name: "CmuxDeviceHub", package: "CmuxDeviceHub"),
             .product(name: "CmuxScreenKit", package: "CmuxScreenKit", condition: .when(platforms: [.iOS])),
             // The tip CmuxScreenKit is a C ABI over Rust whose symbols ship in the link FFI.
@@ -319,7 +319,7 @@ let package = Package(
         .testTarget(name: "CmuxMobileOnboardingTests", dependencies: ["CmuxMobileOnboarding", "CmuxMobileDesign"]),
         .testTarget(name: "CmuxMobileChiefTests", dependencies: [
             "CmuxMobileChief", "CmuxMobileTransport", "CmuxMobileModel", "CmuxMobileAgentChat",
-            // HomePullToastTests: the pull's wheel (`ListPullToRefresh`) beside Home's toast.
+            // ChiefTabTests: the design module the Chief screens draw with.
             "CmuxMobileDesign",
             // ChiefSendLinkDropTests: the send outbox's Rust core, linked on iOS only.
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
