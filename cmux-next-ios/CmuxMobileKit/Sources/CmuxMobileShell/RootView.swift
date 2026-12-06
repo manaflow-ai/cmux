@@ -58,6 +58,8 @@ public struct RootView: View {
     /// Welcome's email sheet is up. Presented here, over every destination, so the code that signs
     /// in slides it down over setup (or Home) instead of taking it away with Welcome in one frame (T48).
     @State private var showsEmail = false
+    /// The email sheet sliding down over the next screen, until its dismissal ends (`ScreenHandoff`).
+    @State private var sheetLeaving: ScreenHandoff.Motion?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("cmuxMobile.setupComplete") private var setupComplete = false
     /// Setup ended in this session (its last page, or nothing left to ask). The shell follows it
@@ -110,6 +112,8 @@ public struct RootView: View {
     /// down over the next screen, as any sheet leaves; otherwise the screen being left, as the window
     /// still shows it, fades out over the next one with the `gentle` spring (`LeavingScreenFade`).
     /// Reduce Motion: a quicker crossfade (`snap`) every time, the sheet hidden at once under it.
+    /// Work that waits for the change (Home's warm-ups, `ScreenHandoff.whenStill`) runs once the fade
+    /// and the sheet's dismissal have ended.
     private func handOff() {
         #if DEBUG
         HandoffMeter.screenChanging()
@@ -120,6 +124,8 @@ public struct RootView: View {
             LeavingScreenFade.run(reduceMotion ? theme.motion.snap : theme.motion.gentle, hidingSheet: underSheet)
         }
         guard underSheet else { return }
+        sheetLeaving?.finished()
+        sheetLeaving = ScreenHandoff.started()
         var dismissal = Transaction()
         dismissal.disablesAnimations = reduceMotion
         withTransaction(dismissal) { showsEmail = false }
@@ -316,7 +322,10 @@ public struct RootView: View {
         }
         // Welcome's email sheet, over every screen, so it outlives Welcome: when its code signs in,
         // `handOff()` slides it down over the next screen (T48).
-        .emailSignInSheet(isPresented: $showsEmail, auth: auth, initialEmail: options.initialEmail)
+        .emailSignInSheet(isPresented: $showsEmail, auth: auth, initialEmail: options.initialEmail) {
+            sheetLeaving?.finished()
+            sheetLeaving = nil
+        }
         .sheet(item: $machineInvite) { invite in
             NavigationStack {
                 MachineInviteSheet(invite: invite) { machineInvite = nil }

@@ -17,6 +17,8 @@ import UIKit
 /// Reduce Motion) goes at once, under the snapshot. SwiftUI slides a sheet down even in a transaction
 /// that disables animations, and that slide under the fading snapshot drew the sheet twice (T48).
 /// Its container stays hidden for the rest of the dismissal, which removes it.
+///
+/// The fade is one moving part of the change (`ScreenHandoff`): work waiting for the change runs once it ends.
 @MainActor
 enum LeavingScreenFade {
     static func run(_ spring: CmuxMobileSpring, hidingSheet: Bool = false) {
@@ -35,9 +37,13 @@ enum LeavingScreenFade {
         if hidingSheet {
             window.rootViewController?.presentedViewController?.presentationController?.containerView?.isHidden = true
         }
+        let motion = ScreenHandoff.started()
         let fade = spring.animator()
         fade.addAnimations { snapshot.alpha = 0 }
-        fade.addCompletion { _ in snapshot.removeFromSuperview() }
+        fade.addCompletion { _ in
+            snapshot.removeFromSuperview()
+            motion.finished()
+        }
         fade.startAnimation()
     }
 }

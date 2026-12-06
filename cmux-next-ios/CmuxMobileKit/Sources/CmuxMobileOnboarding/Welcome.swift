@@ -280,9 +280,10 @@ extension View {
     /// The email sign-in sheet, presented by the app's root so it outlives Welcome. When its code
     /// signs in, the root swaps Welcome for setup (or Home) under it and turns `isPresented` false:
     /// the sheet slides down over the next screen, one motion. Presented by Welcome, the sheet went
-    /// with it in one frame, a cut from the code step to setup (T48).
-    public func emailSignInSheet(isPresented: Binding<Bool>, auth: CmuxMobileAuthModel, initialEmail: String?) -> some View {
-        sheet(isPresented: isPresented) {
+    /// with it in one frame, a cut from the code step to setup (T48). `onDismiss`: its dismissal ended.
+    public func emailSignInSheet(isPresented: Binding<Bool>, auth: CmuxMobileAuthModel, initialEmail: String?,
+                                 onDismiss: @escaping () -> Void = {}) -> some View {
+        sheet(isPresented: isPresented, onDismiss: onDismiss) {
             EmailSignInSheet(auth: auth, initialEmail: initialEmail)
         }
     }
