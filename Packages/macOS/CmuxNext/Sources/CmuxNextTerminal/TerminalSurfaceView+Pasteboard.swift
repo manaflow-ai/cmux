@@ -24,7 +24,7 @@ extension TerminalSurfaceView: NSMenuItemValidation {
             local()
             return
         }
-        clipboardRequests.asUserClipboardWrite { performBindingAction("copy_to_clipboard") }
+        clipboardRequests.asUserClipboardWrite { performBindingAction(.copyToClipboard) }
     }
 
     /// Whether the program asked for mouse reports, so it draws its own selection and owns its
@@ -45,15 +45,15 @@ extension TerminalSurfaceView: NSMenuItemValidation {
     }
 
     @objc public func paste(_ sender: Any?) {
-        clipboardRequests.asUserPaste { performBindingAction("paste_from_clipboard") }
+        clipboardRequests.asUserPaste { performBindingAction(.pasteFromClipboard) }
     }
 
     @objc public func pasteAsPlainText(_ sender: Any?) {
-        performBindingAction("paste_from_clipboard")
+        performBindingAction(.pasteFromClipboard)
     }
 
     @objc public override func selectAll(_ sender: Any?) {
-        performBindingAction("select_all")
+        performBindingAction(.selectAll)
     }
 
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {

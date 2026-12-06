@@ -61,10 +61,10 @@ public struct TerminalFontScale {
     /// configured size). Returns false when Ghostty refused it.
     @discardableResult
     public func apply(_ scale: Double?) -> Bool {
-        guard let scale, abs(scale - 1) >= 0.001 else { return view.performBindingAction("reset_font_size") }
+        guard let scale, abs(scale - 1) >= 0.001 else { return view.performBindingAction(.resetFontSize) }
         guard let base = GhosttyRuntime.shared.configuredFontSize else { return false }
         let points = (base * min(max(scale, 0.25), 5) * 100).rounded() / 100
-        return view.performBindingAction("set_font_size:\(points)")
+        return view.performBindingAction(.setFontSize, "\(points)")
     }
 
     /// Calls `handler` with the view's font scale after each font size change.

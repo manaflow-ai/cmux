@@ -26,12 +26,10 @@ enum TerminalHandlers {
         bindComments(into: registry, context: ctx)
     }
 
-    /// Runs a Ghostty binding action on the targeted or focused terminal.
-    static func perform(_ binding: String, _ invocation: ActionInvocation, _ ctx: AppActionContext) {
-        guard let entry = ctx.terminal(invocation) else { return }
-        if !entry.session.surfaceView.performBindingAction(binding) {
-            ctx.refuse(RefusalStrings.ghosttyRejected(String(describing: binding)))
-        }
+    /// Runs a Ghostty binding action (each parses in the linked Ghostty: GhosttyBindingActionTests) on the targeted or focused terminal.
+    static func perform(_ action: GhosttyBindingAction, _ invocation: ActionInvocation, _ ctx: AppActionContext) {
+        guard let entry = ctx.terminal(invocation), !entry.session.surfaceView.performBindingAction(action) else { return }
+        ctx.refuse(action.name == .scrollToSelection ? RefusalStrings.nothingSelected : RefusalStrings.paneNotReady)
     }
 
     static func selection(of entry: TerminalEntry) -> String? {
@@ -61,7 +59,8 @@ enum TerminalHandlers {
     private static func bindSurfaceBindings(_ registry: ActionRegistry, _ ctx: AppActionContext) {
         // The actions that run one Ghostty binding action: Rust's table (`tabs::panes::TERMINAL_BINDINGS`).
         for (id, binding) in WindowRules().terminalBindings() {
-            registry.bind(ActionID(rawValue: id), invoke: { perform(binding, $0, ctx) })
+            guard let action = GhosttyBindingAction(text: binding) else { continue }
+            registry.bind(ActionID(rawValue: id), invoke: { perform(action, $0, ctx) })
         }
         // Cmd-K (decision K1): the daemon owns the terminal state, so the clear happens there and
         // reaches every view; Ghostty's clear_screen on the app's mirror alone is undone by the
@@ -151,7 +150,7 @@ enum TerminalHandlers {
     private static func bindCopyMode(_ registry: ActionRegistry, _ ctx: AppActionContext) {
         registry.bind("toggleTerminalCopyMode", invoke: { invocation in
             guard let entry = ctx.terminal(invocation) else { return }
-            if !entry.session.surfaceView.toggleCopyMode() { ctx.refuse(RefusalStrings.ghosttyRejected("keyboard_copy_cursor_set")) }
+            if !entry.session.surfaceView.toggleCopyMode() { ctx.refuse(RefusalStrings.paneNotReady) }
         })
         ActionTargetTitles.setPaletteState("toggleTerminalCopyMode", in: registry) {
             if case .terminal(let entry)? = ctx.services.windows.active?.focusedPane?.currentContent { entry.session.surfaceView.isCopyModeActive } else { false }

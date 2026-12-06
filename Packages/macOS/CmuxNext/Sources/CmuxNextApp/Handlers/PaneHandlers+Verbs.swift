@@ -5,6 +5,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextLayout
+import CmuxNextTerminal
 
 // Swap, close, rename, flash and workspace font size.
 extension PaneHandlers {
@@ -117,10 +118,10 @@ extension PaneHandlers {
     /// Ghostty font size bindings on every live terminal in the workspace.
     /// Terminals released from the surface cache start at the configured size.
     private static func bindFontSize(_ registry: ActionRegistry, _ ctx: AppActionContext) {
-        let bindings: [(ActionID, String)] = [
-            ("increaseWorkspaceTerminalFontSize", "increase_font_size:1"),
-            ("decreaseWorkspaceTerminalFontSize", "decrease_font_size:1"),
-            ("resetWorkspaceTerminalFontSize", "reset_font_size"),
+        let bindings: [(ActionID, GhosttyBindingAction)] = [
+            ("increaseWorkspaceTerminalFontSize", .init(.increaseFontSize, "1")),
+            ("decreaseWorkspaceTerminalFontSize", .init(.decreaseFontSize, "1")),
+            ("resetWorkspaceTerminalFontSize", .init(.resetFontSize)),
         ]
         for (id, binding) in bindings {
             registry.bind(id, invoke: { invocation in
