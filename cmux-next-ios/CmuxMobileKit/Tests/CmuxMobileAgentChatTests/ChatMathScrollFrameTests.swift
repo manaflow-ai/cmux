@@ -345,7 +345,7 @@ import UIKit
     /// Each rest has two seconds of the main thread and the process's math web views, so it runs only in a run of
     /// its own (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor`
     /// suites of CmuxMobileAgentChatTests, which take the same main thread and renderer pool, every rest of a
-    /// whole-kit run still showed TeX source at two seconds (4 of 4 runs, "rest 0: 2 bodies as text"); alone it
+    /// whole-kit run still showed TeX source at two seconds (4 of 5 runs, "rest 0: 2 bodies as text"); alone it
     /// passed (T54).
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
                    "gives each rest two seconds of the main thread and the math web views: runs alone, CMUX_KIT_MEASURED_ALONE=1")

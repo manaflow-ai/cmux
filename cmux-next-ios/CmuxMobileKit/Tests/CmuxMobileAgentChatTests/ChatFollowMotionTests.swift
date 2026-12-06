@@ -123,7 +123,7 @@ import UIKit
 
     /// The jump's animation runs on display frames, so it runs only in a run of its own (`CMUX_KIT_MEASURED_ALONE=1`,
     /// scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor` suites of CmuxMobileAgentChatTests their
-    /// work took the frames the animation counts on, and the jump ended short of the newest row in two of four
+    /// work took the frames the animation counts on, and the jump ended short of the newest row in two of five
     /// whole-kit runs ("40465.7 of 40478.0"); alone it lands on it (T54).
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
                    "animates on display frames: runs alone, CMUX_KIT_MEASURED_ALONE=1")

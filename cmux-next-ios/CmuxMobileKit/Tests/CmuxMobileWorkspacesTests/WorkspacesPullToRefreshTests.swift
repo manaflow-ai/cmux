@@ -439,7 +439,7 @@ import UIKit
     ///
     /// It times the hold on the wall clock to 0.5 s, so it runs only in a run of its own (`CMUX_KIT_MEASURED_ALONE=1`,
     /// scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor` suites of CmuxMobileWorkspacesTests the
-    /// main thread came back to it minutes late in two of four whole-kit runs ("the refresh ended 186.0 s after the
+    /// main thread came back to it minutes late in two of five whole-kit runs ("the refresh ended 186.0 s after the
     /// lift"); alone it ends on time (T54).
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
                    "times the hold on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1")

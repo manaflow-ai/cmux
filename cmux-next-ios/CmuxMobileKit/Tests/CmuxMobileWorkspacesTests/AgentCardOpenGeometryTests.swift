@@ -185,8 +185,8 @@ import UIKit
     ///
     /// Each side settles for a count of display frames, so it runs only in a run of its own
     /// (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor` suites of
-    /// CmuxMobileWorkspacesTests the live page had not taken its composer's inset by its 40th frame in three of
-    /// four whole-kit runs (the one-turn case: "session-start card 523.3 live 237.3 (-286.0)"); alone every case
+    /// CmuxMobileWorkspacesTests the live page had not taken its composer's inset by its 40th frame in four of
+    /// five whole-kit runs (the one-turn case: "session-start card 523.3 live 237.3 (-286.0)"); alone every case
     /// matches (T54).
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
                    "settles each side for a count of display frames: runs alone, CMUX_KIT_MEASURED_ALONE=1"),
