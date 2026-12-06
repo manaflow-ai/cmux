@@ -104,6 +104,9 @@ export function visibleTo(p: Principal | null | undefined, teamId: string | null
   return teamId ? p.teamId === teamId : p.teamId === LOCAL_TEAM;
 }
 
+/** How long a question to a machine waits for the machine's link before it fails. */
+const LINK_WAIT_MS = 120_000;
+
 /**
  * The control plane's logic, independent of the HTTP server: machines and their links,
  * the warm pool, threads and their event logs, the start path with its marks, and the
@@ -519,6 +522,37 @@ export class Control {
     return p;
   }
 
+  /** Whether the machine answers on `l` now: one question, and `linkProbeMs` for its answer. */
+  private pinged(machineId: string, l: Link): Promise<boolean> {
+    const asked = Date.now();
+    return new Promise<boolean>((res) => {
+      const end = (answered: boolean) => {
+        clearTimeout(timer);
+        clearInterval(replaced);
+        if (!answered) {
+          const left = (this.pongWaiters.get(machineId) ?? []).filter((w) => w !== done);
+          if (left.length) this.pongWaiters.set(machineId, left);
+          else this.pongWaiters.delete(machineId);
+        }
+        res(answered);
+      };
+      const done = () => end(true);
+      const timer = setTimeout(() => end(false), this.o.linkProbeMs ?? 2_500);
+      // The machine dialed in anew (or its socket closed) meanwhile: this link is not the one, and nothing is waited for.
+      const replaced = setInterval(() => {
+        if (this.links.get(machineId) !== l) end(false);
+      }, 25);
+      const arr = this.pongWaiters.get(machineId) ?? [];
+      arr.push(done);
+      this.pongWaiters.set(machineId, arr);
+      try {
+        l.send({ op: "ping", at: asked });
+      } catch {
+        end(false);
+      }
+    });
+  }
+
   private async probe(machineId: string, l: Link): Promise<Link> {
     const asked = Date.now();
     const answered = await new Promise<boolean>((res) => {
@@ -712,26 +746,41 @@ export class Control {
     for (const f of this.features) f.onMachineExt?.(machineId, msg, this.ctx);
   }
 
+  /**
+   * One question to a machine's agent and its answer. `timeoutMs` covers the whole of it, the wait for the machine's
+   * link too: a machine that went away after the question was decided on (paused, lost, never dialed in) answers
+   * nothing, and whoever asked (a clone, a setup script) is told so instead of waiting for ever.
+   */
   private async requestMachine<T>(machineId: string, ns: string, type: string, body: unknown, timeoutMs: number): Promise<T> {
-    const link = await this.waitLink(machineId);
     const id = newId("rq");
-    return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
         this.extWaiters.delete(id);
         reject(new Error(`${ns}/${type} timed out`));
       }, timeoutMs);
-      this.extWaiters.set(id, {
-        resolve: (v) => {
-          clearTimeout(timer);
-          resolve(v as T);
-        },
-        reject: (e) => {
-          clearTimeout(timer);
-          reject(e);
-        },
-      });
-      link.send({ op: "ext", ns, type, id, body });
     });
+    // Whoever lost the race is not an unhandled rejection.
+    late.catch(() => {});
+    try {
+      const linked = this.waitLink(machineId);
+      linked.catch(() => {});
+      // A machine that wakes links within a minute; one that has not after two is not coming for this question.
+      let linkTimer: ReturnType<typeof setTimeout> | undefined;
+      const unlinked = new Promise<never>((_, reject) => {
+        linkTimer = setTimeout(() => reject(new Error(`${ns}/${type} timed out: the machine did not connect`)), Math.min(timeoutMs, LINK_WAIT_MS));
+      });
+      unlinked.catch(() => {});
+      const link = await Promise.race([linked, late, unlinked]).finally(() => clearTimeout(linkTimer));
+      const answered = new Promise<T>((resolve, reject) => {
+        this.extWaiters.set(id, { resolve: (v) => resolve(v as T), reject });
+      });
+      answered.catch(() => {});
+      link.send({ op: "ext", ns, type, id, body });
+      return await Promise.race([answered, late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   onMachineClose(machineId: string, link: Link) {
@@ -1037,7 +1086,19 @@ export class Control {
       this.endWithMachine(t);
       throw machineDeleted();
     }
-    if (m.state === "paused") await this.resumeMachine(m.id);
+    if (m.state === "paused") {
+      const before = this.links.get(m.id);
+      await this.resumeMachine(m.id);
+      // The link from before the pause is the machine's only if something still answers on it: a wake that starts
+      // the agent again (a provider that installs it anew) leaves the old socket open here for a moment, and a
+      // prompt sent on it reached nobody, with the chat left waiting for an answer that never came.
+      const held = this.links.get(m.id);
+      if (held && held === before && !(await this.pinged(m.id, held)) && this.links.get(m.id) === held) {
+        this.links.delete(m.id);
+        this.unlinkedSince.set(m.id, Date.now());
+        held.close?.();
+      }
+    }
     // A machine that never dials in (it did not come back from pause) is an answer too, not a request that never ends.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, rej) => {
