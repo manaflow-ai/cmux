@@ -1930,8 +1930,6 @@ pub async fn serve_ws_gated(
             let wire = Arc::new(crate::frame_compress::Wire::default());
             // A peer link's slot for the v2 list stream; any other connection never fills it.
             let slot = hub.link_v2.slot();
-            // Off once the first frame proves this Mac's app (`ws_read_ahead::Keepalive`).
-            let keepalive = ws_read_ahead::Keepalive::default();
             let writer = tokio::spawn(ws_shutdown::write_link(
                 sink,
                 out_rx,
@@ -1939,7 +1937,6 @@ pub async fn serve_ws_gated(
                 stopped,
                 shutdown.clone(),
                 wire.clone(),
-                keepalive.clone(),
             ));
             children.track(&writer);
             // The handshake above checked the endpoint's credential: every
@@ -1982,7 +1979,6 @@ pub async fn serve_ws_gated(
                 if auth.is_local_app(&hello) {
                     origin = Origin::LocalApp;
                     proof = ConnAuth::LocalApp;
-                    keepalive.off();
                 } else if auth.from_page(&hello) {
                     // The pane read no token or another launch's: every Claude chat of this
                     // machine refuses it (D13). Said here, so the log explains the refusal.
@@ -2012,12 +2008,7 @@ pub async fn serve_ws_gated(
                     () = read_shutdown.closing() => {},
                     () = async {
                         // Pings are answered while a frame waits to be taken (`ws_read_ahead.rs`).
-                        let source: std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<tokio_tungstenite::tungstenite::Message, tokio_tungstenite::tungstenite::Error>> + Send>> = if keepalive.on() {
-                            ws_read_ahead::idle_bound(source, ws_read_ahead::IDLE_BOUND)
-                        } else {
-                            Box::pin(source)
-                        };
-                        let ended = ws_read_ahead::read_ahead(source, |frame| {
+                        let ended = ws_read_ahead::read_ahead(ws_read_ahead::idle_bound(source, ws_read_ahead::IDLE_BOUND), |frame| {
                             let (frames, in_tx) = (frames.clone(), in_tx.clone());
                             async move {
                                 match frame {

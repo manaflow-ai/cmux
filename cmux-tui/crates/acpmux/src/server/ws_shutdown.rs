@@ -178,7 +178,6 @@ pub(super) async fn write_link<S>(
     mut stopped: oneshot::Receiver<()>,
     shutdown: WsShutdown,
     wire: std::sync::Arc<crate::frame_compress::Wire>,
-    keepalive: super::ws_read_ahead::Keepalive,
 ) where
     S: Sink<Frame> + Unpin,
 {
@@ -205,9 +204,8 @@ pub(super) async fn write_link<S>(
                             deadline = Some(tokio::time::Instant::now() + LAST_FRAMES_WAIT);
                             continue;
                         }
-                        // A client that answers no ping is ended by the reader's idle bound. This Mac's
-                        // app gets none: its interval is never polled, so it never wakes (`Keepalive`).
-                        _ = pings.tick(), if keepalive.on() => {
+                        // A client that answers no ping is ended by the reader's idle bound.
+                        _ = pings.tick() => {
                             if !matches!(
                                 tokio::time::timeout(CLOSE_BUDGET, sink.send(Frame::Ping(Default::default()))).await,
                                 Ok(Ok(()))
