@@ -1,6 +1,6 @@
 // Existing production pane, reducer, mock transport and paged history; no substitute UI.
 import { MockAcpmuxSocket } from "../../src/agent-session/acpmux/mock";
-import { WORKED_SESSION } from "../../src/agent-session/acpmux/mockFixture";
+import { claudeModels, codexModels, WORKED_SESSION } from "../../src/agent-session/acpmux/mockFixture";
 import { setChatDisplay, MINIMAP_KEY } from "../../src/agent-session/acpmux/chatDisplay";
 import type {} from "../../src/experiments/experiment";
 
@@ -8,6 +8,27 @@ import type {} from "../../src/experiments/experiment";
 // experiment (chatSwitch.ts), set before the pane mounts, as the gallery's stage sets it.
 const switchArm = new URLSearchParams(location.search).get("switch");
 if (switchArm) globalThis.cmuxExperiments = { ...globalThis.cmuxExperiments, "chat-switch-motion": switchArm };
+
+// MODEL CATALOG (CMUX-2092): `models=<n>` gives Codex n OpenRouter-style models beside its own, a
+// router's catalog, set before the pane asks the mock daemon for its harnesses (mock.ts
+// `cmuxAcpmuxMockHarnesses`). The daemon's own ids keep its health signed in.
+const routedModels = Number(new URLSearchParams(location.search).get("models") ?? 0);
+if (!Number.isInteger(routedModels) || routedModels < 0) throw new Error("unsupported model catalog size");
+if (routedModels)
+  (globalThis as { cmuxAcpmuxMockHarnesses?: unknown[] }).cmuxAcpmuxMockHarnesses = [
+    { id: "claude", name: "Claude Code", models: claudeModels },
+    {
+      id: "codex",
+      name: "Codex",
+      models: [
+        ...codexModels,
+        ...Array.from({ length: routedModels }, (_, index) => ({
+          id: `openrouter/vendor-${index % 12}/model-${index}`,
+          name: `Vendor ${index % 12}: Model ${index}`,
+        })),
+      ],
+    },
+  ];
 
 await import("../../src/agent-session/acpmux/dev");
 
