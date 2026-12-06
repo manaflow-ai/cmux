@@ -181,7 +181,7 @@ extension AgentTabStore {
         }
         tabs.pageChats.environments = state.map { SavedEnvironments(url: $0.appending(path: "environments.json")) }
         // The environment picker's Cloud machines: the account's, with Open and Resume (`cloudMachine.*`).
-        tabs.cloudMachines.wire(services)
+        tabs.cloudMachines.wire(services); tabs.cloudMachines.defaultMachineSize = { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultMachineSize(in: $0.snapshot.root).rawValue } } // and the size menu's Default tag
         services.cloud.portChanged = { [weak tabs] change in
             guard let tabs, change.isBrowserPreview else { return }
             for (key, view) in tabs.views where tabs.remoteMachineID(of: key.key, machine: key.machine) == change.machineID {
