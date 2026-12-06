@@ -113,6 +113,15 @@ pub(super) async fn readback(
 }
 
 pub(super) async fn retire(source: &Source, top: &Path, verified: &Value) -> Result<()> {
+    // A local move is commonly invoked from the checkout being moved. Drop only our
+    // own cwd reference; detached children retain theirs and are caught by lsof.
+    if source.ssh().is_none() && std::env::current_dir()?.starts_with(top) {
+        let home = dirs::home_dir().context("move driver has no home outside the checkout")?;
+        if home.starts_with(top) {
+            bail!("source checkout contains the move driver's home");
+        }
+        std::env::set_current_dir(home)?;
+    }
     let digest = verified["sha256"].as_str().context("readback has no digest")?;
     inventory(source.ssh(), top, Some(digest)).await?;
     Ok(())
@@ -152,6 +161,10 @@ mod tests {
         assert!(readback(&Source::Here, "", &root, &target).await.is_err());
         std::fs::write(b.join("file"), "new!").unwrap();
         let verified = readback(&Source::Here, "", &root, &target).await.unwrap();
+        let open = std::fs::File::open(a.join("file")).unwrap();
+        assert!(retire(&Source::Here, &root, &verified).await.is_err());
+        assert!(a.exists(), "an open source file must retain its checkout");
+        drop(open);
         retire(&Source::Here, &root, &verified).await.unwrap();
         assert!(!a.exists());
         assert_eq!(std::fs::read_to_string(b.join("file")).unwrap(), "new!");
