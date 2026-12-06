@@ -268,9 +268,22 @@ def load():
         agents.append({"id": agent["id"], "name": agent["name"], "brand": agent["brand"]})
     for provider in manifest["providers"]:
         add(provider["id"], provider["brand"], f"provider {provider['id']}")
+    # cmux's own tool marks (Computer Use, Browser Use) are no agent's: an agent or harness id never resolves to
+    # them, so another product of the same name (the Browser Use CLI) never draws cmux's globe.
+    tool_marks = {b["id"] for b in manifest["brands"] if b["owner"] == "cmux"}
     for bid in seen:
+        if bid in tool_marks:
+            if bid in lookup:
+                raise SourceError(f"brand {bid}: cmux's own tool mark; no agent, alias or provider may resolve to it")
+            continue
         if bid not in lookup:
             add(bid, bid, f"brand {bid}")
+    members = {}
+    for bid in seen:
+        member = swift_member(bid)
+        if member in members:
+            raise SourceError(f"brands {members[member]!r} and {bid!r} are both {member} in Swift")
+        members[member] = bid
     cases = [[c[0], c[1]] for c in manifest["resolutionCases"]]
     check_harness_profiles(manifest["agents"], lookup)
     return brands, agents, dict(sorted(lookup.items())), cases, sizes
@@ -393,8 +406,13 @@ def swift_member(bid):
     return name if name.isidentifier() and name not in SWIFT_KEYWORDS else "`" + name + "`"
 
 
-SWIFT_KEYWORDS = {"default", "case", "class", "enum", "extension", "func", "import", "init", "let", "protocol",
-                  "public", "return", "self", "static", "struct", "switch", "var", "where", "while", "in", "is", "as"}
+SWIFT_KEYWORDS = {
+    "associatedtype", "class", "deinit", "enum", "extension", "fileprivate", "func", "import", "init", "inout",
+    "internal", "let", "open", "operator", "private", "precedencegroup", "protocol", "public", "rethrows", "static",
+    "struct", "subscript", "typealias", "var", "break", "case", "catch", "continue", "default", "defer", "do", "else",
+    "fallthrough", "for", "guard", "if", "in", "repeat", "return", "throw", "switch", "where", "while", "any", "as",
+    "await", "false", "is", "nil", "self", "Self", "super", "throws", "true", "try", "package", "consume", "borrowing",
+}
 
 
 def swift(brands, agents, lookup, cases):

@@ -190,3 +190,9 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 
 # Made on demand by scripts/cmux-next/plans-index.py write (CMUX-2259).
 /plans/cmux-next/INDEX.md
+
+# harness marks and tool icon gallery output
+Packages/macOS/CmuxNext/harness-marks-gallery/
+Packages/macOS/CmuxNext/harness-marks-gallery.tar
+Packages/macOS/CmuxNext/tool-marks-gallery/
+Packages/macOS/CmuxNext/tool-marks-gallery.tar

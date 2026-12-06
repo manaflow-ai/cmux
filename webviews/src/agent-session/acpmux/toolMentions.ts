@@ -24,11 +24,8 @@ export const COMPUTER_USE_TILE: string = computerUseTile;
 /// cmux's own art): the cursor and the globe alone in the cursor's blue gradient, with no tile, the form of the
 /// harness marks beside them (Lawrence 2026-12-05 on the two 192 px tiles: "come up with better icons for these";
 /// default pick "Bare mark" from the Swift gallery ToolMarkGallerySheet). Vector, so sharp at 14 px.
-const toolMark = (brand: "computer-use" | "browser-use"): string => {
-  const url = agentBrandImageUrl(brand);
-  if (!url) throw new Error(`the agent brand catalog has no ${brand} mark`);
-  return url;
-};
+/// undefined only if the catalog lost the mark: the rows then draw `icon` (toolMentions.test.ts fails first).
+const toolMark = (brand: "computer-use" | "browser-use"): string | undefined => agentBrandImageUrl(brand);
 
 export type ToolMentionId = "computer-use" | "browser-use";
 
@@ -41,7 +38,7 @@ export type ToolMention = {
   /** Its mark in the agent brand catalog (design/agent-icons/manifest.json). */
   mark: "computer-use" | "browser-use";
   /** The mark, full color, drawn in place of `icon` (the menus' rows and both badges). */
-  image: string;
+  image?: string;
   /** What a typed word may start to name it (`@comp`, `@brow`, `@cu`). */
   words: readonly string[];
 };

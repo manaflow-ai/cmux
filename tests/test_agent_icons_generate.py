@@ -87,6 +87,8 @@ class AgentMarkChecks(unittest.TestCase):
         for bid in ("computer-use", "browser-use"):
             self.assertIn(bid, self.by_id)
             self.assertTrue(self.by_id[bid]["overlays"])
+            # No agent resolves to a tool mark: the Browser Use CLI is another product.
+            self.assertNotIn(bid, self.lookup)
         self.assertEqual(gen.swift_member("computer-use"), "computerUse")
         self.assertEqual(gen.swift_member("claude"), "claude")
 

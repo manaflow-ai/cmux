@@ -31,13 +31,24 @@ public final class ToolMarkGalleryWindow {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 0
+        let document = FlippedDocumentView()
+        document.addSubview(stack)
+        stack.frame = NSRect(origin: .zero, size: stack.fittingSize)
+        document.frame = stack.frame
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
-        scroll.documentView = stack
-        stack.frame = NSRect(origin: .zero, size: stack.fittingSize)
+        scroll.documentView = document
         window.contentView = scroll
+        // Wide enough for every direction column, up to the screen's width.
+        let width = min(document.frame.width, window.screen?.visibleFrame.width ?? document.frame.width)
+        window.setContentSize(NSSize(width: width, height: min(document.frame.height, 900)))
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// A top-left-origin document, so the light sheet sits at the top of the scroll view.
+    private final class FlippedDocumentView: NSView {
+        override var isFlipped: Bool { true }
     }
 
     private func makeWindow() -> NSWindow {

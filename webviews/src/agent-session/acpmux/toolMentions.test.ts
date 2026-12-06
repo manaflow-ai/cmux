@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import sharedCases from "../../../../cmux-tui/crates/acpmux/src/tool_mention_cases.json";
 import { returnPicks, slashMatches, slashTrigger, type SlashCommand } from "./slashCommands";
 import { withToolCommands } from "./composer/extensionCommands";
-import { AGENT_BRANDS } from "../shared/agentBrand";
+import { AGENT_BRANDS, agentBrand } from "../shared/agentBrand";
 import {
   isToolCommand,
   slashMenuCommands,
@@ -179,9 +179,15 @@ test("each tool's row and badge draw its catalog mark, as vector art", () => {
   for (const tool of TOOL_MENTIONS) {
     expect(AGENT_BRANDS[tool.mark]).toBeDefined();
     expect(tool.image).toStartWith("data:image/svg+xml,");
-    const svg = decodeURIComponent(tool.image.slice("data:image/svg+xml,".length));
+    const svg = decodeURIComponent(tool.image!.slice("data:image/svg+xml,".length));
     for (const path of AGENT_BRANDS[tool.mark].paths) expect(svg).toContain(path.d);
     expect(svg).toContain("<linearGradient");
   }
   expect(new Set(TOOL_MENTIONS.map((tool) => tool.mark)).size).toBe(TOOL_MENTIONS.length);
+});
+
+// A harness named like a tool (the Browser Use CLI) is another product: it never draws cmux's tool mark.
+test("no agent id resolves to a cmux tool mark", () => {
+  for (const id of ["browser-use", "computer-use", "uvx browser-use", "acp:browser-use"])
+    expect(agentBrand(id)).toBeUndefined();
 });
