@@ -13,6 +13,10 @@ failed at 03:34Z on a Swift error, and nobody knew until 03:40Z.
       First error line of the log, the merged PRs since the last golden commit that could have caused it, and a
       GitHub issue labelled nightly-fail-fast (leo-workspace's nightly_fail_fast watcher reads it into the
       coordinator's inbox and NOW). Also called by app-build-release.sh when the nightly's own Release compile fails.
+  carry --sha SHA
+      nightly-golden-compile.yml's first job. When every file changed from refs/golden/compile to SHA is one the
+      Release compile never reads (INERT_PREFIXES, root Markdown), SHA gets the green status at once and the ref
+      moves; the compile job is skipped. Anything else, or any read that fails, prints why and compiles.
   error-line FILE
       Print the first compiler error of the log (path:line:col: error: message), runner prefixes removed.
   watch-primary
@@ -87,6 +91,75 @@ def gh_call(*args: str, stdin: str | None = None) -> bool:
     if out.returncode != 0:
         print(f"nightly_golden: gh api {args[0]} failed: {out.stderr.strip()[:200]}", file=sys.stderr)
     return out.returncode == 0
+
+
+# Leo, 2026-12-05: "Our nightly should be able to consume an already-produced compatible intermediate artifact
+# immediately when its actual inputs are unchanged." A golden verdict is that artifact: these paths are read by no
+# file the Release compile reads (cmux.xcodeproj and cmux.xcworkspace, every Package.swift, the build-phase scripts,
+# scripts/ci/nightly-golden-compile.sh and what it sources). webviews/, cmux-tui/, schemas/, web/, cloud-ts/ and
+# scripts/ are read, so they compile. This workflow itself compiles when it changes.
+INERT_PREFIXES = (
+    "docs/", "plans/", "release-notes/", "images/", "workers/", "cmux-next-ios/", "tests/", "tests_v2/",
+    ".github/workflows/",
+)
+NEVER_INERT = (".github/workflows/nightly-golden-compile.yml",)
+COMPARE_FILE_CAP = 300  # the compare API lists at most 300 files: a longer list is never proven inert
+
+
+def inert(path: str) -> bool:
+    if path in NEVER_INERT:
+        return False
+    if "/" not in path and path.endswith(".md"):
+        return True
+    return path.startswith(INERT_PREFIXES)
+
+
+def carry_reason(repo: str, sha: str) -> tuple[str, str]:
+    """(base, "") when SHA may take the golden verdict of base without compiling, else ("", why not)."""
+    base = last_golden(repo)
+    if not base:
+        return "", "no refs/golden/compile to carry from"
+    if base == sha:
+        return "", "already golden"
+    try:
+        cmp = gh_json(f"repos/{repo}/compare/{base}...{sha}?per_page=100")
+    except Exception as exc:  # noqa: BLE001 - unreadable: compile
+        return "", f"compare unreadable: {exc}"
+    if cmp.get("status") != "ahead":
+        return "", f"{sha[:12]} is {cmp.get('status')} of golden {base[:12]}, not ahead"
+    files = [f.get("filename", "") for f in cmp.get("files") or []]
+    if not files or len(files) >= COMPARE_FILE_CAP:
+        return "", f"{len(files)} changed files listed: not provably complete"
+    for f in cmp.get("files") or []:
+        for path in (f.get("filename", ""), f.get("previous_filename") or ""):
+            if path and not inert(path):
+                return "", f"{path} is a compile input"
+    return base, ""
+
+
+def carry(repo: str, sha: str, run_url: str) -> int:
+    base, why = carry_reason(repo, sha)
+    out = os.environ.get("GITHUB_OUTPUT")
+    if not base:
+        print(f"nightly_golden: compiling {sha[:12]}: {why}")
+        if out:
+            with open(out, "a") as fh:
+                fh.write("carried=false\n")
+        return 0
+    desc = f"carried from golden {base[:12]}: no compile input changed"
+    if not gh_call(f"repos/{repo}/statuses/{sha}", "-f", "state=success", "-f", f"context={STATUS_CONTEXT}",
+                   "-f", f"description={desc}", "-f", f"target_url={run_url}"):
+        print(f"nightly_golden: compiling {sha[:12]}: the status did not post")
+        if out:
+            with open(out, "a") as fh:
+                fh.write("carried=false\n")
+        return 0
+    move_golden(repo, sha)
+    print(f"nightly_golden: {sha[:12]} {desc}")
+    if out:
+        with open(out, "a") as fh:
+            fh.write("carried=true\n")
+    return 0
 
 
 def last_golden(repo: str) -> str:
@@ -213,7 +286,7 @@ def watch_primary(repo: str, run_id: str, attempt: str) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("record", "alert", "error-line", "watch-primary"):
+    for name in ("record", "alert", "error-line", "watch-primary", "carry"):
         p = sub.add_parser(name)
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
         p.add_argument("--sha", default=os.environ.get("GITHUB_SHA", ""))
@@ -232,6 +305,8 @@ def main(argv: list[str]) -> int:
         return 0
     if ns.cmd == "alert":
         return alert(ns.repo, ns.sha, text, ns.source, run_url)
+    if ns.cmd == "carry":
+        return carry(ns.repo, ns.sha, run_url)
     if ns.cmd == "record":
         return record(ns.repo, ns.sha, ns.result, text, run_url)
     return watch_primary(ns.repo, os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_RUN_ATTEMPT", "1"))

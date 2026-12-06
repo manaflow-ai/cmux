@@ -26,18 +26,48 @@ on:
         required: false
         default: ""
 
-concurrency:
-  # A dispatch from another branch (proof of a fix to this workflow) queues apart, so it never supersedes the pending
-  # feat-cmux-next compile; it records nothing (the last step below).
-  group: nightly-golden-compile${{ github.ref != 'refs/heads/feat-cmux-next' && format('-{0}', github.ref) || '' }}
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
 jobs:
+  carry:
+    # Leo, 2026-12-05: "Our nightly should be able to consume an already-produced compatible intermediate artifact
+    # immediately when its actual inputs are unchanged." A push that changes only files the Release compile never
+    # reads (scripts/ci/nightly_golden.py INERT_PREFIXES) takes the golden verdict of refs/golden/compile at once,
+    # without queueing behind the running compile; the compile job below is skipped for it. Outside the compile's
+    # concurrency group on purpose. Why: docs/ci/nightly-workflow-notes/2026-12-06-golden-carry.md
+    if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'
+    name: golden verdict carry
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions:
+      contents: write # refs/golden/compile
+      statuses: write # nightly-golden/compile
+    outputs:
+      carried: ${{ steps.carry.outputs.carried }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_SHA: ${{ inputs.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ env.BUILD_SHA }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci/nightly_golden.py
+          sparse-checkout-cone-mode: false
+      - name: Carry the verdict when no compile input changed
+        id: carry
+        run: python3 -I scripts/ci/nightly_golden.py carry --sha "$BUILD_SHA"
+
   compile:
-    if: github.repository == 'manaflow-ai/cmux'
+    needs: carry
+    # A failed or skipped carry compiles (!cancelled()); only a carried verdict skips.
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && needs.carry.outputs.carried != 'true' }}
+    # A dispatch from another branch (proof of a fix to this workflow) queues apart, so it never supersedes the pending
+    # feat-cmux-next compile; it records nothing (the last step below).
+    concurrency:
+      group: nightly-golden-compile${{ github.ref != 'refs/heads/feat-cmux-next' && format('-{0}', github.ref) || '' }}
+      cancel-in-progress: false
     name: golden Release compile
     # A side-lane Mac, not the nightly slot (glaeda admits only nightly jobs there): this compile never signs.
     runs-on: ${{ vars.CI_SIDE_LANE_RUNNER }}
