@@ -8,6 +8,7 @@ import { MOVES } from "../../place/fixtures";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import { environmentSection, type EnvironmentInput } from "./environment";
 import { NativeInfoActions } from "./model";
+import { setAutoCloudLab } from "../../autoCloudLab";
 import { setChatDisplay } from "../../chatDisplay";
 
 // AutoCloud is behind its feature flag (`labs.autoCloud`, default off); these tests draw it on.
@@ -119,4 +120,26 @@ test("off AutoCloud the row says how to turn it on and offers no stops; no readi
   expect(off?.menu).toBeUndefined();
   expect(off?.meter).toBeUndefined();
   expect(rows({ cloud: cloud() }).some((r) => r.id === "autoCloud")).toBe(false);
+});
+
+test("labs.autoCloud off: no AutoCloud row and Remote Control stands as on base; on: AutoCloud comes first, Remote Control stays", () => {
+  const input = {
+    cloud: cloud({
+      view: { lit: true, pin: "auto" as const, at: "local" as const, used: 0, total: 0 },
+      reserve: RESERVE,
+      setReserve: () => undefined,
+    }),
+    remoteControl: { on: false, set: () => undefined },
+  };
+  setAutoCloudLab(false);
+  try {
+    const ids = rows(input).map((row) => row.id);
+    expect(ids).not.toContain("autoCloud");
+    expect(ids).toContain("remoteControl");
+  } finally {
+    setAutoCloudLab(true);
+  }
+  const ids = rows(input).map((row) => row.id);
+  expect(ids.indexOf("autoCloud")).toBeGreaterThanOrEqual(0);
+  expect(ids.indexOf("autoCloud")).toBeLessThan(ids.indexOf("remoteControl"));
 });

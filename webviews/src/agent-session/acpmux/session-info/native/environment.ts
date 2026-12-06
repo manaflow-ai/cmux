@@ -2,7 +2,7 @@
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
 import { MACHINE_PLACE_KEYS, machinePlaceGate, machinePlaceModes, machinePlaceOpen } from "../../hybrid/machinePlace";
-import { gatedPlaceModes } from "../../autoCloudLab";
+import { autoCloudLabOn, gatedPlaceModes } from "../../autoCloudLab";
 import { gateAction } from "../../hybrid/blockedAction";
 import { reserveText } from "../../hybrid/autoCloudReserve";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
@@ -363,7 +363,8 @@ export function environmentSection(
   // AutoCloud's row in Remote Control's old slot, as the web's (AutoCloudReserveRow.tsx). Leo, 2026-12-01: "the
   // remote control row i was thinking about it being the autocloud slider for how many resources it'd be until auto
   // moving to cloud and back and whatnot". The native row's slider is its menu of stops.
-  const reserve = cloud?.modes?.includes("auto") ? cloud.reserve : undefined;
+  // Behind `labs.autoCloud` (autoCloudLab.ts): off, no AutoCloud row and Remote Control stands exactly as on base.
+  const reserve = autoCloudLabOn() && cloud?.modes?.includes("auto") ? cloud.reserve : undefined;
   if (cloud && reserve) {
     const text = reserveText(reserve, cloud.view.pin, t);
     const set = text.on ? cloud.setReserve : undefined;

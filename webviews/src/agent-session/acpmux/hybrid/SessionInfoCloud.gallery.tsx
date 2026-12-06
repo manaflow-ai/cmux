@@ -7,6 +7,7 @@
 // The sidebar's rows are native (CmuxNextSidebar), so the mark here is a sketch of them for
 // choosing a look; the Swift row follows the pick.
 import { useLayoutEffect, useState } from "react";
+import { setChatDisplay } from "../chatDisplay";
 import { setHeaderState } from "../header/headerState";
 import { componentEntry } from "../../../gallery/format";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
@@ -28,6 +29,8 @@ type Props =
       /// AutoCloud on: the machine row picks the place, in this look.
       machinePlace?: MachinePlaceLook;
       pin?: HybridView["pin"];
+      /// `labs.autoCloud` (default off in the app); the variants draw it on unless they say false.
+      lab?: boolean;
       /// No Keep Running row (no plan's slots): the machine row's choices alone.
       noKeep?: boolean;
       /// The plan's gate closed (Rust `priority::control`'s `blocked`).
@@ -71,7 +74,10 @@ function Info({
   cloudRaw,
   reserve,
   chooser,
+  lab = true,
 }: Extract<Props, { stage: "info" }>) {
+  // The flag is set before the rows draw: the gallery has no settings stream to carry it.
+  setChatDisplay({ "labs.autoCloud": lab });
   const [view, setView] = useState<HybridView>(pin ? { ...VIEWS[state], pin } : VIEWS[state]);
   const [kept, setKept] = useState<PlaceReserve | undefined>(reserve ? RESERVES[reserve] : undefined);
   // The app's chat state carries the move (`pane.tabState`'s `place`): the machine row's end word and menu read it.
@@ -343,6 +349,32 @@ export default componentEntry<Props>({
         pin: "local",
         noKeep: true,
         reserve: "calm",
+      },
+    },
+    "autocloud-flag-off": {
+      note: "labs.autoCloud off (the default): Session Info is as on base. Remote Control stays in its place; no AutoCloud row or choice.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "local",
+        noKeep: true,
+        reserve: "calm",
+        lab: false,
+      },
+    },
+    "autocloud-flag-on": {
+      note: "labs.autoCloud on: the AutoCloud slider sits in Remote Control's old slot and Remote Control stays one row below it.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "auto",
+        noKeep: true,
+        reserve: "calm",
+        lab: true,
       },
     },
     "autocloud-reserve-unmeasured": {
