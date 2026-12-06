@@ -767,8 +767,8 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, json_out),
             }
         }
-        Some(Command::Hooks(hooks)) => {
-            let code = crate::cli::hooks::run(&hooks.args).await;
+        Some(Command::Hooks(cmd)) => {
+            let code = crate::cli::hooks::run(cmd, cli.json).await;
             if code != 0 {
                 std::process::exit(code);
             }

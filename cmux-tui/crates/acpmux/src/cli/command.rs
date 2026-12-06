@@ -13,15 +13,6 @@ pub use crate::cli::command_session::{
 };
 pub use crate::cli::task::BriefsCmd;
 
-/// `acpmux hooks ...`: parsed by `cli/hooks.rs`, whose usage it prints.
-#[derive(Args, Debug, Clone, PartialEq, Eq)]
-pub struct HooksArgs {
-    /// `provider add NAME --url URL --events E[,E]...`, `provider ls`, `provider rm NAME`,
-    /// `provider check [NAME]`.
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-    pub args: Vec<String>,
-}
-
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
 pub struct AppOpenArgs {
     /// The existing acpmux session to open in cmux.
@@ -860,7 +851,8 @@ pub enum Command {
     Forum(crate::cli::forum::ForumCmd),
     /// Hook providers: endpoints of yours that answer Claude Code hook events for every chat this
     /// daemon starts, on the chat's own stream (`acpmux hooks provider add|ls|rm|check`).
-    Hooks(HooksArgs),
+    #[command(subcommand)]
+    Hooks(crate::cli::hooks::HooksCmd),
     /// The memory mount shared by your machines (~/.cmux/memory): sync, put, get, ls, history,
     /// status, and link a harness's memory folder into it.
     #[command(subcommand)]

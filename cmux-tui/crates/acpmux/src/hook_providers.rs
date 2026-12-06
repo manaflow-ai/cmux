@@ -54,7 +54,7 @@ pub const EVENTS: &[&str] = &[
 ];
 
 /// What a provider's failure means for the call.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum OnError {
     /// No decision: the call goes on (Claude Code's http hook default).
@@ -216,10 +216,9 @@ pub fn save(home: &Path, provider: &Provider) -> Result<PathBuf, String> {
     let dir = dir(home);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = dir.join(format!("{}.json", provider.name));
-    let tmp = dir.join(format!(".{}.json.tmp", provider.name));
     let text = serde_json::to_string_pretty(provider).map_err(|e| e.to_string())?;
-    write_private(&tmp, text.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::agent_login::write_private(&path, text.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
 }
 
@@ -231,20 +230,6 @@ pub fn remove(home: &Path, name: &str) -> Result<bool, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
-}
-
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
 }
 
 /// Adds one callback entry per provider and event to Claude Code's `initialize` `request`.
@@ -342,7 +327,7 @@ pub async fn answer(
             v
         }
         Reply::Failed(why) => {
-            crate::gauges::hook_providers().failed();
+            crate::gauges::hook_providers().missed();
             tracing::warn!(provider = %provider.name, %why, "hook provider failed");
             match provider.on_error {
                 OnError::Allow => json!({}),
