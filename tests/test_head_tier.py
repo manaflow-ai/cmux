@@ -516,6 +516,49 @@ class LandTierTests(unittest.TestCase):
             else:
                 os.environ["CI_LAND_TIER"] = old
 
+    def test_eager_pulse_routes_as_the_landing_tier(self) -> None:
+        # Leo, 2026-12-04, on cmux/land-tier pending "Cheap tier: the full tier runs when ready-to-land or full-ci is
+        # added": "but why not just... have that go asap?". Before: next-autoland's full-ci pulse on a ready head
+        # nobody had queued ran the whole full tier (or nothing pulsed at all). After: it routes as ready-to-land added
+        # (the affected landing tier, cmux/land-tier success), with no merge intent left on the PR.
+        def pulse(sender: str = "cmux-bot[bot]", **kw) -> dict:
+            ev = land_event(action="labeled", added="full-ci", **kw)
+            ev["sender"] = {"login": sender}
+            return ev
+        with unittest.mock.patch.dict(os.environ, {"CI_LAND_TIER": "1"}):
+            os.environ.pop("CMUX_CI_LAND_TIER_EAGER", None)
+            os.environ.pop("CI_LAND_TIER_EAGER_PULSERS", None)
+            ev = pulse()
+            self.assertTrue(head_tier.eager_pulse(ev))
+            self.assertEqual(head_tier.labels_of(ev), set())
+            self.assertFalse(head_tier.full_ci_applies(ev))
+            decided = head_tier.tier("pull_request", ev, land_switch="1", land_full_switch="0")
+            self.assertTrue(head_tier.land_affected(decided), decided)
+            self.assertEqual(pr_router.land_status(ev, decided), "success")
+            added = land_event(labels=("ready-to-land",), action="labeled", added="ready-to-land")
+            want = head_tier.tier("pull_request", added, land_switch="1", land_full_switch="0")
+            self.assertEqual(decided, want)
+            self.assertEqual(pr_router.route(ev, RouterTests.CALLEES, ["a.py"], decided=decided),
+                             pr_router.route(added, RouterTests.CALLEES, ["a.py"], decided=want))
+            # anyone else's pulse (land-judge's lane fallback through lane-gh-broker), a full-ci kept on, a draft,
+            # another base, a fork, or the switch off: the full tier (or the draft's cheap tier), as before
+            for name, ev2, env in (
+                    ("lane broker", pulse("lane-gh-broker[bot]"), {}),
+                    ("no sender", land_event(action="labeled", added="full-ci"), {}),
+                    ("kept on", pulse(labels=("full-ci",)), {}),
+                    ("draft", pulse(draft=True), {}),
+                    ("other base", pulse(base="main"), {}),
+                    ("fork", pulse(head_repo="someone/fork"), {}),
+                    ("switch off", pulse(), {"CMUX_CI_LAND_TIER_EAGER": "0"})):
+                with self.subTest(name), unittest.mock.patch.dict(os.environ, env):
+                    self.assertFalse(head_tier.eager_pulse(ev2))
+                    self.assertFalse(head_tier.land_affected(
+                        head_tier.tier("pull_request", ev2, land_switch="1", land_full_switch="0")))
+            # the senders are a switch too
+            with unittest.mock.patch.dict(os.environ, {"CI_LAND_TIER_EAGER_PULSERS": "other[bot]"}):
+                self.assertFalse(head_tier.eager_pulse(pulse()))
+                self.assertTrue(head_tier.eager_pulse(pulse("other[bot]")))
+
     def test_full_ci_without_ready_to_land_or_off_feat_is_still_the_full_tier(self) -> None:
         # The land pulse rule only reads land's handoff: a full-ci added to a feat PR without ready-to-land, or into
         # another base, is a request for the full tier, as before (cmux#53671 read the pulse's own label).
