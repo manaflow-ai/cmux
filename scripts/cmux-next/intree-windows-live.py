@@ -497,11 +497,18 @@ try:
         opened = rpc("action.run", {"action": "openBrowser.chromium", "args": {"url": "about:blank"}, "focus": True}) or {}
         seen["blank_tab"] = (opened.get("created") or [None])[0] if isinstance(opened.get("created"), list) else opened
         wait(lambda: js("location.href") == "about:blank", 10)
-        seen["location"] = (rpc("action.run", {"action": "focusLocation"}) or {}).get("ran")
-        wait(lambda: "Text" in str(focus().get("first_responder")), 5)
-        seen["responder"] = focus().get("first_responder")
-        for c in f"chrome-extension://{extension}/popup/index.html#/login":
-            rpc("debug.key", {"key": c})
+        login = f"chrome-extension://{extension}/popup/index.html#/login"
+        typing = lambda: any(k in str(focus().get("first_responder")) for k in ("Text", "Field", "Omni"))  # noqa: E731
+        seen["location"] = (rpc("debug.key", {"key": "l", "modifiers": ["command"]}) or {}).get("trace")
+        seen["responder"] = wait(typing, 5) and focus().get("first_responder") or focus().get("first_responder")
+        dump("0-blank")
+        if typing():
+            for c in login:
+                rpc("debug.key", {"key": c})
+        else:
+            # The address bar by its accessibility identifier (BrowserChromeView.omnibarIdentifier): focus, then value.
+            ax("set", "", "browser.toolbar.omnibar", value=login, name="omnibar")
+            seen["responder_ax"] = focus().get("first_responder")
         seen["go"] = (rpc("debug.key", {"key": "return"}) or {}).get("trace")
         seen["login_shown"] = bool(wait(lambda: ax("has", "Email"), 30))
         dump("1-login")
