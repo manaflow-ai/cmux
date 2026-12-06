@@ -135,8 +135,8 @@ public struct TabSelectionMove: Hashable, Sendable {
     /// applied until they agree): for a list whose moves are sent at once, without reading each echo.
     public static func steps(from current: [TabID], toward target: [TabID]) -> [(id: TabID, index: Int)] {
         var order = current, steps: [(id: TabID, index: Int)] = []
-        while steps.count < target.count, let step = nextStep(from: order, toward: target), let from = order.firstIndex(of: step.id) {
-            order.remove(at: from)
+        while steps.count < target.count, let step = nextStep(from: order, toward: target) {
+            order.removeAll { $0 == step.id }
             order.insert(step.id, at: min(step.index, order.count))
             steps.append(step)
         }
