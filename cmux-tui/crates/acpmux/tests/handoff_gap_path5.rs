@@ -217,6 +217,7 @@ impl Daemon {
     }
 
     fn take_over(&mut self) {
+        eprintln!("HG5_TAKEOVER t={}", hg5_t());
         let mut old = self.child.take().expect("a daemon runs");
         self.start_with(&["--take-over"]);
         let status = old.wait().unwrap();
@@ -435,6 +436,11 @@ type Ws = tokio_tungstenite::WebSocketStream<acpmux::hub_carrier::HubStream>;
 /// One answer: when it came and which daemon (pid) gave it.
 type Answer = (Instant, u64);
 
+fn hg5_t() -> u128 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis()
+}
+
 #[derive(Default)]
 struct Seen {
     answers: Vec<Answer>,
@@ -503,7 +509,13 @@ async fn dial_attached(
 ) -> Option<Conn> {
     let stream = match tokio::time::timeout(READ_BOUND * 5, carrier.dial(daemon_key)).await {
         Ok(Ok(stream)) => stream,
-        _ => {
+        other => {
+            let why = match other {
+                Ok(Err(e)) => format!("{e:#}"),
+                _ => "timeout".into(),
+                Ok(Ok(_)) => unreachable!(),
+            };
+            eprintln!("HG5_REFUSE dial t={} why={why}", hg5_t());
             seen.refused += 1;
             return None;
         }
@@ -515,7 +527,13 @@ async fn dial_attached(
             .await
         {
             Ok(Ok((ws, _))) => ws,
-            _ => {
+            other => {
+                let why = match other {
+                    Ok(Err(e)) => format!("{e}"),
+                    _ => "timeout".into(),
+                    Ok(Ok(_)) => unreachable!(),
+                };
+                eprintln!("HG5_REFUSE ws t={} why={why}", hg5_t());
                 seen.refused += 1;
                 return None;
             }
