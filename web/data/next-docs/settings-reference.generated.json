@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 906,
+  "count": 905,
   "sections": [
     {
       "id": "general",
@@ -2928,14 +2928,6 @@
           "help": "The model menu offers an update for this chat's agent only, not for every agent on this Mac.",
           "kind": "toggle",
           "default": false,
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agentPane.display.promptCoach",
-          "title": "Prompt Coach",
-          "help": "After a chat with many corrections, shows a better first prompt.",
-          "kind": "toggle",
-          "default": true,
           "group": "Agent Chat"
         },
         {
