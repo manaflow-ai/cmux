@@ -298,7 +298,7 @@ struct ChatComposer: View {
                             .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
                             .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressFill)
                     .accessibilityLabel("Command Palette")
                     .accessibilityIdentifier("agentChat.composer.palette")
                 }

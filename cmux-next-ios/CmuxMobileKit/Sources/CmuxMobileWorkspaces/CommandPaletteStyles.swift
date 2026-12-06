@@ -158,7 +158,7 @@ struct SpotlightPalette: View {
                     Button("Cancel") { source.palette = nil }
                         .font(.body.weight(.medium))
                         .foregroundStyle(theme.colors.label.color)
-                        .buttonStyle(.plain)
+                        .buttonStyle(.cmuxPressFill)
                         .accessibilityIdentifier("palette.close")
                 }
                 .padding(.horizontal, 12)
@@ -215,7 +215,7 @@ struct ThumbPalette: View {
                             .foregroundStyle(theme.colors.label.color)
                             .frame(width: 46, height: 46)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressGlass)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .accessibilityLabel("Close")
                     .accessibilityIdentifier("palette.close")
@@ -273,7 +273,7 @@ struct GridPalette: View {
                     Button("Cancel") { source.palette = nil }
                         .font(.body.weight(.medium))
                         .foregroundStyle(theme.colors.label.color)
-                        .buttonStyle(.plain)
+                        .buttonStyle(.cmuxPressFill)
                         .accessibilityIdentifier("palette.close")
                 }
                 .padding(.horizontal, 14)
@@ -433,7 +433,7 @@ private struct PaletteField: View {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.cmuxPressFillCircle)
                 .accessibilityLabel("Clear")
             }
         }
@@ -628,7 +628,7 @@ private struct PaletteChips: View {
                             .padding(.horizontal, 12)
                             .frame(height: 36)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressGlass)
                     .glassEffect(.regular.interactive(), in: .capsule)
                     .accessibilityIdentifier("palette.chip.\(command.id)")
                 }
@@ -663,7 +663,7 @@ private struct PaletteTile: View {
             }
             .frame(maxWidth: .infinity, alignment: .top)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressGlass)
         .accessibilityIdentifier("palette.tile.\(command.id)")
     }
 }
