@@ -175,6 +175,8 @@ def _bash_candidates() -> list[tuple[str, Path, tuple[int, int, int]]]:
 #   array           PROMPT_COMMAND+=(hook), which turns it into an array
 #   ghostty-sourced a startup file sourced ghostty.bash itself, so its hook is
 #                   already queued behind the bootstrap for the first prompt
+#   hook-name-only  a user command that only mentions the hook's name as an
+#                   argument, which queues nothing
 FIRST_PROMPT_DRIVER = r"""
 set +e
 
@@ -193,6 +195,9 @@ case "$CMUX_TEST_PROMPT_LAYOUT" in
         ;;
     ghostty-sourced)
         source "$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"
+        ;;
+    hook-name-only)
+        PROMPT_COMMAND+="; printf '%s' __ghostty_hook >/dev/null"
         ;;
 esac
 
@@ -361,7 +366,13 @@ def test_ghostty_hook_runs_on_the_first_prompt() -> None:
 
     prompt_start = "\x1b]133;A"
     for label, bash_bin, version in hook_bins:
-        for layout in ("plain", "starship-saved", "ghostty-sourced", "array"):
+        for layout in (
+            "plain",
+            "starship-saved",
+            "ghostty-sourced",
+            "hook-name-only",
+            "array",
+        ):
             proc = _run_driver(bash_bin, FIRST_PROMPT_DRIVER, layout)
             debug = (
                 f"\n\n--- bash ---\n{label}: {bash_bin} "
