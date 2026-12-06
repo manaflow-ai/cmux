@@ -98,10 +98,10 @@ pub fn named_in<'a>(sentence: &str, repositories: &[&'a str]) -> Vec<&'a str> {
         .collect();
     let names: Vec<Vec<String>> = repositories.iter().map(|r| name_words(r)).collect();
     let mut out = Vec::new();
-    for (index, repository) in repositories.iter().enumerate() {
+    for (index, (repository, own)) in repositories.iter().zip(&names).enumerate() {
         let whole = repository.rsplit('/').next().unwrap_or(repository).to_lowercase();
         let named = raw.contains(&whole)
-            || names[index].iter().any(|part| {
+            || own.iter().any(|part| {
                 said.contains(part)
                     && part.chars().count() >= 2
                     && names
@@ -125,7 +125,7 @@ pub struct Index {
     documents: HashMap<(String, u64), Document>,
     /// How many documents have each word.
     frequency: HashMap<String, u32>,
-    total_length: f64,
+    total_length: f32,
     next: u64,
 }
 
@@ -174,20 +174,21 @@ impl Index {
         }
         let length: f32 = counts.values().sum();
         for word in counts.keys() {
-            *self.frequency.entry(word.clone()).or_default() += 1;
+            let seen = self.frequency.entry(word.clone()).or_default();
+            *seen = seen.saturating_add(1);
         }
-        self.total_length += f64::from(length);
-        self.next += 1;
+        self.total_length += length;
+        self.next = self.next.saturating_add(1);
         let terms = counts.into_iter().collect();
         self.documents.insert(key, Document { terms, length, order: self.next });
     }
 
     fn remove(&mut self, key: &(String, u64)) {
         let Some(document) = self.documents.remove(key) else { return };
-        self.total_length -= f64::from(document.length);
+        self.total_length -= document.length;
         for (word, _) in &document.terms {
             if let Some(count) = self.frequency.get_mut(word) {
-                *count -= 1;
+                *count = count.saturating_sub(1);
                 if *count == 0 {
                     self.frequency.remove(word);
                 }
@@ -201,7 +202,7 @@ impl Index {
     pub fn rank(&self, sentence: &str, number: u64, candidates: &[&str]) -> Vec<Ranked> {
         let query = words(sentence);
         let count = self.documents.len().max(1) as f32;
-        let average = (self.total_length / count as f64).max(1.0) as f32;
+        let average = (self.total_length / count).max(1.0);
         let mut out: Vec<(usize, Ranked)> = Vec::new();
         for (place, repository) in candidates.iter().enumerate() {
             let key = (repository.to_lowercase(), number);
