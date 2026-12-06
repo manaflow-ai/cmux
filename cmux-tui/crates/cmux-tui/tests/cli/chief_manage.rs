@@ -600,18 +600,18 @@ fn single_chief_policy_blocks_chief_and_owner_create_until_debug_tunable_enables
 }
 
 impl HeadlessServer {
-    pub(super) fn start_with_multiple_chiefs(name: &str) -> Self {
+    pub(crate) fn start_with_multiple_chiefs(name: &str) -> Self {
         Self::start_with_options_and_multiple_chiefs(name, None, None, &[])
     }
 
-    pub(super) fn start_with_config_and_multiple_chiefs(
+    pub(crate) fn start_with_config_and_multiple_chiefs(
         name: &str,
         config_contents: Option<&str>,
     ) -> Self {
         Self::start_with_options_and_multiple_chiefs(name, config_contents, None, &[])
     }
 
-    pub(super) fn start_with_options_and_multiple_chiefs(
+    pub(crate) fn start_with_options_and_multiple_chiefs(
         name: &str,
         config_contents: Option<&str>,
         launch_cwd: Option<&std::path::Path>,
