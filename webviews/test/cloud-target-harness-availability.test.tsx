@@ -186,3 +186,20 @@ test("switching the target back to This Mac shows this Mac's own pick again, sr2
   expect(local.pickerHarnesses).toContain("claude-sr2");
   expect((await chips(snapshot("cloud", "claude-sr2"), SERVED)).chip).toBe("codex");
 });
+
+test("a v2 Cloud target drops old machine agents from the picker and normalizes their remembered pick", async () => {
+  const { holdCloudAgentPick } = await import("../src/agent-session/acpmux/cloudAgentPick");
+  holdCloudAgentPick({ harness: "pi", model: "old-pi-model" });
+  const snap = snapshot("cloud", "pi", "old-pi-model");
+  snap.catalog = [
+    ...CATALOG,
+    { id: "cloud-v2", name: "Cloud V2", family: "cloud-v2", models: [] },
+    { id: "pi", name: "pi", family: "pi", models: [] },
+    { id: "opencode", name: "OpenCode", family: "opencode", models: [] },
+  ];
+  const drawn = await chips(snap, SERVED);
+  expect(drawn.pickerHarnesses).toEqual(["claude", "codex"]);
+  expect(drawn.chip).toBe("claude");
+  expect(drawn.send).toBe(drawn.chip);
+  expect(drawn.text).not.toContain("old-pi-model");
+});

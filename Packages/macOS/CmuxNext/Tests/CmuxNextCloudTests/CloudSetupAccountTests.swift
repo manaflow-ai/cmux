@@ -36,4 +36,16 @@ struct CloudSetupAccountTests {
         let state = await CloudSetup(read: { .init(personal: [login], organization: []) }).served()
         #expect(state.accounts.isEmpty)
     }
+    @Test func accountLabelMatchesTheDefaultConnectionTheV2BridgeChooses() async throws {
+        let first = try #require(CloudSetup.Connection(json: [
+            "id": "claude-first", "kind": "claude-token", "label": "First token", "families": ["claude"], "serves_cloud": true,
+        ]))
+        let preferred = try #require(CloudSetup.Connection(json: [
+            "id": "claude-work", "kind": "claude-token", "label": "Work setup token", "families": ["claude"], "serves_cloud": true, "default_for": ["claude"],
+        ]))
+        let setup = CloudSetup(read: { .init(personal: [first, preferred], organization: []) })
+        let state = await setup.served()
+        #expect(state.accounts["claude"]?.label == "Work setup token")
+        #expect(await setup.choose(harness: "claude", model: nil, account: nil).connectionID == "claude-work")
+    }
 }
