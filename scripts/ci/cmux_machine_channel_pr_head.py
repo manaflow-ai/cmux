@@ -78,7 +78,13 @@ def github_api(repo: str, token: str, fallback: str = "") -> Api:
     return get
 
 
-def tree_key(rev: str) -> str:
+def tree_key(rev: str, timeout: float = 120) -> str:
+    """Read a v2 key from the checkout, fetching the revision once on a miss."""
+    command = [sys.executable, "-I", str(ROOT / "scripts/ci/cmux_tui_tree_key.py"), "--version", "v2", rev]
+    out = subprocess.run(command, check=False, capture_output=True, text=True, timeout=timeout)
+    if out.returncode == 0:
+        return out.stdout.strip()
+
     # --depth=1 only in a checkout that is already shallow (CI): in a full clone it would write .git/shallow
     # for every worktree sharing it (tests/test_ci_no_shallow_dev_fetch.py).
     shallow = subprocess.run(
@@ -86,13 +92,11 @@ def tree_key(rev: str) -> str:
         check=False, capture_output=True, text=True, timeout=30,
     ).stdout.strip() == "true"
     subprocess.run(
-        ["git", "-C", str(ROOT), "fetch", "--no-tags", *(["--depth=1"] if shallow else []), "origin", rev],
-        check=False, capture_output=True, timeout=120,
+        ["git", "-C", str(ROOT), "fetch", "--no-recurse-submodules", "--no-tags",
+         *(["--depth=1"] if shallow else []), "origin", rev],
+        check=False, capture_output=True, timeout=timeout,
     )
-    out = subprocess.run(
-        [sys.executable, str(ROOT / "scripts/ci/cmux_tui_tree_key.py"), "--version", "v2", rev],
-        check=False, capture_output=True, text=True, timeout=120,
-    )
+    out = subprocess.run(command, check=False, capture_output=True, text=True, timeout=timeout)
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
