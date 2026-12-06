@@ -1,3 +1,4 @@
+public import Foundation
 @preconcurrency public import Sparkle
 
 /// Opt-in background installs for hosts that never prompt (cmux-next): found updates download
@@ -244,6 +245,7 @@ extension UpdateController {
         get { driver.prepareUpdate }
         set { driver.prepareUpdate = newValue }
     }
+}
 
 /// Appcast item metadata handed to ``UpdateController/verifyUpdateItem`` before download (CMUX-2531).
 public nonisolated struct UpdateVerificationTarget: Sendable, Equatable {
