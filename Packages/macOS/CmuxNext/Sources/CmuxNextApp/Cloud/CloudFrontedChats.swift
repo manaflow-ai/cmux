@@ -212,16 +212,17 @@ extension CloudFrontedChats {
               let source = services.paneController(for: pane) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return }
         if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return }
         let localhost = services.remoteLocalhost, id = RemoteLocalhostService.proxyMachinePrefix + machine.id
-        guard localhost.setProxyMachine(id, name: machine.name, port: machine.port, username: machine.username, password: machine.password) else {
+        guard localhost.setProxyMachine(id, name: machine.name, port: machine.port, username: machine.username, password: machine.password, everyHost: machine.everyHost) else {
             services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return
         }
+        let held = services.agentTabs.cloudToolPlaces.take(chat: chat.key, browser: true) // the pane a machine tab's Cmd-Shift-L or split named, else beside the chat
         services.agentTabs.cloudTerminals.noteBrowser(machine: id, chat: (chat.machine, chat.key)); let cef = BrowserEngineTag.cef.rawValue, focus: FocusState.Target = url == nil ? .addressBar : .content, profile = source.signInProfile()
         makeProxyBoundPage(machine: id, url: url, profile: profile.engine, services: services) { [weak source] page in
             guard let source else { return page.close() }
             var handed = false
-            let opened = placeBrowser(in: source, besideChat: true, split: nil, focusing: focus, services: services) { target, placed in
+            let opened = placeBrowser(in: held?.pane ?? source, besideChat: held == nil, split: held?.place.splitsDown.map { $0 ? SplitDirection.down : SplitDirection.right }, focusing: focus, services: services) { target, placed in
                 handed = true; localhost.expectPage(page, machine: id)
-                let made = target.newBrowserTab(url: url, engine: cef, adopting: page, background: placed != nil, profile: profile.wire, placementOwner: placed != nil) { placed?($0) }
+                let made = target.newBrowserTab(url: url, engine: cef, adopting: page, background: placed != nil, profile: profile.wire, placementOwner: placed != nil) { placed?($0); held?.landed?() }
                 if !made { page.close() }; return made
             }
             if !opened, !handed { page.close() }
@@ -275,11 +276,12 @@ extension CloudFrontedChats {
             do { then(try await cache.makeCEFTab(config)) } catch { services.registry.refuse(CloudStrings.errorText(error)) }
         }
     }
-    private static func placeBrowser(in source: PaneController, besideChat: Bool, split: SplitDirection?, focusing: FocusState.Target, services: AppServices, make: @escaping LinkOpener.Make) -> Bool {
+    /// Makes a Cloud tab (a browser, or a Cloud v2 chat's machine terminal) beside the chat `source` shows, as a tab of
+    /// `source`, or in a new split of it. The split's tab is made in `source` and moved, as a link opened to the side
+    /// is: `source`'s strip never lists it on the way (``LinkOpener/openInSplit(of:edge:focusing:_:)``).
+    static func placeBrowser(in source: PaneController, besideChat: Bool, split: SplitDirection?, focusing: FocusState.Target, services: AppServices, make: @escaping LinkOpener.Make) -> Bool {
         if besideChat { return services.linkOpener.open(from: source, besideChat: true, kind: .browser, opening: .tool, focusing: focusing, make) }
         guard let split else { return make(source, nil) }
-        let handle = source.pane.handle, daemon = source.daemon, edge: PaneEdge = split == .right ? .right : .bottom
-        // task-owner: one split move for the newly opened browser tab; ends when the daemon answers.
-        return make(source) { [weak source] surface in Task { [weak source] in guard let conn = daemon.connection else { return }; _ = try? await conn.moveTabToSplit(surface, pane: handle, edge: edge, keepFocus: false); source?.workspace?.expectFocus(on: surface, target: focusing, generation: nil) } }
+        return services.linkOpener.openInSplit(of: source, edge: split == .right ? .right : .bottom, focusing: focusing, make)
     }
 }

@@ -17,7 +17,7 @@ import {
 } from "../search";
 import type { SettingsState } from "../store";
 import { valueOf } from "../store";
-import { locale, t, text } from "../strings";
+import { locale, stringsTable, t, text } from "../strings";
 
 const CATEGORY_ICON_OVERRIDES: Readonly<Record<string, string>> = {
   developer: "key",
@@ -75,13 +75,48 @@ function rowTitle(row: SchemaRow, isEnglish: boolean): string {
   return (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
 }
 
+/** How many recent queries' results the sidebar keeps. */
+const RECENT_QUERIES = 64;
+
+const NO_RESULTS: SidebarSearchModel = { sections: [], items: [], defaultActiveIndex: 0, totalCount: 0 };
+
+/**
+ * The recent queries' results, for the one page state and strings table they were made from. The
+ * state is one object until a value, the host or the UI changes (SettingsStore.getSnapshot), and
+ * the table until the locale or the catalog changes (strings.ts `stringsTable`): either new, the
+ * results go and the search runs again. A delete only walks back through queries of the state now,
+ * so no older state keeps any.
+ */
+let recentSearches: { state: SettingsState; strings: object; byQuery: Map<string, SidebarSearchModel> } | null = null;
+
 /**
  * Builds Linear-style grouped sidebar search results: each matching category appears once as a
- * clickable icon + title header, with its matching settings cleanly indented beneath it.
+ * clickable icon + title header, with its matching settings cleanly indented beneath it. A query
+ * searched before with the same page state gets the same results back without searching again:
+ * deleting walks back through the queries just typed, and each delete scored every setting again
+ * (searchRecent.test).
  */
 export function buildSidebarSearch(query: string, state: SettingsState): SidebarSearchModel {
   const trimmed = query.trim();
-  if (!trimmed) return { sections: [], items: [], defaultActiveIndex: 0, totalCount: 0 };
+  if (!trimmed) return NO_RESULTS;
+  const strings = stringsTable();
+  if (recentSearches?.state !== state || recentSearches.strings !== strings)
+    recentSearches = { state, strings, byQuery: new Map() };
+  const recent = recentSearches.byQuery;
+  const known = recent.get(trimmed);
+  if (known) {
+    // The query asked last goes last, so the one evicted is the one asked longest ago.
+    recent.delete(trimmed);
+    recent.set(trimmed, known);
+    return known;
+  }
+  const model = searchSidebar(trimmed, state);
+  if (recent.size >= RECENT_QUERIES) recent.delete(recent.keys().next().value!);
+  recent.set(trimmed, model);
+  return model;
+}
+
+function searchSidebar(trimmed: string, state: SettingsState): SidebarSearchModel {
   const devBuild = state.host?.dev_build === true;
   const isEnglish = locale() === "en";
 
@@ -261,6 +296,7 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
   selectedId,
   onSelect,
   onHover,
+  rehearsal = false,
 }: {
   query: string;
   model: SidebarSearchModel;
@@ -268,7 +304,11 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
   selectedId: string | null;
   onSelect: (item: SidebarSearchItem, index: number) => void;
   onHover: (index: number) => void;
+  /** Drawn unseen by SearchRehearsal: the same boxes and classes, with none of the roles and data
+   * attributes the page and its tests look results up by. */
+  rehearsal?: boolean;
 }) {
+  const marks = <T extends object>(attributes: T): T | Record<string, never> => (rehearsal ? {} : attributes);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -283,11 +323,15 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
     <div
       ref={listRef}
       className="sidebar-search-results"
-      data-sidebar-search-results=""
-      data-search-results=""
-      data-matches={totalCount}
-      role="listbox"
-      aria-label={t("settingsPage.search")}
+      {...marks({
+        "data-sidebar-search-results": "",
+        "data-search-results": "",
+        // The query these results are for (searchOneCommit.test).
+        "data-results-for": query.trim(),
+        "data-matches": totalCount,
+        role: "listbox",
+        "aria-label": t("settingsPage.search"),
+      })}
     >
       {empty ? (
         <div className="sidebar-search-empty empty" data-open="">
@@ -299,16 +343,24 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
             const headerActive = headerIndex === activeIndex;
             const headerSelected = header.id === selectedId;
             return (
-              <div key={header.id} className="sidebar-search-group" data-search-section={header.section}>
+              <div
+                key={header.id}
+                className="sidebar-search-group"
+                {...marks({ "data-search-section": header.section })}
+              >
                 <button
                   type="button"
-                  role="option"
-                  aria-selected={headerActive}
                   className="sidebar-search-item sidebar-search-section"
-                  data-search-index={headerIndex}
-                  data-page-hit={header.id === "page:cloudModels" ? "cloudModels" : header.section}
-                  data-active={headerActive ? "" : undefined}
-                  data-selected-hit={headerSelected ? "" : undefined}
+                  {...marks({
+                    role: "option",
+                    "aria-selected": headerActive,
+                    "data-search-index": headerIndex,
+                    "data-page-hit": header.id === "page:cloudModels" ? "cloudModels" : header.section,
+                  })}
+                  {...marks({
+                    "data-active": headerActive ? "" : undefined,
+                    "data-selected-hit": headerSelected ? "" : undefined,
+                  })}
                   onMouseEnter={() => onHover(headerIndex)}
                   onClick={() => onSelect(header, headerIndex)}
                 >
@@ -324,13 +376,17 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
                     <button
                       key={item.id}
                       type="button"
-                      role="option"
-                      aria-selected={isActive}
                       className="sidebar-search-item sidebar-search-row"
-                      data-search-index={index}
-                      data-row-key={item.key}
-                      data-active={isActive ? "" : undefined}
-                      data-selected-hit={isSelected ? "" : undefined}
+                      {...marks({
+                        role: "option",
+                        "aria-selected": isActive,
+                        "data-search-index": index,
+                        "data-row-key": item.key,
+                      })}
+                      {...marks({
+                        "data-active": isActive ? "" : undefined,
+                        "data-selected-hit": isSelected ? "" : undefined,
+                      })}
                       onMouseEnter={() => onHover(index)}
                       onClick={() => onSelect(item, index)}
                     >
