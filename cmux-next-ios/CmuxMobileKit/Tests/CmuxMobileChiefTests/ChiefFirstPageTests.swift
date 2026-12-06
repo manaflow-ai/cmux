@@ -41,8 +41,9 @@ import Testing
         backend.close()
     }
 
-    /// The opening page goes only to the store's first load: a direct read after connect (a resync,
-    /// the history sync) asks the Mac, so it sees a change whose event has not landed yet.
+    /// The opening page goes only to the store's first load and the history sync's first read
+    /// (``ChiefOneNewestReadTests``): a direct read after connect (a resync) asks the Mac, so it sees a
+    /// change whose event has not landed yet.
     @Test func aDirectNewestReadAfterConnectStaysFresh() async throws {
         let daemon = FakeDaemon()
         let channel = WriteRecordingChannel(daemon: daemon)
