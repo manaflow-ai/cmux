@@ -44,19 +44,21 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         public var waitForMac: @MainActor () async -> Bool
         /// The Mac's choices for the tab's new chat (``NewChatPicker/Read``). nil: no picker.
         public var choices: NewChatPicker.Read?
-        /// Records the person's Trust Folder for `cwd` on the Mac (acpmux `acp.trust.set`), as the
-        /// Mac's pane does for its own trust question. nil: the folder's start comes back untrusted.
-        public var trust: (@MainActor (_ cwd: String) async throws -> Void)?
-        /// Whether the person marked `cwd` Don't Trust (acpmux `acp.trust.get`): the question then
-        /// says so (the Mac's receipt) and still offers Trust Folder. nil, or a read that fails: the
-        /// plain question.
+        /// Records the person's Trust Folder for `cwd` on the Mac, where its start reads it
+        /// (``LiveWorkspaceCreationBackend/trustAppTabFolder(_:tabID:macID:homeConfirmed:)``), as the
+        /// Mac's pane does for its own trust question; `homeConfirmed` once the person said yes to
+        /// starting in the home folder itself. nil: the folder's start comes back untrusted.
+        public var trust: (@MainActor (_ cwd: String, _ homeConfirmed: Bool) async throws -> Void)?
+        /// Whether the person marked `cwd` Don't Trust (the Mac's own decision, read where its start
+        /// reads it): the question then says so (the Mac's receipt) and still offers Trust Folder.
+        /// nil, or a read that fails: the plain question.
         public var markedUntrusted: (@MainActor (_ cwd: String) async -> Bool)?
 
         public init(startWith: @escaping @MainActor (_ homeConfirmed: Bool, _ start: AgentChatStart) async throws -> AppTabStartResult,
                     sessionSource: @escaping @MainActor (_ session: String) -> (any AgentSessionSource)?,
                     waitForMac: @escaping @MainActor () async -> Bool,
                     choices: NewChatPicker.Read? = nil,
-                    trust: (@MainActor (_ cwd: String) async throws -> Void)? = nil,
+                    trust: (@MainActor (_ cwd: String, _ homeConfirmed: Bool) async throws -> Void)? = nil,
                     markedUntrusted: (@MainActor (_ cwd: String) async -> Bool)? = nil) {
             self.startWith = startWith
             self.sessionSource = sessionSource
@@ -366,7 +368,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         setPhase(.starting)
         running = Task {
             do {
-                try await record(cwd)
+                try await record(cwd, self.homeConfirmed)
             } catch {
                 self.running = nil
                 startLog.error("trust refused: \(UserFacingError.message(error), privacy: .public)")

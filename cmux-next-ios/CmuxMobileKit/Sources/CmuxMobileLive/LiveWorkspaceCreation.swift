@@ -1618,6 +1618,21 @@ extension LiveWorkspaceCreationBackend {
         return result
     }
 
+    /// Trust Folder for the folder an app tab's start (``startAppTab(tabID:macID:cwd:homeConfirmed:picks:choice:)``)
+    /// was refused in: recorded on the Mac's acpmux (`acp.trust.set`, `trusted`); `homeConfirmed`
+    /// once the person said yes to starting in the home folder itself.
+    public func trustAppTabFolder(_ cwd: String, tabID: String, macID: String, homeConfirmed: Bool = false) async throws {
+        guard let acpmux else { throw LinkError(code: "offline", message: "Not connected to the Mac") }
+        try await acpmux.trustFolder(cwd)
+    }
+
+    /// Whether the person marked the folder an app tab's start was refused in Don't Trust (the
+    /// Mac's own decision, `untrusted`). A read that fails is false: the plain question.
+    public func appTabFolderMarkedUntrusted(_ cwd: String, tabID: String, macID: String) async -> Bool {
+        guard let acpmux else { return false }
+        return (try? await acpmux.isMarkedUntrusted(cwd)) == true
+    }
+
     /// The composer's picks over a New Tab's (``pendingTabStarts``): each value picked last wins.
     /// nil when neither picked anything.
     nonisolated static func merged(_ picks: AgentChatStart, over pending: AgentChatStart?) -> AgentChatStart? {

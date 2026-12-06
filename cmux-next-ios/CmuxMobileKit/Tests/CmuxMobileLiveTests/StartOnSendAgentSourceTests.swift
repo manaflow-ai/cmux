@@ -61,6 +61,8 @@ import Testing
         /// The folders the person trusted from the phone (`acp.trust.set`), and the Mac's refusal
         /// of that answer, if any.
         var trusted: [String] = []
+        /// `homeConfirmed` of each Trust Folder, in order.
+        var trustHomeConfirmations: [Bool] = []
         var trustRefusal: (any Error)?
         /// The folders the person marked Don't Trust (acpmux `acp.trust.get`'s own decision).
         var distrusted: Set<String> = []
@@ -75,9 +77,10 @@ import Testing
                 },
                 sessionSource: { [self] _ in sink },
                 waitForMac: { true },
-                trust: { [self] cwd in
+                trust: { [self] cwd, homeConfirmed in
                     if let trustRefusal { throw trustRefusal }
                     trusted.append(cwd)
+                    trustHomeConfirmations.append(homeConfirmed)
                 },
                 markedUntrusted: { [self] cwd in distrusted.contains(cwd) })
         }
@@ -315,6 +318,28 @@ import Testing
         store.respond(to: ask, option: ask.options.first)
         try await waitUntil { mac.sink.promptIDs == ["p1", "p2"] }
         #expect(mac.homeConfirmations == [false, true])
+    }
+
+    /// T45 review of #75803: the home folder, after Use Home Folder, refused for its trust: Trust
+    /// Folder says the person chose the home folder (the Mac trusts it only then), as the start did.
+    @Test func trustFolderAfterUseHomeSaysTheHomeFolderWasChosen() async throws {
+        let mac = Mac([.success(.homeUnconfirmed(cwd: "/Users/me")), .success(.untrusted(cwd: "/Users/me")),
+                       .success(.bound(session: "sess-4"))])
+        let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
+                                            hooks: mac.trustingHooks())
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission?.request.heading == AgentStartCopy.homeTitle }
+        let home = try #require(store.pendingPermission?.request)
+        store.respond(to: home, option: home.options.first)
+        try await waitUntil { store.pendingPermission?.request.heading == AgentStartCopy.trustTitle }
+        let trust = try #require(store.pendingPermission?.request)
+        store.respond(to: trust, option: trust.options.first)
+        try await waitUntil { mac.sink.promptIDs == ["p1"] }
+        #expect(mac.trusted == ["/Users/me"])
+        #expect(mac.trustHomeConfirmations == [true])
+        #expect(mac.homeConfirmations == [false, true, true])
     }
 
     @Test func dontStartInHomeGivesTheMessageBack() async throws {

@@ -1,0 +1,180 @@
+import CmuxMobileAgentChat
+import CmuxMobileModel
+import CmuxMobileTransport
+import Foundation
+import Testing
+@testable import CmuxMobileLive
+
+/// T45 review of #75803: a tab's chat started from the phone's first message goes to the Mac's
+/// daemon (`agent-session-start`), which reads the folder's trust on its own acpmux. Trust Folder
+/// went to the acpmux the phone's channel reaches (`acp.trust.set`), which is not always that one
+/// (another app endpoint, or a workspace on another machine): the retried start was refused again.
+/// When the daemon serves an app tab's trust (`agent-session-trust-app-tab-v1`), the answer and the
+/// Don't Trust read go to it, for the tab the start used (hostd names the app tab, never the
+/// phone). A Mac without it keeps the acpmux channel, as before.
+@MainActor
+@Suite struct AppTabTrustRouteTests {
+    /// One folder trust record (folder to `trusted` or `untrusted`, the person's decision).
+    final class Record: @unchecked Sendable {
+        private let lock = NSLock()
+        private var levels: [String: String] = [:]
+        subscript(cwd: String) -> String? {
+            get { lock.withLock { levels[cwd] } }
+            set { lock.withLock { levels[cwd] = newValue } }
+        }
+    }
+
+    /// The Mac: the record its daemon's start reads, the one the phone's acpmux channel reaches
+    /// (the same one on a Mac where they are one acpmux), and what each was sent.
+    final class Mac: @unchecked Sendable {
+        let appTabTrust: Bool
+        let daemonRecord: Record
+        let channelRecord: Record
+        let seen = NoFolderAgentStartTests.Seen()
+
+        init(appTabTrust: Bool, oneAcpmux: Bool) {
+            self.appTabTrust = appTabTrust
+            daemonRecord = Record()
+            channelRecord = oneAcpmux ? daemonRecord : Record()
+        }
+
+        var daemonTrustLines: [[String: Any]] { seen.daemonLines.filter { $0["cmd"] as? String == "agent-session-trust" } }
+        func acpmuxCalls(_ method: String) -> [[String: Any]] { seen.acpmuxCalls.filter { $0.0 == method }.map(\.1) }
+
+        nonisolated func daemon() -> MockMacLink {
+            MockMacLink { [self] _, data in
+                data.split(separator: 0x0A).compactMap { request -> Data? in
+                    guard let object = try? JSONSerialization.jsonObject(with: Data(request)) as? [String: Any],
+                          let id = object["id"] as? String else { return nil }
+                    seen.daemon(object)
+                    func line(_ body: String) -> Data { Data(#"{"id":"\#(id)",\#(body)}"#.utf8) + Data([0x0A]) }
+                    if let operation = object["operation"] as? String {
+                        let refused = #"{"protocol":"cmux.protocol/2","type":"response","id":"\#(id)","ok":false,"error":{"code":"origin.forbidden","message":"\#(operation) is not available to a phone"}}"#
+                        return Data(refused.utf8) + Data([0x0A])
+                    }
+                    let cwd = object["cwd"] as? String ?? ""
+                    switch object["cmd"] as? String ?? "" {
+                    case "identify":
+                        // Every current Mac serves `agent-session-trust` for its own tabs; only one
+                        // with the app tab's lists the second.
+                        let appTab = appTabTrust ? #","agent-session-trust-app-tab-v1""# : ""
+                        return line(#""ok":true,"data":{"app":"cmux-tui","protocol":12,"capabilities":["agent-session-start-v1","agent-session-start-app-tab-v1","agent-session-trust-v1"\#(appTab)]}"#)
+                    case "list-workspaces":
+                        return line(#""ok":true,"data":\#(NoFolderAgentStartTests.tree.replacingOccurrences(of: "\n", with: ""))"#)
+                    case "list-agents":
+                        return line(#""ok":true,"data":{"agents":[]}"#)
+                    case "agent-session-start":
+                        // The daemon's start reads its own acpmux's record.
+                        if daemonRecord[cwd] == "trusted" { return line(#""ok":true,"data":{"session":"sess-new"}"#) }
+                        return line(#""ok":false,"error":"the folder is not trusted","error_code":"agent_session.untrusted_folder","data":{"cwd":"\#(cwd)"}"#)
+                    case "agent-session-trust":
+                        // Without the app tab's trust, the phone's tab is not one of the daemon's own.
+                        guard appTabTrust else {
+                            return line(#""ok":false,"error":"not an agent tab with a session in this daemon","error_code":"agent_session.unknown_tab""#)
+                        }
+                        if let level = object["level"] as? String {
+                            daemonRecord[cwd] = level
+                            return line(#""ok":true,"data":{"cwd":"\#(cwd)","level":"\#(level)"}"#)
+                        }
+                        let level = daemonRecord[cwd]
+                        return line(#""ok":true,"data":{"cwd":"\#(cwd)","level":"\#(level ?? "unknown")","decided":\#(level != nil)}"#)
+                    default:
+                        return line(#""ok":true,"data":{}"#)
+                    }
+                }
+            }
+        }
+
+        nonisolated func acpmux() -> MockMacLink {
+            MockMacLink { [self] _, data in
+                guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let method = object["method"] as? String else { return [] }
+                let id = object["id"].map { "\($0)" } ?? "null"
+                let params = object["params"] as? [String: Any] ?? [:]
+                seen.acpmux(method, params)
+                func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
+                let cwd = params["cwd"] as? String ?? ""
+                switch method {
+                case "initialize": return [reply(#"{"protocolVersion":1}"#)]
+                case "_acpmux/watch": return [reply(#"{"sessions":[]}"#)]
+                case "acp.trust.set":
+                    let level = params["level"] as? String ?? ""
+                    channelRecord[cwd] = level
+                    return [reply(#"{"cwd":"\#(cwd)","level":"\#(level)"}"#)]
+                case "acp.trust.get":
+                    let level = channelRecord[cwd]
+                    return [reply(#"{"cwd":"\#(cwd)","level":"\#(level ?? "unknown")","decided":\#(level != nil)}"#)]
+                default: return [reply("{}")]
+                }
+            }
+        }
+    }
+
+    static let folder = "/Users/me/app"
+
+    func connected(_ mac: Mac) async throws -> (LiveWorkspaceCreationBackend, AcpmuxHub) {
+        let controller = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
+        controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
+        controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
+        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
+        await sync.bind(try await mac.daemon().openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
+        let hub = AcpmuxHub()
+        await hub.bind(try await mac.acpmux().openChannel(service: "acpmux", args: [:]))
+        #expect(hub.isReady)
+        return (LiveWorkspaceCreationBackend(sync: sync, link: controller, acpmux: hub), hub)
+    }
+
+    /// The daemon's start reads another acpmux than the phone's channel reaches: Trust Folder is
+    /// recorded through that daemon, for the tab the start used, and the retried start goes on.
+    /// Before, it was recorded on the channel's acpmux and the start was refused again.
+    @Test(arguments: [false, true])
+    func trustFolderIsRecordedWhereTheMacsStartReadsIt(homeConfirmed: Bool) async throws {
+        let mac = Mac(appTabTrust: true, oneAcpmux: false)
+        let (backend, hub) = try await connected(mac)
+        defer { withExtendedLifetime(hub) {} }
+        let folder = Self.folder
+        #expect(try await backend.startAppTab(tabID: "s11", macID: "m", cwd: folder) == .untrusted(cwd: folder))
+        try await backend.trustAppTabFolder(folder, tabID: "s11", macID: "m", homeConfirmed: homeConfirmed)
+        #expect(try await backend.startAppTab(tabID: "s11", macID: "m", cwd: folder) == .bound(session: "sess-new"),
+                "the retried start goes on")
+        let trust = try #require(mac.daemonTrustLines.last, "recorded through the daemon")
+        #expect(trust["surface"] as? Int == 11)
+        #expect(trust["cwd"] as? String == folder)
+        #expect(trust["level"] as? String == "trusted")
+        #expect(trust["home_confirmed"] as? Bool == (homeConfirmed ? true : nil))
+        #expect(trust["app_host"] == nil, "hostd names the app tab, never the phone")
+        #expect(mac.acpmuxCalls("acp.trust.set").isEmpty)
+    }
+
+    /// Don't Trust is read where the start reads it: the receipt shows for the Mac's own decision.
+    @Test func dontTrustIsReadWhereTheMacsStartReadsIt() async throws {
+        let mac = Mac(appTabTrust: true, oneAcpmux: false)
+        mac.daemonRecord[Self.folder] = "untrusted"
+        let (backend, hub) = try await connected(mac)
+        defer { withExtendedLifetime(hub) {} }
+        #expect(await backend.appTabFolderMarkedUntrusted(Self.folder, tabID: "s11", macID: "m"))
+        let read = try #require(mac.daemonTrustLines.last)
+        #expect(read["surface"] as? Int == 11 && read["cwd"] as? String == Self.folder)
+        #expect(read["level"] == nil, "a read sets nothing")
+        #expect(mac.acpmuxCalls("acp.trust.get").isEmpty)
+        #expect(!(await backend.appTabFolderMarkedUntrusted("/Users/me/web", tabID: "s11", macID: "m")), "an unanswered folder")
+    }
+
+    /// A Mac whose daemon doesn't serve an app tab's trust: Trust Folder and Don't Trust stay on
+    /// the acpmux channel, as before, and the daemon is never asked.
+    @Test func aMacWithoutTheAppTabsTrustKeepsTheAcpmuxChannel() async throws {
+        let mac = Mac(appTabTrust: false, oneAcpmux: true)
+        mac.channelRecord["/Users/me/web"] = "untrusted"
+        let (backend, hub) = try await connected(mac)
+        defer { withExtendedLifetime(hub) {} }
+        let folder = Self.folder
+        #expect(try await backend.startAppTab(tabID: "s11", macID: "m", cwd: folder) == .untrusted(cwd: folder))
+        try await backend.trustAppTabFolder(folder, tabID: "s11", macID: "m")
+        #expect(mac.acpmuxCalls("acp.trust.set").compactMap { $0["cwd"] as? String } == [folder])
+        #expect(try await backend.startAppTab(tabID: "s11", macID: "m", cwd: folder) == .bound(session: "sess-new"))
+        #expect(await backend.appTabFolderMarkedUntrusted("/Users/me/web", tabID: "s11", macID: "m"))
+        #expect(mac.acpmuxCalls("acp.trust.get").count == 1)
+        #expect(mac.daemonTrustLines.isEmpty)
+    }
+}
