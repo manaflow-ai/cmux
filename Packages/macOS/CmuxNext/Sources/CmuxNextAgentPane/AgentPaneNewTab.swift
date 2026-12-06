@@ -295,19 +295,24 @@ public nonisolated struct AgentPaneOmnibar: Codable, Sendable, Equatable {
                   var host = visit.url.host()?.lowercased(), !host.isEmpty else { continue }
             if host.hasPrefix("www.") { host.removeFirst(4) }
             if let port = visit.url.port { host += ":\(port)" }
-            let last = visit.last.timeIntervalSince1970 * 1_000
+            let last: Double = visit.last.timeIntervalSince1970 * 1_000
             var site = byHost[host] ?? Site(host: host, typed: 0, visits: 0, last: 0)
             site.typed += visit.typed
             site.visits += visit.visits
             site.last = max(site.last, last)
             byHost[host] = site
         }
-        let nowMS = now.timeIntervalSince1970 * 1_000
+        let nowMS: Double = now.timeIntervalSince1970 * 1_000
         func weight(_ site: Site) -> Double {
-            Double(10 * site.typed + site.visits) * pow(0.5, max(0, nowMS - site.last) / siteHalfLifeMS)
+            let count = Double(10 * site.typed + site.visits)
+            let age: Double = max(0, nowMS - site.last)
+            return count * pow(0.5, age / siteHalfLifeMS)
         }
-        return Array(byHost.values.map { ($0, weight($0)) }.sorted { $0.1 > $1.1 || ($0.1 == $1.1 && $0.0.host < $1.0.host) }
-            .prefix(maximumSites).map(\.0))
+        let weighed: [(site: Site, weight: Double)] = byHost.values.map { (site: $0, weight: weight($0)) }
+        let ordered = weighed.sorted { left, right in
+            left.weight != right.weight ? left.weight > right.weight : left.site.host < right.site.host
+        }
+        return ordered.prefix(maximumSites).map(\.site)
     }
 
     /// Bound for ``sites``: enough for every short prefix's leader, a few kilobytes.
