@@ -133,8 +133,8 @@ struct TerminalComposer: View {
         .accessibilityIdentifier("terminal.composer.voice")
     }
 
-    /// The field and its send circle share one rounded glass container; the
-    /// circle rides the last line as the field grows (classic, iMessage).
+    /// The field and its send circle share one rounded field; the circle rides
+    /// the last line as the field grows (classic, iMessage).
     private var fieldContainer: some View {
         HStack(alignment: .bottom, spacing: 8) {
             ComposerTextView(
@@ -164,7 +164,9 @@ struct TerminalComposer: View {
         // rounded shape clips the cut lines at the corners too.
         .frame(minHeight: TerminalDockMetrics.control, alignment: .top)
         .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
-        .glassSurface(in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        // The one-line glass look at every height (`ComposerFieldSurface`): iOS 26's glass changes
+        // with the field's height.
+        .composerFieldSurface(cornerRadius: TerminalDockMetrics.fieldCornerRadius)
     }
 
     private var sendButton: some View {

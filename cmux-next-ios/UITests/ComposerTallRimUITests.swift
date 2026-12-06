@@ -111,7 +111,14 @@ final class ComposerTallRimUITests: XCTestCase {
         }
         Thread.sleep(forTimeInterval: 1.5)
         read("18-max-kbd-down")
-        judgeSteady(readings, surface: "terminal", look: look)
+        // iOS 26: the field draws one look at every height. iOS 27 keeps the system's glass, whose
+        // sides and fill stay put while its top highlight follows the shape (114 at one line, 88
+        // from ten on, iOS 27.2), so it is judged as Chief's is.
+        if #available(iOS 27.0, *) {
+            judge(readings, surface: "terminal", look: look)
+        } else {
+            judgeSteady(readings, surface: "terminal", look: look)
+        }
         // Leave no draft for the next launch.
         send.tap()
         Thread.sleep(forTimeInterval: 1)
