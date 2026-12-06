@@ -126,7 +126,10 @@ final class WorkspacesLargeTypeUITests: XCTestCase {
                 settle(1.5)
             }
             let shot = app.screenshot()
-            let top = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0
+            // Rows clear of the bar and of the pill, which a scrolled list runs under.
+            let bar = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0
+            let pill = app.descendants(matching: .any).matching(identifier: "connection.banner").firstMatch
+            let top = max(bar, pill.exists ? pill.frame.maxY : 0)
             let bottom = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY : app.frame.maxY
             let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row."))
                 .allElementsBoundByIndex
@@ -139,11 +142,13 @@ final class WorkspacesLargeTypeUITests: XCTestCase {
                     XCTFail("\(name): couldn't read the row \"\(title)\"")
                     continue
                 }
-                let read = lines.map { $0.lowercased().replacingOccurrences(of: " ", with: "") }
+                // A word is whole when one line, in any of its readings, holds it: a word split across
+                // two lines is in no line's reading.
+                let read = lines.flatMap { $0 }.map { $0.lowercased().replacingOccurrences(of: " ", with: "") }
                 let broken = Self.wrapWords(title).filter { word in !read.contains { $0.contains(word.lowercased()) } }
-                attachImage(crop, "\(name)-row-\(title)")
+                attachImage(crop, "\(name)-row-\(title.replacingOccurrences(of: ".", with: "_"))")
                 if !broken.isEmpty {
-                    XCTFail("\(name): \"\(title)\" is split inside \(broken); its row reads \(lines)")
+                    XCTFail("\(name): \"\(title)\" is split inside \(broken); its row reads \(lines.compactMap(\.first))")
                 }
             }
         }
@@ -233,13 +238,16 @@ final class WorkspacesLargeTypeUITests: XCTestCase {
         return UIImage(cgImage: try XCTUnwrap(cg.cropping(to: pixels)), scale: image.scale, orientation: .up)
     }
 
-    /// Text in an image, one string per line Vision reads.
-    private static func text(in image: UIImage) throws -> [String] {
+    /// Text in an image, one string per line Vision reads, with its other readings of that line.
+    /// English only: left to guess, Vision read the bold "cmux" as the Cyrillic "стих".
+    private static func text(in image: UIImage) throws -> [[String]] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US"]
+        request.automaticallyDetectsLanguage = false
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: try XCTUnwrap(image.cgImage)).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        return (request.results ?? []).map { $0.topCandidates(3).map(\.string) }.filter { !$0.isEmpty }
     }
 
     private func settle(_ seconds: TimeInterval) {
