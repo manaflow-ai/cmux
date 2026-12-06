@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47673004612",
+  "recorded_at": "2026-12-06T17:17:58Z",
+  "reason": "cmux-tui b2733c610bc4 changes the image's cmux-tui (pinned 1613f3f1e479)",
+  "dry_run": false,
+  "cmux_tui": "b2733c610bc434c0b147c875fffa9f8f0ceab14d",
+  "fixes": [
+    {
+      "sha": "70e35bf3b03ba5f13a4c1226a042b8dd3af82d15",
+      "mergedAt": "2026-12-06T16:07:00Z",
+      "subject": "notices: read crates.io crates from the source cache by Cargo.lock checksum, count every source (#75849)"
+    },
+    {
+      "sha": "a2bb008f44b7abb9a95542d4bf67c066d13b6afb",
+      "mergedAt": "2026-12-06T08:02:26-08:00",
+      "subject": "acpmux and daemon: serve a paired iPhone as the Mac app's own pane (pairing is the only gate) (#75573)"
+    },
+    {
+      "sha": "99e1694ea86a8add2363954407ff5a45603e315d",
+      "mergedAt": "2026-12-06T15:24:33Z",
+      "subject": "cmux-host: close Cloud links on the platform pausing mark (#74338)"
+    },
+    {
+      "sha": "a38483acb9092a536768736e26fcb08f4e09d2c7",
+      "mergedAt": "2026-12-06T07:18:28-08:00",
+      "subject": "acpmux: bless the ABI surface for read grants and the chat page's includeReplies/turnOpener (api-compat base red) (#75815)"
+    },
+    {
+      "sha": "ef80ab718cd8879d486956d084d311083b3e4640",
+      "mergedAt": "2026-12-06T07:16:36-08:00",
+      "subject": "cmux-tui: machine resize's chat notice is a cmux_process child (spawn-owner base red) (#75437)"
+    },
+    {
+      "sha": "fe7b9004ff8130b6969d1381d7fcaa85ab375f28",
+      "mergedAt": "2026-12-06T14:42:23Z",
+      "subject": "github.pulls: say the real reason a read is refused, in one short line (#75273)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T17:17:58Z",
+    "snapshot_id": "sh-6b653f9f5ff5421785823c28b822df0d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47673004612): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "20ba241e4841de66dbf7aa6e3b1d7cbc5a449f8a",
+    "image": "cloud-native-auto-b2733c61-47673004612-1",
+    "revision": "ci-47673004612-1",
+    "at": "2026-12-06T17:17:58Z"
+  },
+  "rolled_back": false
+}
