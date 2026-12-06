@@ -15,7 +15,15 @@
 // - Reads hydrate L1 in a single batched readonly transaction when a chat or older window arrives.
 
 import type { MdBlock } from "./markdownModel";
-import type { RowHeight } from "./keptLayouts";
+export type RowHeight = {
+  width: number;
+  height: number;
+  edge?: boolean;
+  scale?: number;
+  open?: boolean;
+  version?: number;
+  actions?: boolean;
+};
 
 export const RENDER_CACHE_SCHEMA = "v1";
 const DB_NAME = "cmux.turnRenderCache.v1";

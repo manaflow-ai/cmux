@@ -176,6 +176,11 @@ key = "cmux.acpmux.addedGitHubRepos.v1"
 
 [[storage_key]]
 key = "cmux.acpmux.anchoredList"
+retired = "the legacy anchored-list transcript engine toggle was removed when ChatTimeline replaced all three legacy transcript engines; losing the dev flag costs no user work"
+
+[[storage_key]]
+key = "cmux.acpmux.tanstackVirtual"
+retired = "the legacy experimental TanStackTranscript toggle was removed when ChatTimeline became the sole transcript engine; losing the dev flag costs no user work"
 
 [[storage_key]]
 key = "cmux.acpmux.tanstackVirtual"
@@ -203,6 +208,7 @@ key = "cmux.acpmux.harnessProfiles.v1"
 
 [[storage_key]]
 key = "cmux.acpmux.jumpUpIdle"
+retired = "the legacy idle-hide timer setting for JumpUp was removed with the legacy transcript shell; the clean ChatTimeline jump controls stay stateless and losing the flag costs no user work"
 
 [[storage_key]]
 key = "cmux.acpmux.lastChips"
@@ -344,6 +350,7 @@ key = "cmux.agentPane.newChatMode.v1"
 
 [[storage_key]]
 key = "cmux.agentPane.promptTops.v1"
+retired = "the legacy pretext prompt-offset cache was removed with @chenglou/pretext; ChatTimeline measures rows live via TanStack Virtual and losing the cache costs no user work"
 
 [[storage_key]]
 key = "cmux.agentPane.railCountOffset.v1"

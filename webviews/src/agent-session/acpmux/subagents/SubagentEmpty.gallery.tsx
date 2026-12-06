@@ -62,8 +62,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/subagents/subagentOwnLog.ts#subagentPaneView",
   ],
   load: () =>
-    import("../App").then(
-      ({ VirtualTranscript }) =>
+    import("../timeline/ChatTimeline").then(({ ChatTimeline }) =>
         function GallerySubagent(props: Props) {
           const group: AcpmuxRow = {
             id: "group",
@@ -92,7 +91,7 @@ export default componentEntry<Props>({
             : childView("reviewer", [group], props.populated ? { reviewer: [reply] } : {}, new Set())!;
           return (
             <div className="acpmux-main" style={{ height: "100%", position: "relative" }}>
-              <VirtualTranscript
+              <ChatTimeline
                 rows={rows}
                 loading={props.pending === "loading"}
                 sessionId="gallery-child"

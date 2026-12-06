@@ -4,12 +4,12 @@
 // 2026-11-22: "there are a lot of these possible compound movement situations, esp with folds, that i
 // think we can watch for and map out harder to have more cohesive animations."
 //
-// The pane is the real VirtualTranscript over a chat's history, followed at its latest row, with a
+// The pane is the real ChatTimeline over a chat's history, followed at its latest row, with a
 // stand-in for the docked composer: a card whose prompt field grows on the composer's own growth
 // event (composer/fieldGrowth.ts), and a queue card the stack can bring. Every case plays on timers,
 // as a socket's events land, and names the step its event starts in (EVENT_STEP).
 import { useState } from "react";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 import type { AcpmuxRow } from "../model";
 import { CARD_EMPTY, scriptedHistory } from "./scriptedTurn";
 import { turnView } from "./turns";
@@ -56,7 +56,7 @@ export function CompoundPane({
       <div className="acpmux-main" data-dock="float">
         <div className="acpmux-stage">
           <header className="acpmux-header" />
-          <VirtualTranscript
+          <ChatTimeline
             rows={turnView(now.rows, expanded, { working: now.working })}
             sessionId={sessionId}
             working={now.working}

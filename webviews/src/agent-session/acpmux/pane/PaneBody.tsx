@@ -110,7 +110,7 @@ import { pullRequestActionPrompt } from "../header/pullRequestActionPrompt";
 import type { EvacuateState } from "../place/placeModel";
 import type { EvacuateActions } from "../place/usePlace";
 import { openOfferChat } from "../rows/rowActions";
-import { VirtualTranscript } from "../VirtualTranscript";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 import { SpareRehearsal } from "../spareRehearsal";
 import { LiveTreePill } from "../header/LiveTreePill";
 import { chatMenuHasRows } from "./chatMenu";
@@ -1366,7 +1366,7 @@ export function drawPaneBody({
                   : undefined
               }
               transcript={(replayed) => (
-                <VirtualTranscript
+                <ChatTimeline
                   // The replayed rows fold into turns as the live chat's do (turnViewFrom above):
                   // raw, a turn's tool calls sit in activity rows the transcript draws no line for.
                   rows={turnView(replayed.rows, folds, {

@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture chats, not shipped UI.
 // The chat simulator's browser lane (src/agent-session/acpmux/sim/README.md): the same run as
 // `bun scripts/chat-sim.ts` (the pane's reducer, turn view and layout on virtual time), drawn at every
-// step by the real VirtualTranscript with the pane's CSS, and probed by the rows' drawn boxes
+// step by the real ChatTimeline with the pane's CSS, and probed by the rows' drawn boxes
 // (`.acpmux-row[data-row-id]`), so rule (a) reads the gaps the reader sees and rule (b) the folds the
 // stack draws. `window.__chatSim.run(name)` plays a scenario (or `replay`, the sanitized fixture) and
 // returns the result without its per-step trace (`traces` keeps the steps that broke a rule).
@@ -13,7 +13,7 @@
 import { useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
+import { ChatTimeline } from "../../src/agent-session/acpmux/timeline/ChatTimeline";
 import type { EventRecord } from "../../src/agent-session/acpmux/direct";
 import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
 import { playbackAt, playbackWindow } from "../../src/agent-session/acpmux/sim/playback";
@@ -61,7 +61,7 @@ function Pane() {
       <div className="acpmux-main" data-dock="float">
         <div className="acpmux-stage">
           <header className="acpmux-header" />
-          <VirtualTranscript
+          <ChatTimeline
             rows={state.rows as AcpmuxRow[]}
             sessionId={sessionId}
             working={state.working}

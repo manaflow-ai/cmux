@@ -1,0 +1,91 @@
+/* Clean pretext-free chat timeline layout layered directly on cmux's design tokens. */
+.ui-message-scroller {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.ui-message-scroller-viewport.acpmux-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  scroll-padding-bottom: var(--acpmux-dock-space, 0px);
+}
+
+.ui-message-scroller-content.acpmux-thread {
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Row vertical rhythm owned strictly by CSS bottom margin on each row — zero JS layout math or pretext.
+   Using margin-bottom (rather than padding-bottom) keeps article.acpmux-row's bounding box equal to its
+   content while preserving exact inter-row gaps for focus rings, box trackers, and scroll benchmarks. */
+.acpmux-thread > .acpmux-row {
+  position: absolute;
+  left: calc(var(--cv-inset) + var(--cv-lead) - var(--cv-lead-outset));
+  right: var(--cv-inset-end, var(--cv-inset));
+  box-sizing: border-box;
+  margin-top: 0;
+  margin-left: 0;
+  margin-right: 0;
+  margin-bottom: var(--grid-gap-block);
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  contain: layout style;
+}
+
+.acpmux-thread > .acpmux-row[data-row-gap="none"] {
+  margin-bottom: 0;
+}
+
+.acpmux-thread > .acpmux-row[data-row-gap="footer"] {
+  margin-bottom: var(--grid-gap-footer);
+}
+
+.acpmux-thread > .acpmux-row[data-row-gap="run"] {
+  margin-bottom: var(--grid-gap-run);
+}
+
+.acpmux-thread > .acpmux-row[data-row-gap="block"] {
+  margin-bottom: var(--grid-gap-block);
+}
+
+.acpmux-thread > .acpmux-row[data-row-gap="turn"] {
+  margin-bottom: var(--grid-gap-turn);
+}
+
+/* Composable shadcn-style chat primitives styled strictly with cmux tokens. */
+.ui-chat-marker {
+  width: 100%;
+}
+
+.ui-chat-trace-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-fixed-1);
+  border: 0;
+  background: transparent;
+  color: var(--agent-muted);
+  font: inherit;
+}
+
+.ui-chat-trace-panel {
+  min-width: 0;
+}
+
+.acpmux-timeline-corner {
+  position: absolute;
+  top: var(--ds-space-fixed-2);
+  right: var(--ds-space-fixed-3);
+  z-index: var(--layer-sticky);
+  pointer-events: auto;
+}

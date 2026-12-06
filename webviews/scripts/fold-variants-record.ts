@@ -519,8 +519,7 @@ if (import.meta.main) {
   const scenario = fixture
     ? `url:/node_modules/.fold-fixtures/${path.basename(fixture)}`
     : (value("--scenario") ?? "big-claude-turn");
-  const { TURN_END_LOOKS } = await import("../src/agent-session/acpmux/conversation/turnEndFold");
-  const looks = value("--looks")?.split(",") ?? [...TURN_END_LOOKS];
+  const looks = value("--looks")?.split(",") ?? ["fade"];
   if (fixture) {
     const { copyFileSync } = await import("node:fs");
     mkdirSync(path.join(webviews, "node_modules/.fold-fixtures"), { recursive: true });

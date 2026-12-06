@@ -1,12 +1,12 @@
 // l10n-allow-file: gallery fixtures for the Jump to latest slot.
-// The theme slot `chat.jumpToBottom` (schemas/theme/slots.json) in the real button (VirtualTranscript.tsx
+// The theme slot `chat.jumpToBottom` (schemas/theme/slots.json) in the real button (ChatTimeline.tsx
 // JumpToLatest), over a few lines of text so the glass has something to bend: each built-in variant
 // chosen through the theme look's `slots` map, idle and while the agent works, the still frame under
 // Reduce Motion / static status indicators, and the two fallbacks (an id no variant has, a variant that
 // throws), both drawing the default arrow in its place. Press the button to see a variant's dip.
 import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
-import { JumpToLatest } from "../../agent-session/acpmux/VirtualTranscript";
+import { JumpToLatest } from "../../agent-session/acpmux/timeline/ChatTimeline";
 import { configureThemeSlots, registerSlotVariant } from "../registry";
 import { jumpToBottomSlot } from "./index";
 

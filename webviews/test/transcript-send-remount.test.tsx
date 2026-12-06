@@ -49,7 +49,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act, useEffect } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -91,7 +91,7 @@ test("sending keeps existing transcript rows mounted and does not redraw them", 
   const render = (rows: AcpmuxRow[], sends: number) =>
     act(async () => {
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           registry={registry}
           sessionId="session-1"
@@ -134,7 +134,7 @@ test("an optimistic prompt keeps its DOM node and position through echo and turn
   const render = (rows: AcpmuxRow[]) =>
     act(async () => {
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           registry={registry}
           sessionId="session-1"

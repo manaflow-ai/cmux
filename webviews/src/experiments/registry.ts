@@ -52,7 +52,6 @@ import { threadMinimapWave } from "../agent-session/acpmux/threadMinimap/wave.ex
 import { threadMinimapIncoming } from "../agent-session/acpmux/threadMinimap/incoming.experiment";
 import { threadMinimapReplies } from "../agent-session/acpmux/threadMinimap/replies.experiment";
 import { threadMinimapCard } from "../agent-session/acpmux/threadMinimap/card.experiment";
-import { chatMinimapPlaceholder } from "../agent-session/acpmux/chatMinimap/placeholder.experiment";
 import { codeActionsLook } from "../agent-session/acpmux/conversation/codeActions.experiment";
 import { startedSessionCards } from "../agent-session/acpmux/started/startedSessions.experiment";
 import { agentDotGrid } from "../agent-session/acpmux/dotGrid/agentDotGrid.experiment";
@@ -198,7 +197,6 @@ export const EXPERIMENTS: readonly Experiment[] = [
   threadMinimapIncoming,
   threadMinimapReplies,
   threadMinimapCard,
-  chatMinimapPlaceholder,
   codeActionsLook,
   turnErrorCard,
   settingsAskCard,

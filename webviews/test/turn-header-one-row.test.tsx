@@ -58,7 +58,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
 const { SubsessionContext, SubsessionStore } = await import("../src/agent-session/acpmux/subagents/subsessions");
 
@@ -173,7 +173,7 @@ test("the transcript keeps the header's element from the running turn to the end
   const draw = async (rows: AcpmuxRow[]) => {
     await act(async () => {
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           registry={registry}
           sessionId="turn-header-one-row"

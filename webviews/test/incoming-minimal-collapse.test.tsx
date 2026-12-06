@@ -156,30 +156,3 @@ test("the reader's toggle opens the panel at full ink in one frame and fades it 
     Object.assign(foldMotion, motion);
   }
 });
-
-test("a closed message estimates as its line in either mode; one opened in this chat as its whole panel", async () => {
-  const { layoutConversation } = await import("../src/agent-session/acpmux/model");
-  const { setMessageOpened } = await import("../src/agent-session/acpmux/conversation/incomingOpened");
-  const long = Array.from({ length: 14 }, (_, index) => `Line ${index + 1} of the landing report.`).join("\n");
-  const row = {
-    id: "estimate-1",
-    version: 1,
-    at: 0,
-    kind: "user",
-    text: long,
-    incoming: { kind: "message", message: { name: "grid-lane", text: long, raw: long } },
-  };
-  const height = (sessionId: string) =>
-    layoutConversation([row] as never, 720, new Map(), undefined, undefined, undefined, sessionId).heights[0]!;
-  const normal = height("chat-a");
-  setChatDisplay({ [MINIMAL_MODE_KEY]: true });
-  try {
-    expect(height("chat-a")).toBe(normal);
-    setMessageOpened("chat-a", "estimate-1", true);
-    // Opened: the whole text, its fourteen lines; another chat's row of the same id stays closed.
-    expect(height("chat-a")).toBeGreaterThan(normal + 13 * 16);
-    expect(height("chat-b")).toBe(normal);
-  } finally {
-    setMessageOpened("chat-a", "estimate-1", false);
-  }
-});

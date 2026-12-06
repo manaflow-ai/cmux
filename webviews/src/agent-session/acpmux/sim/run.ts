@@ -7,32 +7,48 @@
 //
 // No DOM needed: runs under plain `bun`, scales to 10k+ rows (past `rowsInTraceUpTo` the trace holds probes only).
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
-import { preserveScrollAnchorTop } from "../conversation/scrollAnchor";
 import { turnViewFrom, type TurnView } from "../conversation/turns";
-import {
-  layoutConversation,
-  type AcpmuxRow,
-  type AcpmuxSnapshot,
-  type ConversationLayout,
-  rowFrameKey,
-} from "../model";
+import { type AcpmuxRow, type AcpmuxSnapshot, rowFrameKey } from "../model";
+import { estimateRowHeight, rowGapKind, type RowGapKind } from "../timeline/rowSpacing";
 import { acpmuxSendCall } from "../conversation/acpmuxSends";
-import {
-  MARK_STEP,
-  ROW_GAP_LOOKS,
-  ownMessagesJoin,
-  TRANSCRIPT_BLOCK_GAP,
-  TRANSCRIPT_FOOTER_GAP,
-  TRANSCRIPT_TURN_GAP,
-  transcriptGap,
-  TRANSCRIPT_RUN_GAP,
-} from "../transcriptGrid";
 import { STARTED_LINE_NAMES, withSubagentLines, type DoneLineCache } from "../subagents/runningTray";
 import { SUBAGENT_STARTED } from "../subagents/subagentRows";
 import { subagentNamed } from "../subagents/subsessions";
 import { checkIntegrity, opensTurn as integrityTurnOpens, type IntegrityRule } from "./integrity";
 import { continuesTurn } from "../turnStart";
 import type { SimScenario, SimStep } from "./script";
+
+const GAP_PX: Record<RowGapKind, number> = { none: 0, footer: 6, run: 10, block: 16, turn: 32 };
+const TRANSCRIPT_BLOCK_GAP = GAP_PX.block;
+const TRANSCRIPT_FOOTER_GAP = GAP_PX.footer;
+const TRANSCRIPT_TURN_GAP = GAP_PX.turn;
+const TRANSCRIPT_RUN_GAP = GAP_PX.run;
+
+type SimLayout = {
+  tops: Float64Array;
+  heights: Float64Array;
+  gaps: Float64Array;
+  totalHeight: number;
+};
+
+function simLayout(rows: readonly AcpmuxRow[]): SimLayout {
+  const tops = new Float64Array(rows.length);
+  const heights = new Float64Array(rows.length);
+  const gaps = new Float64Array(rows.length);
+  let y = 0;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    const prev = i > 0 ? rows[i - 1] : undefined;
+    const gap = prev ? GAP_PX[rowGapKind(prev, row)] : 0;
+    const h = row.incoming?.kind === "hidden" || row.kind === "sessionStart" ? 0 : estimateRowHeight(row);
+    gaps[i] = gap;
+    if (h > 0) y += gap;
+    tops[i] = y;
+    heights[i] = h;
+    y += h;
+  }
+  return { tops, heights, gaps, totalHeight: y };
+}
 
 /** One drawn row as a probe sees it. */
 export type RowProbe = {
@@ -266,7 +282,7 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
   let working = false;
   let workingSince: number | undefined;
   let last: TurnView | undefined;
-  let previous: { rows: readonly AcpmuxRow[]; layout: ConversationLayout } | undefined;
+  let previous: { rows: readonly AcpmuxRow[]; layout: SimLayout } | undefined;
   let prevRows: readonly AcpmuxRow[] = [];
   let prevProbeAt: (RowProbe | undefined)[] = [];
   const headAt = new Map<number, number>();
@@ -288,10 +304,10 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
   // Open folds as one object for the whole run, as App.tsx keeps `folds`: a fresh set each step reads as a fold change and reshapes every turn.
   let folds = new Set<string>();
 
-  let current: { rows: readonly AcpmuxRow[]; layout: ConversationLayout } | undefined;
+  let current: { rows: readonly AcpmuxRow[]; layout: SimLayout } | undefined;
   let shaped = 0;
   // Churn: the last checked layout, and since when (virtual ms) each row has been drawn.
-  let prevLayout: ConversationLayout | undefined;
+  let prevLayout: SimLayout | undefined;
   const drawnSince = new Map<string, number>();
   const shifts: ShiftEvent[] = [];
   const flashes: FlashEvent[] = [];
@@ -344,7 +360,7 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
     shaped = view === last ? 0 : view.rows.length - (view.reusedRows ?? 0);
     last = view;
     const rows = view.rows;
-    const layout = layoutConversation(rows, width, cache, LINE, undefined, previous);
+    const layout = simLayout(rows);
     previous = { rows, layout };
     current = { rows, layout };
     return rows;
@@ -394,8 +410,7 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
         probe.message = message;
         let aboveAt = at - 1;
         while (aboveAt >= 0 && layout.heights[aboveAt] === 0) aboveAt -= 1;
-        if (aboveAt >= 0 && layout.marks)
-          probe.toolGap = transcriptGap(layout.marks[aboveAt]!, MARK_STEP) * (layout.scale ?? 1);
+        if (aboveAt >= 0) probe.toolGap = GAP_PX[rowGapKind(rows[aboveAt]!, row)];
       }
       // The turn's head: its header line, or the first row under its opening row. A person's steer before the turn drew anything stacks under the prompt (compact-steer), so it is not the head; the header under it is.
       const personSteer = continuesTurn(row) && !row.incoming && !row.received;
@@ -466,13 +481,8 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
       // A turn's head under its opener: the block gap under a person's prompt; under another agent's line, the gap "Worked for" has under any one-line row (transcriptGrid.ts ROW_GAP_LOOKS.shipped.workedAfterLine, #48591).
       // A person's steer right under their prompt joins it as one group, a footer gap apart (transcriptGrid.ts ownMessagesJoin, #61546; Leo, 2026-11-27: "potentially we can just stick the
       // steered together").
-      const ownGroup =
-        probe.kind === "user" && above.kind === "user" && !probe.incoming && !above.received && ownMessagesJoin();
-      const headWant = ownGroup
-        ? TRANSCRIPT_FOOTER_GAP
-        : above.received
-          ? ROW_GAP_LOOKS.shipped.workedAfterLine
-          : TRANSCRIPT_BLOCK_GAP;
+      const ownGroup = probe.kind === "user" && above.kind === "user" && !probe.incoming && !above.received;
+      const headWant = ownGroup ? TRANSCRIPT_FOOTER_GAP : above.received ? TRANSCRIPT_RUN_GAP : TRANSCRIPT_BLOCK_GAP;
       if (probe.head && above.opens && gap < headWant - 0.5)
         flag(
           "a-head-gap",
@@ -610,15 +620,11 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
     }
     // A prepend (including the first turn's date line appearing after an hour) moves document coordinates; VirtualTranscript keeps the first visible row at its viewport position. Probe from the top so a change below it still registers.
     const scrollCorrection =
-      prevLayout && rows[0]?.id !== prevRows[0]?.id
-        ? (preserveScrollAnchorTop({
-            oldLayout: prevLayout,
-            newLayout: layout,
-            oldRows: prevRows,
-            newRows: rows,
-            liveTop: 0,
-            anchorTop: 0,
-          }) ?? 0)
+      prevLayout && rows[0]?.id !== prevRows[0]?.id && prevRows[0]
+        ? (() => {
+            const idx = rows.findIndex((r) => r.id === prevRows[0]!.id);
+            return idx >= 0 ? layout.tops[idx]! - prevLayout.tops[0]! : 0;
+          })()
         : 0;
     const ownTurn = (row: AcpmuxRow) => rowTurn.get(row.id) ?? 0;
     const lines = new Map<string, string>();
@@ -714,7 +720,7 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
       const phase: ShiftEvent["phase"] = /^(turn_end|turn_result|status ready)$/.test(step.label)
         ? "turn-end"
         : "mid-turn";
-      const drawnAt = (lay: ConversationLayout | undefined, at: number) => (lay ? (lay.heights[at] ?? 0) > 0 : false);
+      const drawnAt = (lay: SimLayout | undefined, at: number) => (lay ? (lay.heights[at] ?? 0) > 0 : false);
       const was = new Map<string, { top: number; height: number; kind: string }>();
       for (let at = stable; at < prevRows.length; at += 1)
         if (drawnAt(prevLayout, at))

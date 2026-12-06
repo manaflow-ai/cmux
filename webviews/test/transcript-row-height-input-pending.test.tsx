@@ -88,7 +88,7 @@ dom.window.HTMLElement.prototype.getClientRects = function (this: HTMLElement) {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 afterAll(async () => {
@@ -114,7 +114,7 @@ async function growLastAnswer(inputPending: boolean, height: number) {
   try {
     await act(async () =>
       root.render(
-        <VirtualTranscript rows={turnView(turns, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
+        <ChatTimeline rows={turnView(turns, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
       ),
     );
     await act(nextFrame);
@@ -184,7 +184,7 @@ test("a followed row whose height moves under its placement is placed at most th
   try {
     await act(async () =>
       root.render(
-        <VirtualTranscript rows={turnView(turns, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
+        <ChatTimeline rows={turnView(turns, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
       ),
     );
     await act(nextFrame);

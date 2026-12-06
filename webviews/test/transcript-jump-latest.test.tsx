@@ -59,7 +59,7 @@ dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { FOLLOW_BOTTOM_DEADBAND_PX } = await import("../src/agent-session/acpmux/virtualTranscriptModel");
 
 afterAll(async () => {
@@ -67,7 +67,7 @@ afterAll(async () => {
 });
 
 const row = (id: string, kind: string, text?: string): AcpmuxRow => ({ id, kind, text, version: 1, at: 1 });
-// 14 turns, with t1's tall answer: a cold open lays a chat this long out whole on its first frame (VirtualTranscript.tsx
+// 14 turns, with t1's tall answer: a cold open lays a chat this long out whole on its first frame (ChatTimeline.tsx
 // `coldOpenRoughAbove`; a longer one opens its history at rough heights, laid out whole a frame later).
 // Each reply-only turn draws its Worked for line (turns.ts `holdsHeader`, #51896), so 30 turns crossed that
 // line, and these tests read the chat's end and place the reader on its first frame.
@@ -86,7 +86,7 @@ test("a stale queued latest frame reports the live parked state to its parent", 
   const onFollowingChange = (following: boolean) => changes.push(following);
   const draw = (shown: AcpmuxRow[]) =>
     root.render(
-      <VirtualTranscript
+      <ChatTimeline
         rows={shown}
         jumpButton
         onToggleActivity={() => {}}
@@ -130,7 +130,7 @@ test("a parked reader's processed or non-upward input does not double-apply a ro
     const probe = createRoot(host);
     await act(async () =>
       probe.render(
-        <VirtualTranscript rows={turnView(shown, expanded)} onToggleActivity={() => {}} expanded={expanded} />,
+        <ChatTimeline rows={turnView(shown, expanded)} onToggleActivity={() => {}} expanded={expanded} />,
       ),
     );
     const height = parseFloat(host.querySelector<HTMLElement>(".acpmux-spacer")!.style.height);
@@ -151,7 +151,7 @@ test("a parked reader's processed or non-upward input does not double-apply a ro
     const root = createRoot(dom.window.document.getElementById("root")!);
     const draw = (shown: AcpmuxRow[]) =>
       root.render(
-        <VirtualTranscript rows={turnView(shown, expanded)} onToggleActivity={() => {}} expanded={expanded} />,
+        <ChatTimeline rows={turnView(shown, expanded)} onToggleActivity={() => {}} expanded={expanded} />,
       );
     try {
       await act(async () => draw(tall));
@@ -195,7 +195,7 @@ test("scrolled up, a static button above the composer jumps to the latest messag
   const rows = turnView(turns, new Set());
   const render = (working: boolean) =>
     root.render(
-      <VirtualTranscript rows={rows} working={working} jumpButton onToggleActivity={() => {}} expanded={new Set()} />,
+      <ChatTimeline rows={rows} working={working} jumpButton onToggleActivity={() => {}} expanded={new Set()} />,
     );
   try {
     await act(async () => render(false));
@@ -247,7 +247,7 @@ test("scrolled up, a static button above the composer jumps to the latest messag
     expect(button()?.dataset.shown).toBe("");
     await act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={turnView(turns.slice(0, 3), new Set())}
           jumpButton
           onToggleActivity={() => {}}
@@ -269,7 +269,7 @@ test("once shown, the button stays shown back inside its distance and hides only
   const rows = turnView(turns, new Set());
   try {
     await act(async () =>
-      root.render(<VirtualTranscript rows={rows} jumpButton onToggleActivity={() => {}} expanded={new Set()} />),
+      root.render(<ChatTimeline rows={rows} jumpButton onToggleActivity={() => {}} expanded={new Set()} />),
     );
     const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
     const latest = scrollerEnd(scroller);
@@ -313,7 +313,7 @@ test("the transcript tells its pane when Jump to latest shows and hides, so the 
   try {
     await act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           jumpButton
           onJumpShownChange={(shown: boolean) => reports.push(shown)}
@@ -358,7 +358,7 @@ test("a keyboard jump hands focus to the composer instead of losing it with the 
   try {
     await act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           jumpButton
           focusComposer={() => composer.focus()}
@@ -418,7 +418,7 @@ test("Jump up draws only under its on arm; off, Jump to latest stands alone", as
     try {
       await act(async () =>
         root.render(
-          <VirtualTranscript
+          <ChatTimeline
             rows={turnView(turns, new Set())}
             jumpButton
             onToggleActivity={() => {}}

@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures for the thinking look.
 // The thinking look's settings (thinkingLook.ts), off by default, on the real shimmer (ShimmerText.tsx on
-// its cadence controller) and the real Jump to latest button (VirtualTranscript.tsx JumpToLatest): the
+// its cadence controller) and the real Jump to latest button (ChatTimeline.tsx JumpToLatest): the
 // running line, a running tool row under it and the button while the agent works. `default` is what
 // cmux ships (the one-second pass every four seconds, the band half the line, the arrow); `claude` is the
 // Claude look's values (a continuous eased pass every 1250 ms, an 80 px band, the working dots on the
@@ -8,7 +8,7 @@
 // and `slow` compare two other paces; `reduced-motion` is the still frame of the Claude look.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { JumpToLatest } from "../VirtualTranscript";
+import { JumpToLatest } from "../timeline/ChatTimeline";
 import { LiveShimmer } from "./LiveShimmer";
 import { RowShimmer } from "./ShimmerText";
 import { Thinking } from "./Thinking";

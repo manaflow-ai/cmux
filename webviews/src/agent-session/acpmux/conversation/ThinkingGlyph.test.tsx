@@ -10,7 +10,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { Thinking } from "./Thinking";
-import { JumpToLatest } from "../VirtualTranscript";
+import { JumpToLatest } from "../timeline/ChatTimeline";
 import { setChatDisplay } from "../chatDisplay";
 import {
   resolveThinkingLook,

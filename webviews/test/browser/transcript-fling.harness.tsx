@@ -4,7 +4,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
+import { ChatTimeline } from "../../src/agent-session/acpmux/timeline/ChatTimeline";
 import { createAcpmuxDebug, type AcpmuxDebug } from "../../src/agent-session/acpmux/debug";
 import * as acpmuxPerfModule from "../../src/agent-session/acpmux/perf";
 import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
@@ -175,7 +175,7 @@ function Transcript() {
   (window as unknown as { __showOlder: (shown: boolean) => void }).__showOlder = setOlder;
   show = setRows;
   return (
-    <VirtualTranscript
+    <ChatTimeline
       rows={batch ? rows : shapeRows(shaping, drawn, shaped, older ? [olderRow, ...rows] : rows, expanded)}
       registry={batch ? batchRegistry : undefined}
       sessionId="session-1"

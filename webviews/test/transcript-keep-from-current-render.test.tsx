@@ -56,7 +56,7 @@ installJsdomScroller(dom.window as never, () => VIEWPORT);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await settleReact();
@@ -92,7 +92,7 @@ function mount() {
     current = props.rows;
     return act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           sessionId={props.sessionId}
           rows={props.rows}
           sends={props.sends ?? 0}

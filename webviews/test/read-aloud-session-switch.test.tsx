@@ -68,7 +68,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -93,7 +93,7 @@ test("switching the chat to another session stops reading the answer aloud", asy
   const root = createRoot(dom.window.document.getElementById("root")!);
   const show = (sessionId: string, rows: AcpmuxRow[]) =>
     root.render(
-      <VirtualTranscript
+      <ChatTimeline
         rows={turnView(rows, new Set())}
         sessionId={sessionId}
         onToggleActivity={() => {}}

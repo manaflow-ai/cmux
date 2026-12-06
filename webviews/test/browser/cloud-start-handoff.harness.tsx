@@ -1,12 +1,12 @@
 // l10n-allow-file: test fixture prompt, not shipped UI.
 // A Cloud start's view and the chat that takes its place (cmux#55540), each drawn as the pane draws it:
 // CloudStartView in the stage under the header (PaneBody.tsx `cloudStartShown`), and the started chat's
-// first turn (the prompt and its running Thinking line) in the real VirtualTranscript, over the same
+// first turn (the prompt and its running Thinking line) in the real ChatTimeline, over the same
 // docked composer. cloud-start-handoff-browser.test.ts shows one, then the other (`__handoff.show`), and
 // reads where the prompt's bubble and the status line sit in each.
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
+import { ChatTimeline } from "../../src/agent-session/acpmux/timeline/ChatTimeline";
 import { CloudStartView } from "../../src/agent-session/acpmux/CloudStartView";
 import type { CloudStartProgress } from "../../src/agent-session/acpmux/cloudStartProgress";
 import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
@@ -50,7 +50,7 @@ const draw = () =>
           {shown === "start" ? (
             <CloudStartView start={start} />
           ) : (
-            <VirtualTranscript
+            <ChatTimeline
               rows={turnViewFrom(raw, new Set(), { working: true, agentFamily: "claude" }).rows}
               sessionId="handoff"
               working

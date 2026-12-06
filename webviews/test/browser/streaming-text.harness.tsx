@@ -1,5 +1,5 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
-// A streaming reply as the agent pane draws it (App.tsx): the real VirtualTranscript over a chat's
+// A streaming reply as the agent pane draws it (App.tsx): the real ChatTimeline over a chat's
 // history, with a stand-in for the bottom stack laid over its foot (bottomStack.css) as the docked
 // composer is, after the first send (the strip's 46 px placeholder over a one-line card). A long
 // Markdown reply arrives in deltas on timers, as a socket's do, at Claude's cadence (16 characters
@@ -20,7 +20,7 @@ import { spans, untimedFrame } from "./streaming-text.clock";
 import { useState } from "react";
 import { FileRenderer, File as PierreFile } from "@pierre/diffs";
 import { createRoot } from "react-dom/client";
-import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
+import { ChatTimeline } from "../../src/agent-session/acpmux/timeline/ChatTimeline";
 import { saveSnapshot } from "../../src/agent-session/acpmux/snapshotCache";
 import { loadHighlightedCode } from "../../src/agent-session/acpmux/conversation/codeBlockModel";
 import { nextFrame } from "../../src/agent-session/acpmux/direct";
@@ -171,7 +171,7 @@ function Pane() {
       <div className="acpmux-main" data-dock="float">
         <div className="acpmux-stage">
           <header className="acpmux-header" />
-          <VirtualTranscript
+          <ChatTimeline
             rows={turnView(state.rows, expanded, { working: state.working }).filter((row) => lineBelow || !row.below)}
             sessionId="streaming-text"
             working={state.working}

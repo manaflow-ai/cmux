@@ -49,7 +49,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { translate } = await import("../src/agent-session/acpmux/i18n");
 
 afterAll(async () => {
@@ -69,7 +69,7 @@ test("Resume on the transcript row sends agent_pair_resume once, through chat.ag
   const root = createRoot(dom.window.document.getElementById("root")!);
   try {
     await act(async () =>
-      root.render(<VirtualTranscript rows={pairRows(rows())} onToggleActivity={() => {}} expanded={new Set()} />),
+      root.render(<ChatTimeline rows={pairRows(rows())} onToggleActivity={() => {}} expanded={new Set()} />),
     );
     const resume = [...dom.window.document.querySelectorAll("button")].find(
       (button) => button.textContent === translate("agentPair.resume"),

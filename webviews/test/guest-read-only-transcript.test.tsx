@@ -46,7 +46,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
 const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
 const { translate } = await import("../src/agent-session/acpmux/i18n");
@@ -208,7 +208,7 @@ async function draw(readOnly: boolean) {
   await act(async () =>
     root.render(
       <TurnActionsContext.Provider value={ownerActions}>
-        <VirtualTranscript
+        <ChatTimeline
           rows={ROWS}
           sessionId="guest-chat"
           expanded={new Set()}

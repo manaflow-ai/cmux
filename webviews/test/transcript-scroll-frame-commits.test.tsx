@@ -53,7 +53,7 @@ installJsdomScroller(dom.window as never, () => VIEWPORT);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { acpmuxPerf } = await import("../src/agent-session/acpmux/perf");
 
 afterAll(async () => {
@@ -82,7 +82,7 @@ test("a slow scroll mid-chat renders the transcript only when what it draws chan
   const rows = turnView(turns, new Set());
   try {
     await act(async () =>
-      root.render(<VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={new Set()} />),
+      root.render(<ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={new Set()} />),
     );
     const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
     // The reader scrolls up into the middle of the chat: following ends, the rows there mount.

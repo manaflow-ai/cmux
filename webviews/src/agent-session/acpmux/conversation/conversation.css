@@ -2448,7 +2448,6 @@ pre.cv-math-source {
 }
 .acpmux-scroll {
   scroll-padding-bottom: var(--acpmux-dock-space, 0px);
-  overscroll-behavior-y: contain;
   font-family: var(--cv-font);
   font-size: var(--cv-font-size);
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
@@ -2498,23 +2497,11 @@ pre.cv-math-source {
 .acpmux-main[data-asks] .acpmux-scroll {
   margin-bottom: 0;
 }
-/* The spacer is the scroller's extent, which a followed view's offset is set against in the same
-   frame: under Reduce Motion's 0.01ms transitions (shared/desktop.css) it kept its old height for
-   that frame, and the offset clamped short of the end and stayed there. */
-.acpmux-spacer {
-  transition: none;
-  /* A row's entrance (`cv-enter`) slides it up 4px into place; its translate must not make the
-     scroller taller than the layout, or a view at its end rests 2-4px short of it until the motion
-     ends (transcript-pinned-bottom). The 4px falls in the row's own bottom padding. */
-  overflow-y: clip;
-}
-/* The thread is drawn up by a followed view's composer growth (VirtualTranscript `lift`) in the frame
-   the card grows: under Reduce Motion's 0.01ms transitions it would keep its old position for that
-   frame, with the latest row under the card. */
+/* The thread moves without CSS transitions so follow/scroll writes land in one frame. */
 .acpmux-thread {
   transition: none;
 }
-/* The transcript's loading marks (VirtualTranscript.tsx, cmux#48605): the chat's own while its rows are
+/* The transcript's loading marks (cmux#48605): the chat's own while its rows are
    read with none to show, in the view's middle, and the older history's just above the first loaded row.
    Neither takes a click or a scroll from the rows. */
 .acpmux-transcript-loading,
@@ -2529,15 +2516,6 @@ pre.cv-math-source {
 .acpmux-transcript-loading {
   inset-block: 0;
 }
-/* A short cut chat waiting for the fill read that says whether it rests at the top or foot
-   (transcript/openHold.ts): placed and measured out of sight, over inline settle/fade opacity. */
-.acpmux-scroll[data-open-hold] {
-  opacity: 0 !important;
-}
-/* Hidden until initial scroll position is applied on open/switch (shadcn MessageScroller). */
-.acpmux-scroll[data-pending-scroll] {
-  visibility: hidden;
-}
 .acpmux-older-loading {
   height: 32px;
 }
@@ -2550,124 +2528,14 @@ pre.cv-math-source {
   color: var(--agent-muted);
   pointer-events: none;
 }
-/* The stand-ins' layer (conversation/standIns.ts): at the thread's place, under it, its children empty
-   boxes with no class that a row rule could match. */
-.acpmux-stand-ins {
-  position: absolute;
-  inset: 0 0 auto;
-  pointer-events: none;
-}
 /* --cv-inset-end: the column's end, moved in while the computer use live preview shows beside it
    (computerUse/computerUsePreview.css). */
 /* --cv-lead tucks the rows to the composer's +; under 298 px of content the composer card reaches
    8 px past the column (composerLocation.css --acpmux-composer-narrow-outset), and its + with it
-   (--cv-lead-outset, declared on the transcript above).
-   No custom property is declared on a row: one declared there (this outset was) gives each row a
-   custom property set of its own instead of the one it inherits, and WebKit styled every row and
-   the elements in it about twice as slowly. A fling mounts a viewport of rows a frame and the
-   transcript measures them in the same commit, so that one declaration was about half of a fling
-   frame's React time (82 cloned rows, 1,203 elements, WebKit: 36-42 ms to insert, style and lay
-   out with it, 18-26 ms without; bench/transcript-scroll-frame.bench.ts). */
+   (--cv-lead-outset, declared on the transcript above). */
 .acpmux-row {
   left: calc(var(--cv-inset) + var(--cv-lead) - var(--cv-lead-outset));
   right: var(--cv-inset-end, var(--cv-inset));
-}
-/* `cmux.acpmux.rowInsetPx` (transcript/RowInsetPx.ts, off by default): the column's insets on the thread,
-   once, not on each row. The rule above leaves a calc tree in each row's computed style (after
-   substitution three copies of the column's max()/clamp() over 100%, a percentage until layout; a
-   20k-row x2 grow held 15.7k blink::CalculationValues, about 370k nodes, 19.6 MB), and a width change
-   lays out each row against it. With the flag the thread is the column (its start pulled out by the
-   narrow pane's outset), the rows sit --cv-lead in from its padding edge, a px length with no
-   percentage, and nothing about a row changes with the width but its box. The thread's left padding
-   is the outset, so a flowing thread (a live drag, below) keeps its rows' content box at the column
-   as before. Same boxes in every column state (test/row-inset-px-parity.browser.test.ts). */
-.acpmux-spacer[data-row-inset-px] > .acpmux-thread {
-  left: calc(var(--cv-inset) - var(--cv-lead-outset));
-  right: var(--cv-inset-end, var(--cv-inset));
-  padding-left: var(--cv-lead-outset);
-  padding-right: 0;
-}
-.acpmux-spacer[data-row-inset-px] > .acpmux-thread:not(.acpmux-thread--flow) > .acpmux-row {
-  left: var(--cv-lead);
-  right: 0;
-}
-.acpmux-spacer[data-row-inset-px] > .acpmux-stand-ins {
-  left: var(--cv-inset);
-  right: var(--cv-inset-end, var(--cv-inset));
-}
-/* A live drag (a pane divider or window edge) flows the mounted rows (VirtualTranscript FLOW_CLASS):
-   they leave their placed tops and sit in normal flow, each with the gap under it as a margin, so
-   the browser rewraps them at each width in its own layout pass, as it does a web page. Anchored at
-   the first mounted row's top (--acpmux-flow-start, the padding above it) unless the view follows
-   the latest row. The rows are placed again once the width holds.
-   The gap is a length the transcript writes on each mounted row as the rows start to flow
-   (--acpmux-flow-gap, VirtualTranscript `anchorFlow`; 0 on the last one). It does not inherit: a
-   write styles the row alone, not what it holds. No rule here reads a row's place among its
-   siblings (:last-child and the like): such a rule makes the page style the row before a new one
-   again each time a row arrives, drag or no drag. */
-@property --acpmux-flow-gap {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-.acpmux-thread.acpmux-thread--flow {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  box-sizing: border-box;
-  padding-top: var(--acpmux-flow-start, 0px);
-  padding-bottom: 0;
-}
-/* A view that follows the latest row: the box ends where that row rests when the chat fills the
-   view (--acpmux-flow-end), and the rows hang from its end, so rows too tall for it go up past its
-   top, as a scroll to the end shows them. Two struts place rows that leave it free room, with no
-   read of a row: the one above takes that room first, up to the first row's place in a chat the
-   view holds whole (--acpmux-flow-start; the box's own length, so no room is left, while older
-   rows are unmounted above), and the one under takes the rest. Neither is a child, so the rows keep their
-   order; only a strut's size changes with the rows'. */
-.acpmux-thread.acpmux-thread--flow-end {
-  justify-content: flex-end;
-  height: var(--acpmux-flow-end);
-  padding-top: 0;
-}
-.acpmux-thread.acpmux-thread--flow-end::before {
-  content: "";
-  flex: 0 1 var(--acpmux-flow-start, 100%);
-  min-height: 0;
-}
-.acpmux-thread.acpmux-thread--flow-end::after {
-  content: "";
-  flex: 1 0 0px;
-}
-.acpmux-thread--flow > .acpmux-row {
-  position: relative;
-  flex: none;
-  top: auto !important;
-  right: auto;
-  left: auto;
-  /* The tuck in flow: the thread's padding is the column, so 100% here is the column's width. */
-  --cv-lead-flow-outset: clamp(0px, calc((297.5px - 100%) * 1000), 8px);
-  margin-left: calc(var(--cv-lead) - var(--cv-lead-flow-outset));
-  margin-top: 0 !important;
-  margin-bottom: var(--acpmux-flow-gap);
-}
-.acpmux-row__gap {
-  position: absolute;
-  z-index: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 0;
-  /* Inherit the actual row padding: step rows and live lines use smaller or zero gaps. */
-  padding-bottom: inherit;
-  pointer-events: auto;
-  background: transparent;
-}
-/* RowFrame keeps this wrapper around newly arrived user/assistant content so the measured article
-   remains unchanged. Preserve the direct flex-item sizing of `.cv-user` and `.cv-incoming`. */
-.acpmux-row__message-presentation {
-  flex: 1;
-  min-width: 0;
 }
 /* Keyboard transcript selection uses a roving article tab stop. The fill is deliberately on the
    row rather than the prose so a range remains visible while its rows virtualize in and out. */

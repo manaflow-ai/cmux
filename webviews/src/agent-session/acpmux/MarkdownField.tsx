@@ -43,7 +43,6 @@ import { followActionsWidth, flashThumbOnLength } from "./composerScrollLane";
 import { followTextCenter } from "./composerTextCenter";
 import { caretInView } from "./composer/caretInView";
 import { frameCaretScroll } from "./composer/frameCaretScroll";
-import { fieldGrowth } from "./composer/fieldGrowth";
 import { commandEdit, setSlashNames, slashTokensPlugin, slashTriggerAt } from "./composer/slashTokens";
 import {
   emojiEdit,
@@ -93,7 +92,7 @@ import { baseKeymap, chainCommands, lift, selectAll } from "@milkdown/kit/prose/
 import { closeHistory, redo, redoDepth, undo, undoDepth } from "@milkdown/kit/prose/history";
 import { undoInputRule } from "@milkdown/kit/prose/inputrules";
 import { keymap } from "@milkdown/kit/prose/keymap";
-import { liftListItem, splitListItem } from "@milkdown/kit/prose/schema-list";
+import { splitListItem, liftListItem } from "@milkdown/kit/prose/schema-list";
 import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import { Fragment, type Node as ProseNode, Slice } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
@@ -1833,8 +1832,6 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         .use($prose(() => caretInView(FADE_BAND_PX)))
         // A typed key's caret scroll lays the field out in the key's frame, not in its task.
         .use($prose(() => frameCaretScroll()))
-        // The field's height moves to its text's on one motion; a value from outside lands at once.
-        .use($prose(() => fieldGrowth(() => applyingValue.current)))
         .use(blockKeys)
         .use(boundedCommonmark)
         .use(gfm)

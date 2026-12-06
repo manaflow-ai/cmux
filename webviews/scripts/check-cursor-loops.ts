@@ -17,7 +17,6 @@ const ACPMUX = "agent-session/acpmux";
 /// The files the rule reads, under src/: single files, and directories read whole.
 export const LOOP_FILES = [
   `${ACPMUX}/direct.ts`,
-  `${ACPMUX}/placedHeightIndex.ts`,
   `${ACPMUX}/tailCache.ts`,
   `${ACPMUX}/conversation/turns.ts`,
 ];

@@ -64,14 +64,14 @@ dom.window.HTMLElement.prototype.animate = function (keyframes: unknown) {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
 const row = (id: string, kind: string, text?: string): AcpmuxRow => ({ id, kind, text, version: 1, at: 1 });
-// 24 turns: a cold open lays a chat this long out whole on its first frame (VirtualTranscript.tsx
+// 24 turns: a cold open lays a chat this long out whole on its first frame (ChatTimeline.tsx
 // `coldOpenRoughAbove`; a longer one opens its history at rough heights, laid out whole a frame later).
 // Each reply-only turn draws its Worked for line (turns.ts `holdsHeader`, #51896), so 30 turns crossed that
 // line, and these tests read the chat's end and place the reader on its first frame.
@@ -92,7 +92,7 @@ test("a resized chat at its latest message stays there in the same frame, withou
   try {
     await act(async () =>
       root.render(
-        <VirtualTranscript rows={turnView(turns, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
+        <ChatTimeline rows={turnView(turns, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
       ),
     );
     expect(scroller().scrollTop).toBe(latest());
@@ -123,7 +123,7 @@ test("content shrinking after downward input keeps following the next reply grow
   const render = async (rows: AcpmuxRow[]) =>
     await act(async () =>
       root.render(
-        <VirtualTranscript rows={turnView(rows, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
+        <ChatTimeline rows={turnView(rows, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
       ),
     );
   const shorter = turns.slice(0, -3);

@@ -43,7 +43,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-const { layoutScrollTop } = await import("../src/agent-session/acpmux/conversation/scrollCoordinates");
+const layoutScrollTop = (scroller: HTMLElement) => scroller.scrollTop;
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.
@@ -53,7 +53,7 @@ installJsdomScroller(dom.window as never, () => VIEWPORT);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline: VirtualTranscript } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { SCROLL_ANCHOR_SETTLE_MS } = await import("../src/agent-session/acpmux/virtualTranscriptModel");
 
 afterAll(async () => {

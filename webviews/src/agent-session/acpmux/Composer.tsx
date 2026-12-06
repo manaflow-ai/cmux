@@ -195,9 +195,6 @@ import { composerFooterControls } from "./composer/footerControls.experiment";
 import { composerEmptyHeight } from "./composer/emptyHeight.experiment";
 // Composer look climbs' arms (composer/*.experiment.ts): gallery-only; default arms add nothing.
 import "./composerClimbs.css";
-import { keepSendOrigins, noteSendOrigins } from "./conversation/sendMorph";
-import { playUnpop } from "./conversation/unpopMorph";
-import { sendTucks, tuckContent, tuckSent } from "./conversation/sendTuck";
 import { shouldScrollToBottomAfterSend } from "./sendScrollSetting";
 import { peerLink, type PeerLink } from "./peerLink";
 import type { EmojiTrigger } from "./emojiShortcodes";
@@ -1374,8 +1371,6 @@ function ComposerFrame({
     if (!field.current?.type(next)) {
       writeText(next, next.length);
     }
-    // A queued prompt taken back morphs into the field (unpopMorph.ts).
-    playUnpop(composerBox.current);
     if (restoredAttachments.length)
       setAttachments((current) => {
         const others = current.filter((attachment) => !restoredAttachments.some((back) => back.id === attachment.id));
@@ -2312,16 +2307,6 @@ function ComposerFrame({
     if (sentDoneWhen !== undefined) marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
     // A browser pick's crop goes after the words as an image (designSelection.ts annotationShots).
     const sent = [...marked.attachments, ...annotationShots(sentAnnotations)];
-    // What the composer draws of the prompt as it goes becomes the sent message from the latest row (conversation/sendMorph.ts).
-    noteSendOrigins(sent, composerBox.current);
-    // Sent away from the transcript's latest row, it waterfalls over the composer and tucks behind it.
-    const following = transcriptFollowing?.() ?? true;
-    const tucks = sendTucks({
-      following,
-      ridesToLatest: shouldScrollToBottomAfterSend(scrollToBottomOnSend, following),
-    });
-    // Its copy is the prompt as sent: a later send clears a composer that may hold the next draft.
-    const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
     // `/customize …` and `/try …` go as the ask they stand for (customizeCommand.ts, appTryCommand.ts).
     const taken = onSend(
       withAnnotations(customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text, sentAnnotations),
@@ -2329,11 +2314,9 @@ function ComposerFrame({
       steer,
       kept,
     );
-    if (taken === false || taken instanceof Promise) keepSendOrigins();
     if (taken === false) return false;
     const written = field.current?.value() ?? "";
     const clear = (rest = "") => {
-      if (tuck) tuckSent(composerBox.current, tuck);
       const went = new Set(sent.map((attachment) => attachment.id));
       box.current?.sent(went);
       setAttachments((current) => current.filter((attachment) => !went.has(attachment.id)));

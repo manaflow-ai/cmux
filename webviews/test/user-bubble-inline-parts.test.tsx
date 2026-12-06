@@ -580,10 +580,7 @@ try {
       await act(async () => setComposerSettings({ attachmentView: "inline" }));
     });
   }
-  // The row's estimate (model.ts inlinePromptHeight) flows a placed prompt's attachments as this CSS
-  // lays them out: inline blocks on the text's `pre-wrap` line, each with the margins the estimate
-  // adds, an image at the size UserBubble.tsx gives it, and a file at the shared chip's box.
-  test("inline: attachments flow on the text's line with the margins the row's estimate adds", async () => {
+  test("inline: attachments flow on the text's line with preserved box sizing", async () => {
     clearImageEntries();
     resetTranscriptDisclosure();
     await act(async () => setComposerSettings({ attachmentView: "inline" }));
@@ -595,7 +592,6 @@ try {
         { kind: "file", name: "a.csv", uri: "file:///tmp/a.csv", size: 12, placed: true },
       ]),
     );
-    const { INLINE_ATTACHMENT_MARGIN, INLINE_FILE_CHIP } = await import("../src/agent-session/acpmux/model");
     const style = (selector: string) => dom.window.getComputedStyle(host.querySelector(selector)!);
     expect(style("[data-inline-content]").whiteSpace).toBe("pre-wrap");
     for (const selector of [
@@ -603,44 +599,17 @@ try {
       "[data-inline-content] .cv-user__inline-file",
     ]) {
       const box = style(selector);
-      // Placed in the text, an image tile and a file chip both sit on the line where they were put; the
-      // tile is a flex box and its image's button a block, so no font descent sits under the thumbnail
-      // when its image loads (conversation.css; the placeholder's box holds).
       expect(box.display).toBe(selector.endsWith("inline-image") ? "inline-flex" : "inline-block");
       expect(box.verticalAlign).toBe("middle");
       if (selector.endsWith("image"))
         expect(style("[data-inline-content] .cv-user__inline-image > button").display).toBe("block");
-      expect([box.marginTop, box.marginBottom, box.marginLeft, box.marginRight]).toEqual(
-        [
-          INLINE_ATTACHMENT_MARGIN.y,
-          INLINE_ATTACHMENT_MARGIN.y,
-          INLINE_ATTACHMENT_MARGIN.x,
-          INLINE_ATTACHMENT_MARGIN.x,
-        ].map((px) => `${px}px`),
-      );
     }
-    expect(style("[data-inline-content] .cv-user__inline-file").maxWidth).toBe(
-      `min(${INLINE_FILE_CHIP.maxWidth}px, 72vw)`,
-    );
-    // The image's box: its own shape at most SENT_IMAGE_MAX_WIDTH wide and SENT_IMAGE_HEIGHT tall
-    // (userBubbleModel.ts sentImageSize): the 1600 x 400 image is width-bound.
     const { sentImageSize } = await import("../src/agent-session/acpmux/conversation/userBubbleModel");
     const drawn = sentImageSize({ width: 1600, height: 400 });
     expect(drawn.width / drawn.height).toBe(4);
     const img = host.querySelector<HTMLImageElement>("[data-inline-content] img")!;
     expect(img.style.width).toBe(`${drawn.width}px`);
     expect(img.style.aspectRatio.replace(/\s/g, "")).toBe(`${drawn.width}/${drawn.height}`);
-    // The chip's own box (composerAttachments.css `.acpmux-file-chip`): its height, sides and gap.
-    const chip = readFileSync(
-      new URL("../src/agent-session/acpmux/composerAttachments.css", import.meta.url),
-      "utf8",
-    ).match(/\n\.acpmux-file-chip \{([^}]*)\}/)![1]!;
-    expect(chip).toContain(`--acpmux-file-chip-gap: ${INLINE_FILE_CHIP.gap}px;`);
-    expect(chip).toContain(`height: ${INLINE_FILE_CHIP.height}px;`);
-    // #66225 moved the side padding onto the fixed-spacing token; the estimate still adds its px.
-    expect(INLINE_FILE_CHIP.side).toBe(8);
-    expect(chip).toContain("padding: 0 var(--ds-space-fixed-2);");
-    expect(chip).toContain(`max-width: min(${INLINE_FILE_CHIP.maxWidth}px, 72vw);`);
   });
 } finally {
   afterAll(async () => {

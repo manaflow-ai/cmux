@@ -4,7 +4,7 @@
 // like the jump, the jolt is a bit too jarring ... the way the messages actually stream through ...
 // can be made a lot smoother ... what is satisfying at 120 hertz? That's what we want to aim at."
 //
-// The real VirtualTranscript over a chat's history, followed at its latest row, with a stand-in for
+// The real ChatTimeline over a chat's history, followed at its latest row, with a stand-in for
 // the docked composer over its foot (as streaming-text.harness.tsx draws it). `run()` plays one
 // scripted turn on timers, as a socket's events land: the reader sends (the composer's card shrinks
 // from three lines to one in the same commit, `sends` counts one), acpmux's echo brings the prompt's
@@ -21,7 +21,7 @@
 import "./frameClock";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
+import { ChatTimeline } from "../../src/agent-session/acpmux/timeline/ChatTimeline";
 import { loadHighlightedCode } from "../../src/agent-session/acpmux/conversation/codeBlockModel";
 import { nextFrame } from "../../src/agent-session/acpmux/direct";
 import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
@@ -92,7 +92,7 @@ function Pane() {
       <div className="acpmux-main" data-dock="float">
         <div className="acpmux-stage">
           <header className="acpmux-header" />
-          <VirtualTranscript
+          <ChatTimeline
             rows={turnView(state.rows, expanded, { working: state.working, agentFamily })}
             sessionId="send-stream-motion"
             working={state.working}

@@ -42,7 +42,6 @@ import { RemoveGlyph } from "./RemoveGlyph";
 import { revealControls } from "../../../ui/revealCover";
 import "../../../ui/motion/motion.css";
 import { AttachmentPreviewBoundary } from "./AttachmentPreviewBoundary";
-import { chipRef } from "../conversation/sendMorph";
 import { PasteLoadingMark } from "./pasteLoading";
 import { PASTE_LOADING_CLASS, usePasteLoadingLook } from "./pasteLoadingLook";
 import { intl } from "../../../ui/intl";
@@ -170,9 +169,6 @@ export function AttachmentStrip({
           key={attachment.id}
           className="acpmux-attachment-slot"
           data-attachment-index={index}
-          // Where its chip is when the prompt goes: sent from the latest row, it moves from there
-          // to its slot in the message (conversation/sendMorph.ts).
-          ref={chipRef(attachment.id)}
           data-dragging={reorder.dragging === attachment.id || undefined}
         >
           <AttachmentChip

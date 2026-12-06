@@ -53,7 +53,7 @@ dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLEle
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { PaneBoundary } = await import("../src/agent-session/acpmux/PaneBoundary");
 const { saveSnapshot, emptySnapshot } = await import("../src/agent-session/acpmux/snapshotCache");
 const SNAPSHOT_KEY = "cmux.acpmux.snapshot";
@@ -89,7 +89,7 @@ const Card = ({ row }: { row: AcpmuxRow }) => {
   return <p className="tool-card">{row.text}</p>;
 };
 const registry = { user: Plain, assistant: Plain, tool: Card } as unknown as Parameters<
-  typeof VirtualTranscript
+  typeof ChatTimeline
 >[0]["registry"];
 
 test("a row that throws draws as one note line and every other row draws", async () => {
@@ -100,7 +100,7 @@ test("a row that throws draws as one note line and every other row draws", async
     act(async () =>
       root.render(
         <PaneBoundary>
-          <VirtualTranscript
+          <ChatTimeline
             rows={[row("u1", "user", { text: "Question" }), card, row("a1", "assistant", { text: "Answer" })]}
             working={false}
             registry={registry}

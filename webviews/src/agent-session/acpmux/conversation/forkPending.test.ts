@@ -19,7 +19,7 @@ afterAll(async () => {
   dom.window.close();
 });
 
-type Row = { id: string; kind: string; text?: string };
+type Row = { id: string; kind: string; text?: string; modelSwitch?: unknown };
 type Shown = { rows: Row[]; forkPending?: { since: number } };
 
 /// A client whose fork waits for `answer`, and every request it sent besides.

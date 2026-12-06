@@ -115,7 +115,7 @@ win.cmuxAcpmuxActions = new Proxy({}, { get: (_, name) => spy(`actions.${String(
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { GuestPage, loadGuestTranscript } = await import("../src/agent-session/guest/GuestPage");
 // The transcript is its own chunk (GuestTranscript.tsx); load it once so the room's frames draw at once.
 await loadGuestTranscript();
@@ -386,7 +386,7 @@ test("a read-only transcript over every owner row kind reaches no host and no ow
   await act(async () =>
     root.render(
       <OwnerProviders>
-        <VirtualTranscript
+        <ChatTimeline
           rows={ROWS}
           sessionId="guest-chat"
           expanded={new Set(["activity-17"])}

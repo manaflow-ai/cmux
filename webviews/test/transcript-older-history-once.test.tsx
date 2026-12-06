@@ -78,7 +78,7 @@ dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLEle
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -113,7 +113,7 @@ test("a streaming reply near the top asks for the older page once, and the next 
   const draw = async () =>
     act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={turnView([...history, reply], new Set(), { working: true, now: at })}
           working
           onToggleActivity={() => {}}
@@ -168,7 +168,7 @@ test.each(
   const draw = () =>
     act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           streams={list === "anchored"}
           rows={history}
           onToggleActivity={() => {}}
@@ -255,7 +255,7 @@ test.each(["shipped", "anchored"] as const)(
     try {
       await act(async () =>
         root.render(
-          <VirtualTranscript
+          <ChatTimeline
             streams={list === "anchored"}
             rows={history}
             onToggleActivity={() => {}}

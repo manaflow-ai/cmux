@@ -19,7 +19,6 @@ import { isBrowserPick } from "./browserPickModel";
 import { isUIPick } from "./uiPickModel";
 import { pastedSize } from "./textAttachmentCardModel";
 import { RemoveGlyph } from "./RemoveGlyph";
-import { chipRef } from "../conversation/sendMorph";
 
 /// An attachment as the text shows it: the strip's own chip (attachmentIntake.tsx AttachmentChip), with
 /// its preview, open, play and × (which takes it out of the prompt); a file still being read spins
@@ -192,7 +191,6 @@ export const InlineChip = memo(function InlineChip({
       className="acpmux-md-inline-chip"
       data-state="ready"
       data-chip="strip"
-      ref={chipRef(id)}
       {...(loaded && !pictured ? { "data-loaded": "" } : {})}
     >
       <AttachmentChip

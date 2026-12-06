@@ -249,7 +249,7 @@ async function streamedRows(count: number): Promise<AcpmuxRow[]> {
 /// What the transcript mounts for the turn's rows, followed at its end as the open chat is.
 async function mounted(rows: AcpmuxRow[]) {
   const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-  const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+  const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
   // Since #50987 a running turn's calls draw under a closed "Working for", one live line; the reader who
   // opened it sees every card, the case this bounds. Since #66575 each message sent mid-turn folds the stretch
   // before it into its own "Worked for" and the turn goes on under the latest one, so this coordinator's cards
@@ -263,7 +263,7 @@ async function mounted(rows: AcpmuxRow[]) {
   const root = createRoot(host);
   try {
     await act(async () =>
-      root.render(<VirtualTranscript rows={shown} working onToggleActivity={() => {}} expanded={expanded} />),
+      root.render(<ChatTimeline rows={shown} working onToggleActivity={() => {}} expanded={expanded} />),
     );
     // The follow pass and the deferred warm rows settle over a few frames; how many depends on the runner's
     // load, so the count is read once the mounted elements hold still for a few frames.
@@ -300,7 +300,7 @@ async function mounted(rows: AcpmuxRow[]) {
 }
 
 // From 10k records on, the turn's running Agent cards take more room than the window and the history it mounts
-// above it (VirtualTranscript HISTORY_VIEWPORTS), so twice the records must mount no more.
+// above it (ChatTimeline HISTORY_VIEWPORTS), so twice the records must mount no more.
 test("a coordinator's open turn mounts as many elements at 20k records as at 10k", async () => {
   const at10k = await mounted(await streamedRows(10_000));
   const at20k = await mounted(await streamedRows(20_000));

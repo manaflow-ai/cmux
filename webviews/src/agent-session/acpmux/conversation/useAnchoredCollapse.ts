@@ -21,11 +21,11 @@
 //   {collapse.present && <div {...collapse.bodyProps}>…</div>}
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { foldMs, useFold } from "./fold";
-import { ANCHORED_COLLAPSE_EVENT, FOLD_SETTLE_MS } from "./foldAnchor";
 import { scrollListBy } from "./motionOwner";
 import { foldPlays } from "./transcriptView";
 
-export { ANCHORED_COLLAPSE_EVENT };
+export const ANCHORED_COLLAPSE_EVENT = "acpmux-anchored-collapse";
+const FOLD_SETTLE_MS = 260;
 
 export type AnchoredCollapseOptions = {
   /// The first state when the hook holds it (uncontrolled).

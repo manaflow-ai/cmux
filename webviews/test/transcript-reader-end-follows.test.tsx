@@ -56,7 +56,7 @@ installJsdomScroller(dom.window as never, () => VIEWPORT);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await settleReact();
@@ -68,7 +68,7 @@ afterAll(async () => {
 });
 
 const row = (id: string, kind: string, text?: string): AcpmuxRow => ({ id, kind, text, version: 1, at: 1 });
-// 24 turns: a cold open lays a chat this long out whole on its first frame (VirtualTranscript.tsx
+// 24 turns: a cold open lays a chat this long out whole on its first frame (ChatTimeline.tsx
 // `coldOpenRoughAbove`; a longer one opens its history at rough heights, laid out whole a frame later).
 // Each reply-only turn draws its Worked for line (turns.ts `holdsHeader`, #51896), so 30 turns crossed that
 // line, and these tests read the chat's end and place the reader on its first frame.
@@ -84,14 +84,14 @@ test("a wheel down at the scroller's end follows the latest row again, with no s
   const rows = turnView(turns, new Set());
   const changes: boolean[] = [];
   // The shipped list's way to a view at the end that does not follow: only the reader's own downward input lets a
-  // scroll event follow again (VirtualTranscript `readerReachedBottom`). On the anchored list every scroll its engine
+  // scroll event follow again (ChatTimeline `readerReachedBottom`). On the anchored list every scroll its engine
   // did not write is the reader's, so that scroll to the end follows at once; the wheel down at the end is on both
   // lists in list/inputFeatures.test.tsx.
   dom.window.localStorage.setItem("cmux.acpmux.anchoredList", "0");
   try {
     await act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           onToggleActivity={() => {}}
           expanded={new Set()}

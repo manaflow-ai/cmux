@@ -78,7 +78,7 @@ dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLEle
 };
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -132,7 +132,7 @@ async function play(session: string, history: AcpmuxRow[], loadsOlder: boolean) 
   const draw = async () =>
     act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={[...history, prompt, live]}
           working={working}
           onToggleActivity={() => {}}

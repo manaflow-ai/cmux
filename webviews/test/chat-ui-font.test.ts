@@ -5,12 +5,7 @@
 // macos default, not inter") and the page sets nothing: desktop.css's `--font-ui` is already the system stack.
 import { expect, test } from "bun:test";
 import { chatDisplayVariables, chatMetrics, resolveChatDisplay } from "../src/agent-session/acpmux/chatDisplay";
-import {
-  CHAT_UI_FONT_KEY,
-  CHAT_UI_FONTS,
-  chatUiFontVariables,
-  chatUiTracking,
-} from "../src/agent-session/acpmux/chatUiFont";
+import { CHAT_UI_FONT_KEY, CHAT_UI_FONTS, chatUiFontVariables } from "../src/agent-session/acpmux/chatUiFont";
 
 test("unset or unknown, the interface font is the system font and the page sets no variable", () => {
   for (const raw of [{}, { [CHAT_UI_FONT_KEY]: "comic" }, { [CHAT_UI_FONT_KEY]: true }]) {
@@ -44,7 +39,6 @@ test("each other choice sets the face and its own tracking on the type scale", (
   expect(sans["--text-caption--letter-spacing"]).toBe("0.02em");
   expect(sans["--text-heading--letter-spacing"]).toBe("0.004em");
   expect(sans["--cv-tracking"]).toBe("0.015em");
-  expect(chatUiTracking("cmux-sans", "body")).toBeCloseTo(0.015);
   expect(chatUiFontVariables("hanken")["--text-body--letter-spacing"]).toBe("0em");
   // cmux Sans's personality cuts (Leo, 2026-11-19: "It just doesn't have that like pizzazz"): opt-in, each
   // its own bundled family at its own width's spacing, the reply text following the body step.

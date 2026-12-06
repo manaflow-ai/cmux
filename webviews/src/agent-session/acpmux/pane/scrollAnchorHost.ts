@@ -1,6 +1,6 @@
 import { holdWebSwap } from "../../../pages/shared/webSwap";
 import { callNative } from "../callNative";
-import { type ScrollAnchor } from "../VirtualTranscript";
+import { type ScrollAnchor } from "../timeline/ChatTimeline";
 
 /// Where chat `sessionId` rests, kept by its tab so a relaunch reopens it there (cx-6bgzj): the host
 /// knows the pane's tab and keeps the place under it (AgentPaneScrollAnchors.swift).

@@ -55,7 +55,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
 const { SubagentFold } = await import("../src/agent-session/acpmux/subagents/subagentFold");
 const { SubagentPaneContext, SubagentStopContext } =
@@ -82,7 +82,7 @@ async function openRows(fold: InstanceType<typeof SubagentFold>): Promise<string
   const root = createRoot(dom.window.document.getElementById("root")!);
   try {
     await act(async () =>
-      root.render(<VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={new Set()} />),
+      root.render(<ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={new Set()} />),
     );
     return [...dom.window.document.querySelectorAll(".cv-subagent")].map((row) => [
       row.querySelector(".cv-subagent__name")!.textContent!,
@@ -163,7 +163,7 @@ test("a running subagent has a stop button; an ended one has none", async () => 
     await act(async () =>
       root.render(
         <SubagentStopContext.Provider value={async (id) => void stopped.push(id)}>
-          <VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={new Set()} />
+          <ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={new Set()} />
         </SubagentStopContext.Provider>,
       ),
     );
@@ -194,7 +194,7 @@ test("stopping a subagent leaves its row closed; a refused stop says so and can 
       root.render(
         <SubagentPaneContext.Provider value={(id) => void opened.push(id)}>
           <SubagentStopContext.Provider value={stop}>
-            <VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={new Set()} />
+            <ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={new Set()} />
           </SubagentStopContext.Provider>
         </SubagentPaneContext.Provider>,
       ),

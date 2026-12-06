@@ -1,8 +1,9 @@
-// The chat's transcript as the agent pane lays it out (App.tsx): VirtualTranscript fills a fixed
+// The chat's transcript as the agent pane lays it out (App.tsx): ChatTimeline fills a fixed
 // height. The test hands it rows (`window.__showRows`), as a chat's snapshots do while a reply streams.
 import { useState } from "react";
 import { createRoot as createReactRoot } from "react-dom/client";
-import { VirtualTranscript, type ScrollAnchor } from "../../src/agent-session/acpmux/App";
+import { ChatTimeline } from "../../src/agent-session/acpmux/timeline/ChatTimeline";
+import { type ScrollAnchor } from "../../src/agent-session/acpmux/App";
 import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
 import { turnView } from "../../src/agent-session/acpmux/conversation/turns";
 // The pane's styles, as its dev entry loads them (acpmux/dev.tsx).
@@ -57,7 +58,7 @@ function Harness() {
     >
       <div className="acpmux-main" style={{ position: "relative", height: "100%", display: "flex" }}>
         <div className="acpmux-stage" style={{ position: "relative", height: "100%", flex: 1, display: "flex" }}>
-          <VirtualTranscript
+          <ChatTimeline
             rows={turnView(shown, expanded)}
             sessionId={sessionId}
             dock={bottomDock}

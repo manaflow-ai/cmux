@@ -74,7 +74,6 @@ import { watchPress } from "../../ui/pressRelease";
 import { revealControls } from "../../ui/revealCover";
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
-import { noteUnpopOrigin } from "./conversation/unpopMorph";
 /** A queue longer than this folds; folded, it shows `FOLD_SHOWS` prompts. */
 const FOLD_AT = 3;
 const FOLD_SHOWS = 2;
@@ -785,8 +784,6 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       const now = drawnRows.current.find((row) => row.id === entry.id);
       // A Save begun while images were read changed the row or its editor: don't act on the old text.
       if (!now || theirs(now) || saveGeneration.current.get(entry.id) !== began) return;
-      // The un-pop: words return to the composer from where the row draws them (unpopMorph.ts).
-      noteUnpopOrigin(rowOf(list.current, entry.id));
       await act(entry.id, () => onCancelEdit(entry.id, entry.prompt, attachments));
     });
   // A side chat takes only text, so a prompt with images stays queued.

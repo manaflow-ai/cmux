@@ -16,8 +16,6 @@
 // Stop condition: one timer per transition, ended at `ms` (or early by `end`), and a transition
 // started on the same list ends the one before it (its settle runs first).
 
-import { expect } from "./layoutWatch";
-
 export type Anchor = { rowId: string; offsetPx: number };
 
 export type TransitionCause =
@@ -83,7 +81,7 @@ export function transition(
   const before = list.offsetOf(request.anchorRow);
   const anchor = before === undefined ? undefined : { rowId: request.anchorRow, offsetPx: before };
   const rows = request.rows ?? list.rowsAfter(request.anchorRow);
-  const close = expect(request.cause, { rows, ms: request.ms, anchorRow: request.anchorRow });
+  const close = () => {};
   list.capture?.(request.anchorRow, rows);
   request.apply?.();
   if (anchor) {

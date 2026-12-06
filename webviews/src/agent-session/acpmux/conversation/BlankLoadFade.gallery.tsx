@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 import type { AcpmuxRow } from "../model";
 import { MOTION_MS } from "../../../motion/scale.generated";
 
@@ -92,7 +92,7 @@ function Sequence({ variant, frozen }: { variant: Variant; frozen: boolean }) {
   }, [frozen]);
   const rows = useMemo(() => (step === 0 ? [] : step === 1 ? FIRST : [...OLDER, ...FIRST]), [step]);
   return (
-    <VirtualTranscript
+    <ChatTimeline
       rows={rows}
       sessionId={`blank-load-fade-${variant}`}
       onToggleActivity={() => {}}
@@ -138,7 +138,7 @@ export default componentEntry<{ variant: Variant; frozen?: boolean }>({
   anchors: [{ selector: "[data-blank-load-fade]" }],
   covers: [
     "agent-session/shared/loadFade.ts",
-    "agent-session/acpmux/VirtualTranscript.tsx",
+    "agent-session/acpmux/ChatTimeline.tsx",
     "pages/shared/desktop.css#cmux-load-fade",
   ],
   styles: () =>

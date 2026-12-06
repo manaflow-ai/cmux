@@ -50,7 +50,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { translate } = await import("../src/agent-session/acpmux/i18n");
 
 afterAll(async () => {
@@ -75,7 +75,7 @@ test("Send now on a waiting steer asks queue_edit send_now for its promptId, and
   };
   const root = createRoot(dom.window.document.getElementById("root")!);
   const render = () =>
-    act(async () => root.render(<VirtualTranscript rows={rows()} onToggleActivity={() => {}} expanded={new Set()} />));
+    act(async () => root.render(<ChatTimeline rows={rows()} onToggleActivity={() => {}} expanded={new Set()} />));
   try {
     await render();
     const [sendNow, ...others] = sendNowButtons();

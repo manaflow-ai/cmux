@@ -1,7 +1,7 @@
 // l10n-allow-file: bench harness, not shipped UI.
 // The chat's transcript as the agent pane lays it out, over a long chat (longChat.ts), for
 // pane-resize-drag.bench.ts. The same mount as test/browser/transcript-fling.harness.tsx (the page
-// the transcript drag tests and transcript-resize-frame.bench.ts drive): VirtualTranscript with the
+// the transcript drag tests and transcript-resize-frame.bench.ts drive): ChatTimeline with the
 // pane's styles, its rows shaped by turnView as the pane shapes them, the thread minimap on. Only
 // the rows differ, so this page adds nothing to the fling harness, which it does not touch.
 //   window.__seedLong(turns)  replaces the chat with `turns` turns of longChat.ts
@@ -9,7 +9,7 @@
 /// <reference types="vite/client" />
 import { useLayoutEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
+import { ChatTimeline } from "../../src/agent-session/acpmux/timeline/ChatTimeline";
 import * as acpmuxPerfModule from "../../src/agent-session/acpmux/perf";
 import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
 import { turnView } from "../../src/agent-session/acpmux/conversation/turns";
@@ -69,7 +69,7 @@ function Transcript() {
     shapedCount = shaped.length;
   }, [shaped]);
   return (
-    <VirtualTranscript
+    <ChatTimeline
       rows={shaped}
       sessionId="pane-resize-drag"
       jumpButton

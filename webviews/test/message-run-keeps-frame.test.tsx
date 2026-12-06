@@ -66,7 +66,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
@@ -117,7 +117,7 @@ for (const fold of [undefined, "runs"] as const)
     const render = (rows: AcpmuxRow[]) =>
       act(async () => {
         root.render(
-          <VirtualTranscript
+          <ChatTimeline
             rows={rows}
             registry={defaultRegistry}
             sessionId={`message-run-frame-${fold ?? "default"}`}

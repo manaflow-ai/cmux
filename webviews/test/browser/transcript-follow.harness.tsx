@@ -1,8 +1,9 @@
-// The chat's transcript as the agent pane lays it out (App.tsx): VirtualTranscript fills a fixed
+// The chat's transcript as the agent pane lays it out (App.tsx): ChatTimeline fills a fixed
 // height. The test hands it rows (`window.__showRows`), as a chat's snapshots do while a reply streams.
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { VirtualTranscript, type ScrollAnchor } from "../../src/agent-session/acpmux/App";
+import { ChatTimeline } from "../../src/agent-session/acpmux/timeline/ChatTimeline";
+import { type ScrollAnchor } from "../../src/agent-session/acpmux/App";
 import { followTrace } from "../../src/agent-session/acpmux/followTrace";
 import { acpmuxPerf } from "../../src/agent-session/acpmux/perf";
 import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
@@ -129,7 +130,7 @@ const readerFor = (id: string) => {
 const draw = () =>
   view.render(
     <BackgroundTaskOutputContext.Provider value={readerFor(sessionId)}>
-      <VirtualTranscript
+      <ChatTimeline
         rows={rawRows ? shown : live ? turnView(shown, expanded, { working: true }) : turnView(shown, expanded)}
         sessionId={sessionId}
         onToggleActivity={(id) => {

@@ -12,7 +12,7 @@
 // at an arrival. The row's element itself is placed by `top` and `margin-top` alone, and an arrival
 // under it moves neither: so this counts the writes of the row's `style` attribute across an
 // arrival, with no drag, and wants none. The flow's gap is written by the transcript when the rows
-// start to flow (VirtualTranscript `anchorFlow`), which test/support/transcriptDragStays.ts covers
+// start to flow (ChatTimeline `anchorFlow`), which test/support/transcriptDragStays.ts covers
 // in both engines.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
@@ -60,7 +60,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
 
 afterAll(async () => {
@@ -103,7 +103,7 @@ for (const [name, before, arriving, gapMustChange] of [
     const render = (rows: readonly AcpmuxRow[]) =>
       act(async () => {
         root.render(
-          <VirtualTranscript
+          <ChatTimeline
             rows={[...rows]}
             registry={defaultRegistry}
             sessionId={`arrival-row-style-${name}`}

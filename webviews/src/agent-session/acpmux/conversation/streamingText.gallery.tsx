@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 import type { AcpmuxRow } from "../model";
 import { history, REPLY, schedule, type Cadence } from "./streamingTextFixture";
 import { turnView } from "./turns";
@@ -76,7 +76,7 @@ function StreamingTextGallery({ cadence }: { cadence: Cadence }) {
               {phase === "done" ? "Stream settled" : phase === "streaming" ? "Streaming" : "Ready"}
             </output>
           </header>
-          <VirtualTranscript
+          <ChatTimeline
             rows={turnView(rows, expanded, { working })}
             sessionId={`stream-text-${cadence}`}
             working={working}
@@ -140,7 +140,7 @@ export default componentEntry<{ cadence: Cadence }>({
     },
   },
   covers: [
-    "agent-session/acpmux/VirtualTranscript.tsx#VirtualTranscript",
+    "agent-session/acpmux/ChatTimeline.tsx#ChatTimeline",
     "agent-session/acpmux/conversation/RevealedMarkdown.tsx",
   ],
   load: async () => StreamingTextGallery,

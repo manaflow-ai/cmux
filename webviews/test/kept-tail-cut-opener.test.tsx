@@ -54,7 +54,7 @@ installJsdomScroller(dom.window as never, () => VIEWPORT);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { AcpmuxDirectClient } = await import("../src/agent-session/acpmux/direct");
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 const { hostTailOf, unpackStreamed } = await import("../src/agent-session/acpmux/tailCache");
@@ -166,7 +166,7 @@ for (const cut of CUTS) {
       // The reader rested on turn 2's prompt, the top of what the page had read, before the reload.
       await act(async () =>
         root.render(
-          <VirtualTranscript
+          <ChatTimeline
             rows={rows}
             openAt={{ rowId: `user-${promptSeq(2)}`, offset: 12 }}
             onToggleActivity={() => {}}

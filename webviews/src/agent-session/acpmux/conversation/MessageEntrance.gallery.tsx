@@ -3,7 +3,7 @@
 // compositor-only candidates stay here for comparison without changing layout.
 import { useMemo, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 import type { AcpmuxRow } from "../model";
 
 type Variant = "fade" | "scale" | "translate" | "scale-y";
@@ -44,7 +44,7 @@ function MessageEntranceGallery({ variant }: { variant: Variant }) {
         </button>
       </header>
       <div className="message-entrance-gallery__transcript">
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           sessionId={`message-entrance-${variant}`}
           onToggleActivity={() => {}}
@@ -65,7 +65,7 @@ export default componentEntry<{ variant: Variant }>({
   height: 560,
   anchors: [{ selector: "[data-message-entrance]" }],
   covers: [
-    "agent-session/acpmux/VirtualTranscript.tsx",
+    "agent-session/acpmux/ChatTimeline.tsx",
     "agent-session/acpmux/conversation/conversation.css#cv-message-enter",
   ],
   styles: () =>

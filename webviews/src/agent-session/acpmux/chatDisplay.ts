@@ -41,7 +41,6 @@ import { threadMinimapLayout } from "./threadMinimap/layout.experiment";
 import {
   CHAT_UI_FONT_KEY,
   chatUiFontVariables,
-  chatUiMeasureStack,
   DEFAULT_CHAT_UI_FONT,
   isChatUiFont,
   loadChatUiFont,
@@ -51,7 +50,6 @@ import {
   applyChatFontFaces,
   CHAT_FONT_FACES_KEY,
   chatFontFacesKey,
-  measurableStack,
   quoteFamilyStack,
   declaresFirstFamily,
   resolveChatFontFaces,
@@ -471,17 +469,14 @@ export function chatMetrics(display: ChatDisplay, density: number = densityTextS
   const scale = fontSize / DEFAULT_CHAT_DISPLAY.fontSize;
   const inline = display.codeScale === null ? 13 * scale : fontSize * display.codeScale;
   const block = display.codeScale === null ? 12 * scale : fontSize * display.codeScale;
-  // The System preset's text is the interface font.
-  const stack =
-    display.font === "system" ? chatUiMeasureStack(display.uiFont, display.uiFamily) : MEASURE_STACKS[display.font];
-  // A reply in a pack's prose family falls back to the chat's font (`--cv-reply-font`); the family counts once its face loads.
-  const prose = display.proseFamily ? measurableStack(display.proseFamily) : "";
+  const uiFontStack = display.uiFont !== "system-ui" ? chatUiFontVariables(display.uiFont)["--font-ui"] : null;
+  const uiStack = display.uiFamily
+    ? `${quoteFamilyStack(display.uiFamily)}, ${MEASURE_STACKS.system}`
+    : (uiFontStack ?? MEASURE_STACKS.system);
+  const stack = display.font === "system" ? uiStack : MEASURE_STACKS[display.font];
+  const prose = display.proseFamily ? quoteFamilyStack(display.proseFamily) : "";
   const faceStack = (face: ChatFontPreset | null) =>
-    face === null
-      ? stack
-      : face === "system"
-        ? chatUiMeasureStack(display.uiFont, display.uiFamily)
-        : MEASURE_STACKS[face];
+    face === null ? stack : face === "system" ? uiStack : MEASURE_STACKS[face];
   const sized = (size: number | null) => (size === null ? fontSize : drawnSize(size, density));
   const replySize = sized(display.replyFontSize);
   const replyStack = faceStack(display.replyFont);

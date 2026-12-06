@@ -10,7 +10,7 @@
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 import type { AcpmuxRow } from "../model";
 import type { FoldLook } from "./fold";
 import { CARD_DRAFT, playScriptedTurn, scriptedHistory, TOGGLE_CALL_ID, type ScriptedView } from "./scriptedTurn";
@@ -53,7 +53,7 @@ function ToolToggleMotionGallery({ look }: { look: FoldLook }) {
               {state === "settled" ? "Turn settled" : state === "playing" ? "Playing" : "Ready"}
             </output>
           </header>
-          <VirtualTranscript
+          <ChatTimeline
             rows={turnView(view.rows, expanded, { working: view.working })}
             sessionId={`tool-toggle-motion-${look}`}
             working={view.working}
@@ -104,7 +104,7 @@ export default componentEntry<{ look: FoldLook }>({
   covers: [
     "agent-session/acpmux/conversation/fold.ts#useFold",
     "agent-session/acpmux/conversation/useAnchoredCollapse.ts#useAnchoredCollapse",
-    "agent-session/acpmux/VirtualTranscript.tsx#VirtualTranscript",
+    "agent-session/acpmux/ChatTimeline.tsx#ChatTimeline",
   ],
   load: async () => ToolToggleMotionGallery,
   pane: true,

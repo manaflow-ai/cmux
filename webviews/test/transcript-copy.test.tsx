@@ -4,7 +4,7 @@ import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { until } from "./support/until";
 import { settleReact } from "./support/domTeardown";
 
-// VirtualTranscript reaches into browser layout and the Pierre web components while rendering. Keep
+// ChatTimeline reaches into browser layout and the Pierre web components while rendering. Keep
 // this focused test's DOM harness local so it can exercise the real transcript without restoring the
 // large deleted transcript fixture suite.
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -62,7 +62,7 @@ for (const key of domClasses) globals[key] = (dom.window as unknown as Record<st
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { liveToolOutput } = await import("../src/agent-session/acpmux/liveToolOutput");
 
 function fakeViewport(size: { width: number; height: number }) {
@@ -178,7 +178,7 @@ test("keyboard transcript selection copies source without a floating button", as
   try {
     await act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={conversation}
           sessionId="session-one"
           onToggleActivity={() => {}}
@@ -246,7 +246,7 @@ test("keyboard copy of a running command holds the output it took without the pa
   try {
     await act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={[...conversation, running]}
           sessionId="session-one"
           onToggleActivity={() => {}}
@@ -293,7 +293,7 @@ test("transcript rows have no floating Copy; message actions own their copy", as
   try {
     await act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={[...conversation, incoming]}
           sessionId="session-one"
           onToggleActivity={() => {}}
