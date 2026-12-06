@@ -584,6 +584,11 @@ fn run_pass1(
             if last_kind == REC_LINK && rec.rec_kind == REC_LINK {
                 continue;
             }
+            // `git ls-files --cached` names an unmerged path once per stage: one kept file,
+            // listed up to three times. A real duplicate would drop every kept file.
+            if last_kind == REC_KEPT_FILE && rec.rec_kind == REC_KEPT_FILE {
+                continue;
+            }
             let path = display_nul_key(&rec.nul_key);
             let err = anyhow::anyhow!("{path} is listed twice");
             return Err(if last_kind == REC_KEPT_FILE || rec.rec_kind == REC_KEPT_FILE {
