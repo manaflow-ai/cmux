@@ -89,8 +89,7 @@ class Declared(unittest.TestCase):
         # pool leads. Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop fucking relying on it. [...] We
         # could use Freestyle": a full GCP pool overflows to Freestyle, and Blacksmith only after it.
         self.assertEqual(runner_pools.load_pools()["linux"]["members"],
-                         ["cmux-fleet-linux-x64", "cmux-freestyle-linux-x64", "blacksmith-4vcpu-ubuntu-2404",
-                          "blacksmith-16vcpu-ubuntu-2404"])
+                         ["cmux-fleet-linux-x64", "blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404"])
 
     def test_a_dead_macos_15_label_moves_its_pool_to_macos_26(self) -> None:
         # 2026-11-28 ~12:50-14:35Z blacksmith-6vcpu-macos-15 started nothing for 104+ min (9-10 queued, oldest 99 min)
@@ -142,8 +141,8 @@ class Declared(unittest.TestCase):
                     self.assertFalse(runner_pools.owned_gcp(listed[0]))
                 else:
                     self.assertEqual(listed[0], "cmux-fleet-linux-x64")
-                    # Freestyle VMs have 8 vCPU: only the pools whose jobs fit there list the rung.
-                    self.assertEqual(listed[1] == "cmux-freestyle-linux-x64", size <= 8, name)
+                    # Leo, 2026-12-02: "freestyle etc we cant use anymore apparently": no pool lists the rung.
+                    self.assertNotIn("cmux-freestyle-linux-x64", listed, name)
                     listed = listed[len(runner_pools.owned_prefix(listed)):]
                 self.assertEqual(listed[0], f"blacksmith-{size}vcpu-ubuntu-2404")
                 self.assertGreater(len(listed), 1, f"{name} needs a member to fail over to")
@@ -468,9 +467,9 @@ class Evidence(unittest.TestCase):
                                           covered=runner_pools.evidence_covers(None, snapshot, pools, now=NOW))
         # Leo, 2026-11-19: "stop fucking relying on [Blacksmith]. [...] We could use Freestyle": the 8 vCPU pools
         # take the Freestyle rung next; the 16 and 32 vCPU pools, whose jobs do not fit a Freestyle VM, Blacksmith.
-        for name in ("linux", "linux_2", "linux_8"):
-            self.assertEqual(value[name], "cmux-freestyle-linux-x64", name)
-        self.assertEqual(value["linux_16"], "blacksmith-16vcpu-ubuntu-2404")
+        # Freestyle no longer serves CI (Leo, 2026-12-02), so a full GCP pool goes straight to Blacksmith.
+        for name, size in (("linux", 4), ("linux_2", 2), ("linux_8", 8), ("linux_16", 16)):
+            self.assertEqual(value[name], f"blacksmith-{size}vcpu-ubuntu-2404", name)
         # A full Freestyle rung too: Blacksmith takes the overflow.
         rung = "cmux-freestyle-linux-x64"
         snapshot["pools"][rung] = {"queued": 30, "running": 200, "reserved_queued": 0, "oldest_queued_minutes": 12}
@@ -481,7 +480,6 @@ class Evidence(unittest.TestCase):
                                           covered=runner_pools.evidence_covers(None, snapshot, pools, now=NOW))
         self.assertEqual(value["linux"], "blacksmith-4vcpu-ubuntu-2404")
         self.assertEqual(value["linux_8"], "blacksmith-8vcpu-ubuntu-2404")
-        self.assertEqual(runner_pools.mirror_target({"linux": rung}, pools, "linux"), "blacksmith-4vcpu-ubuntu-2404")
         later = NOW + dt.timedelta(minutes=10)
         drained = copy.deepcopy(RECORDED)
         drained["generated_at"] = runner_pools.iso(later - dt.timedelta(minutes=2))
@@ -530,7 +528,7 @@ class Evidence(unittest.TestCase):
                                                   covered=runner_pools.evidence_covers(None, snapshot, pools, now=NOW))
                 # A full GCP pool overflows to the Freestyle rung first (OWNED_FREESTYLE_LINUX); a pool too big for
                 # its 8 vCPU VMs goes straight to Blacksmith. Leo, 2026-11-19: "stop ... relying on it".
-                self.assertEqual(value["linux"], "cmux-freestyle-linux-x64")
+                self.assertEqual(value["linux"], "blacksmith-4vcpu-ubuntu-2404")
                 self.assertEqual(value["linux_16"], "blacksmith-16vcpu-ubuntu-2404")
 
     def test_a_freestyle_rung_that_waited_two_minutes_moves_its_pools_to_gcp(self) -> None:
@@ -571,8 +569,8 @@ class Evidence(unittest.TestCase):
                 value, _ = runner_pools.reconcile(fresh, pools, dead_now=set(dead) | {gcp}, served_now=started,
                                                   now=NOW, covered=runner_pools.evidence_covers(None, snapshot, pools,
                                                                                                  now=NOW))
+                # No declared pool lists the rung since 2026-12-03; ProofByKind keeps its own Freestyle-led pools.
                 rung_pools = [name for name, spec in pools.items() if rung in (spec.get("members") or [])]
-                self.assertTrue(rung_pools)
                 for name in rung_pools:
                     members = pools[name]["members"]
                     self.assertEqual(value[name], members[members.index(rung) + 1] if moves else rung, name)
@@ -1794,6 +1792,25 @@ class RefusedRead(BlacksmithFailover, unittest.TestCase):
 
 
 RUNG = "cmux-freestyle-linux-x64"
+_DECLARED_POOLS = runner_pools.load_pools
+
+
+class RungPools:
+    """The declared pools with the Freestyle rung back behind GCP in the 2, 4 and 8 vCPU ones, as they were until
+    2026-12-03, so the rung's own rules (gates, cut share, fast watch) are still judged while no declared pool lists it
+    (Leo, 2026-12-02: "freestyle etc we cant use anymore apparently")."""
+
+    def setUp(self) -> None:
+        def pools(*a, **k):
+            found = copy.deepcopy(_DECLARED_POOLS(*a, **k))
+            for name in ("linux", "linux_2", "linux_8"):
+                members = found[name]["members"]
+                found[name]["members"] = members[:1] + [RUNG] + members[1:]
+            return found
+        patcher = mock.patch.object(runner_pools, "load_pools", pools)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
 
 
 def gates(as_of, queues):
@@ -1802,7 +1819,7 @@ def gates(as_of, queues):
             "queues": {label: {"queued": queued, "oldest_queued_s": seconds} for label, (queued, seconds) in queues.items()}}
 
 
-class FleetGates(unittest.TestCase):
+class FleetGates(RungPools, unittest.TestCase):
     """A full Freestyle rung is seen from CI_FLEET_GATES (60-120 s fresh), not only the 10-20 min old snapshot."""
 
     def test_only_a_fresh_reading_of_an_owned_lead_counts(self) -> None:
@@ -1881,7 +1898,7 @@ def cut_gates(as_of, finished, cancelled, *, queued=(0, 0)):
     return reading
 
 
-class CutShare(unittest.TestCase):
+class CutShare(RungPools, unittest.TestCase):
     """The rung is marked dead when the jobs it starts keep ending cancelled at their timeout, not only on a queue wait
     (2026-11-26/27: 720 of 2,943 fsr-* jobs, 24%, against 2.1% on the GCP pool)."""
 
@@ -1942,7 +1959,7 @@ class CutShare(unittest.TestCase):
         self.assertEqual(value["linux"], members[members.index(RUNG) + 1])
 
 
-class FastWatch(unittest.TestCase):
+class FastWatch(RungPools, unittest.TestCase):
     """Between the 10 min passes the watch re-judges the rung from CI_FLEET_GATES every 30 s."""
 
     def test_due_skips_a_rung_already_marked(self) -> None:
