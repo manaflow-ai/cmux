@@ -79,8 +79,9 @@ import Testing
         #expect(claude.defaultModel == "opus")
         #expect(claude.models.map(\.id) == ["default", "opus", "sonnet", "haiku"])
         #expect(claude.models.last?.unavailableReason == "your plan does not include this model")
-        // The default model is no model change; another model is.
-        #expect(catalog.resolve(.macDefault)?.harness.id == "claude")
+        // The Mac's default agent starts from the phone too (T45: Codex here); a default model is
+        // no model change, another model is.
+        #expect(catalog.resolve(.macDefault)?.harness.id == "codex")
         #expect(catalog.resolve(.macDefault)?.model == nil)
         #expect(catalog.resolve(AgentChatStart(harness: "claude", model: "opus"))?.model == nil)
         #expect(catalog.resolve(AgentChatStart(harness: "claude", model: "sonnet"))?.model == "sonnet")
