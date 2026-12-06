@@ -15,7 +15,7 @@ import Foundation
 /// events into store events. A `rev` gap means events were missed: the store
 /// is told to refetch. The phone never creates Chief: the Mac does, with its
 /// own idempotent request, when Home opens.
-public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Sendable {
+public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpeningPageBackend, @unchecked Sendable {
     let core: Core
 
     public init(client: DaemonClient, identity: ChiefIdentity = .standard, conversationID: String? = nil,
@@ -83,6 +83,10 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
 
     public func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
         try await core.history(beforeSeq: beforeSeq, limit: limit)
+    }
+
+    public func takeOpeningPage(limit: Int) async -> ConversationHistoryPage? {
+        await core.takeOpeningPage(limit: limit)
     }
 
     public func send(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage {
@@ -160,6 +164,11 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         private var attachmentBytes: [String: Data] = [:]
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
+        /// The newest page read with `subscribe` as the session starts: a Mac page
+        /// (`ConversationStore.macPageSize`, main-actor isolated; a test keeps the two equal).
+        static let openingPageSize = 100
+        /// That page's messages and the `rev` it was read at, until the store's first load takes it.
+        private var openingPage: (rev: UInt64, messages: [[String: Any]])?
 
         init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences) {
             self.client = client
@@ -371,6 +380,16 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             yieldReadState(lastRead: seq)
         }
 
+        /// The newest `limit` messages of the page read as the session started, once, and only while no
+        /// change came after it: then the conversation is exactly that page's state. Every other newest
+        /// read is `history`'s fresh one.
+        func takeOpeningPage(limit: Int) async -> ConversationHistoryPage? {
+            guard let opening = openingPage else { return nil }
+            openingPage = nil
+            guard opening.rev == rev, limit >= 1, limit <= Self.openingPageSize else { return nil }
+            return await page(of: Array(opening.messages.suffix(limit)))
+        }
+
         func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
             let id = try await resolve()
             let objects: [[String: Any]]
@@ -387,6 +406,11 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
                 if let summary = snapshot["conversation"] as? [String: Any] { absorb(summary, movingRev: false) }
                 objects = snapshot["messages"] as? [[String: Any]] ?? []
             }
+            return await page(of: objects)
+        }
+
+        /// Wire messages (ascending) as a history page, each remembered for later events.
+        private func page(of objects: [[String: Any]]) async -> ConversationHistoryPage {
             var messages: [ConversationMessage] = []
             for object in objects {
                 if let message = await decode(object) { messages.append(message) }
@@ -401,7 +425,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             self.continuation = continuation
             do {
                 let id = try await resolve()
-                try await connect(id: id, lagged: false, state: subscribeAndReadState(id))
+                try await connect(id: id, lagged: false, state: subscribeAndReadNewest(id))
             } catch {
                 continuation.yield(.disconnected(reason: (error as? ConversationBackendError)?.message ?? "\(error)"))
                 return
@@ -412,13 +436,13 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             continuation.yield(.disconnected(reason: "daemon channel closed"))
         }
 
-        /// `subscribe` and the conversation's state (`conversation-snapshot` tail 1) in one write: one
-        /// round trip, not two. The daemon answers a connection's lines in order, so the state is read
-        /// after the subscription starts, and `rev` drops the events it already holds. The store's
-        /// first page stays its own read after `.connected`: a newest-page read is always fresh.
-        private func subscribeAndReadState(_ id: String) async throws -> [String: Any] {
+        /// `subscribe` and the newest page (`conversation-snapshot` tail 100) in one write: one round
+        /// trip, not two. The daemon answers a connection's lines in order, so the page is read after the
+        /// subscription starts, and `rev` drops the events it already holds. The page is the state
+        /// `connect` takes and the store's first page (``takeOpeningPage(limit:)``).
+        private func subscribeAndReadNewest(_ id: String) async throws -> [String: Any] {
             let replies = await client.requests([("subscribe", [:]),
-                                                 ("conversation-snapshot", ["conversation": id, "tail": 1])])
+                                                 ("conversation-snapshot", ["conversation": id, "tail": Self.openingPageSize])])
             _ = try Self.data(of: replies[0].get(), "subscribe")
             return try Self.data(of: replies[1].get(), "conversation-snapshot")
         }
@@ -438,6 +462,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             info.listState = preferences.listState(id)
             self.info = info
             absorb(summary)
+            // Before `.connected`: the store's first load asks for it as soon as it hears that.
+            openingPage = state.map { (rev: rev, messages: $0["messages"] as? [[String: Any]] ?? []) }
             continuation?.yield(.connected(info: info, meID: identity.meID, lagged: lagged))
             // With receipts off the Mac's cursor lags what this phone read.
             let server = wire.readCursor(summary, of: identity.meID)

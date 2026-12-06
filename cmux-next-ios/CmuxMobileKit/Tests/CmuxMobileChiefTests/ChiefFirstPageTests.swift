@@ -21,6 +21,7 @@ import Testing
     @MainActor @Test func thePageSizesAreTheStores() {
         #expect(Self.macPage == ConversationStore.macPageSize)
         #expect(Self.storePage == ConversationStore.defaultPageSize)
+        #expect(ChiefDaemonBackend.Core.openingPageSize == Self.macPage)
     }
 
     /// With the id given, the store's first page comes from the one write of `subscribe` and the
