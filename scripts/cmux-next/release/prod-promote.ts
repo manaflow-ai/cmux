@@ -117,6 +117,8 @@ export const holdLapsed = (hold: string | undefined, now: number, codeDeployedAt
 }
 /** G1: a candidate's staging deploy must be this old, with no red staging deploy after it in that window. */
 export const SOAK_MINUTES = 60
+/** The source fence's skip step (old and new names): a run that skipped there touched nothing and proves nothing. */
+const FENCE_SKIP_STEPS: ReadonlySet<string> = new Set(["Newer deployment inputs already queued; skip", "Staging already serves this commit or a newer one; skip"])
 /** At most one promotion per this many hours. */
 export const SPACING_HOURS = 6
 export const STALE_HOURS = 24
@@ -387,7 +389,7 @@ const runVerdict = async (run: { id: number; head_sha: string; event?: string })
   // shed this way; each would have voided the soak of any green deploy within 60 min before it.
   if (neverRan(job.conclusion, job.steps)) return null
   // A source-fenced stale run made no staging mutation and contributes no soak evidence.
-  if ((job.steps as Array<any>).some((s) => s.name === "Newer deployment inputs already queued; skip" && s.conclusion === "success")) return null
+  if ((job.steps as Array<any>).some((s) => FENCE_SKIP_STEPS.has(s.name) && s.conclusion === "success")) return null
   const smoke = (job.steps as Array<any>).find((s) => String(s.name).startsWith("Smoke the API Worker"))
   // G1 proves the tests too: the run's test and migrations-push-guard jobs passed (a dispatch has no push guard).
   const passed = (name: string) => jobs.some((j) => j.name === name && j.conclusion === "success")
@@ -562,7 +564,7 @@ export const stagingRunsGraphql = async (limit = 30): Promise<Array<StagingRun>>
       if (!job || job.conclusion === "SKIPPED") continue
       const steps = (job.steps?.nodes ?? []) as Array<{ name: string; conclusion: string }>
       if (neverRan(job.conclusion, steps)) continue
-      if (steps.some((s) => s.name === "Newer deployment inputs already queued; skip" && s.conclusion === "SUCCESS")) continue
+      if (steps.some((s) => FENCE_SKIP_STEPS.has(s.name) && s.conclusion === "SUCCESS")) continue
       const smoke = steps.find((s) => String(s.name).startsWith("Smoke the API Worker"))
       const passed = (key: "test" | "guard") => suite[key]?.nodes?.[0]?.conclusion === "SUCCESS"
       const guarded = guardPassed(run.event, suite.guard?.nodes?.[0]?.conclusion)
@@ -637,9 +639,13 @@ const cachedStagingRuns = async (path: string | undefined): Promise<Array<Stagin
   return runs
 }
 
-/** G1: the newest green staging deploy at least SOAK_MINUTES old with no red staging deploy in its soak window. */
-export const pickCandidate = (runs: ReadonlyArray<StagingRun>, now: number): StagingRun | undefined =>
-  runs.find((r) => r.green && now - r.at >= SOAK_MINUTES * 60_000 && !runs.some((x) => !x.green && x.at > r.at && x.at <= r.at + SOAK_MINUTES * 60_000))
+/**
+ * G1: the newest green staging deploy with no red staging deploy within SOAK_MINUTES after it. The automatic promote
+ * also waits until it is SOAK_MINUTES old; an exact-SHA promote (soak false) takes a green deploy of that commit at once
+ * (Leo: "No soaks: break it fast"), still refused by any red deploy after it.
+ */
+export const pickCandidate = (runs: ReadonlyArray<StagingRun>, now: number, soak = true): StagingRun | undefined =>
+  runs.find((r) => r.green && (!soak || now - r.at >= SOAK_MINUTES * 60_000) && !runs.some((x) => !x.green && x.at > r.at && x.at <= r.at + SOAK_MINUTES * 60_000))
 
 /** Exact SHA (--candidate or a one-shot hold): only that commit's green runs compete; every red run still counts against its soak window. */
 export const candidateRuns = (runs: ReadonlyArray<StagingRun>, want: string | undefined): ReadonlyArray<StagingRun> => (want ? runs.filter((r) => !r.green || r.sha === want) : runs)
@@ -756,8 +762,8 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     if (prod.codeDeployedAt && now - prod.codeDeployedAt < SPACING_HOURS * 3600_000) return hold("spacing", `production code changed less than ${SPACING_HOURS} h ago`)
     const prodSha = fullSha(prod.sourceTag)
     const runs = await cachedStagingRuns(opt("--runs-cache"))
-    const cand = pickCandidate(candidateRuns(runs, want), now)
-    if (!cand) return hold("G1", want ? `${want.slice(0, 12)} has no green staging deploy (tests, push guard, deploy and smoke) older than ${SOAK_MINUTES} min without a red one after it, among the last ${runs.length} staging runs` : `no green staging deploy older than ${SOAK_MINUTES} min without a red one after it`)
+    const cand = pickCandidate(candidateRuns(runs, want), now, want === undefined)
+    if (!cand) return hold("G1", want ? `${want.slice(0, 12)} has no green staging deploy (tests, push guard, deploy and smoke) without a red one within ${SOAK_MINUTES} min after it, among the last ${runs.length} staging runs` : `no green staging deploy older than ${SOAK_MINUTES} min without a red one after it`)
     if (cand.sha === prodSha || isAncestor(cand.sha, prodSha)) return hold("none", `production ${prodSha.slice(0, 12)} already has the staging-proven ${cand.sha.slice(0, 12)}`)
     if (prod.heldBack && asked === undefined && prod.rolledBackTag) {
       const bad = fullSha(prod.rolledBackTag)

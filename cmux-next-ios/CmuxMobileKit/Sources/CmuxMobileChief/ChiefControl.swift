@@ -15,17 +15,31 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
         /// True when `model` is what the default resolves to; nil from an
         /// older Mac, which does not say.
         public var modelIsDefault: Bool?
+        /// The harness Chief compacts its memory, describes images and judges
+        /// reactions on, when the owner set one (engine.json's
+        /// `compactor_harness`); nil: the brain's Claude route
+        /// (optchat-chief `host::compactor_harness_for`). Read for the AI consent
+        /// (``ChiefAIProviders``).
+        public var compactorHarness: String?
+        /// The reaction classifier's harness when the owner set one (engine.json
+        /// or cmux.json); nil: the compactor's.
+        public var classifierHarness: String?
 
-        public init(harness: String? = nil, model: String? = nil, effort: String? = nil, modelIsDefault: Bool? = nil) {
+        public init(harness: String? = nil, model: String? = nil, effort: String? = nil, modelIsDefault: Bool? = nil,
+                    compactorHarness: String? = nil, classifierHarness: String? = nil) {
             self.harness = harness
             self.model = model
             self.effort = effort
             self.modelIsDefault = modelIsDefault
+            self.compactorHarness = compactorHarness
+            self.classifierHarness = classifierHarness
         }
 
         enum CodingKeys: String, CodingKey {
             case harness, model, effort
             case modelIsDefault = "model_is_default"
+            case compactorHarness = "compactor_harness"
+            case classifierHarness = "classifier_harness"
         }
     }
 
