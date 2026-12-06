@@ -50,9 +50,11 @@ final class PerfStallSampler: Sendable {
         try? FileManager.default.removeItem(at: file)
         FileManager.default.createFile(atPath: file.path, contents: nil)
         guard let handle = try? FileHandle(forWritingTo: file) else { return }
-        shared.start { ms, stack, _ in
-            guard ms >= least else { return }
-            let line = String(format: "%.3f %.1f ", ProcessInfo.processInfo.systemUptime, ms) + stack + "\n"
+        shared.start { hold in
+            guard hold.ms >= least else { return }
+            // One line a hold, as before: the stack that took the most of it.
+            let stack = hold.parts.max { $0.ms < $1.ms }?.stack ?? "no stack"
+            let line = String(format: "%.3f %.1f ", ProcessInfo.processInfo.systemUptime, hold.ms) + stack + "\n"
             try? handle.seekToEnd()
             try? handle.write(contentsOf: Data(line.utf8))
         }
