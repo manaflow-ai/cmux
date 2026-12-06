@@ -40,17 +40,18 @@ type SetupVisit = { request: string; ids: Set<string>; connected: boolean };
 const skeletonRows = [0, 1, 2];
 
 export function ModelsCard({ focus }: { focus: string | null }) {
-  return <ModelConnectionsCard focus={focus} cloud={false} />;
+  return (
+    <>
+      {/* What the plan already covers comes first: a person with no login of their own needs nothing below. It
+          lives with the models, not under Cloud: the plan's models are not a Cloud-only thing (Austin, 2026-12-05). */}
+      <IncludedModelsSection />
+      <ModelConnectionsCard focus={focus} cloud={false} />
+    </>
+  );
 }
 
 export function CloudModelsCard({ focus, reveal }: { focus: string | null; reveal: boolean }) {
-  return (
-    <>
-      {/* What the plan already covers comes first: a person with no login of their own needs nothing below. */}
-      <IncludedModelsSection />
-      <ModelConnectionsCard focus={focus} cloud reveal={reveal} />
-    </>
-  );
+  return <ModelConnectionsCard focus={focus} cloud reveal={reveal} />;
 }
 
 function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; cloud: boolean; reveal?: boolean }) {
