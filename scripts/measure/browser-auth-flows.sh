@@ -1,6 +1,6 @@
 # Login flows in cmux NEXT's in-app browser (Chromium, WebKit) on a fleet Mac with a console session, no
 # credentials. Leo 2026-11-24 (after cmux#53071): "> this is fixable. I feel like there is similar thing maybe with
-# probably logins and redirects and popups and whatnot... things to examine and shit". The NIGHTLY DMG (or a build)
+# probably logins and redirects and popups and whatnot... things to examine and stuff". The NIGHTLY DMG (or a build)
 # is copied into a side instance, as meet-browser.sh does, and two things run against it:
 #   1. scripts/cmux-next/browser-auth-flows-live.py: the local fixture provider (popup + postMessage, window.close,
 #      popup blocker, cross-host redirect, SameSite cookies, third-party iframe), once per engine the script knows

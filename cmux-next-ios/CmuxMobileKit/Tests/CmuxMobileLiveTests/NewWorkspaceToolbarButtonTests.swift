@@ -201,8 +201,7 @@ import UIKit
         // The Mac closes the daemon channel: the sync unbinds itself (its reader ends off the main
         // actor, so give the close the main actor before reading the bar).
         first.finish()
-        for _ in 0..<200 where sync.daemon != nil { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(sync.daemon == nil, "the sync kept the closed daemon channel")
+        try await waitUntil("the sync to drop the closed daemon channel") { sync.daemon == nil }
         let dropped = try #require(waitForItem(in: window, enabled: false))
         #expect(!dropped.item.isEnabled, "New Workspace should disable when the daemon channel closes")
 

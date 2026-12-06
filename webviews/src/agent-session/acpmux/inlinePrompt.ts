@@ -119,7 +119,7 @@ export function inlinePrompt(input: string, attachments: ComposerAttachment[]) {
 /// `{size}` when the chip knows its file's size: a link chip (a dropped file's, an image past the
 /// budget gone as its original's link, promptBudget.ts `originalLink`) has neither a type nor a
 /// size, and its 0 is no size, so the sent bubble never names it "0 byte" (Leo, 2026-11-22: "WHAT
-/// THE FUCK IS THIS SITUATION MAN WITH THESE ATTACHMENTS!?"). stripFileDisplay keeps the same rule.
+/// is this situation man with these attachments!?"). stripFileDisplay keeps the same rule.
 function knownSize(a: Pick<ComposerAttachment, "mimeType" | "size">): { size?: number } {
   return a.mimeType || a.size > 0 ? { size: a.size } : {};
 }

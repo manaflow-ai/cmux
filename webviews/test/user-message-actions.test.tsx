@@ -116,6 +116,41 @@ test("a read prompt shows age, Copy, Edit and Fork, without receipt checks or st
   expect(sent).toEqual([]);
 });
 
+// https://github.com/manaflow-ai/cmux/issues/74115: while a prompt's turn runs, Edit and Fork are not
+// usable yet. Their places were invisible boxes at the row's end, so the age and Copy stopped two
+// buttons short of the bubble's edge. They are drawn dimmed instead, say why, do nothing on a click,
+// and become the working buttons in the same places when the turn ends.
+test("a prompt of a running turn draws Edit and Fork dimmed in their places, none invisible", async () => {
+  const forked: number[] = [];
+  const row: AcpmuxRow = { id: "user-run", version: 1, at: Date.now(), kind: "user", seq: 6, text: "Ship it" };
+  const actions = (ended: boolean) => ({
+    edit: {
+      seqs: new Map([["earlier", 1], ...(ended ? [["user-run", 5] as [string, number]] : [])]),
+      send: async () => true,
+    },
+    fork: (seq: number) => forked.push(seq),
+    forkAny: true,
+    promptTurns: new Map([["earlier", 2], ...(ended ? [["user-run", 7] as [string, number]] : [])]),
+  });
+  await draw(row, actions(false));
+  const why = "Available when this turn ends";
+  expect(labels()).toEqual(["just now", "Copy", `Edit: ${why}`, `Fork from here: ${why}`]);
+  expect(host.querySelector(".cv-iconbtn--reserved, .cv-user__actions [aria-hidden='true'].cv-iconbtn")).toBeNull();
+  const edit = host.querySelector<HTMLButtonElement>(".cv-message-edit")!;
+  const fork = host.querySelector<HTMLButtonElement>(".cv-fork-button")!;
+  for (const button of [edit, fork]) {
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.getAttribute("title")).toBe(why);
+    expect(button.querySelector("svg")).not.toBeNull();
+    act(() => button.click());
+  }
+  expect(forked).toEqual([]);
+  expect(host.querySelector(".cv-user__edit")).toBeNull();
+  // The turn ends: the same four places, now the working buttons.
+  await draw(row, actions(true));
+  expect(labels()).toEqual(["just now", "Copy", "Edit", "Fork from here"]);
+});
+
 test("Fork gives same-frame pending feedback and suppresses duplicate activation", async () => {
   let calls = 0;
   let resolve!: () => void;
