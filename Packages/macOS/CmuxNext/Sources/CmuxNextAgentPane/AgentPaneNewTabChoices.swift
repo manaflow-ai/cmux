@@ -36,6 +36,11 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// Terminal: the name of the Cloud machine whose shell `text` opens (a Cloud v2 chat's Terminal); the tab wears
     /// the cloud, as a Cloud machine's own terminal does. Nil for every other open.
     public var cloudTerminal: String?
+    /// Terminal: the program and arguments that open that machine's shell (`machine.argv`, the Cloud v2 bridge's
+    /// `terminalArgv`). The tab starts on it instead of a shell of this Mac that `text` is typed into, so no launch
+    /// line shows on the screen or as the tab's name, and the tab ends with the machine's shell. Nil when the page
+    /// names none (an older bridge): `text` is typed, as before.
+    public var cloudProgram: [String]?
 
     public init(kind: AgentPaneTabKind, text: String, cwd: String? = nil, search: Bool = false, run: Bool = true, keep: Bool = false,
                 profile: AgentPaneOpenTabProfile? = nil, inPlace: Bool = false, picked: Bool = false, beside: Bool = false) {
