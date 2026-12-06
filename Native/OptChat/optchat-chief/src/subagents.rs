@@ -1814,11 +1814,20 @@ impl Spawner {
             id: id.to_owned(),
             reply,
         })?;
-        let session = answer
+        let (session, daemon) = answer
             .recv()
             .map_err(|_| "the Chief host is stopping".to_owned())?
             .ok_or_else(|| format!("no subagent {id} with a session"))?;
-        let events = self.agents.events(&session, 0)?;
+        // Made on another daemon of this Chief home: read there.
+        let here = self.agents.daemon();
+        let elsewhere = |d: &String| {
+            here.as_ref()
+                .is_some_and(|h| *h != *d && *h != crate::acpmux::same_daemon_key(d))
+        };
+        let events = match daemon.filter(elsewhere) {
+            Some(daemon) => self.agents.events_on(&daemon, &session, 0)?,
+            None => self.agents.events(&session, 0)?,
+        };
         let text = crate::agent_chat::render(&crate::agent_chat::entries(&events));
         Ok(crate::agent_chat::page(id, &text, at, page))
     }

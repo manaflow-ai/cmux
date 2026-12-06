@@ -6,6 +6,7 @@ mod asks_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod bench;
 mod blocks;
+mod calls;
 mod cards;
 #[cfg(test)]
 mod cards_tests;
@@ -35,14 +36,15 @@ use crate::row::{Phase, Row, RowKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Version 13 starts the turn header's clock at the turn's start record; version 12 writes no plan
-/// rows: an agent to-do list (`plan`) is read past, as cmux shows none (acpmux `todo_tools.rs`).
+/// Version 14 draws no prompt coach card: an old log's `coach_offer` and `coach` records are read
+/// past, as cmux shows no prompt coach. Version 13 started the turn header's clock at the turn's
+/// start record; version 12 writes no plan rows: an agent to-do list (`plan`) is read past, as cmux shows none (acpmux `todo_tools.rs`).
 /// Version 11 wrote each row's phase (entering, live, settled, leaving) and takes rows back by
 /// the leave op; version 10 wrote the card rows, patched by their later records (decisions 253, 254); version
 /// 9 wrote what a user row says of its prompt and its sender, the ask rows and their decisions,
 /// and a turn end a prompt sent now went on under (decisions 231, 235, 236). A book of any other
 /// version rebuilds from raw.
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 /// The translator's segment and the queue's records together.
 pub const MAX_STATE_BYTES: usize = MAX_TRANSLATOR_BYTES + 32 * MAX_QUEUE_ENTRIES;
 /// Every held state at its cap at once, with room left for the live turn: held steers 12 KB, asks
@@ -1195,7 +1197,7 @@ impl State {
             self.continued = Some(Continued { prompt, notice: end.clone() });
         }
         self.stopping = false;
-        out.row(&end);
+        out.row(&user::ended(end, status, self.group.as_ref()));
         if !status.is_empty()
             && let Some(group) = &mut self.group
             && group.field("status", status)
@@ -1976,8 +1978,7 @@ impl State {
         let mut row = if let Some(row) = self.tools.remove(key) {
             row
         } else {
-            let mut row = self.row(RowKind::Tool, out)?;
-            row.group = self.group.as_ref().map(|g| g.id);
+            let mut row = calls::born(self.row(RowKind::Tool, out)?, &self.group, self.at_ms);
             if row.field("callId", key) {
                 self.cut_fields = self.cut_fields.saturating_add(1);
             }
@@ -1998,7 +1999,7 @@ impl State {
             out.body(row.id, *field, *append, raw);
         }
         if ended {
-            row.open = false;
+            calls::end(&mut row, self.at_ms);
             out.row(&row);
         } else {
             row.fields.clear();

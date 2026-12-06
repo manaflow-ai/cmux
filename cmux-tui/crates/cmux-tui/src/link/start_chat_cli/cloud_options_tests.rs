@@ -4,6 +4,8 @@
 use serde_json::{Value, json};
 
 use super::*;
+// `tests`' own `use super::*` does not carry these on: they are the CLI module's private types.
+use super::super::{CloudOptions, PlanRequest};
 
 /// A plan whose Cloud options are well formed plans as before, and never binds the compose's warm spare.
 #[test]
@@ -67,4 +69,26 @@ fn an_empty_mcp_server_list_is_none_not_unset() {
     let unset: PlanRequest =
         serde_json::from_value(json!({"key": key(), "account": "user-leo/"})).unwrap();
     assert_eq!(unset.cloud_options().unwrap(), CloudOptions::default());
+}
+
+/// MCP servers apply per chat at `agent-session-start`, so picking them alone still binds a warm spare.
+#[test]
+fn mcp_servers_alone_still_allow_a_warm_spare() {
+    let dir = scratch();
+    let path = ledger_in(dir.path());
+    let called = std::cell::Cell::new(false);
+    let request = json!({"key": key(), "account": "user-leo/", "loaded": false,
+        "credential_on_stdin": true, "reservation_key": key(),
+        "mcp_servers": ["cmux-hosted", "mcps_linear"]});
+    let _ = super::super::plan_with_calls(
+        &path,
+        &request.to_string(),
+        &mut "token\n".as_bytes(),
+        &|_, _| Err(crate::cli::PlatformCallError::Unreachable("no ensure".into())),
+        &|_, _| {
+            called.set(true);
+            Err(crate::cli::PlatformCallError::Unreachable("stub bind".into()))
+        },
+    );
+    assert!(called.get(), "picking MCP servers alone should still attempt the warm spare bind");
 }

@@ -48,6 +48,7 @@ import { fileURLToPath } from "node:url";
 import { mintInstallToken, Socket, type InstallState } from "./auto-journey.ts";
 import { STEPS, verdict, gated, clockOffset, crossClockMs, parseWatch, TREE_HASH_SH, type StepName, type StepResult } from "./autocloud-sync-verdict.ts";
 import { Api, CHAT_START_SIZE, STACK, directExec, http, listAllMachines, passwordSignIn, resolveBackend, scrub, sleep, waitRunning, type Exec } from "./cloud-journey.ts";
+import { guestScript, writeGuestHarnessProfile } from "./guest-harness-profile";
 
 export const PROBE = "autocloud-storage-sync-production";
 export const MACHINE_NAME = "autocloud sync probe";
@@ -98,6 +99,11 @@ async function main(): Promise<number> {
   const cli = cliArg ? path.resolve(cliArg) : null;
   const out = path.resolve(argValue("--out") ?? "autocloud-sync-out");
   const resultFile = path.resolve(argValue("--result") ?? path.join(out, "result.json"));
+  // A runner may start jobs with umask 000 (assumed of the runners the probe moved to on 2026-12-01,
+  // where only the built-in harness loads): every file here would then be group- and world-writable,
+  // and the daemon refuses such a harness profile ("unknown harness"; it runs a program with the
+  // user's rights).
+  process.umask(0o022);
   mkdirSync(out, { recursive: true });
 
   const results: StepResult[] = [];
@@ -227,9 +233,10 @@ async function main(): Promise<number> {
 
     const exec: Exec = directExec(api, machine, { secrets });
     await setup("vm_harness", async () => {
-      const script = "$HOME/.cmux/autocloud-sync-agent.sh";
-      const cmd = `${GUEST}set -e; mkdir -p "$HOME/.config/cmux/harnesses" "$HOME/.cmux"; cat > "${script}" <<'AS_AGENT'\n${agentScript}AS_AGENT\nchmod 755 "${script}"; ` +
-        `printf '%s\\n' 'schema = 1' 'id = "${HARNESS}"' 'protocol = "acp"' "command = \\"$c\\"" "args = [\\"acp\\", \\"cli-agent\\", \\"--\\", \\"${script.replace("$HOME", "'\"$HOME\"'")}\\"]" > "$HOME/.config/cmux/harnesses/${HARNESS}.toml"; ` +
+      const scriptRel = ".cmux/autocloud-sync-agent.sh";
+      const script = guestScript(scriptRel);
+      const cmd = `${GUEST}set -e; mkdir -p "$HOME/.cmux"; cat > "${script}" <<'AS_AGENT'\n${agentScript}AS_AGENT\nchmod 755 "${script}"; ` +
+        writeGuestHarnessProfile(HARNESS, scriptRel) +
         // Folders this probe's earlier chats left (their tree/ is this probe's): the disk stays the size of one run.
         `for d in "$HOME"/Projects/auto/*; do [ -f "$d/tree/.autocloud-sync-probe" ] && rm -rf "$d"; done; ` +
         `"$c" acp daemon reload >/dev/null 2>&1 || true; "$c" --version 2>/dev/null | head -1; echo "@@ok"`;
@@ -262,11 +269,13 @@ async function main(): Promise<number> {
       const harnesses = path.join(home, ".config", "cmux", "harnesses");
       mkdirSync(harnesses, { recursive: true });
       const settings = path.join(home, ".config", "cmux", "cmux-next.json");
-      writeFileSync(settings, JSON.stringify({ cloud: { autoCloud: true } }, null, 2));
+      // AutoCloud is behind the labs.autoCloud flag (#74266, off by default): this run's daemon opts in.
+      writeFileSync(settings, JSON.stringify({ labs: { autoCloud: true }, cloud: { autoCloud: true } }, null, 2));
       const script = path.join(home, "agent.sh");
       writeFileSync(script, agentScript);
       chmodSync(script, 0o755);
       writeFileSync(path.join(harnesses, `${HARNESS}.toml`), `schema = 1\nid = "${HARNESS}"\nprotocol = "acp"\ncommand = ${JSON.stringify(bin)}\nargs = ${JSON.stringify([...prefix, "cli-agent", "--", script])}\n`);
+      chmodSync(path.join(harnesses, `${HARNESS}.toml`), 0o600);
       const state = path.join(out, "install-state.json");
       writeFileSync(state, JSON.stringify(installState), { mode: 0o600 });
       const stub = path.join(home, "bin", "cmux");

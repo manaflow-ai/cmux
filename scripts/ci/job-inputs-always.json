@@ -446,12 +446,6 @@
           "tests/test_ci_spec_checks.py"
         ]
       },
-      "nightly-guards": {
-        "why": "calls a reusable workflow (ci-guards.yml); the callee's own jobs route",
-        "suggested_inputs": [
-          ".github/workflows/ci-guards.yml"
-        ]
-      },
       "pr-red-checks": {
         "why": "a roll-up: it judges the results of jobs that are routed themselves; its cost is one small runner",
         "suggested_inputs": [
@@ -1105,8 +1099,6 @@
           "Packages/macOS/CmuxNext/Sources/CmuxNextDesignTokens/Motion/MotionScale.generated.swift",
           "Packages/macOS/CmuxNext/Sources/CmuxNextIcons/IconName+Catalog.swift",
           "Packages/macOS/CmuxNext/Sources/CmuxNextIcons/IconName+Members.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy+Fields.generated.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy.swift",
           "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/System/ProtectedFolderEntry.generated.swift",
           "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/FolderPicker/ProtectedFolderEntry.generated.swift",
           "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/",

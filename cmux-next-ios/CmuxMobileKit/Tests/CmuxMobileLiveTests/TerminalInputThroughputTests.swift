@@ -6,7 +6,14 @@ import Testing
 /// Same harness for base and head: copy this test file into the base test
 /// target without replacing any production code. A synthetic
 /// daemon acknowledges sends after 500 ms; both runs type 100 keys at 50/s.
-@MainActor @Suite struct TerminalInputThroughputTests {
+///
+/// A measurement on the wall clock (keys typed 20 ms apart against a 500 ms round trip), so it
+/// runs on a measurement host, alone: `scripts/measure/swift-test-bench.sh ... --arg
+/// enable=CMUX_TERMINAL_INPUT_BENCH`. Among the kit's suites on a busy runner it ran past its
+/// one-minute limit (T38), and what it asserts (a key gets through) the terminal suites cover.
+@MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["CMUX_TERMINAL_INPUT_BENCH"] == "1",
+                           "a wall-clock measurement: CMUX_TERMINAL_INPUT_BENCH=1, on a measurement host"))
+struct TerminalInputThroughputTests {
     @Test(.timeLimit(.minutes(1))) func keystrokeThroughputAt500msRTT() async throws {
         for dropFirstReply in [false, true] {
             let channel = LatencyTerminalChannel(dropFirstReply: dropFirstReply)
@@ -30,7 +37,7 @@ import Testing
             let began = clock.now
             for _ in 0..<100 {
                 session.send(Data("x".utf8))
-                try await Task.sleep(for: .milliseconds(20))
+                try await Task.sleep(for: .milliseconds(20)) // test: the bench's typing pace (50 keys a second)
             }
             // Record what reached the daemon during the typing interval,
             // rather than counting queued bytes as successful delivery.
@@ -85,7 +92,7 @@ private final class LatencyTerminalChannel: LinkChannel, @unchecked Sendable {
         lock.withLock {
             guard !closed else { return }
             timers[id] = Task { [weak self] in
-                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return } // test: the synthetic daemon's 500 ms round trip
                 guard let self else { return }
                 let open = self.lock.withLock { self.timers[id] = nil; return !self.closed }
                 if open { for reply in replies { self.continuation.yield(reply) } }

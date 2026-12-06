@@ -59,6 +59,13 @@ struct CloudSetupTests {
         #expect(await setup.refusal(harness: "claude", model: nil)?.family == "claude")
     }
 
+    /// A Codex login that serves only this Mac is named in the refusal, so a Codex move's sign-in opens Settings > Cloud
+    /// models to turn it on for Cloud rather than starting a second sign-in (2026-12-05).
+    @Test func aCodexLoginThatServesOnlyThisMacIsNamed() async {
+        let setup = CloudSetup(read: { .init(personal: [.init(id: "chatgpt-local", families: ["codex"], servesCloud: false, kind: "chatgpt")], organization: nil) })
+        #expect(await setup.refusal(harness: "codex", model: nil)?.localLogin == true)
+    }
+
     /// A Cloud Claude start goes on the machine's own login (`.claudeMachineLogin`, the app's `.own` start) only when that
     /// machine's live sign-in check passed: no live login, no `.own`, so no launch without a model route (2026-11-29).
     @Test func onlyALiveClaudeLoginChoosesTheMachineLogin() async {
@@ -153,9 +160,11 @@ struct CloudSetupTests {
         ]))
         let rule = setup(Connections(.init(personal: [endpoint, openRouter], organization: [])))
         rule.machineHarnesses = { _ in ["claude", "opencode"] }
-        #expect(await rule.choose(harness: "deepseek", model: "byo/model", account: nil) == .localOnly)
-        #expect(await rule.choose(harness: "openrouter", model: nil, account: nil) == .localOnly)
-        #expect(await rule.choose(harness: "claude", model: nil, account: "openrouter-key") == .setup(family: "claude", model: nil))
+        // Since #69330 (Cloud runs every Capy.ai model provider) an endpoint profile or OpenRouter key serves Cloud and
+        // is the start's connection; whether a machine can run it is the readiness below.
+        #expect(await rule.choose(harness: "deepseek", model: "byo/model", account: nil) == .connection(id: "deepseek", family: "deepseek"))
+        #expect(await rule.choose(harness: "openrouter", model: nil, account: nil) == .connection(id: "openrouter-key", family: "openrouter"))
+        #expect(await rule.choose(harness: "claude", model: nil, account: "openrouter-key") == .connection(id: "openrouter-key", family: "claude"))
         let readiness = await rule.served(machine: "guest")
         #expect(readiness.servedHarnesses.isEmpty)
         #expect(readiness.pendingHarnesses.isEmpty)
@@ -217,16 +226,39 @@ struct CloudSetupTests {
         rule.machineSubscriptionHarnesses = { _ in ["opencode", "grok"] }
         let readiness = await rule.served(machine: "cloud")
         #expect(readiness.pendingHarnesses.isEmpty)
-        #expect(readiness.servedHarnesses == ["grok", "xai-key"])
-        #expect(await rule.choose(harness: "grok", model: nil, account: "grok-plan") == .connection(id: "xai-key", family: "grok"))
+        // Since #69330 a plan row serves Cloud (`localOnlyPlanKinds` is empty): the picked Grok plan is the start's.
+        #expect(readiness.servedHarnesses == ["grok", "grok-plan"])
+        #expect(await rule.choose(harness: "grok", model: nil, account: "grok-plan") == .connection(id: "grok-plan", family: "grok"))
         #expect(await rule.choose(harness: "github-copilot", model: nil, account: "copilot-plan") == .fallback)
         #expect(await rule.choose(harness: "opencode", model: nil, account: "kimi-plan") == .fallback)
-        #expect(await rule.launchConnection("kimi-plan") == nil)
+        #expect(await rule.launchConnection("kimi-plan")?.id == "kimi-plan")
     }
 
     @Test func aPersonalConnectionServingTheFamilyStarts() async {
         let connections = Connections(.init(personal: [.init(id: "claude-login", families: ["claude"])], organization: []))
         #expect(await setup(connections).decide(harness: "claude", model: "claude-opus-5-5") == .start)
+    }
+
+    /// A spare's home warm carries no credential, so it is skipped for a person whose home chat launches on their own
+    /// connection (its agent would never be taken); the organization's key, team gateway or machine login keys Claude
+    /// with the matching auth choice, and no read leaves it plain.
+    @Test func aHomeChatOnTheOwnersConnectionSkipsTheUncredentialedWarm() async {
+        let own = Connections(.init(personal: [.init(id: "claude-login", families: ["claude"])], organization: []))
+        #expect(await setup(own).homeChatCarriesConnection())
+        #expect(await setup(own).homeChatWarmPlan() == .skip)
+        let team = Connections(.init(personal: [], organization: CloudSetup.Snapshot.organization(keys: [("claude", true)])))
+        #expect(await !setup(team).homeChatCarriesConnection())
+        #expect(await setup(team).homeChatWarmPlan() == .warm(claudeAuth: .team))
+        let gw = setup(Connections(.init(personal: [], organization: [])))
+        gw.gateway = { ["claude"] }
+        #expect(await gw.homeChatWarmPlan() == .warm(claudeAuth: .team))
+        let login = setup(Connections(.init(personal: [], organization: [])))
+        #expect(await login.homeChatWarmPlan(readyClaude: true) == .warm(claudeAuth: .own))
+        login.readClaudeMachineLogin = { $0 == "vm_ready" }
+        #expect(await login.homeChatWarmPlan(machine: "vm_ready") == .warm(claudeAuth: .own))
+        #expect(await login.homeChatWarmPlan(machine: "vm_plain") == .warm(claudeAuth: nil))
+        #expect(await !CloudSetup().homeChatCarriesConnection())
+        #expect(await CloudSetup().homeChatWarmPlan() == .warm(claudeAuth: nil))
     }
 
     @Test func noConnectionShowsSetUpNamingTheModel() async {
@@ -274,7 +306,8 @@ struct CloudSetupTests {
         let card = await rule.unrouted(harness: "claude", model: "opus", account: nil)
         #expect(card?.family == "claude" && card?.model == "opus")
         #expect(rule.unroutedOrganization == ["claude"])
-        #expect(await setup(Connections(.init(personal: nil, organization: ["claude"]))).unrouted(harness: "claude", model: nil, account: nil)?.family == "claude")
+        // This Mac's connections unread: the next choice is unknown readiness (`.fallback`), not the card, so no card.
+        #expect(await setup(Connections(.init(personal: nil, organization: ["claude"]))).unrouted(harness: "claude", model: nil, account: nil) == nil)
         #expect(await setup(Connections(.init(personal: [], organization: nil))).unrouted(harness: "claude", model: nil, account: nil) == nil)
         #expect(await rule.unrouted(harness: "gemini", model: nil, account: nil) == nil)
     }
@@ -295,7 +328,8 @@ struct CloudSetupTests {
         #expect(await rule.choose(harness: "claude", model: nil, account: "claude-login") == .connection(id: "claude-token:2", family: "claude"))
         #expect(await rule.choose(harness: "claude", model: nil, account: "chatgpt-plan:1") == .connection(id: "claude-token:2", family: "claude"))
         #expect(await rule.choose(harness: "codex-work", model: nil, account: nil) == .connection(id: "chatgpt-plan:1", family: "codex"))
-        #expect(await rule.choose(harness: "opencode", model: nil, account: nil) == .setup(family: "opencode", model: nil))
+        // An agent Cloud does not gate (not Claude, Codex or a native harness) starts as before.
+        #expect(await rule.choose(harness: "opencode", model: nil, account: nil) == .fallback)
         #expect(await setup(Connections(.init(personal: [login], organization: []))).choose(harness: "claude", model: "m", account: "claude-login")
             == .setup(family: "claude", model: "m"))
         #expect(CloudSetup.isConnectionID("chatgpt-plan:1") && !CloudSetup.isConnectionID("a b") && !CloudSetup.isConnectionID(""))
@@ -466,10 +500,11 @@ struct CloudSetupTests {
         let none = Connections(.init(personal: [], organization: []))
         let rule = setup(none)
         let family = "providers/custom"
-        #expect(await rule.decide(harness: family, model: nil) == .setup(family: family, model: nil))
+        // A provider profile is a setup family to Settings, but a start on it is not gated: it starts as before.
+        #expect(await rule.decide(harness: family, model: nil) == .start)
         #expect(CloudSetup.isSetupFamily(family) && !CloudSetup.isSetupFamily("providers//custom"))
         none.snapshot.personal = [.init(id: "custom", families: [family])]
-        #expect(await rule.choose(harness: family, model: nil, account: nil) == .connection(id: "custom", family: family))
+        #expect(await rule.choose(harness: family, model: nil, account: nil) == .fallback)
     }
 
     @Test func familiesOfThePickersAgent() {
