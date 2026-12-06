@@ -32,6 +32,9 @@ export type InferenceTiers = {
     agent?: string;
     model?: string;
     preselect?: string;
+    /** The model's reasoning levels and the one it runs at with none picked (the picker's Reasoning column). */
+    efforts?: string[];
+    default_effort?: string;
   }[];
   retention?: {
     available: boolean;
@@ -98,26 +101,22 @@ export type AgreeResult =
   | { ok: false; reason: "no_press" | "failed"; message?: string };
 
 /**
- * Records the person's agreement. Call it synchronously from the press's own handler: the tickets are taken first,
- * before anything is awaited on. An admin of a team that has the mode off turns it on for the team with the same
- * press (its own ticket), then agrees for themselves. With no ticket nothing is sent.
+ * Records the person's agreement. Call it synchronously from the press's own handler: the ticket is taken first,
+ * before anything is awaited on. A press is spent once (one ticket), so an admin of a team that has the mode off
+ * sends one ask, `agree:team`: the mode on for the team and their own agreement together. With no ticket nothing is
+ * sent.
  */
 export async function agreeToSharedData(
   port: ConsentPort,
   view: Extract<ConsentView, { show: true }>,
 ): Promise<AgreeResult> {
   if (!view.canAgree) return { ok: false, reason: "failed" };
-  const teamTicket = view.team === "admin_enables" ? port.ticket(CLOUD_INFERENCE_OPTION, "team:on") : undefined;
-  const agreeTicket = port.ticket(CLOUD_INFERENCE_OPTION, "agree");
+  const value = view.team === "admin_enables" ? "agree:team" : "agree";
+  const asked = port.ticket(CLOUD_INFERENCE_OPTION, value);
   try {
-    if (teamTicket) {
-      const t = await teamTicket;
-      if (!t) return { ok: false, reason: "no_press" };
-      await port.set(CLOUD_INFERENCE_OPTION, "team:on", { ticket: t });
-    }
-    const ticket = await agreeTicket;
+    const ticket = await asked;
     if (!ticket) return { ok: false, reason: "no_press" };
-    const meta = await port.set(CLOUD_INFERENCE_OPTION, "agree", { ticket });
+    const meta = await port.set(CLOUD_INFERENCE_OPTION, value, { ticket });
     return { ok: true, tiers: meta?.inference };
   } catch (e) {
     return { ok: false, reason: "failed", message: e instanceof Error ? e.message : undefined };
