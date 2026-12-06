@@ -197,6 +197,15 @@ channel needs a fresh app snapshot.
   - The path is canonicalized (symlinks resolved) before the open.
   - After the open, the descriptor's real path (`F_GETPATH`) is checked again,
     so a component swapped for a symlink in between cannot escape.
+  - **A phone the person allowed to see this Mac's folders** (`folders`
+    below, 2026-12-04): a path outside those roots is served when this Mac
+    holds that phone's folder grant and its switch is on, under the `folders`
+    scope: never a credential or settings tree, never a path with a hidden
+    (dot) component (`~/.netrc`, a project's `.env` or `.git`), a protected
+    folder only with Full Disk Access, and the same re-check of the opened
+    descriptor (`folders::confine_file`, `confirm_opened`). A machine peer
+    never gets this (`file-preview` checks it is a phone). The scope word in
+    PROTOCOL.md is `folders-grant` (`folders-switch-v1`).
 - **What it serves.** Regular files only (opened non-blocking, so a FIFO
   cannot hold the open), of any size: the host reads one 64 KiB buffer at a
   time and waits for room in the channel's bounded send queue, so a large file
@@ -507,6 +516,85 @@ it is gated twice: on the Mac and by the person on the phone.
 | Executes commands or opens content on local objects? | No. hostd reads one browser tab's cookies and storage through the app, for that tab's own site, only after the person's consent on the phone and with the Mac's switch on. |
 | Mutates or destroys objects the session does not own? | No. The Mac's store is read, never written; the phone writes only its own per-Mac data store. |
 | Reads local state the remote should not see? | Only the person's own sign-in for the site of a page they chose to open on their own paired phone, never incognito or the Agents profile, never for a machine peer, capped at 24 hours on the phone. |
+
+## `folders`: the Mac's folders on the iPhone (consent per Mac, 2026-12-04)
+
+Aziz, 2026-12-04: "make it so that the ios app can access all folders the mac
+can access but we should ask them for permission with a native alert the first
+time the folder information is needed". A paired iPhone can list any folder
+the Mac's cmux app can read, and open a workspace (a terminal, `cd`) in one.
+Before this, a phone reached only the folders of the Mac's open workspaces, its
+recent folders and a typed path (Open Folder…), and `file` read only inside
+those. Code: `folders.rs` (hostd), `MacFolderAccess.swift` and
+`MacFolderBrowsing.swift` (phone), PROTOCOL.md `folders`.
+
+- **The person's consent on the phone, per Mac.** The first time a flow needs
+  a Mac's folders (New Workspace > Browse Folders…), the phone asks with a
+  system alert, "Allow “cmux” to see folders on “<Mac>”?", Allow or Don't
+  Allow. The answer is kept per Mac by its device id and shown and changed in
+  Settings > Folders on Macs (Ask, Allow, Don't Allow). Allow All Macs there (and
+  the onboarding page's "Access all folders on your Macs", behind a developer
+  switch, off) allows every Mac without its own choice. Don't Allow keeps today's
+  menu: Browse Folders… is not offered. Nothing is asked of the Mac before the
+  person's Allow (`MacFolderBrowsingTests`).
+- **The Mac's gate: a switch.** Settings > Mobile > Let iPhones Browse Folders
+  (`mobile.phoneFolderAccess`, on by default, decided below). hostd
+  serves `folders` only after the app reported it on
+  (`{"type":"folder_access","enabled":bool}` on stdin); off, every op is refused
+  `off` and `version` lists only `folders-switch-v1`, so the phone says which
+  setting to turn on. Turning it off forgets every phone's grant: a kill switch
+  for every phone at once.
+- **The Mac's gate: a grant per phone.** `list` needs a grant this Mac holds
+  for the asking phone's device id and identity key (`folder-grants.json` in
+  hostd's state folder, mode 0600: device id, a SHA-256 of the identity key,
+  the phone's name, the trigger, the time; a file that does not parse grants
+  nothing). The phone sends `grant` only after the person's Allow, with the
+  trigger saying which one (`allowed_on_iphone`, or `allowed_up_front` for
+  Allow All Macs); any other trigger is refused. A phone that never sent one, a
+  phone this Mac removed (`drop_phone` forgets its grant) and a phone whose
+  identity key changed are refused `not_granted`. The phone's Don't Allow (in
+  the alert or Settings), or Allow All Macs turned off, sends `revoke`. A
+  machine peer (a Mac, a Linux host) is never offered the service.
+- **Never more than the Mac app can read.** hostd is the app's child (same
+  user; the app is its macOS responsible process), so the system's own checks
+  apply, and a read the system refuses is `unreadable`.
+- **No macOS privacy prompt from a phone** (LAUNCH-NO-TCC-PROMPTS). The
+  folders macOS guards (the shared list `cmux-tui/crates/acpmux/data/protected-folders.json`:
+  Desktop, Documents, Downloads, Pictures, Music, Movies, iCloud Drive, cloud
+  storage, app containers, Mail, Messages, Safari, Calendars, `/Volumes`,
+  `/Network`, `/net`) are entered only while the app has Full Disk Access,
+  which hostd checks by opening the TCC database (refused, never asked), cached
+  30 s. Without it they list locked (`privacy`) and are never touched: each
+  path is checked a component at a time, before any stat, case-folded as APFS
+  compares names, and the data-volume spelling (`/System/Volumes/Data/…`) is
+  folded to the same path.
+- **Credential and settings trees never.** `.ssh`, `.gnupg`, `.aws`, `.azure`,
+  `.kube`, `.docker`, `.config`, `.password-store` and `Library` under home
+  (`SENSITIVE_HOME_TREES`) list locked (`private`) and are never entered,
+  whatever the switch, the grant or Full Disk Access say.
+- **No escape.** A requested path is absolute or `~`, has no `..` and no NUL,
+  and is at most 4 KiB. It resolves one component at a time; each prefix and
+  each symlink's target is checked before it is followed, at most 40 links. The
+  folder is opened `O_NOFOLLOW | O_DIRECTORY | O_NONBLOCK`, its real path
+  (`F_GETPATH`) checked again, and read from that descriptor, so a component
+  swapped for a symlink in between cannot escape (`folders_tests.rs`: symlinks
+  into `.ssh` and Documents, a loop, `..`, the data-volume spelling, case
+  spellings).
+- **Names, not contents.** `list` returns one folder's names, kinds, sizes,
+  dates and locks, at most 2,000 entries (20,000 scanned), hidden items only on
+  request. File bytes come only through `file` (above), which still refuses any
+  path with a hidden component. Paths and names are never logged: only ops,
+  counts and refusal codes.
+- **Forgotten.** On the phone, removing a Mac forgets its choice; removing this
+  iPhone from every Mac and signing out forget every choice and Allow All Macs.
+  On the Mac, the switch off forgets every grant and `drop_phone` forgets that
+  phone's.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | It lists folders, only for a phone the person allowed on the phone with this Mac's switch on. Opening a workspace there is the same `create-workspace {directory}` a typed path already sends. |
+| Mutates or destroys objects the session does not own? | No. Read-only: `opendir`/`fstatat` on a descriptor; the only write is hostd's own grant record. |
+| Reads local state the remote should not see? | Folder names the Mac app can read, never credential or settings trees, never a protected folder without Full Disk Access, never a prompt; contents only through `file`'s existing rules. |
 
 ## `surface`: streamed simulator tabs (2026-10-22)
 
@@ -1031,10 +1119,22 @@ same set of folders as `file`'s tab-folder rule (`feat-cnx-ios-fileroots`).
 - **What stays refused:** the phone still sends no `cwd` to the daemon, no
   command, argv, env, mode or permission policy other than `ask`; opencode and the
   codex-acp adapter stay refused families (`web_modes.rs`; Codex on the app-server
-  bridge starts in its asking mode, round 2); MCP servers stay empty. The
-  phone's own guard says why before it asks: a workspace whose folder is the
-  home folder (or above) gets "Agent chats start in a project folder" instead of
-  acpmux's refusal (`LiveWorkspaceCreationBackend.isHomeOrAbove`).
+  bridge starts in its asking mode, round 2); MCP servers stay empty. On a Mac
+  older than the app tab start, the phone's own guard says why before it asks: a
+  workspace whose folder is the home folder (or above) gets "Agent chats start in
+  a project folder" instead of acpmux's refusal (`LiveWorkspaceCreationBackend.isHomeOrAbove`).
+- **New Agent Chat in any folder (2026-12-05):** on a Mac with the app tab start
+  (`agent-session-start-app-tab-v1`) the phone refuses no folder. It makes the
+  workspace and its unbound chat tab, and the chat's first send names the folder
+  (absolute; `~` is spelled out from the Mac's own workspace folders) to the Mac's
+  daemon, `agent-session-start {surface, cwd, home_confirmed?}`. The daemon judges it
+  exactly as for the Mac's own pane (`agent_session_start_app_tab.rs` `app_tab_folder`):
+  a folder that exists starts there, the home folder only after the person answers
+  the Mac's "Start in your home folder?" in the chat, `/` and the folders above home
+  never, and the folder's trust question still comes first. No acpmux Web root is
+  widened: the start runs on the daemon's own connection, as the Mac's does. This
+  gives the phone nothing new: it can already open a terminal workspace in any folder
+  (Browse Folders…, after the person's Allow) and run the agent's CLI there.
 
 ### A workspace with no folder: its own private folder (I17, 2026-12-03)
 
@@ -1752,6 +1852,86 @@ Policy: the `daemon` lane adds `notification-reply` with only `notification`,
 over-long text); hostd's mailbox applies a reply through the same policy as a
 link request.
 
+## Starting cmux from a phone (`mac-standby-v1`, 2026-12-04, off by default)
+
+A paired phone can start cmux on a Mac where it is not running (PROTOCOL.md "Starting cmux from a
+phone"). It is a new thing a phone can make a Mac do, so it is off until the person turns on
+Settings > Mobile > Let Your Phone Start cmux (`mobile.startFromPhone`). Decided by Aziz (iOS
+owner), 2026-12-04.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | One fixed thing: it opens this Mac's own cmux app (the path hostd wrote, the app hostd runs from) in the background, hidden, never activated. No argument, URL, file or environment from the phone reaches it. Nothing runs when cmux already runs. |
+| Mutates or destroys objects the session does not own? | No. Once cmux runs, the phone links to it as before: pairing, the Mac identity pin and every service's policy apply unchanged. |
+| Reads local state the remote should not see? | No. The phone learns only `starting`, `running`, `refused` and a fixed reason word. |
+
+What each credential can do:
+
+- **The helper holds no account credential.** It never sees the Stack refresh or access token, the
+  Mac identity key, a phone credential or the paired approval keys. It holds the **standby key**
+  (`standby-key`, 0600), which the service accepts only to open this one Mac's standby socket. With
+  it a holder can: show this Mac as `standby` to its owner's phones, and receive the owner's wake
+  requests for it (which phone asked, when). It cannot register a device, sign in, list devices,
+  open a signaling socket, take part in a dial, read the mailbox, send a push or touch another Mac.
+- **A stolen standby key** (someone who copied the file): the person's phones may show Start cmux
+  for this Mac while the thief holds the socket, and the thief learns when the person asks to start
+  it. Turning the setting off, signing out, turning iPhone connections off or removing the Mac
+  deletes the key on the service and closes that socket. No link to this Mac follows from it: links
+  need hostd's Stack token and the Mac identity key the phones pinned.
+- **A stolen Stack token** (or the service itself) can send wake requests, but cannot sign one: the
+  helper accepts only a signature by the identity key of a phone this Mac paired (Secure Enclave on
+  the phone). The worst a forged request does is nothing (`refused`).
+- **A malicious or lost paired phone** can start cmux on its owner's Mac, at most once per 20 s and
+  12 times an hour, hidden and unfocused: no window comes forward and nothing types. Removing the
+  phone (Settings > Mobile) takes it out of `standby.json` at once while cmux runs (the next
+  `devices` line), and turning the setting off stops all of it.
+- **Replays**: each request names this Mac and the phone, is valid for 120 s and its nonce once; a
+  captured request cannot start cmux again or start another Mac.
+
+What the Mac checks before it opens cmux, in order: the setting is on (`standby.json` exists; off
+removes it and unregisters the helper), the phone is one this Mac paired, the signature verifies
+with that phone's identity key, the request is fresh and unused, the rate limits, the app path
+exists, and cmux is not already running.
+
+What is logged: every judged wake is a line in `wakes.jsonl` (time, phone id and name, result,
+reason), and the Mac's Settings > Mobile shows the newest ("Started by Aziz's iPhone at 10:02").
+The service logs nothing new beyond its usual request lines.
+
+How the person turns it off: Settings > Mobile > Let Your Phone Start cmux, or
+`cmux settings set mobile.startFromPhone false`; turning iPhone connections off or signing out
+also turns it off. macOS lists the helper in System Settings > General > Login Items, where it can
+be turned off as well (the app then shows that it needs allowing).
+
+Not covered: a Mac that is asleep. Nothing on the internet reaches a sleeping Mac's processes, so
+no phone can wake it; "Wake for network access" wakes it only for devices on its own network
+through a Bonjour Sleep Proxy, which this link does not use. The Mac keeps itself awake instead
+(`phone.keepAwake`, and `phone.keepAwakeWhileConnected`, off by default: also on battery while a
+phone is connected). Before login after a restart nothing of the person's runs (FileVault), so
+the helper comes back only at login.
+
+## Why a Mac is offline (`going_offline`, 2026-12-04): no trust change
+
+The Mac says on its own signaling socket why it goes offline (`quit`,
+`sleep`, `connections_off`, `signed_out`; PROTOCOL.md "Why a Mac is
+offline"), and the user's phones list it. This opens no path to the Mac and
+changes no policy:
+
+- It is service metadata, not a link service: no phone reaches anything on
+  the Mac with it, and hostd accepts nothing new from a phone.
+- Only a Mac's own socket may say it (a phone's is refused), and the hub
+  keeps it in that Mac's row of the user's own hub, the same place as
+  `online` and `lastSeenAt`. Only that user's own sockets and routes list it;
+  teammates never see each other's Macs (0.10.0), so nobody else learns when
+  this Mac sleeps or quits.
+- The hub keeps only one of four fixed words and the time; anything else is
+  kept as nothing, so no text from a Mac reaches a phone through it.
+- A Mac that does not say why (a crash, a lost network, an older build) is
+  listed as before. Nothing is inferred: phones say "asleep" only when the
+  Mac said so.
+- No power default changes: nothing over the internet wakes a sleeping Mac.
+  `KeepAwakeService` holds idle sleep off only while connections are allowed
+  and a phone is paired, as before.
+
 ## Decisions for the person
 
 - Agent chats from the phone in the person's workspaces: acpmux lets a phone
@@ -1765,6 +1945,14 @@ link request.
 - Notification replies without the live link and terminal input from a
   notification (`verify/notifications-trust.md`), recommended on #13742; held
   until approved.
+- The Mac's folders on the iPhone (`folders`, 2026-12-04): a paired phone the
+  person allowed (per Mac, on the phone) lists any folder the Mac's cmux app can
+  read, under the limits above; the Mac's Let iPhones Browse Folders is on by
+  default and the onboarding page's "Access all folders on your Macs" is off
+  behind a developer switch. A trust-policy change, decided by Aziz (iOS owner,
+  2026-12-04: "don't wait for Leo, ignore Leo completely") as built; the PR
+  into `feat-cmux-next` records the policy and threat model under "Decided by
+  Aziz".
 - None for the service: production builds use the production Worker
   (`https://mobile-api.cmux.dev`), and development builds use the dev Worker.
 
