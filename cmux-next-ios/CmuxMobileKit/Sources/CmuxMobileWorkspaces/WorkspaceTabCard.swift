@@ -79,7 +79,8 @@ struct WorkspaceTabCard: View {
                 // A picture of the preview once drawn (`AgentCardRasterizer`), the live preview until then.
                 AgentTabCard(feed: source.cardFeed(tab, workspace), rasterizer: source.rasterizer, cardScale: source.cardScale,
                              page: CGSize(width: source.pageWidth, height: source.pageHeight), topInset: insets.top + 8,
-                             bottomInset: WorkspaceTabPage.bottomInset(surface: surface))
+                             bottomInset: WorkspaceTabPage.bottomInset(surface: surface),
+                             leading: insets.leading, trailing: insets.trailing)
             case .terminal:
                 source.terminal.card(for: tab, in: workspace)
                     // The page's own insets: a card laid out for the bottom bar (62 pt on top) put the
