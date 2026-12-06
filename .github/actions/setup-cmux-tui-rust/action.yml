@@ -173,9 +173,31 @@ runs:
                     return f"{channel} {tool} --version failed: {version.stderr.strip()}"
             return None
 
-        installed = install()
-        problem = None if installed else f"rustup toolchain install {channel} failed"
-        problem = problem or broken()
+        def missing_components():
+            """The pinned components the toolchain lacks (all of them when rustup cannot list them)."""
+            listed = subprocess.run(
+                ["rustup", "component", "list", "--toolchain", channel, "--installed"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if listed.returncode != 0:
+                return list(components)
+            have = listed.stdout.split()
+            return [c for c in components if not any(h == c or h.startswith(f"{c}-") for h in have)]
+
+        # A toolchain that already runs with every pinned component is used as found: no install, no write to
+        # the rustup home. A runner image that bakes the toolchain into a root-owned RUSTUP_HOME (/opt/rustup,
+        # the owned container slots) refused every write, so "rustup toolchain install" failed four times, the
+        # repair could not remove it either, and the job failed with the toolchain it needed already in place
+        # (cmux-tui headless debug daemon, run 47510666100, 2026-12-05).
+        if broken() is None and not missing_components():
+            print(f"pinned Rust {channel}: already installed and runs; nothing to install")
+            installed, problem = True, None
+        else:
+            installed = install()
+            problem = None if installed else f"rustup toolchain install {channel} failed"
+            problem = problem or broken()
         if problem is not None:
             print(f"::warning::pinned Rust {channel} is broken ({problem}); reinstalling it")
             if subprocess.run(["rustup", "toolchain", "uninstall", channel], check=False).returncode != 0:
@@ -192,7 +214,9 @@ runs:
                     f"pinned Rust {channel} is still broken after a reinstall ({problem}); "
                     "see cmuxterm-hq REPAIR.md for the rustup toolchain repair"
                 )
-        subprocess.run(["rustup", "default", channel], check=True)
+        current_default = subprocess.run(["rustup", "default"], check=False, capture_output=True, text=True)
+        if current_default.returncode != 0 or not current_default.stdout.strip().startswith(channel):
+            subprocess.run(["rustup", "default", channel], check=True)
         if lock_file is not None:
             lock_file.close()
 
