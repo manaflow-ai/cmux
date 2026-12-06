@@ -77,11 +77,18 @@ public struct TerminalTabPage: View {
     let insets: EdgeInsets
     /// The page is settled full screen (no zoom, swipe or open menu).
     let isInteractive: Bool
+    /// Something of the workspace covers the page while it stays settled (its chat face, a
+    /// sheet that takes the screen): it takes input as before, but its size goes back to the Mac.
+    let isCovered: Bool
+    /// A live page beside the active one (a warm neighbour of the horizontal tabs).
+    let isNeighbour: Bool
 
-    public init(host: TerminalTabHost, insets: EdgeInsets, isInteractive: Bool) {
+    public init(host: TerminalTabHost, insets: EdgeInsets, isInteractive: Bool, isCovered: Bool = false, isNeighbour: Bool = false) {
         self.host = host
         self.insets = insets
         self.isInteractive = isInteractive
+        self.isCovered = isCovered
+        self.isNeighbour = isNeighbour
     }
 
     public var body: some View {
@@ -91,9 +98,17 @@ public struct TerminalTabPage: View {
             // composer and key bar are not controls then (R4-3).
             .accessibilityHidden(!isInteractive)
             // Only a page on screen, settled and taking input sizes the Mac's
-            // terminal; the grid, a swipe away, another tab or leaving the
-            // workspace release it (PROTOCOL.md, "Terminal size claims").
-            .onAppear { host.model.setPageShown(isInteractive) }
+            // terminal; the grid, a swipe away, another tab, its chat face, a
+            // sheet over it or leaving the workspace release it (PROTOCOL.md,
+            // "Terminal size claims"). A neighbour says so before it says it
+            // is not shown, so one never shown releases at once.
+            .onAppear {
+                host.model.setPageNeighbour(isNeighbour)
+                host.model.setCoveredByWorkspace(isCovered)
+                host.model.setPageShown(isInteractive)
+            }
+            .onChange(of: isNeighbour) { _, neighbour in host.model.setPageNeighbour(neighbour) }
+            .onChange(of: isCovered) { _, covered in host.model.setCoveredByWorkspace(covered) }
             .onChange(of: isInteractive) { _, interactive in host.model.setPageShown(interactive) }
             .onDisappear { host.model.setPageShown(false) }
             .ignoresSafeArea()
@@ -101,8 +116,8 @@ public struct TerminalTabPage: View {
             // Not attached, the page as last seen on this phone (or a skeleton for a terminal
             // never opened here) is drawn by the controller under the key row and the composer
             // (`TerminalPageCover`): an overlay here covered them until the attach. No status
-            // over the content: the connection's line is by the composer after 10 s
-            // (`TerminalModel.connectionLine`).
+            // over the content: the connection's line is the workspace's top toast after the
+            // link's grace, 3.5 s (`TerminalModel.connectionLine`, `LinkNoticeGrace.delay`).
             // Presented by the controller (UIKit), not with `.sheet` here: a
             // SwiftUI sheet presented from inside the TabsKit page left the
             // controller's keyboard layout guide at 172 pt with no keyboard
