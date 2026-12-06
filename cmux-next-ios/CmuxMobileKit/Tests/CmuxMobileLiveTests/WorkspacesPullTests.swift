@@ -39,6 +39,12 @@ import Testing
         var returned: Duration?
     }
 
+    /// The pulls that returned.
+    @MainActor
+    final class Returned {
+        var count = 0
+    }
+
     /// A coordinator linked to `macs` (all shown, as the Workspaces list shows them), each Mac's bind
     /// lists answered, the rows live.
     private func linked(_ macs: [String], dialer: PacedListDialer) async -> (LiveCoordinator, AppStore, String) {
@@ -166,9 +172,22 @@ import Testing
         let asked = pace.lists("m1")
         Task { await live.refreshWorkspaces() }
         await until { pace.held("m1") == 1 }
-        let pulls = (0..<9).map { _ in Task { await live.refreshWorkspaces() } }
-        // Every pull has reached the Mac's list (a few hops each) before it answers.
-        try? await Task.sleep(for: .milliseconds(150)) // test: room for nine pulls to ask
+        let back = Returned()
+        let pulls = (0..<9).map { _ in
+            Task {
+                await live.refreshWorkspaces()
+                back.count += 1
+            }
+        }
+        // Every pull has reached the Mac's list before it answers: each returns at its bound (2 s) with the
+        // list still held, which it can only do once it has asked. Not past 5 s: a pull that waits for the
+        // list (as each did before) has asked too, and the release below ends it.
+        let clock = ContinuousClock()
+        let start = clock.now
+        while back.count < 9, clock.now - start < .seconds(5) {
+            try? await Task.sleep(for: .milliseconds(5)) // test: polls the pulls, up to 5 s
+        }
+        #expect(back.count == 9, "\(back.count) of nine pulls returned while the Mac held its list 5 s")
         // A list asked for after this one answers at once, so a second list shows in the count, not as a hang.
         pace.set(.now, for: "m1")
         pace.release("m1")

@@ -180,7 +180,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// Pull to refresh (Workspaces' own, ``cmuxMobileListPullToRefresh``; the user, 2026-11-23:
     /// "the Chiefs list should have swipe to refresh just like the Workspaces list does"): dials
     /// the Mac again when its link is down, then reads the list again; the wheel turns until the
-    /// read answers.
+    /// read answers, 2 s after the lift at the latest (``ListPullToRefresh/longestHoldAfterLift``).
     private func pullToRefresh() async {
         #if DEBUG
         // The list rig's mock refresh (`CMUX_MOBILE_LIST_REFRESH_SECONDS`), as Workspaces' rig has:

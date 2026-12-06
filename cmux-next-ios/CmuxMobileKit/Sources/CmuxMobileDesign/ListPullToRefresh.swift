@@ -173,6 +173,11 @@ public final class ListPullToRefresh {
         held = 0
         indicator.removeFromSuperview()
         armHaptic = nil
+        // A wheel that goes with its list never turns again: whoever follows it hears so.
+        if isRefreshing {
+            isRefreshing = false
+            onRefreshingChanged?(false)
+        }
         #if DEBUG
         stopWatching()
         #endif
