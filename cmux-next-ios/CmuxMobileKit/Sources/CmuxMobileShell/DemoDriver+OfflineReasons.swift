@@ -11,7 +11,10 @@ import Foundation
 ///   empty state);
 /// - `offline-reason-several`: two Macs, one quit and one asleep: "Your Macs are offline", each
 ///   Mac's line saying its own reason;
-/// - `offline-reason-devices`: Settings → Devices, one Mac per reason and one that said nothing.
+/// - `offline-reason-devices`: Settings → Devices, one Mac per reason and one that said nothing;
+/// - `pull-one-mac-asleep`: Workspaces with two Macs, Mac Studio awake and MacBook Pro asleep with its
+///   link still open (`asleep-online`), each with its kept rows, for a pull whose read of the asleep Mac
+///   never answers (the pull rig's read, `CMUX_MOBILE_LIST_REFRESH_SECONDS`, stands in for it).
 ///
 /// `<word>`: `quit`, `sleep`, `connections-off`, `signed-out`, or `asleep-online` (listed online
 /// with `sleep`: its socket is half open while it sleeps). The Macs carry no person's name.
@@ -20,7 +23,7 @@ extension DemoDriver {
 
     nonisolated static let offlineReasonNames: Set<String> = Set(
         offlineReasonWords.map { "offline-reason-\($0)" }
-            + ["offline-reason-several", "offline-reason-devices"]
+            + ["offline-reason-several", "offline-reason-devices", "pull-one-mac-asleep"]
     )
 
     /// The Mac as the service would list it for a scene's word.
@@ -49,7 +52,11 @@ extension DemoDriver {
                 return team
             }
         }
+        let awake = MacDevice(id: "mac-studio", name: "Mac Studio", isOnline: true, lastSeenAt: now)
         switch name {
+        case "pull-one-mac-asleep":
+            setMacs([awake, mac("mbp", "MacBook Pro", "asleep-online", minutesAgo: 2)])
+            shell.tab = .workspaces
         case "offline-reason-several":
             setMacs([mac("mac-studio", "Mac Studio", "quit", minutesAgo: 5), mac("mbp", "MacBook Pro", "sleep", minutesAgo: 120)])
             shell.tab = .workspaces
