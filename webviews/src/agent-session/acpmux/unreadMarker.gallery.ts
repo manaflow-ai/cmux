@@ -261,7 +261,9 @@ const arrivals: Play = async (ctx) => {
 /// callback, which runs after the frame's scroll handlers, style, layout and paint. The numbers go in a
 /// fixed note at the stage's top for the window snapshot, and in `data-unread-perf` on the root.
 const perf: Play = async (ctx) => {
-  await landed(ctx);
+  // Wherever the return lands: the measurement needs the bar drawn and a long chat, not its place.
+  await settle(ctx);
+  await ctx.waitFor(() => ctx.document.querySelector(".cv-since"));
   const doc = ctx.document;
   const view = doc.defaultView!;
   const scroller = doc.querySelector<HTMLElement>(".acpmux-scroll");
