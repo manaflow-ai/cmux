@@ -449,7 +449,12 @@ final class PerfAutoScroller: NSObject {
         guard let last, now >= parkedUntil else { return }
         // A scroll from code shows no scroll indicator, and a finger's does: twice a second the
         // list shows its own, so a recording of a run has where it stood.
-        if Int(now * 2) != Int(last * 2) { list.flashScrollIndicators() }
+        // Before each showing, where the last one left the indicator is noted, with the list's
+        // place among all its rows (the monitor's "knob" events: drawn against where it should be).
+        if Int(now * 2) != Int(last * 2) {
+            if let drawn = ListApplyProbe.shared.indicator["workspaces"]?() { ListApplyProbe.shared.onIndicator?("workspaces", drawn) }
+            list.flashScrollIndicators()
+        }
         if knob { return knobTick(now) }
         let top = -list.adjustedContentInset.top
         let bottom = max(top, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)

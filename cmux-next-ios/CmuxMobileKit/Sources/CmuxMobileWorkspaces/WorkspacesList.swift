@@ -480,6 +480,19 @@ public struct WorkspacesList: View {
         WorkspacePayloads.shared.prepare(rows)
     }
 
+    /// The list's model with `pages`, now, and the list shows them from here on (the list as
+    /// long as all its rows: `WorkspacesIndicatorMode.length`). The pages under the screen come
+    /// in the frame the screen reaches them, so the model is built here, in the list's call,
+    /// and the body's next pass finds it built. Nil when the list shows every workspace at once.
+    func listModel(forPages pages: Range<Int>) -> WorkspacesListModel? {
+        guard !pages.isEmpty, pages.lowerBound >= 0, pagingSwitch != "off", !WorkspacesListPages.benchShowsAll else { return nil }
+        if listPages != pages {
+            listPages = pages
+            prepareRowContents(around: pages)
+        }
+        return listModel(inbox, pages: pages)
+    }
+
     /// The page that holds row `row` of the whole list, counted over the rows that draw: a
     /// collapsed group's workspaces count toward the pages and draw no row (`buildListModel`).
     /// Past the last row, the last page.
@@ -610,7 +623,7 @@ public struct WorkspacesList: View {
     }
 
     private func list(_ inbox: WorkspaceInbox) -> some View {
-        WorkspacesCollection(model: listModel(inbox), actions: collectionActions, control: listControl,
+        WorkspacesCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, control: listControl,
                              membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
             // Under the bars, as the Feed's list: UIKit insets the content by them.
             .ignoresSafeArea(.container, edges: .vertical)
@@ -669,17 +682,18 @@ public struct WorkspacesList: View {
         var pages: Range<Int>?
     }
 
-    /// Sections and items for the collection, built once per change of their input.
-    private func listModel(_ inbox: WorkspaceInbox) -> WorkspacesListModel {
+    /// Sections and items for the collection, built once per change of their input. `pages`: the
+    /// pages of workspaces to show (the body's are `listPages`).
+    private func listModel(_ inbox: WorkspaceInbox, pages: Range<Int>) -> WorkspacesListModel {
         #if DEBUG
-        return ListApplyProbe.shared.phase("ws.model") { memoizedListModel(inbox) }
+        return ListApplyProbe.shared.phase("ws.model") { memoizedListModel(inbox, pages: pages) }
         #else
-        return memoizedListModel(inbox)
+        return memoizedListModel(inbox, pages: pages)
         #endif
     }
 
     /// The list model: the last one patched in place, or built whole (`listModel`).
-    private func memoizedListModel(_ inbox: WorkspaceInbox) -> WorkspacesListModel {
+    private func memoizedListModel(_ inbox: WorkspaceInbox, pages: Range<Int>) -> WorkspacesListModel {
         var rights: [String: WorkspaceCreator.MacRights] = [:]
         for mac in macs { rights[mac.id] = creator.rights(onMac: mac.id) }
         // The Macs whose empty groups the model lists (one per Mac group run, not per row).
@@ -695,7 +709,7 @@ public struct WorkspacesList: View {
                                    typeSize: typeSize, canReconnect: reconnect != nil, sameNames: sameNames,
                                    groupsRevision: creator.groupsRevision, macGroups: macGroups,
                                    groupFolds: store.groupFoldsRevision,
-                                   pages: pagingSwitch == "off" || WorkspacesListPages.benchShowsAll ? nil : listPages)
+                                   pages: pagingSwitch == "off" || WorkspacesListPages.benchShowsAll ? nil : pages)
         let patch = inboxMemo.lastPatch
         let version = inboxMemo.builds
         return listMemo.value(input, patch: { last, model in
@@ -904,6 +918,7 @@ public struct WorkspacesList: View {
             scrollBegan: { host.listScrollBegan() },
             page: { pages in host.showListPages(pages) },
             pageOfRow: { row in host.listPage(ofRow: row) },
+            modelForPages: { pages in host.listModel(forPages: pages) },
             motion: store.listMotion
         )
     }

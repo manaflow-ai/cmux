@@ -177,6 +177,12 @@ final class PerfMonitor: NSObject {
             self?.event("seek", value: ms.rounded(), detail: "the scroll indicator went outside the pages held: the rows there showed \(Int(ms.rounded())) ms later")
         }
 
+        // Where a bench's scroll left the list's scroll indicator, and the list's place then.
+        ListApplyProbe.shared.onIndicator = { [weak self] list, detail in
+            guard list == "workspaces" else { return }
+            self?.event("knob", detail: detail)
+        }
+
         // What the main thread was running each time it was held (`PerfStallSampler`).
         PerfStallSampler.shared.start { [weak self] ms, stack, cause in self?.noteHold(ms, stack: stack, cause: cause) }
 
@@ -212,6 +218,7 @@ final class PerfMonitor: NSObject {
         ListApplyProbe.shared.onPageWall = nil
         ListApplyProbe.shared.onTopJump = nil
         ListApplyProbe.shared.onSeek = nil
+        ListApplyProbe.shared.onIndicator = nil
         lastMemMB = nil
         watch?.stop()
         watch = nil

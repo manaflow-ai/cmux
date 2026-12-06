@@ -129,8 +129,12 @@ final class WorkspacesScrollKnob: NSObject {
     /// place nearer than this gets its own pages.
     static let margin: CGFloat = 30
 
-    private static var switchedOn: Bool {
-        UserDefaults.standard.string(forKey: DevSwitches.keyPrefix + "workspaces.knob") != "system"
+    private static var switchedOn: Bool { WorkspacesIndicatorMode.chosen == .app }
+
+    /// Where the bar is drawn in the list's content, how long, and how opaque (the stress bench).
+    var drawn: (y: CGFloat, length: CGFloat, alpha: CGFloat)? {
+        guard isOn, isShown else { return nil }
+        return (view.frame.minY + bar.frame.minY, bar.frame.height, view.alpha)
     }
 
     func attach(to list: UICollectionView) {

@@ -29,6 +29,11 @@ public final class ListApplyProbe {
     /// Sends a list to a place of the whole list (0 its top, 1 its end) as a finger dragging
     /// its scroll indicator does (the stress bench).
     public var seek: [String: @MainActor (CGFloat) -> Void] = [:]
+    /// A list's scroll indicator as it is drawn now and the list's place among all its rows, as
+    /// one line of `name=value` parts; nil while no indicator shows. The stress bench reads it
+    /// twice a second and hands it on (`onIndicator`).
+    public var indicator: [String: @MainActor () -> String?] = [:]
+    public var onIndicator: (@MainActor (_ list: String, _ detail: String) -> Void)?
     /// The places of the workspaces each list's pages show now (nil: every row it has).
     public var pageWindow: [String: Range<Int>?] = [:]
 
