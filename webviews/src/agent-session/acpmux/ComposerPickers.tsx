@@ -71,7 +71,22 @@ import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { postNative } from "./native";
 import { rememberPick, rememberHarnessPick, useLastModelLookup } from "./lastPick";
 import { chatStartPick, useChatStartPick } from "./chatStartPick";
-import { includedNoteKey, includedOffer, useCloudInference, withIncludedOffer } from "./cloudV2Inference";
+import {
+  cloudInference,
+  includedEntryOf,
+  includedNeedsConsent,
+  includedNoteKey,
+  includedOfferFor,
+  includedOffers,
+  includedPick,
+  includedRowName,
+  useCloudInference,
+  withIncludedEntries,
+  type IncludedOffer,
+} from "./cloudV2Inference";
+
+/// No included models: a picker that is not a new Cloud chat's.
+const NO_INCLUDED: readonly IncludedOffer[] = [];
 import {
   cloudPickerEntries,
   cloudServedEntries,
@@ -82,6 +97,7 @@ import {
 } from "./cloudPickerEntries";
 import {
   cloudV2Agent,
+  cloudV2ModelId,
   cloudV2ModelName,
   cloudV2On,
   cloudV2OwnModels,
@@ -274,13 +290,29 @@ export function ComposerPickers({
   // The agent a Cloud v2 chat runs: its model's, else the one this chat last showed. Its picker is that agent's
   // (cloudV2.ts `cloudV2PickerEntries`): its name, mark and models, none of the bridge's or another agent's.
   const v2Session = snapshot.summary?.sessionId || undefined;
+  // The chat's own model id, so a model listed twice keeps the row that is the chat's (cloudV2PickerCatalog).
+  const v2Model = isCloudV2Chat(snapshot.summary) ? snapshot.summary?.model : undefined;
   const v2Agent = isCloudV2Chat(snapshot.summary)
     ? (cloudV2Agent(snapshot.summary?.model) ?? cloudV2Agent(loadChatChips(v2Session)?.model))
     : undefined;
+  // The plan's included models, as the backend last said them (cloudV2Inference.ts): a chat on one names it as the
+  // backend does ("Particle-1"), never by its id.
+  const includedTiers = useCloudInference();
+  const includedAll = useMemo(() => includedOffers(includedTiers), [includedTiers]);
   // A Cloud v2 chat's models (`claude/claude-opus-5-5`) are named and levelled as its agent's (cloudV2.ts).
   const pickerCatalog = useMemo(
-    () => pickerCatalogIn && cloudV2PickerCatalog(pickerCatalogIn, (bare) => modelIdName(bare, t), v2Agent),
-    [pickerCatalogIn, t, v2Agent],
+    () =>
+      pickerCatalogIn &&
+      cloudV2PickerCatalog(
+        pickerCatalogIn,
+        (bare) => {
+          const offer = includedOfferFor(includedAll, v2Agent, bare);
+          return offer ? includedRowName(offer) : modelIdName(bare, t);
+        },
+        v2Agent,
+        v2Model,
+      ),
+    [pickerCatalogIn, t, v2Agent, v2Model, includedAll],
   );
   const lastFastValue = useRef<{ scope: string; value: string } | undefined>(undefined);
   // Context usage rides on the model chip's tooltip unless hidden (composerSettings.ts).
@@ -344,12 +376,15 @@ export function ComposerPickers({
     : allEntries;
   const legacyCloud = onCloud && !cloudServed && !v2;
   // A Cloud picker lists only the Cloud machine's agents; this Mac's launch profiles (claude-sr2) stay out, served or not (cmux#66503).
-  // The plan's included model (cloudV2Inference.ts) leads a new Cloud chat's picker, above the person's own logins.
-  const includedTiers = useCloudInference();
-  const included = v2 && onCloud && !isCloudV2Chat(summary) ? includedOffer(includedTiers) : undefined;
+  // The plan's included models (cloudV2Inference.ts) lead a new Cloud chat's picker under their provider's own
+  // entry (Particle), above the person's own logins. This Mac's picker lists none: nothing routes them here yet (a
+  // local entry would go lower in the rail, never first).
+  const included = v2 && onCloud && !isCloudV2Chat(summary) ? includedAll : NO_INCLUDED;
   const pickerEntries = v2
     ? onCloud && !isCloudV2Chat(summary)
-      ? withIncludedOffer(cloudPickerEntries(v2Entries), included, included ? t(includedNoteKey(included.tier)) : "")
+      ? withIncludedEntries(cloudPickerEntries(v2Entries), included, (tier, more) =>
+          more ? t("cloudIncluded.noteSharedMore", { times: more }) : t(includedNoteKey(tier)),
+        )
       : v2Entries
     : legacyCloud
       ? cloudPickerEntries(allEntries)
@@ -883,10 +918,12 @@ export function ComposerPickers({
     const entry = pickerCatalog?.harnesses.find((candidate) => (candidate.acpmuxHarness ?? candidate.id) === agent);
     const id = startingId(agent);
     if (!id) return undefined;
-    const name =
-      entry?.models.find((choice) => choice.id === id)?.name ??
-      models.find((choice) => choice.id === id)?.name ??
-      modelIdName(id, t);
+    const offered = includedOfferFor(included, agent, id);
+    const name = offered
+      ? includedRowName(offered)
+      : (entry?.models.find((choice) => choice.id === id)?.name ??
+        models.find((choice) => choice.id === id)?.name ??
+        modelIdName(id, t));
     // An alias ("opus") is named as the release it last ran here ("Opus 5.5").
     const release = isRelease(id) ? undefined : loadResolvedAlias(agent, id);
     return release ? aliasNamedAsRelease(name, releaseName(release)) : name;
@@ -988,10 +1025,17 @@ export function ComposerPickers({
         ? cloudV2ModelName(model.id, model.name, undefined, () => "") || undefined
         : model.name
       : undefined;
+  // The plan's included model this chat runs or starts on, if it is one: a new Cloud chat's pick, or a started
+  // Cloud v2 chat's model (`claude/particle-ai/particle-1`).
+  const includedShown = !shown
+    ? undefined
+    : isCloudV2Chat(summary)
+      ? includedOfferFor(includedAll, cloudV2Agent(shown), cloudV2ModelId(shown))
+      : includedOfferFor(included, harness, shown);
   const reportedName = shown
-    ? included && shown === included.model
+    ? includedShown
       ? // The plan's included model is named as the backend names it ("Particle-1"), never read off its id.
-        included.name
+        includedRowName(includedShown)
       : // Only the exact row: "claude-opus-5-5[1m]" keeps its wide-context name (modelIdName).
         ((catalogModel?.id === shown || catalogModel?.release === shown ? catalogModel?.name : undefined) ??
         ownName ??
@@ -1041,7 +1085,11 @@ export function ComposerPickers({
     // So does one whose session is open and names no model yet (no machine awake to list the agent's).
     switching || !summary?.sessionId || cloudV2ModelUnnamed(shown),
     allEntries,
-    (bare) => kinRows(bare).find((row) => row?.id === bare || row?.release === bare)?.name ?? modelIdName(bare, t),
+    (bare) => {
+      const offered = includedAll.find((offer) => offer.model === bare);
+      if (offered) return includedRowName(offered);
+      return kinRows(bare).find((row) => row?.id === bare || row?.release === bare)?.name ?? modelIdName(bare, t);
+    },
     (agent) => ({ id: startingId(agent), name: startingModel(agent) }),
     [keptModel, cloudV2LastModel()],
   );
@@ -1660,13 +1708,33 @@ export function ComposerPickers({
       (snapshot.catalog.length > 0 ||
         Boolean(harness) ||
         Boolean(pickerCatalog?.harnesses.length && !harnessesListed)));
+  // The included entry (Particle) is a view of the agent that runs its models (cloudV2Inference.ts): the picker
+  // shows a chat on one of them as that entry's, and a pick there is the agent's with the picked model. A row that
+  // runs only in shared-data mode asks the person to agree at the pick (the first offer's ask is the page's own,
+  // App.tsx: it is also what the backend preselects).
+  const pickerHarness = includedEntryOf(included, harness, shown ?? predictedModel) ?? harness;
+  const pickIncludedCombo = (picked: ModelCombo) => {
+    const to = includedPick(included, picked.harness, picked.model);
+    if (to.offer && to.offer !== included[0] && includedNeedsConsent(cloudInference.get(), to.offer))
+      void cloudInference.askConsent();
+    combo(to.offer ? { ...picked, harness: to.harness, model: to.offer.model } : picked);
+  };
+  const pickIncludedHarness =
+    pickHarness &&
+    ((picked: string, pickedModel?: string, options?: Readonly<Record<string, string>>) => {
+      const to = includedPick(included, picked, pickedModel);
+      pickHarness(to.harness, to.model, options);
+    });
+  const hintIncludedHarness =
+    onHarnessHint &&
+    ((hinted: string | undefined) => onHarnessHint(hinted ? includedPick(included, hinted).harness : hinted));
   const chips = (
     <div className="acpmux-chips">
       {claudeConnect.card}
       {picksModel ? (
         <ModelPicker
           catalog={pickerEntries}
-          harness={harness}
+          harness={pickerHarness}
           model={shown}
           {...(predictedModel ? { predictedModel } : {})}
           label={heldName ?? modelName ?? t(PICKER_LABELS.model)}
@@ -1691,11 +1759,11 @@ export function ComposerPickers({
             pending.current = undefined;
             if (effort) onEffort(effort.id, value);
           }}
-          onHarness={pickHarness}
+          onHarness={pickIncludedHarness}
           {...(pickerFork ? { fork: pickerFork } : {})}
           {...(profiles ? { profiles } : {})}
-          onCombo={combo}
-          onHarnessHint={onHarnessHint}
+          onCombo={pickIncludedCombo}
+          onHarnessHint={hintIncludedHarness}
           onHarnessEnable={onHarnessEnable}
           onAddAgent={addAgent}
           {...(onCloud ? { addAgentLabel: t("composer.cloudSetUpMore") } : {})}
