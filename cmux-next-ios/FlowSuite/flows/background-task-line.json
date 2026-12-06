@@ -7,17 +7,20 @@
   ],
   "kit": [
     "CmuxMobileAgentChatTests/AgentBackgroundEndTests",
-    "CmuxMobileLiveTests/ChatRowsParityLiveTests"
+    "CmuxMobileLiveTests/ChatRowsParityLiveTests",
+    "CmuxMobileLiveTests/BackgroundEndLiveTests"
   ],
   "ui": ["BackgroundTaskLineUITests"],
   "paths": [
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentBackgroundEnd.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentIncoming.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionSource.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptRows.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/MacTurnFold.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ToolViews.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/Resources/Localizable.xcstrings",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxRecords.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+LinkNotices.swift",
     "cmux-next-ios/UITests/BackgroundTaskLineUITests.swift"

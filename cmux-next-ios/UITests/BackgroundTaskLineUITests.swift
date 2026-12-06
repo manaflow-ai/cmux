@@ -14,12 +14,18 @@ import XCTest
 /// - finished with its exit not verified, acknowledged: its own words, never "failed";
 /// - still running: the line, nothing under it.
 /// Each test saves a frame; on the tree before the fix it shows the four cards from acpmux.
+///
+/// Scene `agent-bg-done-live`: the chat idle, then a failed end and one whose exit is not verified
+/// run straight into it, live, through the same hub (the blocker on #75737: on an ios-live pair the
+/// notice first rose from the composer as the person's own bubble for 50 to 400 ms).
 final class BackgroundTaskLineUITests: XCTestCase {
     static let finished = "Background task finished: Run the link bench"
     static let failed = "Background task failed: Run the Swift tests · Exit 1"
     static let unverified = "Background task finished, exit not verified: Run the simulator UI tests"
     static let running = "Background task finished: Lint the Swift sources"
     static let failureReply = "Two tests fail in"
+    static let liveFailed = "Background task failed: Run the unit tests · Exit 2"
+    static let liveUnverified = "Background task finished, exit not verified: Run the link bench"
 
     override func setUp() {
         continueAfterFailure = true
@@ -29,6 +35,47 @@ final class BackgroundTaskLineUITests: XCTestCase {
     @MainActor func testBackgroundTaskEndsDrawAsTheMacsLineDark() throws { try lines(dark: true) }
     @MainActor func testBackgroundTaskEndsDrawAsTheMacsLineLargestText() throws { try lines(dark: false, large: true) }
     @MainActor func testBackgroundTaskEndsDrawAsTheMacsLineLargestTextDark() throws { try lines(dark: true, large: true) }
+    @MainActor func testAnEndIntoAnIdleChatIsItsLineFromItsFirstFrameLight() throws { try live(dark: false) }
+    @MainActor func testAnEndIntoAnIdleChatIsItsLineFromItsFirstFrameDark() throws { try live(dark: true) }
+
+    @MainActor private func live(dark: Bool) throws {
+        let look = dark ? "dark" : "light"
+        let app = launch(dark: dark, large: false, scene: "agent-bg-done-live")
+        defer { app.terminate() }
+        let any = { (format: String, text: String) in app.descendants(matching: .any).matching(NSPredicate(format: format, text)).firstMatch }
+        let idle = any("label CONTAINS %@", "I'll tell you when they end")
+        XCTAssertTrue(idle.waitForExistence(timeout: 40), "\(look): the chat shows the person's turn, ended\n\(app.debugDescription)")
+        let failed = any("label == %@", Self.liveFailed), unverified = any("label == %@", Self.liveUnverified)
+        XCTAssertFalse(failed.exists, "\(look): the scene's first end came before the chat was idle on screen")
+        shot(app, "bg-task-live-\(look)-1-idle")
+        // acpmux's words, as the person's bubble or anywhere else.
+        let notice = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "notice from acpmux", "Background command finished")).firstMatch
+        var noticeDrew = false
+        // Read the screen as often as the accessibility tree answers until `line` shows.
+        func arrives(_ line: XCUIElement, within seconds: TimeInterval) -> Bool {
+            let deadline = Date().addingTimeInterval(seconds)
+            while Date() < deadline {
+                if notice.exists { noticeDrew = true }
+                if line.exists { return true }
+            }
+            return line.exists
+        }
+        XCTAssertTrue(arrives(failed, within: 20), "\(look): the failed end is its line\n\(app.debugDescription)")
+        XCTAssertTrue(any("label CONTAINS %@", "Two unit tests fail in").waitForExistence(timeout: 10),
+                      "\(look): the agent's answer to the failure draws under its line")
+        pause(0.6)
+        shot(app, "bg-task-live-\(look)-2-failed")
+        XCTAssertTrue(arrives(unverified, within: 20), "\(look): the end whose exit is not verified is its line\n\(app.debugDescription)")
+        // Its "Noted." folds under it once the turn ends: the line opens, closed.
+        let folded = expectation(for: NSPredicate(format: "value == %@", "Collapsed"), evaluatedWith: unverified)
+        wait(for: [folded], timeout: 10)
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Noted.")).count, 0,
+                       "\(look): an acknowledgement draws nothing under its line")
+        pause(0.6)
+        shot(app, "bg-task-live-\(look)-3-unverified")
+        XCTAssertFalse(noticeDrew || notice.exists, "\(look): acpmux's notice drew in the chat while an end arrived\n\(notice.debugDescription)")
+    }
 
     @MainActor private func lines(dark: Bool, large: Bool = false) throws {
         let look = (dark ? "dark" : "light") + (large ? "-largest-text" : "")
@@ -90,13 +137,13 @@ final class BackgroundTaskLineUITests: XCTestCase {
         shot(app, "bg-task-line-\(look)-3-opened")
     }
 
-    @MainActor private func launch(dark: Bool, large: Bool) -> XCUIApplication {
+    @MainActor private func launch(dark: Bool, large: Bool, scene: String = "agent-bg-done-ran") -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light",
-                                "-cmux-mobile-demo", "agent-bg-done-ran"]
+                                "-cmux-mobile-demo", scene]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
         return app

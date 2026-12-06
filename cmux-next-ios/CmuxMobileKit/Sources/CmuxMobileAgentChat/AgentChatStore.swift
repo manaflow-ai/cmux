@@ -1350,6 +1350,8 @@ public final class AgentChatStore {
             inSpilledTurn = false
             markReplayed()
             lastChangeWasReplay = true
+        case .together(let events):
+            for event in events { applyEvent(event) }
 
         case .subagentUpdate(let id, let update):
             guard let index = subagents.firstIndex(where: { $0.id == id }) else { return }

@@ -173,6 +173,10 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// Several records applied as one change (a replayed history), so no
     /// half-replayed state (a past turn still "Working") is ever on screen.
     case batch([AgentSessionEvent])
+    /// One live record's events applied as one change, so no frame draws between them: a prompt
+    /// that is not the person's (a background command's end, another agent's message) never shows
+    /// as their bubble before its line or card. Unlike ``batch``, it arrives live, not replayed.
+    case together([AgentSessionEvent])
 }
 
 /// A person's action in the chat, encoded by the source into acpmux calls:
