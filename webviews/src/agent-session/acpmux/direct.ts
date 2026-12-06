@@ -711,11 +711,10 @@ const NO_ROWS: ReadonlyMap<string, AcpmuxRow> = new Map();
 
 /// acpmux maxBytes caps (`OPEN_PAGE_BYTES`, attachParams.ts); 400-record pages were slow (Leo, 2026-11-10: "the infinite scrolling does kind
 /// of work, but it's too slow. It needs to do more. It needs to do a lot").
-/// First paint: about a screenful, newest kept, so open cost is fixed at any chat size (refolding
-/// 400 records/73 KiB was most of attach_to_latest, goal chat-attach-p95). The rest comes back via
-/// `backfillOpen`; a reconnect's forward page still asks OPEN_PAGE_BYTES to get every missed record.
-export const FIRST_PAGE_BYTES = 16 * 1024;
-export const FIRST_PAGE_RECORDS = 64;
+/// First paint: covers complete recent turns on frame 1 (fits settled-view.json MAX_RECORDS)
+/// so long trajectories open without truncated mid-turn jumps; older history backfills right after.
+export const FIRST_PAGE_BYTES = 256 * 1024;
+export const FIRST_PAGE_RECORDS = 400;
 /// Whether an open's page may have been cut by first-page bounds: FIRST_PAGE_RECORDS, or a quarter
 /// of FIRST_PAGE_BYTES (the daemon stops before the crossing record). Smaller: nothing to backfill.
 export function firstPageCut(page: readonly { msg?: unknown }[]): boolean {
@@ -728,23 +727,22 @@ export function firstPageCut(page: readonly { msg?: unknown }[]): boolean {
   return false;
 }
 /// Max wait for idle before backfill.
-const BACKFILL_IDLE_MS = 600;
-const OLDER_PAGE_BYTES = 1024 * 1024;
-/// A non-scrolling older ask (`loadOlder` `rising` false) reads the old-size page, none ahead: a
-/// 1 MiB page over a fresh chat made a god switch settle in 464 ms vs 152
-/// (chat_switch.god.unread.settled, #42298).
-export const OLDER_REST_PAGE_BYTES = 256 * 1024;
-export const OLDER_REST_PAGE_RECORDS = 400;
-/// `loadPromptIndex` cap (old page size).
-const PROMPT_INDEX_BYTES = 256 * 1024;
+const BACKFILL_IDLE_MS = 80;
+const OLDER_PAGE_BYTES = 2 * 1024 * 1024;
+/// Non-scrolling older ask (`loadOlder` `rising` false) reads a full 1 MiB page so background
+/// backfill brings complete older turns in one round trip.
+export const OLDER_REST_PAGE_BYTES = 1024 * 1024;
+export const OLDER_REST_PAGE_RECORDS = 2000;
+/// `loadPromptIndex` cap: with `includeReplies: false`, 2 MiB carries ~10,000 prompt heads in one RPC.
+const PROMPT_INDEX_BYTES = 2 * 1024 * 1024;
 /// `readOlderAhead`: next top ask answers from memory.
 const OLDER_AHEAD_PAGES = 4;
 /// `loadThrough` parallel pages, one stretch each (`readWindow`): a far jump costs ~one round trip.
 const WINDOW_PARALLEL_PAGES = 16;
 /// Indexed rail jump window, keyed by seq bucket; neighbors warm after it so a fast drag finds pages.
-const INDEXED_PAGE_RADIUS = 240;
-const INDEXED_PAGE_LIMIT = 400;
-const INDEXED_PAGE_CACHE_LIMIT = 5;
+const INDEXED_PAGE_RADIUS = 1000;
+const INDEXED_PAGE_LIMIT = 2000;
+const INDEXED_PAGE_CACHE_LIMIT = 8;
 /// `fillIndexedGaps` pages per redraw; each refolds gap to tail, else pages × (gap + tail) folds.
 const INDEXED_GAP_PAGES_PER_DRAW = 4;
 /// Frames `fillIndexedGaps` waits: jump page commits, rail jumps, landing paints.
@@ -17476,10 +17474,10 @@ export class AcpmuxDirectClient {
     return this.readPromptIndex(sessionId, this.firstSeq, index.tries);
   }
 
-  /// The open's read of the prompt index: its newest page only. A 12,500-turn chat's whole index was 25-50 reads
-  /// of up to 256 KiB, each scanning up to 4 MiB of log for reply heads, on every open of the chat (and every
-  /// hidden rebuild); the rail's full height comes from the summary (`promptCountAwaited`) meanwhile, and the rail's
-  /// ask for an older tick reads the rest (`readPromptIndexRest`).
+  /// The open's read of the prompt index: uses `includeReplies: false` so Rust skips the 4 MiB
+  /// raw-log reply scan and streams the full prompt skeleton from `kind_index` in ~1 round trip,
+  /// eliminating unloaded `pending` prompt chunks in long trajectories. Hover reply previews still
+  /// load on demand via `loadTurnPreview`.
   private readPromptIndex(sessionId: string, before: number, tries = 0): Promise<boolean> {
     const generation = this.selectionGeneration;
     this.promptIndex?.cancel?.();
@@ -17516,37 +17514,55 @@ export class AcpmuxDirectClient {
     return read;
   }
 
+  /// Whether the host/daemon refused `includeReplies` on `_acpmux/events` (older relay policy or daemon).
+  private promptIndexSupportsNoReplies = true;
+
   /// Reads prompt-index pages from `cursor` into `entry`: one (`whole` false, `olderCursor` kept when more are
-  /// left) or until `hasMore` ends. Pages arrive newest page first, oldest first within.
+  /// left) or until `hasMore` ends (emitting progressively after the first page so long chats paint at once).
   private readPromptIndexPages(
     entry: PromptIndexRead,
     cursor: number,
     whole: boolean,
     settle: (value: boolean) => void,
   ): void {
-    // Each page's heads, newest page first; the columns (promptHeads.ts) are built from them after each
-    // stop, oldest first. Columns because a 100k-row chat's index was 50k rows, about 15 MB of renderer
-    // heap a chat (bench/chat-100k-flat.bench.ts).
     const pages = (entry.pages ??= []);
     const partial = entry.olderCursor !== undefined;
+    let pagesRead = 0;
+    const MAX_INDEX_PAGES = 20;
     const readPage = (at: number): void => {
-      void this.typed(
-        "_acpmux/events",
-        {
-          sessionId: entry.sessionId,
-          beforeSeq: at,
-          promptIndex: true,
-          kinds: ["user_message"],
-          limit: 5000,
-          maxBytes: PROMPT_INDEX_BYTES,
-        },
-        PROMPT_INDEX_DEADLINE_MS,
-      )
+      const request = (omitIncludeReplies: boolean) =>
+        this.typed(
+          "_acpmux/events",
+          {
+            sessionId: entry.sessionId,
+            beforeSeq: at,
+            promptIndex: true,
+            ...(omitIncludeReplies ? {} : { includeReplies: false }),
+            kinds: ["user_message"],
+            limit: 5000,
+            maxBytes: PROMPT_INDEX_BYTES,
+          },
+          PROMPT_INDEX_DEADLINE_MS,
+        );
+      void request(!this.promptIndexSupportsNoReplies)
+        .catch((error: any) => {
+          if (
+            this.promptIndexSupportsNoReplies &&
+            (error?.code === "transport.intent_invalid" ||
+              error?.code === -32602 ||
+              /includeReplies/i.test(String(error?.message ?? "")))
+          ) {
+            this.promptIndexSupportsNoReplies = false;
+            return request(true);
+          }
+          throw error;
+        })
         .then((result: any) => {
           if (this.closed || this.promptIndex !== entry) {
             settle(false);
             return;
           }
+          pagesRead += 1;
           const pageEvents = records(result?.events);
           const page: PromptHead[] = [];
           for (const event of pageEvents) {
@@ -17570,14 +17586,14 @@ export class AcpmuxDirectClient {
           // startsTurn omits), so prompt rows may have gaps.
           const next = pageEvents[0]?.seq;
           const more = result?.hasMore === true && next !== undefined && next < at;
-          if (more && whole) {
+          if (more && whole && pagesRead < MAX_INDEX_PAGES) {
             readPage(next);
             return;
           }
+          entry.heads = PromptHeads.of(pages.length === 1 ? pages[0]! : [...pages].reverse().flat());
           entry.olderCursor = more ? next : undefined;
           entry.read = undefined;
           entry.cancel = undefined;
-          entry.heads = PromptHeads.of(pages.length === 1 ? pages[0]! : [...pages].reverse().flat());
           this.emit();
           settle(true);
         })
@@ -17590,7 +17606,7 @@ export class AcpmuxDirectClient {
           entry.cancel = undefined;
           entry.retryAt = Date.now() + Math.min(PROMPT_INDEX_RETRY_CAP_MS, PROMPT_INDEX_RETRY_MS * entry.tries);
           // Past the open's page, the pages read stay shown and the rail asks for the rest again.
-          if (partial) {
+          if (partial || pages.length > 0) {
             entry.tries += 1;
             settle(false);
             return;

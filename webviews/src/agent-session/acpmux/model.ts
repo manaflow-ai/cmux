@@ -3,8 +3,19 @@ import type { ApprovedPlan } from "./approvedPlan";
 import { experimentArm } from "../../experiments/experiment";
 import type { PromptHeads } from "./promptHeads";
 import { nextStepCardHeight, permissionCardHeight } from "./permissions/cardHeight";
-import { ensureMeasureContext, notePreparedText } from "./measureContext";
-export { notePreparedText, PREPARED_TEXT_CHARS } from "./measureContext";
+/// Pure-JS estimated text entry (replaces OffscreenCanvas/pretext measurement; real DOM heights are
+/// measured by TanStack Virtual's `measureElement`).
+export type PreparedText = { readonly text: string };
+/// Kept for compatibility with tests that verify bounded text estimation bookkeeping.
+export const PREPARED_TEXT_CHARS = 250_000;
+let preparedTextChars = 0;
+export function notePreparedText(length: number, clear?: () => void): boolean {
+  preparedTextChars += length;
+  if (preparedTextChars <= PREPARED_TEXT_CHARS) return false;
+  preparedTextChars = 0;
+  clear?.();
+  return true;
+}
 import type { SentFrom } from "./conversation/sentFromHarness";
 import type { PeerLinkDetail } from "./linkState";
 import type { ComposerStatus } from "./composerStatusModel";
@@ -3357,22 +3368,24 @@ function textHeight(
   used?.add(key);
   let measured = prepared.get(key);
   if (measured === undefined) {
-    try {
-      ensureMeasureContext();
-      measured = prepare(text, measureFont, { whiteSpace: "pre-wrap" });
-      notePreparedText(text.length);
-    } catch {
-      measured = null;
-    }
+    measured = { text };
+    notePreparedText(text.length);
   }
   // Refresh recency on every hit: live block revisions stay, older streaming tails get evicted by trimPreparedCache.
   prepared.delete(key);
   prepared.set(key, measured);
-  if (measured) return layout(measured, width, lineHeight).height;
-  const perLine = Math.max(24, Math.floor(width / FALLBACK_CHAR_WIDTH));
-  return (
-    text.split("\n").reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / perLine)), 0) * lineHeight
-  );
+  const charWidth = FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
+  const perLine = Math.max(12, Math.floor(Math.max(1, width) / Math.max(4, charWidth)));
+  let lines = 0;
+  let start = 0;
+  for (let i = 0; i <= text.length; i += 1) {
+    if (i === text.length || text.charCodeAt(i) === 10) {
+      const len = i - start;
+      lines += Math.max(1, Math.ceil(len / perLine));
+      start = i + 1;
+    }
+  }
+  return lines * lineHeight;
 }
 
 /// Each item's text at the list's indent; nested lists a further indent in.
@@ -3821,32 +3834,6 @@ export const INLINE_FILE_CHIP = {
 export const SENT_UI_PICK_CHIP = { height: 48, marginY: 4 };
 const SENT_UI_PICK_BOX = SENT_UI_PICK_CHIP.height + 2 * SENT_UI_PICK_CHIP.marginY;
 
-/// `text` prepared for a line walk, kept in the row's prepared map with its text heights.
-function preparedLines(
-  text: string,
-  prepared: PreparedRow["prepared"],
-  used: Set<string>,
-): PreparedTextWithSegments | null {
-  const font = proseFont();
-  const key = `lines\n${font}\n${text}`;
-  used.add(key);
-  let measured = prepared.get(key) as PreparedTextWithSegments | null | undefined;
-  if (measured === undefined) {
-    try {
-      ensureMeasureContext();
-      measured = prepareWithSegments(text, font, {
-        whiteSpace: "pre-wrap",
-      });
-      notePreparedText(text.length);
-    } catch {
-      measured = null;
-    }
-  }
-  prepared.delete(key);
-  prepared.set(key, measured);
-  return measured;
-}
-
 /// One line of `text` (no line break) laid from `x` in a line `width` wide, as the bubble's `pre-wrap` flows (`.cv-user__inline-content`): whether it starts a new line (first word doesn't fit), how many more lines it ends after, and the width its last line takes.
 function flowRun(
   text: string,
@@ -3855,41 +3842,25 @@ function flowRun(
   prepared: PreparedRow["prepared"],
   used: Set<string>,
 ): { wraps: boolean; breaks: number; end: number } {
-  const lines = preparedLines(text, prepared, used);
-  if (!lines) {
-    const word = text.match(/^\s*\S*/)![0].length * FALLBACK_CHAR_WIDTH;
-    const wraps = x > 0 && x + word > width;
-    const total = (wraps ? 0 : x) + text.length * FALLBACK_CHAR_WIDTH;
-    const breaks = Math.max(0, Math.ceil(total / width) - 1);
-    return { wraps, breaks, end: total - breaks * width };
-  }
-  let cursor: LayoutCursor = { segmentIndex: 0, graphemeIndex: 0 };
-  let first = x > 0 ? layoutNextLineRange(lines, cursor, Math.max(1, width - x)) : null;
-  // A word cut by the line's remainder goes whole to the next line, as the browser breaks before it (an attachment is a break opportunity).
-  const wraps =
-    first !== null &&
-    first.end.graphemeIndex > 0 &&
-    lines.segments.slice(0, first.end.segmentIndex).every((segment) => !segment.trim());
-  if (wraps) first = null;
-  let end = x;
-  let breaks = 0;
-  let started = first !== null;
-  if (first) {
-    end = x + first.width;
-    cursor = first.end;
-  }
-  for (let next = layoutNextLineRange(lines, cursor, width); next; next = layoutNextLineRange(lines, next.end, width)) {
-    if (started) breaks += 1;
-    started = true;
-    end = next.width;
-  }
-  return { wraps, breaks, end };
+  const font = proseFont();
+  const key = `lines\n${font}\n${text}`;
+  used.add(key);
+  if (!prepared.has(key)) prepared.set(key, { text });
+  const charWidth = FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
+  const word = text.match(/^\s*\S*/)![0].length * charWidth;
+  const wraps = x > 0 && x + word > width;
+  const total = (wraps ? 0 : x) + text.length * charWidth;
+  const breaks = Math.max(0, Math.ceil(total / Math.max(1, width)) - 1);
+  return { wraps, breaks, end: total - breaks * Math.max(1, width) };
 }
 
 /// A text's width on one line (a file chip's name).
 function lineWidth(text: string, prepared: PreparedRow["prepared"], used: Set<string>): number {
-  const lines = preparedLines(text, prepared, used);
-  return lines ? measureNaturalWidth(lines) : text.length * FALLBACK_CHAR_WIDTH;
+  const font = proseFont();
+  const key = `lines\n${font}\n${text}`;
+  used.add(key);
+  if (!prepared.has(key)) prepared.set(key, { text });
+  return text.length * FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
 }
 
 /// A prompt drawn in parts' order (InlinePromptContent.tsx), laid out as its CSS flows (`.cv-user__inline-content`, `pre-wrap`): one body of lines with attachments as inline blocks, each line as tall as its tallest; Markdown parts and another agent's "Pasted from" paste are blocks. A huge part is only its head; a text file is its chip alone. `parts` are bubbleParts.ts `bubbleParts`.
@@ -4820,16 +4791,6 @@ export function scrollLeadRanges(
     );
   return mergeRowRanges(ranges);
 }
-import {
-  layout,
-  layoutNextLineRange,
-  measureNaturalWidth,
-  prepare,
-  prepareWithSegments,
-  type LayoutCursor,
-  type PreparedText,
-  type PreparedTextWithSegments,
-} from "@chenglou/pretext";
 import { lexer, Tokenizer, type Token, type Tokens } from "marked";
 import { runStretches, staysInSight, stretchStart, toolGroups, type ToolGroup } from "./conversation/toolGroups";
 import {
