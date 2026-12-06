@@ -121,7 +121,7 @@ final class PermissionsDemoSystem {
             // Pacing for an unattended clip: the alert stays long enough to read, then answers as a tap would.
             Task { [self] in
                 try? await Task.sleep(for: .seconds(1.4))
-                answer(autoAnswer)
+                self.answer(autoAnswer)
             }
         }
         let allowed = await withCheckedContinuation { waiting = $0 }
