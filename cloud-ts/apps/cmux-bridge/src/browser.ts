@@ -16,6 +16,10 @@ import { StreamClient, type StreamClientOpts } from "../../../packages/client/sr
 //   HTTP/1.1 200 Connection Established
 //   Proxy-Authentication-Info: CMUX <hex hmac-sha256(secret, "cmux-server-v1\n<nonce>\n<host>:<port>")>
 //
+// A tunnel that does not open is answered `502 Bad Gateway` with `X-Cmux-Reason`, so the app's page can
+// say why: `refused` (nothing listens on that port of the machine) or `unreachable` (the machine or
+// the control plane did not answer). The app waits for the answer as long as a paused machine takes to wake.
+//
 // This file is that proxy for Cloud v2. A route names one machine (its username); the bytes go
 // to the port on the machine through the control plane's tunnel (`net` `connect`). The proxy only
 // ever dials loopback on the machine: the tab's other requests never come here.
@@ -80,6 +84,14 @@ export function streamDial(opts: StreamClientOpts): Dial {
       closed: s.closed,
     };
   };
+}
+
+/** Why a tunnel did not open, as the app's error page tells it apart. */
+export type DialFailure = "refused" | "unreachable";
+
+/** The machine's own words for a port nothing listens on (apps/machine/src/ext/net.ts passes the socket's error). */
+export function dialFailure(e: unknown): DialFailure {
+  return /ECONNREFUSED|connection refused/i.test(String((e as Error)?.message ?? e)) ? "refused" : "unreachable";
 }
 
 export class BrowserProxy {
@@ -150,8 +162,8 @@ export class BrowserProxy {
 
   private accept(sock: Socket) {
     let head = Buffer.alloc(0);
-    const refuse = (status: string) => {
-      sock.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    const refuse = (status: string, reason?: DialFailure) => {
+      sock.end(`HTTP/1.1 ${status}\r\n${reason ? `X-Cmux-Reason: ${reason}\r\n` : ""}Connection: close\r\nContent-Length: 0\r\n\r\n`);
     };
     const timer = setTimeout(() => sock.destroy(), HANDSHAKE_MS);
     const onHead = (chunk: Buffer) => {
@@ -172,7 +184,7 @@ export class BrowserProxy {
     sock.on("close", () => clearTimeout(timer));
   }
 
-  private async connect(sock: Socket, head: string, rest: Buffer, refuse: (status: string) => void) {
+  private async connect(sock: Socket, head: string, rest: Buffer, refuse: (status: string, reason?: DialFailure) => void) {
     const [line = "", ...headers] = head.split("\r\n");
     const [method, authority] = line.split(" ");
     if (method !== "CONNECT" || !authority) return refuse("405 Method Not Allowed");
@@ -189,7 +201,7 @@ export class BrowserProxy {
       tunnel = await this.dial(machineId, target.port);
     } catch (e) {
       this.log(`browser: ${machineId}:${target.port}: ${(e as Error).message}`);
-      return refuse("502 Bad Gateway");
+      return refuse("502 Bad Gateway", dialFailure(e));
     }
     if (sock.destroyed) return tunnel.close();
     this.open++;

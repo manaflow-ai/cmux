@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { AgentKind, MachineSize } from "@cloud-ts/protocol";
 import { type RunTokenCommand, parseMinted, runCommand, tokenCommand } from "./auth.ts";
 import type { BridgeOptions } from "./bridge.ts";
-import { sharedProxyFile, startShared } from "./browser-shared.ts";
+import { sharedProxyFile, startShared, type ProxyOwner, ownerFromEnv } from "./browser-shared.ts";
 import { credentialsCommand } from "./model-login.ts";
 
 /** The harness id cmux knows the bridge by. The composer page looks for exactly this id. */
@@ -134,13 +134,15 @@ export function optionsFromEnv(env: Record<string, string | undefined> = process
  * team, started as this program's `browser-proxy` with the bridge's own settings and the backend it resolved.
  * None with CMUX_CLOUD_V2_BROWSER_PROXY=own: the bridge runs its own, which ends with it.
  */
-export function sharedBrowserFromEnv(env: Record<string, string | undefined> = process.env, self = selfCommand()): { file: string; start: (file: string) => void } | undefined {
+export function sharedBrowserFromEnv(env: Record<string, string | undefined> = process.env, self = selfCommand()): { file: string; start: (file: string) => void; owner: ProxyOwner } | undefined {
   if (env.CMUX_CLOUD_V2_BROWSER_PROXY === "own") return undefined;
   const baseUrl = controlPlaneUrl(env);
   const stateDir = env.CMUX_CLOUD_V2_STATE || join(homedir(), ".cmux", "cloud-v2");
   return {
     file: sharedProxyFile(stateDir, { baseUrl, space: buildSpace(env), team: env.CMUX_CLOUD_V2_TEAM || undefined }),
     start: (file) => startShared(self, file, { ...env, CMUX_CLOUD_V2_URL: baseUrl, BUN_OPTIONS: "" }),
+    // The daemon, not the agent host this bridge runs under: the proxy outlives the idle chat.
+    owner: ownerFromEnv(env),
   };
 }
 
