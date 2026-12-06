@@ -390,7 +390,7 @@ final class WorkspacesStressUITests: XCTestCase {
                                  "\(name): the row being read moved \(reading.maxShift) pt more than the finger moved it (\(reading.shifted) frames; \(reading.raw))")
     }
 
-    /// Deep in the list under 500 busy agents: Home and back, then a workspace opened and back, a new
+    /// Deep in the list under 500 busy agents: the Chief tab and back, then a workspace opened and back, a new
     /// workspace arriving at the top every 3 s throughout. The watch keeps measuring while the list is
     /// away (its laid-out rows against its offset), and again once it is back.
     @MainActor
@@ -403,15 +403,15 @@ final class WorkspacesStressUITests: XCTestCase {
         _ = rest(watch, frames: 30, changes: 0, timeout: 10)
         let deep = read(watch)
         edgeShot(app, "\(name)-deep")
-        let home = app.tabBars.buttons["Home"]
-        XCTAssertTrue(home.waitForExistence(timeout: 5), "\(name): no Home tab\n\(app.debugDescription)")
-        home.tap()
+        let chief = app.tabBars.buttons["Chief"]
+        XCTAssertTrue(chief.waitForExistence(timeout: 5), "\(name): no Chief tab\n\(app.debugDescription)")
+        chief.tap()
         // Away for two arrivals and more.
         Thread.sleep(forTimeInterval: 7)
         app.tabBars.buttons["Workspaces"].tap()
         XCTAssertTrue(list.waitForExistence(timeout: 5), "\(name): the list did not come back")
         _ = rest(watch, frames: 30, changes: 0, timeout: 10)
-        edgeShot(app, "\(name)-back-from-home")
+        edgeShot(app, "\(name)-back-from-chief")
         let afterTab = read(watch)
         let row = list.cells.element(boundBy: 3)
         XCTAssertTrue(row.waitForExistence(timeout: 5), "\(name): no row to open")

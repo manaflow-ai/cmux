@@ -623,11 +623,7 @@ jobs:
             echo "the Mac pass in flight; its result starts a new run of this workflow."; } >> "$GITHUB_STEP_SUMMARY"
 
   linux:
-    # The cloud-claim part reads CI_POOL_TOKEN_1/2: the plan job's environment bounds which branch gets them
-    # (tests/test_supplychain_security.py). No deployment record.
-    environment:
-      name: ci-routing-agent
-      deployment: false
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: perf cron part (Linux) ${{ matrix.part }}
     needs: plan
     # A tick's parts (the plan's linux_matrix), or the one long part of a run of its own (inputs.linux_matrix, with

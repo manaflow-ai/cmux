@@ -50,11 +50,7 @@ env:
 
 jobs:
   guard:
-    # It reads an external credential: the ci-routing-agent environment bounds which branch gets it
-    # (tests/test_supplychain_security.py), as the other cmux-bot and pool-token jobs do. No deployment record.
-    environment:
-      name: ci-routing-agent
-      deployment: false
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: Guard (a maintainer promotes the build)
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}

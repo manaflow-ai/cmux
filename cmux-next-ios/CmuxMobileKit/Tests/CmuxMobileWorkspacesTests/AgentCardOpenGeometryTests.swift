@@ -214,7 +214,13 @@ import UIKit
     /// The tab was never shown in this launch (a workspace opened on another tab): its surface
     /// has not measured a composer. Its card, and the page's first frames as the zoom opens it
     /// (no accessory yet) and after (the stack lands), put every message at the same point.
-    @Test(arguments: [(1, 1), (3, 4), (8, 0)])
+    ///
+    /// It settles each side for a count of display frames too, so it runs alone as the measured case does
+    /// (`CMUX_KIT_MEASURED_ALONE=1`). Beside the other `@MainActor` suites of CmuxMobileWorkspacesTests it failed in
+    /// each of three whole-kit runs, and it passed alone at the same base (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "settles each side for a count of display frames: runs alone, CMUX_KIT_MEASURED_ALONE=1"),
+          arguments: [(1, 1), (3, 4), (8, 0)])
     func anUnmeasuredTabsCardMatchesItsPageAsItOpens(turns: Int, paragraphs: Int) async throws {
         let harness = Harness()
         defer { harness.window.isHidden = true }

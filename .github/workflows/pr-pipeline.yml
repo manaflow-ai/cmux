@@ -101,6 +101,7 @@ env:
 
 jobs:
   linux:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: linux
     # It mints app tokens or reads BASE_RED_READ_TOKEN, and a dispatchable caller (ios-fast-verdict-dispatch.yml) passes
     # them: off pull_request the ci-routing-agent environment bounds which branch gets them, as ci.yml's changes job
@@ -574,6 +575,7 @@ jobs:
   # charge this run's simulator while it holds one, as cmux-next-ios-kit.yml's and ios-reliability-matrix.yml's
   # pickers do. Not a job of ci/steps.toml: it runs no step, only places the ios job, and only when that runs.
   ios-runner:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: ios runner
     # It mints app tokens or reads BASE_RED_READ_TOKEN, and a dispatchable caller (ios-fast-verdict-dispatch.yml) passes
     # them: off pull_request the ci-routing-agent environment bounds which branch gets them, as ci.yml's changes job
@@ -880,6 +882,7 @@ jobs:
   # push of a ready-to-land pull request skips this, and only the `labeled` event adding ready-to-land or full-ci runs
   # it, as CI_PR_LINUX_AT_LAND does for linux (pr_router.py ios_fast_at_land).
   ios-fast-runner:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: ios fast verdict runner
     # It mints app tokens or reads BASE_RED_READ_TOKEN, and a dispatchable caller (ios-fast-verdict-dispatch.yml) passes
     # them: off pull_request the ci-routing-agent environment bounds which branch gets them, as ci.yml's changes job

@@ -20157,7 +20157,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
-            "cmux-next-size-budget.yml"),
+            "cmux-next-size-budget.yml",
+            # The workflow start lint outside pr-router (scripts/ci/workflow_start_lint.py): red only on a finding the
+            # change adds over its base.
+            "workflow-file-lint.yml"),
     }
 
     @classmethod
