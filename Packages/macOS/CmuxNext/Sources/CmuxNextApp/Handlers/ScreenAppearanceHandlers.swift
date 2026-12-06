@@ -23,7 +23,7 @@ enum ScreenAppearanceHandlers {
             return ScreenCommands.rename(ref.screen, to: "", daemon: ref.daemon)
         })
         registry.bindColorFamily("screen", colors: GroupColor.allCases.map(\.rawValue), invalid: { RefusalStrings.colorArgumentRequired },
-                                 target: { metadataTarget($0, ctx) }) { ScreenCommands.setColor($0.screen, $1, daemon: $0.daemon) }
+                                 target: { metadataTarget($0, ctx) }) { ref, color, _ in ScreenCommands.setColor(ref.screen, color, daemon: ref.daemon) }
         registry.bind("screen.setIcon", invoke: { invocation in
             guard let ref = metadataTarget(invocation, ctx) else { return }
             let history = IconHistory.screen(ctx), screen = ref.screen
