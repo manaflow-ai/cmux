@@ -5165,6 +5165,14 @@ function TranscriptView({
       // At the latest row also at offset 0: a new chat's first pass can overshoot on estimated heights and
       // settle back, and its reply must still be followed once it overflows (cx-ubd1y). Away from it, at the
       // first row nothing above can move it.
+      (globalThis as unknown as { __followTrace?: unknown[] }).__followTrace?.push({
+        top: true,
+        open: didOpenAtLatest.current,
+        atLatest,
+        arm: followArm,
+        chasing,
+        rows: rows.length,
+      });
       if (didOpenAtLatest.current && atLatest) {
         // At the latest row: stay there as rows settle and content grows, in this pass before paint. No glide:
         // a glide held new text below the foot for its 180 ms at every chunk, and on open slid from an unpainted
