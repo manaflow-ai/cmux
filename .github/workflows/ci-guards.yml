@@ -1736,6 +1736,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_warm_checkout.py
 
+      - name: Validate the gate jobs read the Namespace overflow switch
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_namespace_overflow_read.py
+
       - name: Test fleet submission from a plain checkout
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_submit_fleet_test.py
