@@ -74,7 +74,7 @@ import {
   type ExtraFolderControl,
   type ExtraFolderRows,
 } from "./extraFolders";
-import type { BrowseRequest, BrowseResult } from "./browseProject";
+import { BROWSE_BUSY, type BrowseRequest, type BrowseResult } from "./browseProject";
 import type { Project } from "./ProjectChooser";
 import { ProjectBadge } from "./ProjectBadge";
 import { MacBookGlyph } from "./MacBookGlyph";
@@ -510,6 +510,16 @@ export function ComposerContext({
   // The folder picked in this menu: with Cloud picked, a folder of this Mac is named only then, never an inherited one (cmux#53226).
   const [pickedHere, setPickedHere] = useState<string>();
   const browseRequest = useRef(0);
+  // The host's folder panel is open: one at a time, so a second Add folder… in this composer waits for
+  // it instead of opening another panel.
+  const browsing = useRef(false);
+  const oneBrowse = <T,>(run: () => Promise<T>, busy: T): Promise<T> => {
+    if (browsing.current) return Promise.resolve(busy);
+    browsing.current = true;
+    return run().finally(() => {
+      browsing.current = false;
+    });
+  };
   useEffect(
     () => () => {
       browseRequest.current += 1;
@@ -780,41 +790,44 @@ export function ComposerContext({
   const browseNewChat =
     onBrowseFolder && onNewChat
       ? () => {
-          const request = ++browseRequest.current;
-          setBrowseError(undefined);
-          void Promise.resolve()
-            .then(() => onBrowseFolder())
-            .then((cwd) => {
-              if (request === browseRequest.current && cwd) onNewChat(cwd);
-            })
-            .catch((error: unknown) => {
-              if (request !== browseRequest.current) return;
-              browseRetry.current = browseNewChat;
-              setBrowseError(browseFailureMessage(error));
-            });
+          void oneBrowse(() => {
+            const request = ++browseRequest.current;
+            setBrowseError(undefined);
+            return Promise.resolve()
+              .then(() => onBrowseFolder())
+              .then((cwd) => {
+                if (request === browseRequest.current && cwd) onNewChat(cwd);
+              })
+              .catch((error: unknown) => {
+                if (request !== browseRequest.current) return;
+                browseRetry.current = browseNewChat;
+                setBrowseError(browseFailureMessage(error));
+              });
+          }, undefined);
         }
       : undefined;
   // A new chat's Add folder…: the host's folder panel, then the chat's folder. The panel only answers (deferPick) and the pick
   // commits here, so a folder picked meanwhile wins over its late answer; a refusal or failure shows why beside Retry
   // (retry-prompt-ok: it reopens the chooser, which only the person's click may).
   const browseProject = onBrowseProject
-    ? (): Promise<BrowseResult> => {
-        const picks = folderPicks.current;
-        setBrowseError(undefined);
-        return Promise.resolve()
-          .then(() => onBrowseProject({ deferPick: true }) ?? undefined)
-          .then((cwd) => {
-            if (picks === folderPicks.current && typeof cwd === "string" && cwd) pickFolder(cwd);
-            return cwd;
-          })
-          .catch((error: unknown) => {
-            if (picks === folderPicks.current) {
-              browseRetry.current = () => void browseProject?.();
-              setBrowseError(browseFailureMessage(error));
-            }
-            return undefined;
-          });
-      }
+    ? (): Promise<BrowseResult> =>
+        oneBrowse((): Promise<BrowseResult> => {
+          const picks = folderPicks.current;
+          setBrowseError(undefined);
+          return Promise.resolve()
+            .then(() => onBrowseProject({ deferPick: true }) ?? undefined)
+            .then((cwd) => {
+              if (picks === folderPicks.current && typeof cwd === "string" && cwd) pickFolder(cwd);
+              return cwd;
+            })
+            .catch((error: unknown) => {
+              if (picks === folderPicks.current) {
+                browseRetry.current = () => void browseProject?.();
+                setBrowseError(browseFailureMessage(error));
+              }
+              return undefined;
+            });
+        }, BROWSE_BUSY)
     : undefined;
   // An account Cloud machine acpmux does not list runs its machine action (resume or open); the chat cannot start until acpmux links it.
   // The pick waits (`waiting`): the control shows the machine as starting and the chat moves once its row is ready: one pick, not three.

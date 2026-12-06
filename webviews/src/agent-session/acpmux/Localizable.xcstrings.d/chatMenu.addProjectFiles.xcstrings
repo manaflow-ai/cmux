@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add Files to Project…"
+            "value" : "Add Files to Folder…"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "إضافة ملفات إلى المشروع…"
+            "value" : "إضافة ملفات إلى المجلد…"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Dodaj datoteke u projekat…"
+            "value" : "Dodaj datoteke u folder…"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Føj filer til projekt…"
+            "value" : "Føj filer til mappe…"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Dateien zum Projekt hinzufügen…"
+            "value" : "Dateien zum Ordner hinzufügen…"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Añadir archivos al proyecto…"
+            "value" : "Añadir archivos a la carpeta…"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ajouter des fichiers au projet…"
+            "value" : "Ajouter des fichiers au dossier…"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Aggiungi file al progetto…"
+            "value" : "Aggiungi file alla cartella…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "プロジェクトにファイルを追加…"
+            "value" : "フォルダにファイルを追加…"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "បន្ថែមឯកសារទៅគម្រោង…"
+            "value" : "បន្ថែមឯកសារទៅថត…"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "프로젝트에 파일 추가…"
+            "value" : "폴더에 파일 추가…"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Legg til filer i prosjekt…"
+            "value" : "Legg til filer i mappe…"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Dodaj pliki do projektu…"
+            "value" : "Dodaj pliki do folderu…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Adicionar arquivos ao projeto…"
+            "value" : "Adicionar arquivos à pasta…"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Добавить файлы в проект…"
+            "value" : "Добавить файлы в папку…"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "เพิ่มไฟล์ลงในโปรเจกต์…"
+            "value" : "เพิ่มไฟล์ลงในโฟลเดอร์…"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Projeye Dosya Ekle…"
+            "value" : "Klasöre Dosya Ekle…"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Додати файли до проєкту…"
+            "value" : "Додати файли до папки…"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Thêm tệp vào dự án…"
+            "value" : "Thêm tệp vào thư mục…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "将文件添加到项目…"
+            "value" : "将文件添加到文件夹…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "將檔案加入專案…"
+            "value" : "將檔案加入資料夾…"
           }
         }
       }
