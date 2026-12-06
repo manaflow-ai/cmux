@@ -26,7 +26,7 @@ struct SimulatedServiceExtension {
 
     /// The value is a file path, or the APNs body itself (starting with `{`), which a UI
     /// test can pass in its launch environment without sharing a file with the app.
-    static func deliverIfAsked(environment: [String: String] = ProcessInfo.processInfo.environment) {
+    @MainActor static func deliverIfAsked(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard let value = environment[variable], !value.isEmpty,
               let data = value.hasPrefix("{") ? Data(value.utf8) : FileManager.default.contents(atPath: value) else { return }
         // In-action states report: the launch's `CMUX_MOBILE_FAULTS` for the content extension, which reads no
@@ -37,8 +37,18 @@ struct SimulatedServiceExtension {
             let file = group.directory.appending(path: "in-action-faults")
             if faults.isEmpty { try? FileManager.default.removeItem(at: file) } else { try? Data(faults.utf8).write(to: file) }
         }
+        // In-action states report: `push.account=mock` publishes the mock account as the push account first. Mock
+        // auth never writes the marker (RootView), so the service chain withholds every push as from a signed-out
+        // phone; with it the push opens as a signed-in phone's does. Nothing changes without the fault.
+        let marker: Task<Void, Never>? = MockFaults.mode("push.account") == "mock"
+            ? PushActiveAccountMirror.shared.update(userID: "mock") : nil
         // A fresh simulator was never asked: ask first (a no-op once answered), so the push shows.
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in post(data) }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in
+            Task.detached {
+                await marker?.value
+                post(data)
+            }
+        }
     }
 
     private static func post(_ data: Data) {
