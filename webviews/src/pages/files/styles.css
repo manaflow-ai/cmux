@@ -321,7 +321,7 @@ html[data-cmux-page="files"] body {
   text-overflow: ellipsis;
 }
 
-/* Sidebar header actions: invisible until sidebar hover (or focus-within) */
+/* Sidebar header actions: invisible until sidebar hover (or focus-within, or a popup one of them opened) */
 .fv-sb-actions {
   flex: none;
   display: inline-flex;
@@ -332,6 +332,7 @@ html[data-cmux-page="files"] body {
   transition: opacity 110ms ease-out;
 }
 .fv-sidebar:hover .fv-sb-actions,
+.fv-sidebar:has([data-popup-open]) .fv-sb-actions,
 .fv-sidebar:focus-within .fv-sb-actions {
   opacity: 1;
   pointer-events: auto;
@@ -422,15 +423,18 @@ html[data-cmux-page="files"] body {
   position: relative;
 }
 
-/* Folder hover morph: folder icon -> chevron, plus inline New File / New Folder buttons */
+/* Folder hover morph: folder icon -> chevron, plus inline New File / New Folder buttons; a popup opened
+   from the row keeps it, as hover would, while the pointer is over the popup */
 .fv-tree-row.is-dir .fv-ico-hover {
   display: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .fv-tree-row.is-dir:hover .fv-ico-default {
+  .fv-tree-row.is-dir:hover .fv-ico-default,
+  .fv-tree-row.is-dir:has([data-popup-open]) .fv-ico-default {
     display: none;
   }
-  .fv-tree-row.is-dir:hover .fv-ico-hover {
+  .fv-tree-row.is-dir:hover .fv-ico-hover,
+  .fv-tree-row.is-dir:has([data-popup-open]) .fv-ico-hover {
     display: inline-flex;
   }
 }
@@ -457,6 +461,7 @@ html[data-cmux-page="files"] body {
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-tree-row.is-dir:hover .fv-row-actions,
+  .fv-tree-row.is-dir:has([data-popup-open]) .fv-row-actions,
   .fv-tree-row.is-dir:focus-within .fv-row-actions {
     display: inline-flex;
   }
