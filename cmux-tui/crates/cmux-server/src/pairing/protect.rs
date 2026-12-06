@@ -140,11 +140,8 @@ mod windows {
         if ok == 0 || (output.len > 0 && output.data.is_null()) {
             return Err(Error::verification("server.pair.key_protection_failed"));
         }
-        let guard = LocalBuffer {
-            data: output.data,
-            len: output.len as usize,
-            zeroize_on_drop: !seal,
-        };
+        let guard =
+            LocalBuffer { data: output.data, len: output.len as usize, zeroize_on_drop: !seal };
         if guard.len == 0 {
             return Ok(Vec::new());
         }
