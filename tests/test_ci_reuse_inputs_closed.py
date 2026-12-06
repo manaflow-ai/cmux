@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/ci/reuse_inputs_closed.py: a reused job's key is refused when a keyed file reads a path outside it."""
+"""scripts/ci/reuse_inputs_closed.py: a reused job gets no key when a keyed file reads a path outside the key."""
 from __future__ import annotations
 
 import subprocess
