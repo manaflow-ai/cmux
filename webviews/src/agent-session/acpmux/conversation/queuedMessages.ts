@@ -2,8 +2,8 @@
 // 2026-10-25: "I don't know why these things are queued up. It's kind of strange."). It never
 // draws as a composer-queue row: the transcript shows it at once as the message it is (its
 // received line, IncomingMessageCard.tsx), in the one group of messages that wait
-// (pendingMessages.ts), never under a "Read after this turn" (Leo, 2026-10-29: "why the fuck do you
-// guys keep doing this fucking bullshit with the red after this turn?"). Its ⋯ menu is a message's,
+// (pendingMessages.ts), never under a "Read after this turn" (Leo, 2026-10-29: "why do you
+// guys keep doing this nonsense with the red after this turn?"). Its ⋯ menu is a message's,
 // not the person's queue row's: Deliver now, Copy, Dismiss (QueuedMessageCard.tsx). Once acpmux
 // starts it, the queue drops it and the prompt's own row is its card, delivered. The composer's queue, its fold and its count, are the person's own
 // prompts alone (ComposerQueue.tsx).

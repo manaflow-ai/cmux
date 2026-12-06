@@ -537,8 +537,9 @@ struct NotificationsPage: View {
     }
 }
 
-/// Settings → Connection: the path each connected Mac's link rides now (``LinkReportSection``), and how
-/// this iPhone reaches your Macs. DEBUG and Demo builds add the Relay only developer switch.
+/// Settings → Connection: how this iPhone reaches your Macs first, then the connection's settings, and
+/// last the path each connected Mac's link rides now (``LinkReportSection``). DEBUG and Demo builds add
+/// the Relay only developer switch.
 struct TransportPage: View {
     /// The page's title and its Settings row's: "Connection" (TransportKind's note on the words).
     static var title: String {
@@ -565,8 +566,6 @@ struct TransportPage: View {
     var body: some View {
         @Bindable var settings = settings
         List {
-            // Each connected Mac's path, round trip and keystroke echo; absent with no Mac linked.
-            LinkReportSection(store: store)
             Section {
                 // No WebRTC while it is hidden for v1 (UnfinishedFeature.webrtcTransport).
                 ForEach(TransportKind.offered()) { kind in
@@ -653,6 +652,10 @@ struct TransportPage: View {
                 Text("Developer")
             }
             #endif
+            // Last, below every setting (Aziz, 2026-12-05: "This status section should go at the very last
+            // row. mode selection should be first."): each connected Mac's path, round trip and keystroke
+            // echo; absent with no Mac linked.
+            LinkReportSection(store: store)
         }
         .settingsPage(LocalizedStringKey(Self.title))
         // The link reports the Connection section shows, read once a second only while this page shows.

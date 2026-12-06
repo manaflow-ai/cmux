@@ -365,6 +365,7 @@ struct CloudMove {
         // No machine named: a new one, never one of the person's others (an old paused one may run an image the
         // carrier refuses, 409 cloud.carrier.image_unsupported, and its resume alone takes about 70 s).
         progress?.reaching(nil)
+        try CloudService.refuseV1Chat() // Cloud v1 is off: Cloud is cloud-ts (2026-12-04)
         let created: CloudMachineSession
         do {
             created = try await services.cloud.createMachine(name: nil, startedByPerson: invocation.origin == .user, askedBy: invocation.callerAgentSession,

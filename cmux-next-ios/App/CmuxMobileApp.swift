@@ -109,6 +109,10 @@ struct CmuxMobileApp: App {
                 TabHistoryDemoRoot()
             } else if BrowserPlacementDemoRoot.isRequested {
                 BrowserPlacementDemoRoot()
+            } else if BrowserSignInDemoRoot.isRequested {
+                BrowserSignInDemoRoot()
+            } else if PermissionsOnboardingDemoRoot.isRequested {
+                PermissionsOnboardingDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
             } else if AgentChatGalleryRoot.isRequested {
@@ -142,6 +146,8 @@ struct CmuxMobileApp: App {
             #if DEBUG
             // `CMUX_MOBILE_LAUNCH_MARKS=1`: the launch marks for LaunchTTIUITests.
             .overlay(alignment: .topLeading) { LaunchMarksProbe() }
+            // `CMUX_MOBILE_ANNOUNCEMENT_PROBE=1`: what the toasts told VoiceOver (UpdatingToastUITests).
+            .overlay(alignment: .topTrailing) { ToastAnnouncementsProbe() }
             #endif
             .modifier(ChiefCallCover(
                 controller: ChiefVoice.controller,

@@ -171,15 +171,15 @@ fn normalize_remote_layout_undo_error(error: anyhow::Error) -> anyhow::Error {
 
 fn localized_layout_ratio_error(error: LayoutRatioError) -> anyhow::Error {
     let messages = &crate::localization::catalog().layout;
-    let message = match error {
+    anyhow::anyhow!(match error {
         LayoutRatioError::UnknownPaneSplit { pane } => messages.unknown_pane_split(pane),
         LayoutRatioError::UnknownSplit { split } => messages.unknown_split(split),
         LayoutRatioError::UnrepresentableViewportWidth { split, ratio, width } => {
             messages.unrepresentable_viewport_width(split, ratio, width)
         }
         LayoutRatioError::RowSplitCompatReadonly { .. } => messages.row_split_readonly.into(),
-    };
-    anyhow::anyhow!(message)
+        LayoutRatioError::StaleLayoutRevision { .. } => error.to_string(),
+    })
 }
 
 fn normalize_remote_split_ratio_error(
@@ -214,14 +214,13 @@ fn validate_viewport_width(width: f32) -> anyhow::Result<()> {
 
 fn localized_viewport_width_error(error: ViewportWidthError) -> anyhow::Error {
     let messages = &crate::localization::catalog().layout;
-    match error {
-        ViewportWidthError::OutOfRange { .. } => {
-            anyhow::anyhow!(messages.viewport_width_out_of_range)
-        }
+    anyhow::anyhow!(match error {
+        ViewportWidthError::OutOfRange { .. } => messages.viewport_width_out_of_range.into(),
         ViewportWidthError::PaneNotResizable { pane } => {
-            anyhow::anyhow!(messages.pane_without_resizable_column(pane))
+            messages.pane_without_resizable_column(pane)
         }
-    }
+        ViewportWidthError::StaleLayoutRevision { .. } => error.to_string(),
+    })
 }
 
 fn normalize_remote_viewport_width_error(error: anyhow::Error, pane: PaneId) -> anyhow::Error {

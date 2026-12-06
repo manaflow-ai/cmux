@@ -3,6 +3,7 @@
 // (native host today, a Rust config service later). Other host ops go through the page client.
 // This class drives the fetches and owns only UI state: the owner link and per-row refusals,
 // which components read via useSettingsState (context.ts).
+import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { MutationObserver, type QueryClient } from "@tanstack/react-query";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import { userMessage } from "../shared/userMessage";
@@ -64,13 +65,14 @@ import {
   type AllotmentSet,
   type AllotmentView,
   type BillingSummary,
+  type CloudInferenceChange,
   type AccountsState,
   type AgentsRun,
   type AgentsState,
   type AppUpdateAction,
-  type ChannelsState,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
+  type ChannelsState,
   type LibraryListing,
   type LibraryRun,
   type SharesState,
@@ -138,6 +140,10 @@ import {
   type DeveloperTokensRun,
   type DeveloperTokensState,
   type CloudPlanLimits,
+  type VaultRun,
+  type VaultRunReply,
+  type VaultState,
+  type CloudEnvironmentMethod,
 } from "./ops";
 
 /** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
@@ -1149,10 +1155,30 @@ export class SettingsStore {
     return reply;
   }
 
+  /** Settings > Cloud > Cloud Environments: one request of the shared Cloud environment editor. Rejects
+   * with the host's `{code, message}`, which the editor maps to its own sentences. */
+  async cloudEnvironment<T>(method: CloudEnvironmentMethod, params: Record<string, unknown> = {}): Promise<T> {
+    const reply = await this.request("cmux.settings.cloud_environment", { method, params });
+    if (!reply.ok) throw reply.error;
+    return reply.value as T;
+  }
+
   /** Settings > Accounts > Cloud Environments: the host's state (null when the host has none). */
   async environments(): Promise<CloudEnvironmentsState | null> {
     const reply = await this.request("cmux.settings.environments.state", {});
     return reply.ok ? reply.value : null;
+  }
+
+  /** Settings > Cloud > Environment: the vault's entries and grants, null when the host has none. */
+  async vault(): Promise<VaultState | null> {
+    const reply = await this.request("cmux.settings.vault.state", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** One vault write: the host's answer, or its refusal as `error` (`code` names it). */
+  async runVault(run: VaultRun): Promise<VaultRunReply> {
+    const reply = await this.request("cmux.settings.vault.run", run);
+    return reply.ok ? (reply.value ?? {}) : { error: reply.error.message, code: reply.error.code };
   }
 
   /** Settings > Agents > Worktree Setup: the session host's projects with their saved recipes,
@@ -1253,6 +1279,16 @@ export class SettingsStore {
    * has no Billing part, the switch is off or the read failed. */
   async billingSummary(): Promise<Reply<BillingSummary>> {
     return this.request("cmux.settings.billing.summary", {});
+  }
+
+  /** Settings > Models > Included models: the backend's inference status; the refusal where the host has none. */
+  async cloudInference(): Promise<Reply<InferenceTiers>> {
+    return this.request("cmux.settings.cloud.inference.get", {});
+  }
+
+  /** The person's click there: agree, revoke, or the team admin's switch; the status after it. */
+  async cloudInferenceSet(change: CloudInferenceChange): Promise<Reply<InferenceTiers>> {
+    return this.request("cmux.settings.cloud.inference.set", { change });
   }
 
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits; null when unavailable. */

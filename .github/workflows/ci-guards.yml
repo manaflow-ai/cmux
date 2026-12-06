@@ -177,6 +177,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workload_profiles.py
 
+      # Every setup-bun installs webviews/package.json devEngines' bun: a floating one installs the newest bun, and a
+      # literal that differs is a bump that missed a file.
+      - name: Every CI bun is the repository's bun
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_bun_pin.py
+
       - name: Validate shared CAS replay producer and consumers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cas_replay_workflow.py
@@ -1714,6 +1720,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_linux_single_size.py && python3 tests/test_ci_no_single_size_pins.py
 
+      - name: Validate cmux-linux runs-on read the overflow switch
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_linux_overflow_switch_read.py
+
       - name: Validate stalled CI paths use the runner set
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_set.py
@@ -1746,6 +1756,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_cmux_testflight.py
 
+      - name: Validate cmux β's (com.cmux.app.beta) dispatch-only RC and promote workflows
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_beta_testflight.py
+
       - name: Validate the iPhone YOLO stack
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_yolo.py
@@ -1754,7 +1768,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_appstore_ensure_signing.py
 
-      - name: Validate the INTERNAL iOS archive never waits on the dedicated mini
+      - name: Validate the INTERNAL iOS archive asks the fleet scheduler for an Xcode 27 Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_runner.py
 
@@ -1925,6 +1939,18 @@ jobs:
       - name: Validate registered ios mobile core linux only
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_mobile_core_linux_only.py
+
+      - name: Validate registered ios only files stay guarded
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_only_files_stay_guarded.py
+
+      - name: Validate registered ios kit live test sleeps
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_kit_live_test_sleeps.py
+
+      - name: Validate registered kit sessions patient liveness
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_kit_sessions_patient_liveness.py
 
       - name: Validate registered mac tiers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2133,6 +2159,10 @@ jobs:
       - name: Validate the kit test width cap
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_kit_test_width.py
+
+      - name: Validate the kit's measured simulator tests run alone
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_kit_measured_alone.py
 
       - name: Validate registered nightly pr build
         if: ${{ !cancelled() && matrix.group == 'ci' }}

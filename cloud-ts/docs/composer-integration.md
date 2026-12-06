@@ -57,6 +57,12 @@ current one on each connect. The control plane takes it when `CLOUD_TS_JWT_ISSUE
 `CLOUD_TS_JWT_JWKS_URL` name cmux's identity provider. A signed-out cmux fails the prompt with "Sign in to cmux to
 use Cloud v2".
 
+Included models (cmux NEXT Plus, Pro and Max, on by default): the bridge also hands each minted account token to the
+model route (`model-route` `account.token`), so a Claude chat with no login of its own runs on the models the
+person's plan includes, through the cmux platform's router, counted in the plan's credits (DESIGN.md "Model
+route"). A control plane that trusts cmux's identity sets `CLOUD_TS_INCLUDED_UPSTREAM` to the same platform's
+`https://<platform>/v1/inference`. A fixed `CMUX_CLOUD_V2_TOKEN` (an API token) hands nothing on.
+
 State on 2026-12-02: the setting row, its strings, the schema export, the daemon code and its unit tests are
 written; the daemon code is **not compiled or run** (this Mac refuses local cargo builds), so the setting and
 `CMUX_CLOUD_V2=1` are unproven in an app. No shipped app carries a compiled bridge yet. What turns v2 on in an app
@@ -305,6 +311,14 @@ acpmux's socket themselves. No Rust changed.
 | `cloud_policy` | `here`, `auto`, `cloud` | The chat's placement policy. |
 | `cloud_github` | `status`, `connect`, `carry`, `forget`, `device` | The GitHub card's calls. |
 | `cloud_environment`, `cloud_snapshot`, `cloud_repo`, `cloud_env` | an id, an id, `owner/name`, a JSON object | Picks of the start, before the first prompt. |
+| `cloud_machine` | `<machine id>` or `<machine id>:/folder` | A pick of the start: the chat runs on that machine of the person's (woken first if it sleeps), in that folder on it. With a folder, nothing of this computer is brought. |
+| `cloud_machines` | `list`, `resume:<id>`, `pause:<id>`, `delete:<id>` | The composer's machine list and the chat menu's Resume, Pause and Delete Machine. The answer's `_meta["cmux.cloud"].machines.machines` is the list after the action: `{id, name, stage, size: {cpu, memoryMb, diskMb}, folders}` in the stages cmux's list draws. A chat started in no folder is told the list unasked, as it is told the repository picker. |
+
+The page answers its own `cloudMachine.*` host calls from these while Cloud v2 is on
+(`webviews/src/agent-session/acpmux/cloudV2Machines.ts`), so the machine list, the machine card and the chat
+menu are the ones the current Cloud has. A file attached to a prompt is a link to a path on this computer; the
+bridge reads it (5 MB a file, 16 MB a prompt) and sends it as a file part. A file that is not text reaches a
+harness only when it takes embedded context; the machine does not yet write an attachment to its disk.
 
 A move answers at once and runs on. `_meta["cmux.cloud"].move` is `{ state: "moving" | "returning" | "done" |
 "failed", to, code, message, files, backupRef, skipped }`; `moved` is `{ chatId, local, place, policy }`.
