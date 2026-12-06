@@ -106,7 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo build --release --locked -p acpmux --bin acpmux
+          cargo build --release --locked -p acpmux-cli --bin acpmux
           cargo bench --no-run --locked -p acpmux --bench turn_overhead --message-format=json > "$RUNNER_TEMP/bench-build.json"
           bench="$(python3 -I -c '
           import json, sys

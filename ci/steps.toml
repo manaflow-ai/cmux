@@ -2928,7 +2928,7 @@ inputs = [
   "webviews/**",
   "Resources/markdown-viewer/**",
   "config/vite-plus/**",
-  # Only what `cargo build -p acpmux --bin acpmux` reads: acpmux and its path dependencies (cmux-tui/crates, from Cargo.toml
+  # Only what `cargo build -p acpmux-cli --bin acpmux` reads: acpmux and its path dependencies (cmux-tui/crates, from Cargo.toml
   # `path =` deps, normal and build kinds, transitively), their include_str! files, the workspace manifest and lock, the
   # vendored patches, .cargo, the ghostty-next gitlink and the cloud client's codegen source. A change to any other cmux-tui crate cannot reach the daemon this step runs.
   "cmux-tui/crates/acpmux/**",
@@ -3084,7 +3084,7 @@ set -o pipefail
 restore_log="$(mktemp)" cargo_log="$(mktemp)"
 ../scripts/ci/cmux-tui-test-target.sh restore | tee "$restore_log"
 # No incremental state: it only fills the disk (No space left writing dep-graph.part.bin, #53426).
-CARGO_INCREMENTAL=0 cargo build --locked -p acpmux --bin acpmux 2>&1 | tee "$cargo_log"
+CARGO_INCREMENTAL=0 cargo build --locked -p acpmux-cli --bin acpmux 2>&1 | tee "$cargo_log"
 # A hit should leave third-party crates fresh (a registry crate's Compiling line names no path). Many of them
 # rebuilding means the saved target was built with other features than this build's (cmux-tui-test-target.sh save).
 rebuilt="$(grep -cE '^ +Compiling [^ ]+ v[^ ]+$' "$cargo_log" || true)"

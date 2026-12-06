@@ -107,7 +107,7 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           # ghostty-vt-sys reads ZIG first (as cloud-chat-proof.yml's acpmux build does).
           if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
-          cargo build -p acpmux --bin acpmux --features hub-carrier --locked
+          cargo build -p acpmux-cli --bin acpmux --features hub-carrier --locked
           binary="${CARGO_TARGET_DIR:-$PWD/target}/debug/acpmux"
           case "$binary" in /*) ;; *) binary="$PWD/$binary" ;; esac
           test -x "$binary"

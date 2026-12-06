@@ -15,7 +15,7 @@ profile_argv=(${CMUX_TUI_RELEASE_PROFILE_ARGV[@]+"${CMUX_TUI_RELEASE_PROFILE_ARG
 cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"}
 # The terminal holder, installed beside cmux-tui (its own invocation: std and libc only).
 cargo build -p cmux-holder --bin cmux-holder --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"}
-cargo build -p acpmux --bin acpmux --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"} \
+cargo build -p acpmux-cli --bin acpmux --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"} \
   $(../scripts/ci/acpmux-build-features.sh crates/acpmux/Cargo.toml aarch64-apple-darwin)
 # The agent screen-detection plugin (its own Cargo workspace), which
 # install-cmux-tui-client.sh installs beside cmux-tui as

@@ -74,4 +74,4 @@ jobs:
         # The step's own build flags (ci/steps.toml agent-pane-real-acpmux), so the restored dependencies match.
         run: |
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          CARGO_INCREMENTAL=0 cargo build --locked -p acpmux --bin acpmux
+          CARGO_INCREMENTAL=0 cargo build --locked -p acpmux-cli --bin acpmux

@@ -274,7 +274,7 @@ cmd_acpmux() {
   export CARGO_TARGET_DIR="${XC_CARGO_TARGET_DIR:-$XC_ROOT/target-acpmux}"
   for t in "${TARGETS[@]}"; do
     use_target "$t" "${MIN_OS[$t]}"
-    (cd "$repo_root/cmux-tui" && cargo build --locked -p acpmux --bin acpmux --target "$t" \
+    (cd "$repo_root/cmux-tui" && cargo build --locked -p acpmux-cli --bin acpmux --target "$t" \
       $("$repo_root/scripts/ci/acpmux-build-features.sh" crates/acpmux/Cargo.toml "$t"))
   done
 }
