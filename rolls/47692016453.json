@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47692016453",
+  "recorded_at": "2026-12-06T19:50:43Z",
+  "reason": "cmux-tui a2468d67ba13 changes the image's cmux-tui (pinned e00f467c1770)",
+  "dry_run": false,
+  "cmux_tui": "a2468d67ba13576beb3c625c63087e10aeb74ba3",
+  "fixes": [
+    {
+      "sha": "af45bc3f90bf2fccd5bf1860745e8f3bed40a3a4",
+      "mergedAt": "2026-12-06T18:21:26Z",
+      "subject": "git-cache: a clone never waits on the mirror (no tee backpressure, no 5 min sync hold) (#75814)"
+    },
+    {
+      "sha": "1fd2db4090c692a4a3b01594870a947bb367b303",
+      "mergedAt": "2026-12-06T09:55:36-08:00",
+      "subject": "iPhone docs: an approved phone has the Mac app's rights (T45) (#75426)"
+    },
+    {
+      "sha": "88748893de5cd9e8ddf014ee81d5fc1185a90594",
+      "mergedAt": "2026-12-06T17:54:58Z",
+      "subject": "god_daemon: flush the home's own files, not the whole host (#75779)"
+    },
+    {
+      "sha": "aa68ba739b13d10ff78eec92d0985ddad89768b5",
+      "mergedAt": "2026-12-06T17:53:23Z",
+      "subject": "cmux-daemon-launch-core: launch gate rules (backoff, one launch per socket, untrusted file held, notice) (#75746)"
+    },
+    {
+      "sha": "49b72b4e14ddba91d1902b3524aa3a082416566b",
+      "mergedAt": "2026-12-06T09:48:34-08:00",
+      "subject": "feat(home-rules): app_links_unclaimed for Chief links no live app holds (CMUX-1250 step A) (#74472)"
+    },
+    {
+      "sha": "3bf336f7718c5f9ae06e2491ac3af4b62f51c3b9",
+      "mergedAt": "2026-12-06T09:47:48-08:00",
+      "subject": "acpmux: the owner's paired phone with Full access gets the Mac app's rules (any mode, policy, folder, lasting grants); daemon takes any operation from it (#75512)"
+    },
+    {
+      "sha": "24f311624a0e9b24fdf36e3b197f497b5e6d95f8",
+      "mergedAt": "2026-12-06T17:40:14Z",
+      "subject": "app try: a live try into a Team-signed app takes its team's signed set, or nothing (#75647)"
+    },
+    {
+      "sha": "e5f01ba6a3540106457a2c06df6b93ce1a1c0dde",
+      "mergedAt": "2026-12-06T09:30:27-08:00",
+      "subject": "cmux-tui: project chats read the list only when a change can change it (#75684)"
+    },
+    {
+      "sha": "362a67906f1950c03ca55199da735e67e04e629f",
+      "mergedAt": "2026-12-06T09:19:51-08:00",
+      "subject": "iOS: the Home tab becomes Chief, the main Chief's conversation (#75476)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T19:50:43Z",
+    "snapshot_id": "sh-c2a52b6c4cdf46a2a294508f496fc274",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47692016453): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6831eaf307f0d6d6d8ba26754951589b6c9ae5a6",
+    "image": "cloud-native-auto-a2468d67-47692016453-1",
+    "revision": "ci-47692016453-1",
+    "at": "2026-12-06T19:50:43Z"
+  },
+  "rolled_back": false
+}
