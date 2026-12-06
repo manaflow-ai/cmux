@@ -1816,7 +1816,9 @@ class FindSocket(unittest.TestCase):
         sleeper.write_bytes(Path(subprocess.run(["sh", "-c", "command -v sleep"], capture_output=True,
                                                 text=True).stdout.strip()).resolve().read_bytes())
         sleeper.chmod(0o755)
-        child = subprocess.Popen(["cmux-tui", "30"], executable=str(sleeper))
+        # argv[0] stays "sleep": a multi-call coreutils (uutils, busybox) picks its applet from it and exits
+        # at once under another name, taking /proc/PID/exe with it. ps is faked below, so the name is moot.
+        child = subprocess.Popen(["sleep", "30"], executable=str(sleeper))
         self.addCleanup(child.wait)
         self.addCleanup(child.kill)
 

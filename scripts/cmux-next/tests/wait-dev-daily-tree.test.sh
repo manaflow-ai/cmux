@@ -113,8 +113,10 @@ grep -qx "tree_state=failed" "$TMP/out" || fail "the output must carry the faile
 # A publisher that appears within the hold still wins.
 NOPUB_HOLD=60 run nopub nopub ready
 [[ "$status" == 0 ]] && grep -qx "tree_state=ready" "$TMP/out" || fail "a tree published within the hold must succeed (exit $status):" "$out"
-# Any other answer restarts the hold: deferred between no-publisher answers.
-NOPUB_HOLD=1 POLL=1 WAIT=600 run nopub deferred nopub deferred ready
+# Any other answer restarts the hold: deferred between no-publisher answers. A 1s hold tripped whenever one
+# loop crossed a SECONDS tick (a loaded runner, PR #75403); 3s still trips across the 4+ polls an unreset hold
+# would count by the third nopub.
+NOPUB_HOLD=3 POLL=1 WAIT=600 run nopub deferred nopub deferred nopub deferred ready
 [[ "$status" == 0 ]] || fail "a deferred answer must restart the no-publisher hold (exit $status):" "$out"
 # The hold at 0 keeps the full wait.
 NOPUB_HOLD=0 WAIT=0 run nopub
