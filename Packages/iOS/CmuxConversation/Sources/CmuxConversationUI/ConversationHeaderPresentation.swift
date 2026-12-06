@@ -21,19 +21,38 @@ public struct ConversationHeaderPresentation {
     public var actionAccessibilityLabel: String?
     public var avatarAccessibilityLabel: String?
     public var avatarAccessibilityHint: String?
+    /// The leading glass circle's glyph and spoken label when it is not Back: a conversation that is
+    /// the root of its screen (nothing to go back to) puts its own button there, as a tab root's
+    /// leading bar button. `onBack` still runs on a tap. Nil keeps Messages' back chevron.
+    public var leading: Leading?
+
+    /// A leading button other than Back (``leading``).
+    public struct Leading: Sendable, Equatable {
+        public var symbol: String
+        public var accessibilityLabel: String
+        public var accessibilityIdentifier: String?
+
+        public init(symbol: String, accessibilityLabel: String, accessibilityIdentifier: String? = nil) {
+            self.symbol = symbol
+            self.accessibilityLabel = accessibilityLabel
+            self.accessibilityIdentifier = accessibilityIdentifier
+        }
+    }
 
     public init(
         scrollEdge: ScrollEdge = .messages,
         transcriptTopSpacing: CGFloat? = nil,
         actionAccessibilityLabel: String? = nil,
         avatarAccessibilityLabel: String? = nil,
-        avatarAccessibilityHint: String? = nil
+        avatarAccessibilityHint: String? = nil,
+        leading: Leading? = nil
     ) {
         self.scrollEdge = scrollEdge
         self.transcriptTopSpacing = transcriptTopSpacing
         self.actionAccessibilityLabel = actionAccessibilityLabel
         self.avatarAccessibilityLabel = avatarAccessibilityLabel
         self.avatarAccessibilityHint = avatarAccessibilityHint
+        self.leading = leading
     }
 }
 #endif

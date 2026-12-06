@@ -58,7 +58,7 @@ import Testing
         shell.open(target: .chat(chat))
         #expect(shell.tab == .feed)
         shell.feedEnabled = false
-        #expect(shell.tab == .home)
+        #expect(shell.tab == .chief)
         #expect(shell.feedPath.isEmpty)
         shell.feedEnabled = true
         shell.tab = .feed
@@ -66,18 +66,18 @@ import Testing
     }
 
     @Test func theTabBarHasNoFeedWhileHidden() {
-        #expect(RootTab.shown(feedEnabled: false) == [.home, .workspaces, .settings])
-        #expect(RootTab.shown(feedEnabled: true) == [.home, .workspaces, .feed, .settings])
+        #expect(RootTab.shown(feedEnabled: false) == [.chief, .workspaces, .settings])
+        #expect(RootTab.shown(feedEnabled: true) == [.chief, .workspaces, .feed, .settings])
     }
 
     @Test func aHiddenFeedIsNeverSelected() {
         let shell = makeShell(feedEnabled: false)
         shell.tab = .workspaces
         shell.tab = .feed
-        #expect(shell.tab == .home)
+        #expect(shell.tab == .chief)
         #expect(shell.showsTabBar(on: shell.tab))
-        #expect(RootTab.available(.feed, feedEnabled: false) == .home)
-        for tab in [RootTab.home, .workspaces, .settings] {
+        #expect(RootTab.available(.feed, feedEnabled: false) == .chief)
+        for tab in [RootTab.chief, .workspaces, .settings] {
             #expect(RootTab.available(tab, feedEnabled: false) == tab)
         }
     }
@@ -86,7 +86,7 @@ import Testing
     @Test func aSavedFeedTabOpensOnHome() {
         let shell = makeShell(feedEnabled: false, saved: LastOpenLocation(rootTab: RootTab.feed.rawValue))
         shell.beginRestore()
-        #expect(shell.tab == .home)
+        #expect(shell.tab == .chief)
         #expect(shell.feedPath.isEmpty)
     }
 
@@ -101,13 +101,13 @@ import Testing
         // A chat opens on Home, which shows agent chats too.
         let shell = makeShell(feedEnabled: false)
         shell.open(target: .chat(chat))
-        #expect(shell.tab == .home)
-        #expect(shell.homePath.count == 1)
+        #expect(shell.tab == .chief)
+        #expect(shell.chiefPath.count == 1)
         // A Feed notification opens the default screen.
         shell.tab = .settings
         shell.open(target: .feed)
-        #expect(shell.tab == .home)
-        #expect(shell.routeFallbackTab == .home)
+        #expect(shell.tab == .chief)
+        #expect(shell.routeFallbackTab == .chief)
     }
 
     /// The whole tap path (`openRoute`): routes whose screen is gone settle on Home, never the Feed,
