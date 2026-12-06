@@ -219,17 +219,17 @@ jobs:
   api-workerd-scope:
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && github.event.action != 'closed' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 5
+    timeout-minutes: 10
+    # actions: read for tree_result.py seen's read of the cache list.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       key: ${{ steps.key.outputs.key }}
-      hit: ${{ steps.reuse.outputs.hit }}
+      hit: ${{ steps.reuse.outputs.hit == 'true' || steps.seen.outputs.all == 'true' }}
     steps:
+      # The whole tree: the shards' input-tree keys hash it and reuse_inputs_closed.py reads every keyed file.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            scripts/ci/api_workerd_key.py
-            .gitmodules
-          sparse-checkout-cone-mode: false
       - name: Hash the API Worker test inputs
         id: key
         if: ${{ github.event_name == 'pull_request' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
@@ -255,6 +255,39 @@ jobs:
           else
             echo "hit=false" >> "$GITHUB_OUTPUT"
           fi
+      # When every shard's input tree already has a green record (.github/actions/tree-result) under a ref this run
+      # may restore from, no shard starts: a hit shard still waits for a runner only to say so, and on a full Linux
+      # pool that wait held the staging deploy (Leo, 2026-12-06: "we should be able to reuse from that step"). The
+      # refs read are the ones GitHub's cache would restore from: this run's own ref, the base branch and the
+      # default branch, so a push never reads a pull request's record. Any miss, no key or a read error: every shard
+      # starts and decides for itself.
+      - name: Look up a green record of every shard's input tree
+        id: seen
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref || github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          python3 scripts/ci/reuse_inputs_closed.py --workflow .github/workflows/backend.yml --also-file scripts/ci/backend-reuse-inputs.txt || { echo "all=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          pairs=()
+          for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            pairs+=("api-workerd-$n=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job "api-workerd-$n-of-12" --also-file scripts/ci/backend-reuse-inputs.txt)")
+          done
+          echo "first=${pairs[0]#*=}" >> "$GITHUB_OUTPUT"
+          python3 scripts/ci/tree_result.py seen --prefix tree-result-api-workerd- --ref "$GITHUB_REF" \
+            --ref "refs/heads/$BASE_REF" --ref "refs/heads/$DEFAULT_BRANCH" "${pairs[@]}" >> "$GITHUB_OUTPUT" || true
+      # Which run earned it, on the run's page: shard 1's record (a run that saves one usually saves all twelve).
+      - name: Say which run's green the shards reuse
+        if: ${{ steps.seen.outputs.all == 'true' }}
+        uses: ./.github/actions/tree-result
+        with:
+          mode: restore
+          job: api-workerd-1
+          key: ${{ steps.seen.outputs.first }}
+          reuse-on-push: "true"
+
 
   api-workerd:
     needs: [workerd-changes, api-workerd-scope]
