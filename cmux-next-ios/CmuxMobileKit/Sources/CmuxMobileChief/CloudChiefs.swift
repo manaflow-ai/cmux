@@ -116,6 +116,10 @@ struct ChiefCloudHTTP: Sendable {
     /// `method path` with the bearer; one retry with a fresh token after a 401. `team` names the
     /// Cloud team the request acts in (`x-cmux-team`); without it a session acts in its personal team.
     func send(_ method: String, _ path: String, body: Data? = nil, team: String? = nil) async throws -> Reply {
+        #if DEBUG
+        // The in-action states report's Cloud service (`cloud.service=mock`): no network.
+        if let reply = try await MockCloudService.reply(method, path, body: body) { return reply }
+        #endif
         var forceRefresh = false
         while true {
             let token = try await accessToken(forceRefresh)

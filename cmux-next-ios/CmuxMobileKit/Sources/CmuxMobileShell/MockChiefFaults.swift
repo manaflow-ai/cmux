@@ -26,6 +26,8 @@ private enum MockFaults {
 /// - `home.list=hang|fail`: the Mac's list never comes, or its read failed (link up);
 /// - `home.updating=on`: the kept rows show while the Mac's list is on its way (it never comes);
 /// - `chief.mac=on`: the Mac Chief names its Mac ("Waiting for Aziz's Mac Studio…");
+/// - `cloud.service=mock`: the account's Cloud Chiefs from the mock Cloud service (needs `cloud.gate=on`);
+/// - `cloud.computer=paused|starting|running`: Chief's Cloud computer in that state (``MockChiefComputer``);
 /// - `chief.account=on`: the account owns its Chiefs (the voice note sends for it);
 /// - `chief.reconnect=on`: the Mac Chief can be opened again (Try Again), as the coordinator sets it.
 @MainActor
@@ -83,6 +85,12 @@ enum MockChiefFaults {
         default: break
         }
         MockFeedFaults.applyIfConfigured()
+        // `cloud.service=mock` (with `cloud.gate=on`): the account's Cloud Chiefs, read from the mock Cloud
+        // service (MockCloudService in CmuxMobileChief), as a signed-in account's coordinator starts them.
+        if MockFaults.mode("cloud.service") == "mock", ChiefSources.shared.activeUserID == nil,
+           let base = URL(string: "https://cloud.mock.invalid") {
+            ChiefSources.shared.start(userID: shell.auth.user?.id ?? "mock", config: ChiefCloudConfig(baseURL: base)) { _ in "mock" }
+        }
         // `chief.account=on`: the mock account owns its Chiefs (as a signed-in account's coordinator
         // starts them), so the Action Button's voice note has an account to send for.
         if MockFaults.mode("chief.account") != nil, ChiefSources.shared.activeUserID == nil {
@@ -95,6 +103,31 @@ enum MockChiefFaults {
         if MockFaults.mode("chief.reconnect") != nil {
             chief.reconnect = { [weak chief] in chief?.use(ChiefMockBackend()) }
         }
+    }
+}
+
+/// Chief's Cloud computer as a Mac's Cloud directory would list it (`cloud.computer=STATUS`): one machine
+/// that ran, in that status, on the mock Mac, which streams no desktop. Installed by the shell's mock mode.
+@MainActor
+final class MockChiefComputer: ChiefComputerSource {
+    static let shared = MockChiefComputer()
+
+    static func installIfConfigured() {
+        guard MockFaults.mode("cloud.computer") != nil else { return }
+        ChiefComputer.shared.source = shared
+    }
+
+    func computerMac(preferring preferred: String?) -> ChiefComputerMac? {
+        guard CloudGate.enabled else { return nil }
+        return ChiefComputerMac(macID: MockChiefFaults.macID, streamsDesktop: false)
+    }
+
+    func computerDirectory(on macID: String) async throws -> ChiefComputerDirectory {
+        try await Task.sleep(for: .milliseconds(400))
+        let status = MockFaults.mode("cloud.computer") ?? "paused"
+        return ChiefComputerDirectory(paid: true, desktops: true, machines: [
+            .init(machineID: "vm_mock_build", teamID: "team_mock", name: "Build Box", status: status, ran: true),
+        ])
     }
 }
 #endif

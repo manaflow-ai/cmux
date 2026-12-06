@@ -254,10 +254,35 @@ final class InActionChiefCaptureUITests: InActionCaptureCase {
     // MARK: Cloud
 
     @MainActor func testCloud() {
+        let cloud = "cloud.gate=on,cloud.service=mock"
+        let computer: @MainActor (XCUIApplication) -> String? = { app in
+            C.steps([{ Self.openChiefSettings(app) }, { C.wait(C.any(app, "chief.settings.status"), "Chief info") },
+                     { C.scrollDown(app) }])
+        }
         run([
             Scene(id: "cloud-chats-connect-mac", args: Self.home, faults: "cloud.gate=on",
                   reach: { C.tap($0.buttons["Cloud chats"].firstMatch, "Cloud chats button", timeout: 20) },
                   expect: "Connect your Mac"),
+            Scene(id: "home-cloud-note", args: Self.home, faults: cloud, expectID: "home.chief.cloudStatus", hold: 0.6),
+            Scene(id: "home-cloud-note+not-on-server", args: Self.home, faults: cloud + ",cloud.brains=404",
+                  expect: "not available on this server"),
+            Scene(id: "home-chief-creating", args: Self.home, faults: cloud + ",cloud.chief.create=hang",
+                  reach: { app in
+                      C.steps([{ C.tap(C.any(app, "home.chief.create"), "Create Cloud Chief", timeout: 20) },
+                               { C.tap(app.buttons["home.chief.newCreate"].firstMatch, "Create in New Chief") }])
+                  }, expectID: "home.chief.creating", hold: 0.6),
+            Scene(id: "home-cloud-change-error", args: Self.home, faults: cloud + ",cloud.chiefs=one,cloud.chief.create=fail",
+                  reach: { app in
+                      C.steps([{ C.longPress(C.any(app, "home.chief"), "Cloud Chief") },
+                               { C.tap(app.buttons["New Chief"].firstMatch, "New Chief") },
+                               { C.tap(app.buttons["home.chief.newCreate"].firstMatch, "Create in New Chief") }])
+                  }, expect: "make another Chief"),
+            Scene(id: "chief-computer-asleep", args: Self.home, faults: "cloud.gate=on,cloud.computer=paused",
+                  reach: computer, expect: "Computer is asleep"),
+            Scene(id: "chief-computer-waking", args: Self.home, faults: "cloud.gate=on,cloud.computer=starting",
+                  reach: computer, expect: "Waking up"),
+            Scene(id: "chief-computer-unavailable", args: Self.home, faults: "cloud.gate=on,cloud.computer=running",
+                  reach: computer, expect: "Computer isn"),
         ])
     }
 }
