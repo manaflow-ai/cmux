@@ -46,14 +46,19 @@ final class PaletteStylesUITests: XCTestCase {
             XCTAssertTrue(palette.waitForExistence(timeout: 5), "\(a): the palette opened\n\(app.debugDescription)")
             pause(0.9)
             shot(app, "\(a)-1-open")
+            scrolled(app, style, "\(a)-1b-open-scrolled")
 
             let field = fieldOf(app)
-            if style == "grid" || style == "detent" { field.tap(); pause(0.6) }
+            field.tap()
+            pause(0.6)
             field.typeText("new")
             pause(0.8)
             XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'palette.row.'")).firstMatch.exists,
                           "\(a): typing shows rows")
             shot(app, "\(a)-2-typed")
+            scrolled(app, style, "\(a)-2b-typed-scrolled")
+            field.tap()
+            pause(0.4)
 
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "zzqx")
             pause(0.6)
@@ -87,6 +92,24 @@ final class PaletteStylesUITests: XCTestCase {
         default:
             app.typeKey("p", modifierFlags: [.command, .shift])
         }
+    }
+
+    /// The palette's list scrolled away from its resting edge, so rows sit under the other edge
+    /// (the screenshot shows the system's scroll edge effect there), then scrolled back.
+    @MainActor
+    private func scrolled(_ app: XCUIApplication, _ style: String, _ name: String) {
+        let list = style == "sheet" ? app.collectionViews.firstMatch
+            : app.scrollViews.matching(identifier: "palette.results").firstMatch
+        guard list.waitForExistence(timeout: 2) else {
+            XCTFail("\(name): no palette list\n\(app.debugDescription)")
+            return
+        }
+        // Thumb's list rests at its bottom (the best match by the field): pull it down instead.
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: style == "thumb" ? 0.3 : 0.75))
+        let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: style == "thumb" ? 0.6 : 0.45))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldFor: 0.6)
+        pause(0.5)
+        shot(app, name)
     }
 
     @MainActor

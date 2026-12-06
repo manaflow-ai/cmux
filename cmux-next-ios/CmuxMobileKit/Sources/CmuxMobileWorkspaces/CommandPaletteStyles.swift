@@ -162,11 +162,11 @@ struct SpotlightPalette: View {
                         .accessibilityIdentifier("palette.close")
                 }
                 .padding(.horizontal, 12)
-                VStack(spacing: 0) {
-                    if !typed, scope == .actions { PaletteChips(commands: source.paletteSuggestions(limit: 4)) { source.pick($0) } }
-                    PaletteResultsList(rows: rows, query: query, scope: scope) { source.pick($0) }
-                    PaletteStylePicker().padding(.vertical, 8)
-                }
+                PaletteResultsList(rows: rows, query: query, scope: scope,
+                                   top: !typed && scope == .actions
+                                       ? AnyView(PaletteChips(commands: source.paletteSuggestions(limit: 4)) { source.pick($0) }.padding(.bottom, 6))
+                                       : nil,
+                                   bottom: AnyView(PaletteStylePicker().padding(.vertical, 8))) { source.pick($0) }
                 .glassEffect(.regular, in: .rect(cornerRadius: 28))
                 .padding(.horizontal, 10)
                 .offset(y: shown ? 0 : -18)
@@ -201,12 +201,10 @@ struct ThumbPalette: View {
         ZStack(alignment: .bottom) {
             PaletteScrim(blur: false) { source.palette = nil }
             VStack(spacing: 8) {
-                VStack(spacing: 0) {
-                    PaletteStylePicker().padding(.top, 8)
-                    PaletteResultsList(rows: rows, query: query, scope: scope, reversed: true,
-                                       actionsTitle: typed ? nil : "Suggested") { source.pick($0) }
-                        .frame(maxHeight: PaletteResultsList.height(rows, scope: scope, max: 420))
-                }
+                PaletteResultsList(rows: rows, query: query, scope: scope, reversed: true,
+                                   actionsTitle: typed ? nil : "Suggested",
+                                   top: AnyView(PaletteStylePicker().padding(.vertical, 8))) { source.pick($0) }
+                    .frame(maxHeight: PaletteResultsList.height(rows, scope: scope, max: 420) + 48)
                     .glassEffect(.regular, in: .rect(cornerRadius: 26))
                     .offset(y: shown ? 0 : 24)
                     .opacity(shown ? 1 : 0)
@@ -336,10 +334,10 @@ struct DetentPaletteSheet: View {
         // The results over a field bar of their own, in one stable stack: the field kept in a
         // safe-area inset of the switching results was rebuilt at the first typed letter, which
         // took its focus (PaletteStylesUITests: "n", then no keyboard), and rows showed through it.
-        VStack(spacing: 0) {
-            ZStack {
+        ZStack {
                 if typed || scope == .tabs {
-                    PaletteResultsList(rows: source.paletteRows(query, scope: scope), query: query, scope: scope) { source.pick($0) }
+                    PaletteResultsList(rows: source.paletteRows(query, scope: scope), query: query, scope: scope,
+                                       bottom: AnyView(EmptyView())) { source.pick($0) }
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 8) {
@@ -349,15 +347,21 @@ struct DetentPaletteSheet: View {
                                 }
                             }
                             .padding(.horizontal, 14)
-                            .padding(.top, 14)
+                            .padding(.top, 6)
                             let rest = source.paletteActionRows.filter { row in !tiles.contains { $0.id == row.id } }
                             PaletteRowsStack(rows: rest, query: "", scope: scope, actionsTitle: "This tab") { source.pick($0) }
                                 .padding(.horizontal, 6)
                         }
                     }
+                    // The field bar below is this list's bottom edge.
+                    .paletteScrollEdges(bottom: AnyView(EmptyView()))
+                    .accessibilityIdentifier("palette.results")
                 }
-            }
-            .frame(maxHeight: .infinity)
+        }
+        .frame(maxHeight: .infinity)
+        // The field bar over the lists' bottom edge (a bar of the one stable stack, so it keeps
+        // its focus as the lists switch), with the system's scroll edge effect under it.
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
                 PaletteField(query: $query, focus: $focused, scope: scope) {
                     source.pickFirst(source.paletteRows(query, scope: scope))
@@ -369,6 +373,7 @@ struct DetentPaletteSheet: View {
             .padding(.top, 8)
             .padding(.bottom, 6)
         }
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
         .presentationDetents([.medium, .large], selection: $detent)
         .presentationDragIndicator(.visible)
         // Focusing the field grows the sheet to large; typing never moves it again.
@@ -444,26 +449,36 @@ struct PaletteResultsList: View {
     var reversed = false
     var actionsTitle: String? = nil
     var showsHeaders = true
+    /// What sits over the list's top and bottom edges inside its card (chips, the Style menu):
+    /// safe-area bars, so rows scrolled under them get the system's scroll edge effect. Nil: a
+    /// thin band that does the same at the card's own edge.
+    var top: AnyView? = nil
+    var bottom: AnyView? = nil
     let pick: (PaletteCommand) -> Void
 
     var body: some View {
         let typed = !query.trimmingCharacters(in: .whitespaces).isEmpty
         if rows.isEmpty {
-            Group {
-                if typed { ContentUnavailableView.search(text: query) }
-                else { ContentUnavailableView("No tabs", systemImage: "square.on.square") }
+            VStack(spacing: 0) {
+                top
+                Group {
+                    if typed { ContentUnavailableView.search(text: query) }
+                    else { ContentUnavailableView("No tabs", systemImage: "square.on.square") }
+                }
+                .frame(maxWidth: .infinity, minHeight: 180)
+                bottom
             }
-            .frame(maxWidth: .infinity, minHeight: 180)
         } else {
             ScrollView {
                 PaletteRowsStack(rows: rows, query: query, scope: scope, reversed: reversed, actionsTitle: actionsTitle,
                                  showsHeaders: showsHeaders, pick: pick)
                     .padding(.horizontal, 6)
-                    .padding(.vertical, 6)
             }
             .defaultScrollAnchor(reversed ? .bottom : .top)
             .scrollDismissesKeyboard(.never)
             .scrollBounceBehavior(.basedOnSize)
+            .paletteScrollEdges(top: top, bottom: bottom)
+            .accessibilityIdentifier("palette.results")
         }
     }
 
@@ -473,6 +488,26 @@ struct PaletteResultsList: View {
         let sections = Set(rows.map(\.section)).count
         let body = rows.reduce(CGFloat(0)) { $0 + ($1.subtitle?.isEmpty == false ? 58 : 50) }
         return min(max, body + CGFloat(sections) * 34 + 12)
+    }
+}
+
+/// An edge band (`safeAreaBar`): empty and untouchable, it only tells the scroll view where its
+/// edge effect goes, here the card's own rounded edge.
+private struct PaletteEdgeBand: View {
+    var height: CGFloat = 8
+    var body: some View {
+        Color.clear.frame(height: height).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Every palette list scrolls under its edges with the system's soft scroll edge effect: the
+    /// card's own bars (`top`, `bottom`) or a thin band where it has none. The effect shows only
+    /// while rows are under an edge; a list at rest at that edge shows none.
+    func paletteScrollEdges(top: AnyView? = nil, bottom: AnyView? = nil) -> some View {
+        safeAreaBar(edge: .top, spacing: 0) { top ?? AnyView(PaletteEdgeBand()) }
+            .safeAreaBar(edge: .bottom, spacing: 0) { bottom ?? AnyView(PaletteEdgeBand()) }
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
     }
 }
 
