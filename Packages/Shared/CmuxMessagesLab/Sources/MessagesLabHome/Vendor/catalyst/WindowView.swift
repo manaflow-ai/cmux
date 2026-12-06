@@ -79,6 +79,9 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
     /// `redrawThreadLongText`), the texts whose landing waits, and the scroll offset a long copy was last drawn at.
     private var threadFlightEnd = -Double.infinity
     private var threadLongTextPending = Set<Int>()
+    /// cmux: long texts whose fold another pane changed while this pane was not shown (`followLongTextFold`): its
+    /// transcript rows take their heights when it shows (`paneShown`; the anchor maps the fold change then).
+    private var longTextPending = Set<Int>()
     private var threadDrawnBack: CGFloat = 0
     /// cmux: how far an open thread view taller than its space is scrolled back from its newest row (0: that
     /// row ends above the field), and the most it can be (0: the view fits and stays centered).
@@ -112,6 +115,9 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
     static let menuTapbackStart = 0.390
     /// Ask for `settle(at:)` at an engine time (event-driven cleanup).
     var requestWake: (Double) -> Void = { _ in }
+    /// cmux: the host's pane is not shown (out of its window, or hidden: a tab behind another). Work only a person would
+    /// see waits for `paneShown()` (an open thread view's long-text rows, `redrawThreadLongText`).
+    var paneHidden: () -> Bool = { false }
     var onScrollPosition: () -> Void = {}
     /// The host's hooks (HostHooks.swift); all off by default. A new hook set reports changes from the selection now.
     var hostHooks = HostHooks() { didSet { hostSelectionReported = hostSelection } }
@@ -3259,6 +3265,8 @@ extension MessagesWindowView {
     /// Rows below stay laid out during the slide (recycler overscan), never vanish.
     func setLongTextFolded(_ fold: Bool, id: ID, key: String) {
         guard let i0 = model.index[key], let spec0 = model.rows[checked: i0]?.spec, case let .part(p0) = spec0.kind, case let .text(t, _) = p0.part else { return }
+        // cmux: every other pane showing the message follows, once this one is laid out (registered first: runs last).
+        defer { MessagesWindowView.followLongTextFold(t, from: self) }
         let width = spec0.width, lh = Fixture.lineHeight, pad = Fixture.bubblePadY
         let l = LongTextStore.shared.layout(t, width: width, message: id, markdown: p0.markdownFormat)
         let head = pad + CGFloat(LongTextFold.headLines) * lh
@@ -3397,11 +3405,13 @@ extension MessagesWindowView {
         let key0 = spec0.key
         let oldTop = layout.contentTop(i0)
         var inner: (LongTextLayout, LongTextLayout.Anchor, CGFloat)?
+        var wasFolded = false
         let textTop = Fixture.bubblePadY
         if case let .part(p) = spec0.kind, case let .text(t, _) = p.part, p.text == nil {
             let l = LongTextStore.shared.layout(t, width: spec0.width, message: p.ref.messageId, markdown: p.markdownFormat)
             let y = oldOffset + rowsTopInset - MessagesWindowView.cvTop - oldTop - textTop
             inner = (l, l.anchor(atTextY: y), y)
+            wasFolded = Self.foldedRow(spec0, l)
         }
         apply()
         var changed = false
@@ -3433,7 +3443,13 @@ extension MessagesWindowView {
             newOffset += layout.contentTop(i) - (oldTop + rebase)
             if let (old, a, y) = inner, let spec = model.rows[checked: i]?.spec, case let .part(p) = spec.kind, case let .text(t, _) = p.part {
                 let l = LongTextStore.shared.layout(t, width: spec.width, message: p.ref.messageId, markdown: p.markdownFormat)
-                newOffset += (l === old ? old.textY(of: a) : l.textY(of: a)) - y
+                let folded = Self.foldedRow(spec, l)
+                if folded != wasFolded {
+                    // cmux: its fold changed (in another pane: `followLongTextFold`): the line under the top stays there.
+                    newOffset += Self.refoldTextY(y, total: l.totalLines, toFolded: folded) - y
+                } else {
+                    newOffset += (l === old ? old.textY(of: a) : l.textY(of: a)) - y
+                }
             }
         }
         collection.contentInset.top = -minOffset
@@ -3463,6 +3479,11 @@ extension MessagesWindowView {
             return lineages.contains(lin)
         }
         guard threadSpecs.contains(where: shows) else { return }
+        // A pane not shown derives nothing for nobody to see: the rows are derived when it shows (`paneShown`).
+        if paneHidden() {
+            threadLongTextPending.formUnion(lineages)
+            return
+        }
         let now = now ?? clock()
         if now < threadFlightEnd {
             threadLongTextPending.formUnion(lineages)
@@ -3488,11 +3509,10 @@ extension MessagesWindowView {
                   band.rect.offsetBy(dx: v.frame.minX, dy: v.frame.minY).insetBy(dx: 0, dy: -4).contains(p) else { continue }
             let id = row.ref.messageId
             if model.index[spec.key] != nil {
-                setLongTextFolded(!band.folded, id: id, key: spec.key)
-            } else if band.folded {
-                LongTextFold.expand(id)
+                setLongTextFolded(!band.folded, id: id, key: spec.key) // the other panes follow there
             } else {
-                LongTextFold.collapse(id)
+                if band.folded { LongTextFold.expand(id) } else { LongTextFold.collapse(id) }
+                MessagesWindowView.followLongTextFold(t, from: self)
             }
             let back = threadScrollBack, before = threadSpecs
             if band.folded {
@@ -3517,9 +3537,69 @@ extension MessagesWindowView {
 extension MessagesWindowView {
     /// cmux (CMUX-2276): measured long text heights into every pane's transcript (`applyLongTextHeights`). Each pane reads
     /// its anchor before the measurements apply and places its rows after: nested, so `apply` runs once, innermost.
+    /// A pane not shown takes them too: its anchor is read from the layout before the measurements change it.
     static func applyLongTextHeights(_ views: ArraySlice<MessagesWindowView>, _ lineages: Set<Int>, _ apply: () -> Void) {
         guard let v = views.first else { apply(); return }
         v.applyLongTextHeights(lineages) { applyLongTextHeights(views.dropFirst(), lineages, apply) }
+    }
+}
+
+extension MessagesWindowView {
+    /// cmux: a long message's fold is one per message (`LongTextFold`): after a band changed it in `origin` (which lays
+    /// itself out: `setLongTextFolded`, `threadLongTextBandHit`), every other pane showing the text follows. Its
+    /// transcript rows take the new height, its anchor kept (`applyLongTextHeights`), and its open thread view derives
+    /// its rows again (`redrawThreadLongText`; a pane not shown, when it shows).
+    static func followLongTextFold(_ text: String, from origin: MessagesWindowView) {
+        guard let lineage = LongTextStore.shared.lineage(text) else { return }
+        // As in the origin (`setLongTextFolded`): the bitmaps of rows the new fold brings into view come from the queue,
+        // not from this click's frame.
+        TiledBody.noMainTiles += 1
+        let forced = RowCell.testForceOffMain
+        RowCell.testForceOffMain = true
+        defer { TiledBody.noMainTiles -= 1; RowCell.testForceOffMain = forced }
+        for v in live.allObjects where v !== origin && v.showsLongText(lineage) {
+            if v.paneHidden() { v.longTextPending.insert(lineage) } else { v.applyLongTextHeights([lineage]) {} }
+            v.redrawThreadLongText([lineage])
+        }
+    }
+
+    /// cmux: the host's pane is shown again (its view unhidden, in a window again, or moved under a shown view): the
+    /// fold changes and the thread rows it skipped while not shown are applied now, once.
+    func paneShown() {
+        guard !paneHidden() else { return }
+        if !longTextPending.isEmpty {
+            let folds = longTextPending
+            longTextPending = []
+            applyLongTextHeights(folds) {}
+        }
+        guard !threadLongTextPending.isEmpty else { return }
+        let pending = threadLongTextPending
+        threadLongTextPending = []
+        redrawThreadLongText(pending)
+    }
+
+    /// cmux: a row of this pane (its transcript or its open thread view) shows a long text of `lineage`.
+    func showsLongText(_ lineage: Int) -> Bool {
+        func shows(_ spec: RowSpec) -> Bool {
+            guard case let .part(p) = spec.kind, case let .text(t, _) = p.part, p.text == nil else { return false }
+            return LongTextStore.shared.lineage(t) == lineage
+        }
+        return model.rows.contains { shows($0.spec) } || threadSpecs.contains(where: shows)
+    }
+
+    /// cmux: a long text's row is drawn folded (its height is the folded one).
+    static func foldedRow(_ spec: RowSpec, _ l: LongTextLayout) -> Bool {
+        LongTextFold.isFoldable(l) && abs(spec.height - LongTextFold.size(l).height) < 0.5
+    }
+
+    /// cmux: a text y (from the text's top) in a long text's row whose fold changed, in the new geometry: a line of the
+    /// head or the tail keeps its line; the band expands to the 41st line (it takes the band's place, as on a click);
+    /// a line the fold hides folds to the band.
+    static func refoldTextY(_ y: CGFloat, total: Int, toFolded: Bool) -> CGFloat {
+        let lh = Fixture.lineHeight, head = CGFloat(LongTextFold.headLines) * lh, tail = CGFloat(LongTextFold.tailFirst(total)) * lh
+        guard y >= head else { return y }
+        if toFolded { return y < tail ? head : head + LongTextFold.bandHeight + (y - tail) }
+        return y < head + LongTextFold.bandHeight ? head : tail + (y - head - LongTextFold.bandHeight)
     }
 }
 
