@@ -6,10 +6,11 @@ import CmuxNextBridge
 import CmuxNextTestSupport
 import Testing
 
-/// PANE KEYS (plans/cmux-next/pane-keys.md, "One edge", 2026-12-04): Resize Pane Right (Ctrl-Shift-L, Ctrl-Cmd-Right)
-/// moves the focused column's right edge right and Left its left edge left: the column grows, the neighbor across that
-/// edge shrinks. At the window's edge (Left on the first column, Right on the last) the column grows across its other
-/// edge. One press moves exactly one divider one step; only the two sides of that divider change; nothing else on
+/// PANE KEYS (plans/cmux-next/pane-keys.md, "One edge", 2026-12-04, and "The divider follows the arrow", 2026-12-06):
+/// Resize Pane Right (Ctrl-Shift-L, Ctrl-Cmd-Right) moves the focused column's right edge right and Left its left edge
+/// left: the column grows, the neighbor across that edge shrinks. At the window's edge (Left on the first column, Right
+/// on the last) the column's other edge moves in the arrow's direction: the column gets smaller. In mega-1205 (#74432)
+/// the column grew across its other edge there, so that divider moved against the arrow. One press moves exactly one divider one step; only the two sides of that divider change; nothing else on
 /// screen moves. From 2026-11-08 to 2026-12-03 Right made the focused column wider and Left narrower, across its right
 /// edge, or its left edge for the last column. Between #34123 (FRAME OWNER REFACTOR KEYS, 2026-11-03) and pane-keys the divider moved in the arrow's direction, as
 /// Ghostty's `resize_split` does, so Right shrank the last column and a right dock. Before: a strip column with no horizontal split grew or shrank on its own (Right grew
@@ -99,15 +100,15 @@ struct KeyboardResizeArrowDirectionTests {
 
     // MARK: Strip columns
 
-    /// The last column's right edge is the window's: Left and Right both grow the column across its left edge (the
-    /// divider moves left).
+    /// The last column's right edge is the window's: Left and Right both move its left divider, in the arrow's direction
+    /// (Left grows the column, Right makes it smaller).
     @Test(arguments: [LayoutDirection.right, .left])
     func theLastColumnMovesItsLeftDivider(direction: LayoutDirection) throws {
         let rig = Rig(Self.columns([0.5, 0.5]), focus: "p1")
         defer { rig.window.closeAfterTest() }
         let before = try rig.shown()
         #expect(rig.press("p1", direction))
-        Self.expectOnlyTheDividerMoved(before, try rig.shown(), left: "p0", right: "p1", direction: .left, step: rig.step)
+        Self.expectOnlyTheDividerMoved(before, try rig.shown(), left: "p0", right: "p1", direction: direction, step: rig.step)
     }
 
     /// A middle column moves the edge on the arrow's side outward (Right its right edge right, Left its left edge left),
@@ -131,7 +132,7 @@ struct KeyboardResizeArrowDirectionTests {
         let offset = try rig.screen.scroll.target
         #expect(rig.press("p2", direction))
         #expect(try rig.screen.scroll.target == offset, "the press scrolled the strip")
-        Self.expectOnlyTheDividerMoved(before, try rig.shown(), left: "p1", right: "p2", direction: .left, step: rig.step)
+        Self.expectOnlyTheDividerMoved(before, try rig.shown(), left: "p1", right: "p2", direction: direction, step: rig.step)
     }
 
     /// The divider at the edge of the window (the right neighbor is off screen) cannot move out of it: the press is
@@ -209,8 +210,8 @@ struct KeyboardResizeArrowDirectionTests {
 
     // MARK: Side docks
 
-    /// A right dock's inner edge is its left edge: Left grows the dock (the edge moves left), and Right, from the
-    /// window's edge, grows it too.
+    /// A right dock's inner edge is its left edge: it moves with the arrow. Left grows the dock, and Right, from the
+    /// window's edge, narrows it (mega-1205 grew it on both keys).
     @Test(arguments: [LayoutDirection.right, .left])
     func aRightDocksInnerEdgeMovesWithTheArrow(direction: LayoutDirection) throws {
         let dock = LayoutColumn(id: "d", width: 0.3, root: .leaf("pd"), dock: DockColumn(edge: .right, mode: .docked))
@@ -220,11 +221,12 @@ struct KeyboardResizeArrowDirectionTests {
         #expect(rig.press("pd", direction))
         let after = try #require(try rig.shown()["pd"])
         let moved = after.minX - before.minX
-        #expect(moved < 0, "\(direction) moved the right dock's inner edge by \(moved)")
+        #expect(direction == .left ? moved < 0 : moved > 0, "\(direction) moved the right dock's inner edge by \(moved)")
         #expect(abs(after.maxX - before.maxX) < 0.01, "the dock left its edge")
     }
 
-    /// A left dock's inner edge is its right edge: Right grows the dock, and Left, from the window's edge, grows it too.
+    /// A left dock's inner edge is its right edge: it moves with the arrow. Right grows the dock, and Left, from the
+    /// window's edge, narrows it.
     @Test(arguments: [LayoutDirection.right, .left])
     func aLeftDocksInnerEdgeMovesWithTheArrow(direction: LayoutDirection) throws {
         let dock = LayoutColumn(id: "d", width: 0.3, root: .leaf("pd"), dock: DockColumn(edge: .left, mode: .docked))
@@ -234,7 +236,7 @@ struct KeyboardResizeArrowDirectionTests {
         #expect(rig.press("pd", direction))
         let after = try #require(try rig.shown()["pd"])
         let moved = after.maxX - before.maxX
-        #expect(moved > 0, "\(direction) moved the left dock's inner edge by \(moved)")
+        #expect(direction == .right ? moved > 0 : moved < 0, "\(direction) moved the left dock's inner edge by \(moved)")
     }
 }
 
@@ -281,15 +283,16 @@ struct KeyboardResizeShownStepTests {
         let step = (unit * CGFloat(PaneResize.step) * scale).rounded() / scale
         #expect(c0After.maxX - c0.maxX == step, "the divider's left side moved \(c0After.maxX - c0.maxX), want \(step)")
         #expect(c1After.minX - c1.minX == step, "the divider's right side moved \(c1After.minX - c1.minX), want \(step)")
-        // Left on p0 is at the window's edge: p0 grows across its right edge, the same trade.
-        #expect(Self.change("p0", .left, layout, scale: scale) == .columnTrade(left, leftWidth, right, rightWidth))
+        // Left on p0 is at the window's edge: its right edge follows the arrow, which would take c0 below the minimum it
+        // shows at: refused.
+        #expect(Self.change("p0", .left, layout, scale: scale) == nil)
         // Left on p1 would take c0 below the minimum it shows at: refused.
         #expect(Self.change("p1", .left, layout, scale: scale) == nil)
     }
 
     /// A side dock's width shows between its minimum and its share of the window (`DockStripGeometry.maxShare`). A
-    /// right dock stored past that share shows at the share: its own keys (both grow it) are refused, and Right on the
-    /// column beside it (which shrinks the dock) is a whole step from the width it shows.
+    /// right dock stored past that share shows at the share: Left on it (which grows it) is refused, and Right on it or on
+    /// the column beside it (which shrinks the dock) is a whole step from the width it shows.
     @Test func aDockAtItsShareCapRefusesToGrowAndShrinksAWholeStep() throws {
         let style = LayoutStyle()
         let dock = LayoutColumn(id: "d", width: 0.9, root: .leaf("pd"), dock: DockColumn(edge: .right, mode: .docked))
@@ -299,7 +302,7 @@ struct KeyboardResizeShownStepTests {
             return PaneResize.change(for: pane, direction: direction, in: layout, shown: ShownResizeRange(geometry: geometry, style: style))
         }
         #expect(change("pd", .left) == nil, "Left grew a dock shown at its share cap: the press changes the model and moves nothing")
-        #expect(change("pd", .right) == nil, "Right grew a dock shown at its share cap: the press changes the model and moves nothing")
+        #expect(change("pd", .right) == change("p0", .right), "Right on the dock did not move its inner edge right as Right on the column does")
         guard case let .columnWidth(id, width)? = change("p0", .right), id == "d" else {
             Issue.record("Right on the column beside a right dock did not shrink the dock")
             return
@@ -348,9 +351,9 @@ struct KeyboardResizeShownStepTests {
                 let l0 = try #require(before.columns[left]), r0 = try #require(before.columns[right])
                 let l1 = try #require(placed.columns[left]), r1 = try #require(placed.columns[right])
                 let step = l1.maxX - l0.maxX
-                // Each key moves the pane's edge on its side outward; the first column's left edge and the last column's
-                // right edge are the window's, so there the column grows across its other edge.
-                let dividerRight = pane != "p2" && (direction == .right || pane == "p0")
+                // Each key moves a divider in the arrow's direction: the pane's edge on the arrow's side, or at the window's
+                // edge (the first column's left, the last column's right) its other edge.
+                let dividerRight = direction == .right
                 #expect(dividerRight ? step > 0 : step < 0, "\(pane) \(direction) \(when): the divider moved \(step)")
                 #expect(r1.minX - r0.minX == step, "\(pane) \(direction) \(when): the divider's sides moved \(step) and \(r1.minX - r0.minX)")
                 #expect(l1.minX == l0.minX && r1.maxX == r0.maxX,

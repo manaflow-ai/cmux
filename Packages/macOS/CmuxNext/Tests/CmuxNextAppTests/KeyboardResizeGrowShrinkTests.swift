@@ -9,12 +9,15 @@ import Testing
 /// rows"): a key moves the focused pane's edge on its side outward, whatever that edge is (a split's divider, a strip
 /// column's edge, a row edge, a dock's inner edge). The pane grows, the pane across that edge shrinks, and every other
 /// pane keeps its frame: the rightmost pane of a split inside a column widens the column and the split's other pane stays.
-/// At the window's edge the pane grows across its other edge ("maybe make it bigger"); a lone column's open end has no
-/// pane across it and follows the arrow, so H narrows a lone column.
+/// At the window's edge the pane's other edge follows the arrow ("The divider follows the arrow", 2026-12-06): the pane
+/// gets smaller and the pane across that edge grows, so every press moves an edge in the arrow's direction. A lone
+/// column's open end has no pane across it and follows the arrow too, so H narrows a lone column.
 ///
-/// Before (2026-11-07 to 2026-12-03): L / J grew the focused strip column or dock and H / K shrank it (niri's column
-/// width +/-), while a split's divider followed the arrow, so L on the right pane of a split inside a column shrank that
-/// pane. Before that (#34123) a press moved the divider in the arrow's direction everywhere.
+/// Before: in mega-1205 (#74432, 2026-12-04) the pane grew across its other edge at the window's edge, so that edge moved
+/// against the arrow (Lawrence 2026-12-05: "ctrl shift hjkl behavior in this build feels weird"). From 2026-11-07 to
+/// 2026-12-03 L / J grew the focused strip column or dock and H / K shrank it (niri's column width +/-), while a split's
+/// divider followed the arrow, so L on the right pane of a split inside a column shrank that pane. Before that (#34123) a
+/// press moved the divider in the arrow's direction everywhere.
 nonisolated struct KeyboardResizeGrowShrinkTests {
     static let viewport = CGSize(width: 1200, height: 800)
 
@@ -32,8 +35,9 @@ nonisolated struct KeyboardResizeGrowShrinkTests {
     nonisolated enum Effect: Sendable {
         /// The pane's `Side` moves outward and the pane grows; `across` (the panes beyond that side) get smaller.
         case grows(Side, across: [PaneID])
-        /// The pane's `Side` moves inward: a free edge (no pane across it) follows the arrow from the window's edge.
-        case shrinks(Side)
+        /// The pane's `Side` moves inward, following the arrow from the window's edge; `across` (the panes beyond that side)
+        /// get larger. A free edge has no pane across it.
+        case shrinks(Side, across: [PaneID])
     }
 
     nonisolated struct Case: Sendable, CustomTestStringConvertible {
@@ -70,13 +74,13 @@ nonisolated struct KeyboardResizeGrowShrinkTests {
 
     static let cases: [Case] = [
         Case(name: "strip, first column", layout: three, pane: "p0",
-             keys: [Key(.right, .grows(.right, across: ["p1"])), Key(.left, .grows(.right, across: ["p1"]))]),
+             keys: [Key(.right, .grows(.right, across: ["p1"])), Key(.left, .shrinks(.right, across: ["p1"]))]),
         Case(name: "strip, middle column", layout: three, pane: "p1",
              keys: [Key(.right, .grows(.right, across: ["p2"])), Key(.left, .grows(.left, across: ["p0"]))]),
         Case(name: "strip, last column", layout: strip([column("c0", 0.5, .leaf("p0")), column("c1", 0.5, .leaf("p1"))]), pane: "p1",
-             keys: [Key(.left, .grows(.left, across: ["p0"])), Key(.right, .grows(.left, across: ["p0"]))]),
+             keys: [Key(.left, .grows(.left, across: ["p0"])), Key(.right, .shrinks(.left, across: ["p0"]))]),
         Case(name: "strip, one column", layout: strip([column("c0", 0.5, .leaf("p0"))]), pane: "p0",
-             keys: [Key(.right, .grows(.right, across: [])), Key(.left, .shrinks(.right))]),
+             keys: [Key(.right, .grows(.right, across: [])), Key(.left, .shrinks(.right, across: []))]),
         // The reported layout: L on the right pane of a split in a strip column widens the column; the left pane stays.
         Case(name: "split in a strip column, right pane", layout: strip([column("c0", 0.4, pair), column("c1", 0.4, .leaf("p1"))]), pane: "b",
              keys: [Key(.right, .grows(.right, across: ["p1"])), Key(.left, .grows(.left, across: ["a"]))]),
@@ -84,17 +88,17 @@ nonisolated struct KeyboardResizeGrowShrinkTests {
              layout: strip([column("c0", 0.3, .leaf("p0")), column("c1", 0.4, pair), column("c2", 0.3, .leaf("p2"))]), pane: "a",
              keys: [Key(.left, .grows(.left, across: ["p0"])), Key(.right, .grows(.right, across: ["b"]))]),
         Case(name: "rows, first row", layout: strip([rows]), pane: "r1p",
-             keys: [Key(.down, .grows(.bottom, across: ["r2p"])), Key(.up, .grows(.bottom, across: ["r2p"]))]),
+             keys: [Key(.down, .grows(.bottom, across: ["r2p"])), Key(.up, .shrinks(.bottom, across: ["r2p"]))]),
         Case(name: "rows, last row", layout: strip([rows]), pane: "r2p",
-             keys: [Key(.up, .grows(.top, across: ["r1p"])), Key(.down, .grows(.top, across: ["r1p"]))]),
+             keys: [Key(.up, .grows(.top, across: ["r1p"])), Key(.down, .shrinks(.top, across: ["r1p"]))]),
         Case(name: "left dock", layout: strip([column("d", 0.3, .leaf("pd"), dock: DockColumn(edge: .left, mode: .docked)), column("c0", 1, .leaf("p0"))]),
-             pane: "pd", keys: [Key(.right, .grows(.right, across: ["p0"])), Key(.left, .grows(.right, across: ["p0"]))]),
+             pane: "pd", keys: [Key(.right, .grows(.right, across: ["p0"])), Key(.left, .shrinks(.right, across: ["p0"]))]),
         Case(name: "right dock", layout: strip([column("c0", 1, .leaf("p0")), column("d", 0.3, .leaf("pd"), dock: DockColumn(edge: .right, mode: .docked))]),
-             pane: "pd", keys: [Key(.left, .grows(.left, across: ["p0"])), Key(.right, .grows(.left, across: ["p0"]))]),
+             pane: "pd", keys: [Key(.left, .grows(.left, across: ["p0"])), Key(.right, .shrinks(.left, across: ["p0"]))]),
         Case(name: "top dock", layout: strip([column("d", 0.3, .leaf("pd"), dock: DockColumn(edge: .top, mode: .docked)), column("c0", 1, .leaf("p0"))]),
-             pane: "pd", keys: [Key(.down, .grows(.bottom, across: ["p0"])), Key(.up, .grows(.bottom, across: ["p0"]))]),
+             pane: "pd", keys: [Key(.down, .grows(.bottom, across: ["p0"])), Key(.up, .shrinks(.bottom, across: ["p0"]))]),
         Case(name: "bottom dock", layout: strip([column("c0", 1, .leaf("p0")), column("d", 0.3, .leaf("pd"), dock: DockColumn(edge: .bottom, mode: .docked))]),
-             pane: "pd", keys: [Key(.up, .grows(.top, across: ["p0"])), Key(.down, .grows(.top, across: ["p0"]))]),
+             pane: "pd", keys: [Key(.up, .grows(.top, across: ["p0"])), Key(.down, .shrinks(.top, across: ["p0"]))]),
     ]
 
     static func frames(_ layout: ScreenLayout) -> [PaneID: CGRect] {
@@ -130,8 +134,9 @@ nonisolated struct KeyboardResizeGrowShrinkTests {
         }
     }
 
-    /// Each key moves one side of the pane: outward (the pane grows and only the panes across that side get smaller), or
-    /// for a free edge inward. The pane's other side and every other pane keep their frames.
+    /// Each key moves one side of the pane in the arrow's direction: outward (the pane grows and only the panes across that
+    /// side get smaller), or from the window's edge inward (the pane gets smaller and only the panes across that side
+    /// grow). The pane's other side and every other pane keep their frames.
     @Test(arguments: cases)
     func eachKeyMovesThePanesEdgeOnItsSideOutward(_ row: Case) throws {
         let start = Self.frames(row.layout)
@@ -141,7 +146,7 @@ nonisolated struct KeyboardResizeGrowShrinkTests {
             let frame = try #require(after[row.pane])
             let (side, across, grows): (Side, [PaneID], Bool) = switch key.effect {
             case let .grows(side, across): (side, across, true)
-            case let .shrinks(side): (side, [], false)
+            case let .shrinks(side, across): (side, across, false)
             }
             let axis: SplitAxis = side == .right || side == .left ? .horizontal : .vertical
             let change = Self.extent(frame, axis) - Self.extent(before, axis)
@@ -153,7 +158,8 @@ nonisolated struct KeyboardResizeGrowShrinkTests {
             for (pane, was) in start where pane != row.pane {
                 let now = try #require(after[pane])
                 if across.contains(pane) {
-                    #expect(Self.extent(now, axis) < Self.extent(was, axis) - 1, "\(key.direction): \(pane), across the edge, did not get smaller")
+                    let acrossChange = Self.extent(now, axis) - Self.extent(was, axis)
+                    #expect(grows ? acrossChange < -1 : acrossChange > 1, "\(key.direction): \(pane), across the edge, changed by \(acrossChange)")
                 } else {
                     #expect(abs(now.minX - was.minX) < 0.5 && abs(now.maxX - was.maxX) < 0.5 && abs(now.minY - was.minY) < 0.5
                             && abs(now.maxY - was.maxY) < 0.5, "\(key.direction): \(pane) \(was) -> \(now)")
