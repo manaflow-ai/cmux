@@ -243,6 +243,19 @@ const APP_HELD_CHECK: &str = r#"acpmux_held=$(sed -n 's|.*<string>\([^<]*\.app/C
 if [ -n "$acpmux_held" ] && [ -x "$acpmux_held" ]; then echo "ACPMUX_APP_HELD=$acpmux_held"; fi
 "#;
 
+/// What [`UNIT_MASKED_CHECK`] prints on a Linux host whose `acpmux.service` is masked.
+const UNIT_MASKED: &str = "ACPMUX_UNIT_MASKED";
+/// The `reason` of a `held` update on such a host.
+pub(crate) const UNIT_MASKED_REASON: &str = "unitMasked";
+
+/// Shell that prints [`UNIT_MASKED`] when `systemctl --user is-enabled acpmux.service` reads
+/// `masked` (or `masked-runtime`): somebody's decision to keep the daemon off this host, which no
+/// update may undo. The restart would only fail at `systemctl enable` and so would its rollback
+/// (fs-agent-lane-67, 2026-12-02: "Unit file ... acpmux.service is masked; the rollback failed
+/// too"), a red on NOW every timer run. A host with no systemd prints nothing.
+const UNIT_MASKED_CHECK: &str = r#"case "$(systemctl --user is-enabled acpmux.service 2>/dev/null)" in masked*) echo ACPMUX_UNIT_MASKED;; esac
+"#;
+
 /// Starts [`probe_script`]'s `uname -sm` line, so a login banner is not read as one.
 const UNAME: &str = "ACPMUX_UNAME=";
 
@@ -259,7 +272,7 @@ fn probe_script(if_idle: bool, now: bool) -> String {
         ":"
     };
     format!(
-        "echo \"{UNAME}$(uname -sm)\"\nacpmux_nw={}\n{}if acpmux_window; then echo \"{WINDOW}$acpmux_why\"; fi\n{}[ -z \"$acpmux_cloud\" ] || echo {CLOUD_VM}\n{APP_MANAGED_CHECK}{APP_HELD_CHECK}echo; echo {PROBE_SPLIT}\ns=$(~/.local/bin/acpmux --json daemon status 2>/dev/null); printf '%s\\n' \"$s\"; echo; echo {PROBE_SPLIT}\n{ls}\necho; echo {PROBE_SPLIT}\n{}{}",
+        "echo \"{UNAME}$(uname -sm)\"\nacpmux_nw={}\n{}if acpmux_window; then echo \"{WINDOW}$acpmux_why\"; fi\n{}[ -z \"$acpmux_cloud\" ] || echo {CLOUD_VM}\n{APP_MANAGED_CHECK}{APP_HELD_CHECK}{UNIT_MASKED_CHECK}echo; echo {PROBE_SPLIT}\ns=$(~/.local/bin/acpmux --json daemon status 2>/dev/null); printf '%s\\n' \"$s\"; echo; echo {PROBE_SPLIT}\n{ls}\necho; echo {PROBE_SPLIT}\n{}{}",
         u8::from(now),
         restart_window_check(),
         cloud_vm_check(),
@@ -363,6 +376,8 @@ struct Probe {
     app_managed: Option<String>,
     /// The cmux app's acpmux the LaunchAgent runs ([`APP_HELD_CHECK`]).
     app_held: Option<String>,
+    /// `acpmux.service` is masked ([`UNIT_MASKED_CHECK`]).
+    unit_masked: bool,
     /// The running daemon's build; None when none answers.
     build: Option<String>,
     /// Its own sessions that run a turn or wait on a permission (asked
@@ -411,6 +426,7 @@ impl Probe {
             (code.to_owned(), why.trim().to_owned())
         });
         let cloud_vm = parts[0].lines().any(|l| l == CLOUD_VM);
+        let unit_masked = parts[0].lines().any(|l| l == UNIT_MASKED);
         let app_managed =
             parts[0].lines().find_map(|l| l.strip_prefix(APP_MANAGED)).map(str::to_owned);
         let uname = parts[0].lines().find_map(|l| l.strip_prefix(UNAME)).unwrap_or_default();
@@ -423,7 +439,17 @@ impl Probe {
             .first()
             .and_then(|p| p.lines().find_map(|l| l.strip_prefix(APP_HELD)))
             .map(str::to_owned);
-        Some(Probe { uname, cloud_vm, app_managed, app_held, build, busy, refused, window })
+        Some(Probe {
+            uname,
+            cloud_vm,
+            app_managed,
+            app_held,
+            unit_masked,
+            build,
+            busy,
+            refused,
+            window,
+        })
     }
 }
 
@@ -889,6 +915,15 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
             remote.host()
         );
         return up.end(Outcome::Failed, "appManaged", why);
+    }
+    // A masked unit is a decision to keep the daemon off: leave the host as it is, as a
+    // `host hold` would, and say how to lift it. Nothing has changed yet, so nothing rolls back.
+    if probe.unit_masked {
+        let why = format!(
+            "acpmux.service is masked on {}, so its daemon stays off and nothing was changed: `systemctl --user unmask acpmux.service` lets updates restart it",
+            remote.host()
+        );
+        return up.end(Outcome::Held, UNIT_MASKED_REASON, why);
     }
     let Some(target) = up.target else {
         let why = format!("no acpmux build runs on {} ({})", remote.host(), probe.uname);
