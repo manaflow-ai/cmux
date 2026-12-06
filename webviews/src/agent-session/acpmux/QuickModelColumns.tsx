@@ -328,7 +328,6 @@ const ModelRow = React.memo(function ModelRow({
         </span>
       )}
       {model.tag && <span className="acpmux-cols-tag">{model.tag}</span>}
-      {usedLook && <UsedMark look={usedLook} />}
       {starred !== undefined && (
         <button
           type="button"
@@ -347,7 +346,11 @@ const ModelRow = React.memo(function ModelRow({
           <StarIcon filled={starred} />
         </button>
       )}
-      <span className="acpmux-cols-check">{chosen && <CheckIcon />}</span>
+      {/* The running model's mark, while another is held, takes the check's slot: the same box and place as
+          the check it replaces, so picking another model moves nothing. */}
+      <span className="acpmux-cols-check">
+        {chosen ? <CheckIcon /> : usedLook ? <UsedMark look={usedLook} /> : null}
+      </span>
     </DrivenRow>
   );
 });
@@ -2274,8 +2277,13 @@ function Columns({
                         onLand={() => pickOffer(offer)}
                       >
                         <span className="acpmux-cols-name acpmux-cols-provider">{offer.provider}</span>
-                        {used && offer.id === current && focus.family === families.current && <UsedMark look={used} />}
-                        <span className="acpmux-cols-check">{offer === runningOffer && <CheckIcon />}</span>
+                        <span className="acpmux-cols-check">
+                          {offer === runningOffer ? (
+                            <CheckIcon />
+                          ) : used && offer.id === current && focus.family === families.current ? (
+                            <UsedMark look={used} />
+                          ) : null}
+                        </span>
                       </SettingsRow>
                     ))}
                   </>
