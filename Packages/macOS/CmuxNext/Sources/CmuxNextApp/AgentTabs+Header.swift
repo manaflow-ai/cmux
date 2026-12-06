@@ -73,6 +73,7 @@ extension AgentTabStore {
         }) // an opened session's tab (on the chat's acpmux host, a Chief chat's `chief:<id>`) is shown only beside the chat (its pane or right column), never in another workspace; a chat opens only its family (startedBy)
         // Changes with the chat's turn (D1, D2), or the turn's own patch where no git source holds it:
         // the diff beside the chat offers the turn as Last turn, or shows only the patch.
+        model.header?.runsInTerminal = { [weak self] in self.flatMap { $0.terminalRunsChat?($0.resolvedKey(scoped)) } ?? false }
         model.header?.diffOpen = { [weak self] cwd, extra, toggle in
             let chat = self?.resolve(provisional, machine: scoped.machine) ?? provisional
             let store = self?.record(for: self?.resolvedKey(scoped) ?? scoped)?.store, id = AgentChatSplitToggles.changes

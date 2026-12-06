@@ -26,6 +26,9 @@ const rpcError = (status: number, code: number, message: string) =>
 function opsFor(req: Request, rc: RequestCtx, ctx: FeatureCtx, signal: AbortSignal): Ops {
   const baseUrl = ctx.env.CLOUD_TS_MCP_UPSTREAM ?? rc.url.origin;
   const pass = ["authorization", "cookie", "x-cmux-team"].flatMap((h) => (req.headers.get(h) ? [[h, req.headers.get(h)!] as const] : []));
+  // Answered in process (edge): the caller is whoever the front already named on this request.
+  const local = ctx.localFetch?.bind(ctx);
+  if (local) req.headers.forEach((v, h) => h.startsWith("x-cloud-ts-") && pass.push([h, v] as const));
   const token = rc.url.searchParams.get("token");
   const client = new CloudClient({
     baseUrl,
@@ -34,7 +37,7 @@ function opsFor(req: Request, rc: RequestCtx, ctx: FeatureCtx, signal: AbortSign
       for (const [k, v] of pass) headers.set(k, v);
       const u = new URL(String(input instanceof Request ? input.url : input));
       if (token && !req.headers.get("authorization")) u.searchParams.set("token", token);
-      return fetch(u, { ...init, headers });
+      return local ? local(new Request(u, { ...init, headers })) : fetch(u, { ...init, headers });
     }) as typeof fetch,
   });
   return new Ops(client, {
@@ -104,8 +107,6 @@ const noStream = () =>
 
 export const mcp: Feature = {
   name: "mcp",
-  // Bun only: a tool call is one long streamed response with a keep-alive interval.
-  runtimes: ["bun"],
   routes: (ctx) => ({
     "POST /mcp": (req, rc) => post(req, rc, ctx),
     "GET /mcp": noStream,

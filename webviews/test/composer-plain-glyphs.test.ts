@@ -206,7 +206,7 @@ await requireBrowserLane("composer-plain-glyphs.test.ts", async () => {
       const problems: string[] = [];
       for (const [name, variant, selector] of [
         ["Stop", "working", `${CHAT_BOX} .acpmux-cancel`],
-        // One send control (Leo 2026-10-31: "THE F***ING TWO SEND BUTTONS"): a typed prompt turns
+        // One send control (Leo 2026-10-31: "The two send buttons"): a typed prompt turns
         // Stop's slot into Send, which steers as Return does; no second ↵ control.
         ["the steering Send", "working-steer", `${CHAT_BOX} .acpmux-send:not(.acpmux-cancel)`],
       ] as const) {

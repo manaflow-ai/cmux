@@ -48,6 +48,7 @@ def resolved(runs_on: str, owner: str, linux_runner: str, overflow: str, trusted
             "CI_CLOUD_OVERFLOW_SAVED": [overflow],
             "CI_TRUSTED_RUNNER": [trusted],
             "LINUX_RUNNER_DARWIN_CROSS": [darwin_cross],
+            **UNSET_ROUTE_VARIABLES,
         },
         silent=("needs",),
     )
@@ -84,8 +85,23 @@ NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight
                         "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication",
                         # #72187: a compile red ends the Linux legs' wait, and a lost leg's retry plan, on the same pin.
                         "stop-linux-legs-on-compile-red", "linux-retry-plan")
-NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS
-NIGHTLY_ARM = "github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || "
+# Trunk runs go ahead of pull request jobs (Leo, 2026-12-05: "fix it then"; nightly-next sat 17 commits behind while
+# feat-cmux-next's keep-feat-channel and supersede-feat-runs queued 25-31 min on cmux-linux behind PR gate jobs). Every
+# other one-label job of this workflow takes the same attempt-1 pin; a re-run and any other branch keep cmux-linux.
+NIGHTLY_TAIL_JOBS = ("supersede-feat-runs", "fixit-handoff", "record-input-pass", "publish-ref-notice", "sentry-dsyms",
+                     "rerun-deferred-commits", "publish-windows", "publish-tree-windows", "publish-tree-tested",
+                     "request-team-signed-tree", "keep-feat-channel", "point-feat-channel", "point-windows-channel",
+                     "sweep-commit-manifests", "sweep-pending-tree-notify", "sign-nightly-linux-release",
+                     "point-machine-channel", "point-mac-live-channel", "request-image-roll", "request-nightly-next",
+                     "notify-unpublished-tree", "drop-build-artifacts")
+NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS + NIGHTLY_TAIL_JOBS
+# #75617: vars.CMUX_TUI_NIGHTLY_RUNNER overrides the pin's label; unset, the pin is the nightly label.
+NIGHTLY_ARM = "github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && (vars.CMUX_TUI_NIGHTLY_RUNNER || 'cmux-gcp-nightly-x64') || "
+# #75561: a compound cmux-linux route reads the Linux overflow switch ahead of its one label.
+OVERFLOW_READ = "vars.CI_OVERFLOW_LINUX || "
+# Runner variables these routes read that the repository leaves unset: the overrides (#75617) and the overflow
+# switch (#75561). Unset, each route takes the label the tests below name.
+UNSET_ROUTE_VARIABLES = {"CMUX_TUI_NIGHTLY_RUNNER": [""], "CMUX_TUI_PUBLISH_RUNNER": [""], "CI_OVERFLOW_LINUX": [""]}
 # cmux_next_ daemon tests: a nightly rerun leaves the pool that failed it (#64136), and the push that saves the test
 # target follows the overflow switch to where pr-pipeline.yml's linux job restores it (scripts/ci/cmux-tui-test-target.sh).
 # #66718: the nightly path takes the nightly's one-job JIT VM on every attempt (a cmux-linux slot's 14 GiB OOMs it).
@@ -163,7 +179,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
             with self.subTest(job=job):
                 arm = (NIGHTLY_ARM if job in NIGHTLY_CONTROL_JOBS
                        else DAEMON_TESTS_ARM if job == "cmux-next-daemon-tests" else "")
-                self.assertEqual(jobs[job]["runs-on"],
+                self.assertEqual(jobs[job]["runs-on"].replace(OVERFLOW_READ, ""),
                                  "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + arm + "'cmux-linux' }}")
         for job in ("build", "build-linux"):
             with self.subTest(job=job):
@@ -178,7 +194,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         for expr, arm in ((jobs["plan-build"]["runs-on"], pin), (jobs["package"]["runs-on"], pin),
                           (targets["env"]["LINUX_RUNNER"], "")):
             with self.subTest(expression=expr):
-                self.assertEqual(expr, "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + arm +
+                self.assertEqual(expr.replace(OVERFLOW_READ, ""), "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + arm +
                                  "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name "
                                  "!= github.repository && 'ubuntu-24.04' || 'cmux-linux' " + "}}")
 
@@ -282,12 +298,21 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
                                     "'manaflow-ai/cmux/.github/workflows/cmux-tui-artifacts.yml@refs/heads/x'")
                 for linux_runner in LINUX_RUNNER_VALUES:
                     labels = resolve_labels(text, owner="manaflow-ai", silent=("needs", "inputs"), variables={
-                        "LINUX_RUNNER": [linux_runner], "CI_CLOUD_OVERFLOW_SAVED": [""]})
+                        "LINUX_RUNNER": [linux_runner], "CI_CLOUD_OVERFLOW_SAVED": [""], **UNSET_ROUTE_VARIABLES})
                     with self.subTest(workflow=workflow, job=name, case=case, linux_runner=linux_runner):
                         if owned:
                             self.assertEqual(labels, {owned})
                         else:
                             self.assertFalse(labels & {"cmux-gcp-lane-build-x64", NIGHTLY}, labels)
+
+    def test_no_trunk_job_shares_the_pr_label(self) -> None:
+        # A one-label job without the trunk pin queues a feat-cmux-next or nightly-next run behind every PR job.
+        for name, runs_on in linux_routes():
+            if not runs_on.rstrip().endswith(ONE_LABEL_TAIL) or name == "cmux-next-daemon-tests":
+                continue
+            with self.subTest(job=name):
+                self.assertIn(NIGHTLY_ARM, runs_on)
+                self.assertIn(name, NIGHTLY_PINNED_JOBS)
 
     def test_a_fork_keeps_github_hosted_ubuntu(self) -> None:
         for name, runs_on in linux_routes():

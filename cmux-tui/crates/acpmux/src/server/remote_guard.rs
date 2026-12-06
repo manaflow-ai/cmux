@@ -143,16 +143,8 @@ pub(super) fn control_of(
         return Control::Web;
     }
     match origin {
-        super::Origin::Local
-            if params.pointer("/_meta/acpmux/via").and_then(Value::as_str)
-                == Some("cloud-mobile") =>
-        {
-            // The cmux-tui native agent-session adapter stamps this marker
-            // only for its authenticated Cloud mobile carrier prompt. Keep
-            // the prompt under the Web asking policy while retaining the
-            // native transport and attachment/session lock.
-            Control::Web
-        }
+        // The owner's phone through cmux-tui's Cloud mobile carrier (`via: cloud-mobile`) is the
+        // person's own paired device, as a phone's own credential is (`pairing.rs` `origin_of`).
         super::Origin::Local | super::Origin::LocalApp => Control::Local,
         super::Origin::Web => Control::Web,
         super::Origin::Peer
@@ -170,7 +162,7 @@ pub(super) fn control_of(
 /// --machine HOST` arrive so. It forks a chat in the mode the chat has, as a fork on this machine
 /// does, and starts a chat as this machine's own (not a remote chain), in the harness and policy
 /// it names, so no one has to walk over and allow it here (Leo, 2026-11-22: "who's gonna walk
-/// over and click allow on a headless mac mini, or a remote macbook??? stop having that shit.").
+/// over and click allow on a headless mac mini, or a remote macbook??? stop having that stuff.").
 /// Anyone holding the peer token reads it from this user's own `ACPMUX_HOME` and could do the
 /// same over the unix socket. A Web client, a paired machine's own credential (`Device`, a
 /// phone, read-only) and a peer forwarding for either are not the owner: their rules stand. Nor
