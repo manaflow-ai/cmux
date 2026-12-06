@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { Tooltip, TooltipProvider } from "../../../ui/Tooltip";
 import type { PageClient } from "../../shared/pageClient";
 import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
 import { Button } from "../../../ui/Button";
@@ -184,7 +185,16 @@ const PRACTICE_SHORTCUTS = [
   { id: "newSurface", keys: "⌃ `", label: "Open Terminal" },
 ] as const;
 
-export function ImmersiveOnboardingRoot({ client, initial }: { client: PageClient; initial: ImmersivePayload }) {
+export function ImmersiveOnboardingRoot(props: { client: PageClient; initial: ImmersivePayload }) {
+  // One tooltip group for the page: the hover delay of the title tooltips it replaced (ui/hoverIntent.ts).
+  return (
+    <TooltipProvider>
+      <ImmersiveOnboardingPage {...props} />
+    </TooltipProvider>
+  );
+}
+
+function ImmersiveOnboardingPage({ client, initial }: { client: PageClient; initial: ImmersivePayload }) {
   const [state, setState] = useState<ImmersivePayload>(initial);
   const [finaleLaunching, setFinaleLaunching] = useState(false);
   const [scrubHidesTopChrome, setScrubHidesTopChrome] = useState(false);
@@ -490,18 +500,14 @@ function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) 
 
       <span className="imm-dev-sep" />
 
-      <button type="button" className="imm-dev-action" onClick={() => send("replay")}>
+      <Button bare type="button" className="imm-dev-action" onClick={() => send("replay")}>
         Replay
-      </button>
-      <button
-        type="button"
-        className="imm-dev-action"
-        data-tone="warn"
-        title="Clean up all demo workspaces and reset to Splash"
-        onClick={() => send("resetDemo")}
-      >
-        Reset
-      </button>
+      </Button>
+      <Tooltip /* tooltip-allow: says what Reset clears */ label="Clean up all demo workspaces and reset to Splash">
+        <Button bare type="button" className="imm-dev-action" data-tone="warn" onClick={() => send("resetDemo")}>
+          Reset
+        </Button>
+      </Tooltip>
       {state.stageIndex === 3 && (
         <Button bare type="button" className="imm-dev-action" onClick={() => send("simGrant")}>
           Sim Grant
@@ -535,14 +541,17 @@ function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) 
         ))}
       </select>
 
-      <button
-        type="button"
-        className="imm-dev-close"
-        title="Hide Dev bar (Cmd+Opt+D)"
-        onClick={() => send("toggleDevBar")}
-      >
-        ×
-      </button>
+      <Tooltip label="Hide Dev bar (Cmd+Opt+D)">
+        <Button
+          bare
+          type="button"
+          className="imm-dev-close"
+          aria-label="Hide Dev bar"
+          onClick={() => send("toggleDevBar")}
+        >
+          ×
+        </Button>
+      </Tooltip>
     </div>
   );
 }
@@ -1918,83 +1927,87 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
         data-dragging={isDragging}
         style={{ transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)` }}
       >
-        <div
-          ref={handleRef}
-          role="button"
-          tabIndex={0}
-          aria-expanded={!panelHidden}
-          aria-label={panelHidden ? "Open Make cmux yours" : "Hide Make cmux yours"}
-          title={
+        {/* tooltip-allow: tells how to use the handle (click to open or hide, drag to move) */}
+        <Tooltip
+          label={
             panelHidden ? "Click to open Make cmux yours · Drag to move" : "Click to hide & preview cmux · Drag to move"
           }
-          className="imm-yours-handle"
-          data-dragging={isDragging}
-          onPointerDown={(e) => beginDrag(e, true)}
-          onPointerMove={moveDrag}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            setDragOffset({ x: 0, y: 0 });
-            setDropDir("down");
-            setDropAlign("right");
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              handleTogglePanel();
-            }
-          }}
         >
-          <span className="imm-yours-pill-grip" aria-hidden="true">
-            <svg width="8" height="12" viewBox="0 0 8 12" fill="none">
-              <circle cx="2" cy="2" r="1.05" fill="currentColor" />
-              <circle cx="6" cy="2" r="1.05" fill="currentColor" />
-              <circle cx="2" cy="6" r="1.05" fill="currentColor" />
-              <circle cx="6" cy="6" r="1.05" fill="currentColor" />
-              <circle cx="2" cy="10" r="1.05" fill="currentColor" />
-              <circle cx="6" cy="10" r="1.05" fill="currentColor" />
-            </svg>
-          </span>
-          <svg
-            className="imm-yours-pill-icon"
-            width="14"
-            height="14"
-            viewBox="0 0 16 16"
-            fill="none"
-            aria-hidden="true"
+          <div
+            ref={handleRef}
+            role="button"
+            tabIndex={0}
+            aria-expanded={!panelHidden}
+            aria-label={panelHidden ? "Open Make cmux yours" : "Hide Make cmux yours"}
+            className="imm-yours-handle"
+            data-dragging={isDragging}
+            onPointerDown={(e) => beginDrag(e, true)}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              setDragOffset({ x: 0, y: 0 });
+              setDropDir("down");
+              setDropAlign("right");
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                handleTogglePanel();
+              }
+            }}
           >
-            <path
-              d="M2.5 4.5H13.5M2.5 8H13.5M2.5 11.5H13.5"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-            />
-            <circle cx="5.5" cy="4.5" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
-            <circle cx="10.5" cy="8" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
-            <circle cx="7" cy="11.5" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
-          </svg>
-          <span className="imm-yours-pill-label">Customize cmux</span>
-          <span className="imm-yours-pill-badge">
-            <span>{panelHidden ? "Open" : "Hide"}</span>
+            <span className="imm-yours-pill-grip" aria-hidden="true">
+              <svg width="8" height="12" viewBox="0 0 8 12" fill="none">
+                <circle cx="2" cy="2" r="1.05" fill="currentColor" />
+                <circle cx="6" cy="2" r="1.05" fill="currentColor" />
+                <circle cx="2" cy="6" r="1.05" fill="currentColor" />
+                <circle cx="6" cy="6" r="1.05" fill="currentColor" />
+                <circle cx="2" cy="10" r="1.05" fill="currentColor" />
+                <circle cx="6" cy="10" r="1.05" fill="currentColor" />
+              </svg>
+            </span>
             <svg
-              className="imm-yours-pill-chev"
-              width="11"
-              height="11"
-              viewBox="0 0 12 12"
+              className="imm-yours-pill-icon"
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
               fill="none"
               aria-hidden="true"
             >
               <path
-                d="M2.5 4.5L6 8L9.5 4.5"
+                d="M2.5 4.5H13.5M2.5 8H13.5M2.5 11.5H13.5"
                 stroke="currentColor"
-                strokeWidth="1.5"
+                strokeWidth="1.4"
                 strokeLinecap="round"
-                strokeLinejoin="round"
               />
+              <circle cx="5.5" cy="4.5" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
+              <circle cx="10.5" cy="8" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
+              <circle cx="7" cy="11.5" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
             </svg>
-          </span>
-        </div>
+            <span className="imm-yours-pill-label">Customize cmux</span>
+            <span className="imm-yours-pill-badge">
+              <span>{panelHidden ? "Open" : "Hide"}</span>
+              <svg
+                className="imm-yours-pill-chev"
+                width="11"
+                height="11"
+                viewBox="0 0 12 12"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M2.5 4.5L6 8L9.5 4.5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
+          </div>
+        </Tooltip>
 
         <div
           ref={menuRef}
@@ -2014,27 +2027,29 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                 <p className="imm-yours-sub">You can change any of these later in Settings.</p>
               </div>
               {isMovedFromCenter && (
-                <button
-                  type="button"
-                  className="imm-yours-center-btn"
-                  title="Recenter panel"
-                  aria-label="Recenter panel"
-                  onClick={() => {
-                    setDragOffset({ x: 0, y: 0 });
-                    setDropDir("down");
-                    setDropAlign("right");
-                  }}
-                >
-                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <circle cx="8" cy="8" r="2.2" fill="currentColor" />
-                    <path
-                      d="M8 2V4.2M8 11.8V14M2 8H4.2M11.8 8H14"
-                      stroke="currentColor"
-                      strokeWidth="1.4"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                </button>
+                <Tooltip label="Recenter panel">
+                  <Button
+                    bare
+                    type="button"
+                    className="imm-yours-center-btn"
+                    aria-label="Recenter panel"
+                    onClick={() => {
+                      setDragOffset({ x: 0, y: 0 });
+                      setDropDir("down");
+                      setDropAlign("right");
+                    }}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <circle cx="8" cy="8" r="2.2" fill="currentColor" />
+                      <path
+                        d="M8 2V4.2M8 11.8V14M2 8H4.2M11.8 8H14"
+                        stroke="currentColor"
+                        strokeWidth="1.4"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </Button>
+                </Tooltip>
               )}
             </div>
           </div>
@@ -2163,23 +2178,24 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
               {state.backgrounds.map((bg) => {
                 const active = (bg.id ?? null) === (state.background ?? null);
                 return (
-                  <button
-                    key={bg.name}
-                    type="button"
-                    className="imm-bg-tile-btn"
-                    data-active={active}
-                    title={bg.name}
-                    onClick={() => send("setBackground", { value: bg.id ?? "" })}
-                  >
-                    <span className="imm-bg-tile">
-                      {bg.preview ? (
-                        <img src={bg.preview} alt={bg.name} />
-                      ) : (
-                        <span className="imm-bg-none-label">None</span>
-                      )}
-                    </span>
-                    <span className="imm-bg-dot" />
-                  </button>
+                  <Tooltip key={bg.name} /* tooltip-allow: a tile shows its picture, not its name */ label={bg.name}>
+                    <Button
+                      bare
+                      type="button"
+                      className="imm-bg-tile-btn"
+                      data-active={active}
+                      onClick={() => send("setBackground", { value: bg.id ?? "" })}
+                    >
+                      <span className="imm-bg-tile">
+                        {bg.preview ? (
+                          <img src={bg.preview} alt={bg.name} />
+                        ) : (
+                          <span className="imm-bg-none-label">None</span>
+                        )}
+                      </span>
+                      <span className="imm-bg-dot" />
+                    </Button>
+                  </Tooltip>
                 );
               })}
             </div>
