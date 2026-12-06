@@ -86,12 +86,13 @@ import UIKit
         func settle(_ minimum: Duration = .milliseconds(600), sample: () -> Void = {}) async {
             let start = ContinuousClock.now
             var quiet = 0
+            var deadline = AwakeDeadline(.seconds(60))
             while quiet < 4 || ContinuousClock.now - start < minimum {
                 window.layoutIfNeeded()
                 sample()
-                try? await Task.sleep(for: .milliseconds(16))
+                try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the list to lay out
                 quiet = list.hasPendingWork ? 0 : quiet + 1
-                if ContinuousClock.now - start > .seconds(20) { break }
+                if !deadline.hasTimeLeft() { break }
             }
         }
 
