@@ -213,12 +213,7 @@ struct CloudMove {
         guard !folder.isTooBroad else { throw Failure(message: CloudMoveStrings.homeFolder) }
         progress.enter(.folder) // Session Info names a step from here on
         // No folder walk: the push projects it (seed_cli.rs project_first); the old preflight listed all of it for nothing (15.7 s, 2026-12-03).
-        // The copy's estimate and decision (whole, first pass, seed; cmux-tui sync_cli/estimate.rs) runs beside the machine's
-        // reach, not before it: its answer never refuses and picks nothing here, and the copy reads the decision it kept, so it
-        // only has to be done before `sync` (Leo, 2026-12-01: "it should be able to go faster end to end").
-        let root = folder.root
-        async let preflight: Void = { _ = await cli.startChatPreflight(local: root) }()
-        try place.advance(session, "machine")
+        async let preflight: Void = { [root = folder.root] in _ = await cli.startChatPreflight(local: root) }(); try place.advance(session, "machine") // the copy's estimate beside the machine's reach (Leo, 2026-12-01: "faster end to end"); `sync` awaits it
         let machine = try await self.machine(invocation, folder: folder.root, progress: progress) { await CloudChatPick(work: services.work).read(folder: chat, tab: tab) }
         services.cloud.chatMoves.reach(tab: tab.id, machine: machine.machineID) // its sidebar row goes there now
         let name = machine.machine.title, again = CloudMoveRetries.Retry.move(machineID: machine.machineID)
