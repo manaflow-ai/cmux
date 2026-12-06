@@ -1,4 +1,4 @@
-// Settings > Cloud > Included models: the models the plan covers on Cloud machines, which data tier they run in,
+// Settings > Models > Included models: the models the plan covers, which data tier they run in,
 // and the shared-data switch. Every word of substance is the backend's (`cmux.settings.cloud.inference.get`: the
 // model's name, its provider, the tier, "N× more" from `retained_multiplier`); nothing is drawn until it answers,
 // and nothing at all where the host has no such part or the backend offers no included model.

@@ -108,6 +108,12 @@ export function coreRoutes(control: Control): Routes {
         return failed(e, 400);
       }
     },
+    // The person is writing this chat's next prompt: a sleeping machine is woken now. Answered at once.
+    "POST /v1/threads/:id/wake": (req, rc) => {
+      const t = control.getThread(req.params.id!);
+      if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
+      return json({ ok: true, ...control.wakeThread(t.id) });
+    },
     "POST /v1/threads/:id/cancel": (req, rc) => {
       const t = control.getThread(req.params.id!);
       if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);

@@ -1011,10 +1011,21 @@ extension LiveCoordinator {
         sessions.values.filter { $0.link.target != nil }.map(\.macID)
     }
 
-    /// Pull to refresh on the Workspaces list: every linked Mac lists again.
+    /// Pull to refresh on the Workspaces list: every linked Mac lists again, all at once. Each Mac's
+    /// rows show as its list answers (`WorkspaceSync.onTree`), so a slow or asleep Mac never holds
+    /// another's back. A Mac whose list is already out joins it (`refresh(joining:)`). The pull waits
+    /// for each Mac at most ``workspacesPullWait``; a list still out then carries on and shows when it
+    /// answers. Before, the Macs listed one after another, each waiting for the last: a Mac that never
+    /// answered held the others' rows and the pull for its whole list deadline (2026-12-05).
     public func refreshWorkspaces() async {
-        for session in sessions.values where session.workspaces.daemon != nil {
-            await session.workspaces.refresh()
+        let syncs = sessions.values.map(\.workspaces).filter { $0.daemon != nil }
+        let wait = workspacesPullWait
+        let clock = clock
+        await withTaskGroup(of: Void.self) { group in
+            for sync in syncs {
+                // `race` stops waiting at `wait` without a group of its own; the list goes on.
+                group.addTask { _ = await LinkController.race(timeout: wait, clock: clock) { await sync.refresh(joining: true) } }
+            }
         }
     }
 

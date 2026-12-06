@@ -5807,6 +5807,15 @@ export const REUSE_RESET =
   `python3 - <<'PY'\nimport json, pathlib\np = pathlib.Path('/home/cmux/.claude/settings.json')\nif p.exists() and not p.is_symlink():\n    c = json.loads(p.read_text())\n    if c.get('env', {}).pop('ANTHROPIC_BASE_URL', None) is not None:\n        p.write_text(json.dumps(c)); print('dropped the stub endpoint')\nPY`;
 
 /**
+ * Whether the platform's idle rules never pause this machine on their own: its read's `idle_kept` says not_allowed
+ * (the same reason as the `cloud.idle.kept` line). The idle walk skips its pause there instead of waiting for one
+ * the policy never owes.
+ */
+export function idlePauseNotAllowed(m: any): boolean {
+  return m?.idle_kept?.why === "not_allowed";
+}
+
+/**
  * --model stub with --idle-pause: the model stub stands in for the model endpoint, which a real walk has off the
  * machine, but on the guest it is a loopback listener, and a listener is workload that holds the idle clock
  * (cmux-host cloud/workload.rs counts every LISTEN socket a non-system process owns). Run 45772305511 (RFD 0144) waited
@@ -9828,7 +9837,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }).catch(() => false);
       // The port of the model stub this walk stopped for the wait (modelStubStop), started again with the next message.
       let stubPort = 0;
-      if (teamIdle) await J.step("paused after idle", async () => {
+      // Some machines never pause on their own: the platform's idle pass keeps them (cloud.idle.kept why=not_allowed).
+      // A walk on one waited 900 s and went red on a pause the policy never owes, so it skips with the reason.
+      const idleRow = teamIdle ? await Promise.resolve().then(() => api.read("cloud.machine.get", { machine: created.id })).catch(() => null) : null;
+      const noAutoPause = idlePauseNotAllowed(idleRow);
+      if (teamIdle && noAutoPause) {
+        J.skip("paused after idle", "no automatic pause for this machine (idle_kept: not_allowed)");
+        J.skip("resume by a message", "nothing paused it");
+      }
+      if (teamIdle && !noAutoPause) await J.step("paused after idle", async () => {
         if (modelStub && provider && !only.has("chat")) {
           const s = await exec(modelStubStop());
           stubPort = Number(/@@stopped (\d+)/.exec(s.stdout)?.[1] ?? 0);
@@ -9854,7 +9871,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const stubbed = stubPort ? `; the model stub (127.0.0.1:${stubPort}) was stopped for the wait` : "";
         return { value: m, detail: (idleDefault ? `paused ${took} s after the turn ended, at the deployment's default idle pause` : `paused ${took} s after a ${idlePauseS} s idle policy was set`) + stubbed };
       });
-      if (teamIdle) await J.step("resume by a message", async () => {
+      if (teamIdle && !noAutoPause) await J.step("resume by a message", async () => {
         const t0 = Date.now();
         const pre = stubPort ? modelStubRestart(stubPort, nonce) : "";
         if (lifecycle) {
