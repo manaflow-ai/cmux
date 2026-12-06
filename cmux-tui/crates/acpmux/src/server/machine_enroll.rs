@@ -313,8 +313,7 @@ pub(crate) fn begin_carrier_handover(_hub: &Hub) -> bool {
 /// carrier's hand-over ([`begin_carrier_handover`], RFD 0082 path 5) begins before the answer
 /// reaches that start. It frees the key lock for that start's carrier and from then never takes
 /// the relay slot back; it serves on until that carrier's registration replaces its own. Begun
-/// later, at this daemon's stop, the next carrier could find the lock held or register first: the
-/// old one registered again over it and dropped the slot as it stopped, refusing dials.
+/// later, at this daemon's stop, the next carrier could find the key lock still held.
 pub(crate) fn begin_carrier_handover_if(hub: &Hub, handed: bool) {
     if handed {
         begin_carrier_handover(hub);
@@ -524,7 +523,11 @@ pub(crate) async fn stop_at_shutdown(hub: &Arc<Hub>) {
     .await;
     let relay = hub.mesh_relay.lock().await.take();
     hub.mesh.clear();
-    stop_carrier(hub);
+    // A take-over's hand-over (RFD 0082 path 5) keeps the carrier's relay slot until the next
+    // daemon's carrier replaces it: the stop's end stops it then (`end_carrier_handover`).
+    if !carrier_handing_over(hub) {
+        stop_carrier(hub);
+    }
     if let Some(relay) = relay {
         // timeout: shutdown does not wait on a relay that will not stop.
         let _ = tokio::time::timeout(std::time::Duration::from_secs(6), relay.stop()).await;
