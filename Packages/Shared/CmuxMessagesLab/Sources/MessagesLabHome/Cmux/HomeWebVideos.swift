@@ -9,9 +9,13 @@ import ImageIO
 import os
 import UniformTypeIdentifiers
 
-/// cmux: web videos a Chief chat names by link (Lawrence, 2026-12-04, of a subagent's PR clip drawn as a bare link:
-/// "can we handle videos better"). The rule is CmuxEgress's ``WebMedia``, the agent pane's too
-/// (schemas/web-media/policy.json):
+/// cmux: videos a Chief chat names: web videos by link (Lawrence, 2026-12-04, of a subagent's PR clip drawn as a bare
+/// link: "can we handle videos better"), and video files on this Mac (2026-12-05: "like if the agent sends me a
+/// video"). The rule is CmuxEgress's ``WebMedia``, the agent pane's too (schemas/web-media/policy.json):
+///
+/// - a video file on this Mac (``WebMedia/localVideo(_:home:roots:)``: a movie under the home folder or /tmp, never in
+///   a credentials folder, by its real path too) is the person's own: it is read from disk with no click and no
+///   request, and plays from where it is; a missing or unreadable one is a card that shows it in Finder;
 ///
 /// - a source that loads with no click (a PR's clip on raw.githubusercontent.com, a GitHub user attachment) is
 ///   fetched once, held to its hosts and to ``WebMedia/autoMaximumBytes``; its bubble shows its first frame at its
@@ -34,6 +38,39 @@ final class HomeWebVideos: Sendable {
     /// The id prefix of a web video's part (`cmux-video:<source>`), not an attachment's hash.
     static let idPrefix = "cmux-video:"
     static func source(_ id: ID) -> String? { id.hasPrefix(idPrefix) ? String(id.dropFirst(idPrefix.count)) : nil }
+
+    // MARK: A video file on this Mac
+
+    /// The folders a local video may be in: home and /tmp, as spelled and as their real paths (`/tmp` is
+    /// `/private/tmp`). The agent pane's image roots, less the chat's own folder (the Chief pane has none).
+    static let localHome = NSHomeDirectory()
+    static let localRoots: [String] = {
+        let spelled = [localHome, "/tmp"]
+        return spelled + spelled.compactMap(realPath).filter { !spelled.contains($0) }
+    }()
+
+    /// Whether `source` names a video file on this Mac that plays with no click, by its spelling.
+    static func isLocal(_ source: String) -> Bool {
+        WebMedia.localVideo(source, home: localHome, roots: localRoots) != nil
+    }
+
+    /// The file `source` names when it is a local video, by its real path (symlinks resolved, checked by the rule
+    /// again: a harmless name may point at a secret); nil when it is no local video or nothing is there.
+    static func localFile(_ source: String) -> URL? {
+        guard let spelled = WebMedia.localVideo(source, home: localHome, roots: localRoots), let real = realPath(spelled),
+              WebMedia.localVideo(real, home: realPath(localHome) ?? localHome, roots: localRoots) != nil,
+              !WebMedia.isDenied(real, home: localHome) else { return nil }
+        return URL(fileURLWithPath: real)
+    }
+
+    /// The local path `source` names as spelled (its name and folder on the card); nil for a web source.
+    static func localPath(_ source: String) -> String? { WebMedia.localPath(source, home: localHome) }
+
+    private static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
 
     struct Ready: Sendable, Equatable {
         var file: URL
@@ -107,6 +144,7 @@ final class HomeWebVideos: Sendable {
 
     func state(_ source: String) -> State {
         // A WebM file is never fetched here: this Mac's player cannot decode it, so its card opens the browser.
+        // (A local WebM file is no local video: ``WebMedia/localVideoExtensions``.)
         if Self.unplayable(source) { return .failed }
         return locked.withLock { $0.states[source] ?? .idle }
     }
@@ -130,13 +168,14 @@ final class HomeWebVideos: Sendable {
     /// starts loading here (once). Always one part, whatever the state, so a message's rows never depend on it.
     /// `starts`: false for a running reply, whose link may still grow; it shows what is loaded and starts nothing.
     func attachment(for source: String, starts: Bool = true) -> Attachment {
-        Self.attachment(for: source, state: starts ? startIfClickFree(source) : state(source))
+        // A local file costs no request, so it loads even while its reply still streams.
+        Self.attachment(for: source, state: starts || Self.isLocal(source) ? startIfClickFree(source) : state(source))
     }
 
     /// The part for `source` in `state` (``idle``: a mapping with no store, as HomeDiff's).
     static func attachment(for source: String, state: State = .idle) -> Attachment {
         let url = URL(string: source)
-        let last = url?.lastPathComponent ?? ""
+        let last = localPath(source).map { ($0 as NSString).lastPathComponent } ?? url?.lastPathComponent ?? ""
         let name = last.isEmpty || last == "/" ? (url.flatMap(Self.host) ?? source) : last
         let id = idPrefix + source
         let mime = mimeType(name)
@@ -157,6 +196,12 @@ final class HomeWebVideos: Sendable {
     /// The card's second line for a web video's card ("media.example.com · Load Video"); nil for any other part.
     static func detail(_ a: Attachment) -> String? {
         guard let source = source(a.id) else { return nil }
+        if let path = localPath(source) {
+            // A file on this Mac: its folder, and Show in Finder once it cannot play (it loads by itself until then).
+            let folder = ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
+            let action = a.transfer == .failed ? CmuxStrings.webVideoShowInFinder : CmuxStrings.webVideoLoading
+            return folder + " \u{00B7} " + action
+        }
         let site = URL(string: source).flatMap(host) ?? source
         let action: String = switch a.transfer {
         case .downloading: CmuxStrings.webVideoLoading
@@ -195,17 +240,20 @@ final class HomeWebVideos: Sendable {
 
     private func startIfClickFree(_ source: String) -> State {
         let state = self.state(source)
-        guard state == .idle, WebMedia.clickFreeHops(source) != nil, locked.withLock({ $0.fetch != nil }) else { return state }
+        guard state == .idle,
+              Self.isLocal(source) || (WebMedia.clickFreeHops(source) != nil && locked.withLock({ $0.fetch != nil })) else { return state }
         start(source, click: false)
         return self.state(source)
     }
 
     private func start(_ source: String, click: Bool) {
         guard !Self.unplayable(source) else { return }
-        let begin: Fetch? = locked.withLock { s in
+        let local = Self.isLocal(source)
+        // `.some(fetch)`: run now (a local file's fetch may be nil: it reads the disk); nil: nothing to run yet.
+        let begin: Fetch?? = locked.withLock { s in
             let state = s.states[source] ?? .idle
             guard state == .idle || (click && state == .needsClick) else { return nil }
-            guard let fetch = s.fetch else {
+            guard local || s.fetch != nil else {
                 // No network here: the click opens the link instead.
                 if click { s.states[source] = .failed }
                 return nil
@@ -217,30 +265,30 @@ final class HomeWebVideos: Sendable {
                 return nil
             }
             s.running += 1
-            return fetch
+            return .some(s.fetch)
         }
-        guard let fetch = begin else {
+        guard case .some(let fetch) = begin else {
             notify(source)
             return
         }
         run(source, click: click, fetch: fetch)
     }
 
-    private func run(_ source: String, click: Bool, fetch: @escaping Fetch) {
+    private func run(_ source: String, click: Bool, fetch: Fetch?) {
         // task-owner: one load per source; it ends when the video is ready or refused, and this store keeps it
         // (``settle()``) until then.
         let task = Task.detached(priority: .utility) { [self] in
             let next = await self.fetchAndPrepare(source, click: click, fetch: fetch)
-            let after: String? = locked.withLock { s in
+            let after: (source: String, fetch: Fetch?)? = locked.withLock { s in
                 s.states[source] = next
                 s.tasks.removeValue(forKey: source)
                 s.running -= 1
                 guard !s.waiting.isEmpty else { return nil }
                 s.running += 1
-                return s.waiting.removeFirst()
+                return (s.waiting.removeFirst(), s.fetch)
             }
             notify(source)
-            if let after { run(after, click: false, fetch: fetch) }
+            if let after { run(after.source, click: false, fetch: after.fetch) }
         }
         locked.withLock { s in
             // The load may have ended already (a refusing fetch): keep no finished task.
@@ -255,8 +303,9 @@ final class HomeWebVideos: Sendable {
         Task { @MainActor in onChange(source) }
     }
 
-    private func fetchAndPrepare(_ source: String, click: Bool, fetch: Fetch) async -> State {
-        guard let url = WebMedia.webURL(source) else { return .failed }
+    private func fetchAndPrepare(_ source: String, click: Bool, fetch: Fetch?) async -> State {
+        if Self.isLocal(source) { return await prepareLocal(source) }
+        guard let url = WebMedia.webURL(source), let fetch else { return .failed }
         // The same address loaded before (another chat, an earlier open): its copy and first frame, no request.
         let name = Self.name(source)
         let poster = directory.appendingPathComponent(name + "-poster.png")
@@ -284,6 +333,20 @@ final class HomeWebVideos: Sendable {
         } catch {
             return .failed
         }
+    }
+
+    /// A video file on this Mac: read where it is (no copy), only when its first bytes are a movie this Mac plays.
+    private func prepareLocal(_ source: String) async -> State {
+        guard let file = Self.localFile(source),
+              let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true,
+              let size = values.fileSize, size > 0, let handle = try? FileHandle(forReadingFrom: file) else { return .failed }
+        let head = (try? handle.read(upToCount: 12)) ?? Data()
+        try? handle.close()
+        guard let ext = WebMedia.container(head), WebMedia.localVideoExtensions.contains(ext),
+              (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil,
+              let ready = await Self.describe(file, bytes: size, ext: ext,
+                                              poster: directory.appendingPathComponent(Self.name(source) + "-poster.png")) else { return .failed }
+        return .ready(ready)
     }
 
     private static func name(_ source: String) -> String {

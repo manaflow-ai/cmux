@@ -1,8 +1,9 @@
 import AppKit
 import CmuxHomeCore
 
-/// cmux: the Chief pane's web videos (HomeWebVideos, HomeMapping+WebVideos): a ready one plays in its bubble and opens
-/// large like an attachment video; its card loads it on the click, or opens the link in the browser when no video came.
+/// cmux: the Chief pane's linked videos (HomeWebVideos, HomeMapping+WebVideos): a ready one plays in its bubble and opens
+/// large like an attachment video; a web video's card loads it on the click, or opens the link in the browser when no
+/// video came; a local video's card (missing, or no movie) shows the file in Finder.
 extension HomeProjection {
     /// Redraws a message's web video parts when one changed (loading, ready, refused), in place.
     func refreshWebVideo(_ source: String) {
@@ -58,6 +59,11 @@ extension HomeProjection {
     /// the link in the browser, a loading one waits; true when `attachment` is a web video's.
     func openWebVideoCard(_ attachment: ID) -> Bool {
         guard let source = HomeWebVideos.source(attachment) else { return false }
+        if let path = HomeWebVideos.localPath(source) {
+            // A file on this Mac never opens from its card: Finder shows it (it plays in its bubble once it can).
+            if webVideos.state(source) == .failed { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+            return true
+        }
         switch webVideos.state(source) {
         case .idle, .needsClick: webVideos.load(source)
         case .failed: if let url = WebLink.url(source) { controller.onOpenLink(url, false) }
@@ -72,6 +78,8 @@ extension HomeProjection {
     /// (`HomeAttachmentOpen.namedCopy`); nil for any other part.
     func webVideoFile(_ message: ID, _ attachment: ID) async -> URL? {
         guard let source = HomeWebVideos.source(attachment), let file = webVideos.file(source) else { return nil }
+        // A file on this Mac already has its name and place: Open With and Save As take it as it is.
+        if HomeWebVideos.localPath(source) != nil { return file }
         let name = webVideo(message, attachment)?.fileName ?? file.lastPathComponent
         let hash = file.deletingPathExtension().lastPathComponent
         let opener = HomeAttachmentOpen(folder: HomeMedia.directory)
