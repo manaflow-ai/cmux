@@ -11,7 +11,7 @@ import type {
   ProjectionErrorCode,
   ProjectionFetch,
 } from "@cloud-ts/protocol/ext/folder";
-import { FOLDER_MAX_BYTES, FOLDER_NS, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import { FOLDER_MAX_BYTES, FOLDER_NS, PROJECTION_BULK_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, RequestCtx } from "./types.ts";
 
@@ -264,6 +264,10 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
           }
           if (b.op === "read" && Number.isSafeInteger(b.off) && Number.isSafeInteger(b.len) && (b.off as number) >= 0 && (b.len as number) >= 0)
             return relay(id, p, { op: "read", path: path as string, off: b.off as number, len: Math.min(b.len as number, PROJECTION_READ_BYTES) });
+          if (b.op === "bulk" && b.path === "" && Array.isArray((b as { paths?: unknown }).paths)) {
+            const paths = ((b as { paths: unknown[] }).paths.filter((x) => x !== "" && okPath(x)) as string[]).slice(0, PROJECTION_BULK_FILES);
+            if (paths.length) return relay(id, p, { op: "bulk", path: "", paths });
+          }
           return errno("EIO", 400, "bad fetch");
         },
       },

@@ -111,7 +111,7 @@ async function browserProxy(f: Record<string, string | true>) {
   const dial = streamDial(opts);
   const served = await serveShared(f.file, async (machineId, port) => {
     // The socket reads the token as it is: the first call of an account signed in by command mints it.
-    if (auth.byCommand && !opts.token) await opts.fetch!(new URL("/v1/health", o.baseUrl)).catch(() => undefined);
+    if (auth.byCommand && !opts.token) await opts.fetch!(`${o.baseUrl}/v1/health`).catch(() => undefined);
     return dial(machineId, port);
   });
   if (served === "served-by-another") process.exit(0);
