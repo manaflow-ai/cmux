@@ -222,9 +222,13 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            // Before the demo: WorkspacesLaunchStatesUITests reads every frame of its first load.
+            LaunchBandMeter.startIfRequested()
             MainStallWatchdog.startPingLogIfRequested()
             NewTabLiveProbe.attach(shell)
             PhoneNavRig.attach(shell)
+            // Settings > Developer > Performance: the monitor, its dashboard and the stress bench.
+            PerfHub.attach(shell)
             // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
             MockStripMac.start(shell.store)
             #endif

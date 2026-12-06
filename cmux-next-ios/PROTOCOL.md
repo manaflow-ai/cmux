@@ -2869,6 +2869,14 @@ answers it on that Mac by typing into the terminal (`send`) while
 `read-screen` shows the question; see SECURITY.md "Answering a terminal
 agent's question from the phone".
 
+A terminal-hosted agent's finished turn (its Stop hook) pushes as kind
+`completed` with `body` its last reply: the daemon's `notification` event
+`message` (the hook's `live_reply`, memory only), else its banner `preview`,
+in words without Markdown syntax, redacted and cut to 200 characters
+(cmux-mobile-host `notify_terminal.rs` `finished_reply`). The phone shows it
+as an agent chat's finished turn ("Claude finished", the reply below), and
+only with Show previews on.
+
 A Claude Code terminal's approval (its PermissionRequest hook, for any tool but
 AskUserQuestion and ExitPlanMode) rides the same way: the `list-notifications`
 row carries `approval` `{harness: "claude", tool, command?, target?,

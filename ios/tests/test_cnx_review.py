@@ -1337,6 +1337,23 @@ mac_open''', {'CMUX_NEXT_CLOUD_ENV': 'prod', 'CMUX_NEXT_CLOUD_BACKEND': 'https:/
         self.assertNotIn('CMUX_NEXT_CLOUD', seen)
         self.assertIn('-g --env CMUX_NEXT_NO_ACTIVATE=1 /x/cmux DEV t.app', args)
 
+    def test_the_tagged_mac_is_told_the_personal_account_it_signs_in(self):
+        # A debug build signs in from ~/.secrets/cmuxterm-dev.env only for a declared account
+        # (~/.config/cmux-next/dev-account or CMUX_DEV_AUTH_ACCOUNT; cmux-cloud-config auth.rs). No setup
+        # writes that file and the launch has an empty environment, so the hand-off ended "the tagged Mac
+        # app is not signed in" on every Mac without a hand-made file.
+        with tempfile.TemporaryDirectory() as temp:
+            bin_dir = Path(temp) / 'bin'
+            bin_dir.mkdir()
+            (bin_dir / 'open').write_text('#!/bin/sh\necho "$@" > "%s/args"\n' % temp)
+            (bin_dir / 'open').chmod(0o755)
+            r = bash(f'''source "{REVIEW}"; MAC_APP="/x/cmux DEV t.app"; MAC_OPEN="{bin_dir}/open"
+PERSONAL_ACCOUNT=me@example.com; mac_open''')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            args = (Path(temp) / 'args').read_text()
+        self.assertIn('--env CMUX_DEV_AUTH_ACCOUNT=me@example.com ', args)
+        self.assertTrue(args.strip().endswith('/x/cmux DEV t.app'), args)
+
     def test_approve_first_starts_the_mac_with_its_auto_approve_off(self):
         with tempfile.TemporaryDirectory() as temp:
             bin_dir = Path(temp) / 'bin'

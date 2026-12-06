@@ -353,9 +353,20 @@ struct PagedTabStrip: View {
         // The last drag or tap, and where the row rests: `centered` when its offset puts the active
         // chip in the middle of the screen (UI tests read it; chip frames can trail the row on iOS 27.2),
         // and the active tab's pane.
-        .accessibilityValue("\(trace); \(abs(rowX - p.offset(activeIndex)) < 0.5 ? "centered" : "off") \(activeIndex) of \(shown.count)"
-                            + "; in \(activePane)"
-                            + (quick.map { "; quick \($0.mode.rawValue): \($0.state.trace)" } ?? ""))
+        .accessibilityValue(stripAccessibilityValue(p, rowX: rowX))
+    }
+
+    /// The strip's accessibility value: the last drag or tap, whether the row is `centered` on the
+    /// active chip, which tab of how many, the active tab's pane, and a quick slide's state. Built in
+    /// steps here, not as one interpolated expression in `body`: that one timed out Xcode 26.6's type
+    /// checker ("unable to type-check this expression in reasonable time") and broke the iPhone build.
+    private func stripAccessibilityValue(_ p: StripPaging, rowX: CGFloat) -> String {
+        let rest: String = abs(rowX - p.offset(activeIndex)) < 0.5 ? "centered" : "off"
+        var value: String = "\(trace); \(rest) \(activeIndex) of \(shown.count); in \(activePane)"
+        if let quick {
+            value += "; quick \(quick.mode.rawValue): \(quick.state.trace)"
+        }
+        return value
     }
 
     /// The offset the row is drawn at: the page swipe's position while one moves the page and the
