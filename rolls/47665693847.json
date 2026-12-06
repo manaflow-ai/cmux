@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47665693847",
+  "recorded_at": "2026-12-06T15:27:53Z",
+  "reason": "cmux-tui ec84941a1046 changes the image's cmux-tui (pinned a2b944ff6825)",
+  "dry_run": false,
+  "cmux_tui": "ec84941a10462cb4b93220c073420219fd26fe09",
+  "fixes": [
+    {
+      "sha": "d018bdeb81d1331c26298b701866ccb8d7d27c38",
+      "mergedAt": "2026-12-06T06:07:46-08:00",
+      "subject": "acpmux: a growing chat's pack reads only its new blob tables; usage pass reads settings once (#75478)"
+    },
+    {
+      "sha": "495b536a38c4d11e1bf21238b9bfb5942b0812ff",
+      "mergedAt": "2026-12-06T13:08:06Z",
+      "subject": "Bring Back Local refuses a partial folder until its copy resumes (RFD 0206) (#75439)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T15:27:53Z",
+    "snapshot_id": "sh-63f389f89d7d4b1e88944a1c5ace08f5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47665693847): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6d47cf1cfc32e6d2fdaa149b8a46371c11dfaa81",
+    "image": "cloud-native-auto-ec84941a-47665693847-1",
+    "revision": "ci-47665693847-1",
+    "at": "2026-12-06T15:27:53Z"
+  },
+  "rolled_back": false
+}
