@@ -75,65 +75,6 @@ public struct ChatTriageActions {
         }
     }
 
-    /// Enriches a `.priorityChat(id)` context menu with native Snooze presets submenu, Wake Now,
-    /// Mark Done / Reopen, and per-chat Never Auto-Settle checkmark toggle.
-    public static func enrichPriorityChatMenu(
-        _ menu: NSMenu,
-        id: String,
-        snoozeActionID: ActionID,
-        chats: AgentPriorityChats = .app,
-        window: NSWindow?
-    ) {
-        let now = Date()
-        let isSnoozed = chats.isSnoozed(id, now: now)
-        let isSettled = chats.isSettled(id)
-
-        if let snoozeIdx = menu.items.firstIndex(where: { ActionRegistry.menuRun(of: $0)?.id == snoozeActionID }) {
-            menu.removeItem(at: snoozeIdx)
-            menu.insertItem(makeSnoozeSubmenuItem(id: id, chats: chats, now: now, window: window), at: snoozeIdx)
-        } else if !isSettled && !chats.isArchived(id) {
-            let insertAt = min(menu.items.count, menu.items.firstIndex(where: { ActionRegistry.isCustomizeItem($0) }) ?? menu.items.count)
-            menu.insertItem(makeSnoozeSubmenuItem(id: id, chats: chats, now: now, window: window), at: insertAt)
-        }
-
-        if isSnoozed {
-            let wakeItem = menuActionItem(title: ChatTriageStrings.wakeNow, symbol: "sun.max") {
-                performTriage(.wake(id), chats: chats, window: window)
-            }
-            menu.insertItem(wakeItem, at: 0)
-            menu.insertItem(.separator(), at: 1)
-        }
-
-        let insertBeforeCustomize = menu.items.firstIndex(where: { ActionRegistry.isCustomizeItem($0) }) ?? menu.items.count
-        var extra: [NSMenuItem] = []
-        if isSettled {
-            extra.append(menuActionItem(title: ChatTriageStrings.reopenChat, symbol: "arrow.uturn.backward") {
-                performTriage(.reopen(id), chats: chats, window: window)
-            })
-        } else if !chats.isArchived(id) {
-            extra.append(menuActionItem(title: ChatTriageStrings.markDone, symbol: "checkmark.circle") {
-                performTriage(.settle(id), chats: chats, window: window)
-            })
-        }
-        let neverItem = menuActionItem(title: ChatTriageStrings.neverAutoSettle, symbol: nil) {
-            performTriage(.toggleNeverSettle(id), chats: chats, window: window)
-        }
-        neverItem.state = chats.isNeverSettle(id) ? .on : .off
-        extra.append(neverItem)
-
-        if !extra.isEmpty {
-            var pos = insertBeforeCustomize
-            if pos > 0, !menu.items[pos - 1].isSeparatorItem {
-                menu.insertItem(.separator(), at: pos)
-                pos += 1
-            }
-            for item in extra {
-                menu.insertItem(item, at: pos)
-                pos += 1
-            }
-        }
-    }
-
     /// Command Palette provider exposing Snooze presets, Custom Snooze, Wake, Settle, Reopen, and
     /// Never Auto-Settle for the focused chat and all Priority/Snoozed/Done chats.
     public static func paletteProvider(
@@ -332,39 +273,4 @@ public struct ChatTriageActions {
         }
         return items
     }
-
-    private static func makeSnoozeSubmenuItem(id: String, chats: AgentPriorityChats, now: Date, window: NSWindow?) -> NSMenuItem {
-        let root = NSMenuItem(title: ChatTriageStrings.snoozeMenuTitle, action: nil, keyEquivalent: "")
-        root.image = NSImage.menuSymbol("moon.zzz")
-        let sub = NSMenu(title: ChatTriageStrings.snoozeMenuTitle)
-        for choice in SnoozeChoice.menuChoices(now: now) {
-            let hint = choice.menuHint(now: now)
-            let label = hint.map { "\(choice.menuTitle)  \($0)" } ?? choice.menuTitle
-            sub.addItem(menuActionItem(title: label, symbol: nil) {
-                performTriage(.snoozeChoice(id, choice), chats: chats, window: window)
-            })
-        }
-        sub.addItem(.separator())
-        sub.addItem(menuActionItem(title: SnoozeChoice.customMenuTitle, symbol: "calendar.badge.clock") {
-            performTriage(.snoozeCustom(id), chats: chats, window: window)
-        })
-        root.submenu = sub
-        return root
-    }
-
-    private static func menuActionItem(title: String, symbol: String?, run: @escaping @MainActor () -> Void) -> NSMenuItem {
-        let target = TriageMenuClosureTarget(run: run)
-        let item = NSMenuItem(title: title, action: #selector(TriageMenuClosureTarget.invoke), keyEquivalent: "")
-        item.target = target
-        item.representedObject = target
-        if let symbol { item.image = NSImage.menuSymbol(symbol) }
-        return item
-    }
-}
-
-@MainActor
-private final class TriageMenuClosureTarget: NSObject {
-    private let run: @MainActor () -> Void
-    init(run: @escaping @MainActor () -> Void) { self.run = run }
-    @objc func invoke() { run() }
 }

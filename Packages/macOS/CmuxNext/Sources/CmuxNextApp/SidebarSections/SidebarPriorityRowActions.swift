@@ -59,10 +59,10 @@ struct SidebarPriorityRowActions {
     }
 
     func bind(into registry: ActionRegistry) {
-        let chats = chats
+        let chats = chats, toastWindow = toastWindow, toasts = toasts
         registry.bind(Self.markRead, unavailable: unavailable, run: { try Self.run(chats.markRead, $0) })
         registry.bind(Self.togglePin, unavailable: unavailable, run: { try Self.run(chats.togglePin, $0) })
-        registry.bind(Self.snooze, unavailable: unavailable, run: { try Self.run({ chats.snooze($0) }, $0) })
+        registry.bind(Self.snooze, unavailable: unavailable, run: { inv in try Self.run({ _ in ChatTriageActions.runSnoozeInvocation(inv, chat: Self.chat(inv), chats: chats, window: toastWindow(), toasts: toasts) }, inv) })
         for (id, step) in [("sidebar.priority.moveEarlier", -1), ("sidebar.priority.moveLater", 1)] as [(ActionID, Int)] { registry.bind(id, unavailable: unavailable, run: { try Self.run({ chats.move($0, by: step) }, $0) }) }
         // Only a result or a failure is read: the menu leaves the row out where the button greys.
         ActionTargetVisibility.hide(Self.markRead, in: registry) { invocation in

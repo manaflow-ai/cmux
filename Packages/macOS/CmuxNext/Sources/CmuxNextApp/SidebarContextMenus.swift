@@ -100,8 +100,8 @@ enum SidebarContextMenus {
             menu.themeRows(in: scope)
             return menu
         case .priorityChat(let id):
-            let menu = registry.makeContextMenu(for: .priorityRow, target: SidebarPriorityRowActions.target(id))
-            ChatTriageActions.enrichPriorityChatMenu(menu, id: id, snoozeActionID: SidebarPriorityRowActions.snooze, chats: .app, window: services.windows.active?.window)
+            let target = SidebarPriorityRowActions.target(id), menu = registry.makeContextMenu(for: .priorityRow, target: target)
+            ChatTriageActions.enrichPriorityChatMenu(menu, id: id, registry: registry, snoozeActionID: SidebarPriorityRowActions.snooze, target: target, chats: .app)
             return menu.themeRows(in: scope)
         case .layoutItem, .layoutSection:
             return nil

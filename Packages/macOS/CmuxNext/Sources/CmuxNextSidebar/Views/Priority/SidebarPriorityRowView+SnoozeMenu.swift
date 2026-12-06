@@ -1,6 +1,11 @@
 import AppKit
 import CmuxNextIcons
 
+/// Shared menu item tag identifying the ActionRegistry-built Snooze presets submenu.
+public enum SidebarPrioritySnoozeMenuTag {
+    public static let submenu = 0x534E5A01
+}
+
 /// Native Snooze preset popup menu, left-side pin layout, and triage keybindings (`s`, `z`) for a Priority row.
 extension SidebarPriorityRowView {
     /// Places the pin control on the LEFT over the leading icon column (matching pinned tiles from #73048 and freeing
@@ -47,30 +52,15 @@ extension SidebarPriorityRowView {
     }
 
     func presentSnoozeMenu(fromKeyboard: Bool = false) {
-        let now = Date()
-        let menu = NSMenu()
-        for choice in SnoozeChoice.menuChoices(now: now) {
-            let hint = choice.menuHint(now: now)
-            let label = hint.map { "\(choice.menuTitle)  \($0)" } ?? choice.menuTitle
-            let item = NSMenuItem(title: label, action: #selector(pickSnoozePreset(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = SnoozeChoiceBox(choice)
-            menu.addItem(item)
+        let sidebar = sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? SidebarView }.first
+        guard let contextMenu = sidebar?.contextMenuProvider?(.priorityChat(entry.id)),
+              let root = contextMenu.items.first(where: { $0.tag == SidebarPrioritySnoozeMenuTag.submenu && $0.submenu != nil }),
+              let submenu = root.submenu else {
+            onAction?(.snoozeChoice(entry.id, .oneHour))
+            return
         }
-        menu.addItem(.separator())
-        let custom = NSMenuItem(title: Strings.snoozeCustom, action: #selector(pickSnoozeCustom(_:)), keyEquivalent: "")
-        custom.target = self
-        menu.addItem(custom)
+        root.submenu = nil
         let anchor = fromKeyboard ? NSPoint(x: bounds.maxX - 180, y: bounds.maxY) : NSPoint(x: snoozeButtonOriginX, y: snoozeButtonMaxY + 2)
-        menu.popUp(positioning: nil, at: anchor, in: self)
-    }
-
-    @objc private func pickSnoozePreset(_ sender: NSMenuItem) {
-        guard let box = sender.representedObject as? SnoozeChoiceBox else { return }
-        onAction?(.snoozeChoice(entry.id, box.choice))
-    }
-
-    @objc private func pickSnoozeCustom(_ sender: NSMenuItem) {
-        onAction?(.snoozeCustom(entry.id))
+        submenu.popUp(positioning: nil, at: anchor, in: self)
     }
 }

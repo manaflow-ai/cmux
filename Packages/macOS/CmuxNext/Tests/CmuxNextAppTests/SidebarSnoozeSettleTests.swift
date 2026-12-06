@@ -225,4 +225,35 @@ struct SidebarSnoozeSettleTests {
         #expect(row.pin.icon == .browserToolbarUnpin)
         #expect(row.pin.frame.midX < row.bounds.midX)
     }
+
+    @Test func priorityMenuRowsUseRegisteredActionPayloads() throws {
+        let store = AgentLaneStore()
+        store.socketPath = Self.socket
+        store.live = true
+        store.lanes["chat-menu"] = AgentActivityLane(
+            id: "chat-menu", name: "chat-menu", title: "Ship menu fix", peer: nil, parent: nil,
+            state: .idle, since: Date().addingTimeInterval(-60), error: nil, unread: false, project: "cmux"
+        )
+        let chats = AgentPriorityChats(marks: AgentPriorityMarks(defaults: nil), stores: [store], checksFailing: { _ in false })
+        let registry = ActionRegistry()
+        registry.register(ActionDescriptor(id: SidebarPriorityRowActions.snooze, title: "Snooze", category: .sidebar))
+        SidebarPriorityRowActions(chats: chats).bind(into: registry)
+        let target = SidebarPriorityRowActions.target("chat-menu")
+        let menu = NSMenu()
+        ChatTriageActions.enrichPriorityChatMenu(menu, id: "chat-menu", registry: registry,
+                                                 snoozeActionID: SidebarPriorityRowActions.snooze, target: target, chats: chats)
+        let snoozeRoot = try #require(menu.items.first { $0.tag == SidebarPrioritySnoozeMenuTag.submenu })
+        let subItems = try #require(snoozeRoot.submenu?.items.filter { !$0.isSeparatorItem })
+        #expect(!subItems.isEmpty)
+        for item in subItems {
+            let payload = try #require(item.representedObject as? ActionMenuPayload)
+            #expect(payload.id == SidebarPriorityRowActions.snooze)
+            #expect(payload.target == target)
+            #expect(payload.arguments[ChatTriageActions.triageArgument]?.stringValue != nil)
+        }
+        // Dispatching the "settle" token via runSnoozeInvocation routes through ChatTriageActions.
+        let settleInv = ActionInvocation(target: target, arguments: [ChatTriageActions.triageArgument: .string("settle")], origin: .user)
+        #expect(ChatTriageActions.runSnoozeInvocation(settleInv, chat: "chat-menu", chats: chats, window: nil, toasts: CmuxToastCenter()))
+        #expect(chats.isSettled("chat-menu"))
+    }
 }
