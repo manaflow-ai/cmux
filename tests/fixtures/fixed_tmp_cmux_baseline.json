@@ -3,7 +3,6 @@
 ".github/workflows/cmux-tui-build-package.yml": 9,
 ".github/workflows/ios-streamed-validate.yml": 1,
 ".github/workflows/release.yml": 2,
-".github/workflows/test-feed-reply-providers.yml": 1,
 "scripts/check-test-determinism.py": 3,
 "scripts/ci/classify_failures.py": 1,
 "scripts/ci/cmux-next-ios-sim.sh": 5,

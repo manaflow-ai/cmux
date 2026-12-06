@@ -368,8 +368,6 @@
     "stable-next.yml:smoke-27": {"class": "mac-run-product", "warm": [], "exempt": "UI tests of the signed cmux NEXT Stable DMG the sign job made; compiles nothing"},
     "swift-linux-packages.yml:swift-linux-packages": {"class": "linux-swift", "warm": ["actions-cache"]},
     "terminal-hang-diagnostics.yml:phase-attribution": {"class": "mac-test", "warm": [], "exempt": "cold: swift build or test into a fresh .build; no warm source wired yet"},
-    "test-feed-reply-providers.yml:full-text": {"class": "mac-test", "warm": [], "exempt": "cold: swift build or test into a fresh .build; no warm source wired yet"},
-    "test-feed-reply-providers.yml:verify": {"class": "mac-test", "warm": [], "exempt": "cold: swift build or test into a fresh .build; no warm source wired yet"},
     "test-ios.yml:ios-simulator-build": {"class": "ios", "warm": ["deriveddata-reuse", "actions-cache"]},
     "vault-edge-e2e.yml:e2e": {"class": "linux-js", "warm": [], "exempt": "Bun runs the harness test and the vault edge end-to-end script directly from source"},
     "web-validation.yml:database": {"class": "webview", "warm": [], "exempt": "cold: bun or npm install and TypeScript checks or tests with no dependency cache; no warm source wired yet"},

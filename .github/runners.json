@@ -645,14 +645,6 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "test-feed-reply-providers.yml#full-text": {
-      "class": "apple-swift-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "test-feed-reply-providers.yml#verify": {
-      "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
-    },
     "test-ios.yml#ios-simulator-build": "apple-ios",
     "auto-journey.yml#journey": {
       "class": "apple-gui",
