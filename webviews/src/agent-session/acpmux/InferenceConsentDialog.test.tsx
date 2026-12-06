@@ -146,15 +146,18 @@ test("shown when the picked model needs agreement, and never once the person agr
   expect(consentView(tiers({ retained_multiplier: 1 }))).toMatchObject({ multiplier: null });
 });
 
-test("the sheet names the provider, what is sent, how much more, and that zero data retention stays; Not now has the focus", async () => {
+test("the ask is short: how much more in its title, who may keep the data, where it is turned off; Not now has the focus", async () => {
   const on = { closed: 0, agreed: [] as InferenceTiers[] };
   const { port, sent } = fakePort();
   const { doc, button } = await render(consentView(tiers()), port, on);
   const text = doc.body.textContent ?? "";
   expect(text).toContain("Particle may retain and use your prompts and outputs.");
-  expect(text).toContain("Particle-1");
-  expect(text).toContain("5× more included usage, about 400 agent prompts a month");
-  expect(text).toContain("Zero data retention stays the default");
+  // The ask is short: the gain in its title, who may keep the data, and where it is turned off. No list.
+  expect(text).toContain("Get 5× more included usage?");
+  expect(text).toContain("You can turn this off in Settings");
+  expect(doc.querySelector('[data-testid="inference-consent-points"]')).toBeNull();
+  // It names the models shared-data mode covers.
+  expect(doc.querySelector('[data-testid="inference-consent-models"]')?.textContent).toContain("Particle-1");
   expect(doc.querySelector('[role="alertdialog"]')).not.toBeNull();
   expect(doc.querySelector('[data-testid="inference-consent-team"]')).toBeNull();
   // The default is "Not now": pressing it changes nothing.
