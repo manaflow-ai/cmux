@@ -93,11 +93,20 @@ public final class HomeSidebarSource {
     /// Each Chief's own name by its conversation (the user renamed it), over the title its row has.
     @ObservationIgnored private let chiefNames: @MainActor () -> [ConversationID: String]
     public var query = ""
-    public private(set) var pins = HomePins()
+    public private(set) var pins = HomePins() {
+        didSet { pinsRevision &+= 1 }
+    }
     /// Conversations shown unread by the user's Mark as Unread until they open or read them.
     public private(set) var unreadMarks: Set<ConversationID> = []
     /// Conversations deleted from the list, with their newest message then (``HomePinStore/hidden(account:)``).
-    public private(set) var hidden: [ConversationID: Seq] = [:]
+    public private(set) var hidden: [ConversationID: Seq] = [:] {
+        didSet { hiddenRevision &+= 1 }
+    }
+    @ObservationIgnored private var pinsRevision = 0
+    @ObservationIgnored private var hiddenRevision = 0
+    @ObservationIgnored private var debugRowsRevision = 0
+    @ObservationIgnored private var pinnedCache: PinnedCache?
+    @ObservationIgnored private var pinnedCacheCleanupScheduled = false
     @ObservationIgnored public var onSelect: (ConversationID) -> Void = { _ in }
     @ObservationIgnored public var onStart: (HomeContact) -> Void = { _ in }
     /// This Mac's marks changed here (a Mark as Unread or Read of a row no owner lists): other
@@ -105,7 +114,9 @@ public final class HomeSidebarSource {
     @ObservationIgnored public var onMarksChanged: () -> Void = {}
     #if DEBUG || CMUX_BENCH_HOOKS
     /// DEBUG: conversations listed besides the store's (`debug.home.sidebar_fixture`).
-    @ObservationIgnored public var debugRows: [InboxRow] = []
+    @ObservationIgnored public var debugRows: [InboxRow] = [] {
+        didSet { debugRowsRevision &+= 1 }
+    }
     /// DEBUG: team members listed besides the directory's (`debug.home.sidebar_fixture` `team`).
     @ObservationIgnored public var debugTeam: [HomeContact] = []
     #endif
@@ -170,6 +181,7 @@ public final class HomeSidebarSource {
     }
 
     private func model(query: String, now: Date) -> HomeSidebarModel {
+        pinnedCache = nil
         let listed = listed().filter(shows)
         let replies = inboxes.compactMap(\.reply)
         guard !replies.isEmpty else {
@@ -195,9 +207,49 @@ public final class HomeSidebarSource {
         inboxes.first { $0.rows?.contains { $0.id == id.rawValue } == true }
     }
 
-    /// Whether `id` shows in the pinned grid.
+    private func pinnedCacheKey() -> PinnedCacheKey {
+        PinnedCacheKey(
+            inboxRevisions: inboxes.map(\.revision),
+            pinsRevision: pinsRevision,
+            hiddenRevision: hiddenRevision,
+            debugRowsRevision: debugRowsRevision
+        )
+    }
+
+    /// One id-to-pinned lookup for the current pass, cached until any input changes or the turn ends.
+    private func currentPinnedIDs() -> Set<ConversationID> {
+        // Touch observed inputs (O(1)) so SwiftUI callers track them even on a cache hit.
+        _ = pins
+        _ = hidden
+        for inbox in inboxes { _ = inbox.reply }
+
+        let key = pinnedCacheKey()
+        if let cache = pinnedCache, cache.key == key {
+            return cache.pinned
+        }
+
+        let visible = listed().filter(shows)
+        let owned = inboxes.compactMap(\.rows).flatMap { $0 }
+        let resolved = HomeInboxMapping.pinnedIDs(owned: owned, listed: visible, pins: pins)
+        pinnedCache = PinnedCache(key: key, pinned: resolved)
+        if !pinnedCacheCleanupScheduled {
+            pinnedCacheCleanupScheduled = true
+            // task-owner: one coalesced end-of-turn clear for the pinned-id lookup; ends after clearing
+            // main-hop-allow: this source holds no scheduler; the hop only drops a derived lookup (O(1), no model or observed write), one per pass
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.pinnedCacheCleanupScheduled = false
+                self.pinnedCache = nil
+            }
+        }
+        return resolved
+    }
+
+    /// Whether `id` shows in the pinned grid: the same pinned set as ``model(now:)`` (via
+    /// ``HomeInboxMapping/pinnedIDs(owned:listed:pins:)``), cached for the pass so each query is O(1)
+    /// and never builds the display model (RFD 0226).
     public func isPinned(_ id: ConversationID) -> Bool {
-        model(query: "", now: Date()).pinned.contains { $0.id == id }
+        currentPinnedIDs().contains(id)
     }
 
     /// Pins or unpins `id`: with the owner when it lists `id`, else for this account on this Mac.
@@ -315,6 +367,16 @@ public final class HomeSidebarSource {
         hidden = store.hidden(account: account())
     }
 
+    private nonisolated struct PinnedCacheKey: Equatable {
+        var inboxRevisions: [Int]
+        var pinsRevision: Int
+        var hiddenRevision: Int
+        var debugRowsRevision: Int
+    }
+    private nonisolated struct PinnedCache {
+        var key: PinnedCacheKey
+        var pinned: Set<ConversationID>
+    }
     private nonisolated struct PlaceRequest: Encodable {
         var pinned: [String]
         var id: String
