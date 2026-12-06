@@ -5,7 +5,7 @@
 // localStorage only: never sent anywhere, bounded in size.
 //
 // Replay on 3,695 first prompts of the person's Claude and Codex chats (time order, predict then
-// learn): the last pick alone was right 81.7%, this model 86.4% (plans/cmux-next/new-tab-prediction.md).
+// learn): the last pick alone was right 81.7%, this model 86.9% (plans/cmux-next/new-tab-prediction.md).
 
 /// What the model reads off a prompt besides its text.
 export type RoutingContext = {
