@@ -64,11 +64,14 @@
   margin-bottom: var(--grid-gap-turn);
 }
 
-.acpmux-row__gap {
+.acpmux-thread > .acpmux-row > .acpmux-row__gap {
   position: absolute;
+  z-index: 0;
   inset-inline: 0;
   top: 100%;
+  bottom: auto;
   height: var(--grid-gap-block);
+  padding-bottom: 0;
   pointer-events: auto;
   user-select: none;
 }

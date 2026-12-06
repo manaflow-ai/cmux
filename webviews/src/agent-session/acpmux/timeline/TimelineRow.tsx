@@ -267,8 +267,8 @@ function TimelineRowInner(props: TimelineRowProps) {
       onFocus={activateFocusedRow}
       {...rowTabStop}
     >
-      {wrapTimelineRowBody(row, rendered)}
       <span className="acpmux-row__gap" aria-hidden="true" />
+      {wrapTimelineRowBody(row, rendered)}
     </MessageScrollerItem>
   );
 }
