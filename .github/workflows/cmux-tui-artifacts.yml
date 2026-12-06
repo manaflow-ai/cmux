@@ -2140,8 +2140,8 @@ jobs:
   build-linux-retry:
     if: ${{ !cancelled() && needs.linux-retry-plan.outputs.target_set != '' }}
     needs: [tree-preflight, linux-retry-plan]
-    # Bounded at 2x the workflow p95 (29 min over 20 runs): a hung build leg stops here, not at the default 6 h.
-    timeout-minutes: 60
+    # No timeout-minutes here: a job that calls a reusable workflow with uses: cannot set it (invalid workflow).
+    # The called workflow bounds its build job (90 or 120 min).
     concurrency:
       group: cmux-tui-build-linux-retry-${{ github.run_id }}
       cancel-in-progress: false
@@ -3004,25 +3004,10 @@ jobs:
         run: |
           bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 
-      # A verified Zig tarball survives a mirror outage (FLAKE-ZIG-MIRRORS-502):
-      # install-zig-ci.sh uses it only when it matches the pinned SHA-256.
-      - name: Cache the verified Zig tarball
-        if: ${{ (steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ runner.temp }}/cmux-zig-tarballs
-          key: cmux-zig-tarball-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/zig-tarballs.sha256') }}
-
-      - name: Cache the verified Zig tarball (restore only off base branches)
-        if: ${{ (steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ runner.temp }}/cmux-zig-tarballs
-          key: cmux-zig-tarball-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/zig-tarballs.sha256') }}
-
-      # The owned fleet keeps Zig installed, so it never saves the actions/cache entry above, and a fresh
-      # Freestyle runner downloaded Zig from third-party mirrors: job 137551791655 spent its whole 480 s
-      # budget there and failed. The bucket's copy (seeded by cmux-next-fast-tier-seed.yml) fills the miss;
+      # A verified Zig tarball survives a mirror outage (FLAKE-ZIG-MIRRORS-502). It comes from the CI cache
+      # bucket alone: the actions/cache copy this job also saved (113 MB) was never restored. A fresh runner
+      # that downloaded Zig from third-party mirrors spent job 137551791655's whole 480 s budget there and
+      # failed. The bucket's copy (seeded by cmux-next-fast-tier-seed.yml) fills the miss;
       # install-zig-ci.sh still checks it against scripts/ci/zig-tarballs.sha256.
       - name: Restore the Zig tarball from the CI cache bucket
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
@@ -3281,8 +3266,11 @@ jobs:
     if: ${{ !cancelled() && (needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success') && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
     needs: [build-linux, linux-retry-plan, build-linux-retry, build, darwin-fallback-plan, build-darwin-fallback]
     # vars.CMUX_TUI_PUBLISH_RUNNER (then vars.CMUX_TUI_NIGHTLY_RUNNER) pins publish to a named runner on every
-    # attempt, so it never depends on which idle runner happens to carry the nightly label; unset keeps the old route.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && (vars.CMUX_TUI_PUBLISH_RUNNER || vars.CMUX_TUI_NIGHTLY_RUNNER) || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && (vars.CMUX_TUI_NIGHTLY_RUNNER || 'cmux-gcp-nightly-x64') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # attempt. Unset, publish takes its Blacksmith size (linux_sizes: 8) on every run: it holds only R2 credentials,
+    # and on cmux-gcp-nightly-x64 (attempt 1) it lost its runner 17 min in with no log after all three legs were green
+    # (run 47627694623 job 146016165519, 2026-12-06 08:36-08:54Z), while a rerun queued on the starved cmux-linux.
+    # RFD 0021: the nightly path takes capacity that starts in seconds.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CMUX_TUI_PUBLISH_RUNNER || vars.CMUX_TUI_NIGHTLY_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }} # frozen-label: credentialed job (R2 publish)
     # 15 minutes of work, plus the 50 minutes the attestation retry may wait for the API budget, plus the
     # downloads' stall bounds and retries (DOWNLOAD_STALL_RETRY).
     timeout-minutes: 90
@@ -3419,6 +3407,10 @@ jobs:
           pattern: chatmux-relay-*
           path: assets/chatmux-relay
           merge-multiple: true
+
+      # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
+      - name: Restore the Linux gnu-named copies
+        run: scripts/ci/restore-linux-gnu-copies.sh assets/cmux-tui assets/cmux-relay
 
       # Another run or attempt of the same commit may have published its Linux
       # cmux-tui and cmux-tui-hook to cmux-tui/<sha>/ first (every publisher
@@ -5501,6 +5493,10 @@ jobs:
         with:
           name: cmux-tui-aarch64-unknown-linux-musl
           path: assets/tree
+
+      # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
+      - name: Restore the Linux gnu-named copies for the tree
+        run: scripts/ci/restore-linux-gnu-copies.sh assets/tree
 
       # For its optional companions (acpmux and login prereader), which the tree carries: with this run's bytes at
       # hand, the helper step below need not read it back from R2. Optional:
