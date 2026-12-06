@@ -126,8 +126,20 @@ class IosLivePairs(unittest.TestCase):
         self.assertIn('"reserved_for": "aziz"', self.ok("a", "pair", "list"))
 
     def without_reach(self, home: Path) -> dict:
-        """PATH without the fake reach (or any other), HOME with nothing where ws-sync or leo-workspace puts one."""
-        dirs = [d for d in os.environ["PATH"].split(os.pathsep) if d and not (Path(d) / "reach").exists()]
+        """PATH without the fake reach (or any other), HOME with nothing where ws-sync or leo-workspace puts one.
+        A folder that holds a reach is replaced by a copy of it made of links to everything else in it, so git or
+        python3 beside a reach (~/.local/bin, /opt/homebrew/bin) stay on PATH."""
+        dirs = []
+        for n, d in enumerate(d for d in os.environ["PATH"].split(os.pathsep) if d):
+            if not (Path(d) / "reach").exists():
+                dirs.append(d)
+                continue
+            mirror = home.parent / f"{home.name}-path-{n}"
+            mirror.mkdir(parents=True, exist_ok=True)
+            for entry in Path(d).iterdir():
+                if entry.name != "reach" and not (mirror / entry.name).exists():
+                    (mirror / entry.name).symlink_to(entry)
+            dirs.append(str(mirror))
         home.mkdir(parents=True, exist_ok=True)
         return dict(PATH=os.pathsep.join(dirs), HOME=str(home))
 
