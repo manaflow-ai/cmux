@@ -112,6 +112,7 @@ mod earned_access;
 #[cfg_attr(not(test), allow(dead_code))]
 mod earned_events;
 mod elevation;
+mod elicitation;
 mod ephemeral;
 pub(crate) mod evict;
 mod exit_reason;

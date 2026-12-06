@@ -466,7 +466,7 @@ extension PaneController {
                                             entries: TabGroupPinMenu.entries(saved: saved, registry: registry), customize: true).themeRows(in: view.themeScope.fullStrength)
         case .emptyStrip: // The tab bar's menu, the strip's or the vertical list's (makeTabStripMenu), with the address bar's layout row.
             let menu = registry.makeTabStripMenu(target: ActionTargetRef(kind: .pane, id: paneKey), machineID: daemon.machineID)
-            return AddressBarLayoutMenuRow.add(to: menu, settings: services.settings).themeRows(in: view.themeScope.fullStrength)
+            return SearchBarLayoutMenuRow.add(to: menu, settings: services.settings).themeRows(in: view.themeScope.fullStrength)
         case .newTabButton:
             // The engine menu predicts a Chromium tab (ChromiumWarmup).
             services.chromiumWarmup.chromiumLikely(.newTabMenu)

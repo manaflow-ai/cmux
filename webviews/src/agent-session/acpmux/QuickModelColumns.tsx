@@ -1571,7 +1571,6 @@ function Columns({
           </span>
         )}
         {model.tag && <span className="acpmux-cols-tag">{model.tag}</span>}
-        {used && isRunning(model) && <UsedMark look={used} />}
         {stars && (
           <button
             type="button"
@@ -1590,7 +1589,11 @@ function Columns({
             <StarIcon filled={starred} />
           </button>
         )}
-        <span className="acpmux-cols-check">{running && <CheckIcon />}</span>
+        {/* The running model's mark, while another is held, takes the check's slot: the same box and place as
+            the check it replaces, so picking another model moves nothing. */}
+        <span className="acpmux-cols-check">
+          {running ? <CheckIcon /> : used && isRunning(model) ? <UsedMark look={used} /> : null}
+        </span>
       </DrivenRow>
     );
   };
@@ -2108,10 +2111,13 @@ function Columns({
                         () => pickOffer(offer),
                         <>
                           <span className="acpmux-cols-name acpmux-cols-provider">{offer.provider}</span>
-                          {used && offer.id === current && focus.family === families.current && (
-                            <UsedMark look={used} />
-                          )}
-                          <span className="acpmux-cols-check">{offer === runningOffer && <CheckIcon />}</span>
+                          <span className="acpmux-cols-check">
+                            {offer === runningOffer ? (
+                              <CheckIcon />
+                            ) : used && offer.id === current && focus.family === families.current ? (
+                              <UsedMark look={used} />
+                            ) : null}
+                          </span>
                         </>,
                         "radio",
                         `${offer.provider} · ${offer.id}`,
