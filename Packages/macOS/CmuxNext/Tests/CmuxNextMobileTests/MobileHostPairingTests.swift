@@ -141,11 +141,8 @@ import Testing
     }
 
     /// A phone's row and its acpmux credential follow its link id (the id it paired with), even
-    /// when its presence id sorts first. Every paired phone gets its credential, whether or not
-    /// the account's phone list was read (T45: Aziz's phone ran on the dashboard token when that
-    /// read failed or came late, and its bypassPermissions chat was refused); none with iPhone
-    /// connections off, and none decided before the setting is read or while signed out.
-    @Test func aPairedPhoneIsItsLinkIDAndEveryPairedPhoneGetsACredential() {
+    /// when its presence id sorts first (every paired phone's credential: MobileHostPhoneCredentialedTests).
+    @Test func aPairedPhoneIsItsLinkID() {
         let link = "B0000000-0000-4000-8000-000000000001"
         let presence = "A0000000-0000-4000-8000-000000000002"
         var devices = MobileHostPairedDevices(userID: "u")
@@ -154,13 +151,6 @@ import Testing
         let phone = MobileHostKnownPhone(name: "Leo's iPhone", deviceIDs: [link, presence], updatedAt: nil)
         #expect(phone.id == presence, "the presence id sorts first")
         #expect(devices.pairing(of: phone)?.id == link)
-        devices.approve(MobileHostPairRequest(phoneDeviceID: "mac-1", name: "Studio", identityKey: Self.identity,
-                                              approvalKey: Self.approval, kind: "mac"), at: Date(timeIntervalSince1970: 7))
-        #expect(devices.credentialed(connections: true, signedIn: true) == [link, "gone"],
-                "the account's list unread, failed or without the phone: every paired phone still gets one, a machine none")
-        #expect(devices.credentialed(connections: false, signedIn: true) == [], "connections off: every record ends")
-        #expect(devices.credentialed(connections: nil, signedIn: true) == nil, "the setting unread: nothing decided")
-        #expect(devices.credentialed(connections: true, signedIn: false) == nil, "signed out: nothing decided")
         #expect(devices.pairing(of: MobileHostKnownPhone(name: "Other", deviceIDs: ["other"], updatedAt: nil)) == nil)
     }
 
