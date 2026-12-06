@@ -74,10 +74,7 @@ import Testing
     /// and the incoming document could start with the parked flag it was answered with: it held every call
     /// for a claim that never came, and the Settings tab stayed blank. Red before the fix: the claim had no
     /// outcome (`claimDocument` on the outgoing document) instead of loading the claimed page.
-    /// Runs page JavaScript on the pool's spare, which loads the built bundle: no swift test builds that bundle
-    /// (`BundleInputs` in tests/test_cmux_next_route.py), so it is an opt-in run, with CMUX_PAGE_SPARE_JS=1.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_PAGE_SPARE_JS"] == "1"))
-    func aClaimDuringTheSparesReloadLoadsTheClaimedPageUnparked() async throws {
+    @Test func aClaimDuringTheSparesReloadLoadsTheClaimedPageUnparked() async throws {
         let (window, pool) = try await Self.readyPool()
         defer { pool.dropSpare(); pool.claimedHosts.forEach(pool.release); window.close() }
         let spare = try #require(pool.spare)
@@ -91,9 +88,14 @@ import Testing
         #expect(page === spare)
         #expect(page.lastClaim?.path == .loaded,
                 "the claim went to the outgoing document; the reload's document is never claimed")
-        #expect(await page.waitUntilLoaded(within: .seconds(10)), "the claimed Settings document never loaded")
-        let parked = try await page.webKitView.callAsyncJavaScript("return globalThis.__cmuxPageParked === true;",
-                                                                   arguments: [:], in: nil, contentWorld: .page) as? Bool
+        // The page host's own engine-neutral script seam reads the flag (its document-start script sets it, not
+        // the built bundle), so this suite runs no page JavaScript of its own.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while page.navigationPending || !page.loaded, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(page.loaded && !page.navigationPending, "the claimed Settings document never loaded")
+        let parked = try await page.callPageScript("return globalThis.__cmuxPageParked === true;") as? Bool
         #expect(parked == false, "the claimed Settings document started parked and holds every call")
     }
 
