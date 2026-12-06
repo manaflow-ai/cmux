@@ -24,11 +24,15 @@ from __future__ import annotations
 import argparse
 import functools
 import hashlib
+import os
 import re
 import subprocess
 import sys
 
-SCHEMA = "cmux-app-input-digest/v1"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import job_input_fingerprint as fingerprint  # noqa: E402
+
+SCHEMA = "cmux-app-input-digest/v2"  # v2: package tests and measure scripts out; what the product key lists, in
 WORKFLOW = ".github/workflows/nightly.yml"
 ALWAYS_PREFIXES = ("scripts/ci/nightly-steps/", ".github/actions/")
 
@@ -48,9 +52,22 @@ DENY_FILES = frozenset({
     "vercel.json",
 })
 DENY_NAMES = frozenset({"CLAUDE.md", "AGENTS.md"})
+# Never bundled, the same as job_input_fingerprint.PRODUCT_EXCLUDES says for the nightly product key:
+# a package's test targets (`xcodebuild build` of the app scheme compiles none) and the benchmark and
+# measurement scripts no build phase runs. Measured 11-29..12-05: three of 184 nightly-next pushes
+# changed only these and still changed this digest (tests/test_nightly_reuse_both_ways.py).
+DENY_SCRIPT_PREFIXES = ("scripts/measure/", "scripts/fuzz/", "scripts/perf-bench/", "scripts/tests/",
+                        "scripts/cmux-next/tests/")
+PACKAGE_TESTS_RE = re.compile(r"^Packages/(?:[^/]+/){1,2}Tests/")
+# Inside a denied tree, what the app bundles anyway: the Xcode project copies the model catalog
+# snapshot from web/ (cmux.xcodeproj/project.pbxproj), so web/ is not wholly outside the app.
+KEEP_PREFIXES = ("web/data/model-catalog/",)
 
 REF_RE = re.compile(rb"(?:\.github|scripts)/[A-Za-z0-9_./-]+")
 BARE_RE = re.compile(rb"[A-Za-z0-9_-]+\.(?:py|sh)")
+# A CI script that imports a sibling (`sys.path.insert` then `import cmux_next_route`) names no file:
+# the module name stands for scripts/ci/<name>.py.
+IMPORT_RE = re.compile(rb"(?m)^[ \t]*(?:from|import)[ \t]+([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def git(*args: str, text: bool = True) -> str | bytes:
@@ -71,17 +88,48 @@ def tree_entries(rev: str) -> dict[str, tuple[str, str, str]]:
     return entries
 
 
-def denied(path: str) -> bool:
+def deny_root(path: str) -> str | None:
+    """The denied tree (or file) `path` sits in, or None when it is an input."""
+    if path.startswith(KEEP_PREFIXES):
+        return None
+    for prefix in DENY_SCRIPT_PREFIXES:
+        if path.startswith(prefix):
+            return prefix.rstrip("/")
+    tests = PACKAGE_TESTS_RE.match(path)
+    if tests:
+        return tests.group(0).rstrip("/")
     if path in DENY_FILES or path.rsplit("/", 1)[-1] in DENY_NAMES:
-        return True
-    if path.startswith(DENY_PREFIXES):
-        return True
+        return path
+    for prefix in DENY_PREFIXES:
+        if path.startswith(prefix):
+            return prefix.rstrip("/")
     if path.startswith("README") and path.endswith(".md"):
-        return True
+        return path
     # Skill and release-note prose is not bundled except where it is named above.
     if path.startswith("skills/") and path.endswith(".md") and not path.startswith("skills/cmux-computer-use/"):
-        return True
-    return False
+        return path
+    return None
+
+
+def denied(path: str) -> bool:
+    return deny_root(path) is not None
+
+
+def listed(path: str, keeps: set[str], root: str = "") -> bool:
+    """True when the product key lists `path` or a directory holding it at or below `root`, the tree it
+    would drop it from: `workers/cmux-vm/cli` keeps its files out of a denied `workers/`, while
+    `Packages` never keeps `Packages/*/Tests` (the same rule as job_input_fingerprint.product_inputs)."""
+    parts = path.split("/")
+    return any("/".join(parts[:i]) in keeps and i >= len(root.split("/")) for i in range(1, len(parts) + 1))
+
+
+def digest_reads(path: str, keeps: set[str], ci: set[str]) -> bool:
+    """Whether the digest hashes `path`: CI files only when the nightly workflow reaches them, anything
+    else unless denied, and always what the nightly product key lists."""
+    if path.startswith((".github/", "scripts/ci/")):
+        return path in ci or listed(path, keeps)
+    root = deny_root(path)
+    return root is None or listed(path, keeps, root)
 
 
 _BATCH: subprocess.Popen | None = None
@@ -115,6 +163,7 @@ def blob_refs(oid: str) -> tuple[frozenset[str], frozenset[str]]:
         return frozenset(), frozenset()
     paths = frozenset(m.decode().rstrip(".") for m in REF_RE.findall(data))
     bare = frozenset(m.decode() for m in BARE_RE.findall(data))
+    bare |= frozenset(m.decode() + ".py" for m in IMPORT_RE.findall(data))
     return paths, bare
 
 
@@ -163,15 +212,15 @@ def digest_for(rev: str, fixed_ci: set[str] | None = None) -> str:
         ci = ci_closure(entries)
     else:
         ci = {p for p in entries if p in fixed_ci or p.startswith(ALWAYS_PREFIXES)}
+    # What the nightly product key lists stays in here too: the bundled cmux-tui tree's inputs reach into
+    # workers/, plans/ and web/ (scripts/cmux-next/cmux-tui-tree-inputs.txt).
+    keeps = fingerprint.product_keeps(".", rev)
     h = hashlib.sha256(SCHEMA.encode() + b"\n")
     lines = []
     for path, (mode, kind, oid) in entries.items():
         if kind not in ("blob", "commit"):
             continue
-        if path.startswith((".github/", "scripts/ci/")):
-            if path not in ci:
-                continue
-        elif denied(path):
+        if not digest_reads(path, keeps, ci):
             continue
         lines.append(f"{mode} {kind} {oid}\t{path}")
     for line in sorted(lines):
