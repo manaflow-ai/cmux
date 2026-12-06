@@ -153,7 +153,7 @@ extension NewTabPage {
         // A page beside a lone chat, the main pane: the pick takes the page's place, then the chat docks left and the
         // pick's pane is the column on its right, as for a link (Leo 2026-10-30: "not to open it up in the
         // main pane").
-        let docksChat = !keep && !request.inPlace && Self.docksChat(pane) // the create buttons dock nothing either
+        let docksChat = !keep && request.docksLoneChat && Self.docksChat(pane) // not a navigation, nor the create buttons
         let close: @MainActor (SurfaceID) -> Void = { [weak pane] surface in
             guard !keep else { return }
             closeFrame.scheduleFrame { BenchSpans.measure("newTab.closePage") { pane?.close([StripTabID(key)]) } }
@@ -359,7 +359,7 @@ extension NewTabPage {
         }
         guard let request = NewTabSubmit.nativeRequest(text: trimmed, kind: kind, search: search, cwd: cwd,
                                                        resolver: page.services.cache.suggestionEngine.resolver) else { return false }
-        let besidePage = ChatColumnPlacement.keepsNewTabPage(in: page) || Self.docksChat(page) || (!request.navigatesInPlace && key.map { Self.opensBeside($0, in: page, kind: request.kind) } == true)
+        let besidePage = ChatColumnPlacement.keepsNewTabPage(in: page) || (request.docksLoneChat && Self.docksChat(page)) || (!request.navigatesInPlace && key.map { Self.opensBeside($0, in: page, kind: request.kind) } == true)
         if request.kind.opensBesideChat && besidePage { return servicesOpenNativeTool(request, from: page) }
         switch (request.kind, request.text.isEmpty) {
         case (.terminal, _): page.newTerminalTab(cwd: cwd, typing: nativeTerminalTyping(request))

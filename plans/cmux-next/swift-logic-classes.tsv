@@ -10296,12 +10296,10 @@ CmuxNextMobile	enum	MobileHostEvent	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sourc
 CmuxNextMobile	enum	MobileHostMacIdentityError	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostMacIdentity.swift	#34526 (Abdulaziz Albahar): the Keychain read refusal with its OSStatus; OS error value
 CmuxNextMobile	enum	MobileHostPairingSeal	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostPairingSeal.swift	from protocol MobileHostPairingSealStore:13: Keychain digest seal of paired list
 CmuxNextMobile	enum	MobileHostPairingSealError	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostPairingSeal.swift	from protocol MobileHostPairingSealStore:13: Keychain digest seal of paired list
-CmuxNextMobile	extension	DaemonLanePolicy	0	GENERATED	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy+Fields.generated.swift	generated allowed request fields from sdk-schema
 CmuxNextMobile	extension	MobileHostLaunch	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostCloudLink.swift	from struct MobileHostCloudLink:5: cloud carrier JSON passed to hostd stdin
 CmuxNextMobile	protocol	MobileHostBrowserHosting	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostBrowserHosting.swift	remote browser host seam
 CmuxNextMobile	protocol	MobileHostPairingSealStore	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostPairingSeal.swift	Keychain digest seal of paired list
 CmuxNextMobile	protocol	MobileHostSurfaceHosting	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostBrowserHosting.swift	from protocol MobileHostBrowserHosting:6: remote browser host seam
-CmuxNextMobile	struct	DaemonLanePolicy	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy.swift	daemon lane policy: allowed commands, caps, security rules for phones
 CmuxNextMobile	struct	DaemonRenderFrame	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/RenderGrid/DaemonRenderFrame.swift	decoded daemon render frame JSON
 CmuxNextMobile	struct	DaemonRenderGridState	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/RenderGrid/DaemonRenderGridState.swift	grid state rebuilt from daemon render frames
 CmuxNextMobile	struct	DaemonRenderStyleTable	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/RenderGrid/DaemonRenderStyleTable.swift	style interning for render grid

@@ -154,6 +154,7 @@ import {
 import { InferenceConsentHost } from "./InferenceConsentHost";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
 import { CLOUD_V2_PREWARM_KEEP_MS, CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
+import { CloudV2TypeWake } from "./cloudV2TypeWake";
 import { cloneFolderPickKept, githubFolder, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
@@ -163,6 +164,7 @@ import { shownTemplate } from "./newtab/templates";
 import { dismissNewTabBoot, markDocumentBecameChat } from "./newtab/bootHandoff";
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
+import { useNewTabViewShown } from "./newtab/viewShown";
 import { PendingPaneDraw } from "./paneSnapshotLane";
 import {
   FolderRecency,
@@ -1474,6 +1476,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             value,
             CLOUD_V2_PREWARM_KEEP_MS,
           ) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
+      }),
+  );
+  // Typing in a Cloud v2 chat asks the bridge to wake its machine, if it sleeps (cloudV2TypeWake.ts).
+  const [cloudV2TypeWake] = useState(
+    () =>
+      new CloudV2TypeWake({
+        ask: (sessionId) => directClient.current?.cloudV2Hint(sessionId, CLOUD_V2_OPTION.wake, "typing"),
       }),
   );
   /// The Cloud v2 draft's start as it stands (a new machine of this size and agent), or false: not a Cloud draft,
@@ -10330,6 +10339,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (newTabStartPage === newTabGeneration ||
       ((sessionSelection?.state === "pending" || !snapshot.sessionId) && snapshot.rows.length === 0)) &&
     (handshaken || hostError === undefined);
+  useNewTabViewShown(showNewTab);
   // If `#nt-boot` was shown at parse time but this page ended up rendering a chat, host error,
   // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it
   // never covers `#root`.
@@ -10943,12 +10953,22 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     [cloudChatIdentity, cloudTypingPrewarm, handshaken, newChatPrewarm, newTabFieldEdited, cloudV2Prewarm],
   );
+  /// The Cloud v2 chat on screen, once it has its thread (before that a start, not a wake, is what it waits for).
+  const cloudV2TypingChat = useRef<string | undefined>(undefined);
+  cloudV2TypingChat.current =
+    isCloudV2Chat(snapshot.summary) && snapshot.summary?.cloudV2?.machineId ? snapshot.sessionId : undefined;
   const onCloudTyping = useCallback(
     (text: string, sessionId?: string) => {
       // Local chats share this callback for multiplayer typing; only a durable session has a typing
       // event. A Cloud identity may lack its session during recovery, but its authenticated machine is
       // safe to wake.
       if (sessionId) postTyping(text, sessionId);
+      // A Cloud v2 chat: its machine, if it sleeps, is asked to wake at the first key. That is all of it here:
+      // the machine hints below are the first Cloud's.
+      if (cloudV2TypingChat.current) {
+        if (sessionId === cloudV2TypingChat.current) cloudV2TypeWake.typed(text, sessionId);
+        return;
+      }
       // A paused machine's chat never handshakes, so the prewarm below never ran: its first key hints
       // the machine (the host's rules debounce and re-pause an unused wake).
       if (!handshaken || reconnectingRef.current) {
@@ -10969,7 +10989,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         ...(sessionId ? { sessionID: sessionId } : {}),
       });
     },
-    [cloudChatIdentity, cloudTypingPrewarm, cloudWakeHint, handshaken],
+    [cloudChatIdentity, cloudTypingPrewarm, cloudWakeHint, handshaken, cloudV2TypeWake],
   );
   const cloudHintUsed = cloudHint.used;
   const onCloudMachinePicked = useCallback(

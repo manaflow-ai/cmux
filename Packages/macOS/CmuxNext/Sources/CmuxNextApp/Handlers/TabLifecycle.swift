@@ -6,6 +6,7 @@ import CmuxNextBrowser
 import CmuxNextBrowserTabs
 import CmuxNextControl
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextSettings
 import CmuxNextTabs
 import CmuxNextWakeups
