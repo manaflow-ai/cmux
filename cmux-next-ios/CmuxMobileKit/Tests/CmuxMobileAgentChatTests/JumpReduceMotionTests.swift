@@ -134,7 +134,14 @@ import UIKit
     @Test func withoutReduceMotionTheLongJumpStillAnimates() throws {
         let transcript = try transcript(reducesMotion: false)
         defer { transcript.window.isHidden = true }
+        let s = transcript.scroll
+        print("CMUX_JUMP_PROOF before content \(s.contentSize.height) inset \(s.contentInset.top) \(s.contentInset.bottom) bounds \(s.bounds.height) view \(transcript.controller.view.bounds.height) y \(s.contentOffset.y) bottomY \(transcript.bottomY)")
         let path = transcript.jump()
+        print("CMUX_JUMP_PROOF after content \(s.contentSize.height) inset \(s.contentInset.top) \(s.contentInset.bottom) bounds \(s.bounds.height) y \(s.contentOffset.y) bottomY \(transcript.bottomY) offsets \(path.offsets)")
+        for wait in [0.1, 0.5, 1.5] {
+            RunLoop.main.run(until: Date().addingTimeInterval(wait))
+            print("CMUX_JUMP_PROOF +\(wait) content \(s.contentSize.height) inset \(s.contentInset.bottom) y \(s.contentOffset.y) drawn \(s.layer.presentation()?.bounds.origin.y ?? -1) bottomY \(transcript.bottomY)")
+        }
         let cut = try #require(transcript.cut(path), "the long jump cuts first: \(path.offsets)")
         // One screen short of where the jump lands: rows measured as the cut lays them out can
         // move the newest turn's bottom by a few points, which the jump follows (it re-targets).
