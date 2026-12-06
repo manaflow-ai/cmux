@@ -851,8 +851,8 @@ import Testing
         let live = changes.compactMap { change -> [String]? in
             if case let .live(insertedRowIDs, sentByMe: false) = change { return insertedRowIDs } else { return nil }
         }
-        // The first message may apply by itself while the rest arrive; the rest are one change.
-        #expect(live.count <= 2)
+        // A few changes at most (the first messages may apply while the rest are read), not sixty.
+        #expect(live.count <= 6)
         #expect(live.flatMap { $0 } == (6...65).map { "s:m\($0)" })
         #expect(changes.filter { $0 == .readState }.count <= live.count)
         // Reading followed the newest message.

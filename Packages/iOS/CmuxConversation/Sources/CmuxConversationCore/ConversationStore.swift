@@ -398,20 +398,46 @@ public final class ConversationStore {
     public func start() {
         guard eventTask == nil else { return }
         let stream = backend.events()
-        eventTask = Task { [weak self] in
-            // Reading never waits on applying: whatever arrives while a batch is readied or
-            // applied joins the next one.
+        let arrivals = arrivals
+        // Read off the main actor: reading never waits on applying, and a burst costs the
+        // main thread one turn, not one a message. Whatever arrives while a batch is readied
+        // or applied joins the next one.
+        eventTask = Task.detached { [weak self] in
             for await event in stream {
-                guard let self else { return }
-                self.arrivedEvents.append(event)
-                self.applyArrivedSoon()
+                guard arrivals.append(event) else { continue }
+                Task { @MainActor [weak self] in self?.applyArrivedSoon() }
             }
         }
     }
 
-    /// Events read from the backend and not applied yet, in order.
-    private var arrivedEvents: [ConversationBackendEvent] = []
+    /// Events read from the backend, until the main actor takes them.
+    private final class Arrivals: @unchecked Sendable {
+        private let lock = NSLock()
+        private var events: [ConversationBackendEvent] = []
+        private var isAnnounced = false
+
+        /// Adds `event`; true when the main actor has not been told of what waits here.
+        func append(_ event: ConversationBackendEvent) -> Bool {
+            lock.withLock {
+                events.append(event)
+                defer { isAnnounced = true }
+                return !isAnnounced
+            }
+        }
+
+        /// Everything that waits, in order.
+        func take() -> [ConversationBackendEvent] {
+            lock.withLock {
+                defer { events = []; isAnnounced = false }
+                return events
+            }
+        }
+    }
+
+    private let arrivals = Arrivals()
     private var arrivedTask: Task<Void, Never>?
+    /// `stop()` ran: nothing read after it applies.
+    private var isStopped = false
 
     /// Applies what has arrived, a batch at a time: every message of a batch is readied at
     /// once off the main thread (`prepareLiveMessage`), then the batch applies in one turn
@@ -419,11 +445,11 @@ public final class ConversationStore {
     /// burst cost one transcript update per message, a display frame each: a thousand
     /// messages took a quarter of a minute to show.
     private func applyArrivedSoon() {
-        guard arrivedTask == nil else { return }
+        guard arrivedTask == nil, !isStopped else { return }
         arrivedTask = Task { [weak self] in
-            while let self, !self.arrivedEvents.isEmpty, !Task.isCancelled {
-                let batch = self.arrivedEvents
-                self.arrivedEvents = []
+            while let self, !Task.isCancelled {
+                let batch = self.arrivals.take()
+                if batch.isEmpty { break }
                 var prepares: [@Sendable () async -> Void] = []
                 if let prepare = self.prepareLiveMessage {
                     for case let .message(message, _) in batch {
@@ -486,6 +512,7 @@ public final class ConversationStore {
     }
 
     public func stop() {
+        isStopped = true
         eventTask?.cancel()
         arrivedTask?.cancel()
         scheduledRefreshTask?.cancel()
