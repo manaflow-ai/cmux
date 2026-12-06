@@ -85,8 +85,8 @@ impl Client {
         Client(in_tx, out_rx, 0, HashMap::new())
     }
 
-    /// A connection that presented the paired credential `token`: a phone's is served as the Web
-    /// under its own id, as the Mac's mobile host connects for it.
+    /// A connection that presented the paired credential `token`, as the Mac's mobile host
+    /// connects for a phone: served as its Full-access setting says now (`pairing.rs` `origin_of`).
     fn device(hub: &Arc<Hub>, token: &str) -> Self {
         let proof = hub.pairing.device_for(token).expect("a live credential");
         let (in_tx, in_rx) = mpsc::channel(64);
@@ -183,6 +183,7 @@ struct Fixture {
     person: Client,
     phone: Client,
     phone_id: String,
+    phone_token: String,
     web: Client,
     off: Client,
     off_id: String,
@@ -199,7 +200,17 @@ async fn fixture(tag: &str) -> Fixture {
     hub.pairing.set_full_access(&held.id, false).unwrap();
     let off = Client::device(&hub, &held_token);
     let web = Client::new(&hub, Origin::Web, ConnAuth::ListenerToken);
-    Fixture { d, hub, person, phone, phone_id: device.id, web, off, off_id: held.id }
+    Fixture {
+        d,
+        hub,
+        person,
+        phone,
+        phone_id: device.id,
+        phone_token: token,
+        web,
+        off,
+        off_id: held.id,
+    }
 }
 
 /// Whether `r` is refused for `refusal`: its `data.reason`, or a phrase of its message where the
@@ -257,6 +268,32 @@ async fn the_owners_phone_sets_a_codex_chats_mode_option() {
         assert_eq!(reason(&r), "policy_mode", "{who}: the chat's own policy holds it: {r}");
         assert_ne!(mode_now(&f.hub, &theirs), "agent-full-access", "{who}");
     }
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
+
+/// The phone as #75573 serves it, the app's pane (`Origin::LocalApp`) on its own credential, is
+/// the owner's phone as the app (`owner_phone_app::is`) and names itself to the guard
+/// (`remote_guard::sending_device`): it switches a chat into a mode that does not ask, sends
+/// what its mobile host marks as needing Full access, and names an export's folder.
+#[tokio::test]
+async fn the_phone_served_as_the_apps_pane_is_the_owners_phone_as_the_app() {
+    let mut f = fixture("served-as-app").await;
+    let init = f.phone.call("initialize", json!({"protocolVersion": 1})).await;
+    assert_eq!(init["result"]["_meta"]["acpmux"]["origin"], "local", "{init}");
+    let s = f.phone.started(&f.d, "claude").await;
+    for mode in MODES {
+        let r =
+            f.phone.call(method::SESSION_SET_MODE, json!({"sessionId": s, "modeId": mode})).await;
+        assert!(r.get("error").is_none(), "{mode}: {r}");
+    }
+    let mut marked = prompt(&s, "hi");
+    marked["_meta"] = json!({"acpmux": {"requireFullAccess": true}});
+    let r = f.phone.call(method::SESSION_PROMPT, marked).await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "a marked prompt: {r}");
+    let export = json!({"sessionId": s, "dest": f.d.join("out")});
+    let r = f.phone.call(method::MUX_EXPORT, export).await;
+    assert!(!message(&r).contains("an export dest is accepted only"), "{r}");
     f.hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&f.d);
 }
@@ -624,7 +661,9 @@ async fn the_owners_phone_answers_the_folder_trust_card() {
 }
 
 /// The person turns the phone's Full access off on the Mac (`_acpmux/pair_set`) while it is
-/// connected: its very next request is held to the Web's rules, and on again, it is not.
+/// connected: its very next request is refused (`server/pairing.rs` `gate`; the listener closes
+/// the connection, `Pairing::ended`), and the connection it opens again is held to the Web's
+/// rules. On again, its next connection is the app's.
 #[tokio::test]
 async fn turning_full_access_off_holds_the_connected_phones_next_request() {
     let mut f = fixture("live-off").await;
@@ -638,15 +677,18 @@ async fn turning_full_access_off_holds_the_connected_phones_next_request() {
     let r = f.person.call(method::MUX_PAIR_SET, set(false)).await;
     assert!(r.get("error").is_none(), "{r}");
     let r = f.phone.call(method::MUX_WORKFLOWS, json!({})).await;
+    assert_eq!(reason(&r), "device.full_access_changed", "its open connection: {r}");
+    let mut again = Client::device(&f.hub, &f.phone_token);
+    let r = again.call(method::MUX_WORKFLOWS, json!({})).await;
     assert_eq!(reason(&r), "workflows.remote", "{r}");
-    let r = f.phone.prompt(&s, "hi").await;
+    let r = again.prompt(&s, "hi").await;
     assert_eq!(reason(&r), "remote.mode_not_asking", "{r}");
     assert!(message(&r).contains("Full access is off for this phone"), "{r}");
-    let r = f.phone.call(method::SESSION_SET_MODE, bypass).await;
+    let r = again.call(method::SESSION_SET_MODE, bypass).await;
     assert_eq!(reason(&r), "remote.mode_not_asking", "{r}");
     let r = f.person.call(method::MUX_PAIR_SET, set(true)).await;
     assert!(r.get("error").is_none(), "{r}");
-    let r = f.phone.prompt(&s, "hi").await;
+    let r = Client::device(&f.hub, &f.phone_token).prompt(&s, "hi").await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "on again: {r}");
     f.hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&f.d);
@@ -706,7 +748,7 @@ async fn no_other_paired_device_gets_the_apps_rules() {
     assert!(f.hub.pairing.device_for(&removed_token).is_none(), "a removed phone's credential");
     let r = gone.call(method::MUX_WORKFLOWS, json!({})).await;
     assert!(r.get("error").is_some(), "a removed phone's open connection: {r}");
-    let closes = f.hub.pairing.revoked(&removed.id);
+    let closes = f.hub.pairing.ended(&removed.id, true);
     assert!(
         tokio::time::timeout(Duration::from_secs(10), closes).await.is_ok(),
         "the close watcher of a removed phone's connection never woke"
