@@ -1685,85 +1685,91 @@ export function ComposerPickers({
     <div className="acpmux-chips">
       {claudeConnect.card}
       {picksModel ? (
-        <ModelPicker
-          catalog={pickerEntries}
-          harness={harness}
-          model={shown}
-          {...(predictedModel ? { predictedModel } : {})}
-          label={heldName ?? modelName ?? t(PICKER_LABELS.model)}
-          face={chipFace}
-          sessionAuth={signIn?.sessionAuth}
-          onSessionLogin={signIn?.loginSession}
-          onSessionAuthRefresh={signIn?.recheckSession}
-          {...(modelChip && !held ? { chip: modelChip } : {})}
-          switching={
-            setup && setupStrip
-              ? { harness: setup.pick.harness, name: setupStrip.chip }
-              : snapshot.switching?.phase === "failed"
-                ? undefined
-                : snapshot.switching
-          }
-          {...(setupStrip ? { setup: setupStrip.strip } : {})}
-          efforts={efforts}
-          effort={currentEffort}
-          recents={recents}
-          onLand={(pickedModel) => land(pickedModel)}
-          onEffort={(value) => {
-            pending.current = undefined;
-            if (effort) onEffort(effort.id, value);
-          }}
-          onHarness={pickHarness}
-          {...(pickerFork ? { fork: pickerFork } : {})}
-          {...(profiles ? { profiles } : {})}
-          onCombo={combo}
-          onHarnessHint={onHarnessHint}
-          onHarnessEnable={onHarnessEnable}
-          onAddAgent={addAgent}
-          {...(onCloud ? { addAgentLabel: t("composer.cloudSetUpMore") } : {})}
-          onSetUpPick={setUpPick}
-          harnessFixed={forks}
-          // On Cloud this Mac's sign-in is irrelevant: the machine uses a Cloud-serving connection. A family
-          // with none lists as signed out, and its button runs Cloud's set up (cloudPickerEntries.ts).
-          {...(cloudSetUpNeeded
-            ? {
-                signedOut: pickableSignedOut(cloudSetUpNeeded, summary),
-                onLogIn: (_harness: string, family: string) => {
-                  const brand = family === "codex" ? CODEX_CONNECT_BRAND : CLAUDE_CONNECT_BRAND;
-                  if (claudeConnect.row?.brands.includes(brand)) claudeConnect.row.onConnect(brand);
-                  else cloudFamilies.setUp(family);
-                },
-              }
-            : signIn
-              ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn }
+        // V2's bridge owns readiness. The shared picker must not apply v1's gateway or machine-login
+        // policy to it; the account names above still come from the host's Cloud connection metadata.
+        <CloudServedContext.Provider
+          value={v2 ? { refresh: cloudSetup?.refresh, openSettings: cloudSetup?.openSettings } : cloudSetup}
+        >
+          <ModelPicker
+            catalog={pickerEntries}
+            harness={harness}
+            model={shown}
+            {...(predictedModel ? { predictedModel } : {})}
+            label={heldName ?? modelName ?? t(PICKER_LABELS.model)}
+            face={chipFace}
+            sessionAuth={signIn?.sessionAuth}
+            onSessionLogin={signIn?.loginSession}
+            onSessionAuthRefresh={signIn?.recheckSession}
+            {...(modelChip && !held ? { chip: modelChip } : {})}
+            switching={
+              setup && setupStrip
+                ? { harness: setup.pick.harness, name: setupStrip.chip }
+                : snapshot.switching?.phase === "failed"
+                  ? undefined
+                  : snapshot.switching
+            }
+            {...(setupStrip ? { setup: setupStrip.strip } : {})}
+            efforts={efforts}
+            effort={currentEffort}
+            recents={recents}
+            onLand={(pickedModel) => land(pickedModel)}
+            onEffort={(value) => {
+              pending.current = undefined;
+              if (effort) onEffort(effort.id, value);
+            }}
+            onHarness={pickHarness}
+            {...(pickerFork ? { fork: pickerFork } : {})}
+            {...(profiles ? { profiles } : {})}
+            onCombo={combo}
+            onHarnessHint={onHarnessHint}
+            onHarnessEnable={onHarnessEnable}
+            onAddAgent={addAgent}
+            {...(onCloud ? { addAgentLabel: t("composer.cloudSetUpMore") } : {})}
+            onSetUpPick={setUpPick}
+            harnessFixed={forks}
+            // On Cloud this Mac's sign-in is irrelevant: the machine uses a Cloud-serving connection. A family
+            // with none lists as signed out, and its button runs Cloud's set up (cloudPickerEntries.ts).
+            {...(cloudSetUpNeeded
+              ? {
+                  signedOut: pickableSignedOut(cloudSetUpNeeded, summary),
+                  onLogIn: (_harness: string, family: string) => {
+                    const brand = family === "codex" ? CODEX_CONNECT_BRAND : CLAUDE_CONNECT_BRAND;
+                    if (claudeConnect.row?.brands.includes(brand)) claudeConnect.row.onConnect(brand);
+                    else cloudFamilies.setUp(family);
+                  },
+                }
+              : signIn
+                ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn }
+                : {})}
+            {...(claudeConnect.row ? { claudeConnect: claudeConnect.row } : {})}
+            {...(fastMode && (!reasoningMenu || (fastOffered && !held && !switching))
+              ? { fastMode: { ...fastMode, lastOnValue: fastMode.lastOnValue ?? rememberedFastValue } }
               : {})}
-          {...(claudeConnect.row ? { claudeConnect: claudeConnect.row } : {})}
-          {...(fastMode && (!reasoningMenu || (fastOffered && !held && !switching))
-            ? { fastMode: { ...fastMode, lastOnValue: fastMode.lastOnValue ?? rememberedFastValue } }
-            : {})}
-          catalogRefresh={catalogRefresh}
-          harnessNotes={
-            snapshot.switching?.phase === "failed"
-              ? { [snapshot.switching.harness]: t("switch.failedShort") }
-              : undefined
-          }
-          usage={usageNote}
-          // Studio's look draws effort as its own chip (studioEffort below); a profile's separate reasoning
-          // menu would draw a second ("Medium Medium").
-          quick={
-            reasoningMenu && (held || switching || (reasoningMenu === "separate" && studioEffort))
-              ? { ...quick, effort: undefined }
-              : quick
-          }
-          reasoningMenu={reasoningMenu}
-          {...(held
-            ? heldDetail
-              ? { detail: heldDetail }
-              : {}
-            : {
-                ...(quickDetail ? { detail: quickDetail } : {}),
-                ...(quickShort && quickShort !== quickDetail ? { detailShort: quickShort } : {}),
-              })}
-        />
+            catalogRefresh={catalogRefresh}
+            harnessNotes={
+              snapshot.switching?.phase === "failed"
+                ? { [snapshot.switching.harness]: t("switch.failedShort") }
+                : undefined
+            }
+            usage={usageNote}
+            // Studio's look draws effort as its own chip (studioEffort below); a profile's separate reasoning
+            // menu would draw a second ("Medium Medium").
+            quick={
+              reasoningMenu && (held || switching || (reasoningMenu === "separate" && studioEffort))
+                ? { ...quick, effort: undefined }
+                : quick
+            }
+            reasoningMenu={reasoningMenu}
+            {...(held
+              ? heldDetail
+                ? { detail: heldDetail }
+                : {}
+              : {
+                  ...(quickDetail ? { detail: quickDetail } : {}),
+                  ...(quickShort && quickShort !== quickDetail ? { detailShort: quickShort } : {}),
+                })}
+          />
+        </CloudServedContext.Provider>
       ) : (
         // No harness installed (Leo 2026-10-14): the chip itself adds one, a plain model-chip-styled button
         // with no menu or chevron. Before acpmux answers, nothing shows.
