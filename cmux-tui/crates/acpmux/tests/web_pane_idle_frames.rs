@@ -29,16 +29,7 @@ const PANE: &str = "cmux-agent://pane";
 /// After the startup's replies and pushes: what follows a start is not idle traffic.
 const SETTLE: Duration = Duration::from_secs(5);
 /// The quiet window. A timer with a period up to 30 s fires in it at least once.
-/// `ACPMUX_IDLE_FRAMES_QUIET_S` makes it longer, to look for slower senders.
 const QUIET: Duration = Duration::from_secs(35);
-
-fn quiet() -> Duration {
-    std::env::var("ACPMUX_IDLE_FRAMES_QUIET_S")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .map_or(QUIET, Duration::from_secs)
-        .max(QUIET)
-}
 
 struct Daemon {
     child: Option<Child>,
@@ -176,6 +167,18 @@ async fn frames_in(ws: &mut Ws, window: Duration) -> BTreeMap<String, u32> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_idle_app_pane_gets_no_frame() {
+    idle_app_pane(QUIET).await;
+}
+
+/// The same over 3 minutes, for senders slower than one per [`QUIET`]: `--ignored` runs it.
+/// (The hermetic re-exec clears the environment, so the window cannot come from a variable.)
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "3 minutes: run with --ignored when looking for slow senders"]
+async fn an_idle_app_pane_gets_no_frame_in_three_minutes() {
+    idle_app_pane(Duration::from_secs(180)).await;
+}
+
+async fn idle_app_pane(window: Duration) {
     let d = Daemon::start("idle");
     let mut req = d.ws.as_str().into_client_request().unwrap();
     let h = req.headers_mut();
@@ -208,7 +211,6 @@ async fn an_idle_app_pane_gets_no_frame() {
     let _ = call(&mut ws, 5, "_acpmux/status", json!({})).await;
 
     let _startup = frames_in(&mut ws, SETTLE).await;
-    let window = quiet();
     let idle = frames_in(&mut ws, window).await;
     assert!(
         idle.is_empty(),
