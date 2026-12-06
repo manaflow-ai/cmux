@@ -8,61 +8,8 @@ import Foundation
 /// keeps the store, the ops it sends and the words; the rules decide. A failed op takes a safe
 /// default (nothing allowed, nobody matched) after an assertion in debug builds.
 nonisolated enum HomeGroupActionsRules {
-    /// What `inbox.group_actions_info` decides for one row.
-    struct Info: Decodable, Equatable {
-        /// The members' ids, me first, the rest in order.
-        var members: [String]
-        var showsChiefReplies: Bool
-        var canAddPeople: Bool
-        var canRename: Bool
-        var isMyCloudChief: Bool
-
-        static let none = Info(members: [], showsChiefReplies: false, canAddPeople: false, canRename: false, isMyCloudChief: false)
-    }
-
-    /// A contact as the rules read it (`HomeContact`, its source's case name).
-    struct Contact: Encodable {
-        var id: String
-        var name: String
-        var source: String
-
-        /// `HomeContact` is the main actor's, so its caller turns it into this one there.
-        @MainActor init(_ contact: HomeContact) {
-            id = contact.id.rawValue
-            name = contact.name
-            switch contact.source {
-            case .team: source = "team"
-            case .connection: source = "connection"
-            case .agent: source = "agent"
-            }
-        }
-    }
-
-    private struct InfoFacts: Encodable {
-        var isGroup: Bool
-        var declaredChief: Bool
-        var ownerCloud: Bool
-        var myChiefLine: Bool
-        var me: String?
-        var participants: [Participant]
-    }
-
-    private struct AddableRequest: Encodable {
-        var contacts: [Contact]
-        var present: [String]
-        var peopleOnly: Bool
-    }
-
-    private struct NamesRequest: Encodable {
-        var list: String
-    }
-
-    private struct NamedRequest: Encodable {
-        var text: String
-        var contacts: [Contact]
-        var participants: [Participant]
-        var me: String?
-    }
+    // Info, InfoFacts, Contact and the addable, names and named requests are generated from
+    // `inbox/actions.rs` and `inbox/mod.rs` (cmux-tui/bindings/codegen/swift_ffi/home_rules.json).
 
     /// `HomeGroupActions.info`'s decisions for `row`.
     static func info(_ row: InboxRow, me: ParticipantID?) -> Info {
@@ -74,7 +21,7 @@ nonisolated enum HomeGroupActionsRules {
             return try HomeRules.call("inbox.group_actions_info", facts)
         } catch {
             assertionFailure("\(error)")
-            return .none
+            return Info(members: [], showsChiefReplies: false, canAddPeople: false, canRename: false, isMyCloudChief: false)
         }
     }
 
@@ -185,5 +132,17 @@ extension HomeGroupActionsRules {
     /// `group.settle`: a send offline is queued, a leave done is left; the rest as they came.
     nonisolated static func settle(_ change: String, _ outcome: HomeComposeRules.Outcome) -> HomeGroupOutcome {
         HomeComposeRules().call("group.settle", Settle(change: change, outcome: outcome), fallback: outcome).groupOutcome
+    }
+}
+
+extension HomeGroupActionsRules.Contact {
+    /// `HomeContact` is the main actor's, so its caller turns it into this one there.
+    @MainActor init(_ contact: HomeContact) {
+        let source: HomeGroupActionsRules.ContactSource = switch contact.source {
+        case .team: .team
+        case .connection: .connection
+        case .agent: .agent
+        }
+        self.init(id: contact.id.rawValue, name: contact.name, source: source)
     }
 }
