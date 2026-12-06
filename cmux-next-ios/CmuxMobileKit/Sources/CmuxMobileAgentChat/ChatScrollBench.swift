@@ -168,6 +168,9 @@ final class ChatScrollBench: NSObject {
         var cpuFrames: [[String: Any]] = []
         /// With `ChatFrameSampler` on: what the main thread ran in each frame over 33 ms (the first few).
         var sampledFrames: [[String: Any]] = []
+        /// The samples of the frames above, by place in their list, named when the phase reports.
+        var sampledRaw: [ChatFrameSampler.Raw] = []
+        var cpuRaw: [Double: ChatFrameSampler.Raw] = [:]
         var memMaxMB = 0.0
         /// Frames over 33 ms: how many had a page come or go, and in how many the main thread worked
         /// for most of the frame (the rest waited: for the host's CPU, or on something else).
@@ -476,6 +479,7 @@ final class ChatScrollBench: NSObject {
         if ms > 100 { stats.over100 += 1 }
         stats.worstFrameMs = max(stats.worstFrameMs, ms)
         let cpuMs = (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - frameCpuStart) * 1000
+        let tickAt = CACurrentMediaTime()
         if cpuMs > 8 { stats.cpuOver8 += 1 }
         if cpuMs > 12 { stats.cpuOver12 += 1 }
         if cpuMs > 16 { stats.cpuOver16 += 1 }
@@ -483,13 +487,14 @@ final class ChatScrollBench: NSObject {
         if cpuMs > 8, stats.cpuFrames.count < 5 || cpuMs > ((stats.cpuFrames.last?["cpuMs"] as? NSNumber)?.doubleValue ?? 0) {
             var frame: [String: Any] = ["cpuMs": num(cpuMs, 1), "ms": num(ms, 0), "paged": paged, "atMs": num((now - stepStart) * 1000, 0)]
             for (name, value) in frameCounts { frame[String(name.dropFirst(5))] = num(value, 1) }
-            if cpuMs > 12, let stacks = ChatFrameSampler.summary(from: frameWallStart, to: CACurrentMediaTime()) { frame["stacks"] = stacks }
+            if cpuMs > 12, let raw = ChatFrameSampler.take(from: frameWallStart, to: tickAt) { stats.cpuRaw[(cpuMs * 10).rounded() / 10] = raw }
             stats.cpuFrames.append(frame)
             stats.cpuFrames.sort { (($0["cpuMs"] as? NSNumber)?.doubleValue ?? 0) > (($1["cpuMs"] as? NSNumber)?.doubleValue ?? 0) }
             if stats.cpuFrames.count > 5 { stats.cpuFrames.removeLast() }
         }
-        if ms > 33.4, stats.sampledFrames.count < 8, let stacks = ChatFrameSampler.summary(from: frameWallStart, to: CACurrentMediaTime()) {
-            stats.sampledFrames.append(["ms": num(ms, 0), "cpuMs": num(cpuMs, 1), "atMs": num((now - stepStart) * 1000, 0), "stacks": stacks])
+        if ms > 33.4, stats.sampledFrames.count < 8, let raw = ChatFrameSampler.take(from: frameWallStart, to: tickAt) {
+            stats.sampledFrames.append(["ms": num(ms, 0), "cpuMs": num(cpuMs, 1), "atMs": num((now - stepStart) * 1000, 0)])
+            stats.sampledRaw.append(raw)
         }
         // What the list did in the slowest frames (its own counters over the frame).
         if ms > 50 {
@@ -986,8 +991,20 @@ final class ChatScrollBench: NSObject {
         if !stats.seedMissKinds.isEmpty { line["seedMissKinds"] = stats.seedMissKinds }
         if !stats.worstFrames.isEmpty { line["worstFrames"] = stats.worstFrames }
         line["frameCpu"] = ["over8": stats.cpuOver8, "over12": stats.cpuOver12, "over16": stats.cpuOver16,
-                            "worstMs": num(stats.worstCpuMs, 1), "frames": stats.cpuFrames] as [String: Any]
-        if !stats.sampledFrames.isEmpty { line["sampledFrames"] = stats.sampledFrames }
+                            "worstMs": num(stats.worstCpuMs, 1), "frames": stats.cpuFrames.map { frame -> [String: Any] in
+                                var frame = frame
+                                if let cpu = (frame["cpuMs"] as? NSNumber)?.doubleValue, let raw = stats.cpuRaw[cpu] {
+                                    frame["stacks"] = ChatFrameSampler.summary(raw)
+                                }
+                                return frame
+                            }] as [String: Any]
+        if !stats.sampledFrames.isEmpty {
+            line["sampledFrames"] = zip(stats.sampledFrames, stats.sampledRaw).map { frame, raw -> [String: Any] in
+                var frame = frame
+                frame["stacks"] = ChatFrameSampler.summary(raw)
+                return frame
+            }
+        }
         results.append(line)
         emit(Self.line(line))
     }

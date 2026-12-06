@@ -54,18 +54,41 @@ enum ChatFrameSampler {
         thread.start()
     }
 
-    /// The samples taken between two times (`CACurrentMediaTime`), added up by what the app was
-    /// doing: `count` samples (about a millisecond each) under each chain of the app's own
-    /// functions, innermost first, with the system function the thread was in. Idle samples (the
-    /// run loop asleep) are counted apart.
+    /// One frame's samples as taken: return addresses only, innermost first.
+    struct Raw {
+        fileprivate var stacks: [[UnsafeMutableRawPointer]]
+    }
+
+    /// The samples taken between two times (`CACurrentMediaTime`), copied out of the ring. Cheap:
+    /// only the newest slots are read, back to the first one before `from`, and no name is looked
+    /// up (`summary` does that, once the phase is over and nothing is being timed).
     @MainActor
-    static func summary(from: CFTimeInterval, to: CFTimeInterval, top: Int = 8) -> [String: Any]? {
+    static func take(from: CFTimeInterval, to: CFTimeInterval) -> Raw? {
         guard isEnabled, mainThread != nil else { return nil }
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
         let scale = Double(timebase.numer) / Double(timebase.denom) / 1e9
+        var stacks: [[UnsafeMutableRawPointer]] = []
+        var back = written - 1
+        let oldest = max(0, written - slots)
+        while back >= oldest {
+            let slot = back % slots
+            back -= 1
+            let at = Double(times[slot]) * scale
+            if at > to { continue }
+            if at < from { break }
+            guard counts[slot] > 0 else { continue }
+            stacks.append((0..<Int(counts[slot])).compactMap { addresses[slot * depth + $0] })
+        }
+        return stacks.isEmpty ? nil : Raw(stacks: stacks)
+    }
+
+    /// A frame's samples added up by what the app was doing: `count` samples (about a millisecond
+    /// each) under each chain of the app's own functions, innermost first, after the system
+    /// function the thread was in. Idle samples (the run loop asleep) are counted apart.
+    @MainActor
+    static func summary(_ raw: Raw, top: Int = 8) -> [String: Any] {
         let app = "/\(Bundle.main.bundleURL.lastPathComponent)/"
-        var names: [UnsafeMutableRawPointer: (name: String, own: Bool)] = [:]
         func name(_ address: UnsafeMutableRawPointer) -> (name: String, own: Bool) {
             if let known = names[address] { return known }
             var info = Dl_info()
@@ -79,27 +102,25 @@ enum ChatFrameSampler {
             return made
         }
         var chains: [String: Int] = [:]
-        var samples = 0, idle = 0
-        for slot in 0..<slots {
-            let at = Double(times[slot]) * scale
-            guard at >= from, at <= to, counts[slot] > 0 else { continue }
-            samples += 1
-            let stack = (0..<Int(counts[slot])).compactMap { addresses[slot * depth + $0] }.map(name)
+        var idle = 0
+        for addresses in raw.stacks {
+            let stack = addresses.map(name)
             if stack.contains(where: { $0.name == "mach_msg2_trap" || $0.name == "mach_msg_overwrite" || $0.name == "__CFRunLoopServiceMachPort" }) {
                 idle += 1
                 continue
             }
             // Under the handler and the trampoline: the first frame that is neither.
-            let held = stack.drop { $0.name.contains("ChatFrameSampler") || $0.name == "_sigtramp" || $0.name == "?" }
+            let held = stack.drop { $0.name.contains("ChatFrameSampler.startIfRequested") || $0.name == "_sigtramp" || $0.name == "?" }
             let leaf = held.first { !$0.own }.map { short($0.name) } ?? "-"
             let own = held.filter { $0.own && $0.name != "main" }.prefix(5).map { short($0.name) }
             let system = held.filter { !$0.own }.dropFirst().prefix(own.isEmpty ? 6 : 0).map { short($0.name) }
             chains[([leaf] + own + system).joined(separator: " < "), default: 0] += 1
         }
-        guard samples > 0 else { return nil }
         let ranked = chains.sorted { $0.value > $1.value }.prefix(top).map { "\($0.value) \($0.key)" }
-        return ["samples": samples, "idle": idle, "top": ranked]
+        return ["samples": raw.stacks.count, "idle": idle, "top": ranked]
     }
+
+    @MainActor private static var names: [UnsafeMutableRawPointer: (name: String, own: Bool)] = [:]
 
     private static func short(_ symbol: String) -> String {
         var text = symbol
