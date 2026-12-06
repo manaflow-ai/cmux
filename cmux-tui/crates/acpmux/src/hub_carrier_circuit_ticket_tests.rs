@@ -105,3 +105,20 @@ async fn a_refused_retry_still_says_why() {
     assert!(ticket.next().await.is_err());
     assert_eq!(platform.asks.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn a_hub_that_does_not_answer_is_hub_down_and_a_refusal_is_not() {
+    for down in [
+        "the hub: connection refused",
+        "the hub answered 503 mesh.authority_unavailable",
+        "the hub answered 429 rate_limited",
+        "the hub answered 408 timeout",
+    ] {
+        assert!(hub_unavailable(down), "{down}");
+    }
+    for refused in
+        ["the hub answered 403 forbidden", "machine.not_found", "relay WebSocket connection failed"]
+    {
+        assert!(!hub_unavailable(refused), "{refused}");
+    }
+}
