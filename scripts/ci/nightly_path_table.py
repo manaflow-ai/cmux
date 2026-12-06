@@ -5,7 +5,7 @@ Usage: scripts/ci/nightly_path_table.py [--runs N] [--run ID ...] [--workflow ni
                              [--branch nightly-next] [--signer nightly-next-one] [--workflow-file PATH] [--json]
 
 One harness for before and after (2026-12-06, nightly push -> feed). It reads the Actions REST API through
-`gh` (or GH_CMD, e.g. GH_CMD="ssh cmux@datapacket-1 gh"). For each run, every attempt's jobs that did not skip:
+`gh` (or GH_CMD, e.g. GH_CMD="ssh user@host gh"). For each run, every attempt's jobs that did not skip:
 queue wait (created_at -> started_at), run time, start minutes from the push (the run's created_at), runner,
 labels, and whether the job is one the signer transitively `needs` (from --workflow-file, a local nightly.yml).
 Then one row per run: push -> signer start, signer queue, signer run, push -> signer end, and whether the
