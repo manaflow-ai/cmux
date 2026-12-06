@@ -107,13 +107,6 @@ import Testing
         return (source, AgentChatStore(source: source))
     }
 
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
-    }
-
     private func prompt(_ text: String, _ id: String) -> AgentClientIntent {
         .prompt(text: text, attachments: [], steer: false, promptID: id, resend: false)
     }
@@ -424,7 +417,7 @@ import Testing
         #expect(cache.entry(account: "user-2", mac: "mac-1") == nil)
         // A later launch reads it from disk.
         let file = directory.appendingPathComponent(AgentCatalogCache.key(account: "user-1", mac: "mac-1") + ".json")
-        for _ in 0..<200 where !FileManager.default.fileExists(atPath: file.path) { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the catalog written to disk") { FileManager.default.fileExists(atPath: file.path) }
         let relaunched = AgentCatalogCache(directory: directory)
         #expect(relaunched.entry(account: "user-1", mac: "mac-1")?.catalog == catalog)
         // Sign-out: nothing stays.
