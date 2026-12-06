@@ -203,5 +203,14 @@ public final class BookmarksBarView: NSView {
 struct BarDrag {
     let sequence: Int
     let isBarItem: Bool
-    var shownIndex: Int?
+    var shownIndex: Int? {
+        didSet { if isBarItem { haptics.update(shownIndex) } }
+    }
+    /// A bar item's reorder: the trackpad tick each time the drop mark moves (a link dropped from outside: none).
+    var haptics = DragReorderHaptics<Int>()
+
+    init(sequence: Int, isBarItem: Bool) {
+        self.sequence = sequence
+        self.isBarItem = isBarItem
+    }
 }
