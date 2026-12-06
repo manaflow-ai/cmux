@@ -313,6 +313,7 @@ public final class MacScreenPane {
                 counter.sampledLuma(variance)
             }
             presenter.present(frame)
+            counter.keep(frame)
             // The stats and the first picture, without a main-actor hop per frame.
             guard counter.tick(frame: frame.frame, releasedAtNanos: frame.releasedAtNanos,
                                      decodedAtNanos: frame.decodedAtNanos) else { return }
