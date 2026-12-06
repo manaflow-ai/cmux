@@ -297,6 +297,39 @@ pub(crate) fn stop_carrier(_hub: &Hub) -> bool {
     false
 }
 
+/// A take-over begins: the carrier serves on until the next daemon's replaces it
+/// (`hub_carrier_handover.rs`). True when a carrier serves.
+#[cfg(feature = "hub-carrier")]
+pub(crate) fn begin_carrier_handover(hub: &Hub) -> bool {
+    crate::hub_carrier::begin_handover(hub)
+}
+
+#[cfg(not(feature = "hub-carrier"))]
+pub(crate) fn begin_carrier_handover(_hub: &Hub) -> bool {
+    false
+}
+
+/// Whether the carrier hands over to the next daemon's ([`begin_carrier_handover`]).
+#[cfg(feature = "hub-carrier")]
+pub(crate) fn carrier_handing_over(hub: &Hub) -> bool {
+    crate::hub_carrier::handing_over(hub)
+}
+
+#[cfg(not(feature = "hub-carrier"))]
+pub(crate) fn carrier_handing_over(_hub: &Hub) -> bool {
+    false
+}
+
+/// Ends a hand-over: the carrier stops once the next daemon's registration replaced it, or
+/// at its bound. Nothing when none runs.
+#[cfg(feature = "hub-carrier")]
+pub(crate) async fn end_carrier_handover(hub: &Hub) {
+    crate::hub_carrier::end_handover(hub).await;
+}
+
+#[cfg(not(feature = "hub-carrier"))]
+pub(crate) async fn end_carrier_handover(_hub: &Hub) {}
+
 /// The loopback address the start gave the carrier, if it gave one.
 #[cfg(feature = "hub-carrier")]
 fn carrier_websocket(hub: &Hub) -> Option<std::net::SocketAddr> {
