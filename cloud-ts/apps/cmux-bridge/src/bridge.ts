@@ -69,6 +69,8 @@ export type BridgeOptions = {
   sharedBrowser?: { file: string; start: (file: string) => void };
   /** The shell command that opens a thread's machine terminal, less its `--thread ID` (config.ts `terminalCommand`). */
   terminalCommand?: string;
+  /** The same as a program and its arguments (config.ts `terminalArgv`), for a host that runs it as the tab's program. */
+  terminalArgv?: string[];
   /** Harness a new chat runs on the machine unless the chat picks another. */
   agent: AgentKind;
   size: MachineSize;
@@ -672,6 +674,8 @@ export class Bridge {
         // What kind of machine the chat is on: its size by name and in numbers, for the page's machine card.
         size: { id: s.size, ...SIZES[s.size] },
         terminal: s.threadId && this.o.terminalCommand ? `${this.o.terminalCommand} --thread ${s.threadId}` : null,
+        // The same terminal as argv: a host that knows it runs it as the tab's program and types nothing.
+        terminalArgv: s.threadId && this.o.terminalArgv ? [...this.o.terminalArgv, "--thread", s.threadId] : null,
         browser: this.browserRoute(s),
         // A start Cloud refused by a rule the page has a card for (sign in, a plan, a size, a limit): its code,
         // words and details, as the control plane said them (protocol ext/plan.ts).

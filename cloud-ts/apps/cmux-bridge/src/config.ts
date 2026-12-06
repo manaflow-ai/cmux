@@ -119,6 +119,7 @@ export function optionsFromEnv(env: Record<string, string | undefined> = process
     tokenCommand: tokenCommand(env.CMUX_CLOUD_V2_TOKEN_COMMAND),
     credentialsCommand: credentialsCommand(env.CMUX_CLOUD_V2_CREDENTIALS_COMMAND),
     terminalCommand: terminalCommand(env) ?? terminalLauncher(env, stateDir),
+    terminalArgv: terminalArgv(env, stateDir),
     agent: (env.CMUX_CLOUD_V2_AGENT || "claude") as AgentKind,
     size: (env.CMUX_CLOUD_V2_SIZE || "sm") as MachineSize,
     statePath: join(stateDir, "sessions.json"),
@@ -185,6 +186,23 @@ export function terminalCommand(env: Record<string, string | undefined>, bun = p
   const named: Record<string, string | undefined> = { ...env, CMUX_CLOUD_V2_URL: controlPlaneUrl(env) };
   const vars = ["CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN_COMMAND", "CMUX_CLOUD_V2_TEAM", "CMUX_BUILD_SPACE"].flatMap((k) => (named[k] ? [`${k}=${sh(named[k]!)}`] : []));
   return ["env", ...vars, "BUN_OPTIONS=", selfCommand(bun, compiled), "term", "--clear"].join(" ");
+}
+
+/**
+ * The same terminal as a program and its arguments, less the thread it names: what a host that can start a tab on a
+ * program runs as the tab's own program, with no shell before it. Nothing is typed, so nothing is echoed, no shell
+ * names the tab after the command, and no leftover of a typed line reaches the machine's shell. `/usr/bin/env` sets
+ * the settings (the tab's environment stays the host's own), and there is no `--clear`: the screen starts empty.
+ * A bridge given a fixed token runs its launcher file; one given a command of its own (CMUX_CLOUD_V2_TERM_COMMAND,
+ * a shell line) has no such form.
+ */
+export function terminalArgv(env: Record<string, string | undefined>, stateDir: string, bun = process.execPath, compiled = COMPILED): string[] | undefined {
+  if (env.CMUX_CLOUD_V2_TERM_COMMAND) return undefined;
+  const self = compiled ? [bun] : [bun, join(import.meta.dir, "cli.ts")];
+  if (env.CMUX_CLOUD_V2_TOKEN) return terminalLauncher(env, stateDir, self.map(sh).join(" ")) ? [join(stateDir, "term")] : undefined;
+  const named: Record<string, string | undefined> = { ...env, CMUX_CLOUD_V2_URL: controlPlaneUrl(env) };
+  const vars = ["CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN_COMMAND", "CMUX_CLOUD_V2_TEAM", "CMUX_BUILD_SPACE"].flatMap((k) => (named[k] ? [`${k}=${named[k]}`] : []));
+  return ["/usr/bin/env", ...vars, "BUN_OPTIONS=", ...self, "term"];
 }
 
 /**
