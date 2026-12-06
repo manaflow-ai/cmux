@@ -13,7 +13,11 @@ their client from it). The app's Swift side names methods and params by hand:
     must be a protocol method and, where the method's params are typed, a property of them;
   * every `_meta.acpmux` key the app writes into a request (knownParams' second set, and the
     `acpmux["key"] = ...` / `setAcpmuxMeta(...)` / `setDecision(..., field:)` writes) must be a
-    property of the protocol's `AcpmuxRequestMeta`.
+    property of the protocol's `AcpmuxRequestMeta`;
+  * a `_meta.acpmux` key written inside a Swift function that builds an `initialize` answer (its
+    body names `"protocolVersion"`: RemoteAcpmuxWire answering as the remote daemon) is a reply
+    key, not a request key: it must be one that acpmux's own initialize reply
+    (requests/initialize.rs) or the remote wire's (cmux-acpmux-remote-wire wire.rs) carries.
 
 A name that is not one (a host-side op that shares the shape, a method acpmux has not
 registered yet) is listed in scripts/ci/swift-acpmux-protocol-allowlist.txt with its reason.
@@ -39,6 +43,11 @@ ALLOWLIST = "scripts/ci/swift-acpmux-protocol-allowlist.txt"
 # The pane's policy tables are generated from this file at build time (AgentPanePolicyPlugin).
 POLICY = "cmux-tui/crates/cmux-agent-pane-policy/policy.json"
 POLICY_GENERATOR = "scripts/cmux-next/gen-agent-pane-policy-swift.py"
+# The other two `initialize` answerers, whose `_meta.acpmux` keys a Swift-built reply may carry.
+INITIALIZE_REPLIES = (
+    "cmux-tui/crates/acpmux/src/server/requests/initialize.rs",
+    "cmux-tui/crates/cmux-acpmux-remote-wire/src/wire.rs",
+)
 
 # A literal with an acpmux method's shape.
 METHOD_SHAPE = re.compile(r'"((?:_acpmux/|session/|acp\.|trigger/)[A-Za-z0-9_./-]+)"')
@@ -257,6 +266,85 @@ META_WRITES = (
 )
 
 
+def strip_rust_comments(text: str) -> str:
+    """Rust source without `//` line comments (a `//` inside a string, as in a URL, is kept)."""
+    return "\n".join(re.sub(r'^((?:[^"/]|"(?:[^"\\]|\\.)*"|/(?!/))*)//.*$', r"\1", line) for line in text.split("\n"))
+
+
+def rust_initialize_answers(text: str) -> list[str]:
+    """The bodies of the Rust `fn`s that build an `initialize` answer (their braces hold
+    `"protocolVersion"`, the initialize result's own key)."""
+    bodies: list[str] = []
+    for m in re.finditer(r"\bfn\s+[A-Za-z0-9_]+", text):
+        start = text.find("{", m.end())
+        if start < 0:
+            continue
+        depth, i = 1, start + 1
+        while i < len(text) and depth:
+            if text[i] == '"':
+                i += 1
+                while i < len(text) and text[i] != '"':
+                    i += 2 if text[i] == "\\" else 1
+            else:
+                depth += {"{": 1, "}": -1}.get(text[i], 0)
+            i += 1
+        if '"protocolVersion"' in text[start:i]:
+            bodies.append(text[start:i])
+    return bodies
+
+
+def initialize_reply_keys(root: Path) -> set[str]:
+    """The `_meta.acpmux` keys acpmux's and the remote wire's `initialize` answers carry: within the
+    function that builds each, the top-level keys of its `"_meta": {"acpmux": {...}}` object, plus the
+    keys it sets by path (`set_path(&["_meta", "acpmux", K])`, `pointer_mut("/_meta/acpmux/K")`) or
+    inserts into its `acpmux` map (`acpmux.insert("K", ...)`)."""
+    keys: set[str] = set()
+    for rel in INITIALIZE_REPLIES:
+        path = root / rel
+        if not path.exists():
+            continue
+        for text in rust_initialize_answers(strip_rust_comments(path.read_text(errors="ignore"))):
+            keys.update(re.findall(r'set_path\(\s*&\[\s*"_meta"\s*,\s*"acpmux"\s*,\s*"([A-Za-z0-9_]+)"', text))
+            keys.update(re.findall(r'pointer_mut\(\s*"/_meta/acpmux/([A-Za-z0-9_]+)', text))
+            keys.update(re.findall(r'\bacpmux\.insert\(\s*"([A-Za-z0-9_]+)"', text))
+            for m in re.finditer(r'"_meta"\s*:\s*\{\s*"acpmux"\s*:\s*\{', text):
+                depth, i = 1, m.end()
+                while i < len(text) and depth:
+                    c = text[i]
+                    if c == '"':
+                        j = i + 1
+                        while j < len(text) and text[j] != '"':
+                            j += 2 if text[j] == "\\" else 1
+                        if depth == 1 and re.match(r"\s*:(?!:)", text[j + 1 :]):
+                            keys.add(text[i + 1 : j])
+                        i = j + 1
+                        continue
+                    depth += {"{": 1, "}": -1}.get(c, 0)
+                    i += 1
+    return keys
+
+
+def initialize_answer_spans(text: str) -> list[tuple[int, int]]:
+    """Line spans (1-based, inclusive) of the Swift functions whose body builds an `initialize`
+    answer: a `func` whose braces hold `"protocolVersion"`, the initialize result's own key."""
+    spans: list[tuple[int, int]] = []
+    for m in re.finditer(r"\bfunc\s+[A-Za-z0-9_]+", text):
+        start = text.find("{", m.end())
+        if start < 0:
+            continue
+        depth, i = 1, start + 1
+        while i < len(text) and depth:
+            literal = swift_string_at(text, i) if text[i] in '"#' else None
+            if literal:
+                i = literal[0]
+                continue
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            i += 1
+        if '"protocolVersion"' in text[start:i]:
+            spans.append((text.count("\n", 0, m.start()) + 1, text.count("\n", 0, i) + 1))
+    return spans
+
+
 def load_allowlist(path: Path) -> dict[str, str]:
     allowed: dict[str, str] = {}
     if not path.exists():
@@ -335,13 +423,25 @@ def check(root: Path) -> list[str]:
             for key in keys:
                 if key not in meta_keys:
                     unknown(f"_meta.acpmux#{key}", f"AcpmuxPaneMethods.knownParams[{method}]")
+        reply_keys: set[str] | None = None
         for path in sorted((root / PANE).rglob("*.swift")):
             text = strip_comments(path.read_text(errors="ignore"))
             rel = path.relative_to(root)
+            answers = initialize_answer_spans(text)
             for lineno, line in enumerate(text.splitlines(), 1):
+                in_answer = any(a <= lineno <= b for a, b in answers)
                 for pattern in META_WRITES:
                     for key in pattern.findall(line):
-                        if key not in meta_keys:
+                        if in_answer:
+                            # A reply key: checked against what the other initialize answerers carry.
+                            if reply_keys is None:
+                                reply_keys = initialize_reply_keys(root)
+                            if key not in reply_keys:
+                                problems.append(
+                                    f"{rel}:{lineno}: initialize reply key '_meta.acpmux#{key}' is in neither "
+                                    f"{' nor '.join(INITIALIZE_REPLIES)}"
+                                )
+                        elif key not in meta_keys:
                             unknown(f"_meta.acpmux#{key}", f"{rel}:{lineno}")
 
     for name in sorted(set(allowed) - used):
