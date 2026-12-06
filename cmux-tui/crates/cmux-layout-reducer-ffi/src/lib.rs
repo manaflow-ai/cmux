@@ -389,6 +389,20 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&workspace_port_links::respond(&request))
                     .map_err(|_| ERR_INVALID)?
             }
+            b"personal_mixed_order" => {
+                use cmux_layout_reducer::personal_sidebar;
+                let request: personal_sidebar::MixedOrderRequest =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&personal_sidebar::respond_mixed_order(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"personal_group_lifecycle" => {
+                use cmux_layout_reducer::personal_sidebar;
+                let request: personal_sidebar::LifecycleRequest =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&personal_sidebar::respond_lifecycle(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
             b"new_placement" => {
                 use cmux_layout_reducer::new_placement;
                 let request: new_placement::Request =
