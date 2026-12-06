@@ -491,6 +491,10 @@ public final class CmuxMobileAuthModel {
     /// dev mobile service (`POST /v1/teams`) for a development one. Then the
     /// team list is read again from Stack.
     public func createTeam(named name: String) async throws -> AppStore.AccountTeam {
+        #if DEBUG
+        // In-action states report: `teams.create=fail`, the mock account's team is not created.
+        if isMock, MockFaults.mode("teams.create") == "fail" { throw AuthError.unauthorized }
+        #endif
         if isMock { return AppStore.AccountTeam(id: "team-\(UUID().uuidString.prefix(8))", name: name) }
         guard let coordinator else { throw AuthError.unauthorized }
         let team: AppStore.AccountTeam
@@ -551,6 +555,13 @@ public final class CmuxMobileAuthModel {
 
     /// A Stack invitation URL for `teamID` from `POST /v1/teams/:teamId/invites`.
     public func inviteLink(teamID: String) async throws -> URL {
+        #if DEBUG
+        // In-action states report: `invite.link=slow` (30 s, then fails) or `fail`, the mock account's invite link.
+        if isMock, let fault = MockFaults.mode("invite.link") {
+            if fault == "slow" { try? await Task.sleep(for: .seconds(30)) }
+            throw InviteError.requestFailed
+        }
+        #endif
         guard let apiBase, let coordinator else { throw InviteError.serviceUnavailable }
         let tokens = try await coordinator.currentTokens()
         let request = try Self.inviteRequest(apiBase: apiBase, teamID: teamID, accessToken: tokens.accessToken, buildSpace: buildSpace)

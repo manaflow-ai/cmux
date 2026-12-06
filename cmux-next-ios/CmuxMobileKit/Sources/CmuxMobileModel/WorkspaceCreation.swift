@@ -1429,6 +1429,11 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     private func settle() async throws {
         if latency > .zero { try await clock.sleep(for: latency) }
+        // In-action states report: `tabs.fail=gone`, the Mac no longer has the workspace (once).
+        if MockFaults.mode("tabs.fail") == "gone", !Self.faultSpent {
+            Self.faultSpent = true
+            throw WorkspaceCreationError("workspace not found")
+        }
         if let message = failNext {
             failNext = nil
             throw WorkspaceCreationError(message, isForPerson: failNextForPerson)
@@ -1448,6 +1453,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// (`-cmux-mobile-lose-next-create`: the link dropped; Retry then makes it;
     /// `-cmux-mobile-busy-next-create`, `-cmux-mobile-unreachable-next-create` likewise).
     public var failNextKind: WorkspaceCreationError.Kind?
+    nonisolated(unsafe) static var faultSpent = false
 }
 
 /// Toggle Terminal and Chat on mock data (`CMUX_MOBILE_MOCK_TERMINAL_AGENTS=1` lists terminals
@@ -1457,7 +1463,9 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 extension MockWorkspaceCreationBackend: TerminalChatBackend {
     public func terminalChatListings(on macID: String) -> [TerminalChatListing] { [] }
     public func openTerminalChat(harness: String, session: String, terminalTabID: String, on macID: String) async throws -> TerminalChatOpen {
-        .chat("mock-view-only-\(session)")
+        // In-action states report: `terminalChat.open=hang`, the Mac never answers.
+        if MockFaults.mode("terminalChat.open") == "hang" { try await Task.sleep(for: .seconds(3_600)) }
+        return .chat("mock-view-only-\(session)")
     }
     public func keptTerminalChat(harness: String, session: String, on macID: String) -> String? {
         keeping?.keptTerminalChat(harness: harness, session: session, on: macID)

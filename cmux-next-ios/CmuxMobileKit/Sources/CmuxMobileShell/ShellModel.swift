@@ -308,6 +308,17 @@ final class ShellModel {
             }
         }
         if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-no-workspaces") { store.workspaces = [] }
+        #if DEBUG
+        // In-action states report: `maclist=hang`, each Mac's rows are last known and its list is being read again.
+        if mockMode, MockFaults.mode("maclist") == "hang" {
+            store.tracksMacData = true
+            store.accountMacCount = store.teams.flatMap(\.macs).count
+            for mac in store.teams.flatMap(\.macs) {
+                store.handleMacData(.restored(count: store.workspaces.filter { $0.macID == mac.id }.count, savedAt: Date()), macID: mac.id)
+                store.handleMacData(.connecting, macID: mac.id)
+            }
+        }
+        #endif
         // `-cmux-mobile-refuse-next-create`: the next workspace the Mac makes is refused (New Task's draft comes back).
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."

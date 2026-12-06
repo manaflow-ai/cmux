@@ -227,6 +227,15 @@ struct ShellView: View {
             PhoneNavRig.attach(shell)
             // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
             MockStripMac.start(shell.store)
+            // In-action states report: `route.open=MAC/WORKSPACE/TAB` is a terminal notification tapped 2 s in,
+            // for a tab its Mac no longer lists.
+            if let target = MockFaults.mode("route.open") {
+                let parts = target.split(separator: "/").map(String.init)
+                if parts.count == 3 {
+                    try? await Task.sleep(for: .seconds(2))
+                    NotificationRouter.shared.set(NotificationRoute(kind: "terminal", mac: parts[0], workspaceID: parts[1], tabID: parts[2]))
+                }
+            }
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG

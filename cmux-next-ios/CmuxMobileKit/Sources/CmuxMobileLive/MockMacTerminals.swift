@@ -14,13 +14,16 @@ import Foundation
 /// Aziz's phone on 2026-12-04). A channel opened on the dead path stays dead; one opened after the
 /// session suspected the link (the link redialed) answers.
 @MainActor public final class MockMacTerminals {
-    public enum Link: String, Sendable { case answers, silent }
+    /// `offline` (in-action states report): the Mac went offline, so a terminal says so instead of attaching.
+    public enum Link: String, Sendable { case answers, silent, offline }
+    private let offline: Bool
 
     private let daemon: Daemon
     private var surfaces: [String: Int] = [:]
 
     public init(link: Link) {
-        daemon = Daemon(silent: link == .silent)
+        daemon = Daemon(silent: link != .answers)
+        offline = link == .offline
     }
 
     /// The tab's session: a surface number of its own, attached through the mock Mac.
@@ -34,7 +37,8 @@ import Foundation
             return DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         })
         session.macName = "Demo Mac"
-        session.onLinkSuspect = { daemon.redial() }
+        session.onLinkSuspect = { [offline] in if !offline { daemon.redial() } }
+        if offline { session.setMacOffline(true) }
         return session
     }
 

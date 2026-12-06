@@ -17,9 +17,10 @@ import Foundation
 /// - `link=hang|fail|drop|flap|slow:N`: the dial never answers / is refused / connects then drops
 ///   and every redial hangs / connects, drops, fails for a while and comes back / takes N seconds.
 /// - `svc=hang|fail`: the cmux service never answers / answers 503.
-/// - `macs=offline|asleep|quit|teammate|none`: the Mac Studio is offline (with that reason), is a
-///   teammate's, or the team has no Macs.
-/// - `daemon=mute|empty`: the Mac's daemon answers nothing / lists no workspaces.
+/// - `macs=offline|asleep|quit|teammate|none|two`: the Mac Studio is offline (with that reason), is a
+///   teammate's, the team has no Macs, or the MacBook Pro is online too.
+/// - `daemon=mute|empty|starting|restoring`: the Mac's daemon answers nothing / lists no workspaces / is still starting.
+/// - `link=unauthorized`: the service refuses the phone's token for the Mac (signed out).
 /// - `pair=pending|reset|denied|timeout|busy|rate_limited|unavailable`: the Mac asks its person
 ///   (and the phone's keys were reset), refuses this iPhone, or fails the pairing with that code.
 /// - `net=offline` (CmuxMobileTransport): the phone reports no usable network.
@@ -85,7 +86,8 @@ enum MockLive {
             studioMac.offlineAt = hourAgo
         default: break
         }
-        let laptop = LiveAPI.Mac(deviceId: mbp, name: "MacBook Pro", online: false, lastSeenAt: hourAgo, ownerUserId: userID, teamId: teamID)
+        let laptop = LiveAPI.Mac(deviceId: mbp, name: "MacBook Pro", online: fault == "two", lastSeenAt: fault == "two" ? nil : hourAgo,
+                                 ownerUserId: userID, teamId: teamID)
         return [studioMac, laptop]
     }
 }
@@ -161,6 +163,9 @@ final class MockLiveDialer: MacLinkDialer, @unchecked Sendable {
         case "hang":
             try await Task.sleep(for: .seconds(3_600))
             throw unreachable
+        case "unauthorized":
+            try await Task.sleep(for: .milliseconds(300))
+            throw LinkError(code: LinkError.unauthorized, message: "the service refused the access token")
         case "fail":
             try await Task.sleep(for: .milliseconds(400))
             throw unreachable
@@ -344,7 +349,13 @@ enum MockLiveDaemon {
     }
 
     static let respond: @Sendable (Data) -> [Data] = { data in
-        if MockFaults.mode("daemon") == "mute" { return [] }
+        switch MockFaults.mode("daemon") {
+        case "mute"?: return []
+        // cmux on the Mac is still starting: its host says so and holds what was asked.
+        case "starting"?: return [Data(#"{"event":"mac-starting","state":"starting","waited_ms":5000}"#.utf8) + Data([0x0A])]
+        case "restoring"?: return [Data(#"{"event":"mac-starting","state":"restoring","waited_ms":5000}"#.utf8) + Data([0x0A])]
+        default: break
+        }
         return data.split(separator: 0x0A).compactMap { request -> Data? in
             guard let object = try? JSONSerialization.jsonObject(with: Data(request)) as? [String: Any],
                   let id = object["id"] as? String else { return nil }

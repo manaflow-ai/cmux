@@ -13,14 +13,15 @@ import Foundation
 @MainActor
 public enum MockStripMac {
     public nonisolated static let prefix = "com.cmux.mock.strip."
-    public nonisolated static let actions = ["add", "add-first", "close", "move", "many"]
+    public nonisolated static let actions = ["add", "add-first", "close", "move", "many", "clear-layout", "drop-groups", "drop-others"]
     private static weak var store: AppStore?
     private static var opened: [String] = []
     private static var count = 0
 
     /// Listens for the test's notifications (once, with the mock strip on).
     public static func start(_ store: AppStore) {
-        guard self.store == nil, ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP"] == "1" else { return }
+        guard self.store == nil, ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP"] == "1" || MockFaults.mode("mac.events") != nil
+        else { return }
         self.store = store
         let center = CFNotificationCenterGetDarwinNotifyCenter()
         for action in actions {
@@ -34,6 +35,33 @@ public enum MockStripMac {
 
     /// Changes `ws-strip` as the Mac would, and publishes it as the Mac's list.
     public static func run(_ action: String) {
+        // In-action states report: the Mac's list changes under an open page.
+        // `clear-layout`: ws-strip's panes and screens go; `drop-groups`: ws-cmux's tab groups go;
+        // `drop-others`: every Mac Studio workspace but ws-cmux closes.
+        if let store, let macID = store.workspace(id: "ws-cmux")?.macID ?? store.workspace(id: "ws-strip")?.macID {
+            switch action {
+            case "clear-layout":
+                store.replaceWorkspaces(macID: macID, with: store.workspaces.filter { $0.macID == macID }.map {
+                    guard $0.id == "ws-strip" else { return $0 }
+                    var cleared = $0
+                    cleared.layout = nil
+                    cleared.screens = []
+                    return cleared
+                })
+                return
+            case "drop-groups":
+                store.replaceWorkspaces(macID: macID, with: store.workspaces.filter { $0.macID == macID }.map {
+                    var ws = $0
+                    for i in ws.tabs.indices { ws.tabs[i].group = nil }
+                    return ws
+                })
+                return
+            case "drop-others":
+                store.replaceWorkspaces(macID: macID, with: store.workspaces.filter { $0.macID == macID && $0.id == "ws-cmux" })
+                return
+            default: break
+            }
+        }
         guard let store, var workspace = store.workspace(id: "ws-strip"), var layout = workspace.layout,
               !layout.screens.isEmpty else { return }
         var panes = layout.screens[0].panes

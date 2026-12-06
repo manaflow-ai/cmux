@@ -43,6 +43,16 @@ public struct WorkspaceSymbolCatalog: Equatable, Sendable {
 
     /// The catalog off the main actor.
     public static func load() async -> WorkspaceSymbolCatalog {
+        #if DEBUG
+        // In-action states report: `icons.catalog=hang` never reads it; `empty` reads none.
+        switch MockFaults.mode("icons.catalog") {
+        case "hang"?:
+            try? await Task.sleep(for: .seconds(3_600))
+            return .empty
+        case "empty"?: return .empty
+        default: break
+        }
+        #endif
         await Task.detached(priority: .userInitiated) { read() }.value
     }
 

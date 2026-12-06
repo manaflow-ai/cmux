@@ -155,6 +155,12 @@ extension MockWorkspaceCreationBackend: MacFolderBackend {
 
     public func listFolder(_ path: String, hidden: Bool, on macID: String) async throws -> MacFolderListing {
         try await folderLatency()
+        // In-action states report: `folders.list=hang` never answers; `folders.list=CODE` fails with the Mac's code.
+        switch MockFaults.mode("folders.list") {
+        case "hang"?: try await Task.sleep(for: .seconds(3_600))
+        case let code?: throw MacFolderError(code: code, message: "")
+        case nil: break
+        }
         return try folderHost.list(path, hidden: hidden, on: macID)
     }
 

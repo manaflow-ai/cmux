@@ -174,7 +174,18 @@ extension AppStore {
         // CMUX_MOBILE_MOCK_GROUPS=1: the Mac Studio's rows in its sidebar order, with two of its
         // workspace groups (GroupCollapseUITests).
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_GROUPS"] == "1" { all = Self.mockGroups(all) }
-        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all, feed: feed, tabMemory: tabMemory, groupFolds: groupFolds)
+        // In-action states report (`CMUX_MOBILE_FAULTS`): `mac.mbp.offline=sleep|quit|...` says why the MacBook Pro
+        // went offline; `teams.load=hang` leaves the account's teams loading, `teams.load=empty` lists none.
+        var faultedTeams = teams
+        if let reason = MacOfflineReason(wire: MockFaults.mode("mac.mbp.offline")) {
+            faultedTeams[0].macs[1].offlineReason = reason
+        }
+        let teamsFault = MockFaults.mode("teams.load")
+        if teamsFault != nil { faultedTeams = [] }
+        let store = AppStore(teams: faultedTeams, activeTeamID: teamsFault == nil ? "team-manaflow" : "", workspaces: teamsFault == nil ? all : [],
+                             feed: feed, tabMemory: tabMemory, groupFolds: groupFolds)
+        if teamsFault == "hang" { store.teamDataState = .loading }
+        return store
     }
 
     /// `ws-strip`: a pane of six tabs (agents, terminals, a page; one-word to truncated titles), a
@@ -207,6 +218,10 @@ extension AppStore {
             WorkspaceLayout.Pane(id: 3, tabIDs: ["t-strip-tests", "t-strip-git"], activeTabID: "t-strip-tests"),
         ], root: .split(id: 9, axis: .horizontal, ratio: 0.5, first: .pane(1),
                         second: .split(id: 10, axis: .vertical, ratio: 0.5, first: .pane(2), second: .pane(3))))])
+        // In-action states report: the Mac also lists its screens (`mac.events=on`), so the page menu offers Screens.
+        if MockFaults.mode("mac.events") != nil {
+            workspace.screens = [MacScreen(id: 1, isActive: true, activePane: 1, panes: [1, 2, 3], tabIDs: workspace.tabs.map(\.id))]
+        }
         // CMUX_MOBILE_MOCK_STRIP_PANES=1 or 2: the same nine tabs in one pane, or in two (the first
         // pane's six, then server, tests and git), for the strip's 1, 2 and 3 pane captures.
         let ids = workspace.tabs.map(\.id)
