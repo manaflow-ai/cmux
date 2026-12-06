@@ -373,15 +373,27 @@ fn intent_modes_survive_target_configuration_and_sparse_cones() {
 }
 
 #[test]
+fn intent_paths_keep_unicode_and_line_breaks() {
+    check_intent_path(std::ffi::OsString::from("intent-é\nfile"));
+}
+
+// APFS rejects invalid UTF-8 before Git or carry can read the fixture. Keep the
+// byte-preservation case on Linux, alongside the portable newline/Unicode case.
+#[cfg(target_os = "linux")]
+#[test]
 fn intent_paths_keep_non_utf8_bytes_and_line_breaks() {
     use std::os::unix::ffi::OsStringExt as _;
+    check_intent_path(std::ffi::OsString::from_vec(b"intent-\xff\nfile".to_vec()));
+}
+
+fn check_intent_path(name: std::ffi::OsString) {
     let src = tempfile::tempdir().unwrap();
     let dst = tempfile::tempdir().unwrap();
     repo(src.path());
-    let name = std::ffi::OsString::from_vec(b"intent-\xff\nfile".to_vec());
     std::fs::write(src.path().join(&name), b"intent bytes\n").unwrap();
     assert!(
-        Command::new("git")
+        Command::new("nice")
+            .args(["-n", "19", "git"])
             .args(["add", "-N", "--"])
             .arg(&name)
             .current_dir(src.path())
@@ -396,7 +408,8 @@ fn intent_paths_keep_non_utf8_bytes_and_line_breaks() {
     let out = apply(dst.path(), &carry);
     assert!(out.ok, "{}", out.stderr);
     let entries = |dir: &Path| {
-        let out = Command::new("git")
+        let out = Command::new("nice")
+            .args(["-n", "19", "git"])
             .args(["ls-files", "--stage", "-z"])
             .current_dir(dir)
             .output()
@@ -468,6 +481,47 @@ fn recover_owned_fixture(dir: &Path, out: &RemoteOut) {
             .unwrap()
             .success()
     );
+}
+
+#[test]
+fn recovery_archive_keeps_files_and_directory_headers_without_recursing() {
+    use std::collections::BTreeSet;
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    repo(src.path());
+    sh(
+        src.path(),
+        "mkdir -p directory/deep && printf original > directory/deep/file && nice -n 19 git add directory && nice -n 19 git commit -qm directory",
+    );
+    sh(
+        src.path(),
+        "printf carried > kept.txt && printf carried > directory/deep/file && nice -n 19 git add kept.txt directory/deep/file",
+    );
+    let carry = snapshot(&here, src.path(), true).unwrap();
+    sh(dst.path(), &format!("nice -n 19 git clone -q --branch lane/t {} .", src.path().display()));
+    std::fs::write(dst.path().join("directory/target-only"), b"untouched").unwrap();
+    let write = "if ! git -c core.fsmonitor=false -c core.symlinks=true -C \"$top\" apply --binary --whitespace=nowarn \"$s/patch\"; then";
+    let failing = APPLY_SCRIPT
+        .replace(write, &format!("retain_recovery\n{write}"))
+        .replace("if ! mv -- \"$real.lock\" \"$real\"; then", "if ! false; then");
+    assert_ne!(failing, APPLY_SCRIPT);
+    let out = here(&failing, &apply_input(&dst.path().to_string_lossy(), &carry).unwrap()).unwrap();
+    assert!(!out.ok, "{}", out.stderr);
+    let archive = recovery_archive(&out);
+    let mut tar = tar::Archive::new(std::fs::File::open(&archive).unwrap());
+    let names: BTreeSet<_> =
+        tar.entries().unwrap().map(|entry| entry.unwrap().path().unwrap().into_owned()).collect();
+    for expected in ["kept.txt", "directory/deep/file", "directory", "directory/deep"] {
+        assert!(names.contains(Path::new(expected)), "missing {expected}: {names:?}");
+    }
+    assert!(
+        !names.contains(Path::new("directory/target-only")),
+        "backup must not recurse into unrelated target files"
+    );
+    assert_eq!(std::fs::read(dst.path().join("kept.txt")).unwrap(), b"one\n");
+    assert_eq!(std::fs::read(dst.path().join("directory/deep/file")).unwrap(), b"original");
+    assert_eq!(std::fs::read(dst.path().join("directory/target-only")).unwrap(), b"untouched");
+    std::fs::remove_dir_all(archive.parent().unwrap()).unwrap();
 }
 
 #[test]

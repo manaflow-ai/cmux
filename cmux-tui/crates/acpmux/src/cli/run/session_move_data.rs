@@ -225,23 +225,44 @@ async fn validate(ssh: Option<&str>, top: &str, roots: &[String]) -> Result<()> 
 
 fn endpoint(ssh: Option<&str>, path: &str, sender: bool) -> Result<Child> {
     // One real receiver client and one sender server. The remote-shell child forwards
-    // protocol bytes over the SSH stdio preserved as fd 3/4; it needs no peer connectivity.
+    // protocol bytes over SSH stdio through private pipes; it needs no peer connectivity.
     // Protocol 29 also supports the rsync bundled with older macOS installations.
     let script = if sender {
         format!("exec rsync --server --sender --protocol=29 -rlptc . {}/", quote(path))
     } else {
-        // A noninteractive shell redirects an asynchronous list's stdin to /dev/null
-        // before its redirections. Preserve the client's protocol input on another fd
-        // before starting the pump, or neither rsync endpoint receives the handshake.
-        let relay = "sh -c 'exec 5<&0; cat <&5 >&4 & pump=$!; exec 5<&-; cat <&3; rc=$?; kill \"$pump\" 2>/dev/null || :; wait \"$pump\" 2>/dev/null || :; exit \"$rc\"' sh";
+        // rsync owns its remote-shell child's descriptors, so a relay cannot rely on
+        // arbitrary inherited fd numbers surviving that exec. Private named pipes
+        // connect the remote shell to SSH stdio without descriptor inheritance.
+        let relay = r#"sh -c 'cat < "$1/from-source" & pump=$!; cat > "$1/to-source"; rc=$?; kill "$pump" 2>/dev/null || :; wait "$pump" 2>/dev/null || :; exit "$rc"' sh"#;
         format!(
-            "exec 3<&0 4>&1; exec rsync --protocol=29 -rlptc --delete --blocking-io -e {} -- relay:/ {}/ >/dev/null",
-            quote(relay),
-            quote(path)
+            r#"set -eu
+umask 077
+bridge=$(mktemp -d /tmp/acpmux-rsync.XXXXXXXX)
+left=; right=
+cleanup() {{
+  trap - EXIT HUP INT TERM
+  for pid in "$left" "$right"; do
+    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fi
+  done
+  python3 -c 'import os,sys; p=sys.argv[1]; [os.unlink(p+"/"+n) for n in ("from-source","to-source") if os.path.exists(p+"/"+n)]; os.rmdir(p)' "$bridge"
+}}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkfifo "$bridge/from-source" "$bridge/to-source"
+exec 5<&0 6>&1
+cat <&5 > "$bridge/from-source" & left=$!
+cat < "$bridge/to-source" >&6 & right=$!
+exec 5<&- 6>&-
+rsync --protocol=29 -rlptc --delete --blocking-io -e {relay}" $bridge" -- relay:/ {path}/ >/dev/null
+"#,
+            relay = quote(relay),
+            path = quote(path),
         )
     };
     let mut cmd = command(ssh, &script)?;
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
     cmd.spawn().context("starting the lane-data rsync endpoint")
 }
 

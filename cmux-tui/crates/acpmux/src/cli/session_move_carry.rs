@@ -608,7 +608,10 @@ if [ -s "$s/patch" ]; then
     else exit 1; fi
   done' sh "$s" <"$s/recovery-paths" || exit 5
   # Directory headers preserve permissions without traversing their contents.
-  tar --xattrs --acls -cpf "$s/worktree-before.tar" --no-recursion --null -T "$s/present" -T "$s/directories" || exit 5
+  # BSD tar only consumes the last -T list on older versions. One NUL-separated
+  # list keeps both original files and directory headers in every recovery archive.
+  cat "$s/present" "$s/directories" >"$s/backup-paths" || exit 5
+  tar --xattrs --acls -cpf "$s/worktree-before.tar" --no-recursion --null -T "$s/backup-paths" || exit 5
   if ! git -c core.fsmonitor=false -c core.symlinks=true -C "$top" apply --binary --whitespace=nowarn "$s/patch"; then
     restore_worktree || exit 6
     exit 5

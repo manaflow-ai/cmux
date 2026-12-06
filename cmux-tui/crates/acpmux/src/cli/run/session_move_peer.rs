@@ -157,6 +157,7 @@ esac
                 .env("ACPMUX_HOME", "/incorrect-driver-state")
                 .env("ACPMUX_SOCKET", "/incorrect-login-socket")
                 .kill_on_drop(true)
+                // bounded: the enclosing 30s Tokio deadline drops and kills this child.
                 .output(),
         )
         .await

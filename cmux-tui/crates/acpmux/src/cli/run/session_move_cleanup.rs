@@ -355,6 +355,7 @@ mod tests {
                 .current_dir(path)
                 .args(args)
                 .kill_on_drop(true)
+                // bounded: the enclosing 30s Tokio deadline drops and kills this child.
                 .output(),
         )
         .await
@@ -382,6 +383,7 @@ mod tests {
                 .arg(archive)
                 .arg(to)
                 .kill_on_drop(true)
+                // bounded: the enclosing 30s Tokio deadline drops and kills this child.
                 .output(),
         )
         .await
