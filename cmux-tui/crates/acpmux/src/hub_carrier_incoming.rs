@@ -106,6 +106,13 @@ impl RelayIncoming for Incoming {
     async fn incoming(self: Arc<Self>, link: Box<dyn FrameLink>) {
         self.accept(link, NetworkPeer::Relay).await;
     }
+
+    /// Handing over (`hub_carrier_handover.rs`): a circuit this carrier joined now ends when the
+    /// old daemon exits, the moment the next daemon's registration replaces this one. Left
+    /// unjoined, the relay offers it to that registration instead.
+    fn defers_incoming(&self) -> bool {
+        self.carrier.handover.on()
+    }
 }
 
 impl Incoming {

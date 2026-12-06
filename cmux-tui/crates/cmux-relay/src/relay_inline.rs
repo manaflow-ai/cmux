@@ -137,7 +137,7 @@ impl Relay {
         let lease_seconds =
             deadline.saturating_duration_since(instant_now).as_secs().min(u64::from(u32::MAX))
                 as u32;
-        peer.send_control(RelayControl::Registered { lease_seconds })?;
+        peer.send_control(RelayControl::Registered { lease_seconds, reoffers: false })?;
         Ok(receiver)
     }
 

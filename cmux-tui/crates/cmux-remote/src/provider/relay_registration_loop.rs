@@ -354,6 +354,7 @@ async fn run_registration_once(
     // 45 s between two checks), finds a dead registration in seconds.
     let mut liveness = registration_liveness(control.lease_seconds);
     let mut renew_at = control.renew_at;
+    let mut reoffers = control.reoffers;
     // Make-before-break: before the ticket expires a second control socket
     // registers with a fresh one. Every relay takes a Register on the slot as
     // the current registration and retires the one it replaced, so dials go to
@@ -415,6 +416,7 @@ async fn run_registration_once(
                         retire_until = Instant::now() + config.control_timeout;
                         liveness = registration_liveness(control.lease_seconds);
                         renew_at = control.renew_at;
+                        reoffers = control.reoffers;
                     }
                     Err(error) => {
                         if let Some(label) = &log.label {
@@ -489,7 +491,26 @@ async fn run_registration_once(
             Ok(message) => {
                 liveness.on_inbound();
                 match message {
+                    // Handing the slot over: the relay offers it again to the registration
+                    // that replaces this one, which the next daemon serves on past this one's
+                    // exit. (One on a retiring socket is joined: this registration replaced it.)
+                    RelayControl::Incoming { circuit, .. }
+                        if reoffers && daemon.defers_incoming() =>
+                    {
+                        eprintln!("P5DIAG deferred circuit={circuit:?}");
+                        if let Some(label) = &log.label {
+                            eprintln!(
+                                "{label}: left circuit {circuit:?} for the registration that \
+                                 replaces this one"
+                            );
+                        }
+                        continue;
+                    }
                     RelayControl::Incoming { circuit, lane, generation, join_ticket } => {
+                        eprintln!(
+                            "P5DIAG current-socket join circuit={circuit:?} reoffers={reoffers} defers={}",
+                            daemon.defers_incoming()
+                        );
                         spawn_incoming(
                             circuits,
                             &daemon,
@@ -548,6 +569,7 @@ async fn run_registration_once(
         ticket = control.ticket;
         liveness = registration_liveness(control.lease_seconds);
         renew_at = control.renew_at;
+        reoffers = control.reoffers;
     }
 }
 

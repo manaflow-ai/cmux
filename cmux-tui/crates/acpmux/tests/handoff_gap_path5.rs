@@ -503,7 +503,15 @@ async fn dial_attached(
 ) -> Option<Conn> {
     let stream = match tokio::time::timeout(READ_BOUND * 5, carrier.dial(daemon_key)).await {
         Ok(Ok(stream)) => stream,
-        _ => {
+        other => {
+            eprintln!(
+                "P5DIAG refused at dial t={:?}: {:?}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis(),
+                other.map(|r| r.map(|_| ()).map_err(|e| e.to_string()))
+            );
             seen.refused += 1;
             return None;
         }
@@ -515,7 +523,15 @@ async fn dial_attached(
             .await
         {
             Ok(Ok((ws, _))) => ws,
-            _ => {
+            other => {
+                eprintln!(
+                    "P5DIAG refused at ws t={:?}: {:?}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_millis(),
+                    other.map(|r| r.map(|_| ()).map_err(|e| e.to_string()))
+                );
                 seen.refused += 1;
                 return None;
             }

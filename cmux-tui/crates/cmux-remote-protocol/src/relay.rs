@@ -136,6 +136,12 @@ pub enum RelayControl {
     },
     Registered {
         lease_seconds: u32,
+        /// This relay offers again, to the registration that replaces this one, each `Incoming`
+        /// of the slot no daemon joined yet (RFD 0082 path 5): a daemon handing its slot over to
+        /// the next may leave such a circuit for that daemon instead of joining it as it exits. A
+        /// relay that predates this never offers again. Absent on the wire when false.
+        #[serde(default, skip_serializing_if = "is_false")]
+        reoffers: bool,
     },
     /// A daemon socket held open for one inline circuit (RFD 0039 cut 5), on
     /// the slot's control route with the same Register ticket. The relay
@@ -254,9 +260,11 @@ impl fmt::Debug for RelayControl {
                 .field("slot", slot)
                 .field("ticket", &"[REDACTED]")
                 .finish(),
-            Self::Registered { lease_seconds } => {
-                formatter.debug_struct("Registered").field("lease_seconds", lease_seconds).finish()
-            }
+            Self::Registered { lease_seconds, reoffers } => formatter
+                .debug_struct("Registered")
+                .field("lease_seconds", lease_seconds)
+                .field("reoffers", reoffers)
+                .finish(),
             Self::Connect {
                 protocol,
                 slot,
@@ -387,6 +395,19 @@ mod grant_tests {
         let back: RelayTicketClaims =
             serde_json::from_value(serde_json::to_value(&named).unwrap()).unwrap();
         assert_eq!(back, named);
+    }
+
+    #[test]
+    fn a_registered_says_it_reoffers_only_when_it_does() {
+        let old: RelayControl =
+            serde_json::from_str(r#"{"type":"registered","lease_seconds":300}"#).unwrap();
+        assert_eq!(old, RelayControl::Registered { lease_seconds: 300, reoffers: false });
+        let bare = serde_json::to_value(&old).unwrap();
+        assert!(bare.get("reoffers").is_none());
+        let new = RelayControl::Registered { lease_seconds: 300, reoffers: true };
+        let wire = serde_json::to_value(&new).unwrap();
+        assert_eq!(wire["reoffers"], true);
+        assert_eq!(serde_json::from_value::<RelayControl>(wire).unwrap(), new);
     }
 
     #[test]

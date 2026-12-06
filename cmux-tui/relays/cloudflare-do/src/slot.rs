@@ -478,7 +478,7 @@ impl RelaySlot {
             .saturating_sub(now)
             .min(REGISTRATION_HEARTBEAT_SECONDS)
             .min(u32::MAX.into()) as u32;
-        send_control(socket, &RelayControl::Registered { lease_seconds })?;
+        send_control(socket, &RelayControl::Registered { lease_seconds, reoffers: false })?;
         // Circuits allocated to a daemon that never joined them (it went away
         // without closing its socket) go to this one; the client is still
         // waiting on them.
@@ -571,7 +571,7 @@ impl RelaySlot {
             .saturating_sub(now)
             .min(REGISTRATION_HEARTBEAT_SECONDS)
             .min(u32::MAX.into()) as u32;
-        send_control(socket, &RelayControl::Registered { lease_seconds })
+        send_control(socket, &RelayControl::Registered { lease_seconds, reoffers: false })
     }
 
     /// Pairs the client on `socket`, whose inline Connect passed its ticket check, with a standby:
