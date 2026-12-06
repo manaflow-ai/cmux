@@ -59,9 +59,9 @@ import Testing
         #expect(LinkPreviewPage.allows(targetsNewWindow: false, download: false))
         #expect(!LinkPreviewPage.allows(targetsNewWindow: true, download: false))
         #expect(!LinkPreviewPage.allows(targetsNewWindow: false, download: true))
-        let store = LinkPreviewPage.shared.view.configuration.websiteDataStore
-        #expect(!store.isPersistent, "a preview keeps nothing and sends none of the person's cookies")
-        #expect(LinkPreviewPage.shared.view.configuration.mediaTypesRequiringUserActionForPlayback == .all)
+        let page = LinkPreviewPage()
+        #expect(!page.view.configuration.websiteDataStore.isPersistent, "a preview keeps nothing and sends none of the person's cookies")
+        #expect(page.view.configuration.mediaTypesRequiringUserActionForPlayback == .all)
     }
 
     /// The card shows on the hovering chrome's page, over the page, and goes with the link.
@@ -75,7 +75,7 @@ import Testing
         window.contentView = chrome
         window.orderFrontRegardless()
         chrome.layoutSubtreeIfNeeded()
-        let preview = LinkPreview.shared
+        let preview = chrome.pageOverlays.linkPreview
         var clock = at(0)
         preview.now = { clock }
         preview.shiftHeld = { true }
@@ -98,10 +98,10 @@ import Testing
         clock = at(500)
         preview.shiftChanged(true)
         #expect(preview.card?.showsPage == true)
-        #expect(LinkPreviewPage.shared.shown?.absoluteString == Self.link)
+        #expect(preview.page?.shown?.absoluteString == Self.link)
         preview.shiftChanged(false)
         #expect(preview.card == nil, "letting Shift go takes the card away")
-        #expect(LinkPreviewPage.shared.shown == nil, "and stops the page")
+        #expect(preview.page == nil, "and lets its page go")
         #expect(!chrome.pageOverlays.views.contains { $0 is LinkPreviewCardView })
     }
 }

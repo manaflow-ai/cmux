@@ -43,10 +43,10 @@ public struct PageStatusDebug {
         case "wait" where unresponsive: card?.onWait?(); pressed = true
         case "exit" where unresponsive: card?.onExit?(); pressed = true
         case let press? where press.hasPrefix("shift_hover"):
-            LinkPreview.shared.debugShow(press.split(separator: " ").dropFirst().first.map(String.init), in: chrome); pressed = true
+            chrome.pageOverlays.linkPreview.debugShow(press.split(separator: " ").dropFirst().first.map(String.init), in: chrome); pressed = true
         default: pressed = false
         }
-        let preview = LinkPreview.shared.card.map { $0.text + ($0.showsPage ? " +page" : "") } ?? ""
+        let preview = chrome.pageOverlays.linkPreview.card.map { $0.text + ($0.showsPage ? " +page" : "") } ?? ""
         fields = [
             "pressed": pressed ? "1" : "0",
             "can_go_back": chrome.tab.state.canGoBack ? "1" : "0",

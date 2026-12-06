@@ -83,8 +83,13 @@ final class PageFloatingOverlays {
         MainActor.assumeIsolated {
             if let pagesObserver { notifications.removeObserver(pagesObserver) }
             for card in cards { card.handle?.dismiss() }
+            linkPreviewIfMade?.end()
         }
     }
+
+    /// The chrome's Shift-hover link preview (CMUX-2260), made on the first hovered link.
+    var linkPreview: LinkPreview { linkPreviewIfMade ?? { let made = LinkPreview(); linkPreviewIfMade = made; return made }() }
+    private var linkPreviewIfMade: LinkPreview?
 
     /// The cards, bottom of the stack first (tests, diagnostics, lookups).
     var views: [NSView] { cards.map(\.view) }

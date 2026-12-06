@@ -1,13 +1,10 @@
 import WebKit
 
-/// The one warm page a link preview shows (CMUX-2260): a WebKit view in a private, in-memory store
-/// (no cookies of the person's, nothing kept), reused for every preview so at most one preview page
-/// runs. It is no tab: nothing it loads goes into history. It opens no window and downloads nothing,
+/// The page a link preview shows (CMUX-2260): a WebKit view in a private, in-memory store (no
+/// cookies of the person's, nothing kept), made for a read and let go with its card. It is no tab: nothing it loads goes into history. It opens no window and downloads nothing,
 /// and media waits for a click.
 @MainActor
 final class LinkPreviewPage: NSObject, WKNavigationDelegate, WKUIDelegate {
-    static let shared = LinkPreviewPage()
-
     private(set) lazy var view: WKWebView = {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -30,7 +27,7 @@ final class LinkPreviewPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         view.load(URLRequest(url: url))
     }
 
-    /// Stops the page and drops it: the next preview starts blank.
+    /// Stops the page before it is let go.
     func stop() {
         guard shown != nil else { return }
         shown = nil

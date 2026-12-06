@@ -1,17 +1,17 @@
 import AppKit
 
-/// The Shift-hover link preview (CMUX-2260): one for the app, since one pointer hovers one link and
-/// one warm page (``LinkPreviewPage``) serves every preview. A chrome reports its tab's hovered link
-/// (``BrowserTab/linkStatus``, Chromium's) through ``hover(_:in:)``; Shift is read from the
-/// flags-changed events a local monitor gets only while a link is hovered. The card shows near the
-/// pointer on that chrome's page (``LinkPreviewModel`` says when). Event driven: one wake at the
-/// model's next change, cancelled by any newer event.
+/// The Shift-hover link preview (CMUX-2260) of one chrome (its ``PageFloatingOverlays``). The chrome
+/// reports its tab's hovered link (``BrowserTab/linkStatus``, Chromium's) through ``hover(_:in:)``;
+/// Shift is read from the flags-changed events a local monitor gets only while a link is hovered. The
+/// card shows near the pointer on the chrome's page (``LinkPreviewModel`` says when); its page
+/// (``LinkPreviewPage``) is made for a read and let go with the card, so no preview costs a web
+/// process while none shows. Event driven: one wake at the model's next change, cancelled by any newer event.
 @MainActor
 final class LinkPreview {
-    static let shared = LinkPreview()
-
     private var model = LinkPreviewModel()
     private weak var chrome: BrowserChromeView?
+    /// The page the card shows, while it reads (tests, diagnostics).
+    private(set) var page: LinkPreviewPage?
     /// The card shown now, if any (tests, diagnostics).
     private(set) var card: LinkPreviewCardView?
     private var shiftMonitor: Any?
@@ -24,8 +24,6 @@ final class LinkPreview {
 
     /// `chrome`'s tab hovers `address` (nil: no link).
     func hover(_ address: String?, in chrome: BrowserChromeView) {
-        if self.chrome !== chrome, address == nil { return } // another chrome's link left: not ours
-        if self.chrome !== chrome { hide() }
         self.chrome = chrome
         let now = now()
         if address != nil, shiftMonitor == nil {
@@ -65,8 +63,10 @@ final class LinkPreview {
         case .none: hide()
         case .outline(let url): place().show(url, page: nil)
         case .read(let url):
-            LinkPreviewPage.shared.read(url)
-            place().show(url, page: LinkPreviewPage.shared.view)
+            let page = page ?? LinkPreviewPage()
+            self.page = page
+            page.read(url)
+            place().show(url, page: page.view)
         }
     }
 
@@ -85,7 +85,15 @@ final class LinkPreview {
         guard let card else { return }
         self.card = nil
         chrome?.pageOverlays.remove(card)
-        LinkPreviewPage.shared.stop()
+        page?.stop()
+        page = nil
+    }
+
+    /// Its pane closed: no wake and no Shift monitor outlive it (``PageFloatingOverlays``' deinit).
+    func end() {
+        wake?.cancel()
+        if let shiftMonitor { NSEvent.removeMonitor(shiftMonitor) }
+        shiftMonitor = nil
     }
 
     /// Where the card's top left goes in `page` (points from its top left corner): 16 points below and
