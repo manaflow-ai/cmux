@@ -177,7 +177,10 @@ struct ConversationHeaderPresentationTests {
         let me = ConversationParticipant(id: "me", name: "You", initials: "", colorHex: "#8E8E93", isMe: true)
         let chief = ConversationParticipant(id: "chief", name: "Chief", initials: "C", colorHex: "#636366", isMe: false)
         let controller = makeController(header: .init(placeholder: .init(id: "", title: "Chief", kind: .direct, participants: [me, chief])))
-        defer { controller.store.stop() }
+        // Its appearance makes it the theme's front conversation: it gives that back, or every
+        // conversation that appeared before it in this process (another suite's, between awaits)
+        // could no longer change the theme (ChiefConversationHooksTests' bubble colours).
+        defer { ConversationThemeOwners.disappeared(controller); controller.store.stop() }
         controller.beginAppearanceTransition(true, animated: false)
         controller.endAppearanceTransition()
         #expect(controller.store.info == nil)
