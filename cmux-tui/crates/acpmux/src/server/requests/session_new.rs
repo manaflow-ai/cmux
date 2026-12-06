@@ -61,7 +61,14 @@ pub(super) async fn create(
             "_meta": {"acpmux": summary},
         }));
     }
-    let adopt = crate::adopt::AdoptRequest::from_meta(meta).map_err(RpcError::invalid_params)?;
+    let mut adopt =
+        crate::adopt::AdoptRequest::from_meta(meta).map_err(RpcError::invalid_params)?;
+    // A remote connection ends no process on this machine (`hub/terminal_owner.rs`).
+    if conn.origin.web_class()
+        && let Some(adopt) = adopt.as_mut()
+    {
+        adopt.ends_terminal = None;
+    }
     let adopting = adopt.is_some();
     let pick = |key: &str| {
         meta.and_then(|m| m.get(key))
@@ -244,6 +251,14 @@ pub(super) async fn create(
         model: copy.model.or_else(|| pick("model")),
         effort: copy.effort.or_else(|| pick("effort")),
         adopt,
+        // The caller hears that the adopted chat reads (`_acpmux/adopt_shown`) when its past is
+        // logged, not only in the reply once its harness runs.
+        adopt_shown: adopting.then(|| {
+            let conn = conn.clone();
+            crate::hub::AdoptShown::new(move |shown| {
+                conn.send(&Message::notification(crate::hub::AdoptShown::METHOD, shown));
+            })
+        }),
         workspace_id,
         env,
         // LocalApp = same-user secret, equal to the unix socket for STARTING presets; writes stay unix-socket only.

@@ -30,7 +30,7 @@ export const trayHeadLook = defineExperiment({
       description: "The chat bubble it drew before (agent.session), for comparison; time after the counts.",
     },
   },
-  // The ring read as a "3/4 circle" (Leo, 2026-11-01: "WHO THE FUCK EVEN DECIDED TO PUT THAT 3/4
+  // The ring read as a "3/4 circle" (Leo, 2026-11-01: "Who even decided to put that 3/4
   // CIRCLE ANYWAYS", then "why did you guys not remove the 3/4"), and the blank slot that replaced it
   // read as nothing (Leo, 2026-11-04: "didn't we see better stacked subagents or whatever earlier ...
   // the top of the bar not having anything is weird", beside the sidebar's row of toned sparkles and
