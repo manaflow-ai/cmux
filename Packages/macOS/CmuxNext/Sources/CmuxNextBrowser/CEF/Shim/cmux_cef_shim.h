@@ -211,6 +211,12 @@ typedef enum {
   // Chromium ended the browser's waiting JS_DIALOG questions itself (the
   // renderer ended, the page navigated or closed). Not sent after an answer.
   CMUX_SHIM_JS_DIALOG_DISMISSED = 54,
+  // A tab's main-frame or subframe request to an http or https URL waits for
+  // the host's Safe Browsing verdict (only after
+  // cmux_shim_safe_browsing_set_enabled(1)). request = the token, a = 1 for a
+  // main frame, s1 = the URL. Chromium waits for
+  // cmux_shim_safe_browsing_answer.
+  CMUX_SHIM_SAFE_BROWSING_CHECK = 55,
 } cmux_shim_event_kind_t;
 
 typedef enum {
@@ -565,6 +571,18 @@ CMUX_SHIM_EXPORT void cmux_shim_set_js_dialogs(int enabled);
 // answer (ignored otherwise; NULL is ""). Returns 0 when the token is
 // unknown or already answered.
 CMUX_SHIM_EXPORT int cmux_shim_js_dialog_reply(int token, int accept, const char* text);
+// Safe Browsing (shim_safe_browsing.mm). 1: a tab's document requests to web
+// addresses wait for the host's verdict (CMUX_SHIM_SAFE_BROWSING_CHECK); 0
+// (the default): nothing waits. Any thread.
+CMUX_SHIM_EXPORT void cmux_shim_safe_browsing_set_enabled(int enabled);
+// Answers SAFE_BROWSING_CHECK `token`: refuse = 0 lets the request go on, 1
+// cancels it (a main frame then ends with OnLoadError, ERR_ABORTED). Returns 0
+// when the token is unknown or already answered.
+CMUX_SHIM_EXPORT int cmux_shim_safe_browsing_answer(int token, int refuse);
+// HTTPS-First ("Always use secure connections") for every profile, now and
+// later: 0 off, 1 warn before an insecure public site (Chromium's balanced
+// mode; the default), 2 warn before any insecure site (strict). UI thread.
+CMUX_SHIM_EXPORT void cmux_shim_set_https_first(int mode);
 // DevTools protocol message ids. Raw sends (cmux_shim_devtools_send) and
 // shim-internal calls (cmux_shim_devtools_call, the DevTools calls of a CEF
 // tab) share ONE id space per browser. Raw sends use ids >= 2^30

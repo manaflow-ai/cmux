@@ -54,6 +54,12 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let setJSDialogs: @convention(c) (Int32) -> Void
     /// `cmux_shim_js_dialog_reply(token, accept, text)`: 1 when the question was still waiting.
     let jsDialogReply: @convention(c) (Int32, Int32, UnsafePointer<CChar>?) -> Int32
+    /// `cmux_shim_safe_browsing_set_enabled`: 1 holds tabs' document requests for a verdict (`CEFShimEvent.safeBrowsingCheck`).
+    let safeBrowsingSetEnabled: @convention(c) (Int32) -> Void
+    /// `cmux_shim_safe_browsing_answer(token, refuse)`: 1 when the request was still waiting.
+    let safeBrowsingAnswer: @convention(c) (Int32, Int32) -> Int32
+    /// `cmux_shim_set_https_first(mode)`: 0 off, 1 public sites, 2 all sites.
+    let setHTTPSFirst: @convention(c) (Int32) -> Void
     /// Fork API 26: `cmux_shim_browser_set_layer_hosting` (the page's CAContextID, 0 when off).
     let browserSetLayerHosting: @convention(c) (Int32, Int32) -> UInt32
     /// Fork API 27: `cmux_shim_browser_set_resize_sync` (deadline in ms, 0 never holds the commit).
@@ -385,6 +391,9 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         fileDialogAnswer = try r("cmux_shim_file_dialog_answer")
         setJSDialogs = try r("cmux_shim_set_js_dialogs")
         jsDialogReply = try r("cmux_shim_js_dialog_reply")
+        safeBrowsingSetEnabled = try r("cmux_shim_safe_browsing_set_enabled")
+        safeBrowsingAnswer = try r("cmux_shim_safe_browsing_answer")
+        setHTTPSFirst = try r("cmux_shim_set_https_first")
         browserSetLayerHosting = try r("cmux_shim_browser_set_layer_hosting")
         browserSetResizeSync = try r("cmux_shim_browser_set_resize_sync")
         browserResizeFence = r.optional("cmux_shim_browser_resize_fence")

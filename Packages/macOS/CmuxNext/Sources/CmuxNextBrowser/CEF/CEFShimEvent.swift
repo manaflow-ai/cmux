@@ -122,6 +122,10 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
     case evaluateResult(token: Int32, status: Int, value: String)
     /// The text Chromium shows for the hovered link (STATUS_MESSAGE); empty when the pointer left it.
     case statusMessage(browser: Int32, text: String)
+    /// A tab's main-frame (`mainFrame`) or subframe request waits for Safe Browsing's verdict
+    /// (SAFE_BROWSING_CHECK; only while `safeBrowsingSetEnabled(1)`): answer it once with
+    /// `safeBrowsingAnswer(token, refuse)`.
+    case safeBrowsingCheck(browser: Int32, token: Int32, mainFrame: Bool, url: String)
     case unknown(kind: Int32)
 
     /// An event that shows in the tab's address, title and loading state: a browser Chromium
@@ -208,6 +212,7 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
         case 52: self = .authPrompt(browser: browser, token: request, host: s1, realm: s2, isSecure: a != 0)
         case 53: self = .jsDialog(browser: browser, token: request, type: Int32(truncatingIfNeeded: a), origin: s1, textJSON: s2)
         case 54: self = .jsDialogDismissed(browser: browser)
+        case 55: self = .safeBrowsingCheck(browser: browser, token: request, mainFrame: a == 1, url: s1)
         default: self = .unknown(kind: kind)
         }
     }

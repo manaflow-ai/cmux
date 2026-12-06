@@ -175,6 +175,7 @@ class ContextHandler : public CefRequestContextHandler {
     ApplyContextProxy(context, cache_path_);
     ApplyDefaultSearch(context);
     DisableDownloadBubble(context);
+    ApplyHttpsFirst(context);
     initialized_contexts().insert(cache_path_);
     WatchBookmarks(cache_path_);
   }
@@ -612,6 +613,7 @@ void cmux_shim_shutdown(void) {
   request_contexts().clear();
   // Download callbacks hold Chromium objects: release them first.
   ForgetDownloads();
+  ForgetSafeBrowsingHolds();
   ForgetPermissionPrompts();
   ForgetLocation();
   ForgetCaptures();
