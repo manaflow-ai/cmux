@@ -858,6 +858,17 @@ jobs:
     permissions:
       contents: read
 
+  # cmux-rd-host's Windows build (cmux-rd-windows.yml `build`, cmux-rd-windows-host-build.yml before CI v2 row 3), on
+  # every head that touches the crate, drafts included.
+  cmux-rd-windows:
+    name: cmux-rd Windows host
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-rd-windows.yml') }}
+    uses: ./.github/workflows/cmux-rd-windows.yml
+    permissions:
+      contents: read
+      id-token: write  # the callee's live-host jobs (never on pull_request) request it; GitHub checks it at startup
+
   # Advisory (its job name says so): the iPhone app's pure source scanners, about a minute on Linux, on every head that
   # touches cmux-next-ios/, drafts included. Not behind fast gates: it is cheaper than waiting for them.
   ios-source-scanners-linux:
