@@ -230,12 +230,8 @@ fn a_store_package_enforces_ml_dsa_87_partners_and_fails_closed() {
     let pq_b64 = parsed["public_key"].as_str().unwrap();
     let pq_raw = base64::engine::general_purpose::STANDARD.decode(pq_b64).unwrap();
     let pq_id = cmux_signed_envelope::hybrid::key_id(&pq_raw);
-    let required_partner = cmux_signed_envelope::hybrid::Partner {
-        classical_id: key.0.clone(),
-        id: pq_id.clone(),
-        key: pq_raw.clone(),
-        required: true,
-    };
+    let required_partner =
+        cmux_signed_envelope::hybrid::Partner::new(key.0.clone(), pq_raw.clone(), true);
     // Classical-only STORE.sig must stay Unverified when a store ML-DSA-87 partner is required.
     TEST_PARTNERS.with(|cell| *cell.borrow_mut() = Some(Ok(vec![required_partner])));
     assert_eq!(tier_of(&root.0, "cmux/hello"), Tier::Unverified);
@@ -243,12 +239,7 @@ fn a_store_package_enforces_ml_dsa_87_partners_and_fails_closed() {
     TEST_PARTNERS.with(|cell| *cell.borrow_mut() = Some(Err("malformed ml_dsa_87".to_owned())));
     assert_eq!(tier_of(&root.0, "cmux/hello"), Tier::Unverified);
     // Optional partner + tampered ML-DSA-87 signature must fail closed to Unverified (no fall-through).
-    let optional_partner = cmux_signed_envelope::hybrid::Partner {
-        classical_id: key.0.clone(),
-        id: pq_id.clone(),
-        key: pq_raw,
-        required: false,
-    };
+    let optional_partner = cmux_signed_envelope::hybrid::Partner::new(key.0.clone(), pq_raw, false);
     TEST_PARTNERS.with(|cell| *cell.borrow_mut() = Some(Ok(vec![optional_partner])));
     let bytes = serde_json::to_vec(&doc).unwrap();
     let b64 = base64::engine::general_purpose::STANDARD;

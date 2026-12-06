@@ -39,7 +39,9 @@ async fn direct_wss_without_native_roots_does_not_panic_and_installs_pq_provider
     });
 
     let provider = DirectWebSocketProvider::new(65_535);
-    let request = ConnectRequest {
+    // rustfmt would move the struct-literal-ok comment off the literal's opening line.
+    #[rustfmt::skip]
+    let request = ConnectRequest { // struct-literal-ok: for_test is pub(crate), out of reach here
         endpoint: Url::parse(&format!("wss://127.0.0.1:{port}/cmux")).expect("url"),
         session: SessionId([91; 16]),
         lane_policy: LanePolicy::Single,

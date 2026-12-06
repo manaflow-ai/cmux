@@ -2,7 +2,7 @@ use super::super::FILES;
 use super::*;
 use aws_lc_rs::signature::{KeyPair as _, ML_DSA_87_SIGNING, PqdsaKeyPair};
 use base64::Engine as _;
-use cmux_signed_envelope::hybrid::{ALG, Partner, SIGNATURE_LEN, key_id as pq_key_id};
+use cmux_signed_envelope::hybrid::{ALG, Partner, SIGNATURE_LEN};
 use futures::future::BoxFuture;
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair as _};
@@ -37,8 +37,7 @@ fn make_ed25519() -> (Ed25519KeyPair, String, [u8; 32]) {
 fn make_ml_dsa_87(classical_id: &str, required: bool) -> (PqdsaKeyPair, Partner) {
     let kp = PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap();
     let raw = kp.public_key().as_ref().to_vec();
-    let id = pq_key_id(&raw);
-    let partner = Partner { classical_id: classical_id.to_owned(), id, key: raw, required };
+    let partner = Partner::new(classical_id, raw, required);
     (kp, partner)
 }
 

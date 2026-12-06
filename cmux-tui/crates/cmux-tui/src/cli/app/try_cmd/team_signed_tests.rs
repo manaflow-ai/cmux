@@ -2,7 +2,7 @@ use std::fs;
 
 use aws_lc_rs::signature::{KeyPair as _, ML_DSA_87_SIGNING, PqdsaKeyPair};
 use base64::Engine as _;
-use cmux_signed_envelope::hybrid::{ALG, Partner, SIGNATURE_LEN, key_id as pq_key_id};
+use cmux_signed_envelope::hybrid::{ALG, Partner, SIGNATURE_LEN};
 use ring::signature::{Ed25519KeyPair, KeyPair as _};
 use serde_json::json;
 
@@ -27,12 +27,7 @@ fn team_signed_completion_envelope_arms_ratchet_and_refuses_unsigned_downgrade()
     let keys = vec![(ed_id.clone(), raw_ed)];
     let pq = PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap();
     let pq_raw = pq.public_key().as_ref().to_vec();
-    let partner = Partner {
-        classical_id: ed_id.clone(),
-        id: pq_key_id(&pq_raw),
-        key: pq_raw,
-        required: false,
-    };
+    let partner = Partner::new(ed_id.clone(), pq_raw, false);
     let partners = [partner.clone()];
     let sign_env = |payload: &[u8], with_pq: bool| -> Vec<u8> {
         let mut sigs = vec![json!({
