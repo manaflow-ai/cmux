@@ -719,7 +719,7 @@ final class TabCell {
         }
     }
 
-    private func titleWidth() -> CGFloat {
+    func titleWidth() -> CGFloat {
         let title = displayTitle
         if let measuredTitle, measuredTitle.0 == title { return measuredTitle.1 }
         let width = ceil((title as NSString).size(withAttributes: [.font: titleFont]).width)

@@ -175,9 +175,10 @@ extension TabStripView {
                 cells[id]?.isAudioPressed = true
                 return
             }
-            // The first click selected the tab; the second renames it (the screen bar) or zooms its pane.
+            // The first click selected the tab; the second renames it (the screen bar, or a pane tab's
+            // title: `renamesTitleOnDoubleClick`) or zooms its pane.
             if event.clickCount == 2, Self.selectionClick(event.modifierFlags) == .plain {
-                if renamesOnDoubleClick { beginInlineRename(id) } else { model.send(.toggleZoom(id)) }
+                if renamesOnDoubleClick || renamesTitle(id, at: point) { beginInlineRename(id) } else { model.send(.toggleZoom(id)) }
                 return
             }
             // Select on mouse down; Cmd and Shift add to the selection (`selectOnPress`).

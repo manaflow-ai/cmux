@@ -125,7 +125,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         (stripModel, view) = (views.stripModel, views.view)
         stripModel.intentHandler = { [weak self] intent in self?.handle(intent) }
         stripModel.closeSuccessor = { [weak state] in state?.selection.closeRule.successor(of: $0, old: $1, surviving: $2, shown: $3, groups: $4) } // the window's one close rule
-        view.stripView.contextMenuProvider = { [weak self] target in self?.contextMenu(for: target) }
+        view.stripView.contextMenuProvider = { [weak self] target in self?.contextMenu(for: target) }; view.stripView.renamesTitleOnDoubleClick = { [weak self] in self?.tab($0) != nil } // a title's double-click names a daemon tab (#75253)
         view.stripView.hoverCards = services.hoverCards
         view.stripView.onHoverTab = { [weak self] id in self?.noteHover(id) }
 

@@ -7,6 +7,8 @@ import CmuxNextDesign
 @MainActor final class TabInlineRename {
     private weak var strip: TabStripView?
     var enabledOnDoubleClick = false
+    /// Whether a double-click on tab `id`'s title opens the editor (`TabStripView.renamesTitleOnDoubleClick`).
+    var titleRenames: ((TabID) -> Bool)?
     private(set) var field: NSTextField?
     private var tabID: TabID?
     private var delegate: InlineRenameDelegate?
@@ -81,6 +83,21 @@ extension TabStripView {
         set { inlineRename.enabledOnDoubleClick = newValue }
     }
 
+    /// Whether a double-click on a tab's title opens its editor, on a strip whose double-click
+    /// otherwise zooms the pane (#75253: "im not able to rename my tabs here"). The App answers for
+    /// each tab (one the daemon can name); nil, or false for a tab, keeps the zoom on the title too.
+    public var renamesTitleOnDoubleClick: ((TabID) -> Bool)? {
+        get { inlineRename.titleRenames }
+        set { inlineRename.titleRenames = newValue }
+    }
+
+    /// Whether `point` (strip coordinates) is on tab `id`'s drawn title and that title renames on a double-click.
+    func renamesTitle(_ id: TabID, at point: CGPoint) -> Bool {
+        guard inlineRename.titleRenames?(id) == true, let cell = cells[id], let rect = cell.titleHitRect else { return false }
+        let local = convert(point, to: tabsClip)
+        return rect.contains(CGPoint(x: local.x - cell.frame.minX, y: local.y - cell.frame.minY))
+    }
+
     /// The editor while a rename is open.
     public var inlineRenameField: NSTextField? { inlineRename.field }
     /// Opens the editor over tab `id` (`TabInlineRename.begin`).
@@ -112,5 +129,16 @@ extension TabStripView {
 
     func controlTextDidEndEditing(_ notification: Notification) {
         rename?.commit()
+    }
+}
+
+extension TabCell {
+    /// The drawn title text at the tab's full height, in the cell's coordinates: the text's width,
+    /// not the span it may run to (a short "zsh" in a wide tab leaves the rest of the tab to the zoom);
+    /// nil while it draws no title (an icon-only or crowded tab).
+    var titleHitRect: CGRect? {
+        let frame = titleLayer.frame
+        guard titleLayer.opacity > 0, frame.width > 0 else { return nil }
+        return CGRect(x: frame.minX, y: 0, width: min(titleWidth(), frame.width), height: bounds.height)
     }
 }
