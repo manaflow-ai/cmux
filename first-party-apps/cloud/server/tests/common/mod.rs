@@ -64,6 +64,13 @@ pub struct FakeControlPlane {
     /// Every `cloud.machine.start` answers this refusal (a fault that never
     /// clears).
     start_fault_always: Option<WireError>,
+    /// Fault `http` on any op: its next calls answer these refusals, in order.
+    op_faults: std::collections::HashMap<String, std::collections::VecDeque<WireError>>,
+    /// Every call of an op answers this refusal.
+    op_fault_always: std::collections::HashMap<String, WireError>,
+    /// `vm-lifecycle`: `vm_alpha01` runs and takes a pause, a rename, a
+    /// resize and a delete.
+    lifecycle_any: bool,
     /// The app's answer has this socket instead of [`carrier_socket_of`].
     carrier_socket: Option<std::path::PathBuf>,
 }
@@ -119,12 +126,16 @@ impl FakeControlPlane {
             carrier_socket: None,
             start_faults: std::collections::VecDeque::new(),
             start_fault_always: None,
+            op_faults: std::collections::HashMap::new(),
+            op_fault_always: std::collections::HashMap::new(),
+            lifecycle_any: false,
         };
         for name in names {
             match *name {
                 "vm-get" => fake.get_any = true,
                 "vm-list" => fake.list_two = true,
                 "vm-resume" => fake.start_any = true,
+                "vm-lifecycle" => fake.lifecycle_any = true,
                 "vm-start-not-paused" => fake.start_not_paused = true,
                 "vm-get-unbound" => fake.get_unbound = true,
                 "connect-info-nofs" => fake.connect_info = Some(false),
@@ -204,6 +215,22 @@ impl FakeControlPlane {
         self.start_fault_always = Some(fault);
     }
 
+    /// Fault `http` on `op`: its next calls answer `faults`, one each, in
+    /// order; the fault then clears.
+    pub fn fault_op(&mut self, op: &str, faults: impl IntoIterator<Item = WireError>) {
+        self.op_faults.entry(op.to_owned()).or_default().extend(faults);
+    }
+
+    /// Fault `http` on `op` that never clears.
+    pub fn fault_op_always(&mut self, op: &str, fault: WireError) {
+        self.op_fault_always.insert(op.to_owned(), fault);
+    }
+
+    /// The calls of `op` that reached the backend, in order.
+    pub fn calls_of(&self, op: &str) -> Vec<WireCall> {
+        self.wire.calls.iter().filter(|c| c.op == op).cloned().collect()
+    }
+
     /// The `cloud.machine.start` calls that reached the backend, in order.
     pub fn starts(&self) -> Vec<WireCall> {
         self.wire.calls.iter().filter(|c| c.op == "cloud.machine.start").cloned().collect()
@@ -264,6 +291,25 @@ impl FakeControlPlane {
                 if self.started.iter().any(|s| s == id) { "running" } else { "paused" },
             ),
             ("cloud.machine.get", Some(id)) if self.get_any => link_machine(id, "running"),
+            ("cloud.machine.get", Some(id)) if self.lifecycle_any => link_machine(id, "running"),
+            ("cloud.machine.pause", Some(id)) if self.lifecycle_any => {
+                let mut paused = link_machine(id, "paused");
+                paused["revision"] = json!("2");
+                json!({ "machine": paused })
+            }
+            ("cloud.machine.rename", Some(id)) if self.lifecycle_any => {
+                let mut renamed = link_machine(id, "running");
+                renamed["name"] = call.params["name"].clone();
+                renamed["revision"] = json!("2");
+                json!({ "machine": renamed })
+            }
+            ("cloud.machine.resize", Some(id)) if self.lifecycle_any => {
+                let mut resized = link_machine(id, "running");
+                resized["size"] = call.params["size"].clone();
+                resized["revision"] = json!("2");
+                json!({ "machine": resized })
+            }
+            ("cloud.machine.delete", Some(_)) if self.lifecycle_any => json!({ "deleted": true }),
             ("cloud.machine.start", Some(id)) if self.start_not_paused => {
                 self.started.push(id.to_owned());
                 return Some(WireReply::Error(WireError {
@@ -285,7 +331,15 @@ impl FakeControlPlane {
             }
             _ => return None,
         };
-        let revision = if call.op == "cloud.machine.start" { "2" } else { "1" };
+        let changes = matches!(
+            call.op.as_str(),
+            "cloud.machine.start"
+                | "cloud.machine.pause"
+                | "cloud.machine.rename"
+                | "cloud.machine.resize"
+                | "cloud.machine.delete"
+        );
+        let revision = if changes { "2" } else { "1" };
         Some(WireReply::Result(WireResult {
             value,
             revision: Some(revision.into()),
@@ -309,6 +363,16 @@ impl ControlPlane for FakeControlPlane {
             && call.op == "cloud.machine.start"
             && let Some(fault) =
                 self.start_faults.pop_front().or_else(|| self.start_fault_always.clone())
+        {
+            self.wire.calls.push(call.clone());
+            return Ok(WireReply::Error(fault));
+        }
+        if self.wire.signed_in
+            && let Some(fault) = self
+                .op_faults
+                .get_mut(&call.op)
+                .and_then(std::collections::VecDeque::pop_front)
+                .or_else(|| self.op_fault_always.get(&call.op).cloned())
         {
             self.wire.calls.push(call.clone());
             return Ok(WireReply::Error(fault));
