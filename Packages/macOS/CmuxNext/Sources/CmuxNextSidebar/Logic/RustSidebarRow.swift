@@ -101,7 +101,7 @@ nonisolated struct RustRow: Codable {
     /// `soleRowsAsHeaders`: a group's one row (`SidebarRow.standsForGroup`) sits in its header's slot, so a workspace or
     /// group drag reads it as the group's open header: its upper edge drops before the group, its body into the group.
     /// A tab drop keeps it a workspace row, so a tab still drops into that workspace.
-    static func resolvable(_ rows: [SidebarRow], keepsFoldRows: Bool = false, soleRowsAsHeaders: Bool = true) -> [RustRow] {
+    static func resolvable(_ rows: some Collection<SidebarRow>, keepsFoldRows: Bool = false, soleRowsAsHeaders: Bool = true) -> [RustRow] {
         var resolvable: [RustRow] = []
         var folded: [String] = []
         var itemTops: [String: Double] = [:] // per group, the lowest link, tab or app item row still shown (no drop target, but open)

@@ -137,7 +137,7 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
     /// A block opens at a top-level row and takes the rows that belong to it. A group's block holds its header,
     /// its members, its "Done" and "Show more" rows and every subgroup under it (rows deeper than the top level),
     /// so a parent and its subgroups are one block. A loose workspace's block is its row.
-    static func blocks(of rows: [SidebarRow]) -> [Block] {
+    static func blocks(of rows: some Collection<SidebarRow>) -> [Block] {
         // A group's one row starts its group's block, as its header did (`SidebarLayout+SoleMember`).
         let heads = rows.map { $0.standingHeader ?? $0 }
         guard let answer = call(Wire.Blocks(rows: heads.map(Wire.Row.init)), as: Wire.BlocksReply.self) else { return [] }

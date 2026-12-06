@@ -22,7 +22,7 @@ nonisolated struct SidebarLayoutKeyIndex: Sendable {
     /// Splices kept before the table is built again.
     static let compactAfter = 32
 
-    init(rows: [SidebarRow]) {
+    init<Rows: Collection<SidebarRow>>(rows: Rows) {
         var base: [SidebarRowKey: Int] = [:]
         base.reserveCapacity(rows.count)
         for (i, row) in rows.enumerated() { base[row.key] = i }
@@ -49,7 +49,7 @@ nonisolated struct SidebarLayoutKeyIndex: Sendable {
     }
 
     /// `rows` (already spliced) replaced `removed` rows at `start` with `inserted` (their keys, in order).
-    mutating func splice(start: Int, removed: Int, inserted: [SidebarRowKey], rows: [SidebarRow]) {
+    mutating func splice(start: Int, removed: Int, inserted: [SidebarRowKey], rows: some Collection<SidebarRow>) {
         guard splices.count < Self.compactAfter else { return self = Self(rows: rows) }
         splices.append(Splice(start: start, removed: removed, inserted: inserted.count))
         for (offset, key) in inserted.enumerated() { added[key] = (start + offset, splices.count) }
