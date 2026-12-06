@@ -56,15 +56,41 @@ impl Conn {
             let rows_dropped = self.rows_left_out.swap(0, Ordering::SeqCst);
             let seq_at_hide = was_hidden - 1;
             let cursor_moved = hub.list_cursor().0.saturating_sub(seq_at_hide);
+            // The harness feed's notes held while hidden go now (`watch_note_or_owe`).
+            let owed = std::mem::take(&mut *self.watch_notes_owed.lock_or_recover());
             if self.watch_all.load(Ordering::SeqCst) {
                 *self.sent_rows.lock_or_recover() =
                     session_patch::SentRows::bounded(session_patch::bound(self.raw_text));
                 self.interest.set_watching(true);
+                for note in owed {
+                    harness_admin::watch_note(self, note);
+                }
                 return paused_dropped.saturating_add(rows_dropped).max(cursor_moved);
             }
             return 0;
         }
         self.rows_left_out.swap(0, Ordering::SeqCst)
+    }
+
+    /// A note of the harness feed (`harness_admin::watch_note`) for this watching connection: sent
+    /// now, or, while its page is hidden, held until it shows (`sync_list_hidden_locked`). Held,
+    /// not dropped: `_acpmux/harnesses_changed` is the only word a page gets that a model probe
+    /// changed a list (2026-12-06: Antigravity's Gemini 4 Neon levels never reached a New Tab
+    /// page whose window was covered while the probe ran), and the catch-up `_acpmux/lagged` a
+    /// shown page gets makes it read the chat list again, not the harnesses. Only the latest note
+    /// of each kind is held (`harness_admin::same_note_kind`): each carries the whole state, so a
+    /// page hidden through many changes hears one notice per kind, and a hidden page still wakes
+    /// for none. Checked and held under `subs`' lock, as the show that sends it decides.
+    pub(super) fn watch_note_or_owe(&self, note: Value) {
+        let subs = self.subs.lock_or_recover();
+        if self.is_list_hidden_locked(&subs) {
+            let mut owed = self.watch_notes_owed.lock_or_recover();
+            owed.retain(|held| !harness_admin::same_note_kind(held, &note));
+            owed.push(note);
+            return;
+        }
+        drop(subs);
+        harness_admin::watch_note(self, note);
     }
 
     /// Sends one catch-up `_acpmux/lagged` (`watch: true`, `reason: "hidden"`) when `dropped > 0`.
@@ -110,6 +136,8 @@ impl Conn {
             self.watch_all.store(false, Ordering::SeqCst);
             self.interest.set_watching(false);
             self.rows_left_out.store(0, Ordering::SeqCst);
+            // Off is a pause the page reads the harnesses again after (webviews direct.ts `showChanged`).
+            self.watch_notes_owed.lock_or_recover().clear();
         }
     }
 }

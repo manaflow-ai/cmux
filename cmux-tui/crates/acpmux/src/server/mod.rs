@@ -566,6 +566,10 @@ pub struct Conn {
     /// hidden (`is_list_hidden_locked`): `interest` stops routing watch events and `outbound`
     /// drops any in-flight list notices until the page shows again.
     list_hidden_at: AtomicU64,
+    /// The harness feed's notes (`_acpmux/harnesses_changed`, a model connections or start mode
+    /// change) that came while this watching page was hidden: the latest of each kind, sent when
+    /// it shows (`hidden_list.rs` `watch_note_or_owe`). At most one per kind, never a queue.
+    watch_notes_owed: StdMutex<Vec<Value>>,
     watch_inventory: StdMutex<bool>,
     /// The unix socket peer's audit token, read at accept (macOS); what
     /// `_acpmux/person_enroll` checks. None for WebSocket connections.

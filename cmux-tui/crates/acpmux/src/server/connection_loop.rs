@@ -90,6 +90,7 @@ pub(super) async fn serve_connection_from(
         rows_left_out: AtomicU64::new(0),
         page_hidden: AtomicBool::new(false),
         list_hidden_at: AtomicU64::new(0),
+        watch_notes_owed: StdMutex::default(),
         watch_inventory: StdMutex::new(false),
         peer,
         socket_peer,
