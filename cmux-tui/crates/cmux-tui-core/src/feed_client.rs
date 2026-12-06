@@ -660,6 +660,17 @@ impl FeedClient {
 
     // MARK: GitHub
 
+    /// A workspace, screen or tab name moved: every item's place (its workspace
+    /// and tab names) may have changed, so readers read the whole view at once
+    /// (an event without ids) instead of waiting for the next item change.
+    pub fn places_changed(&self) {
+        let shown = {
+            let state = self.inner.lock();
+            FeedEvent::View { revision: state.mirror.revision(), changed: Vec::new() }
+        };
+        self.inner.emit(vec![shown]);
+    }
+
     /// `feed.github.configure`.
     pub fn configure_github(&self, config: GitHubConfig) -> GitHubConfig {
         self.ensure_started();

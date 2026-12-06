@@ -260,6 +260,12 @@ export class HistoryStore {
       this.readWhenShown();
       return;
     }
+    if (kinds.includes("renamed")) {
+      // A rename shows at once: it skips the gap and takes the changes waiting in it.
+      this.clearChangeTimer();
+      this.changeReadNow();
+      return;
+    }
     if (this.changeTimer !== undefined) return;
     const gap = this.options.changeReadGapMs ?? CHANGE_READ_GAP_MS;
     const wait = this.lastChangeRead + gap - this.now();

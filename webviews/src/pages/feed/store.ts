@@ -128,8 +128,9 @@ export class FeedStore {
    * it lands is whole, so a delta read never fills from a view for other params. */
   private wholeWanted = true;
   /** When the last whole read was sent. An item's place (its workspace and tab names) can move with
-   * no `feed-view-changed` naming it (a tab or workspace renamed), so a delta read past
-   * `WHOLE_READ_MAX_AGE_MS` of it reads whole: a rename shows by the next change after that. */
+   * no `feed-view-changed` naming it, so a delta read past `WHOLE_READ_MAX_AGE_MS` of it reads
+   * whole. A rename itself sends a change without ids (the daemon's `places_changed`), which reads
+   * whole at once, so the age is only a backstop. */
   private lastWholeAt = Number.NEGATIVE_INFINITY;
   /** Each report's last reply that was not sent: sent again, it keeps its id. */
   private readonly unsent = new Map<string, ReportReply>();

@@ -102,6 +102,19 @@ test("a burst of history-changed reads once now and once after the gap", async (
   stop();
 });
 
+test("a rename reads at once, even inside the gap after another read", async () => {
+  const { client, stop } = await openHistory(60_000);
+  client.emit(CHANGED, { revision: 1, kinds: ["agent"] });
+  await settle();
+  client.emit(CHANGED, { revision: 2, kinds: ["agent"] });
+  await settle();
+  expect(client.count(LIST).calls, "a plain change inside the gap waits").toBe(1);
+  client.emit(CHANGED, { revision: 3, kinds: ["agent", "renamed"] });
+  await settle();
+  expect(client.count(LIST).calls, "the rename reads in the same tick, without waiting out the gap").toBe(2);
+  stop();
+});
+
 test("a feed-view-changed with ids reads only those items in full", async () => {
   const daemon = new FeedDaemon(2000);
   const client = new CountingPageClient(daemon.answer);
