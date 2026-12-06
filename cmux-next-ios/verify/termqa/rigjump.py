@@ -3,7 +3,7 @@
     python3 rigjump.py TAG [--trips 4] [--flings 14] [--no-loop]
 
 Types the slow GEN loop on the phone (unless --no-loop), then per trip: flings up
---flings times, waits for the page to settle, taps Scroll to bottom, and waits. The
+--flings times, waits for the page to settle, taps Jump to bottom, and waits. The
 whole run is recorded; motion.py reports black frames and flashes at 60 fps, and the
 log lines for the jumps are kept in artifacts/<TAG>.log.
 """
@@ -37,7 +37,7 @@ def main():
             time.sleep(0.35)
         time.sleep(2.5)  # the last fling settles
         taps.append(time.time())
-        s.tap_q(label="Scroll to bottom", timeout=5)
+        s.tap_q(label="Jump to bottom", timeout=5)
         time.sleep(2.5)  # the jump lands and follows
     t_start = json.load(open(os.path.expanduser("~/cmux-next-ios-e2e/termqa-state.json")))["rec"]["t0"]
     rec_stop()

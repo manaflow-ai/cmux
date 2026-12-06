@@ -312,7 +312,7 @@ extension WorkspaceTabsSource {
                 ? [TabsKitMenuItem(title: Self.restartShellTitle, systemImage: "arrow.counterclockwise") { [weak self] in
                     Task { await self?.restartShell(tab.id) }
                 }] : []
-            // Files and Links, Paste, Find, Clear, Scroll to Bottom | Copy Directory | chats,
+            // Files and Links, Find, Clear, Select Text, Send Text, Scroll to Top | Copy Directory | chats,
             // Panes and Screens, edit rows | the close rows: no
             // "All Workspaces" (Back leaves the workspace; design/terminal P1). Show Chat / Show
             // Terminal leads on half of a pair, as the Mac's tab right-click leads with Toggle.

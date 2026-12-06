@@ -934,6 +934,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         let model = host(for: tab, in: workspace).model
         // The keyboard toggle and ^C live on the key bar, and Back leaves
         // the workspace, so the menu does not repeat them (design/terminal P1).
+        // Nor Paste (the key row's Paste key and the composer's + menu), Select All
+        // (the edit menu of a selection) or Scroll to Bottom (the Jump to bottom
+        // pill, shown exactly when it applied): one place each (redundant-UI surfaces-04).
         var actions: [TerminalTabAction] = []
         // A Mac terminal: who shows it, the size each asks for, and the Mac's sizing policy.
         if let live = model.session as? DaemonTerminalSession, let macID = hostMacs[tab.id], let show = showConnectedDevices {
@@ -941,7 +944,6 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         }
         return actions + [
             TerminalTabAction(title: "Files and Links", systemImage: "folder") { model.showFilesAndLinks() },
-            TerminalTabAction(title: "Paste", systemImage: "doc.on.clipboard") { model.paste() },
             TerminalTabAction(title: "Find…", systemImage: "magnifyingglass") { model.showFind() },
             // The Mac's Clear Screen and Scrollback: the Mac clears the terminal, scrollback
             // included, on the Mac and every phone (`clear-history`), not a Ctrl-L to the shell.
@@ -953,12 +955,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             TerminalTabAction(title: "Select Text…", systemImage: "character.cursor.ibeam", isEnabled: model.canSelectText) {
                 model.selectText()
             },
-            TerminalTabAction(title: "Select All", systemImage: "selection.pin.in.out") { model.selectAll() },
             TerminalTabAction(title: "Send Text…", systemImage: "text.cursor", isEnabled: model.connectionState.isAttached) {
                 model.showSendText()
             },
             TerminalTabAction(title: "Scroll to Top", systemImage: "arrow.up.to.line", isEnabled: !model.isTUI) { model.scrollToTop() },
-            TerminalTabAction(title: "Scroll to Bottom", systemImage: "arrow.down.to.line", isEnabled: model.isScrolledUp) { model.scrollToBottom() },
         ]
     }
 

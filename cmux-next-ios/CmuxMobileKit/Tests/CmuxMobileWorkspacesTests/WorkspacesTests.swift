@@ -893,7 +893,7 @@ import SwiftUI
     func focusInput(for tab: WorkspaceTab, in workspace: Workspace) { focused.append(tab.id) }
     func actions(for tab: WorkspaceTab, in workspace: Workspace) -> [TerminalTabAction] {
         [TerminalTabAction(title: "Files and Links", systemImage: "folder") { self.performed.append("files") },
-         TerminalTabAction(title: "Paste", systemImage: "doc.on.clipboard") { self.performed.append("paste") }]
+         TerminalTabAction(title: "Find…", systemImage: "magnifyingglass") { self.performed.append("find") }]
     }
 }
 
@@ -904,12 +904,12 @@ import SwiftUI
         let source = WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", terminal: content)
         let kit = try #require(source.tabs.first { $0.id == "t-zsh" })
         let groups = source.pageMenu(for: kit)
-        #expect(groups.first?.map(\.title) == ["Files and Links", "Paste"])
+        #expect(groups.first?.map(\.title) == ["Files and Links", "Find…"])
         // Design/terminal P1: Back leaves the workspace, so no "All Workspaces". Command Palette…
         // (#32570) leads the layout group, which has no Panes, Screens or Send Message here, and
         // ends with the Copy rows (the mock tab has the Mac's ids; copying needs no edit rights);
         // Reveal in Workspaces List (the Mac's Reveal Workspace in Sidebar) has its own group.
-        #expect(groups.map { $0.map(\.title) } == [["Files and Links", "Paste"], ["Copy Directory"],
+        #expect(groups.map { $0.map(\.title) } == [["Files and Links", "Find…"], ["Copy Directory"],
                                                     ["Command Palette…", "Copy Tab Link", "Copy Tab ID", "Copy Pane Link", "Copy Pane ID", "Copy IDs"],
                                                     ["Reveal in Workspaces List"], ["Close Tab"]])
         groups.first?.first?.action()

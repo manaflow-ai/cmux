@@ -173,15 +173,16 @@ def copymode(j, label):
 
 
 def termtools(j, label):
-    """Select All (copies the scrollback), Send Text… (types on the Mac, no Return) and
-    Scroll to Top (the first rows show) from the page menu."""
+    """Select All (copies the scrollback; from a selection's edit menu, the page menu no longer
+    repeats it: redundant-UI surfaces-04), Send Text… (types on the Mac, no Return) and Scroll to
+    Top (the first rows show) from the page menu."""
     stamp = time.strftime("%H%M%S")
     name, surface = seed_terminal("tools", f"for i in $(seq 1 200); do echo row-$i-{stamp}; done")
     t.open_ws(j, name)
     j.sim.ocr_find(f"row-200-{stamp}", timeout=25)
     rows = menu_rows(j)
     pq.shot(f"termtools-{label}-menu")
-    want = ["Select All", "Send Text…", "Scroll to Top"]
+    want = ["Send Text…", "Scroll to Top"]
     if label == "before":
         close_menu(j)
         return {"page_menu": rows, "present": [w for w in want if w in rows]}
@@ -192,10 +193,16 @@ def termtools(j, label):
     top = j.sim.ocr_find(f"row-1-{stamp}", timeout=6)
     pq.shot(f"termtools-{label}-top")
     out["scroll_to_top_shows_row_1"] = bool(top)
-    # Select All, then Copy in the edit menu.
+    # Select All from a selection's edit menu (a hold on a row), then Copy in the edit menu.
     clear_pasteboard()
-    menu_rows(j)
-    tap_menu(j, "Select All")
+    row = j.sim.ocr_find(f"row-1-{stamp}", timeout=6)
+    check(row, "no first row to hold")
+    x, y, w, h, _ = row[0]
+    j.sim.long_press(x + w / 2, y + h / 2, 1.0)
+    time.sleep(1.0)
+    every = j.sim.wait(label="Select All", timeout=5)
+    check(every, "no Select All in the edit menu")
+    j.sim.tap_el(every)
     pq.shot(f"termtools-{label}-select-all")
     copy = j.sim.wait(label="Copy", timeout=5)
     check(copy, "no Copy in the edit menu after Select All")

@@ -346,7 +346,7 @@ class TV:
             res["scrollback_flicks"] = flicks
             sim.shot(os.path.basename(d) + "-scrollback")
             # Back to the bottom.
-            jump = sim.find(label="Scroll to bottom")
+            jump = sim.find(label="Jump to bottom")
             if jump:
                 sim.tap_el(jump[0]); time.sleep(1.0)
         finally:

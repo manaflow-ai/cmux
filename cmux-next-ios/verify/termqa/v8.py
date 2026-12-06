@@ -68,7 +68,7 @@ def ids(rows, pat=r"(HIST|GEN|ROW)-?(\d+)"):
 
 def jump_button():
     s = tq.Sim(U)
-    e = s.find(label="Scroll to bottom")
+    e = s.find(label="Jump to bottom")
     return e[0] if e else None
 
 

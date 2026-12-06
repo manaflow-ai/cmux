@@ -31,7 +31,9 @@ struct TerminalJumpToBottomRow: View {
                         .glassSurface(in: .rect(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
                 }
                 .buttonStyle(.cmuxPressFill)
-                .accessibilityLabel("Scroll to bottom")
+                // The name it shows (Voice Control taps it by that name), the agent
+                // chat's pill and Settings > Terminal > Jump to Bottom Button use.
+                .accessibilityLabel("Jump to bottom")
                 .accessibilityIdentifier("terminal.jumpToBottom")
                 .padding(.bottom, TerminalDockMetrics.keyRowGap)
                 .frame(maxWidth: .infinity, alignment: .center)
