@@ -23,7 +23,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -52,10 +52,52 @@ unsafe extern "C" {
     ) -> libc::c_int;
 }
 
-fn sandboxed(pid: u32) -> bool {
+/// Returns `sandbox_check` raw status: 1 = sandboxed, 0 = unsandboxed, -1 = error.
+fn sandbox_status(pid: u32) -> libc::c_int {
     // SAFETY: a null operation with SANDBOX_FILTER_NONE (0) asks only
     // whether the process is sandboxed.
-    unsafe { sandbox_check(pid as libc::pid_t, std::ptr::null(), 0) == 1 }
+    unsafe { sandbox_check(pid as libc::pid_t, std::ptr::null(), 0) }
+}
+
+struct TempDirGuard(PathBuf);
+
+impl TempDirGuard {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct ChildGuard {
+    child: Option<Child>,
+}
+
+impl ChildGuard {
+    fn new(child: Child) -> Self {
+        Self { child: Some(child) }
+    }
+
+    fn id(&self) -> u32 {
+        self.child.as_ref().expect("child already taken").id()
+    }
+
+    fn take(&mut self) -> Child {
+        self.child.take().expect("child already taken")
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 type Seen = Arc<(Mutex<Vec<String>>, Condvar)>;
@@ -143,19 +185,18 @@ fn process_type(args: &str) -> Option<&str> {
     args.split_whitespace().find_map(|a| a.strip_prefix("--type="))
 }
 
-fn fresh_dir(name: &str) -> PathBuf {
+fn fresh_dir(name: &str) -> TempDirGuard {
     let dir = std::env::temp_dir().join(format!("rb-sandbox-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    TempDirGuard(dir)
 }
 
 #[test]
 fn the_standalone_hosts_helpers_run_sandboxed_and_pages_still_load_and_paint() {
     let dir = fresh_dir("standalone");
-    let host = bundle(&dir);
-    check_sandboxed_host(&host, &dir);
-    let _ = std::fs::remove_dir_all(&dir);
+    let host = bundle(dir.path());
+    check_sandboxed_host(&host, dir.path());
 }
 
 #[test]
@@ -171,11 +212,20 @@ fn the_embedded_hosts_small_helper_runs_sandboxed_through_the_shared_framework()
         .arg(repo.join("scripts/cmux-next/cef-cache-root.sh"))
         .output()
         .expect("cef-cache-root.sh");
-    let cache = PathBuf::from(String::from_utf8_lossy(&root.stdout).trim()).join("shim");
+    assert!(
+        root.status.success(),
+        "cef-cache-root.sh failed: {}",
+        String::from_utf8_lossy(&root.stderr)
+    );
+    let root_path = String::from_utf8_lossy(&root.stdout).trim().to_string();
+    assert!(!root_path.is_empty(), "cef-cache-root.sh returned an empty cache root");
+    let cache = PathBuf::from(root_path).join("shim");
+    let arch = if cfg!(target_arch = "x86_64") { "x86_64" } else { "arm64" };
     let built = Command::new("/bin/bash")
         .arg(repo.join("scripts/cmux-next/build-cef-shim.sh"))
         .arg(&cef)
         .arg(&cache)
+        .env("CMUX_CEF_ARCH", arch)
         .output()
         .expect("build-cef-shim.sh");
     assert!(
@@ -189,10 +239,10 @@ fn the_embedded_hosts_small_helper_runs_sandboxed_through_the_shared_framework()
 
     // A re-signed framework copy (bundle() makes one), moved to the outer
     // app; the host app links it as embed-remote-browser-host.sh does.
-    let standalone = bundle(&dir);
+    let standalone = bundle(dir.path());
     let fw = "Chromium Embedded Framework.framework";
     let standalone_fw = standalone.parent().unwrap().parent().unwrap().join("Frameworks").join(fw);
-    let outer = dir.join("Outer.app");
+    let outer = dir.path().join("Outer.app");
     // affected-reads: scripts/cmux-next/remote-browser-host-layout.sh
     let script = r#"set -euo pipefail
 source "$1/scripts/cmux-next/remote-browser-host-layout.sh"
@@ -217,7 +267,7 @@ rbh_sign "$host" - 2>/dev/null
     let host = outer.join(
         "Contents/Helpers/cmux-remote-browser-host.app/Contents/MacOS/cmux-remote-browser-host",
     );
-    let procs = check_sandboxed_host(&host, &dir);
+    let procs = check_sandboxed_host(&host, dir.path());
     // The renderer ran the small helper, not a copy of the host.
     let name = "cmux-remote-browser-host Helper (Renderer)";
     let renderer = procs.iter().find(|(_, a)| process_type(a) == Some("renderer")).unwrap();
@@ -230,7 +280,6 @@ rbh_sign "$host" - 2>/dev/null
     let has = |bytes: &[u8]| bytes.windows(17).any(|w| w == b"RbShimApplication");
     assert!(has(&std::fs::read(env!("CARGO_BIN_EXE_cmux-remote-browser-host")).unwrap()));
     assert!(!has(&ran), "{name} is a copy of the host binary, not cmux-rb-host-helper");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Serves a page from `host`, checks it loads, runs and paints, and that its
@@ -240,31 +289,41 @@ fn check_sandboxed_host(host: &Path, dir: &Path) -> Vec<(u32, String)> {
     let port = serve_pages(seen.clone());
     let url = format!("http://127.0.0.1:{port}/page");
     let secret = "rb-sandbox-test-secret-0123456789abcdef";
-    let mut child = Command::new(host)
+    let mut raw_child = Command::new(host)
         .args(["--serve", "--lifeline", "--listen", "127.0.0.1:0", "--url", &url])
         .env("CMUX_RB_CACHE_DIR", dir.join("cache"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .expect("host");
-    let mut stdin = child.stdin.take().unwrap();
+    let mut stdin = raw_child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(raw_child.stdout.take().unwrap());
+    let mut child = ChildGuard::new(raw_child);
     writeln!(stdin, "{secret}").unwrap();
     stdin.flush().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    let addr: SocketAddr = loop {
-        let mut line = String::new();
-        assert!(stdout.read_line(&mut line).unwrap_or(0) > 0, "the host quit before listening");
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line)
-            && let Some(a) = v["listening"].as_str()
-        {
-            break a.parse().expect("listening address");
-        }
-    };
-    // Keep reading the host's stdout so it never blocks on a full pipe.
+    let (addr_tx, addr_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut sink = Vec::new();
-        let _ = stdout.read_to_end(&mut sink);
+        loop {
+            let mut line = String::new();
+            if stdout.read_line(&mut line).unwrap_or(0) == 0 {
+                let _ = addr_tx.send(Err("the host quit before listening".to_string()));
+                return;
+            }
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line)
+                && let Some(a) = v["listening"].as_str()
+            {
+                let _ = addr_tx.send(a.parse::<SocketAddr>().map_err(|e| format!("bad listening address {a}: {e}")));
+                // Keep draining stdout so the host never blocks on a full pipe.
+                let mut sink = Vec::new();
+                let _ = stdout.read_to_end(&mut sink);
+                return;
+            }
+        }
     });
+    let addr: SocketAddr = addr_rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("timed out waiting 30s for the host to print its listening address")
+        .expect("host listening address");
 
     // The tab exists once a viewer opens it: frames prove the GPU process
     // paints under its sandbox.
@@ -287,9 +346,9 @@ fn check_sandboxed_host(host: &Path, dir: &Path) -> Vec<(u32, String)> {
     for (pid, args) in &procs {
         let kind = process_type(args).unwrap_or("browser");
         let seatbelt = args.contains("--seatbelt-client=");
+        let status = sandbox_status(*pid);
         eprintln!(
-            "pid {pid} type={kind} seatbelt_client={seatbelt} sandbox_check={}",
-            sandboxed(*pid)
+            "pid {pid} type={kind} seatbelt_client={seatbelt} sandbox_check={status}"
         );
         for weak in WEAKENING {
             assert!(
@@ -299,9 +358,10 @@ fn check_sandboxed_host(host: &Path, dir: &Path) -> Vec<(u32, String)> {
         }
     }
     let browser = procs.iter().find(|(pid, _)| *pid == child.id()).expect("the host process");
-    assert!(
-        !sandboxed(browser.0),
-        "sandbox_check calls the unsandboxed browser process sandboxed: it proves nothing"
+    assert_eq!(
+        sandbox_status(browser.0),
+        0,
+        "sandbox_check did not report 0 for the unsandboxed browser process: it proves nothing"
     );
     for kind in ["renderer", "gpu-process"] {
         let of_kind: Vec<_> = procs.iter().filter(|(_, a)| process_type(a) == Some(kind)).collect();
@@ -311,16 +371,30 @@ fn check_sandboxed_host(host: &Path, dir: &Path) -> Vec<(u32, String)> {
                 args.contains("--seatbelt-client="),
                 "{kind} {pid} has no --seatbelt-client: {args}"
             );
-            assert!(sandboxed(*pid), "{kind} {pid} is not sandboxed (sandbox_check)");
+            assert_eq!(
+                sandbox_status(*pid),
+                1,
+                "{kind} {pid} is not sandboxed (sandbox_check != 1)"
+            );
+        }
+    }
+    for (pid, args) in &procs {
+        if process_type(args) == Some("utility") && args.contains("--seatbelt-client=") {
+            assert_eq!(
+                sandbox_status(*pid),
+                1,
+                "utility {pid} with --seatbelt-client is not sandboxed (sandbox_check != 1): {args}"
+            );
         }
     }
 
     // The lifeline: end of stdin quits the host and its helpers.
     drop(stdin);
-    let pid = child.id();
+    let mut raw = child.take();
+    let pid = raw.id();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(child.wait());
+        let _ = tx.send(raw.wait());
     });
     if rx.recv_timeout(Duration::from_secs(30)).is_err() {
         // SAFETY: our own child, still unreaped (its waiter has not returned).

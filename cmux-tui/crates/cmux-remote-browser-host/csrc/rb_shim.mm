@@ -8,6 +8,8 @@
 #import <Cocoa/Cocoa.h>
 
 #include <dlfcn.h>
+#include <limits.h>
+#include <stdlib.h>
 
 #include <cstring>
 #include <strings.h>
@@ -112,6 +114,25 @@ struct Rp {
                                    const int*),
                           void*) = nullptr;
 } g_rp;
+
+// Resolves symlinks to a kernel-canonical path via POSIX realpath(3).
+// Unlike NSString's -stringByResolvingSymlinksInPath, realpath preserves the
+// /private prefix under /tmp and /var/tmp, which macOS Seatbelt subpath rules
+// require. Returns empty on nil/unresolvable input.
+std::string CanonicalPath(NSString* ns_path) {
+  if (!ns_path) {
+    return "";
+  }
+  const char* raw = [ns_path fileSystemRepresentation];
+  if (!raw || raw[0] == '\0') {
+    return "";
+  }
+  char resolved[PATH_MAX];
+  if (!realpath(raw, resolved)) {
+    return "";
+  }
+  return std::string(resolved);
+}
 
 bool BindRp(const std::string& framework_binary) {
   void* image = dlopen(framework_binary.c_str(), RTLD_NOLOAD | RTLD_LAZY);
@@ -789,7 +810,10 @@ int rb_shim_run(int argc,
   if (!loader.LoadInMain()) {
     return 1;
   }
-  CefMainArgs main_args(argc, argv);
+  // Do not forward the host process's raw argv into Chromium (matches
+  // shim_process.mm and browser_host_main.mm); OnBeforeCommandLineProcessing
+  // supplies every Chromium switch through cmux_shim::ApplySwitches.
+  CefMainArgs main_args(0, nullptr);
   if (!callbacks || !cache_dir) {
     return 2;
   }
@@ -800,12 +824,21 @@ int rb_shim_run(int argc,
     // A background app: no Dock icon, no menu bar (the server's console
     // belongs to whoever sits there).
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-    NSString* framework_bundle = [[[NSBundle mainBundle] privateFrameworksPath]
+    NSString* bundle_path = [[NSBundle mainBundle] bundlePath];
+    NSString* private_frameworks = [[NSBundle mainBundle] privateFrameworksPath];
+    if (!bundle_path || !private_frameworks) {
+      return 3;
+    }
+    const std::string main_bundle_real = CanonicalPath(bundle_path);
+    NSString* framework_bundle = [private_frameworks
         stringByAppendingPathComponent:@"Chromium Embedded Framework.framework"];
-    NSString* framework_bundle_real = [framework_bundle stringByResolvingSymlinksInPath];
-    NSString* framework = [framework_bundle_real
-        stringByAppendingPathComponent:@"Chromium Embedded Framework"];
-    if (!BindRp(framework.UTF8String)) {
+    const std::string framework_bundle_real = CanonicalPath(framework_bundle);
+    if (main_bundle_real.empty() || framework_bundle_real.empty()) {
+      return 3;
+    }
+    const std::string framework_binary =
+        framework_bundle_real + "/Chromium Embedded Framework";
+    if (!BindRp(framework_binary)) {
       return 3;  // Not a remote presentation framework (API < 19).
     }
     CefSettings settings;
@@ -821,13 +854,12 @@ int rb_shim_run(int argc,
     // path. A DEV cmux-next app embeds the host at
     // Contents/Helpers/cmux-remote-browser-host.app, so without this CEF looks
     // for the host's helper apps in the outer app and every child process
-    // fails to launch. Pass the canonical framework bundle path too so CEF's
-    // macOS Seatbelt FRAMEWORK_PATH rule (API 44) grants child processes
-    // read-only access when the framework is symlinked into the outer app.
-    CefString(&settings.main_bundle_path) =
-        std::string([[[NSBundle mainBundle] bundlePath] UTF8String]);
-    CefString(&settings.framework_dir_path) =
-        std::string([framework_bundle_real UTF8String]);
+    // fails to launch. Pass canonical paths for both the main bundle and the
+    // framework bundle so CEF's macOS Seatbelt FRAMEWORK_PATH rule (API 44)
+    // grants child processes read-only access when the framework is symlinked
+    // into the outer app (including under /private/tmp).
+    CefString(&settings.main_bundle_path) = main_bundle_real;
+    CefString(&settings.framework_dir_path) = framework_bundle_real;
     CefRefPtr<App> app(new App());
     if (!CefInitialize(main_args, settings, app, nullptr)) {
       return 4;

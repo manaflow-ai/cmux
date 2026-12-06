@@ -48,7 +48,7 @@ CEF_INCLUDE = re.compile(r'#\s*include\s+"include/(cef_|wrapper/cef_|internal/ce
 
 
 def strip_comments(text):
-    """C and C++ comments out, string literals kept, line count kept."""
+    """Strip C/C++ comments and blank string/char literal bodies, preserving line count."""
     out = []
     i = 0
     n = len(text)
@@ -62,12 +62,33 @@ def strip_comments(text):
             j = n if j < 0 else j + 2
             out.append("\n" * text.count("\n", i, j))
             i = j
+        elif c == "R" and i + 1 < n and text[i + 1] == '"':
+            # C++ raw string literal: R"delim(...)delim"
+            open_paren = text.find("(", i + 2)
+            if open_paren >= 0 and "\n" not in text[i + 2 : open_paren] and ")" not in text[i + 2 : open_paren]:
+                delim = text[i + 2 : open_paren]
+                end_seq = ")" + delim + '"'
+                end = text.find(end_seq, open_paren + 1)
+                j = n if end < 0 else end + len(end_seq)
+                out.append('""' + "\n" * text.count("\n", i, j))
+                i = j
+                continue
+            out.append(c)
+            i += 1
         elif c == '"':
             j = i + 1
             while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            out.append(text[i : j + 1])
-            i = j + 1
+                j += 2 if text[j] == "\\" and j + 1 < n else 1
+            end = min(j + 1, n)
+            out.append('""' + "\n" * text.count("\n", i, end))
+            i = end
+        elif c == "'":
+            j = i + 1
+            while j < n and text[j] != "'":
+                j += 2 if text[j] == "\\" and j + 1 < n else 1
+            end = min(j + 1, n)
+            out.append("''" + "\n" * text.count("\n", i, end))
+            i = end
         else:
             out.append(c)
             i += 1
@@ -169,6 +190,13 @@ class CefSandboxGuardTest(unittest.TestCase):
             "ApplySwitches(command_line, {\"no-first-run\"});\n"
         )
         self.assertEqual(problems("x/helper.mm", helper), [])
+        # String/char literals mentioning forbidden identifiers must not false-positive.
+        literals = (
+            "char q = '\"';\n"
+            'const char* log = "AppendSwitch(no-sandbox) CefInitialize()";\n'
+            'const char* raw = R"doc(no_sandbox = true; AppendSwitch("x");)doc";\n'
+        )
+        self.assertEqual(problems("x/literals.mm", literals), [])
         self.assertEqual(problems("x/browser.mm", browser), [])
         self.assertEqual(problems(SWITCH_WRITER, 'c->AppendSwitch(s.name);'), [])
 
