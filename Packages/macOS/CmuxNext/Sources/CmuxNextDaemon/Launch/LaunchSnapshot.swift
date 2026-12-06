@@ -145,7 +145,8 @@ public struct LaunchSnapshot: Sendable {
     /// daemon.start(..., launchSnapshot: await snapshot.value)
     /// ```
     public static func readAtLaunch(work: BackgroundWork, build: BuildIdentity) -> Task<LaunchSnapshotRead, Never> {
-        readAtLaunch(work: work) { DaemonLauncher.appNames(build: build) }
+        CmuxDaemonV2Bridge.startSideBySideIfEnabled(resources: Bundle.main.resourceURL, work: work)
+        return readAtLaunch(work: work) { DaemonLauncher.appNames(build: build) }
     }
 
     /// ``readAtLaunch(work:build:)`` for the session `names` gives (called on the lane thread).
