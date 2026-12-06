@@ -99,7 +99,7 @@ mod chat_folder;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
 use chat_folder::{ChatFolderFault, chat_folder_fault, repair_writable};
 pub(super) mod hint;
-mod owner_phone_app;
+pub(super) mod owner_phone_app;
 mod peer_folder;
 pub(super) use hint::POLICY_REFUSED;
 pub(super) use hint::check;
