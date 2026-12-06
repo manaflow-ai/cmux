@@ -306,6 +306,24 @@ fn shipped_partners_match_web_update_keys() {
     assert_eq!(shipped, from_json, "hybrid::PARTNERS must equal web-update-keys.json");
 }
 
+/// The shipped partner is the public half of the production key: a signature that key made when it
+/// was minted (tests/fixtures/production_ml_dsa_87_partner.json) verifies, and a changed message does not.
+#[test]
+fn the_shipped_partner_verifies_the_production_keys_signature() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/production_ml_dsa_87_partner.json")).unwrap();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let signature = b64.decode(fixture["signature"].as_str().unwrap()).unwrap();
+    let message = fixture["message"].as_str().unwrap().as_bytes();
+    let partner = partners()
+        .into_iter()
+        .find(|p| p.id == fixture["key_id"].as_str().unwrap())
+        .expect("hybrid::PARTNERS names the production ML-DSA-87 key");
+    assert_eq!(partner.classical_id, fixture["classical_id"].as_str().unwrap());
+    assert!(verify(&partner.key, message, &signature));
+    assert!(!verify(&partner.key, b"another message", &signature));
+}
+
 #[test]
 fn parse_partners_json_fails_closed_on_malformed_entries() {
     let signer = Signer::new();
