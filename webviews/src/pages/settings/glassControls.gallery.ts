@@ -5,16 +5,16 @@
 import { settingsPageEntry, type SettingsPageVariant } from "../../gallery/format";
 import { GLASS_CONTROLS_KEY } from "./glassControls";
 
-function variant(section: string, on: boolean, note: string, focus?: string): SettingsPageVariant {
+function variant(section: string, on: boolean, note: string, focus?: string, extra: Record<string, unknown> = {}): SettingsPageVariant {
   return {
     section,
     ...(focus ? { focus } : {}),
-    options: { values: on ? { [GLASS_CONTROLS_KEY]: true } : {} },
+    options: { values: { ...extra, ...(on ? { [GLASS_CONTROLS_KEY]: true } : {}) } },
     note,
     play: async (ctx) => {
       await ctx.waitFor(() =>
         on
-          ? ctx.document.querySelector(".settings[data-glass-controls] .ui-switch")
+          ? ctx.document.querySelector(".settings[data-glass-controls] .glisse-switch")
           : ctx.document.querySelector(".settings:not([data-glass-controls]) .ui-switch"),
       );
     },
@@ -26,7 +26,7 @@ export default settingsPageEntry({
   title: "Glass Controls: switch and slider knobs drawn as glass",
   area: "Settings",
   height: 760,
-  covers: ["page:cmux.settings", "pages/settings/glassControls.css", "pages/settings/glassControls.ts"],
+  covers: ["page:cmux.settings", "pages/settings/glassControls.css", "pages/settings/glassControls.ts", "pages/settings/glisseControls.tsx"],
   variants: {
     "switches-off": variant(
       "experimental",
@@ -45,6 +45,13 @@ export default settingsPageEntry({
       "appearance",
       true,
       "On: the slider knobs are glass over the filled track; switches on the same page match.",
+    ),
+    "opacity-slider-on": variant(
+      "appearance",
+      true,
+      "On, with a background picture: the Opacity slider is a Glisse slider; press and drag its knob to see the glass.",
+      "appearance.backgroundOpacity",
+      { "appearance.background": "starryNight", "appearance.backgroundOpacity": 0.6 },
     ),
   },
 });
