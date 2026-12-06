@@ -1,0 +1,74 @@
+{
+  "about": "The feedback tracker's HTTP contract that /api/feedback calls directly with fetch (no vendor client package). Recorded 2026-12-04 from the tracker's public API docs. No real key: the test uses a placeholder.",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer <server key>"
+    },
+    "bodyKeys": ["body", "domain", "maskSecrets", "meta", "title", "type"],
+    "types": ["bug", "feature_request", "feedback"]
+  },
+  "responses": [
+    {
+      "status": 201,
+      "body": { "id": "22455351-9662-4bf9-b5bb-169695503eed", "similarCount": 0 },
+      "expect": { "kind": "sent", "id": "22455351-9662-4bf9-b5bb-169695503eed", "similarCount": 0 },
+      "logs": false
+    },
+    {
+      "status": 201,
+      "body": { "similarCount": 3 },
+      "expect": { "kind": "unavailable" },
+      "logs": true
+    },
+    {
+      "status": 400,
+      "body": { "error": "possible_secret", "message": "report appears to contain a secret", "detected": ["api_key"] },
+      "expect": { "kind": "rejected", "error": "possible_secret", "message": "report appears to contain a secret" },
+      "logs": false
+    },
+    {
+      "status": 400,
+      "body": { "error": "invalid_request", "message": "title: title must be 8-200 characters" },
+      "expect": { "kind": "rejected", "error": "invalid_request", "message": "title: title must be 8-200 characters" },
+      "logs": false
+    },
+    {
+      "status": 400,
+      "body": { "error": "something_new", "message": "an error this client does not know" },
+      "expect": { "kind": "unavailable" },
+      "logs": true
+    },
+    {
+      "status": 401,
+      "body": { "error": "invalid_api_key", "message": "invalid API key" },
+      "expect": { "kind": "unavailable" },
+      "logs": true
+    },
+    {
+      "status": 403,
+      "body": { "error": "forbidden", "message": "domain does not belong to this org" },
+      "expect": { "kind": "unavailable" },
+      "logs": true
+    },
+    {
+      "status": 429,
+      "body": { "error": "rate_limited", "message": "too many reports", "retryAfterSeconds": 30 },
+      "expect": { "kind": "rate_limited", "retryAfterSeconds": 30 },
+      "logs": false
+    },
+    {
+      "status": 429,
+      "body": { "error": "rate_limited", "message": "too many reports" },
+      "expect": { "kind": "rate_limited" },
+      "logs": false
+    },
+    {
+      "status": 502,
+      "body": "<html>bad gateway</html>",
+      "expect": { "kind": "unavailable" },
+      "logs": true
+    }
+  ]
+}
