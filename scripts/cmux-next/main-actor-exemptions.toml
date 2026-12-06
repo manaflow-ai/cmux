@@ -121,25 +121,6 @@ reason = "one DevTools Runtime.getHeapUsage reply, two numbers ({usedSize, total
 bound = "unmeasured"
 
 [[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Engine/BrowserTab+DesignMode.swift"
-site = "let data = (try? JSONSerialization.data(withJSONObject: numbers, options: [.sortedKeys])) ?? Data(\"{}\".utf8)"
-reason = "one number per pick on one page, bounded by the runtime (500)."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Engine/BrowserTab+DesignMode.swift"
-site = "let data = (try? JSONSerialization.data(withJSONObject: value)) ?? Data(\"{}\".utf8)"
-reason = "one thread's state and one agent reply, bounded by the runtime."
-bound = "unmeasured"
-lines = 2
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Engine/BrowserTab+DesignMode.swift"
-site = "let data = (try? JSONSerialization.data(withJSONObject: [text])) ?? Data(\"[\\\"\\\"]\".utf8)"
-reason = "one design-mode comment draft the person typed into the bubble, a line or two."
-bound = "unmeasured"
-
-[[exemption]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachineChanges.swift"
 site = "let decoder = JSONDecoder()"
 reason = "one machine's record (a fixed-shape object of ids, names and timestamps)."
