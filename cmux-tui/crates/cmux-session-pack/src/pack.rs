@@ -438,12 +438,6 @@ pub(crate) mod kept_index {
             kept.remove(0);
         }
     }
-
-    /// Forgets every kept index (tests that count tables read start from none).
-    #[cfg(test)]
-    pub fn clear() {
-        KEPT.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    }
 }
 
 /// Checks a pack's sealed segments against the log's lines as they are made: each segment's
