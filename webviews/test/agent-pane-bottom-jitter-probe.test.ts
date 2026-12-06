@@ -27,6 +27,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { installPaintedFrames } from "./support/paintedFrames";
+import { installRenderedFrames } from "./support/renderedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
@@ -469,32 +470,35 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
       await Bun.sleep(16 + (index % 3) * 10);
     }
   }
+  // Each sample is the geometry the frame rendered (support/renderedFrames.ts: read in the
+  // frame's last ResizeObserver delivery), never a read in a later task: a socket task that grows
+  // the streaming reply between a frame and an after-paint read lays out a state no frame painted.
   const probeSample = (page: Page) =>
     page.evaluate(() => {
       const w = window as unknown as { __p: Record<string, number>[]; __pstop: () => void };
       w.__p = [];
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
-      const stopFrames = window.cmuxAfterPaint((frame) => {
-        const view = scroller.getBoundingClientRect();
-        const composer = document.querySelector<HTMLElement>(".acpmux-dock");
-        const texts = [...scroller.querySelectorAll<HTMLElement>(".acpmux-row .cv-md")];
-        let foot = -Infinity;
-        for (const each of texts) {
-          const box = each.getBoundingClientRect();
-          if (box.bottom > foot && box.top < view.bottom) foot = box.bottom;
-        }
-        const thread = scroller.querySelector<HTMLElement>(".acpmux-thread");
-        const lag = thread ? Number.parseFloat(getComputedStyle(thread).translate.split(" ")[1] ?? "") || 0 : 0;
-        w.__p.push({
-          t: Math.round(frame),
-          top: scroller.scrollTop - lag,
-          foot,
-          gap: (composer?.getBoundingClientRect().top ?? view.bottom) - foot,
-          end: Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop),
-          minimal: scroller.closest('[data-chat-motion="minimal"]') ? 1 : 0,
-          drift: thread ? Number.parseFloat(getComputedStyle(thread).translate.split(" ")[1] ?? "") || 0 : 0,
-        });
-      });
+      const stopFrames = window.cmuxFrameSnapshots(
+        (frame) => {
+          const view = scroller.getBoundingClientRect();
+          const composer = document.querySelector<HTMLElement>(".acpmux-dock");
+          let foot = -Infinity;
+          for (const each of scroller.querySelectorAll<HTMLElement>(".acpmux-row .cv-md")) {
+            const box = each.getBoundingClientRect();
+            if (box.bottom > foot && box.top < view.bottom) foot = box.bottom;
+          }
+          return {
+            t: Math.round(frame),
+            top: scroller.scrollTop,
+            foot,
+            gap: (composer?.getBoundingClientRect().top ?? view.bottom) - foot,
+            end: Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop),
+          };
+        },
+        (snapshot) => {
+          w.__p.push(snapshot);
+        },
+      );
       w.__pstop = stopFrames;
     });
   const probeStop = (page: Page) =>
@@ -559,6 +563,7 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
     });
     const page = await context.newPage();
     await installPaintedFrames(page);
+    await installRenderedFrames(page);
     const { port } = vite!.httpServer!.address() as { port: number };
     const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
     await page.goto(`http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${SESSION}`);
@@ -567,28 +572,6 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
     await painted(page, 2);
     await rest(page);
     const results: Record<string, unknown> = {};
-    // Why the follow motion moves or not: the gates followChase's `shift` reads (motionMode, tokens, arm).
-    results.motion = await page.evaluate(() => {
-      const root = document.documentElement;
-      const style = getComputedStyle(root);
-      const thread = document.querySelector<HTMLElement>(".acpmux-thread");
-      const w = window as unknown as { __translates: number };
-      w.__translates = 0;
-      if (thread)
-        new MutationObserver(() => {
-          if (thread.style.translate) w.__translates += 1;
-        }).observe(thread, { attributes: true, attributeFilter: ["style"] });
-      return {
-        agentMotion: root.dataset.agentMotion ?? null,
-        cmuxMotion: root.dataset.cmuxMotion ?? null,
-        motionIn: style.getPropertyValue("--agent-motion-in"),
-        motionMove: style.getPropertyValue("--agent-motion-move"),
-        reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
-        hidden: document.visibilityState,
-        webdriver: navigator.webdriver,
-        experiments: localStorage.getItem("cmux.experiments"),
-      };
-    });
     for (const scenario of ["plain", "markdown", "received", "tools"] as const) {
       const turn = events.length;
       const marker = `Probe ${scenario} ${turn}`;
@@ -613,10 +596,7 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
       await rest(page);
       await Promise.allSettled(shots);
       const frames = await probeStop(page);
-      results[scenario] = {
-        ...summarize(frames),
-        translates: await page.evaluate(() => (window as unknown as { __translates: number }).__translates),
-      };
+      results[scenario] = summarize(frames);
       await writeFile(path.join(PROBE_OUT, `${name}-${scenario}-frames.json`), JSON.stringify(frames));
     }
     console.log(`PROBE ${name} ${JSON.stringify(results)}`);
