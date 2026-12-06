@@ -22,6 +22,10 @@ final class NotificationContentModel {
     private(set) var attachments: [PickedAttachment] = []
     var sent = false
     var failure: String?
+    #if DEBUG
+    /// The in-action states report's faults file in the App Group (``handOver(_:)``).
+    @ObservationIgnored private var faultsFile: URL?
+    #endif
     /// False: shown, but no row, Submit or "+" acts (PR B security review H1).
     var actionable = true
 
@@ -53,6 +57,9 @@ final class NotificationContentModel {
         if let requestID { self.requestID = requestID }
         form = payload.map(PushForm.init(payload:))
         outbox = PushOutbox(group: group)
+        #if DEBUG
+        if let group { faultsFile = group.directory.appending(path: "in-action-faults") }
+        #endif
         let markerDirectory = group?.directory ?? FileManager.default.temporaryDirectory
         let unlocked = PushProtectedMarker(directory: markerDirectory).isUnlocked()
         showsContent = PushForm.showsContent(previews: payload?.previews ?? true, unlocked: unlocked)
@@ -73,6 +80,15 @@ final class NotificationContentModel {
     /// the main thread.
     func handOver(_ reply: PushReply) async throws {
         let (outbox, handover, requestID) = (outbox, handover, requestID)
+        #if DEBUG
+        // In-action states report (DEBUG, simulator rig): `push.handover=fail` in the faults the app left in the App
+        // Group (SimulatedServiceExtension): the hand-over fails as a full or unwritable outbox does.
+        let faultsFile = faultsFile
+        let failsHandover = await Task.detached {
+            faultsFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }?.contains("push.handover=fail") == true
+        }.value
+        if failsHandover { throw PushOutbox.Refused() }
+        #endif
         try await Task.detached(priority: .userInitiated) {
             if let outbox { return try outbox.put(reply) }
             guard let handover, let requestID else { throw PushOutbox.Refused() }

@@ -29,6 +29,14 @@ struct SimulatedServiceExtension {
     static func deliverIfAsked(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard let value = environment[variable], !value.isEmpty,
               let data = value.hasPrefix("{") ? Data(value.utf8) : FileManager.default.contents(atPath: value) else { return }
+        // In-action states report: the launch's `CMUX_MOBILE_FAULTS` for the content extension, which reads no
+        // launch environment of its own (NotificationContentModel `push.handover=fail`), in the shared App Group.
+        let faults = environment["CMUX_MOBILE_FAULTS"] ?? ""
+        Task.detached {
+            guard let group = await PushAppGroup.resolved() else { return }
+            let file = group.directory.appending(path: "in-action-faults")
+            if faults.isEmpty { try? FileManager.default.removeItem(at: file) } else { try? Data(faults.utf8).write(to: file) }
+        }
         // A fresh simulator was never asked: ask first (a no-op once answered), so the push shows.
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in post(data) }
     }
