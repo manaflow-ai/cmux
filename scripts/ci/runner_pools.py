@@ -106,6 +106,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pr_runner_pool  # noqa: E402  (its GitHub client reads the janitor snapshot)
+import runner_label_policy  # noqa: E402  (the nightly slot's label bound)
 import simple_pool_picker  # noqa: E402  (the one Blacksmith stall rule)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -854,6 +855,61 @@ def _gates(switch: Any, env: Mapping[str, str]) -> Mapping[str, Any] | None:
     return value if isinstance(value, Mapping) else None
 
 
+# CI_NIGHTLY_NEXT_BUILD_RUNNER names one owned nightly slot label, glaeda-nightly-<class>-xcode-<version>
+# (runner_label_policy.nightly_slot_reason(); the nightly workflows' runs-on take it only with that prefix). The
+# RAW_LABEL_VARS moves above take only Blacksmith Linux labels, so nothing moved it off a label with no runner left:
+# on 2026-12-06 it named glaeda-nightly-std-xcode-27.2, whose one runner was offline, and 9 scheduled nightly canary
+# and launch-smoke jobs had waited up to 22 h. Each pass now moves it, once its label has had no runner listening or
+# busy while a job waited NIGHTLY_SLOT_DEAD_MINUTES (CI_FLEET_GATES "labels"), to the live nightly slot label of the
+# same class: the most idle runners, then the most live ones, then the newest Xcode. It does not move back (Leo: "get
+# rid of the old bad labels"). Any other value (unset, a hosted fallback) is left alone, as is one the overflow
+# switch's record names.
+NIGHTLY_SLOT_LABEL = re.compile(r"^glaeda-nightly-([a-z0-9-]+?)-xcode-(\d+(?:\.\d+)*)$")
+NIGHTLY_SLOT_DEAD_MINUTES = 30
+
+
+def nightly_slot_move(live: Mapping[str, str | None], gates: Mapping[str, Any] | None, *, now: dt.datetime,
+                      owned: frozenset[str]) -> tuple[str, str, str, str] | None:
+    """(variable, label, current, why) when CI_NIGHTLY_NEXT_BUILD_RUNNER should leave a dead nightly slot label for a
+    live one of its class (NIGHTLY_SLOT_LABEL), from a fresh CI_FLEET_GATES reading (gates_queues()'s freshness)."""
+    name = runner_label_policy.NIGHTLY_SLOT_VARIABLE
+    if name in owned or name not in live:
+        return None
+    current = (live.get(name) or "").strip()
+    shape = NIGHTLY_SLOT_LABEL.match(current)
+    if not shape or gates_queues(gates, now=now)[0] is None or not isinstance(gates.get("labels"), Mapping):
+        return None
+
+    def count(row: Mapping[str, Any], key: str) -> int:
+        try:
+            return int(row.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    row = gates["labels"].get(current)
+    if not isinstance(row, Mapping) or count(row, "listening") + count(row, "busy") or not count(row, "queued") \
+            or count(row, "oldest_queued_s") < NIGHTLY_SLOT_DEAD_MINUTES * 60:
+        return None
+    best: tuple[tuple[int, int, tuple[int, ...]], str] | None = None
+    for label, other in gates["labels"].items():
+        match = NIGHTLY_SLOT_LABEL.match(label) if isinstance(label, str) else None
+        if not match or label == current or match.group(1) != shape.group(1) or not isinstance(other, Mapping) \
+                or runner_label_policy.nightly_slot_reason(label) is not None:
+            continue
+        idle, running = count(other, "listening"), count(other, "busy")
+        if idle + running:
+            key = (idle, idle + running, tuple(int(part) for part in match.group(2).split(".")))
+            if best is None or key > best[0]:
+                best = (key, label)
+    waited = (f"no runner listening or busy, {count(row, 'queued')} jobs queued, the oldest "
+              f"{count(row, 'oldest_queued_s') // 60} min, in {FLEET_GATES_VARIABLE}")
+    if best is None:
+        print(f"::warning title=Runner pools::{name}={current}: {waited}, and no other {shape.group(1)} nightly slot "
+              "label has a live runner; it stays")
+        return None
+    return name, best[1], current, f"{current}: {waited}"
+
+
 def owned_idle(load: Mapping[str, Any]) -> int | None:
     """The idle runners the janitor's roster read (queue_janitor.attach_owned_idle()) shows on an owned label's
     pool entry, or None without a usable reading (an older janitor, no token, a failed read)."""
@@ -1518,6 +1574,11 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         for name, target, was, why in raw_writes(value, live, owned=owned):
             print(f"::warning title=Runner pools::{name}: {was or 'unset'} -> {target} ({why}; "
                   f"{VARIABLE}.{RAW_HOME_KEY} keeps its home)")
+        moved = nightly_slot_move(live, gates, now=now, owned=owned)
+        if moved:
+            name, target, was, why = moved
+            print(f"::warning title=Runner pools::{name}: {was} -> {target} ({why})")
+            writes.append((name, target))
     if not writes:
         return 0
     if args.dry_run:
