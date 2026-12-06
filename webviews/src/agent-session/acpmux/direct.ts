@@ -259,6 +259,8 @@ import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
 import { cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
+import { cloudInference } from "./cloudV2Inference";
+import { cloudV2Meta as cloudV2MoveMeta, type CloudV2Meta as CloudV2MoveMeta } from "./cloudV2Moves";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
 import { recordedConversationEvents } from "./conversation/exportEvents";
@@ -10359,6 +10361,8 @@ export class AcpmuxDirectClient {
     // A Cloud v2 chat's bridge says where its thread is (`_meta["cmux.cloud"]`: start stage, machine, its
     // terminal). The summary keeps the latest; such an update has nothing more to draw.
     const cloudV2 = update?.sessionUpdate === SESSION_INFO_KIND ? cloudV2Meta(update._meta) : undefined;
+    // Included inference's status, when the bridge says it beside a refusal or its machines (cloudV2Inference.ts).
+    if (update?.sessionUpdate === SESSION_INFO_KIND) cloudInference.hear(update._meta);
     if (cloudV2 && this.summary) {
       this.summary = { ...this.summary, cloudV2 };
       if (update.title === undefined) return;
@@ -12135,6 +12139,8 @@ export class AcpmuxDirectClient {
           configOptions: summary.configOptions,
           tools: chatTools(summary.tools),
           toolsMutable: summary.toolsMutable === true,
+          // The Cloud v2 bridge's words: the page reads its refusal, start stage, machine and routes from here.
+          ...(summary.cloudV2 ? { cloudV2: summary.cloudV2 } : {}),
         }
       : undefined;
     this.publishedSummaryOf = { summary, usage: this.usage, start, value };
@@ -17081,10 +17087,16 @@ export class AcpmuxDirectClient {
   }
   /// A Cloud v2 chat's own option (cloudV2Moves.ts `CLOUD_V2_OPTION`: a move, the GitHub card, a pick of the
   /// start), sent to the chat acted on: the bridge's whole answer, whose `_meta` says where things stand.
-  async setCloudV2Option(configId: string, value: string): Promise<unknown> {
-    const sessionId = this.actingSessionId;
+  /// `to.ticket`: the press reserved for this exact pick (`transport.gesture`), for a set that follows a chat's
+  /// start (a move's bridge chat); `to.sessionId`: that chat, when it is not the one acted on yet.
+  async setCloudV2Option(
+    configId: string,
+    value: string,
+    to?: { ticket?: string | undefined; sessionId?: string | undefined },
+  ): Promise<unknown> {
+    const sessionId = to?.sessionId ?? this.actingSessionId;
     if (!sessionId) return undefined;
-    return this.request("session/set_config_option", { sessionId, configId, value });
+    return this.request("session/set_config_option", { sessionId, configId, value, ...gestureMeta(to?.ticket) });
   }
   /// The bridge's latest word of the drawn Cloud v2 chat (its machine, terminal and browser), read from the chat's
   /// journal: a chat opened from the list, or in a second pane, heard none of the bridge's live updates, and its
@@ -17111,6 +17123,30 @@ export class AcpmuxDirectClient {
     if (latest && this.summary && this.actingSessionId === sessionId) {
       this.summary = { ...this.summary, cloudV2: { ...this.summary.cloudV2, ...latest } };
       this.emit();
+    }
+    return latest;
+  }
+  /// The bridge's latest word of a move of the drawn Cloud v2 chat (cloudV2Moves.ts `moveEnd`), read from the
+  /// chat's journal: the bridge says a move's start and end to the chat unasked, and asking for them
+  /// (`cloud_move status`) needs a press the person never made. Needs no gesture.
+  async cloudV2MoveRecall(): Promise<CloudV2MoveMeta | undefined> {
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return undefined;
+    const page = await this.typed("_acpmux/events", {
+      sessionId,
+      beforeSeq: Number.MAX_SAFE_INTEGER,
+      limit: 16,
+      kinds: [SESSION_INFO_KIND],
+    });
+    let latest: CloudV2MoveMeta | undefined;
+    let at = -1;
+    for (const event of records(page?.events)) {
+      const meta = cloudV2MoveMeta({ _meta: sessionUpdate(event)?._meta });
+      const seq = typeof event.seq === "number" ? event.seq : 0;
+      if (meta?.move && seq >= at) {
+        latest = meta;
+        at = seq;
+      }
     }
     return latest;
   }
@@ -17165,13 +17201,19 @@ export class AcpmuxDirectClient {
   /// Asks Cloud v2's bridge with no chat on screen (cloudV2GitHub.ts: the repository picker): a session of
   /// `harness` nobody sees, the one option, the bridge's whole answer, and the session ended. The ticket is taken
   /// first: the session's start would spend the press it rides on.
-  async cloudV2Ask(harness: string, configId: string, value: string): Promise<unknown> {
-    const ticket = await postNative<{ ticket?: string }>("transport.gesture", {
-      intent: { method: "session/set_config_option", params: { configId, value } },
-    }).then(
-      (reply) => reply?.ticket,
-      () => undefined,
-    );
+  /// `keepMs`: the session outlives the answer by that long. The bridge answers `cloud_prewarm` at once and asks
+  /// the backend afterwards; a session ended with the answer took the bridge's process with it before it had asked.
+  /// `pressed`: a ticket already taken at the person's press (the consent sheet's Agree, inferenceConsent.ts), used
+  /// in place of one taken here.
+  async cloudV2Ask(harness: string, configId: string, value: string, keepMs = 0, pressed?: string): Promise<unknown> {
+    const ticket =
+      pressed ??
+      (await postNative<{ ticket?: string }>("transport.gesture", {
+        intent: { method: "session/set_config_option", params: { configId, value } },
+      }).then(
+        (reply) => reply?.ticket,
+        () => undefined,
+      ));
     const made = await this.request("session/new", newSessionParams({}, harness, true));
     const sessionId = typeof made?.sessionId === "string" ? made.sessionId : undefined;
     // l10n-allow: never shown.
@@ -17179,7 +17221,8 @@ export class AcpmuxDirectClient {
     try {
       return await this.request("session/set_config_option", { sessionId, configId, value, ...gestureMeta(ticket) });
     } finally {
-      this.discard(sessionId);
+      if (keepMs > 0) setTimeout(() => this.discard(sessionId), keepMs);
+      else this.discard(sessionId);
     }
   }
   /// Sets chat `sessionId`'s own icon in acpmux (`_acpmux/rename` `newIcon`: an agent mark id, an emoji, an SF

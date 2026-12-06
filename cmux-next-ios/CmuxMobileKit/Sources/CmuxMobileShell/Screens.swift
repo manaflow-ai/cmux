@@ -75,6 +75,9 @@ struct HomeScreen: View {
 
 struct WorkspacesScreen: View {
     let shell: ShellModel
+    /// The list's refresh over its rows has run the quiet bound: "Updating…" in the top toast,
+    /// when no connection banner applies (``WorkspacesList/updatingNotice``).
+    @State private var listUpdating = false
 
     var body: some View {
         list
@@ -100,7 +103,8 @@ struct WorkspacesScreen: View {
                 switchTeam: { shell.switchTeam(to: $0) },
                 openAccount: { shell.navigate([.tab(.settings), .settings([.account])]) },
                 terminal: shell.terminalTabs,
-                filter: shell.macFilter
+                filter: shell.macFilter,
+                updating: $listUpdating
             ) { shell.workspacesPath.append($0) }
                 .background(theme.colors.bg.color.ignoresSafeArea())
                 .navigationBarTitleDisplayMode(.inline)
@@ -117,7 +121,10 @@ struct WorkspacesScreen: View {
                     // WorkspacesList owns the title and the Mac chip row.
                     SidebarToolbarItem(sidebar: shell.sidebar)
                 }
-                .cmuxMobileBanner(shell.banner, retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
+                // One toast: a connection banner ("Reconnecting…", "Offline", pairing) wins over
+                // "Updating…", which says only that the rows are being read again.
+                .cmuxMobileBanner(shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil),
+                                  retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
         }
     }
 

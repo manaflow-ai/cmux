@@ -114,8 +114,8 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
 # never starts stays "Expected" and blocks the merge (main: CLA Assistant, CLA policy guard, backend migrations
 # applied; feat-cmux-next: cmux-tui-spec's clippy, React Doctor).
 WORKFLOWS: tuple[str, ...] = (
+    ".github/workflows/changed-tests.yml",
     ".github/workflows/ci.yml",
-    ".github/workflows/cmux-next-guards.yml",
     ".github/workflows/cmux-next-pr-autofix.yml",
     ".github/workflows/pr-checks.yml",
     ".github/workflows/rust-workspaces.yml",
