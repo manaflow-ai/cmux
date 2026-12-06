@@ -791,6 +791,18 @@ def main():
     keychain = RigKeychain(a.mac_app)
     try:
         note(f"- Keychain: {keychain.start()}")
+        # RIG-ONLY SCRATCH (verify #74771 run 10, never pushed): the run's own HOME has no agent CLI, so the Mac's
+        # acpmux (HOME = this run's) discovers none and refuses a start with no harness ("no harnesses configured").
+        # A person's Mac has Claude Code in ~/.local/bin of the same HOME: link the account's in, nothing else (no login).
+        acct = pwd.getpwuid(os.getuid()).pw_dir
+        if a.start_on_send and os.path.realpath(os.path.expanduser("~")) != os.path.realpath(acct):
+            for cli in ("claude",):
+                src = os.path.join(acct, ".local", "bin", cli)
+                dst = os.path.join(os.path.expanduser("~"), ".local", "bin", cli)
+                if os.path.exists(src) and not os.path.lexists(dst):
+                    os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+                    os.symlink(os.path.realpath(src), dst)
+                    note(f"- rig (scratch): the run HOME's ~/.local/bin/{cli} -> {os.path.realpath(src)}")
         os.makedirs(rig, mode=0o700, exist_ok=True)
         # The Mac's look comes from a theme file the theme-file leg saves over (theme A at launch).
         settings = {"mobile": {"allowIPhoneConnections": True}, "appearance": {"themeFile": THEME_FILE_NAME}}
@@ -1055,6 +1067,20 @@ def main():
         try:
             for s in streams:
                 s.stop()
+            # RIG-ONLY SCRATCH (verify #74771 run 10): the phone's whole log, read before the sim set goes.
+            try:
+                with open(os.path.join(a.out, "phone-full.log"), "w") as f:
+                    subprocess.run(simctl + ["spawn", a.udid, "log", "show", "--last", "3h", "--info", "--style", "compact",
+                                             "--predicate", 'subsystem BEGINSWITH "dev.cmux"'],
+                                   stdout=f, stderr=subprocess.STDOUT, timeout=180)
+            except Exception as error:  # scratch: never let evidence capture fail the teardown
+                note(f"- phone-full.log: not captured ({error})")
+            # And the acpmux daemon log of this run's HOME.
+            try:
+                for path in glob.glob(os.path.expanduser("~/.acpmux/builds/*/daemon.log*")):
+                    shutil.copy(path, os.path.join(a.out, "acpmux-" + os.path.basename(os.path.dirname(path))[-24:] + "-" + os.path.basename(path)))
+            except Exception as error:
+                note(f"- acpmux daemon.log: not copied ({error})")
             collect(support, a.out, note)
             teardown.end()
             shutil.rmtree(rig, ignore_errors=True)  # the settings and credential files
@@ -3052,6 +3078,11 @@ def collect(support, out, note):
         lines += [redact(l) for l in open(path, errors="replace")
                   if re.search(r"pair|auth|link (up|down|path)|registered|signaling connected|upload", l)]
     open(os.path.join(out, "hostd-pairing.log"), "w").writelines(lines)
+    # RIG-ONLY SCRATCH (verify #74771 run 10): hostd's whole log, redacted.
+    full = []
+    for path in glob.glob(os.path.join(support, "**/cmux-mobile-host.log*"), recursive=True):
+        full += [redact(l) for l in open(path, errors="replace")]
+    open(os.path.join(out, "hostd-full.log"), "w").writelines(full)
     def scrub(value, key=""):
         if isinstance(value, dict):
             return {k: scrub(v, k) for k, v in value.items()}

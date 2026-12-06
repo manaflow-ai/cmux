@@ -99,6 +99,14 @@ def start_on_send_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, out
         env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link_id}",
                    SIMCTL_CHILD_CMUX_MOBILE_THEN_OPEN_URL=url, SIMCTL_CHILD_CMUX_MOBILE_THEN_AFTER_S=str(SEND_AFTER_S))
         subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
+        # RIG-ONLY: the phone reads the tab link once, against the list it kept; a list from before the tab
+        # existed answers "names nothing" (run 17). Relaunch once: that launch's list has the tab.
+        if phone_log.wait_at(re.compile(r"cmux link \(tab\) names nothing"), 10, since=since):
+            note("- start-on-send: the phone's kept list had no such tab yet; relaunched once (rig-only retry)")
+            subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+            time.sleep(2)
+            since = time.monotonic()
+            subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
         live = phone_log.wait_at(LIVE, SEND_AFTER_S - 6, since=since)
         time.sleep(4)  # the chat opens on the Mac's tree: an unbound tab's first-message source
         note(f"- start-on-send: phone {'live' if live else f'NOT live in {SEND_AFTER_S - 6} s'}, the tab's chat open "
