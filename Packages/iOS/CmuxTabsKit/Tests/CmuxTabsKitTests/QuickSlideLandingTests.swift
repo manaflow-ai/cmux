@@ -129,4 +129,39 @@ struct QuickSlideLandingTests {
         t.frames.remove(at: 5)
         #expect(t.jumpRatio < 2.6, "\(t.jumpRatio)")
     }
+
+    /// iPhone Duo's inner display, landscape, the Workspaces list shown: the page runs under the list
+    /// (320 points) and the side strip (84), its terminal in the 547-point band between. The dock's
+    /// card is that band's shape, as the grid's cards are; its stills are the whole page at the card's
+    /// scale, and the landing widens what the card shows from the band to the whole page.
+    @Test func onTheInnerDisplayTheDocksCardIsTheBand() {
+        let size = CGSize(width: 951, height: 669)
+        var g = QuickSlideGeometry(size: size, strip: .zero, count: 3, railBottom: 0, dropBottom: 0,
+                                   safeLeading: 320, safeTrailing: 84, bandCards: true)
+        #expect(g.shownMinX == 320 && g.shownWidth == 547)
+        let card = g.dockCardSize
+        #expect(card.width == 190)
+        #expect(abs(card.height / card.width - 669.0 / 547) < 0.01, "\(card)")
+        let still = g.dockStillSize
+        #expect(abs(still.width - 190 * 951.0 / 547) < 0.001 && still.height == card.height, "\(still)")
+        // The span: the band docked, the whole page landed, every edge straight between.
+        let docked = OverviewLayout.pageSpan(shownMinX: 320, shownWidth: 547, pageWidth: 951, cardward: 1)
+        let landed = OverviewLayout.pageSpan(shownMinX: 320, shownWidth: 547, pageWidth: 951, cardward: 0)
+        #expect(docked.minX == 320 && docked.width == 547 && landed.minX == 0 && landed.width == 951)
+        let half = OverviewLayout.pageSpan(shownMinX: 320, shownWidth: 547, pageWidth: 951, cardward: 0.5)
+        #expect(half.minX == 160 && half.width == 749)
+
+        // iPhone (no band cards), even with side insets in landscape: the screen's card, the still
+        // the card's own size, as before.
+        g.bandCards = false
+        g.size = CGSize(width: 874, height: 402)
+        g.safeLeading = 62
+        g.safeTrailing = 62
+        #expect(g.shownMinX == 0 && g.shownWidth == 874)
+        #expect(g.dockCardSize == QuickSlideLanding.cardSize(screen: g.size))
+        #expect(g.dockStillSize == g.dockCardSize)
+        let portrait = QuickSlideGeometry(size: screen.size, strip: .zero, count: 3, railBottom: 0, dropBottom: 0)
+        #expect(portrait.dockCardSize == QuickSlideLanding.cardSize(screen: screen.size))
+        #expect(portrait.dockStillSize == portrait.dockCardSize)
+    }
 }

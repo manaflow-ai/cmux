@@ -54,8 +54,13 @@ struct OverviewLayout: Equatable, Sendable {
     /// screen, the card's `shownMinX`/`shownWidth` on the card, linear in between with the card's
     /// content anchor, so the band lands on the card and nothing jumps on the way.
     func pageSpan(forWidth width: CGFloat) -> (minX: CGFloat, width: CGFloat) {
-        let f = cardAnchorFraction(width)
-        return (f * shownMinX, size.width + f * (shownWidth - size.width))
+        Self.pageSpan(shownMinX: shownMinX, shownWidth: shownWidth, pageWidth: size.width, cardward: cardAnchorFraction(width))
+    }
+    /// The page's span `cardward` of the way from the whole page (0) to the card's band (1), each end
+    /// straight: the zoom's (`pageSpan(forWidth:)`) and the dock's landing (`QuickSlideGeometry`).
+    static func pageSpan(shownMinX: CGFloat, shownWidth: CGFloat, pageWidth: CGFloat,
+                         cardward f: CGFloat) -> (minX: CGFloat, width: CGFloat) {
+        (f * shownMinX, pageWidth + f * (shownWidth - pageWidth))
     }
     /// The close button's distance from the card's top and trailing edges. Safari's iPhone card:
     /// 4 pt. A card whose corner is much rounder (`wholePageCards`, a card two or three times an

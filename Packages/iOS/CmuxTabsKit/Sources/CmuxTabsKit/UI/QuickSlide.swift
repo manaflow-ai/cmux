@@ -325,10 +325,18 @@ struct QuickSlideGeometry: Equatable {
     var safeLeading: CGFloat = 0
     var safeTrailing: CGFloat = 0
 
+    /// The dock's card is the page's band, as the grid's cards are (`OverviewLayout.wholePageCards`:
+    /// iPhone Duo's inner display, an iPad); else the whole page.
+    var bandCards = false
+
     /// The band between the side insets.
     var bandMinX: CGFloat { safeLeading }
     var bandMaxX: CGFloat { max(safeLeading, size.width - safeTrailing) }
     var bandWidth: CGFloat { bandMaxX - bandMinX }
+
+    /// The page's points the dock's card shows across: the band with `bandCards`, else the whole width.
+    var shownMinX: CGFloat { bandCards ? bandMinX : 0 }
+    var shownWidth: CGFloat { bandCards ? bandWidth : size.width }
 
     /// The scrubber spans the strip, inset so the first and the last tick clear Back and Tabs.
     var scrubTrack: QuickSlideTrack {
@@ -370,12 +378,20 @@ struct QuickSlideGeometry: Equatable {
     }
 
     /// The preview card's size over the dock: the page's proportions at 46% of the screen's width
-    /// (at most 190 points), so the card is the page scaled down and grows into it by scaling alone.
-    /// Its frozen previews are drawn at this size (`QuickSlidePreviewStore`); the card shows as much
-    /// of its height as fits above the screen's bottom.
-    var dockCardSize: CGSize { Self.dockCardSize(screen: size) }
+    /// (at most 190 points), so the card is the page scaled down and grows into it by scaling alone;
+    /// with `bandCards` the band's proportions at 46% of the band's width, so beside the Workspaces
+    /// list it has the terminal's shape, not the screen's. The card shows as much of its height as
+    /// fits above the screen's bottom.
+    var dockCardSize: CGSize { QuickSlideLanding.cardSize(screen: CGSize(width: shownWidth, height: size.height)) }
 
-    static func dockCardSize(screen size: CGSize) -> CGSize { QuickSlideLanding.cardSize(screen: size) }
+    /// The size its frozen previews are drawn at (`QuickSlidePreviewStore`): the whole page at the
+    /// card's scale, the card itself unless the card shows the band (`bandCards`: the landing widens
+    /// what it shows to the whole page).
+    var dockStillSize: CGSize {
+        let card = dockCardSize
+        guard bandCards, shownWidth > 0 else { return card }
+        return CGSize(width: card.width * size.width / shownWidth, height: card.height)
+    }
 
     /// The dock row's top: just under the strip.
     var dockTop: CGFloat { strip.maxY + 10 }
@@ -880,13 +896,15 @@ private struct DockStage: View {
                     land: state.landProgress, colors: colors, probe: state.frames)
                 .allowsHitTesting(false)
             DockPreviewPage(entry: pageEntry, dimmed: pageEntry != previewEntry, still: still, preview: preview,
-                            reduceMotion: reduceMotion, pops: target == nil, colors: colors, probe: state.frames)
+                            reduceMotion: reduceMotion, pops: target == nil, colors: colors, probe: state.frames,
+                            shownMidX: g.size.width > 0 ? (g.shownMinX + g.shownWidth / 2) / g.size.width : 0.5)
                 .equatable()
                 .modifier(DockPreviewPlacement(
                     label: DockPreviewLabel(symbol: entries.indices.contains(previewEntry) ? Self.symbol(entries[previewEntry]) : "plus",
                                             title: Self.title(entries, previewEntry), entry: previewEntry, count: entries.count,
                                             colors: colors),
                     top: g.dockCardTop, size: g.size, safeLeading: g.safeLeading, safeTrailing: g.safeTrailing,
+                    shownMinX: g.shownMinX, shownWidth: g.shownWidth,
                     cardSize: g.dockCardSize, focus: state.dockFocus, open: state.dockOpen,
                     land: state.landProgress, landFrom: state.landFrom, reduceMotion: reduceMotion,
                     screenRadius: screenRadius, recorder: state.landRecorder))
@@ -1076,9 +1094,13 @@ private nonisolated struct DockPreviewPage: View, Equatable {
     var pops: Bool
     var colors: TabsKitTheme.Colors
     var probe: QuickSlideFrameProbe
+    /// The middle of what the docked card shows, as a share of the page's width (0.5; the band's
+    /// middle on iPhone Duo's inner display): where New Tab's plus sits.
+    var shownMidX: CGFloat = 0.5
 
     static func == (a: Self, b: Self) -> Bool {
         a.entry == b.entry && a.dimmed == b.dimmed && a.still === b.still && a.reduceMotion == b.reduceMotion && a.pops == b.pops
+            && a.shownMidX == b.shownMidX
     }
 
     @MainActor var body: some View {
@@ -1097,15 +1119,17 @@ private nonisolated struct DockPreviewPage: View, Equatable {
             } else if let page = preview(entry) {
                 page
             } else {
-                Image(systemName: "plus").font(.system(size: 34, weight: .regular)).foregroundStyle(colors.label)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                GeometryReader { geo in
+                    Image(systemName: "plus").font(.system(size: 34, weight: .regular)).foregroundStyle(colors.label)
+                        .position(x: geo.size.width * shownMidX, y: geo.size.height / 2)
+                }
             }
         }
         .opacity(dimmed ? 0.55 : 1)
         .animation(.easeOut(duration: 0.12), value: dimmed)
         // One page at a time: a new tab swaps in place and pops (0.95 to 1) on a spring.
         .phaseAnimator(reduceMotion || !pops ? [1.0] : [0.95, 1.0], trigger: entry) { page, scale in
-            page.scaleEffect(scale)
+            page.scaleEffect(scale, anchor: UnitPoint(x: shownMidX, y: 0.5))
         } animation: { _ in .spring(response: 0.22, dampingFraction: 0.8) }
     }
 }
@@ -1115,13 +1139,17 @@ private nonisolated struct DockPreviewPage: View, Equatable {
 /// rather than hopping from tile to tile. Landing (`landFrom` set): from the rect it had in the
 /// last frame before the lift straight into the screen (`QuickSlideLanding`), its corners
 /// rounding toward the screen's, its label and hairline fading. Each frame it draws is reported to
-/// `recorder` (where a landing starts, and the landing's trace).
+/// `recorder` (where a landing starts, and the landing's trace). The page in it spans the band
+/// docked (`shownMinX`, `shownWidth`: iPhone Duo's inner display) and the whole page landed, straight
+/// in between as the zoom's (`OverviewLayout.pageSpan`), so the band lands on its own place.
 private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Animatable {
     var label: Label
     var top: CGFloat
     var size: CGSize
     var safeLeading: CGFloat
     var safeTrailing: CGFloat
+    var shownMinX: CGFloat
+    var shownWidth: CGFloat
     var cardSize: CGSize
     var focus: CGFloat
     var open: CGFloat
@@ -1140,10 +1168,11 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
         let full = CGRect(origin: .zero, size: size)
         // Reduce Motion: the card stays where it is and fades into the page (`QuickSlideLayer.land`).
         let p = landFrom != nil && !reduceMotion ? min(max(land, 0), 1) : 0
-        let r: CGRect, radius: CGFloat
+        let r: CGRect, radius: CGFloat, toPage: CGFloat
         if let landFrom {
             r = QuickSlideLanding.rect(from: landFrom, to: full, progress: p)
             radius = QuickSlideLanding.radius(from: QuickSlideLanding.cardRadius, to: screenRadius, progress: p)
+            toPage = p
             recorder.landingFrame(progress: p, rect: r, radius: radius, opacity: open)
         } else {
             let docked = QuickSlideLanding.dockedCard(focus: focus, top: top, card: cardSize, screenWidth: size.width,
@@ -1153,10 +1182,18 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
             let back = reduceMotion ? 0 : min(max(land, 0), 1)
             r = back > 0 ? QuickSlideLanding.rect(from: docked, to: full, progress: back) : docked
             radius = QuickSlideLanding.radius(from: QuickSlideLanding.cardRadius, to: screenRadius, progress: back)
+            toPage = back
             recorder.dockedFrame(docked)
         }
+        // The page is laid out across the span's width at the rect's scale and slid left by the
+        // span's start; the clip below keeps the span (the whole page off iPhone Duo's inner display).
+        let span = OverviewLayout.pageSpan(shownMinX: shownMinX, shownWidth: shownWidth, pageWidth: size.width,
+                                           cardward: 1 - toPage)
+        let k = span.width > 0 ? r.width / span.width : 1
         return content
-            .frame(width: max(1, r.width), height: max(1, r.height))
+            .frame(width: max(1, size.width * k), height: max(1, r.height))
+            .offset(x: -span.minX * k)
+            .frame(width: max(1, r.width), height: max(1, r.height), alignment: .topLeading)
             .overlay(alignment: .bottom) {
                 label
                     .padding(.horizontal, DockPreviewLabel.inset)

@@ -128,7 +128,12 @@ public struct TerminalTabPage: View {
             .onChange(of: isCovered) { _, covered in host.model.setCoveredByWorkspace(covered) }
             .onChange(of: isInteractive) { _, interactive in host.model.setPageShown(interactive) }
             .onDisappear { host.model.setPageShown(false) }
-            .ignoresSafeArea()
+            // No `.ignoresSafeArea()`: TabsKit lays the page out full screen and its insets
+            // (`insets`) place the rows. SwiftUI measures a view's safe area on screen, through
+            // the zoom's scale: ignoring it stretched the zooming page out to the screen's edges
+            // wherever it crossed one (the Duo's Workspaces list, the side strip, the status bar
+            // and toolbar), so the terminal was laid out again mid-zoom at another width and
+            // place: its rows cut or gone from the card, rewrapped, or a row lower for a frame.
             .background(Color.black)
             // Not attached, the page as last seen on this phone (or a skeleton for a terminal
             // never opened here) is drawn by the controller under the key row and the composer

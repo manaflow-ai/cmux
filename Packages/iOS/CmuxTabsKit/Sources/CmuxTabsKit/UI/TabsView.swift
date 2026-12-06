@@ -1267,12 +1267,21 @@ struct TabsScreen<Source: TabsDataSource>: View {
         guard showsStrip, mode != .off else { return nil }
         let layout = toolbarLayout
         let bottom = size.height - max(keyboard, safeBottom)
-        let geometry = QuickSlideGeometry(size: size, strip: layout.stripFrame(metrics: theme.metrics), count: stripEntries.count,
-                                          // The rail stops above the composer and the terminal's key row.
-                                          railBottom: bottom - 96, dropBottom: bottom - 12,
-                                          safeLeading: safeLeading, safeTrailing: safeTrailing)
+        var geometry = quickSlideBand
+        geometry.strip = layout.stripFrame(metrics: theme.metrics)
+        geometry.count = stripEntries.count
+        // The rail stops above the composer and the terminal's key row.
+        geometry.railBottom = bottom - 96
+        geometry.dropBottom = bottom - 12
         return QuickSlideContext(mode: mode, state: quickSlide, geometry: geometry, onJump: quickJump,
                                  landing: theme.metrics.quickSlideLanding, screenRadius: theme.metrics.screenRadius)
+    }
+
+    /// The quick slide's screen and its band (`QuickSlideGeometry.bandCards`: the dock's card and its
+    /// stills show the band as the grid's cards do); the strip's place is the context's.
+    private var quickSlideBand: QuickSlideGeometry {
+        QuickSlideGeometry(size: size, strip: .zero, count: 0, railBottom: 0, dropBottom: 0,
+                           safeLeading: safeLeading, safeTrailing: safeTrailing, bandCards: wholePageCards)
     }
 
     /// What the dock's stills are drawn from: the pane's tabs (none unless the dock is on), the
@@ -1286,10 +1295,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var quickPreviewPlan: QuickPreviewPlan {
         let on = showsStrip && theme.metrics.quickSlide == .dock
         let tabs: [TabsKitTab] = on ? stripEntries.compactMap { if case .tab(let tab) = $0 { tab } else { nil } } : []
-        let card = QuickSlideGeometry.dockCardSize(screen: size)
-        let scale = QuickSlidePreviewBudget.scale(count: tabs.count, card: card, display: displayScale)
+        let still = quickSlideBand.dockStillSize
+        let scale = QuickSlidePreviewBudget.scale(count: tabs.count, card: still, display: displayScale)
         return QuickPreviewPlan(tabs: tabs, active: activeID,
-                                layout: .init(page: size, card: card, scale: scale, dark: colorScheme == .dark,
+                                layout: .init(page: size, card: still, scale: scale, dark: colorScheme == .dark,
                                               typeSize: dynamicTypeSize))
     }
 
