@@ -216,6 +216,34 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
   return [...led.values(), ...rest];
 }
 
+/// A started Cloud chat's picker: what a new Cloud chat lists (`fresh`, withIncludedEntries), with the chat's own
+/// entry (`own`, the bridge's, with the models its thread can run) standing where its agent's would. A chat on one
+/// of the plan's included models (`agent`/`model` name an offer) is that provider's: its own entry takes the
+/// provider's name and mark and keeps only the included models its thread lists, and the agent that runs it is
+/// listed like any other. Every other entry's pick opens a new Cloud chat (ComposerPickers `cloudSwitch`).
+export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEntry<M>>(
+  own: readonly E[],
+  fresh: readonly E[],
+  offers: readonly IncludedOffer[],
+  agent: string | undefined,
+  model: string | undefined,
+): E[] {
+  const offer = includedOfferFor(offers, agent, model);
+  const stands = offer ? includedEntryId(offer.provider) : agent;
+  const lead = offer
+    ? own.map((entry) => ({
+        ...entry,
+        name: offer.provider,
+        mark: providerMarkId(includedEntryId(offer.provider)),
+        models: entry.models.filter((row) =>
+          offers.some((listed) => listed.agent === agent && `${listed.agent}/${listed.model}` === row.id),
+        ),
+      }))
+    : [...own];
+  if (!stands || !fresh.some((entry) => entry.id === stands)) return [...lead, ...fresh];
+  return fresh.flatMap((entry) => (entry.id === stands ? lead : [entry]));
+}
+
 /// The plan's included model leads whatever order the rest took (Austin, 2026-12-05: "particle harness is up at the
 /// top for the ones that are set up if users select cloud machines").
 export function includedFirst<T extends { included?: string }>(shown: readonly T[], more: readonly T[]) {
