@@ -1365,13 +1365,6 @@ impl KeyLease {
         let holder = match KeyHolder::acquire(home) {
             Ok(holder) => Arc::new(holder),
             Err(KeyHolderError::KeyHeld { pid }) => {
-                eprintln!(
-                    "HG5T {} carrier pid={} key held by {pid:?}",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| d.as_millis()),
-                    std::process::id()
-                );
                 tracing::warn!(
                     holder_pid = ?pid,
                     "hub carrier off for this run: another process holds this machine's node key"
@@ -1657,13 +1650,6 @@ fn start_punch(carrier: &Arc<HubCarrier>, port: u16) -> Option<tokio::task::Join
 /// node key under the carrier: it takes the new key with the key file and registers again, rather
 /// than reading it as replaced.
 pub async fn start_kept(hub: &Arc<crate::hub::Hub>, websocket: Option<SocketAddr>) {
-    eprintln!(
-        "HG5T {} carrier pid={} start_kept",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis()),
-        std::process::id()
-    );
     use crate::no_panic::LockExt;
     // The WireGuard transport's lock, when it runs; else the carrier takes its own.
     let held = hub.wireguard.as_ref().and_then(|transport| transport.key_holder());
@@ -1696,13 +1682,6 @@ pub fn begin_handover(hub: &crate::hub::Hub) -> bool {
     let mut kept = hub.hub_carrier_serve.lock_or_recover();
     let Some(serving) = kept.as_mut() else { return false };
     carrier.handover.begin();
-    eprintln!(
-        "HG5T {} carrier pid={} begin_handover",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis()),
-        std::process::id()
-    );
     drop(serving.lease.take());
     for task in [serving.direct.take(), serving.iroh.take()].into_iter().flatten() {
         task.abort();
@@ -1725,13 +1704,6 @@ pub async fn end_handover(hub: &crate::hub::Hub) -> bool {
     };
     let started = tokio::time::Instant::now();
     let replaced = carrier.handover.ended_within(handover::HANDOVER_BOUND).await;
-    eprintln!(
-        "HG5T {} carrier pid={} end_handover replaced={replaced}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis()),
-        std::process::id()
-    );
     stop_kept(hub);
     if replaced {
         tracing::info!(

@@ -931,12 +931,6 @@ impl Relay {
                 },
             );
             state.attachments.insert(peer.id, Attachment::Control { slot: slot.clone() });
-            eprintln!(
-                "HG5T {} relay register peer={:?} replaced={:?}",
-                hg5_ms(),
-                peer.id,
-                replaced.as_ref().map(|p| p.id)
-            );
         }
 
         if self.inner.waker.is_some() {
@@ -1065,7 +1059,6 @@ impl Relay {
                 if state.lapsed.contains_key(&slot) {
                     return Err(credential_unavailable());
                 }
-                eprintln!("HG5T {} relay slot-offline none", hg5_ms());
                 return Err(RelayError::policy(
                     "slot-offline",
                     "no daemon is registered for the requested slot",
@@ -1077,11 +1070,6 @@ impl Relay {
                 if ticket_ran_out {
                     return Err(credential_unavailable());
                 }
-                eprintln!(
-                    "HG5T {} relay slot-offline lease-expired peer={:?}",
-                    hg5_ms(),
-                    daemon.id
-                );
                 return Err(RelayError::policy(
                     "slot-offline",
                     "daemon registration lease has expired",
@@ -1488,11 +1476,6 @@ impl Relay {
             };
             match attachment {
                 Attachment::Control { slot } => {
-                    eprintln!(
-                        "HG5T {} relay disconnect peer={peer_id:?} owner={}",
-                        hg5_ms(),
-                        state.controls.get(&slot).is_some_and(|control| control.peer.id == peer_id)
-                    );
                     if state.controls.get(&slot).is_some_and(|control| control.peer.id == peer_id) {
                         // A daemon that closes its socket once its ticket ran out, before the
                         // sweep saw it, lapsed all the same.
@@ -1567,7 +1550,6 @@ impl Relay {
             let mut expired_controls = Vec::new();
             for slot in control_slots {
                 if let Some(control) = state.controls.remove(&slot) {
-                    eprintln!("HG5T {} relay lease-swept peer={:?}", hg5_ms(), control.peer.id);
                     state.attachments.remove(&control.peer.id);
                     release_control_socket(&mut state, &slot);
                     if control.ends_with_its_ticket() {
@@ -1963,8 +1945,3 @@ fn validate_ticket_size(ticket: &str) -> Result<(), RelayError> {
 #[cfg(test)]
 #[path = "relay_tests.rs"]
 mod tests;
-
-/// HG5 diagnostic (remove before landing): wall-clock ms shared with the daemons and the harness.
-pub fn hg5_ms() -> u128 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
-}

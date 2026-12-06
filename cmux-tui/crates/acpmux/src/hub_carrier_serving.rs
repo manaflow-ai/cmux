@@ -211,15 +211,6 @@ impl HubCarrier {
         let mut down_since = Some(tokio::time::Instant::now());
         loop {
             let now = state.borrow_and_update().clone();
-            eprintln!(
-                "HG5T {} carrier pid={} state={:?} handover={}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_millis()),
-                std::process::id(),
-                now,
-                self.handover.on()
-            );
             self.set_serve_reason(now.reason().map(|_| OfflineReason::CredentialUnavailable));
             match now {
                 RegistrationState::Registered => {

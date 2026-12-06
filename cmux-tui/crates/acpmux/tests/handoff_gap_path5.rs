@@ -217,10 +217,6 @@ impl Daemon {
     }
 
     fn take_over(&mut self) {
-        eprintln!(
-            "HG5T {} harness take_over",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
-        );
         let mut old = self.child.take().expect("a daemon runs");
         self.start_with(&["--take-over"]);
         let status = old.wait().unwrap();
@@ -507,14 +503,7 @@ async fn dial_attached(
 ) -> Option<Conn> {
     let stream = match tokio::time::timeout(READ_BOUND * 5, carrier.dial(daemon_key)).await {
         Ok(Ok(stream)) => stream,
-        other => {
-            eprintln!(
-                "HG5T {} harness refused dial: {:?}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_millis()),
-                other.map(|r| r.err().map(|e| e.to_string()))
-            );
+        _ => {
             seen.refused += 1;
             return None;
         }
@@ -526,14 +515,7 @@ async fn dial_attached(
             .await
         {
             Ok(Ok((ws, _))) => ws,
-            other => {
-                eprintln!(
-                    "HG5T {} harness refused ws: {:?}",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| d.as_millis()),
-                    other.map(|r| r.err().map(|e| e.to_string()))
-                );
+            _ => {
                 seen.refused += 1;
                 return None;
             }
