@@ -147,10 +147,28 @@ def panes(sock: str) -> list[dict]:
                 tabs = [t for t in (pane or {}).get("tabs") or [] if isinstance(t, dict)]
                 sel = next((t for t in tabs if t.get("id") == pane.get("selected_tab")), {})
                 rows.append({"selected": {"kind": sel.get("kind"), "title": sel.get("title"), "id": sel.get("id"),
+                                          "new_tab_page": sel.get("new_tab_page"),
                                           "extra": {k: v for k, v in sel.items() if k not in ("id", "title", "kind")
                                                     and isinstance(v, (str, bool, int)) and len(str(v)) < 80}},
-                             "tabs": [f"{t.get('kind')}:{t.get('title')}" for t in tabs]})
+                             "tabs": [f"{t.get('kind')}:{t.get('title')}" for t in tabs],
+                             "tab_ids": [t.get("id") for t in tabs]})
     return rows
+
+
+OPENS_NEW_TAB = ("key-cmd-t", "plus")
+
+
+def verdict(before: list[dict], after: list[dict]) -> str:
+    """After Cmd-T or a pane's "+": `pass` when a tab that was not there before is selected and the app
+    flags it `new_tab_page`, `fail` when it flags it a chat (false), `none` when no new tab got selected,
+    and `unknown` when the app sends no flag (a NIGHTLY older than the one listing `new_tab_page`)."""
+    seen = {p["selected"].get("id") for p in before} | {t for p in before for t in p.get("tab_ids", [])}
+    fresh = [p["selected"] for p in after if p["selected"].get("id") and p["selected"]["id"] not in seen]
+    if not fresh:
+        return "none"
+    if any(s.get("new_tab_page") is None for s in fresh):
+        return "unknown"
+    return "pass" if all(s["new_tab_page"] for s in fresh) else "fail"
 
 
 def shoot(pid: int, path: Path) -> str:
@@ -183,8 +201,11 @@ def run_sequence(name: str, steps: list, app: Path, env: dict) -> dict:
                 answer = hv.rpc(sock, "action.run", params)
             time.sleep(0.4 if name in ("b", "pb") and action in ("newTab", "key-cmd-t") else 2.0)
             shot = OUT / name / f"{index:02d}-{action}.png"
-            rows.append({"step": action, "args": args, "answer": answer, "shot": str(shot.relative_to(OUT)),
-                         "how": shoot(launch.pid, shot), "panes": panes(sock)})
+            row = {"step": action, "args": args, "answer": answer, "shot": str(shot.relative_to(OUT)),
+                   "how": shoot(launch.pid, shot), "panes": panes(sock)}
+            if action in OPENS_NEW_TAB:
+                row["verdict"] = verdict(rows[-1]["panes"], row["panes"])
+            rows.append(row)
         time.sleep(2)
         shot = OUT / name / "99-settled.png"
         rows.append({"step": "settled", "shot": str(shot.relative_to(OUT)), "how": shoot(launch.pid, shot),
@@ -224,10 +245,13 @@ def main() -> int:
             seq = run_sequence(name, steps, app, env)
             result["sequences"][name] = seq
             for row in seq["rows"]:
-                print(f"NTCV {name} {row['step']} {json.dumps(row.get('panes'))[:400]} answer={json.dumps(row.get('answer'))[:120]}",
-                      flush=True)
+                print(f"NTCV {name} {row['step']} {row.get('verdict', '-')} {json.dumps(row.get('panes'))[:400]} "
+                      f"answer={json.dumps(row.get('answer'))[:120]}", flush=True)
             if seq.get("error"):
                 print(f"NTCV {name} error {seq['error']}", flush=True)
+        verdicts = [row["verdict"] for seq in result["sequences"].values() for row in seq["rows"] if "verdict" in row]
+        result["verdicts"] = {v: verdicts.count(v) for v in sorted(set(verdicts))}
+        print("NTCV verdicts " + json.dumps(result["verdicts"]), flush=True)
         result["log"] = log_lines(started)
         (OUT / "log.txt").write_text("\n".join(result["log"]) + "\n")
     except Exception as error:  # noqa: BLE001
