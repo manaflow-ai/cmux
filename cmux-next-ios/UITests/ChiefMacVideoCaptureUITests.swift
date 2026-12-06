@@ -47,12 +47,13 @@ final class ChiefMacVideoCaptureUITests: XCTestCase {
     func testCaptureTheRecordingAfterAndPlayIt() throws {
         for dark in [false, true] {
             let app = launch(dark: dark, before: false)
-            let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'sidebar-fix.mp4, '")).firstMatch
-            XCTAssertTrue(bubble.waitForExistence(timeout: 30), "the video bubble\n\(app.debugDescription)")
-            XCTAssertTrue(bubble.label.hasSuffix("0:03"), "the length: \(bubble.label)")
+            // The message's cell reads its parts as one label: the video bubble says its name and length.
+            let cell = app.cells.matching(NSPredicate(format: "label CONTAINS 'Attachment, sidebar-fix.mp4, 0:03'")).firstMatch
+            XCTAssertTrue(cell.waitForExistence(timeout: 30), "the video bubble\n\(app.debugDescription)")
             keep(app, dark ? "chief-mac-video-after-dark" : "chief-mac-video-after-light")
             if !dark {
-                bubble.tap()
+                // The bubble is the cell's upper part, on the leading side (the text follows it).
+                cell.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.3)).tap()
                 // Quick Look's own close control shows once the preview is up.
                 let done = app.buttons.matching(NSPredicate(format: "label IN {'Done', 'Close'}")).firstMatch
                 XCTAssertTrue(done.waitForExistence(timeout: 20), "Quick Look\n\(app.debugDescription)")
