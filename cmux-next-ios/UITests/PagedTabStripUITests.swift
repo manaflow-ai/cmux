@@ -107,8 +107,9 @@ final class PagedTabStripUITests: XCTestCase {
         // Partly under the strip's trailing fade: tap its visible leading edge, as a person would.
         if zsh.waitForExistence(timeout: 5), let at = liveFrame(app, "t-strip-zsh") {
             // Where it is now (its own frame can trail the row on iOS 27.2), partly under the New Tab
-            // chip held at the trailing edge: tap its part left of that chip, as a person would.
-            let x = min(at.minX + at.width * 0.2, newTabMinX(app).map { $0 + 8 } ?? .infinity)
+            // chip held at the trailing edge: tap its part left of where New Tab's tap begins, as a
+            // person would (`newTabMinX`).
+            let x = min(at.minX + at.width * 0.2, newTabMinX(app).map { $0 - 4 } ?? .infinity)
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: at.midY)).tap()
         }
         print("CMUX_STRIP_TAP zsh=\(zsh.frame) strip=\(strip.frame)")
@@ -145,12 +146,15 @@ final class PagedTabStripUITests: XCTestCase {
         assertActive(app, "t-strip-long", "three flings reach the last tab")
         report(app, "\(a)-long")
 
-        // The active chip opens the page menu.
+        // The active chip opens the tab's menu, the drawer out of its chip (cmux#74924). It covers
+        // the page, so it closes with its own close button: a tap at the middle of the screen
+        // picked one of its rows (Command Palette…), and the grid never came.
         let active = chip(app, "t-strip-long")
         if active.isHittable { active.tap() }
         pause(1.0)
         shot(app, "\(a)-08-active-chip-menu")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).tap()
+        let close = app.buttons["tabs.tabDrawer.close"].firstMatch
+        if close.waitForExistence(timeout: 3) { close.tap() }
         pause(0.8)
 
         // The grid: a tab of another pane opens in the same row of every pane's tabs.
@@ -351,8 +355,9 @@ final class PagedTabStripUITests: XCTestCase {
         let f = liveFrame(app, id) ?? element.frame
         var x = f.midX > app.frame.midX ? f.minX + min(24, f.width * 0.3) : f.maxX - min(24, f.width * 0.3)
         // Right of the middle a chip shows left of the New Tab chip, held at the strip's trailing
-        // edge (`PagedTabStrip.newTabPeek`); from 12 pt into the New Tab chip, a tap is New Tab's.
-        if f.midX > app.frame.midX, let held = newTabMinX(app) { x = min(x, held + 8) }
+        // edge (`PagedTabStrip.newTabPeek`), and up to 12 pt into it: from there on, a tap is New
+        // Tab's (`newTabMinX`).
+        if f.midX > app.frame.midX, let held = newTabMinX(app) { x = min(x, held - 4) }
         print("CMUX_STRIP_TAPCHIP \(id) live=\(f) own=\(element.frame)")
         // Kept in the evidence (the runner's stdout is not): where each tap went, and why.
         let note = XCTAttachment(string: "tap \(id) at x \(Int(x)) y \(Int(f.midY)); live \(f); own \(element.frame); "
@@ -370,7 +375,9 @@ final class PagedTabStripUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: f.midY)).tap()
     }
 
-    /// The New Tab chip's leading edge on screen, when it is held at the strip's trailing edge.
+    /// Where the New Tab chip's tap begins on screen, when it is held at the strip's trailing edge:
+    /// its button's frame, which starts `newTabCut` (12 pt) into the chip, just before its "+".
+    /// Left of that the chip sliding under it still shows, and a tap there is that chip's.
     @MainActor
     private func newTabMinX(_ app: XCUIApplication) -> CGFloat? {
         let newTab = app.descendants(matching: .any)["tabs.strip.new"]
