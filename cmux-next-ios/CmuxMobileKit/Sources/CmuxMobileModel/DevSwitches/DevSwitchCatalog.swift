@@ -40,6 +40,8 @@ extension DevSwitches {
         .featuresVoice,
         .browserKeybar,
         .telemetryUplink,
+        .chatList,
+        .chatPace,
         .perfMonitor,
         .workspacesFirstList,
         .workspacesPaging,
