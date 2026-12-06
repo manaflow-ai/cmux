@@ -40,6 +40,7 @@ extension SidebarViewComponents {
             liveButton.animator().alphaValue = target.footer * (live.isLive ? 1 : 0.7)
             liveModeBadge?.animator().alphaValue = target.footer
             for view in minimalChromeViews { view.animator().alphaValue = target.rest }
+            bottomControls.animator().alphaValue = target.footer
         }
         fadeLine(aboveLine, to: target.topBand)
         // The faded footer's height goes to the list (or comes back) with the fade (``SidebarFooterCollapseMotion``).
