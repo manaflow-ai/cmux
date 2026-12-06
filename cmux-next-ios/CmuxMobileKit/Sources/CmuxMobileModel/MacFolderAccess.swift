@@ -1,18 +1,20 @@
 import Foundation
 import Observation
 
-/// Settings → Folders on Macs: whether this iPhone may see the folders on a Mac (every folder the
+/// Settings → Folders on Macs: whether this iPhone shows the folders on a Mac (every folder the
 /// Mac's cmux app can read, through the Mac's `folders` service, PROTOCOL.md). One choice per Mac,
 /// by its device id, as the browser's Sign-ins from Macs (Aziz, 2026-12-04). A Mac never chosen for
-/// asks the first time a flow needs its folders ("Allow “cmux” to see folders on “<Mac>”?"), unless
-/// the person allowed every Mac up front (onboarding's "Access all folders on your Macs",
+/// shows a note the first time a flow needs its folders ("“cmux” Can See Folders on “<Mac>”", one
+/// OK button that goes on to the folders: T45, Aziz: "Everything should be allowed by default."),
+/// unless the person allowed every Mac up front (onboarding's "Access all folders on your Macs",
 /// ``allowsAllMacs``). The choice here is the phone's half: each Mac also records the grant for
 /// this phone itself and refuses a phone that never sent one (`not_granted`), and the Mac's own
 /// switch (Let iPhones Browse Folders) can stop every phone. An Allow stored here is the person's
 /// standing consent: a Mac that lost the grant (its switch turned off and on, the phone paired
-/// again) gets it again without asking; Don't Allow takes it back on the Mac too.
+/// again) gets it again without a note; Don't Allow, a choice made in Settings, takes it back on
+/// the Mac too.
 public enum MacFolderChoice: String, CaseIterable, Identifiable, Sendable, Codable {
-    /// The next flow that needs this Mac's folders asks first (Allow / Don't Allow).
+    /// The next flow that needs this Mac's folders shows the first-use note, then the folders.
     case ask
     /// This iPhone sees the Mac's folders without asking.
     case allow
@@ -23,7 +25,7 @@ public enum MacFolderChoice: String, CaseIterable, Identifiable, Sendable, Codab
 
     public var title: String {
         switch self {
-        case .ask: String(localized: "Ask")
+        case .ask: String(localized: "Default")
         case .allow: String(localized: "Allow")
         case .deny: String(localized: "Don't Allow")
         }
@@ -32,7 +34,7 @@ public enum MacFolderChoice: String, CaseIterable, Identifiable, Sendable, Codab
     /// The line under the choice on a Mac's page.
     public var detail: String {
         switch self {
-        case .ask: String(localized: "Asks the first time you browse this Mac's folders.")
+        case .ask: String(localized: "Shows a note the first time you browse this Mac's folders, then opens them.")
         case .allow: String(localized: "Browse and open any folder cmux can open on this Mac.")
         case .deny: String(localized: "Only the folders of open workspaces and recent folders.")
         }
@@ -73,7 +75,7 @@ public final class MacFolderAccess {
     }
 
     /// The choice that applies to a Mac now: its own, else Allow when every Mac is allowed up
-    /// front, else Ask. No Mac (nil or empty) never shows folders: Don't Allow.
+    /// front, else Default. No Mac (nil or empty) has no folders to show: Don't Allow.
     public func choice(for macID: String?) -> MacFolderChoice {
         guard let macID, !macID.isEmpty else { return .deny }
         return choices[macID] ?? (allowsAllMacs ? .allow : .ask)
@@ -82,7 +84,8 @@ public final class MacFolderAccess {
     /// Whether the Mac's choice is its own (not the up-front default).
     public func hasOwnChoice(_ macID: String) -> Bool { choices[macID] != nil }
 
-    /// Sets a Mac's own choice (Ask too: a Mac set to Ask asks even while every Mac is allowed).
+    /// Sets a Mac's own choice (Default too: a Mac set to Default shows the note even while every
+    /// Mac is allowed).
     public func setChoice(_ choice: MacFolderChoice, for macID: String) {
         guard !macID.isEmpty else { return }
         let before = self.choice(for: macID)
@@ -90,14 +93,6 @@ public final class MacFolderAccess {
         save()
         let after = self.choice(for: macID)
         if before != after { for listener in listeners { listener(macID, after) } }
-    }
-
-    /// The person answered "Allow “cmux” to see folders on “<Mac>”?": Allow or Don't Allow is the
-    /// Mac's choice from now on. Returns whether the flow goes on to the folders.
-    @discardableResult
-    public func answer(allow: Bool, for macID: String) -> Bool {
-        setChoice(allow ? .allow : .deny, for: macID)
-        return allow
     }
 
     /// Allows (or stops allowing) every Mac that has no choice of its own, without asking.
