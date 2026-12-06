@@ -432,15 +432,21 @@ impl Hub {
                     }
                     // A rate limit's compaction goes ahead of what the hold queued: those go in
                     // after it, with the continuation (`rate_hold.rs`, `compact_first.rs`).
-                    let rate_compaction = p.after_turn
-                        && (super::auto_resume::rate_compaction_runs(session)
-                            || super::cold_wake::goes_ahead_of_batch(session, p.provenance));
+                    let is_compact_hint = super::compact_hint::is_own(p.provenance);
+                    let rate_compaction = is_compact_hint
+                        || (p.after_turn
+                            && (super::auto_resume::rate_compaction_runs(session)
+                                || super::cold_wake::goes_ahead_of_batch(session, p.provenance)));
+                    let hint_blocks = !is_compact_hint
+                        && !super::compact_hint::is_auto_resume(p.provenance)
+                        && super::compact_hint::blocks_queue(session);
                     // A prompt that took the turn lock and has not shown its turn yet
                     // (`start_turn` runs after awaits) is a turn too. The count is read before
                     // the claim: a prompt counts in `queued` until it holds the claim.
-                    let waiting = stop_held
+                    let waiting = (stop_held && !is_compact_hint)
+                        || hint_blocks
                         || (session.queued() > held && !rate_compaction)
-                        || (session.turn_claimed() && !p.after_turn)
+                        || (session.turn_claimed() && !p.after_turn && !is_compact_hint)
                         || session.turn().is_some()
                         || awaiting_owner;
                     // It never queues: busy when the queue's own test says it would wait. The
@@ -519,9 +525,14 @@ impl Hub {
                     let guard = session.turn_lock.try_lock().ok();
                     // A restore that holds the chat makes it busy too (review of #37284 at
                     // 4dcbe192, F3).
+                    let is_compact_hint = super::compact_hint::is_own(p.provenance);
+                    let hint_blocks = !is_compact_hint
+                        && !super::compact_hint::is_auto_resume(p.provenance)
+                        && super::compact_hint::blocks_queue(session);
                     let free = |_: &_| {
                         session.turn().is_none()
-                            && !queue_waits_for(session, p.agent.is_some())
+                            && !hint_blocks
+                            && (is_compact_hint || !queue_waits_for(session, p.agent.is_some()))
                             && !Self::rate_holds(session, p.provenance)
                             && (!self.restore_holds(session) || self.at_4dcb())
                     };
@@ -582,9 +593,11 @@ impl Hub {
                     // turn.
                     // A chat the rate limit holds starts nothing now (`rate_hold.rs`): it queues;
                     // only its compaction goes ahead of what the hold queued.
-                    let rate_compaction = p.after_turn
-                        && (super::auto_resume::rate_compaction_runs(session)
-                            || super::cold_wake::goes_ahead_of_batch(session, p.provenance));
+                    let is_compact_hint = super::compact_hint::is_own(p.provenance);
+                    let rate_compaction = is_compact_hint
+                        || (p.after_turn
+                            && (super::auto_resume::rate_compaction_runs(session)
+                                || super::cold_wake::goes_ahead_of_batch(session, p.provenance)));
                     let guard = match guard {
                         Some(guard) => guard,
                         None => {
@@ -599,6 +612,9 @@ impl Hub {
                         }
                     };
                     if (queue_waits_for(session, p.agent.is_some()) && !rate_compaction)
+                        || (!is_compact_hint
+                            && !super::compact_hint::is_auto_resume(p.provenance)
+                            && super::compact_hint::blocks_queue(session))
                         || Self::rate_holds(session, p.provenance)
                     {
                         drop(guard);
@@ -1251,7 +1267,10 @@ impl Hub {
             };
             let moving = session.moving().is_some();
             let rate_held = Self::rate_holds(session, provenance.as_ref());
-            if head && !held && !moving && !rate_held && session.turn().is_none() {
+            let hint_blocked = !super::compact_hint::is_own(provenance.as_ref())
+                && !super::compact_hint::is_auto_resume(provenance.as_ref())
+                && super::compact_hint::blocks_queue(session);
+            if head && !held && !moving && !rate_held && !hint_blocked && session.turn().is_none() {
                 if !self.shutting_down() {
                     match self.take_run_slot(session, provenance.as_ref()) {
                         // Claimed before `take_queued` takes it out of the count.

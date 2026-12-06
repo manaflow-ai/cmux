@@ -1414,6 +1414,7 @@ pub(super) fn persons_prompt(agent: Option<&str>, provenance: Option<&Value>) ->
             "auto_resume"
                 | super::idle::cache_compact::KIND
                 | super::cold_wake::KIND
+                | super::compact_hint::KIND
                 | super::plan_first::GO_KIND
         )
     );
