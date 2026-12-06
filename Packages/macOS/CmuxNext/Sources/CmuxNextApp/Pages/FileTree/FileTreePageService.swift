@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextDaemonService
 import typealias CmuxNextBridge.StripTabID
 import typealias CmuxNextDaemon.SurfaceID
 import CmuxNextIcons
@@ -90,29 +91,31 @@ final class FileTreePageService: InternalPageProvider {
         var tab = tabs[key] ?? Tab()
         let link = tab.link, onMachine = tab.machine != nil
         let fileAccess = services.viewers.editorPages.machineFiles(on: tab.machine, noFollow: onMachine)
+        // The session host's remote reads, typed here: inside the initializer's argument list these closures
+        // (through Optional.map) had no contextual type, and the compiler failed to diagnose the expression.
         var listRemote: (@MainActor (URL) async throws -> Data?)?
         var reachesThroughLink: (@MainActor (String) async -> Bool)?
         if let git = link {
-            listRemote = { dir in
-                do { return try await git.read("git.files.list", params: ["path": .string(dir.path)]) }
-                catch is AgentPaneGitFailure {
+            listRemote = { (dir: URL) async throws -> Data? in
+                do {
+                    let data: Data = try await git.read("git.files.list", params: ["path": .string(dir.path)])
+                    return data
+                } catch {
                     if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }
                     return nil
                 }
             }
-            reachesThroughLink = { path in await git.reachesThroughLink(path) }
-        }
-        let openFile: @MainActor (URL) async -> String? = { [weak self] file in
-            guard let self else { return FileTreeStrings.unavailable }
-            return await self.open(file, from: key)
+            reachesThroughLink = { (path: String) async -> Bool in await git.reachesThroughLink(path) }
         }
         let provider = FileTreePageProvider(
             folder: tab.folder, onMachine: onMachine, files: fileAccess,
             noFolderMessage: FileTreeStrings.noFolder, unavailableMessage: FileTreeStrings.unavailable,
             listRemote: listRemote,
-            reachesThroughLink: reachesThroughLink,
-            open: openFile
-        )
+            reachesThroughLink: reachesThroughLink
+        ) { [weak self] file in
+            guard let self else { return FileTreeStrings.unavailable }
+            return await self.open(file, from: key)
+        }
         let native = AppPageNativeProvider(services: services, page: .files)
         let routes = [PageRoute(prefix: "cmux.files.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
         guard let page = PageWebView(descriptor: .files, routes: routes) else { return NSView() }
