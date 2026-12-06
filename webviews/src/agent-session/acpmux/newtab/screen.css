@@ -2060,27 +2060,26 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starti
   position: relative;
   display: inline-flex;
 }
+/* More's menu (ui/Menu): its positioner places it under More, trailing edges aligned, 6 px down, on the
+   dropdown layer, and the shared menu grid (ui/popupSurface.css) pads it 5 px. The rows keep this dock's
+   metrics on that grid: 9 px in from the inset at each end, a 6 px highlight corner. */
 .nt-surface-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: var(--layer-dropdown, 100);
+  --cmux-menu-icon-x: 14px;
+  --cmux-menu-trailing: 14px;
+  --menu-hover-radius: 6px;
   min-width: 168px;
-  padding: 5px;
   border-radius: 10px;
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
+/* Its gap (6), inline padding (9) and corner (6) come from the menu grid and the tokens above. */
 .nt-surface-menu-item {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 6px;
   height: 28px;
-  padding: 0 9px;
   border: 0;
-  border-radius: 6px;
   background: transparent;
   color: color-mix(in srgb, var(--agent-text, currentColor) 82%, transparent);
   font-size: 12.5px;
@@ -2088,11 +2087,10 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starti
   cursor: default;
   transition: background-color 90ms ease-out, color 90ms ease-out;
 }
-@media (hover: hover) and (pointer: fine) {
-  .nt-surface-menu-item:hover {
-    background: color-mix(in srgb, var(--agent-text, currentColor) 10%, transparent);
-    color: var(--agent-text, currentColor);
-  }
+/* The row the menu highlights (the pointer's, or the arrow keys'): the hover fill, on one row at a time. */
+.nt-surface-menu-item[data-highlighted] {
+  background: color-mix(in srgb, var(--agent-text, currentColor) 10%, transparent);
+  color: var(--agent-text, currentColor);
 }
 @media (prefers-reduced-motion: reduce) {
   .nt-surface-pill,
