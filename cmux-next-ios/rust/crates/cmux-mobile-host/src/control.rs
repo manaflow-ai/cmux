@@ -699,7 +699,7 @@ pub fn spawn_stdin_reader() -> Supplied {
                 Some(Inbound::SiteDataHandoff { enabled }) => crate::site_data::set_enabled(enabled),
                 Some(Inbound::FolderAccess { enabled }) => crate::folders::set_enabled(enabled),
                 Some(Inbound::PhoneAlerts { phone_alerts }) => {
-                    crate::presence::set_phone_alerts(phone_alerts)
+                    crate::presence::set_phone_alerts(phone_alerts);
                 }
                 Some(Inbound::SiteData { request, data }) => crate::site_data::answer(request, Ok(*data)),
                 Some(Inbound::SiteDataFailed { request, reason }) => {

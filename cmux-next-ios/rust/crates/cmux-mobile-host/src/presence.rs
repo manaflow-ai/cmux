@@ -236,13 +236,13 @@ mod tests {
     fn the_apps_line_carries_the_setting_only() {
         match crate::control::Inbound::parse(r#"{"type":"phone_alerts","phone_alerts":"always"}"#) {
             Some(crate::control::Inbound::PhoneAlerts { phone_alerts }) => {
-                assert_eq!(phone_alerts, PhoneAlerts::Always)
+                assert_eq!(phone_alerts, PhoneAlerts::Always);
             }
             other => panic!("not a phone_alerts line: {other:?}"),
         }
         match crate::control::Inbound::parse(r#"{"type":"phone_alerts"}"#) {
             Some(crate::control::Inbound::PhoneAlerts { phone_alerts }) => {
-                assert_eq!(phone_alerts, PhoneAlerts::WhenAway)
+                assert_eq!(phone_alerts, PhoneAlerts::WhenAway);
             }
             other => panic!("not a phone_alerts line: {other:?}"),
         }
