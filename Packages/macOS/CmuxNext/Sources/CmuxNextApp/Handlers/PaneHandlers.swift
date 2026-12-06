@@ -134,7 +134,8 @@ enum PaneHandlers {
             NewTabPage.split(dock, edge: planEdge, startAs: NewTabPage.startAs(from: dock))
             return
         case ("dockColumn", .besideDock(let dock)):
-            dock.workspace?.newColumn(after: dock.layoutPaneID, options: SpawnOptions(cwd: cwd, workspace: workspace, keep: keep))
+            let size = dock.workspace.flatMap { workspaceProjectedNewColumnTerminalSize($0, after: dock.layoutPaneID) }
+            dock.workspace?.newColumn(after: dock.layoutPaneID, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace, keep: keep))
             return
         default:
             break
@@ -145,8 +146,9 @@ enum PaneHandlers {
         let daemonDirection = SplitDirection(rawValue: plan.daemonDirection) ?? .right
         let swapTowards = plan.swapTowards.flatMap(PaneDirection.init(rawValue:))
         let intent = content?.beginFocusIntent()
+        let splitSize = controller.flatMap { paneProjectedSplitTerminalSize($0, axis: axis, insertFirst: swapTowards != nil) }
         let command = PaneSplitCommand(pane: handle, direction: daemonDirection,
-                                       options: SpawnOptions(cwd: cwd, workspace: workspace, keep: keep, sizing: sizingPolicy), swapTowards: swapTowards, around: insertion?.around)
+                                       options: SpawnOptions(cwd: cwd, size: splitSize, workspace: workspace, keep: keep, sizing: sizingPolicy), swapTowards: swapTowards, around: insertion?.around)
         // Cmd+D (and Split Left/Up with `split-before-v1`) on a daemon with client keys: the new pane shows and takes focus
         // in this frame (plans/cmux-next/remote-state-ownership.md S3); otherwise after the reply.
         let provisional = command.isOptimistic(on: daemon) ? ProvisionalPane() : nil
