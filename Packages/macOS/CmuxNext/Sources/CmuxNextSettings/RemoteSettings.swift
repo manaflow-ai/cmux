@@ -12,8 +12,11 @@
 ///   Mac. Ultra puts `a=cmux-rd-encode-profile:ultra` in the cmux.rd offer (up to 120 fps and
 ///   150 Mbps, near-lossless text, on a fast direct link); Balanced sends nothing. Not `ultra`
 ///   above, which is the WireGuard tunnel's loss repair.
+/// - `fastRefreshWhileSharing` (off by default): while a device views this Mac, the shared display
+///   runs at its fastest refresh (`raise_refresh` on the `cmux rd serve` setup line).
 public nonisolated struct RemoteSettings: Sendable, Equatable {
     public var endSharingOnQuit = RemoteSettings.endSharingOnQuitDefault
+    public var fastRefreshWhileSharing = RemoteSettings.fastRefreshWhileSharingDefault
     public var ultra = RemoteSettings.ultraDefault
     public var screenSharingProfile = RemoteSettings.screenSharingProfileDefault
 
@@ -23,6 +26,7 @@ public nonisolated struct RemoteSettings: Sendable, Equatable {
         var settings = Self()
         guard var reader = ConfigFieldReader(root, at: ["remote"], diagnostics: &diagnostics) else { return settings }
         if let value = reader.bool("endSharingOnQuit") { settings.endSharingOnQuit = value }
+        if let value = reader.bool("fastRefreshWhileSharing") { settings.fastRefreshWhileSharing = value }
         if let value = reader.choice("ultra", UltraConnectionMode.self) {
             settings.ultra = value
         } else if reader.members["ultra"] == nil, reader.members["ultraMode"]?.boolValue == true {

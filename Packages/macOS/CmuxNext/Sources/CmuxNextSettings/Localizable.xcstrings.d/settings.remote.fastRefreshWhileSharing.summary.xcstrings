@@ -1,0 +1,17 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.remote.fastRefreshWhileSharing.summary" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac's display runs at its fastest refresh while shared"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
