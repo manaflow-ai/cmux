@@ -177,6 +177,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workload_profiles.py
 
+      # Every setup-bun installs webviews/package.json devEngines' bun: a floating one installs the newest bun, and a
+      # literal that differs is a bump that missed a file.
+      - name: Every CI bun is the repository's bun
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_bun_pin.py
+
       - name: Validate shared CAS replay producer and consumers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cas_replay_workflow.py

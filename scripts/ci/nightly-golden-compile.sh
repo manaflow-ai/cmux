@@ -35,6 +35,15 @@ mkdir -p "$derived"
 export CMUX_FLEET_CAS_DERIVED_DATA="$derived"
 cache_settings=()
 while IFS= read -r setting; do cache_settings+=("$setting"); done < <(bash scripts/ci/fleet-compilation-cache.sh 2>/dev/null || true)
+# fleet-compilation-cache.sh names the cache store and plugin but does not turn caching on; the nightly's
+# Release build passes COMPILATION_CACHE_ENABLE_CACHING=YES itself (nightly-steps/app-build-release.sh).
+# Without it every golden compile ran with no compile cache (no "cacheable tasks" line in any golden log,
+# about 13,000 Swift compiles each), so it was cold on every host. With it, modules a commit does not touch
+# come from the shared cache, whichever Mac runs the job. A build-service crash retries once with caching
+# off (run-xcodebuild-with-diagnostics.sh).
+if ((${#cache_settings[@]})) && [[ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1 ]]; then
+  cache_settings+=(COMPILATION_CACHE_ENABLE_CACHING=YES)
+fi
 # Compile only: the Rust helper phases and the zig build are the nightly's own steps (deferred, as there). No web
 # bundles are built here, so the "Verify web bundles" phase is told so (CMUX_WEB_BUNDLES_OPTIONAL=1, the project's
 # knob for compile-only builds); without it run 47474858747 compiled for 51 min, then failed on that phase alone.
@@ -50,4 +59,7 @@ env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 CMUX_WEB_BUNDLES_OPTIONAL=
     build 2>&1 | tee -a "$log"
 status=${PIPESTATUS[0]}
 set -e
+# One greppable line for the warm/cold trend: how much of this compile came from the cache.
+hits_line="$(grep -oE '[0-9]+ *(hits? *)?/ *[0-9]+ +cacheable tasks?' "$log" 2>/dev/null | tail -n 1 || true)"
+echo "golden compile cache: ${hits_line:-no cacheable-tasks line (compile cache off)}" | tee -a "$log"
 exit "$status"
