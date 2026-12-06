@@ -86,15 +86,49 @@ private struct DevSwitchRow: View {
     }
 
     var body: some View {
-        // At accessibility sizes the title goes above the picker: beside it, the picker's wrapped
-        // value ran into the next row.
+        // At accessibility sizes a Menu with its own label: the system picker's value wrapped
+        // past its row there and ran into the next one, and cut the title short.
         if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                title
-                picker.labelsHidden()
+            Menu {
+                Picker(selection: selection) { options } label: { EmptyView() }
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    UnbrokenText(entry.title).foregroundStyle(theme.colors.label)
+                    Text(verbatim: entry.name).font(theme.type.meta.monospaced()).foregroundStyle(theme.colors.label3)
+                    HStack(spacing: 6) {
+                        Text(verbatim: valueTitle(current))
+                        Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
+                    }
+                    .font(theme.type.rowTitle)
+                    .foregroundStyle(theme.colors.label2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
             }
+            .accessibilityIdentifier("settings.devswitch.\(entry.name)")
+            .accessibilityValue(Text(verbatim: entry.label(of: current)))
         } else {
             picker
+        }
+    }
+
+    private var current: String { entry.allows(stored) ? stored : entry.defaultValue }
+
+    private var selection: Binding<String> {
+        Binding(get: { current }, set: { value in
+            // The default is no stored value, so `reset` and picking the default agree.
+            if value == entry.defaultValue { UserDefaults.standard.removeObject(forKey: entry.key) } else { stored = value }
+        })
+    }
+
+    private func valueTitle(_ value: String) -> String {
+        let label = entry.label(of: value)
+        return value == entry.defaultValue ? "\(label) (default)" : label
+    }
+
+    @ViewBuilder private var options: some View {
+        ForEach(entry.options) { option in
+            Text(verbatim: valueTitle(option.value)).tag(option.value)
         }
     }
 
@@ -106,14 +140,8 @@ private struct DevSwitchRow: View {
     }
 
     private var picker: some View {
-        let current = entry.allows(stored) ? stored : entry.defaultValue
-        return Picker(selection: Binding(get: { current }, set: { value in
-            // The default is no stored value, so `reset` and picking the default agree.
-            if value == entry.defaultValue { UserDefaults.standard.removeObject(forKey: entry.key) } else { stored = value }
-        })) {
-            ForEach(entry.options) { option in
-                Text(verbatim: option.value == entry.defaultValue ? "\(option.label) (default)" : option.label).tag(option.value)
-            }
+        Picker(selection: selection) {
+            options
         } label: {
             title
         }
