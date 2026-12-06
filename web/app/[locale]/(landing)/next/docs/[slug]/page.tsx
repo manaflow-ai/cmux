@@ -6,8 +6,14 @@ import { buildAlternates } from "@/i18n/seo";
 
 type Params = Promise<{ locale: string; slug: string }>;
 
-export function generateStaticParams() {
-  return nextDocPages.filter((page) => page.slug !== "getting-started").map((page) => ({ slug: page.slug }));
+/**
+ * The pages are English under every locale, so only the English copies are built ahead of time
+ * (one page per other locale keeps the route known there); every other locale's pages render on
+ * their first request. That keeps about 450 duplicate pages out of the build.
+ */
+export async function generateStaticParams({ params }: { params: { locale: string } }) {
+  const slugs = nextDocPages.filter((page) => page.slug !== "getting-started").map((page) => ({ slug: page.slug }));
+  return params.locale === "en" ? slugs : slugs.slice(0, 1);
 }
 
 export async function generateMetadata({ params }: { params: Params }) {
