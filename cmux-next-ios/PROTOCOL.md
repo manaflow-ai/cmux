@@ -2214,13 +2214,19 @@ X25519 and ML-KEM (`cmux-mobile-link` `dial/wireguard_pq.rs`).
   tunnel is classical, as before (each side marks `wg_classical` on its dial timeline and logs it).
   A ciphertext changed in flight gives the two sides different preshared keys, so the WireGuard
   handshake fails; that never becomes a classical tunnel.
-- Scope: this guards against a passive recording of the tunnel ("record now, decrypt later").
+- Downgrade: once a pair has linked with ML-KEM, neither side goes back. The phone records each
+  Mac that answered with `pqCiphertext`, the Mac each phone whose `pqKey` keyed a tunnel
+  (`dial/pq_pins.rs`: a JSON list of device ids, 0600, in the app's Application Support folder on
+  the phone and in cmux-mobile-host's state folder on the Mac). A recorded Mac's answer without
+  `pqCiphertext`, or a recorded phone's `wg-init` without `pqKey`, is refused (timeline mark
+  `wg_pq_downgrade_refused`), never linked classically. A pair with no record (a first link, an
+  older build) still links classically.
+- Scope: this guards against a passive recording of the tunnel ("record now, decrypt later") and,
+  with the record above, against stripping either field from a pair that used ML-KEM before.
   Stripping or changing `pqCiphertext` fails the handshake, because the Mac already keyed its
-  tunnel with ML-KEM. An active attacker on signaling who strips `pqKey` from `wg-init` still gets
-  a classical tunnel. That attacker
-  can already swap the WireGuard keys, because the phone's `auth` (v1) does not cover the tunnel.
-  Closing both needs the phone on a proof over the tunnel keys and this exchange, plus a per-Mac
-  record that the Mac answered with ML-KEM before (a follow-up).
+  tunnel with ML-KEM. Still open: an attacker on signaling at a pair's first link, who can also
+  swap the WireGuard keys, because the phone's `auth` (v1) does not cover the tunnel. Closing that
+  needs the phone's proof to cover the tunnel keys and this exchange (a follow-up).
 - Both values are public. The exchange needs signaling only to deliver them unchanged, as it does
   for the WireGuard public keys beside them. The Worker forwards them like any other payload field
   (a text frame stays far under its 64 KiB cap).

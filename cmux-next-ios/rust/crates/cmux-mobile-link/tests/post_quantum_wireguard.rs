@@ -158,3 +158,60 @@ async fn a_ciphertext_changed_in_flight_never_links() {
     // The two sides derive different preshared keys, so WireGuard's handshake fails.
     assert!(dial_fails(FakeOptions { tamper_pq_ciphertext: true, ..FakeOptions::default() }).await);
 }
+
+/// Links once with ML-KEM through one fake signaling server (both sides keep `pins`), then dials again
+/// through a second server that strips `pqKey`: whether that second dial is refused.
+async fn stripped_after_an_ml_kem_link(phone_pins: bool, mac_pins: bool) -> bool {
+    use cmux_mobile_link::dial::pq_pins::PqPins;
+    use std::sync::Arc;
+    let (phone_id, mac_id) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+    let phone_record = Arc::new(PqPins::in_memory());
+    let mac_record = Arc::new(PqPins::in_memory());
+    let phone_options = DialOptions {
+        pq_pins: phone_pins.then(|| Arc::clone(&phone_record)),
+        timeout: Duration::from_secs(8),
+        ..options()
+    };
+    let mac_options = DialOptions { pq_pins: mac_pins.then(|| Arc::clone(&mac_record)), ..options() };
+    for (round, fake) in
+        [FakeOptions::default(), FakeOptions { strip_pq_key: true, ..FakeOptions::default() }].into_iter().enumerate()
+    {
+        let server = FakeSignaling::start(fake).await;
+        let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
+        let echo = spawn_echo_mac(mac, mac_options.clone());
+        let phone = SignalingClient::connect(&server.base_url, "user:alice", "team", &phone_id).await.unwrap();
+        let dialed =
+            dial::connect(&phone, &mac_id, TransportKind::WireGuard, &phone_options, LinkConfig::default()).await;
+        echo.abort();
+        match (round, dialed) {
+            (0, Ok(connected)) => {
+                assert!(payload(&server.signals(), "wg-resp").get("pqCiphertext").is_some());
+                connected.link.close("done");
+            }
+            (0, Err(error)) => panic!("the first, ML-KEM link failed: {error:?}"),
+            (_, Ok(connected)) => {
+                connected.link.close("done");
+                return false;
+            }
+            (_, Err(_)) => return true,
+        }
+    }
+    unreachable!()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_that_linked_with_ml_kem_refuses_a_stripped_key_later() {
+    // The Mac keeps no record (an older Mac build's store, say); the phone's record alone refuses.
+    assert!(stripped_after_an_ml_kem_link(true, false).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mac_that_linked_with_ml_kem_refuses_a_stripped_key_later() {
+    assert!(stripped_after_an_ml_kem_link(false, true).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_a_record_a_stripped_key_still_links_classically() {
+    // What PROTOCOL.md's Scope note describes for a pair with no record (a first link, or an older build).
+    assert!(!stripped_after_an_ml_kem_link(false, false).await);
+}

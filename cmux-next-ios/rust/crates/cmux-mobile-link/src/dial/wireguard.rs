@@ -2490,11 +2490,23 @@ impl Dialer for WireGuardDialer {
                 return Err(options.diagnosis.blocked());
             }
             let tunnel_keys = super::TunnelKeys { dialer: b64(&public_key), answerer: b64(&peer_key) };
+            // A Mac that answered with ML-KEM before never answers without it: someone stripped this
+            // side's pqKey or the Mac's pqCiphertext (dial/pq_pins.rs).
+            if pq_offer.is_some()
+                && pq_ciphertext.is_none()
+                && options.pq_pins.as_ref().is_some_and(|pins| pins.knows(mac))
+            {
+                options.timeline.mark("wg_pq_downgrade_refused");
+                return Err(DialError::Unexpected(
+                    "the Mac answered without ML-KEM, and it linked with ML-KEM before: refused as a downgrade".into(),
+                ));
+            }
             // An older Mac sends no ciphertext: the tunnel stays classical, as before.
             options.timeline.mark(if pq_ciphertext.is_some() { "wg_pq" } else { "wg_classical" });
             if pq_ciphertext.is_none() {
                 tracing::info!(peer = mac, "WireGuard tunnel without ML-KEM: the Mac sent no pqCiphertext");
             }
+            let pq_used = pq_offer.is_some() && pq_ciphertext.is_some();
             let preshared_key = match (pq_offer, pq_ciphertext) {
                 (Some(offer), Some(ciphertext)) => Some(offer.finish(
                     &ciphertext,
@@ -2561,6 +2573,10 @@ impl Dialer for WireGuardDialer {
             };
             let link_addr = SocketAddr::new(IpAddr::V4(peer_ip), LINK_PORT);
             let stream = net.connect(link_addr).await.map_err(transport_error)?;
+            // The handshake carried the ML-KEM key (a stream only opens through a working tunnel).
+            if let (true, Some(pins)) = (pq_used, &options.pq_pins) {
+                pins.record(mac);
+            }
             // The input lane: a second TCP stream to the same port, opened
             // after the main one so the Mac tells them apart by order. Its
             // own socket buffers keep keystrokes out of the main stream's
@@ -2668,6 +2684,16 @@ impl Dialer for WireGuardDialer {
             // A phone that offered an ML-KEM-1024 key gets a post-quantum tunnel; an older one does not.
             // A build from before the exchange (``DialOptions::wg_pq`` off) ignores the phone's key.
             let pq_key = pq_key.filter(|_| options.wg_pq);
+            // A phone that offered ML-KEM before never offers without it: someone stripped its pqKey.
+            if options.wg_pq
+                && pq_key.is_none()
+                && options.pq_pins.as_ref().is_some_and(|pins| pins.knows(&first.from))
+            {
+                options.timeline.mark("wg_pq_downgrade_refused");
+                return Err(DialError::Unexpected(
+                    "the phone offered no ML-KEM key, and it linked with ML-KEM before: refused as a downgrade".into(),
+                ));
+            }
             options.timeline.mark(if pq_key.is_some() { "wg_pq" } else { "wg_classical" });
             if pq_key.is_none() {
                 tracing::info!(peer = %first.from, "WireGuard tunnel without ML-KEM: the phone sent no pqKey");
@@ -2684,6 +2710,7 @@ impl Dialer for WireGuardDialer {
                 }
                 None => (None, None),
             };
+            let pq_ciphertext_sent = pq_ciphertext.is_some();
             let spec = TunnelSpec {
                 session_id: &first.session_id,
                 peer_device: &first.from,
@@ -2760,6 +2787,9 @@ impl Dialer for WireGuardDialer {
                 .map_err(|e| DialError::Signaling(e.to_string()))?;
             let stream =
                 listener.accept().await.ok_or_else(|| DialError::Transport("tunnel closed".into()))?;
+            if let (true, Some(pins)) = (pq_ciphertext_sent, &options.pq_pins) {
+                pins.record(&first.from);
+            }
             // The phone's second connection is the input lane.
             let lane = agreed.then(|| {
                 let (tx, rx) = oneshot::channel();
