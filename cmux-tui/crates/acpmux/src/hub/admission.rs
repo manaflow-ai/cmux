@@ -570,11 +570,17 @@ impl Hub {
             Some(why) => tracing::info!("session admitted with no lane cap: {why}"),
             None => {}
         }
+        // Low disk: this host's own reading under the registry floor the peer pick weighs.
+        let low_disk = super::admission_redirect::under_disk_floor(
+            &here.health,
+            crate::placement::disk_floor(registry.as_deref(), &here.name),
+        );
         let reason = super::admission_redirect::considered(
             &ask,
             verdict.uncapped.is_none(),
             verdict.over.is_some(),
             busy,
+            low_disk,
         );
         // The connected peers as the placement engine weighs them, once for the move
         // and the warning.
