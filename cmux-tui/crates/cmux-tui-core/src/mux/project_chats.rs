@@ -10,9 +10,11 @@
 //!
 //! One connection follows the index (`_acpmux/chats_watch` with a one-chat
 //! page: the watch is only the change signal). The watch's answer, each index
-//! change (a chat added, changed or removed; not a chat's activity) and each
-//! lag read the grouped list again, one read at a time: changes that come
-//! during a read fold into one more read. Nothing is imported while acpmux's
+//! change that can change a list (`changes_projects`: a chat removed, a chat
+//! in a folder not imported yet, a folder's time a step on; not a turn in a
+//! folder already imported, nor a chat's activity) and each lag read the
+//! grouped list again, one read at a time: changes that come during a read
+//! fold into one more read. Nothing is imported while acpmux's
 //! index has not started, chats are off or the read failed: a partial list
 //! imported as complete would drop the harness from its projects. A harness
 //! imported before that lists no folder now gets an empty complete list.
@@ -314,14 +316,59 @@ const QUIET_KEYS: usize = 4096;
 impl Quiet {
     /// After an answer was imported: each chat asked about whose folder no
     /// imported list holds is quiet from now on.
-    fn settle(&mut self, _imported: &Imported) {
-        self.asked.clear();
+    fn settle(&mut self, imported: &Imported) {
+        for (key, harness, cwd) in std::mem::take(&mut self.asked) {
+            let listed =
+                imported.get(&harness).is_some_and(|list| list.iter().any(|seen| seen.path == cwd));
+            if listed {
+                continue;
+            }
+            if self.keys.len() >= QUIET_KEYS {
+                self.keys.clear();
+            }
+            self.keys.insert(key);
+        }
     }
 }
 
 /// Whether the index change `params` (`_acpmux/chat_changed`) can change a
-/// harness's project list, so the list is read again.
-fn changes_projects(_params: &Value, _imported: &Imported, _quiet: &mut Quiet) -> bool {
+/// harness's project list, so the list is read again. acpmux lists each
+/// harness's absolute chat folders with the time of the newest chat
+/// (`_acpmux/chat_projects`), and the import takes a folder's time only in
+/// steps (`says_more`). So a turn of a chat in a folder its harness's list
+/// already holds, less than a step newer, changes nothing, and neither does a
+/// turn of a chat a read already left out (`Quiet`). A removal, a change that
+/// names no chat and a chat in a folder not read yet may: read.
+fn changes_projects(params: &Value, imported: &Imported, quiet: &mut Quiet) -> bool {
+    let key = params.get("key").and_then(Value::as_str);
+    if params.get("kind").and_then(Value::as_str) != Some("upsert") {
+        if let Some(key) = key {
+            quiet.keys.remove(key);
+        }
+        return true;
+    }
+    let chat = params.get("chat");
+    let field = |name: &str| chat.and_then(|chat| chat.get(name));
+    let (Some(key), Some(harness), Some(updated_ms)) =
+        (key, field("harness").and_then(Value::as_str), field("updatedMs").and_then(Value::as_i64))
+    else {
+        return true;
+    };
+    // acpmux lists only absolute folders: a chat with none changes no list.
+    let Some(cwd) = field("cwd").and_then(Value::as_str).filter(|cwd| cwd.starts_with('/')) else {
+        return false;
+    };
+    let imported_at = imported
+        .get(harness)
+        .and_then(|list| list.iter().find(|seen| seen.path == cwd))
+        .map(|seen| seen.last_used_ms);
+    if let Some(at) = imported_at {
+        return updated_ms - at >= RECENCY_STEP_MS;
+    }
+    if quiet.keys.contains(key) {
+        return false;
+    }
+    quiet.asked.push((key.to_owned(), harness.to_owned(), cwd.to_owned()));
     true
 }
 
