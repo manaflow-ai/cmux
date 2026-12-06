@@ -358,7 +358,7 @@ fn hybrid_manifest_envelope_verifies_enforces_purpose_and_arms_pq_ratchet() {
     use base64::Engine as _;
     use cmux_server::store::verify_envelope;
     use cmux_server_core::manifest::{ENVELOPE_PURPOSE, ManifestError, VerifyContext};
-    use cmux_signed_envelope::hybrid::{ALG, Partner, SIGNATURE_LEN, key_id as pq_key_id};
+    use cmux_signed_envelope::hybrid::{ALG, Partner, SIGNATURE_LEN};
 
     let b64 = base64::engine::general_purpose::STANDARD;
     let signer = Signer::new(7);
@@ -366,12 +366,7 @@ fn hybrid_manifest_envelope_verifies_enforces_purpose_and_arms_pq_ratchet() {
     let ed_id = cmux_signed_envelope::key_id(&trusted_key.public_key);
     let pq = PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap();
     let pq_raw = pq.public_key().as_ref().to_vec();
-    let partner = Partner {
-        classical_id: ed_id.clone(),
-        id: pq_key_id(&pq_raw),
-        key: pq_raw,
-        required: false,
-    };
+    let partner = Partner::new(ed_id.clone(), pq_raw, false);
     let partners = [partner.clone()];
 
     let pkg = Pkg { name: "cmux", version: "1.0.1", archive: bin_package("cmux", b"cmux") };
@@ -405,7 +400,9 @@ fn hybrid_manifest_envelope_verifies_enforces_purpose_and_arms_pq_ratchet() {
     let ratchet_dir = tempfile::tempdir().unwrap();
     let ratchet = ratchet_dir.path().join("pq-ratchet.json");
     let trusted = [trusted_key];
-    let ctx = VerifyContext {
+    // rustfmt would move the struct-literal-ok comment off the literal's opening line.
+    #[rustfmt::skip]
+    let ctx = VerifyContext { // struct-literal-ok: borrowed fields, no Default
         keys: &trusted,
         now_ms: NOW_MS,
         expected_channel: "stable",

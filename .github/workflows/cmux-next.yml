@@ -2108,6 +2108,8 @@ jobs:
 
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        id: ensure-openssl-pq
+        continue-on-error: true
         run: bash scripts/ci/ensure-openssl-pq.sh
       # Why: note-162
       - name: Web update pointer
@@ -2280,6 +2282,7 @@ jobs:
             ${{ steps.package-dependency-lists.outcome }}|Package dependency lists sorted
             ${{ steps.web-bundle-key-inputs.outcome }}|Web bundle key inputs
             ${{ steps.web-bundles-from.outcome }}|Prebuilt web bundles install and stamp
+            ${{ steps.ensure-openssl-pq.outcome }}|OpenSSL with ML-DSA-87 (signed update envelopes)
             ${{ steps.web-ota-pointer.outcome }}|Web update pointer
             ${{ steps.companion-workflows.outcome }}|Companion workflows
             ${{ steps.base-red-classifier.outcome }}|Base-red classifier (per test)

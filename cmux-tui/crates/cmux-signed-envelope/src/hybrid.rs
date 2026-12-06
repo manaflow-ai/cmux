@@ -64,6 +64,14 @@ pub struct Partner {
     pub required: bool,
 }
 
+impl Partner {
+    /// The partner `key` (raw ML-DSA-87) of the ed25519 key `classical_id`; its id is derived from the key.
+    /// Callers build a partner through this, never a literal, so a field added later breaks no caller.
+    pub fn new(classical_id: impl Into<String>, key: Vec<u8>, required: bool) -> Self {
+        Self { classical_id: classical_id.into(), id: key_id(&key), key, required }
+    }
+}
+
 /// The shipped partners: `(ed25519 id, ML-DSA-87 id, base64 raw ML-DSA-87 key, required)`.
 ///
 /// Empty until the ML-DSA-87 signing keys exist (cmuxterm-hq plans/cmux-next/crypto-inventory.md,

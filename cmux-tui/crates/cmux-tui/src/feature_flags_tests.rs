@@ -245,7 +245,7 @@ fn store_refuses_rollback_expired_and_oversized_documents() {
 #[test]
 fn hybrid_flags_envelope_arms_ratchets_and_blocks_downgrade_rollback_and_tampering() {
     use aws_lc_rs::signature::{KeyPair as _, ML_DSA_87_SIGNING, PqdsaKeyPair};
-    use cmux_signed_envelope::hybrid::{ALG, Partner, SIGNATURE_LEN, key_id as pq_key_id};
+    use cmux_signed_envelope::hybrid::{ALG, Partner, SIGNATURE_LEN};
 
     let root = tempfile::tempdir().unwrap();
     let pair = key_pair();
@@ -254,12 +254,7 @@ fn hybrid_flags_envelope_arms_ratchets_and_blocks_downgrade_rollback_and_tamperi
     let key = encode(&raw_ed);
     let pq = PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap();
     let pq_raw = pq.public_key().as_ref().to_vec();
-    let partner = Partner {
-        classical_id: ed_id.clone(),
-        id: pq_key_id(&pq_raw),
-        key: pq_raw,
-        required: false,
-    };
+    let partner = Partner::new(ed_id.clone(), pq_raw, false);
     let partners = [partner.clone()];
     let sign_env = |payload: &[u8], with_pq: bool| -> Vec<u8> {
         let mut sigs = vec![serde_json::json!({
