@@ -47,18 +47,27 @@ final class BackgroundTaskLineUITests: XCTestCase {
             let card = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
             XCTAssertFalse(card.exists, "\(look): acpmux's notice (\"\(words)\") draws in the chat\n\(card.debugDescription)")
         }
-        let failure = line(Self.failed)
-        reveal(failure, in: app)
-        XCTAssertTrue(failure.exists, "\(look): the failed end says so, with its exit\n\(app.debugDescription)")
+        // Up the chat from its newest rows: each line as it scrolls past (the list keeps only the
+        // rows near the screen, so at the largest text one line can be gone before the next shows).
+        let failure = line(Self.failed), unverified = line(Self.unverified), finished = line(Self.finished)
         let reply = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", Self.failureReply)).firstMatch
-        XCTAssertTrue(reply.exists, "\(look): the agent's answer to a failure draws under its line")
-        if failure.exists, reply.exists {
-            XCTAssertLessThan(failure.frame.minY, reply.frame.minY, "\(look): the line heads the answer")
+        var sawFailure = false, sawUnverified = false, sawReply = false, replyUnderLine: Bool?
+        let chat = app.collectionViews.firstMatch
+        for step in 0..<10 {
+            sawUnverified = sawUnverified || unverified.exists
+            sawFailure = sawFailure || failure.exists
+            sawReply = sawReply || reply.exists
+            if failure.exists, reply.exists, replyUnderLine == nil { replyUnderLine = failure.frame.minY < reply.frame.minY }
+            if finished.exists, finished.isHittable { break }
+            guard chat.exists, step < 9 else { break }
+            chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+                .press(forDuration: 0.05, thenDragTo: chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
+            pause(0.6)
         }
-        let unverified = line(Self.unverified)
-        XCTAssertTrue(unverified.exists, "\(look): an end whose exit is not verified says so, never \"failed\"")
-        let finished = line(Self.finished)
-        reveal(finished, in: app)
+        XCTAssertTrue(sawUnverified, "\(look): an end whose exit is not verified says so, never \"failed\"")
+        XCTAssertTrue(sawFailure, "\(look): the failed end says so, with its exit\n\(app.debugDescription)")
+        XCTAssertTrue(sawReply, "\(look): the agent's answer to a failure draws under its line")
+        XCTAssertNotEqual(replyUnderLine, false, "\(look): the line heads the answer")
         XCTAssertTrue(finished.exists, "\(look): an acknowledged end is its line\n\(app.debugDescription)")
         pause(0.6)
         shot(app, "bg-task-line-\(look)-2-top")
@@ -75,18 +84,6 @@ final class BackgroundTaskLineUITests: XCTestCase {
         XCTAssertEqual(finished.value as? String, "Expanded", "\(look): the opened line says so")
         pause(0.8)
         shot(app, "bg-task-line-\(look)-3-opened")
-    }
-
-    /// Scrolls the chat up until `element` shows (the newest rows show first).
-    @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        let chat = app.collectionViews.firstMatch
-        var tries = 0
-        while !(element.exists && element.isHittable), tries < 6, chat.exists {
-            chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-                .press(forDuration: 0.05, thenDragTo: chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)))
-            pause(0.6)
-            tries += 1
-        }
     }
 
     @MainActor private func launch(dark: Bool, large: Bool) -> XCUIApplication {
