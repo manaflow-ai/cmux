@@ -44,9 +44,6 @@ WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on this branch. Only shrinks.
 REMAINING: dict[str, int] = {
-    # probe: the Blacksmith probe asks for the label overflow uses (CI_CLOUD_OVERFLOW_SAVED, LINUX_RUNNER); a
-    # literal is a single-size pin (tests/test_ci_no_single_size_pins.py) and main's matrix form is its own change.
-    "ci-cloud-overflow-probe.yml": 1,
     # swift-canary and fast-tier: Mac pickers whose skip arm names cmux-linux; fast-tier-fleet-mac: the
     # CI_FAST_TIER_FLEET_MAC_ON_LINUX switch.
     "cmux-next.yml": 3,
