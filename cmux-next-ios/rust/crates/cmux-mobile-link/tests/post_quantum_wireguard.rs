@@ -1,7 +1,8 @@
 //! The phone↔Mac WireGuard tunnel takes an ML-KEM-1024 preshared key (dial/wireguard_pq.rs,
 //! PROTOCOL.md "Post-quantum key exchange"): the phone offers its key in `wg-init`, the Mac answers
 //! with a ciphertext in `wg-resp`, and the link carries data with both sides' tunnels keyed by
-//! X25519 and ML-KEM. An older phone (no `pqKey`) still links, classically, as before.
+//! X25519 and ML-KEM. An older phone or Mac still links, classically, as before; an answer stripped
+//! or changed in flight never links.
 
 use std::time::Duration;
 
@@ -15,7 +16,12 @@ fn options() -> DialOptions {
     DialOptions { include_loopback: true, timeout: Duration::from_secs(20), ..DialOptions::default() }
 }
 
-fn spawn_echo_mac(mac: SignalingClient) -> tokio::task::JoinHandle<()> {
+/// A build from before the exchange: it offers no key and ignores a phone's.
+fn older() -> DialOptions {
+    DialOptions { wg_pq: false, ..options() }
+}
+
+fn spawn_echo_mac(mac: SignalingClient, mac_options: DialOptions) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         while let Some(session) = mac.next_session().await {
             let first = session.first;
@@ -25,10 +31,13 @@ fn spawn_echo_mac(mac: SignalingClient) -> tokio::task::JoinHandle<()> {
                 session: session.events,
             };
             let mac = mac.clone();
+            let mac_options = mac_options.clone();
             tokio::spawn(async move {
-                let connected = dial::answer(&mac, first, events, &options(), LinkConfig::default())
-                    .await
-                    .expect("answer");
+                let Ok(connected) =
+                    dial::answer(&mac, first, events, &mac_options, LinkConfig::default()).await
+                else {
+                    return;
+                };
                 while let Some(mut incoming) = connected.link.accept().await {
                     tokio::spawn(async move {
                         while let Some(ChannelEvent::Data(bytes)) = incoming.channel.recv().await {
@@ -43,15 +52,19 @@ fn spawn_echo_mac(mac: SignalingClient) -> tokio::task::JoinHandle<()> {
     })
 }
 
-/// Dials the Mac over WireGuard, echoes 64 KiB through the link, and returns what signaling carried.
-async fn link_and_echo(fake: FakeOptions) -> Vec<serde_json::Value> {
+/// Links, echoes 64 KiB through the link, and returns what signaling carried.
+async fn link_and_echo(
+    fake: FakeOptions,
+    phone_options: DialOptions,
+    mac_options: DialOptions,
+) -> Vec<serde_json::Value> {
     let server = FakeSignaling::start(fake).await;
     let (phone_id, mac_id) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
     let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
-    let _mac = spawn_echo_mac(mac);
+    spawn_echo_mac(mac, mac_options);
     let phone = SignalingClient::connect(&server.base_url, "user:alice", "team", &phone_id).await.unwrap();
     let connected =
-        dial::connect(&phone, &mac_id, TransportKind::WireGuard, &options(), LinkConfig::default())
+        dial::connect(&phone, &mac_id, TransportKind::WireGuard, &phone_options, LinkConfig::default())
             .await
             .expect("dial");
     let mut channel = connected.link.open("echo", serde_json::json!({})).await.unwrap();
@@ -69,6 +82,20 @@ async fn link_and_echo(fake: FakeOptions) -> Vec<serde_json::Value> {
     server.signals()
 }
 
+/// Whether the phone's dial through `fake` fails (in 8 s) instead of linking.
+async fn dial_fails(fake: FakeOptions) -> bool {
+    let server = FakeSignaling::start(fake).await;
+    let (phone_id, mac_id) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+    let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
+    spawn_echo_mac(mac, options());
+    let phone = SignalingClient::connect(&server.base_url, "user:alice", "team", &phone_id).await.unwrap();
+    let phone_options = DialOptions { timeout: Duration::from_secs(8), ..options() };
+    let dialed =
+        dial::connect(&phone, &mac_id, TransportKind::WireGuard, &phone_options, LinkConfig::default()).await;
+    assert!(payload(&server.signals(), "wg-init").get("pqKey").is_some());
+    dialed.is_err()
+}
+
 fn payload<'a>(signals: &'a [serde_json::Value], kind: &str) -> &'a serde_json::Value {
     signals.iter().find(|s| s["kind"] == kind).unwrap_or_else(|| panic!("no {kind} in {signals:?}"))
 }
@@ -82,7 +109,7 @@ fn decoded_len(value: &serde_json::Value) -> usize {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_tunnel_is_keyed_by_ml_kem_1024_as_well_as_x25519() {
-    let signals = link_and_echo(FakeOptions::default()).await;
+    let signals = link_and_echo(FakeOptions::default(), options(), options()).await;
     assert_eq!(
         decoded_len(&payload(&signals, "wg-init")["pqKey"]),
         1568,
@@ -97,7 +124,37 @@ async fn the_tunnel_is_keyed_by_ml_kem_1024_as_well_as_x25519() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_older_phone_without_an_ml_kem_key_still_links_classically() {
-    let signals = link_and_echo(FakeOptions { strip_pq_key: true, ..FakeOptions::default() }).await;
+    let signals = link_and_echo(FakeOptions::default(), older(), options()).await;
     assert!(payload(&signals, "wg-init").get("pqKey").is_none());
     assert!(payload(&signals, "wg-resp").get("pqCiphertext").is_none(), "no ciphertext without a key");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_older_mac_that_ignores_the_key_still_links_classically() {
+    let signals = link_and_echo(FakeOptions::default(), options(), older()).await;
+    assert!(payload(&signals, "wg-init").get("pqKey").is_some(), "the phone still offers its key");
+    assert!(payload(&signals, "wg-resp").get("pqCiphertext").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_stripped_in_flight_links_classically() {
+    // The Mac sees no key, as from an older phone: what an active attacker on signaling can still
+    // do until the phone's proof covers the tunnel (PROTOCOL.md "Post-quantum key exchange", Scope).
+    let fake = FakeOptions { strip_pq_key: true, ..FakeOptions::default() };
+    let signals = link_and_echo(fake, options(), options()).await;
+    assert!(payload(&signals, "wg-init").get("pqKey").is_none());
+    assert!(payload(&signals, "wg-resp").get("pqCiphertext").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_ciphertext_stripped_in_flight_never_links() {
+    // The Mac keyed its tunnel with ML-KEM; a phone that got no ciphertext keys its tunnel without
+    // it, so the handshake fails: stripping the answer cannot downgrade a new pair.
+    assert!(dial_fails(FakeOptions { strip_pq_ciphertext: true, ..FakeOptions::default() }).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_ciphertext_changed_in_flight_never_links() {
+    // The two sides derive different preshared keys, so WireGuard's handshake fails.
+    assert!(dial_fails(FakeOptions { tamper_pq_ciphertext: true, ..FakeOptions::default() }).await);
 }

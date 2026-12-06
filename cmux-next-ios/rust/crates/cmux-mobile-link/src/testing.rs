@@ -36,6 +36,10 @@ pub struct FakeOptions {
     pub strip_wg_version: bool,
     /// Remove `pqKey` from wg-init: the phone is an older one, which offers no ML-KEM key.
     pub strip_pq_key: bool,
+    /// Remove `pqCiphertext` from wg-resp: the Mac is an older one, which ignores `pqKey`.
+    pub strip_pq_ciphertext: bool,
+    /// Change one byte of wg-resp's `pqCiphertext` in flight.
+    pub tamper_pq_ciphertext: bool,
     /// What `GET /v1/ice` returns besides Cloudflare STUN (a [`TestTurn`]).
     pub ice_servers: Vec<crate::api::IceServer>,
     /// Refuse every relay join with `503 relay_off` (the Worker's kill switch).
@@ -167,12 +171,12 @@ impl FakeSignaling {
         state.devices.get(device).is_some_and(|d| d.out.send(Message::Text(frame.to_string().into())).is_ok())
     }
 
-    /// The `going_offline` words `device` said, in order.
     /// Every forwarded signal's payload, in order (as the peer received it).
     pub fn signals(&self) -> Vec<Value> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).signals.clone()
     }
 
+    /// The `going_offline` words `device` said, in order.
     pub fn offline_said(&self, device: &str) -> Vec<String> {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.offline_said.iter().filter(|(who, _)| who == device).map(|(_, why)| why.clone()).collect()
@@ -322,6 +326,26 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
                     && let Some(payload) = value["payload"].as_object_mut()
                 {
                     payload.remove("pqKey");
+                }
+                if value["payload"]["kind"] == "wg-resp"
+                    && let Some(payload) = value["payload"].as_object_mut()
+                {
+                    if options.strip_pq_ciphertext {
+                        payload.remove("pqCiphertext");
+                    } else if options.tamper_pq_ciphertext
+                        && let Some(text) = payload.get("pqCiphertext").and_then(Value::as_str)
+                    {
+                        use base64::Engine as _;
+                        let mut bytes =
+                            base64::engine::general_purpose::STANDARD.decode(text).unwrap_or_default();
+                        if let Some(byte) = bytes.get_mut(100) {
+                            *byte ^= 1;
+                        }
+                        payload.insert(
+                            "pqCiphertext".into(),
+                            Value::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
+                        );
+                    }
                 }
                 if options.strip_direct_endpoints
                     && matches!(value["payload"]["kind"].as_str(), Some("wg-init" | "wg-resp"))
