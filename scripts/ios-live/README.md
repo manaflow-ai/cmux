@@ -82,12 +82,30 @@ an EXIT trap), and `ios-live test` reported a pass with no build and no test.
 ## Warm slots
 
 The supervisor (below) runs on every slot host from the first `lease take` there, and keeps the first
-`IOS_LIVE_WARM_SLOTS` (default 1; 2 on a preview host) slots built at the tip of `feat-cmux-next`: a free slot that is not up, or whose
+`IOS_LIVE_WARM_SLOTS` (default 1; 2 on a preview host; never more than 2) slots built at the tip of `feat-cmux-next`: a free slot that is not up, or whose
 base is behind the tip, is leased to `ios-live-warm`, rebuilt with `up` at nice 10, and its test tree is built once;
-one warm build per host, at most one start per `IOS_LIVE_WARM_EVERY` seconds (1800). `lease take` hands out a free
+one warm build per host, at most one start per `IOS_LIVE_WARM_EVERY` seconds (1800, and never less: see "Disk cap"). `lease take` hands out a free
 built slot on any host before a cold one (a cold slot is an FFI and app build: over 15 min on a loaded host,
 2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off. The keeper starts no build on a host under its Data floor (below),
 and its builds take build slots like any other (below).
+
+## App cache: one build per commit per host
+
+A plain `up` at a commit (no patch, not a pair) installs the app from `~/ios-live/app-cache/SHA.XCODEBUILD` when an
+earlier `up` on the host built that commit with the same Xcode: the `.app` is cloned (`cp -c`) into the slot and
+installed, with no FFI or Xcode build (`state.json` `app_cache` "hit", `build_ms` 0). On a miss the first `up` takes
+the commit's lock, builds, and stores the app; an `up` of the same commit that waits on the lock then installs from
+it. `IOS_LIVE_APP_CACHE`: `1` (default) read and store, `publish` always build and store (the warm keeper), `only`
+install from the cache or fail, `0` off. The newest `IOS_LIVE_APP_CACHE_KEEP` (6) commits are kept.
+
+The supervisor's fill (supervisor_version 8) then brings every free slot whose base is not the tip up from the
+cache, one slot at a time, while the Data volume has `IOS_LIVE_FILL_GIB` (3) free above its floor; a slot whose fill
+failed is skipped for 10 minutes. `lease take` hands out a slot already at the tip (`dd_base` = base) first. `fill=0`
+in `host.own.conf` turns it off.
+
+`~/ios-live/host.own.conf` holds what the host itself sets: `build_slots=N`, `cold_slot_gib=N` (the measured size of
+a slot; the disk cap's room is `(free - floor) / cold_slot_gib`) and `fill=0`. No slot take rewrites it (`host.conf`
+is the client's, rewritten by every take). The environment still wins over both.
 
 ## Build slots and the FFI cache
 
@@ -112,6 +130,16 @@ cache's warm cargo targets, so a checkout's own `cmux-next-ios/rust/target` (abo
 `test-src`) is removed. Before this, every slot build said `ios-ffi cache: off (no CMUX_CI_CACHE_DIR)` and built the
 FFI cold: 1982-4259 s on aws-m4pro-1 (2026-12-04).
 
+A slot keeps its DerivedData (`live/dd`, `dd`, `phone/dd`) across bases, and Xcode reuses a precompiled module (.pcm)
+after a binary target's header changed under it (a GhosttyNextKit or FFI pin change). An app build of `up`, `swap` or
+`phone build` that fails on such a module (`has been modified since the module file`, `is not a valid module file`,
+`Failed to query serialized dependencies`) sets aside that DerivedData's `ModuleCache.noindex`,
+`ExplicitPrecompiledModules`, `SwiftExplicitPrecompiledModules` and `XCBuildData`, says so in one line
+(`ios-live: stale precompiled modules (...): set aside ... building once more`) and builds once more; the first
+try's log is kept beside the second's as `*.first.log`. cmux11s-mac-mini slot 2, 2026-12-04: every `ios-live up` failed for
+12 h on `ghostty.h has been modified since the module file ... GhosttyNextKit-*.pcm was built` after the
+GhosttyNextKit pin moved.
+
 ## Data floor
 
 A slot holds a checkout, a test checkout and a test DerivedData of 10-35 GiB each, on the Data volume the host's
@@ -126,13 +154,55 @@ for an hour). With less than `IOS_LIVE_MIN_FREE_GIB` (default 40; 0 turns it off
   sends the shard to the fleet);
 - starts no warm build (the line goes to `~/ios-live/logs/supervise.log`, at most once per `IOS_LIVE_WARM_EVERY`).
 
+`video` starts no recording with less than 2 GiB free there, and an empty recording says when the disk is full (a full
+volume left a silent 0 B video on cmux12s-mac-mini, 2026-12-04). A test run whose step log has `No space left on
+device` adds `- ios-live: disk full (No space left on device) ...` to its SUMMARY.md, which said only `exit status: 1`.
+
 The client sends its floor (40 when unset) with every host command, so one caller's floor never decides another's;
-host.sh keeps the last `lease take`'s in `host.conf` for the supervisor. A client older than this floor sends none, and
-its host commands still take slots and start runs on a full host until its checkout is past this change.
+host.sh keeps the last `lease take`'s in `host.conf` for the supervisor, which keeps 40 at least whatever `host.conf`
+says. A client older than this floor sends none, and its host commands still take slots and start runs on a full host
+until its checkout is past this change; the disk cap (below) holds its slots for it.
+
+## Disk cap
+
+The floor stops new work only once a host is under it. A cold slot build that starts over it takes 25-50 GiB more (src,
+test-src, test-dd), and a client older than #74522 also wrote `warm_slots=6` / `warm_every=600` into `host.conf` with
+every take, so the warm keeper rebuilt up to six slots per tip move. On 2026-12-04 the slot hosts fell back under the
+floor within about 30 min of each cleanup (cmux10s-mac-mini refilled 25 GiB in 30 min), and aws-m4pro-1 reached 0 bytes
+free and its test runs died on ENOSPC. An old client runs its own host.sh for `slot-take` and `test-start`, so the cap
+lives in the launchd supervisor (`supervisor_version` 6: only a copy with a higher version replaces it, and
+`supervise-install` from an older host.sh keeps it), and acts through the slot leases every host.sh honours:
+
+- Warm clamp: the keeper keeps at most 2 slots warm, at most one start per 1800 s, whatever `host.conf` or the
+  env says (`supervise.log`: `warm: host.conf asks warm_slots=6 warm_every=600; the supervisor keeps 2 slots warm, one
+  start per 1800 s at most`, once per change). The client sends no more than that either.
+- Room: how many cold slot builds the volume takes now, `(free - floor) / IOS_LIVE_COLD_SLOT_GIB` (default 35: a
+  full slot on cmux11s-mac-mini, 2026-12-04, less the FFI target the FFI cache removes), less one for each slot taken
+  cold in the last 90 min that is not up and has finished no test run since (`ios-live-warm` counts too). A warm build
+  starts only with room for one (`warm: Data 60 GiB free, under the 75 GiB a cold slot needs ...; no warm build`).
+- Holds: with no room, the supervisor holds every free slot that is cold (no app build and no built test tree) beyond
+  the room, the lowest left open, under the lease owner `ios-live-disk-cap`; under the floor it holds every free slot.
+  Every host.sh's take skips a held slot, so an old client gets a warm slot or goes on to the next host. A hold is a
+  2 h lease the supervisor renews (before each slot it supervises, so a long relaunch never lets it lapse), and goes as
+  soon as there is room (`supervise.log`: `disk: Data N GiB free, ...;
+  holding free slots 3,4 (took 3,4, released none)`). The supervisor never touches a slot it does not hold.
+- This host.sh's `slot-take` hands out a built slot, or one whose test tree is built, but no cold one without room:
+  `ios-live: HOST: Data 60 GiB free, under the 75 GiB a cold slot needs (the 40 GiB floor, 35 GiB to build it); no new
+  cold slot here` (exit 3, so `lease take` goes on to the next host).
+- Trim: under the floor plus one cold slot, at most once per 10 min, the supervisor starts `_disk-trim` (nice 10,
+  `~/ios-live/logs/disk.log`), which stops as soon as the volume is back over that mark. It removes, the highest slot
+  first: test runs that ended over 2 h ago with nothing open in them (`lsof +D`; a run it keeps is logged with the
+  reason, `open in pid N` or `lsof gave no answer in 120 s`); then in free slots the FFI cargo
+  targets older builds left (`cmux-next-ios/rust/target`), the test tree's host-side cargo target
+  (`test-src/cmux-tui/target`), and `test-dd`. Only in a slot that is free (or the cap's own hold) whose drive and test
+  locks it takes, so nothing builds or runs there meanwhile. Never a held slot, a pair, a person slot, a checkout, or a
+  running app's build (`live/`, `dd/`).
+
+`IOS_LIVE_MIN_FREE_GIB=0` turns the cap off with the floor; `IOS_LIVE_SUPERVISE=0` keeps the holds and trims off.
 
 Run it from your cmux checkout. "Your change" is that checkout against its merge base with
 `origin/feat-cmux-next`: commits, staged, unstaged and untracked files under `cmux-next-ios/` and
-`scripts/`. Nothing is pushed. Hosts are reached with `reach` (from a lane VM through the lane-gh broker, which relays the slot commands on an `ios` pool host with no whole-host fleet lease: the slot lease is the admission, so a CI step or another lane on the host does not block you; `ios-live` sets `REACH_AUTO_LEASE=0` so reach never takes the host); `ios-live help` lists every command.
+`scripts/`. Nothing is pushed. Hosts are reached with `reach` (from a lane VM through the lane-gh broker, which relays the slot commands on an `ios` pool host with no whole-host fleet lease: the slot lease is the admission, so a CI step or another lane on the host does not block you; `ios-live` sets `REACH_AUTO_LEASE=0` so reach never takes the host). ios-live runs the first reach of: PATH, `~/.local/share/ws-sync/deploy/tools/reach`, `~/Projects/leo-workspace/tools/reach`; with none, a host command stops at once and says so (before, `pair list` showed every pair as `no answer`). `ios-live help` lists every command.
 
 The broker relay takes a command of at most 16384 bytes and carries no stdin, so no command carries
 host.sh. The client names a commit on origin that has its host.sh (HEAD when it is pushed, else the
@@ -156,8 +226,8 @@ One device with one driver made agents queue, so the default is slots:
 - Preview hosts run nothing else (no CI steps, no runner lending; pool `tip-preview` in the build
   fleet), so a `lease take`, and with it every proof run, lands on one of their warm phones; the
   pool is the fallback when every preview slot is held. Their warm keeper keeps two slots at the
-  tip (`IOS_LIVE_WARM_SLOTS` 2, `IOS_LIVE_WARM_EVERY` 1800 s; a held slot is never touched): every
-  slot every 600 s was six cold builds at once on aws-m4pro-1 (2026-12-04).
+  tip (`IOS_LIVE_WARM_SLOTS` 2, `IOS_LIVE_WARM_EVERY` 1800 s, which the env may lower and lengthen but not raise or
+  shorten; a held slot is never touched): every slot every 600 s was six cold builds at once on aws-m4pro-1 (2026-12-04).
   `IOS_LIVE_PREVIEW_HOSTS=0` gives the old default: the ios pool alone.
 - `ios-live lease take` holds the first free slot on any host (your own first, so a second take
   renews it) and prints `HOST/SLOT`. Every other command then drives that slot. The client

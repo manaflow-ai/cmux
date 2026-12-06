@@ -90,6 +90,33 @@ pub fn profile_takes_model_at_spawn(profile: &HarnessProfile) -> bool {
         || profile.env.values().any(|v| v.contains("${model}"))
 }
 
+/// [`NewRequest::adopt_shown`]: sends `_acpmux/adopt_shown`'s params to the creating connection.
+/// Shared, not boxed: a request is cloned for a second try and still tells the same connection.
+#[derive(Clone)]
+pub struct AdoptShown(Arc<dyn Fn(Value) + Send + Sync>);
+
+impl AdoptShown {
+    /// A `session/new` that adopts a Claude Code chat wrote the chat's past into its log and now
+    /// starts the harness (`hub/adoption.rs`): `{sessionId, harness, agentSessionId}`, to the
+    /// creating connection only, once. The session can be read from then on; the reply follows
+    /// on its own once the harness runs, and a start that fails removes the session.
+    pub const METHOD: &'static str = "_acpmux/adopt_shown";
+
+    pub fn new(tell: impl Fn(Value) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(tell))
+    }
+
+    pub(super) fn tell(&self, shown: Value) {
+        (self.0)(shown);
+    }
+}
+
+impl std::fmt::Debug for AdoptShown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AdoptShown")
+    }
+}
+
 /// What `session/new` carries: `harness` is a family or profile name
 /// (the head of `-m HEAD/MODEL`), `preset` a `presets` entry. Explicit
 /// values win over the preset, which wins over the defaults chain.
@@ -116,6 +143,9 @@ pub struct NewRequest {
     pub vm_boundary: bool,
     /// A harness session to resume instead of starting a new one.
     pub adopt: Option<crate::adopt::AdoptRequest>,
+    /// Tells the caller, once, that an adopted Claude Code chat's past is in its log, before
+    /// its harness starts (`_acpmux/adopt_shown`, `adoption.rs`); None where nobody listens.
+    pub adopt_shown: Option<AdoptShown>,
     /// Per-session env (`session_env.rs`), already checked by the caller.
     pub env: std::collections::BTreeMap<String, String>,
     /// The session's cmux workspace (`session_env::workspace_id`), already
