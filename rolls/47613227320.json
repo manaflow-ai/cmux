@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47613227320",
+  "recorded_at": "2026-12-06T05:50:09Z",
+  "reason": "cmux-tui a96279bc5a9d changes the image's cmux-tui (pinned 291182c4aab4)",
+  "dry_run": false,
+  "cmux_tui": "a96279bc5a9d3894a778bb486da026f787a81937",
+  "fixes": [
+    {
+      "sha": "c3ac1037fa5a81c38305a6be0dfb957500222ce1",
+      "mergedAt": "2026-12-05T19:51:46-08:00",
+      "subject": "cmux NEXT plans: included models for Cloud chats, quotas, credits and limit prompts (#75292)"
+    },
+    {
+      "sha": "ca4a411fa5bd195099d71a5fd2dc440af8cd0200",
+      "mergedAt": "2026-12-05T19:16:06-08:00",
+      "subject": "cmux-next: prerender instant-typing New Tab and fix cold-open micro-shifts (CMUX-2279, CMUX-2247) (#75180)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T05:50:09Z",
+    "snapshot_id": "sh-1582baa566334b789446b3e972be407a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47613227320): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "69215302829518a36415d48d8f2c849a6d16c966",
+    "image": "cloud-native-auto-a96279bc-47613227320-1",
+    "revision": "ci-47613227320-1",
+    "at": "2026-12-06T05:50:09Z"
+  },
+  "rolled_back": false
+}
