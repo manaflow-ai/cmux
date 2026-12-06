@@ -946,6 +946,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             from,
             sender_token_file,
             status,
+            cancel_args,
             supersede,
             class,
             inbox,
@@ -958,17 +959,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             within,
             fanout_ok,
         } => {
-            if let Some(delivery) = status {
-                let client = before_deadline(deadline, &delivery, connect(true)).await?;
-                if delivery.is_empty() {
-                    return super::send_async::list(&client, None, json_out).await;
-                }
-                return before_deadline(
-                    deadline,
-                    &delivery,
-                    super::send_async::status(&client, &delivery, json_out),
-                )
-                .await;
+            if super::send_async::handle_admin(&status, &cancel_args, deadline, json_out).await? {
+                return Ok(());
             }
             let mut prompt_id = PromptId::new(prompt_id);
             // A tool's notice names its sender (`cli/send_notice.rs`), so it is a named sender's
