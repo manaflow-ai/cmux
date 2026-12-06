@@ -1014,7 +1014,7 @@ impl Translator {
     /// without reading them (acpmux always asks for echoes, `--replay-user-messages`,
     /// and Claude Code echoes each line it reads). Each answers `STEER_NO_TURN`, so the
     /// hub runs it as the next prompt (`hub/steer_end.rs`), never "Not sent" (Leo,
-    /// 2026-11-05: "WTF IS THIS").
+    /// 2026-11-05: "What is this").
     async fn fail_steers(&self) -> Vec<Message> {
         let mut batches = self.batches.lock().await;
         let mut steers = self.steers.lock().await;

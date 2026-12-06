@@ -11,6 +11,7 @@ scripts/ios-live/ios-live shot                # screenshot of your slot -> ./ios
 scripts/ios-live/ios-live swift               # your Swift edits, live, no rebuild or relaunch (~2 s)
 scripts/ios-live/ios-live swap                # anything else: warm rebuild + reinstall + relaunch
 scripts/ios-live/ios-live test test only=SUITE ui=UISUITE video   # a proof run on your slot's Mac, no fleet queue
+scripts/ios-live/ios-live test --runtime 23F77 test ...   # the same on iOS 26.5 (a runtime build the host has)
 scripts/ios-live/ios-live lease release
 ```
 
@@ -69,7 +70,21 @@ whose app you never touched, without the rebuild at the base that `lease release
 
 The run is on an iPhone 17 Pro, on the newest runtime that has one (iOS 27.2), unless you pass `device=NAME`
 (`device=iPhone,16e`) or a scene that picks its own (`appstore=iphone-6.9`). `ios-live test` prints the device
-first (`ios-live: device iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=NAME for another)`). With no device
+first (`ios-live: device iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=NAME for another)`).
+
+`--runtime BUILD` runs it on that iOS runtime build instead (`xcrun simctl list runtimes`; 23F77 is iOS 26.5):
+
+```bash
+scripts/ios-live/ios-live test --runtime 23F77 test only=SUITE ui=UISUITE video
+# ios-live: device iPhone 17 Pro, iOS 26.5 (23F77) (the default; device=NAME for another) (runtime 23F77, as asked)
+```
+
+The client sends it as `CMUX_CI_IOS_SIM_RUNTIME`, which `cmux-next-ios-sim.sh` (`scripts/ci/ios_sim_runtime.py`)
+takes as the only runtime the step may boot; the step's SUMMARY.md says it (`- simulator: iPhone-17-Pro on
+iOS-26-5`). A host that lacks the build starts no run and says which runtimes it has (`ios-live: no test run here:
+iOS runtime 23F77 is not on this host; it has iOS 27.2 (24B8117)`): take a slot on a host that has it. Before, the
+client sent no runtime, and host.sh called with `CMUX_CI_IOS_SIM_RUNTIME=23F77` booted iOS 26.5 while its device
+line said iOS 27.2 (2026-12-06). With no device
 named, cmux-next-ios-sim.sh took the newest runtime's first iPhone, which on cmux10s-mac-mini was the two-display
 iPhone Duo (its iOS 27.2 iPhone19,4 runtime lists only that, 2026-12-04).
 
@@ -88,6 +103,24 @@ one warm build per host, at most one start per `IOS_LIVE_WARM_EVERY` seconds (18
 built slot on any host before a cold one (a cold slot is an FFI and app build: over 15 min on a loaded host,
 2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off. The keeper starts no build on a host under its Data floor (below),
 and its builds take build slots like any other (below).
+
+## App cache: one build per commit per host
+
+A plain `up` at a commit (no patch, not a pair) installs the app from `~/ios-live/app-cache/SHA.XCODEBUILD` when an
+earlier `up` on the host built that commit with the same Xcode: the `.app` is cloned (`cp -c`) into the slot and
+installed, with no FFI or Xcode build (`state.json` `app_cache` "hit", `build_ms` 0). On a miss the first `up` takes
+the commit's lock, builds, and stores the app; an `up` of the same commit that waits on the lock then installs from
+it. `IOS_LIVE_APP_CACHE`: `1` (default) read and store, `publish` always build and store (the warm keeper), `only`
+install from the cache or fail, `0` off. The newest `IOS_LIVE_APP_CACHE_KEEP` (6) commits are kept.
+
+The supervisor's fill (supervisor_version 8) then brings every free slot whose base is not the tip up from the
+cache, one slot at a time, while the Data volume has `IOS_LIVE_FILL_GIB` (3) free above its floor; a slot whose fill
+failed is skipped for 10 minutes. `lease take` hands out a slot already at the tip (`dd_base` = base) first. `fill=0`
+in `host.own.conf` turns it off.
+
+`~/ios-live/host.own.conf` holds what the host itself sets: `build_slots=N`, `cold_slot_gib=N` (the measured size of
+a slot; the disk cap's room is `(free - floor) / cold_slot_gib`) and `fill=0`. No slot take rewrites it (`host.conf`
+is the client's, rewritten by every take). The environment still wins over both.
 
 ## Build slots and the FFI cache
 
@@ -184,7 +217,7 @@ lives in the launchd supervisor (`supervisor_version` 6: only a copy with a high
 
 Run it from your cmux checkout. "Your change" is that checkout against its merge base with
 `origin/feat-cmux-next`: commits, staged, unstaged and untracked files under `cmux-next-ios/` and
-`scripts/`. Nothing is pushed. Hosts are reached with `reach` (from a lane VM through the lane-gh broker, which relays the slot commands on an `ios` pool host with no whole-host fleet lease: the slot lease is the admission, so a CI step or another lane on the host does not block you; `ios-live` sets `REACH_AUTO_LEASE=0` so reach never takes the host); `ios-live help` lists every command.
+`scripts/`. Nothing is pushed. Hosts are reached with `reach` (from a lane VM through the lane-gh broker, which relays the slot commands on an `ios` pool host with no whole-host fleet lease: the slot lease is the admission, so a CI step or another lane on the host does not block you; `ios-live` sets `REACH_AUTO_LEASE=0` so reach never takes the host). ios-live runs the first reach of: PATH, `~/.local/share/ws-sync/deploy/tools/reach`, `~/Projects/leo-workspace/tools/reach`; with none, a host command stops at once and says so (before, `pair list` showed every pair as `no answer`). `ios-live help` lists every command.
 
 The broker relay takes a command of at most 16384 bytes and carries no stdin, so no command carries
 host.sh. The client names a commit on origin that has its host.sh (HEAD when it is pushed, else the
@@ -268,7 +301,11 @@ held (a swap in progress):
   device and never quits Simulator.
 - **App not running**: relaunch it with the slot's launch environment, then re-apply the newest
   live code patch (`swift` patches are cumulative, kept in `live-patches/`), so a crash does not
-  lose your edits. `swap`, `up` and `undo --all` clear that stack.
+  lose your edits. `swap`, `up` and `undo --all` clear that stack. "Running" is read from the host's
+  process list (the app's executable under this device's UDID folder, in about 0.1 s); the device's
+  `launchctl list` (over 20 s on some hosts) is asked only when that shows no app, and a listing
+  that times out or fails skips the relaunch for that pass (`supervise.log`: `cannot tell whether the
+  app runs (...); no relaunch this pass`).
 - It never erases a device.
 - Each restart is recorded in `state.json` `restarts` (time, cause, what it did, ms to back);
   `ios-live status` shows the last few and the device's RSS (its `launchd_sim` tree). Memory per

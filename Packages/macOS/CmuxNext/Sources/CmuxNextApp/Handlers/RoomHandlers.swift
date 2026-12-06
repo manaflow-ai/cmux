@@ -249,13 +249,17 @@ enum RoomHandlers {
         _ = try await windows.createWorkspace(spawn, into: newWindow)
     }
 
-    /// New Window (Cmd-Shift-N, the palette, `cmux app new-window`, MCP): a new window on a new space with
-    /// its own first workspace (spaces-overhaul-DESIGN.md rule 3), through New Space's one path. Without
-    /// spaces on the local daemon (no `profiles-v1`, personal state not loaded) a plain new window.
+    /// New Window (Cmd-Shift-N, the palette, `cmux app new-window`, MCP). Spaces shown: a window on the current space
+    /// (a window is a view of a space, as in Arc). Hidden: a new space with its own first workspace (spaces-overhaul-DESIGN.md
+    /// rule 3). Without spaces on the local daemon (no `profiles-v1`, personal state not loaded) a plain new window.
     static func newWindow(_ invocation: ActionInvocation, _ context: AppActionContext) {
-        let services = context.services, local = services.machines.local
+        let services = context.services, local = services.machines.local, windows = services.windows
         guard local.supports(DaemonCapability.profiles.rawValue), local.store.personal.isLoaded else {
-            services.windows.newWindow(holdingKeysFrom: services.windows.active?.window)
+            windows.newWindow(holdingKeysFrom: windows.active?.window)
+            return
+        }
+        if windows.spacesShown, let shown = context.activeWindow?.state, windows.incognitoSpaces[shown.id] == nil {
+            windows.newWindow(space: shown.profileID, holdingKeysFrom: windows.active?.window)
             return
         }
         try? create(invocation: invocation, context, action: "newWindow", inNewWindow: true) // create only throws for a bad argument; New Window passes none it reads

@@ -15,9 +15,21 @@ final class ChromeState {
     var editing = false
     var editText = ""
     var menuOpen = false
+    /// The open menu is the tab drawer (`TabDrawer`), which stands in for the active chip.
+    var drawerOpen = false
+    /// The bar's other controls fade out under the open drawer (0) and back as it closes (1).
+    var drawerChrome: Double = 1
+    /// The bar's controls dim under the page menu; under the drawer they fade out instead.
+    var menuDim: Double { menuOpen && !drawerOpen ? 0.3 : 1 }
     /// Horizontal finger offset of a toolbar tab swipe.
     var swipeOffset: CGFloat = 0
     var swiping = false
+    /// The swipe in flight is the page's own (`ContentPaging`), not the strip's or the bar's: the
+    /// page keeps taking input (its keyboard and first responder stay) until another tab is
+    /// active, so a swipe that springs back leaves it exactly as it was. Set with `swiping`.
+    var contentPaging = false
+    /// A page swipe is moving the page (or settling it).
+    var contentPagingActive: Bool { swiping && contentPaging }
     /// The tab the current toolbar swipe last warmed (`TabsDataSource.warmAhead`).
     @ObservationIgnored var swipeWarmed: String?
 

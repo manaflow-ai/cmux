@@ -18,12 +18,12 @@
 /* A start line names at most three subagents and counts the rest (runningTray.ts
    `startedLineModel`), so its chips share the line with no more than two others. A name chip keeps
    at least a few words before it cuts (never an empty pill or a letter: Leo, 2026-11-22, on rows of
-   "✧ ▯ , ✧ ▯ , …" chips: "ENTIRE THING FUCKING BLANKED AND FUCKING SHIFTED"); the sentence's own
+   "✧ ▯ , ✧ ▯ , …" chips: "Entire thing blanked and shifted"); the sentence's own
    ellipsis (TranscriptActivityRow.css) ends the line at its width, never past it. */
 /* Each name chip is as wide as its own name, up to a fixed cap: never a share of the line. A share
    (max-width: 40%) is of the sentence, whose width is the chips' own, so a lone chip was cut to 40%
    of itself and its words, then widened when a second subagent joined the line (Leo, 2026-11-24, on
-   "Unfuck sideba…" becoming "Unfuck sidebar group lo… and Analyze Lucas's Claude bottlene…": "this
+   "Fix sideba…" becoming "Fix sidebar group lo… and Analyze Lucas's Claude bottlene…": "this
    is pretty weird? it was collasped then expanded? idk"). A name already on the line keeps its width
    when another joins; when the line runs short, the later names give way first (`data-at`), and the
    first only once they are at their floor. */
@@ -94,7 +94,7 @@
 }
 /* In a narrow pane the icons that do not fit drop whole, as the composer hat's kinds do, and the
    count's words stay whole: the strip wraps onto a line it never shows. It used to shrink with no
-   wrap, which sliced the third icon down the middle in a 280px pane (Leo, 2026-11-23: "the fuck are
+   wrap, which sliced the third icon down the middle in a 280px pane (Leo, 2026-11-23: "what are
    these cutting off into ellipses so soon anyways?"). One face's height (AgentIdentity size 16), and
    its clip box a half step past it on every side, where a face's badge hangs at whichever corner the
    look puts it (senderBadge.ts: 2px at 16): a wrapped face starts a gap below, still out of sight. */

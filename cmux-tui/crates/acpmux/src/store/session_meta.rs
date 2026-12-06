@@ -283,6 +283,11 @@ pub struct SessionMeta {
     /// recorded before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmux_rules_seq: Option<u64>,
+    /// The agent session whose `session/new` carried cmux's rules
+    /// (`context_inventory::SESSION_SYSTEM_PROMPT`): its agent keeps them, so they go once.
+    /// Another agent session of this chat (one taken from a terminal) has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmux_rules_session: Option<String>,
     /// The account's plan usage limits (`claude_stdio::usage_limits`), newest per window, from
     /// Claude Code's `rate_limit_event`; none from any other harness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
