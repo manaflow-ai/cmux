@@ -210,6 +210,8 @@ on:
       - schemas/settings/source/**
       - scripts/cmux-next/check-no-swiftui.py
       - scripts/cmux-next/no-swiftui-allowlist.txt
+      - scripts/cmux-next/check-unbounded-calls.py
+      - scripts/cmux-next/unbounded-calls-ratchet.json
       - scripts/cmux-next/check-launch-stages.py
       - cmux-tui/crates/cmux-launch-record/src/lib.rs
       - Packages/macOS/CmuxNext/Sources/CmuxNextControl/LaunchStageRegistry.swift
@@ -621,6 +623,8 @@ on:
       - schemas/settings/source/**
       - scripts/cmux-next/check-no-swiftui.py
       - scripts/cmux-next/no-swiftui-allowlist.txt
+      - scripts/cmux-next/check-unbounded-calls.py
+      - scripts/cmux-next/unbounded-calls-ratchet.json
       - scripts/cmux-next/check-launch-stages.py
       - cmux-tui/crates/cmux-launch-record/src/lib.rs
       - Packages/macOS/CmuxNext/Sources/CmuxNextControl/LaunchStageRegistry.swift
@@ -1798,6 +1802,12 @@ jobs:
         env:
           EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
         run: bash -e scripts/ci/cmux-next-steps/checks-ui-text-says-only-what-you-can-act-on.sh
+      # Every call has a deadline and an answer. A new acpmux call that can block forever (a Command's
+      # .output()/.status()/.wait() or a socket connect with no timeout in reach) fails; the ratchet holds today's.
+      - name: No new unbounded calls in acpmux
+        id: unbounded-calls
+        continue-on-error: true
+        run: python3 -I scripts/cmux-next/check-unbounded-calls.py --root . --ratchet scripts/cmux-next/unbounded-calls-ratchet.json cmux-tui/crates/acpmux/src
       # Why: note-138
       - name: No new SwiftUI (macOS UI is AppKit)
         id: no-swiftui
@@ -2223,6 +2233,7 @@ jobs:
             ${{ steps.single-omnibar.outcome }}|One omnibar (popups, New Tab and tabs share AddressBarView)
             ${{ steps.react-pages.outcome }}|React pages are listed (native chrome and Home are Swift)
             ${{ steps.ui-text-budget.outcome }}|UI text says only what you can act on
+            ${{ steps.unbounded-calls.outcome }}|No new unbounded calls in acpmux
             ${{ steps.no-swiftui.outcome }}|No new SwiftUI (macOS UI is AppKit)
             ${{ steps.launch-stages.outcome }}|Launch stages (stage 0 is only the shell, docs/design/launch-shell-first.md)
             ${{ steps.no-process-scan.outcome }}|No process scanning (holders register themselves, plans/cmux-next/pty-holder.md 4)
@@ -2405,6 +2416,10 @@ jobs:
       - name: Cache the webviews Bun package cache
         timeout-minutes: 3
         continue-on-error: true
+        # The action's own bound on a stalled segment download: a restore hung 17 min past this step's 3-min
+        # timeout until the job's 15-min limit cancelled the web bundles (tip daemon suite, 2026-12-06).
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
         if: ${{ (steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') && steps.bun-warm.outputs.warm != 'true' && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) && steps.fsr-bun-cache.outputs.hit != 'true' }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with: &cache-the-webviews-bun-package-cache-with
@@ -2415,6 +2430,8 @@ jobs:
       - name: Cache the webviews Bun package cache (restore only off base branches)
         if: ${{ (steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') && steps.bun-warm.outputs.warm != 'true' && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
         with: *cache-the-webviews-bun-package-cache-with
 
       # Why: 2026-11-29-react-compiler-cache.md
@@ -2464,8 +2481,10 @@ jobs:
           path: ${{ steps.compiler-cache.outputs.dir }}
           key: ${{ steps.compiler-cache.outputs.key }}
 
+      # Saved from feat-cmux-next pushes only: its readers (ci-web.yml, cmux-next-base-autofix.yml) run on
+      # the base, and this run's Mac jobs get the bundles by artifact, so a pull request's entry went unread.
       - name: Cache the web bundles under this source key
-        if: steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: web-bundles-out

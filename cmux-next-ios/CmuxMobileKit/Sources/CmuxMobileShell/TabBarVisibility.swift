@@ -1,11 +1,12 @@
 #if os(iOS)
+import CmuxMobileDesign
 import OSLog
 import SwiftUI
 import UIKit
 
 private let tabBarLog = Logger(subsystem: "dev.cmux.mobile", category: "tabbar")
 
-/// One tab's root tab bar, shown or hidden by ``ShellModel/showsTabBar(on:)``:
+/// One tab's root tab bar, shown or hidden by ``ShellModel/showsTabBar(on:layout:)``:
 /// the only thing that decides it. Applied by `ShellTabs` to each tab's
 /// content, outside its navigation stack.
 ///
@@ -17,9 +18,11 @@ private let tabBarLog = Logger(subsystem: "dev.cmux.mobile", category: "tabbar")
 struct TabBarVisibility: ViewModifier {
     let shell: ShellModel
     let tab: RootTab
+    /// The layout `WorkspacesScreen` picks its container from, read here in the same update.
+    @Environment(\.cmuxMobileLayoutClass) private var layoutClass
 
     func body(content: Content) -> some View {
-        let shows = shell.showsTabBar(on: tab)
+        let shows = shell.showsTabBar(on: tab, layout: layoutClass)
         content
             .toolbar(shows ? .visible : .hidden, for: .tabBar)
             .background(TabBarVisibilityEnforcer(hidden: !shows))
@@ -44,6 +47,11 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
         var hidden = false
         /// A change from an update waits for the update to end (`applyAfterUpdate`).
         private var pendingAnimated: Bool?
+        /// `apply` is moving the bar. Moving it lays the tab container out at once, and a tab
+        /// that just came on screen (the stack iPhone Duo's fold builds) lays this view out in
+        /// that pass, before the tab bar controller reports the new value: `apply` ran again from
+        /// `viewDidLayoutSubviews`, moved the bar again, and recursed until the stack ran out.
+        private var applying = false
 
         /// From SwiftUI's update: the change lands on the main queue's next turn, once the
         /// update is over. Hiding the bar there changed every tab's safe area while SwiftUI
@@ -93,6 +101,9 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
         /// hidden from accessibility and takes no touches, and a shown one
         /// gets both back; the three are set together every time.
         func apply(animated: Bool) {
+            guard !applying else { return }
+            applying = true
+            defer { applying = false }
             guard let tabs = tabBarController, let selected = tabs.selectedViewController,
                   isDescendant(of: selected) else { return }
             let bar = tabs.tabBar
