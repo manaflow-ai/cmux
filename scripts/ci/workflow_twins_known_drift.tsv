@@ -44,7 +44,6 @@
 .github/workflows/nightly-next-launch-smoke.yml	smoke
 .github/workflows/nightly-next-train.yml	build
 .github/workflows/nightly-next-train.yml	drive
-.github/workflows/nightly-next-train.yml	pick-train-runner
 .github/workflows/nightly-next-update-e2e.yml	update
 .github/workflows/nightly-next-verdict.yml	write
 .github/workflows/nightly-sign.yml	admit
