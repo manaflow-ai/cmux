@@ -152,6 +152,22 @@ impl Hub {
         session.turn().is_some_and(|t| !self.held_to_web(t.control, t.device.as_deref()))
     }
 
+    /// The control and device a family prompt, a retry or an answer between `a` and `b` runs
+    /// under: Web when either one's turn (or last turn) is a Web one ([`Self::web_turn`]), so it
+    /// never runs, or lets the receiver run, below the floor; Local else. Its device is the
+    /// owner's paired phone that drove those Web turns, when one phone drove them all, so the
+    /// helper's turn is answered as the phone's own is: as the Mac app's while the phone's Full
+    /// access is on, and held again ([`Self::held_web_turn`], `hold_policies_again`) once it is
+    /// turned off or the phone removed (T45). Any other Web turn's helper runs held, no device.
+    pub(super) fn family_control(&self, a: &Session, b: &Session) -> (Control, Option<String>) {
+        let mut devices = [a, b].into_iter().filter(|s| Self::web_turn(s)).map(Self::floor_device);
+        let Some(first) = devices.next() else { return (Control::Local, None) };
+        let device = first.filter(|d| {
+            self.pairing.paired_phone(d) && devices.all(|o| o.as_deref() == Some(d.as_str()))
+        });
+        (Control::Web, device)
+    }
+
     /// Why a Web turn of `session` may not go on, or None: the floor
     /// cancelled this turn, its Web control ended (the sticky flag), or its
     /// current mode does not ask.

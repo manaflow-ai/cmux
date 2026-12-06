@@ -183,7 +183,11 @@ pub(super) fn handle_resource_connection_message(
         | ResourceOperation::TerminalViewerRelease
         | ResourceOperation::BrowserViewerResize
         | ResourceOperation::BrowserViewerRelease => {
-            let result = handle_resource_connection_control(mux, client, &request);
+            let mut result = handle_resource_connection_control(mux, client, &request);
+            // A client's snapshot, to a remote device, leaves out incognito terminals (#31210).
+            if let Ok(reply) = &mut result {
+                super::incognito_remote::prune_reply(mux, client, reply);
+            }
             send_resource_response(writer, id, operation, result)
         }
         ResourceOperation::ClientDetach => {

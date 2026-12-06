@@ -1506,8 +1506,7 @@ async fn dispatch_request_with_identity(
             | method::MUX_FILE_PUT_FINISH
             | method::MUX_FILE_PUT_CANCEL
             | method::MUX_FILE_PUT_STATUS
-    ) && super::remote_guard::control_of(conn.origin, conn.auth, &params)
-        == crate::hub::Control::Web
+    ) && conn.web_upload(hub, m, &params)
     {
         return crate::hub::file_uploads::web::handle(hub, m, params).await;
     }

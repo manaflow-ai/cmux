@@ -64,6 +64,16 @@ impl Conn {
         self.is_person() || (!identity_method(m) && self.owner_phone_as_app(hub))
     }
 
+    /// Whether staged upload `m` (`file_put_begin` .. `_status`) takes the Web upload flow
+    /// (`hub/file_uploads/web.rs`): from Web control, but for the owner's phone only in that
+    /// flow's own shape; any other upload of the phone is staged as the app's is (T45, Aziz:
+    /// "Everything should be allowed by default").
+    pub(in crate::server) fn web_upload(&self, hub: &Hub, m: &str, params: &Value) -> bool {
+        super::control_of(self.origin, self.auth, params) == crate::hub::Control::Web
+            && (!self.owner_phone_as_app(hub)
+                || crate::hub::file_uploads::web::request_shape(m, params))
+    }
+
     /// Whether a mode pick on this connection is the person's own, which widens a narrower policy
     /// first (`Hub::person_widens_policy_for`): the person on this machine, or the owner's phone.
     pub(in crate::server) fn picks_as_person(&self, hub: &Hub) -> bool {

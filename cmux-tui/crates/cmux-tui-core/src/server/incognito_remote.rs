@@ -13,12 +13,14 @@
 //!   sidebar item), or names a target by `current` or `name:` while one
 //!   exists, with the answer an unknown object gets, so its existence is not
 //!   revealed;
-//! - refuses a command that names no target at all while the Mac's current
-//!   workspace is incognito, unless the command never acts on the current
-//!   workspace ([`NO_CURRENT_TARGET`]);
-//! - refuses, while a workspace is incognito, the operations whose answer or
-//!   stream carries the session's workspaces and is not pruned here
-//!   ([`UNPRUNED_OPERATIONS`]);
+//! - refuses a command, or an operation that would act on the current
+//!   workspace ([`defaults_to_current`]), that names no target at all while
+//!   the Mac's current workspace is incognito, unless the command never acts
+//!   on the current workspace ([`NO_CURRENT_TARGET`]);
+//! - refuses, while a workspace is incognito, every operation the
+//!   connection's own handler answers without pruning it, but the reviewed
+//!   few that answer nothing of the session's workspaces
+//!   ([`held_while_incognito`]);
 //! - leaves the rows that name such an object out of a reply, at any depth
 //!   (`list-workspaces`, `ids`, `list-terminals`, `list-clients`, ...);
 //! - drops the subscription events that name such an object.
@@ -34,6 +36,7 @@ use serde_json::json;
 
 use crate::Mux;
 use crate::panic_free::RecoverPoison;
+use crate::resource::ResourceOperation;
 
 /// Commands that never act on the Mac's current workspace when they name no
 /// target: reads of the whole session, the connection's own settings, and
@@ -108,25 +111,67 @@ const SURFACE_LIST_KEYS: [&str; 1] = ["attached"];
 /// The prefix of a workspace's sidebar item id (`itm_w_<session>_<workspace>`).
 const ITEM_PREFIX: &str = "itm_w_";
 
-/// The `cmux.protocol/2` operations a remote device is refused while a live
-/// workspace is incognito: their answer or stream carries the session's
-/// workspaces, terminals or sidebar, and leaves the connection's own handler
-/// (`resource_connection.rs`) without `prune_reply`. Every other operation
-/// is answered, its reply pruned; with no live incognito workspace, these are
-/// too.
-const UNPRUNED_OPERATIONS: [&str; 11] = [
-    "session.snapshot",
-    "session.events",
-    "session.journal.subscribe",
-    "sidebar_view.attach",
-    "client.list",
-    "client.get",
-    "conversation.list",
-    "conversation.get",
-    "conversation.history",
-    "conversation.search",
-    "conversation.events",
+/// The operations of `cmux.protocol/2` a connection's own handler answers
+/// (`resource_trust.rs` `handles_resource_connection_operation`, and
+/// `session.snapshot`) that a remote device is still answered while a live
+/// workspace is incognito. Each acts on the connection's own viewer, size or
+/// requests, or on the one terminal, browser or conversation it names (which
+/// [`refuse_line`] judges first), and its answer carries none of the
+/// session's other workspaces, terminals or sidebar. Reviewed one by one:
+/// every other operation those handlers answer leaves them without
+/// `prune_reply`, so [`held_while_incognito`] refuses it.
+const ANSWERED_WHILE_INCOGNITO: [ResourceOperation; 13] = [
+    ResourceOperation::TerminalAttach,
+    ResourceOperation::TerminalViewerResize,
+    ResourceOperation::TerminalViewerRelease,
+    ResourceOperation::BrowserAttach,
+    ResourceOperation::BrowserViewerResize,
+    ResourceOperation::BrowserViewerRelease,
+    // Their reply, a client's snapshot, is pruned (`resource_connection.rs`).
+    ResourceOperation::ClientSizingSet,
+    ResourceOperation::ClientSizingRelease,
+    ResourceOperation::RequestCancel,
+    ResourceOperation::StreamCancel,
+    ResourceOperation::ConversationSend,
+    ResourceOperation::ConversationTyping,
+    ResourceOperation::ConversationDraft,
 ];
+
+/// Whether a remote device is refused `operation` while a live workspace is
+/// incognito: the connection's own handler answers it, its answer or stream
+/// leaves that handler without `prune_reply`, and it is none of
+/// [`ANSWERED_WHILE_INCOGNITO`]. Everything else is answered through
+/// `prune_reply` (the router, `git_lane.rs`, the commands) and named objects
+/// are judged by [`Hidden::refusal`].
+pub(super) fn held_while_incognito(operation: ResourceOperation) -> bool {
+    let own_handler = super::resource_trust::handles_resource_connection_operation(operation)
+        || operation == ResourceOperation::SessionSnapshot;
+    own_handler && !ANSWERED_WHILE_INCOGNITO.contains(&operation)
+}
+
+/// Whether the `cmux.protocol/2` operation named `operation` acts on the
+/// Mac's current workspace when its request names no target: the catalog
+/// gives it an optional workspace, screen, pane, tab or terminal selector
+/// (`pane.create`, `terminal.list`, `git.status`, ...). Such a request from a
+/// remote device is refused while the current workspace is incognito, as a
+/// command that names no target is ([`NO_CURRENT_TARGET`]).
+fn defaults_to_current(operation: &str) -> bool {
+    static OPERATIONS: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
+    let operations = OPERATIONS.get_or_init(|| {
+        let catalog = crate::apps::envelope::catalog();
+        let operations = catalog["operations"].as_object().into_iter().flatten();
+        operations
+            .filter(|(_, descriptor)| {
+                let selectors = descriptor["params"]["selectors"].as_object();
+                selectors.into_iter().flatten().any(|(selector, need)| {
+                    REF_KINDS.contains(&selector.as_str()) && need == "optional"
+                })
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
+    });
+    operations.contains(operation)
+}
 
 /// The kinds an object names by its `value` (a sidebar item's `ref`) or,
 /// in an `ids` row, its `id` and `short_id`.
@@ -551,7 +596,7 @@ fn kind_of(key: &str) -> &'static str {
 /// Answer a remote device's line before it is parsed or dispatched when it
 /// is a request about an incognito workspace (answered as an unknown
 /// object), or, while one is incognito, an operation whose answer is not
-/// pruned ([`UNPRUNED_OPERATIONS`]). Some(keep_open) when answered, None to
+/// pruned ([`held_while_incognito`]). Some(keep_open) when answered, None to
 /// go on.
 pub(super) fn refuse_line(
     mux: &Mux,
@@ -566,7 +611,8 @@ pub(super) fn refuse_line(
     let resource = request.get("protocol").is_some();
     let hidden = hidden(mux)?;
     let operation = request.get("operation").and_then(Value::as_str).unwrap_or_default();
-    if resource && UNPRUNED_OPERATIONS.contains(&operation) && hidden.hides_a_workspace() {
+    let held = serde_json::from_value(Value::from(operation)).is_ok_and(held_while_incognito);
+    if resource && held && hidden.hides_a_workspace() {
         let error = crate::resource::ResourceError::new(
             "origin.forbidden",
             format!(
@@ -604,8 +650,8 @@ impl Hidden {
     }
 
     /// Whether a live workspace is kept from the device (or, failing closed,
-    /// every one is): what [`UNPRUNED_OPERATIONS`] would carry. A saved group
-    /// alone is not; those reads list no saved group.
+    /// every one is): what the [`held_while_incognito`] operations would
+    /// carry. A saved group alone is not; those reads list no saved group.
     fn hides_a_workspace(&self) -> bool {
         self.all || !self.workspaces.is_empty()
     }
@@ -637,12 +683,17 @@ impl Hidden {
                 (if item { "workspace" } else { "saved group" }, saved)
             }
             None => {
-                let command = request.get("cmd").and_then(Value::as_str).unwrap_or_default();
-                if resource
-                    || !self.current_hidden
-                    || NO_CURRENT_TARGET.contains(&command)
-                    || Hidden::names_a_target(request)
-                {
+                let acts_on_current = if resource {
+                    // A request's `idempotency_key` names no object: only its params are read.
+                    let operation =
+                        request.get("operation").and_then(Value::as_str).unwrap_or_default();
+                    defaults_to_current(operation)
+                        && !request.get("params").is_some_and(Hidden::names_a_target)
+                } else {
+                    let command = request.get("cmd").and_then(Value::as_str).unwrap_or_default();
+                    !NO_CURRENT_TARGET.contains(&command) && !Hidden::names_a_target(request)
+                };
+                if !self.current_hidden || !acts_on_current {
                     return None;
                 }
                 ("workspace", "current".to_string())

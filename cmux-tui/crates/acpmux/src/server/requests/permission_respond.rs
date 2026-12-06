@@ -25,13 +25,17 @@ pub(super) async fn handle(
     let author = crate::author::author(params)?;
     answerer.author = author.as_ref();
     // The paired machine that answers, for D13 (`Hub::local_claude_refusal`) and the rules the
-    // owner's phone as the app skips (`Hub::held_to_web`, T45), a one-tap choice's answer too.
+    // owner's phone as the app skips (`Hub::held_to_web`, T45).
     let device = super::super::remote_guard::sending_device(conn, params);
     answerer.device = device.as_deref();
     // A notification's one-tap choice (`hub/ask_choices.rs`): the option and answers it
     // stands for, then the same answer and checks.
     // One that is not a string is refused, never read as no choice (a cancel).
     if let Some(choice) = params.get("choiceId").filter(|v| !v.is_null()) {
+        // It carries its device only from the owner's phone as the app (T45): any other device's
+        // one-tap answer, a phone another daemon vouches for included, stays held to the whole
+        // Web check it had (`Hub::web_answer_check`), never to its Full-access path.
+        answerer.device = device.as_deref().filter(|d| hub.owner_phone_as_app(Some(d)));
         let choice =
             choice.as_str().ok_or_else(|| RpcError::invalid_params("choiceId must be a string"))?;
         let answered = answers.as_ref().is_some_and(|a| !a.is_null());

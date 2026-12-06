@@ -182,8 +182,10 @@ struct Fixture {
     hub: Arc<Hub>,
     person: Client,
     phone: Client,
+    phone_id: String,
     web: Client,
     off: Client,
+    off_id: String,
 }
 
 async fn fixture(tag: &str) -> Fixture {
@@ -197,7 +199,13 @@ async fn fixture(tag: &str) -> Fixture {
     hub.pairing.set_full_access(&held.id, false).unwrap();
     let off = Client::device(&hub, &held_token);
     let web = Client::new(&hub, Origin::Web, ConnAuth::ListenerToken);
-    Fixture { d, hub, person, phone, web, off }
+    Fixture { d, hub, person, phone, phone_id: device.id, web, off, off_id: held.id }
+}
+
+/// Whether `r` is refused for `refusal`: its `data.reason`, or a phrase of its message where the
+/// refusal carries no reason.
+fn refused_for(r: &Value, refusal: &str) -> bool {
+    reason(r) == refusal || message(r).contains(refusal)
 }
 
 const MODES: [&str; 4] = ["acceptEdits", "auto", "dontAsk", "bypassPermissions"];
@@ -215,16 +223,21 @@ async fn the_owners_phone_switches_a_claude_chat_into_any_mode() {
     }
     let r = f.phone.prompt(&s, "hi").await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "a prompt in bypassPermissions: {r}");
-    // The same chat, the same switches: still refused to the dashboard token and to a phone
-    // whose Full access is off, and so is a prompt there.
-    for (who, c) in [("the dashboard token", &mut f.web), ("Full access off", &mut f.off)] {
+    // The same chat, the same switches: still refused to the dashboard token (a Claude chat this
+    // Mac started, D13) and to a phone whose Full access is off (the chat's mode does not ask,
+    // and the refusal names the phone's switch), and so is a prompt there.
+    let held = [
+        ("the dashboard token", &mut f.web, "remote.local_claude_session"),
+        ("Full access off", &mut f.off, "remote.mode_not_asking"),
+    ];
+    for (who, c, refusal) in held {
         for mode in MODES {
             let r = c.call(method::SESSION_SET_MODE, json!({"sessionId": s, "modeId": mode})).await;
-            assert!(r.get("error").is_some(), "{who}, {mode}: {r}");
+            assert_eq!(reason(&r), refusal, "{who}, {mode}: {r}");
         }
         assert_eq!(mode_now(&f.hub, &s), "bypassPermissions");
         let r = c.prompt(&s, "hi").await;
-        assert!(r.get("error").is_some(), "{who} prompts a chat in bypassPermissions: {r}");
+        assert_eq!(reason(&r), refusal, "{who} prompts a chat in bypassPermissions: {r}");
     }
     f.hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&f.d);
@@ -257,20 +270,61 @@ async fn the_owners_phone_starts_a_chat_as_the_mac_app_does() {
         p["_meta"]["acpmux"][key] = value;
         p
     };
-    let mut outside = start(&d, "fagent");
+    // On a harness the Web may start (a reviewed asking mode), so the folder is what refuses it.
+    let mut outside = start(&d, "claude");
     outside["cwd"] = json!(d.join("outside"));
+    let tools = json!([{"name": "tools", "command": "true", "args": [], "env": []}]);
     let mut servers = start(&d, "fagent");
-    servers["mcpServers"] = json!([{"name": "tools", "command": "true", "args": [], "env": []}]);
+    servers["mcpServers"] = tools.clone();
     let workspace = "0d3e7c4a-1f2b-4c5d-8e9f-a0b1c2d3e4f5";
+    // Each start, and what refuses it to every other remote client.
     let cases = [
-        ("a mode that does not ask", with_meta("claude", "mode", json!("bypassPermissions"))),
-        ("an approve-all policy", with_meta("fagent", "policy", json!("approve-all"))),
-        ("a folder outside the roots", outside),
-        ("MCP servers", servers),
-        ("a session env", with_meta("fagent", "env", json!({"CMUX_WORKSPACE_ID": workspace}))),
-        ("the codex-acp adapter", start(&d, "adapter")),
+        (
+            "a mode that does not ask",
+            with_meta("claude", "mode", json!("bypassPermissions")),
+            "remote.mode_refused",
+        ),
+        (
+            "an approve-all policy",
+            with_meta("fagent", "policy", json!("approve-all")),
+            "remote.policy_refused",
+        ),
+        ("a folder outside the roots", outside, "remote.cwd_outside_roots"),
+        ("MCP servers", servers, "mcpServers is accepted only over the local unix socket"),
+        (
+            "MCP servers in _meta",
+            with_meta("fagent", "mcpServers", tools),
+            "mcpServers is accepted only over the local unix socket",
+        ),
+        (
+            "a session env",
+            with_meta("fagent", "env", json!({"CMUX_WORKSPACE_ID": workspace})),
+            "env.origin_refused",
+        ),
+        ("the codex-acp adapter", start(&d, "adapter"), "remote.mode_not_asking"),
     ];
-    for (what, params) in &cases {
+    // A route and an adopted conversation pass the guard for the phone (the handler answers the
+    // made-up ones it names).
+    let adopt = json!({"agentSessionId": "0d3e7c4a-0000-4c5d-8e9f-a0b1c2d3e4f5"});
+    let guarded = [
+        (
+            "a route",
+            with_meta("fagent", "route", json!({"routeId": "t45-route"})),
+            "route.origin_refused",
+        ),
+        ("an adopted conversation", with_meta("fagent", "adopt", adopt), "remote.adopt_refused"),
+    ];
+    // The others first: a folder a live chat runs in counts as a Web root (`web_roots`), so the
+    // phone's start outside the roots would let them in after it.
+    let count = f.hub.sessions().len();
+    for (who, c) in [("the dashboard token", &mut f.web), ("Full access off", &mut f.off)] {
+        for (what, params, refusal) in cases.iter().chain(&guarded) {
+            let r = c.call(method::SESSION_NEW, params.clone()).await;
+            assert!(refused_for(&r, refusal), "{who}, {what}: {refusal}: {r}");
+        }
+    }
+    assert_eq!(f.hub.sessions().len(), count, "no refused start made a chat");
+    for (what, params, _) in &cases {
         let r = f.phone.call(method::SESSION_NEW, params.clone()).await;
         let s = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{what}: {r}"));
         let meta = f.hub.resolve(s).unwrap().meta();
@@ -289,14 +343,10 @@ async fn the_owners_phone_starts_a_chat_as_the_mac_app_does() {
             _ => {}
         }
     }
-    let count = f.hub.sessions().len();
-    for (who, c) in [("the dashboard token", &mut f.web), ("Full access off", &mut f.off)] {
-        for (what, params) in &cases {
-            let r = c.call(method::SESSION_NEW, params.clone()).await;
-            assert!(r.get("error").is_some(), "{who}, {what}: {r}");
-        }
+    for (what, params, refusal) in &guarded {
+        let r = f.phone.call(method::SESSION_NEW, params.clone()).await;
+        assert!(!refused_for(&r, refusal), "the phone, {what}: {r}");
     }
-    assert_eq!(f.hub.sessions().len(), count, "no refused start made a chat");
     f.hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&f.d);
 }
@@ -317,6 +367,11 @@ async fn the_owners_phone_uses_what_the_app_uses() {
         (method::MUX_MCP_RECONNECT, json!({"sessionId": s, "server": "tools"}), "tools.remote"),
         (method::MUX_BTW, json!({"sessionId": s, "text": "a side question"}), "btw.remote"),
         (method::MUX_MEDIA_OPEN, json!({"sessionId": s, "path": "shot.png"}), "mediaRead.remote"),
+        (
+            method::MUX_MEDIA_RANGE,
+            json!({"sessionId": s, "handle": "h1", "offset": 0, "length": 1}),
+            "mediaRead.remote",
+        ),
         (method::MUX_NATIVE_HISTORY, json!({"sessionId": s}), "transcriptRead.remote"),
         (
             method::MUX_SUBAGENT_TRANSCRIPT,
@@ -329,15 +384,12 @@ async fn the_owners_phone_uses_what_the_app_uses() {
             json!({"sessionId": s, "name": "note.txt", "data": "aGk="}),
             "filePut.remote",
         ),
-        (
-            method::MUX_RELEASE_TO_WATCH,
-            json!({"sessionId": "no-such-chat"}),
-            "watch.origin_refused",
-        ),
-        (method::MUX_WATCH_TAKE_OVER, json!({"sessionId": "no-such-chat"}), "watch.origin_refused"),
+        (method::MUX_UPLOADS_KEEP, json!({"sessionId": s, "uploadIds": ["u1"]}), "filePut.remote"),
     ];
     // Refused to the Web by message (no reason).
     let defaults = json!({"family": "fagent", "set": {"env": {"T45_PHONE": "1"}}});
+    let preset =
+        json!({"name": "t45-phone", "set": {"harness": "fagent", "env": {"T45_PHONE": "1"}}});
     let by_message = [
         (
             method::MUX_AGENT_PAIR_RESUME,
@@ -355,6 +407,7 @@ async fn the_owners_phone_uses_what_the_app_uses() {
             "an import from outside acpmux's bundle directory is accepted only",
         ),
         (method::MUX_DEFAULTS, defaults, "a spawn env is accepted only"),
+        (method::MUX_PRESETS, preset, "a spawn env is accepted only"),
     ];
     for (m, params, refused) in &by_reason {
         let r = f.phone.call(m, params.clone()).await;
@@ -368,6 +421,36 @@ async fn the_owners_phone_uses_what_the_app_uses() {
         let r = f.phone.call(m, params.clone()).await;
         assert!(!message(&r).contains(refused), "the phone, {m}: {r}");
     }
+    // A staged upload (`file_put_begin` .. `_status`) not begun for a prompt (`forPrompt`), or
+    // without its owner token: refused to every other remote client; the phone stages one as
+    // the app does, start to finish, and cancels another.
+    let staged = [
+        (method::MUX_FILE_PUT_BEGIN, json!({"sessionId": s, "fileName": "a.txt", "size": 2})),
+        (method::MUX_FILE_PUT_CHUNK, json!({"sessionId": s, "uploadId": "u1"})),
+        (method::MUX_FILE_PUT_FINISH, json!({"sessionId": s, "uploadId": "u1"})),
+        (method::MUX_FILE_PUT_CANCEL, json!({"sessionId": s, "uploadId": "u1"})),
+        (method::MUX_FILE_PUT_STATUS, json!({"sessionId": s, "uploadId": "u1"})),
+    ];
+    for (m, params) in &staged {
+        for c in [&mut f.web, &mut f.off] {
+            let r = c.call(m, params.clone()).await;
+            assert!(message(&r).contains("a file is saved for a chat only"), "{m}: {r}");
+        }
+    }
+    let upload =
+        |r: &Value| r["result"]["uploadId"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned();
+    let u = upload(&f.phone.call(method::MUX_FILE_PUT_BEGIN, staged[0].1.clone()).await);
+    let chunk = json!({"sessionId": s, "uploadId": u, "offset": 0, "data": "aGk="});
+    let r = f.phone.call(method::MUX_FILE_PUT_CHUNK, chunk).await;
+    assert_eq!(r["result"]["offset"], json!(2), "the phone's chunk: {r}");
+    let r = f.phone.call(method::MUX_FILE_PUT_STATUS, json!({"sessionId": s, "uploadId": u})).await;
+    assert_eq!(r["result"]["offset"], json!(2), "the phone's status: {r}");
+    let done = json!({"sessionId": s, "uploadId": u, "fileName": "a.txt", "size": 2});
+    let r = f.phone.call(method::MUX_FILE_PUT_FINISH, done).await;
+    assert!(r.get("error").is_none(), "the phone's finish: {r}");
+    let u = upload(&f.phone.call(method::MUX_FILE_PUT_BEGIN, staged[0].1.clone()).await);
+    let r = f.phone.call(method::MUX_FILE_PUT_CANCEL, json!({"sessionId": s, "uploadId": u})).await;
+    assert!(r.get("error").is_none(), "the phone's cancel: {r}");
     // Past the guard, the handler counts the phone as the person too (`agent_messages.rs`).
     let r = f.phone.call(method::MUX_AGENT_PAIR_RESUME, json!({"sessionId": s})).await;
     assert!(!message(&r).contains("only the person resumes"), "{r}");
@@ -455,8 +538,9 @@ fn signed(
                "approverDecision": {"approver": "phone-1", "expiresAt": expires_at, "signature": sig}}}})
 }
 
-#[tokio::test]
-async fn the_owners_phone_gives_a_lasting_grant_with_its_signed_answer() {
+/// The person's phone's approver key, enrolled by the person (`_acpmux/approvers_set`), and an
+/// expiry for what it signs.
+async fn enrolled_approver(person: &mut Client) -> (ring::signature::EcdsaKeyPair, u64) {
     use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
     let rng = ring::rand::SystemRandom::new();
     let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
@@ -464,12 +548,17 @@ async fn the_owners_phone_gives_a_lasting_grant_with_its_signed_answer() {
         EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap();
     let public: String = key.public_key().as_ref().iter().map(|b| format!("{b:02x}")).collect();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let exp = now + 120;
-    let mut f = fixture("lasting").await;
     let enroll = json!({"macDevice": "mac-1",
                         "approvers": [{"id": "phone-1", "publicKey": public, "name": "iPhone"}]});
-    let r = f.person.call(method::MUX_APPROVERS_SET, enroll).await;
+    let r = person.call(method::MUX_APPROVERS_SET, enroll).await;
     assert!(r.get("error").is_none(), "{r}");
+    (key, now + 120)
+}
+
+#[tokio::test]
+async fn the_owners_phone_gives_a_lasting_grant_with_its_signed_answer() {
+    let mut f = fixture("lasting").await;
+    let (key, exp) = enrolled_approver(&mut f.person).await;
     let s = f.person.started(&f.d, "fagent").await;
     let mut turns = Client::new(&f.hub, Origin::Local, ConnAuth::LocalSocket);
     let turn = turns.send(method::SESSION_PROMPT, prompt(&s, "ask-always: rm -rf build")).await;
@@ -487,6 +576,166 @@ async fn the_owners_phone_gives_a_lasting_grant_with_its_signed_answer() {
     assert!(r.get("error").is_none(), "the phone's signed allow always: {r}");
     assert!(turns.reply(turn).await.get("error").is_none());
     wait_events(&mut f.person, &s, "chose always").await;
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
+
+/// The folder-trust card an agent's sub-session start raises (`hub/trust_wait.rs`, "Do you trust
+/// this folder?"): the owner's phone answers Trust with its signed decision, as the Mac app does.
+/// The dashboard token and a phone whose Full access is off, with the same signature, are refused
+/// `trust.web_cannot_answer` (`hub/permissions.rs`), and the card stays up for the phone.
+#[tokio::test]
+async fn the_owners_phone_answers_the_folder_trust_card() {
+    let mut f = fixture("trust-card").await;
+    let (key, exp) = enrolled_approver(&mut f.person).await;
+    let home = f.d.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    f.hub.set_trust_gate(Some(acpmux::trust::Paths {
+        claude_json: home.join(".claude.json"),
+        codex_config: home.join("config.toml"),
+        record: home.join("trust.json"),
+        agent_home: None,
+        cmux_worktrees: None,
+        peer_scratch: None,
+    }));
+    let parent = f.person.started(&f.d, "fagent").await;
+    // The parent's agent, through its tools' connection, starts a sub-session in a folder nobody
+    // answered for.
+    let mut agent = Client::new(&f.hub, Origin::Local, ConnAuth::LocalSocket);
+    let token = acpmux::hub::person::caller_token(&parent);
+    let caller = json!({"sessionId": parent, "token": token});
+    let init = json!({"protocolVersion": 1, "_meta": {"acpmux": {"callerSession": caller}}});
+    let r = agent.call("initialize", init).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let kid = json!({"prompt": "echo hi", "name": "kid", "cwd": f.d.join("outside")});
+    let start = agent.send("_acpmux/subsession/start", kid).await;
+    let (card, nonce, instance) = pending_ask(&mut f.person, &parent, 0).await;
+    let trust = signed(&key, (&instance, &parent, &card, &nonce), "trust", exp);
+    for (who, c) in [("the dashboard token", &mut f.web), ("Full access off", &mut f.off)] {
+        let r = c.call(method::MUX_PERMISSION_RESPOND, trust.clone()).await;
+        assert!(refused_for(&r, "trust.web_cannot_answer"), "{who}: {r}");
+    }
+    let r = f.phone.call(method::MUX_PERMISSION_RESPOND, trust).await;
+    assert!(r.get("error").is_none(), "the phone trusts the folder: {r}");
+    let started = agent.reply(start).await;
+    assert!(started.get("error").is_none(), "the start goes on: {started}");
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
+
+/// The person turns the phone's Full access off on the Mac (`_acpmux/pair_set`) while it is
+/// connected: its very next request is held to the Web's rules, and on again, it is not.
+#[tokio::test]
+async fn turning_full_access_off_holds_the_connected_phones_next_request() {
+    let mut f = fixture("live-off").await;
+    let s = f.phone.started(&f.d, "claude").await;
+    let bypass = json!({"sessionId": s, "modeId": "bypassPermissions"});
+    let r = f.phone.call(method::SESSION_SET_MODE, bypass.clone()).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = f.phone.call(method::MUX_WORKFLOWS, json!({})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let set = |on: bool| json!({"id": f.phone_id, "fullAccess": on});
+    let r = f.person.call(method::MUX_PAIR_SET, set(false)).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = f.phone.call(method::MUX_WORKFLOWS, json!({})).await;
+    assert_eq!(reason(&r), "workflows.remote", "{r}");
+    let r = f.phone.prompt(&s, "hi").await;
+    assert_eq!(reason(&r), "remote.mode_not_asking", "{r}");
+    assert!(message(&r).contains("Full access is off for this phone"), "{r}");
+    let r = f.phone.call(method::SESSION_SET_MODE, bypass).await;
+    assert_eq!(reason(&r), "remote.mode_not_asking", "{r}");
+    let r = f.person.call(method::MUX_PAIR_SET, set(true)).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = f.phone.prompt(&s, "hi").await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "on again: {r}");
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
+
+/// MDM (or the team policy) turning `sessions.allowFullAccess` off holds the owner's phone as it
+/// holds the Mac app: no switch into a mode that skips approvals, no approve-all start.
+#[tokio::test]
+async fn mdm_turning_full_access_off_still_holds_the_owners_phone() {
+    let mut f = fixture("mdm").await;
+    let s = f.phone.started(&f.d, "claude").await;
+    f.hub.apply_full_access_push(Some(false)).await;
+    let bypass = json!({"sessionId": s, "modeId": "bypassPermissions"});
+    let r = f.phone.call(method::SESSION_SET_MODE, bypass).await;
+    assert_eq!(reason(&r), "full_access_off", "{r}");
+    let mut approve_all = start(&f.d, "fagent");
+    approve_all["_meta"]["acpmux"]["policy"] = json!("approve-all");
+    let r = f.phone.call(method::SESSION_NEW, approve_all).await;
+    assert_eq!(reason(&r), "full_access_off", "{r}");
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
+
+/// No other paired device gets the Mac app's rules, its Full access on or not: a client machine
+/// with Full access on, through a peer for its Web client (`via: web`), and a read-only machine
+/// are held to the Web's rules; a removed phone's connection closes and its credential is dead.
+/// Neither the phone nor any of them turns a device's Full access on or issues a phone credential.
+#[tokio::test]
+async fn no_other_paired_device_gets_the_apps_rules() {
+    let mut f = fixture("others").await;
+    let (machine, machine_token) =
+        f.hub.pairing.issue("mac-mini", acpmux::pairing::Role::Client).unwrap();
+    f.hub.pairing.set_full_access(&machine.id, true).unwrap();
+    let mut machine = Client::device(&f.hub, &machine_token);
+    let (_, viewer_token) = f.hub.pairing.issue("viewer", acpmux::pairing::Role::ReadOnly).unwrap();
+    let mut viewer = Client::device(&f.hub, &viewer_token);
+    let via_web = json!({"_meta": {"acpmux": {"via": "web"}}});
+    let r = machine.call(method::MUX_WORKFLOWS, via_web).await;
+    assert_eq!(reason(&r), "workflows.remote", "a client machine for its Web client: {r}");
+    let r = viewer.call(method::MUX_WORKFLOWS, json!({})).await;
+    assert_eq!(reason(&r), "read_only", "a read-only machine: {r}");
+    // The person's own acts stay the person's, on this Mac's socket.
+    let on = json!({"id": f.off_id, "fullAccess": true});
+    let r = f.phone.call(method::MUX_PAIR_SET, on).await;
+    assert!(message(&r).contains("local socket only"), "{r}");
+    assert!(!f.hub.pairing.full_access(&f.off_id), "the phone turned Full access on");
+    let issue = json!({"name": "another-phone", "role": "phone"});
+    let r = f.phone.call(method::MUX_PAIR_ISSUE, issue).await;
+    assert!(message(&r).contains("local socket only"), "{r}");
+    // Removed: its credential opens no connection, its open one gets the Web rules at its next
+    // request, and the listener's watcher that closes that connection (`server/mod.rs`) wakes.
+    let (removed, removed_token) = f.hub.pairing.issue_phone("phone-removed").unwrap();
+    let mut gone = Client::device(&f.hub, &removed_token);
+    let r = gone.call(method::MUX_WORKFLOWS, json!({})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    f.hub.pairing.revoke(&removed.id).unwrap();
+    assert!(f.hub.pairing.device_for(&removed_token).is_none(), "a removed phone's credential");
+    let r = gone.call(method::MUX_WORKFLOWS, json!({})).await;
+    assert!(r.get("error").is_some(), "a removed phone's open connection: {r}");
+    let closes = f.hub.pairing.revoked(&removed.id);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(10), closes).await.is_ok(),
+        "the close watcher of a removed phone's connection never woke"
+    );
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
+
+/// A one-tap answer (`choiceId`, `hub/ask_choices.rs`) carries its device only from the owner's
+/// phone as the app (`requests/permission_respond.rs`): a phone the owner's peer daemon vouches
+/// for, with Full access, stays held to the whole Web check at the answer, as before T45. Here
+/// that is D13: a Claude chat this Mac started takes no remote device's answer.
+#[tokio::test]
+async fn a_vouched_phones_one_tap_answer_keeps_the_whole_web_check() {
+    let mut f = fixture("vouched-tap").await;
+    // In a mode that asks, so the turn's ask waits for an answer.
+    let mut asking = start(&f.d, "claude");
+    asking["_meta"]["acpmux"]["mode"] = json!("default");
+    let r = f.person.call(method::SESSION_NEW, asking).await;
+    let s = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned();
+    let mut turns = Client::new(&f.hub, Origin::Local, ConnAuth::LocalSocket);
+    let _turn = turns.send(method::SESSION_PROMPT, prompt(&s, "always-ask")).await;
+    let (pid, _, _) = pending_ask(&mut f.person, &s, 0).await;
+    let mut peer = Client::new(&f.hub, Origin::Peer, ConnAuth::PeerToken);
+    let owner_phone = json!({"device": "dv_phone", "fullAccess": true, "epoch": 1});
+    let tap = json!({"sessionId": s, "permissionId": pid, "choiceId": "allow_once",
+                     "_meta": {"acpmux": {"via": "web", "ownerPhone": owner_phone}}});
+    let r = peer.call(method::MUX_PERMISSION_RESPOND, tap).await;
+    assert_eq!(reason(&r), "remote.local_claude_session", "{r}");
     f.hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&f.d);
 }
