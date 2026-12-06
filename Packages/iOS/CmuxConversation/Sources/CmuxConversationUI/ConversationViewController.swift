@@ -402,13 +402,15 @@ public final class ConversationViewController: UIViewController {
             top.edge = .top
             header.addInteraction(top)
             collectionView.bottomEdgeEffect.style = .soft
-            if UserDefaults.standard.integer(forKey: "cmuxExpChiefEdge") == 1 { // EXPERIMENT ONLY
+            let exp = UserDefaults.standard.integer(forKey: "cmuxExpChiefEdge") // EXPERIMENT ONLY
+            if exp == 1 {
                 collectionView.bottomEdgeEffect.isHidden = true
             } else {
+            if exp == 3 { collectionView.bottomEdgeEffect.style = .hard }
             let bottom = UIScrollEdgeElementContainerInteraction()
             bottom.scrollView = collectionView
             bottom.edge = .bottom
-            composerContainer.addInteraction(bottom)
+            if exp == 2 { composer.expPlusGlass.addInteraction(bottom) } else { composerContainer.addInteraction(bottom) }
             }
         }
 

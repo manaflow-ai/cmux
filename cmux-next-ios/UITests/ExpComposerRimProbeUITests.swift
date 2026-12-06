@@ -21,6 +21,9 @@ final class ExpComposerRimProbeUITests: XCTestCase {
     @MainActor func testV50() throws { try run(50, looks: [("dark", .dark)]) }
     @MainActor func testV60() throws { dumpMode = true; try run(60, looks: [("dark", .dark), ("light", .light)]) }
     @MainActor func testChain() throws { dumpMode = true; chainMode = true; try run(0, looks: [("dark", .dark)]) }
+    @MainActor func testV70() throws { dumpMode = true; chainMode = true; try run(70, looks: [("dark", .dark)]) }
+    @MainActor func testV71() throws { dumpMode = true; chainMode = true; try run(71, looks: [("dark", .dark)]) }
+    @MainActor func testV72() throws { dumpMode = true; chainMode = true; try run(72, looks: [("dark", .dark)]) }
     private var chainMode = false
     @MainActor func testDump() throws { dumpMode = true; try run(0, looks: [("dark", .dark)]) }
 
@@ -66,6 +69,12 @@ final class ExpComposerRimProbeUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.2)
         snap(app, "v\(variant)-\(look)-l01-kbdup")
         for count in 2...14 {
+            if count == 4, chainMode {
+                let rows = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                rows.press(forDuration: 0.05, thenDragTo: app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+                Thread.sleep(forTimeInterval: 1.5)
+                snap(app, "v\(variant)-\(look)-l03-rowsup")
+            }
             field.typeText("\nline \(count)")
             if [2, 3, 4, 5, 6, 8, 10, 14].contains(count) {
                 Thread.sleep(forTimeInterval: 1.2)

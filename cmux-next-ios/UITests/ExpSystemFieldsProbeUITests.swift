@@ -90,6 +90,13 @@ final class ExpSystemFieldsProbeUITests: XCTestCase {
     }
 
     @MainActor
+    func testChiefEdgeVariants() throws {
+        dumpMode = true
+        try chief(prefix: "chiefplus", extra: ["-cmuxExpDump", "1", "-cmuxExpChain", "1", "-cmuxExpChiefEdge", "2"], looks: [("dark", .dark)])
+        try chief(prefix: "chiefhard", extra: ["-cmuxExpDump", "1", "-cmuxExpChain", "1", "-cmuxExpChiefEdge", "3"], looks: [("dark", .dark)])
+    }
+
+    @MainActor
     func testChiefComposerDump() throws { dumpMode = true; try chief(prefix: "chiefdump", extra: ["-cmuxExpDump", "1"], looks: [("dark", .dark)]) }
 
     @MainActor

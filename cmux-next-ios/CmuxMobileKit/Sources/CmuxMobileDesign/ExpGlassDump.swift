@@ -53,6 +53,7 @@ public enum ExpGlassDump {
                     view = v.superview
                 }
             }
+            edgeViews(window, window: window, out: &out)
             return out.joined(separator: "\n")
         }
         walk(window.layer, window: window, depth: 0, out: &out)
@@ -86,6 +87,14 @@ public enum ExpGlassDump {
             if let comp = layer.compositingFilter { out.append("\(String(repeating: " ", count: min(depth, 30)))  cf \(filterText(comp))") }
         }
         for sub in layer.sublayers ?? [] { walk(sub, window: window, depth: depth + 1, out: &out) }
+    }
+
+    @MainActor private static func edgeViews(_ view: UIView, window: UIWindow, out: inout [String]) {
+        let name = NSStringFromClass(type(of: view))
+        if name.contains("ScrollEdgeEffectView") && !name.contains("TouchBlocker") {
+            out.append("EDGE \(name) \(fmt(view.convert(view.bounds, to: window))) alpha=\(view.alpha) hidden=\(view.isHidden)")
+        }
+        for sub in view.subviews { edgeViews(sub, window: window, out: &out) }
     }
 
     @MainActor private static func find(_ id: String, in view: UIView) -> UIView? {

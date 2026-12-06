@@ -577,10 +577,22 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         TerminalDockProbe.register(self)
         #endif
         // The bottom soft edge follows the composer like a system toolbar.
+        let expEdge = UserDefaults.standard.integer(forKey: "cmuxExpGlass") // EXPERIMENT ONLY
+        if expEdge == 70 {
+            for target in [keyBarClip as UIView, jumpRow.view as UIView] {
+                let edge = UIScrollEdgeElementContainerInteraction()
+                edge.scrollView = scrollView
+                edge.edge = .bottom
+                target.addInteraction(edge)
+            }
+        } else {
+        if expEdge == 71 { scrollView.bottomEdgeEffect.style = .hard }
+        if expEdge == 72 { scrollView.bottomEdgeEffect.style = .automatic }
         let edge = UIScrollEdgeElementContainerInteraction()
         edge.scrollView = scrollView
         edge.edge = .bottom
         bottomStack.addInteraction(edge)
+        }
 
         // The joystick's thumb while dragged, above the key bar's clip.
         let thumb = UIHostingController(rootView: JoystickThumbOverlay(engine: model.joystickEngine))
