@@ -6,9 +6,9 @@ name: cmux-next guards
 # unseen. nightly-next ships from feat-cmux-next, so run the release-notary
 # group (nightly, notarization, nightly-next guard and publication tests) for
 # its pull requests and pushes. Pushes have no path filter, so a base red shows
-# on the push that caused it; pull requests carry only the docs-only block
-# (scripts/ci/docs_only_paths.py): a pull request of prose nothing reads starts
-# no run (none of these jobs is a required check; tests/test_ci_docs_only_prs.py).
+# on the push that caused it; pull requests run it through pr-router.yml, which
+# skips a pull request of prose nothing reads (pr_router.json skip_docs_only;
+# none of these jobs is a required check).
 #
 # A push runs the group in its release-notary job, judged at its tip, so a base red
 # still fails the push that caused it, and in the CI guard group, so the merge
@@ -26,73 +26,28 @@ name: cmux-next guards
 # push that edits those files without the tests, and 833 of 1656 pull request
 # runs in the 24 h to 2026-11-05 08:24Z were red with the base's reds alone.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
-    branches: [feat-cmux-next]
-    # docs-only paths: BEGIN (scripts/ci/docs_only_paths.py --sync writes this block; edit DOCS_ONLY_PATHS there)
-    paths:
-      - "**"
-      - "!**/*.md"
-      - "!docs/**/*.png"
-      - "!docs/**/*.jpg"
-      - "!docs/**/*.gif"
-      - "!docs/**/*.webp"
-      - "!plans/**/*.png"
-      - "!plans/**/*.jpg"
-      - "!plans/**/*.gif"
-      - "!plans/**/*.webp"
-      - "**/AGENTS.md"
-      - "**/CLAUDE.md"
-      - "**/SKILL.md"
-      - ".github/**"
-      - "**/skills/**"
-      - "**/references/**"
-      - "**/templates/**"
-      - "**/Resources/**"
-      - "**/fixtures/**"
-      - "**/testdata/**"
-      - "**/test/**"
-      - "**/tests/**"
-      - "CHANGELOG.md"
-      - "THIRD_PARTY_LICENSES.md"
-      - "release-notes/**"
-      - "docs/agent-hooks.md"
-      - "docs/chief-setup-prompts.md"
-      - "docs/configuration.md"
-      - "docs/ci/node-product-cache-maintenance.md"
-      - "plans/cmux-next/actions.md"
-      - "docs/mdm/managed-preferences.md"
-      - "cmux-tui/crates/cmux-app-host/generated/REFERENCE.md"
-      - "docs/ci/health-report.md"
-      - "docs/privacy.md"
-      - "docs/network-requirements.md"
-      - "docs/ci/cmux-next-workflow-notes.md"
-      - "docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md"
-      - "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
-      - "docs/benches/coverage-map.md"
-      - "README.md"
-      - "README.ja.md"
-      - "**/notices/**"
-      - "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md"
-      - "cmux-tui/README.md"
-      - "cmux-tui/spec/**"
-      - "cmux-tui/docs/**"
-      - "cmux-tui/bindings/**"
-      - "cmux-tui/frontends/README*.md"
-      - "cmux-tui/frontends/web/README*.md"
-      - "docs/remote-agents-and-cloud.md"
-      - "docs/cmux-next/customize-recipes.md"
-      - "cmux-tui/crates/acpmux/README.md"
-      - "cmux-tui/crates/acpmux/docs/**"
-      - "cmux-tui/crates/cmux-browser-host/js/guide.md"
-      - "cmux-tui/crates/cmux-extension-sdk/README.md"
-      - "cmux-tui/vendor/terminput-crossterm/README.md"
-      - "mux/packages/brain/conformance/README.md"
-      - "Native/OptChat/chief-kernel/src/turn_checks.md"
-    # docs-only paths: END
-  # docs-only-fallback.yml calls this in a pull request's own context when the docs-only `paths:` above could
-  # have skipped it wrongly (over 300 changed files, or a full-ci/dev-build label): scripts/ci/docs_only_paths.py.
+  # A feat-cmux-next pull request runs this as a callee of pr-router.yml (RFD 0023, "one router per push"):
+  # the router's one routing job decides, so a head it skips creates none of these jobs. Its own pull_request
+  # trigger (and docs-only block) laid out its whole graph on every event, mostly skipped: about 18 skipped or
+  # cancelled entries a head (Leo, 2026-12-05, asked why so many jobs run). pr_router.json holds its types.
   workflow_call:
+    secrets:
+      CMUX_CEF_R2_ACCOUNT_ID:
+        required: false
+      CMUX_CEF_R2_ACCESS_KEY_ID:
+        required: false
+      CMUX_CEF_R2_SECRET_ACCESS_KEY:
+        required: false
+      CI_POOL_TOKEN_1:
+        required: false
+      CI_POOL_TOKEN_2:
+        required: false
+      CMUX_BOT_APP_KEY:
+        required: false
+      GLAEDA_ROUTE_APP_KEY:
+        required: false
+      BASE_RED_READ_TOKEN:
+        required: false
   push:
     branches: [feat-cmux-next]
 
@@ -2594,6 +2549,11 @@ jobs:
         id: tt-ios-sim-appearance
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-appearance ')) }}
         run: python3 -I tests/test_ios_sim_appearance.py
+
+      - name: The UI-test iPhone skips the keyboard's slide-to-type card (ios-sim-keyboard.sh)
+        id: tt-ios-sim-keyboard
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-keyboard ')) }}
+        run: python3 -I tests/test_ios_sim_keyboard.py
 
       - name: test ui= with no kit tests builds the app once, the UI tests' build-for-testing (ios_sim_one_build)
         id: tt-ios-sim-one-build

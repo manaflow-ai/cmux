@@ -56,5 +56,8 @@ import Testing
             == "Already answered on your Mac.")
         #expect(AcpmuxSessionSource.message(AcpmuxConnection.RPCError(code: -32000, message: "refused", reason: "remote.lasting_grant_refused"))
             == "From an iPhone you can allow once or deny. Allow for this chat on the Mac.")
+        // A refusal whose JSON says nothing readable is not "the agent stopped": the Mac couldn't do it.
+        #expect(AcpmuxConnection.RPCError(code: -32000, message: #"{"error":{"code":"x.y"}}"#, reason: nil).errorDescription
+            == "Your Mac couldn't do that. Try again.")
     }
 }
