@@ -322,7 +322,7 @@ async fn the_password_reaches_sudo_and_no_persisted_surface() {
     assert_eq!(calls.lines().next(), Some("-n -k -l"), "{calls}");
     let first = calls.lines().find(|l| l.starts_with("-S")).unwrap();
     assert!(first.starts_with("-S -k -p [acpmux-sudo-") && first.contains("] -- sh -c"), "{calls}");
-    assert_eq!(calls.lines().last(), Some("-k"), "no `sudo -k` after the run: {calls}");
+    assert_eq!(calls.lines().next_back(), Some("-k"), "no `sudo -k` after the run: {calls}");
     person.note("_acpmux/event", |p| p["kind"] == "elevation_decision").await;
 
     // A second card, denied: final, and the agent is told so.
