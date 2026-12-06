@@ -511,6 +511,40 @@ import UIKit
         }
     }
 
+    // MARK: Counting a test's own web views
+
+    /// A test counts the web views made for its own hosts (`made(for:since:)`), never the process's census: other
+    /// suites run beside this one in the same process and make theirs meanwhile. Beside the other Feed suites the
+    /// accessibility walk read the census and failed when another suite's Feed screen warmed up a ready web view
+    /// (`prewarm`, as FeedScreen.init does) during the walk: "made 1 web views; rows on screen took 0" (T43). Here that
+    /// warm-up lands inside the count every time: two hosts take a web view made for each, then the warm-up makes a
+    /// third. The hosts count two; the census, three.
+    @Test func aTestCountsTheWebViewsMadeForItsOwnHostsNotTheProcesss() async {
+        // No ready web view: each host's comes from a new one made for it, not from the pool.
+        Self.dropReadyWebViews()
+        let (window, hosts) = Self.standaloneHosts(2, tag: String(UUID().uuidString.prefix(8)))
+        defer { Self.tearDown(window, hosts) }
+        // No await from here to the last count: nothing else on the main actor (no other suite) runs between them.
+        let before = Self.renderer.census
+        for host in hosts { Self.setNeed(host, .visible) }
+        let lent = Self.renderer.census
+        Self.renderer.prewarm(count: 1)
+        let after = Self.renderer.census
+        let made = Self.made(for: hosts, since: before.created)
+        let madeWhileTheyAsked = lent.created - before.created
+        let madeInProcess = after.created - before.created
+        // Room under the cap for both hosts and the warm-up; at the cap (other suites' rows hold the rest) the hosts
+        // wait or take a web view from a holder with less need, and nothing is made.
+        let room = before.live + 3 <= Self.bound
+        Self.report("own-count", "made=\(made) madeWhileTheyAsked=\(madeWhileTheyAsked) madeInProcess=\(madeInProcess) room=\(room) before{\(before)} lent{\(lent)} after{\(after)}")
+        #expect(made == madeWhileTheyAsked, "the hosts count \(made) web views made for them; \(madeWhileTheyAsked) were made while they asked: \(lent)")
+        if room {
+            #expect(hosts.allSatisfy(\.isShowing), "\(hosts.filter(\.isShowing).count) of 2 hosts hold a web view with room under the cap: \(lent)")
+            #expect(made == 2, "the hosts count \(made) web views made for them, not 2: \(after)")
+            #expect(madeInProcess == 3, "the process made \(madeInProcess) web views, not the hosts' 2 and the warm-up's 1: \(after)")
+        }
+    }
+
     // MARK: Long scroll
 
     /// Scrolling through many web rows, pausing until they settle: after each pause the rows on screen hold web
