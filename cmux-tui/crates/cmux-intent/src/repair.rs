@@ -232,6 +232,30 @@ fn flag_edits(argv: &[String], walk: &Walk<'_>, tbl: &Table) -> Vec<Edit> {
         }
     }
     if out.is_empty()
+        && level > 0
+        && let (Some(above), Some(here)) = (walk.levels.get(level - 1), walk.levels.get(level))
+        && let Some(sub_at) = above.sub
+    {
+        // A sibling subcommand's flag: shown, not run (the form without it is printed).
+        let word = argv.get(sub_at).cloned().unwrap_or_default();
+        let owner = above
+            .cmd
+            .get_subcommands()
+            .filter(|c| c.get_name() != here.cmd.get_name())
+            .find_map(|c| options(c).get(&name).map(|takes| (c.get_name().to_owned(), takes)));
+        if let Some((owner, takes)) = owner {
+            let take = if eq.is_empty() && takes && i + 1 < argv.len() { 2 } else { 1 };
+            let mut new: Vec<String> = argv.iter().take(i).cloned().collect();
+            new.extend(argv.iter().skip(i + take).cloned());
+            let typed = argv.iter().skip(i).take(take).cloned().collect::<Vec<_>>().join(" ");
+            out.push((
+                "drop",
+                new,
+                format!("without {typed}: `{owner}`'s flag, `{word}` takes none"),
+            ));
+        }
+    }
+    if out.is_empty()
         && eq.is_empty()
         && level + 1 == walk.levels.len()
         && let Some(lv) = walk.levels.get(level)
@@ -618,6 +642,13 @@ pub fn repair(cmd: &Command, prog: &str, argv: &[String], tbl: &Table) -> Repair
         let word = unsafe_in(&built, &only.argv, tbl, prog)
             .or_else(|| argv.iter().find(|w| w.starts_with('-') && tbl.unsafe_word(w)).cloned())
             .or_else(|| supplied_write(&built, &argv, &only.argv, tbl, prog));
+        // A dropped flag changes what was asked: never run, the form without it is printed.
+        let word = word.or_else(|| {
+            only.notes
+                .iter()
+                .find(|n| n.starts_with("without "))
+                .map(|n| n.split(':').next().unwrap_or_default().to_owned())
+        });
         if let Some(word) = word {
             return Repair {
                 outcome: Kind::Exact,
