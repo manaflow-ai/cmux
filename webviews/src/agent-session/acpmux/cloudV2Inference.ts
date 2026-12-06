@@ -36,6 +36,10 @@ export type IncludedOffer = {
   more?: number;
   /// The default only for a person with no model login of their own.
   preselect: boolean;
+  /// The model's reasoning levels, lowest first, and the one it runs at with none picked. The agent that runs it
+  /// offers none for it, so these are the picker's.
+  efforts?: string[];
+  defaultEffort?: string;
 };
 /// Every included model the backend offers, in its order (the lowest rank leads): each names its agent and model.
 export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer[] {
@@ -57,6 +61,9 @@ export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer
       tier: sharedOn.has(entry.model!) ? ("retained" as const) : entry.tier,
       ...(sharedOn.has(entry.model!) && times !== null ? { more: times } : {}),
       preselect: entry.preselect === "no_login",
+      ...(entry.efforts?.length
+        ? { efforts: [...entry.efforts], defaultEffort: entry.default_effort ?? entry.efforts[0]! }
+        : {}),
     }));
 }
 /// The included model a new Cloud chat starts on: the offer's first.
@@ -149,7 +156,15 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
   for (const offer of runs) {
     const id = includedEntryId(offer.provider);
     const name = includedRowName(offer);
-    const row = { id: offer.model, name, shortName: name, included: note(offer.tier, offer.more) } as unknown as M;
+    // The row's levels are the offer's (the picker's Reasoning column reads a row's `efforts` and `defaultEffort`).
+    const levels = offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {};
+    const row = {
+      id: offer.model,
+      name,
+      shortName: name,
+      included: note(offer.tier, offer.more),
+      ...levels,
+    } as unknown as M;
     const entry = led.get(id) ?? ({ id, name: offer.provider, mark: id, pickable: true, models: [] } as unknown as E);
     led.set(id, { ...entry, models: [...entry.models.filter((model) => model.id !== offer.model), row] });
   }
