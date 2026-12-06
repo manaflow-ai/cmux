@@ -129,10 +129,16 @@ final class TabMenuTrimUITests: XCTestCase {
             } else {
                 XCTFail("\(a): no card in the tab grid\n\(app.debugDescription)")
             }
-            // Back to the strip: Done (by its spot, so a menu still up can't stop the walk).
+            // Back to the strip: Done, by its spot near the trailing edge (while the bar settles its
+            // frame can span the New button and the count, whose middle is no button); else the web
+            // page's own card.
             let done = app.buttons["tabs.overview.done"].firstMatch
-            if done.exists { done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
-            _ = strip.waitForExistence(timeout: 5)
+            if done.exists { done.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap() }
+            if !strip.waitForExistence(timeout: 5) {
+                let docs = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'SwiftUI'")).firstMatch
+                if docs.exists { docs.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap() }
+                _ = strip.waitForExistence(timeout: 5)
+            }
             pause(1.2)
         } else {
             print("CMUX_MENU_TRIM \(a): SKIPPED card menu (no Tabs button)")
