@@ -60,7 +60,7 @@ public nonisolated struct ChromiumCookieWrite: Sendable, Equatable, CustomString
     }
 
     /// The shim's JSON for `cmux_shim_import_cookies`. Built in memory only.
-    static func shimJSON(_ cookies: [ChromiumCookieWrite]) throws -> String {
+    public static func shimJSON(_ cookies: [ChromiumCookieWrite]) throws -> String {
         let list: [[String: Any]] = cookies.map { cookie in
             var entry: [String: Any] = [
                 "url": cookie.url.absoluteString, "name": cookie.name, "value": cookie.value, "domain": cookie.domain,
