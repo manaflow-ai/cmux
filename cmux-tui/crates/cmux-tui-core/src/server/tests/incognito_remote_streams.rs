@@ -5,7 +5,7 @@
 //! view's recovery.
 
 use super::super::*;
-use super::{app, create, drain, nested_in, objects_of, phone, v2};
+use super::{app, create, drain, nested_in, objects_of, own_session_mux, phone, v2};
 
 /// Finding 1 of the second review of #75512: a stream a phone opened before a
 /// workspace turned incognito never carries it. `session.events` and the
@@ -225,7 +225,7 @@ fn a_new_tab_in_a_hidden_workspace_read_with_the_view_from_before_it_is_left_out
 /// workspace's tab and terminal show again.
 #[test]
 fn a_remote_devices_stream_shows_a_normal_workspace_again_after_a_failed_read() {
-    let mux = test_mux();
+    let mux = own_session_mux("incognito-failed-read-stream");
     let app = app(&mux);
     let normal = create(&mux, &app, "normal-space", false);
     let made = v2(&mux, &app, "pane.create", json!({"workspace": normal}), "normal-pane");
@@ -241,11 +241,11 @@ fn a_remote_devices_stream_shows_a_normal_workspace_again_after_a_failed_read() 
     ]});
     let phone = phone(&mux);
     let mut filter = crate::server::incognito_remote::StreamFilter::start(&mux, phone.0);
-    crate::server::incognito_remote::FAIL_EPHEMERAL_READ_FOR_TEST.set(true);
+    crate::server::incognito_remote::fail_ephemeral_reads_for_test(&mux, true);
     assert!(filter.hides_a_workspace(&mux), "a failed read hides every workspace");
     let mut during = rows.clone();
     filter.prune(&mux, &mut during);
-    crate::server::incognito_remote::FAIL_EPHEMERAL_READ_FOR_TEST.set(false);
+    crate::server::incognito_remote::fail_ephemeral_reads_for_test(&mux, false);
     assert_eq!(during["changes"], json!([]), "a failed read showed a row: {during}");
     // The registry answers again; the tree moves, so the stream reads its view again.
     let renamed =

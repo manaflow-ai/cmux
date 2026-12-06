@@ -203,6 +203,64 @@ fn a_remote_devices_tree_events_leave_out_incognito_workspaces() {
     }
 }
 
+/// A mux of its own session, for a test that makes its registry reads fail
+/// (`fail_ephemeral_reads_for_test`) while other tests run.
+pub(super) fn own_session_mux(name: &str) -> Arc<Mux> {
+    let session = format!("{name}-{}", crate::workspace_registry::new_uuid_v4());
+    Mux::new_for_test(session, SurfaceOptions::default())
+}
+
+/// A failed read of the incognito workspaces hides every event of a remote device's subscription
+/// (fail closed). What it hid meanwhile is not learned: once the registry answers again, the
+/// next event of the same normal workspace reaches the phone.
+#[test]
+fn a_remote_devices_subscription_shows_a_normal_workspace_again_after_a_failed_read() {
+    let mux = own_session_mux("incognito-failed-read-subscription");
+    let app = app(&mux);
+    let normal = create(&mux, &app, "normal-space", false);
+    let normal_id = row(&listed(&mux, &app), &normal).unwrap()["id"].as_u64().unwrap();
+    let phone = phone(&mux);
+    let reply =
+        line(&mux, &phone, json!({"id": "sub", "cmd": "subscribe", "tree_events": "deltas"}));
+    assert_eq!(reply["ok"], true, "{reply}");
+    let _ = drain_json(&phone.2);
+    let rename = |name: &str| {
+        let request = json!({"id": "rn", "cmd": "rename-workspace", "workspace": normal_id,
+                             "name": name});
+        let reply = line(&mux, &app, request);
+        assert_eq!(reply["ok"], true, "{reply}");
+    };
+    let seen = |name: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut seen = Vec::new();
+        while Instant::now() < deadline {
+            match phone.2.try_pop() {
+                Some(message) if message.contains(name) => return Ok(()),
+                Some(message) => seen.push(message),
+                None => std::thread::sleep(Duration::from_millis(2)),
+            }
+        }
+        Err(seen)
+    };
+    // The subscription reads the registry at the rename's tree event, and the read fails.
+    crate::server::incognito_remote::fail_ephemeral_reads_for_test(&mux, true);
+    rename("during-failure");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while crate::server::incognito_remote::failed_ephemeral_reads_for_test(&mux) == 0 {
+        assert!(Instant::now() < deadline, "the subscription never read the registry");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    crate::server::incognito_remote::fail_ephemeral_reads_for_test(&mux, false);
+    // Hidden while the read failed; shown again once it answers.
+    rename("after-recovery");
+    let after = seen("after-recovery");
+    assert!(
+        after.is_ok(),
+        "the normal workspace stayed hidden after the read recovered: {after:?}"
+    );
+    mux.shutdown();
+}
+
 #[test]
 fn an_incognito_workspace_closed_before_the_phone_hears_of_it_never_reaches_it() {
     let mux = test_mux();

@@ -305,12 +305,27 @@ fn for_client(mux: &Mux, client: u64) -> Option<Hidden> {
     hidden(mux)
 }
 
+/// The sessions whose reads of the ephemeral workspaces fail, as a registry error does, and
+/// how many reads failed since: a test's own mux, read on any thread (a subscription's too).
 #[cfg(test)]
-thread_local! {
-    /// A test makes this thread's reads of the ephemeral workspaces fail, as a registry
-    /// error does.
-    pub(super) static FAIL_EPHEMERAL_READ_FOR_TEST: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
+static FAIL_EPHEMERAL_READ_FOR_TEST: std::sync::Mutex<std::collections::BTreeMap<String, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Make `mux`'s reads of the ephemeral workspaces fail (`fail`) or answer again.
+#[cfg(test)]
+pub(super) fn fail_ephemeral_reads_for_test(mux: &Mux, fail: bool) {
+    let mut failing = FAIL_EPHEMERAL_READ_FOR_TEST.lock().recover_poison();
+    if fail {
+        failing.insert(mux.session.clone(), 0);
+    } else {
+        failing.remove(&mux.session);
+    }
+}
+
+/// How many of `mux`'s reads failed since [`fail_ephemeral_reads_for_test`].
+#[cfg(test)]
+pub(super) fn failed_ephemeral_reads_for_test(mux: &Mux) -> usize {
+    FAIL_EPHEMERAL_READ_FOR_TEST.lock().recover_poison().get(&mux.session).copied().unwrap_or(0)
 }
 
 /// The objects of the live ephemeral workspaces, or None when there are none.
@@ -319,7 +334,11 @@ pub(super) fn hidden(mux: &Mux) -> Option<Hidden> {
     let read = mux.read_registry_state(crate::state::store::ephemeral_workspaces);
     #[cfg(test)]
     let read = read.and_then(|ephemeral| {
-        anyhow::ensure!(!FAIL_EPHEMERAL_READ_FOR_TEST.get(), "a failed read (test)");
+        let mut failing = FAIL_EPHEMERAL_READ_FOR_TEST.lock().recover_poison();
+        if let Some(failed) = failing.get_mut(&mux.session) {
+            *failed += 1;
+            anyhow::bail!("a failed read (test)");
+        }
         Ok(ephemeral)
     });
     let ephemeral: HashSet<String> = match read {
@@ -883,7 +902,12 @@ impl EventFilter {
             self.hidden.absorb(hidden(mux));
         }
         if self.hidden.hides_event(value) || names_an_ephemeral_workspace(value) {
-            self.hidden.learn(value, false);
+            // A fail-closed view (`all`) hides every event: learning from it would keep a normal
+            // workspace's objects hidden once the registry answers again. An event of a
+            // workspace noted incognito is learned either way.
+            if !self.hidden.all || names_an_ephemeral_workspace(value) {
+                self.hidden.learn(value, false);
+            }
             return true;
         }
         // An event about shared state (a sidebar layout, a group) keeps only
