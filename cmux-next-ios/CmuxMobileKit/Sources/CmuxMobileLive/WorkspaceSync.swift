@@ -45,6 +45,12 @@ public final class WorkspaceSync {
     @ObservationIgnored public var onRows: (@MainActor (DaemonTree, Set<String>, Bool) -> Void)?
     /// A notification was posted on the Mac (terminal agents, `cmux notify`).
     @ObservationIgnored public var onNotification: (@MainActor (NotificationPost) -> Void)?
+    /// What the Mac closed, as each close event comes, before the list without it: a screen on it
+    /// lands at once instead of holding it as a reconnect's partial list (`AppStore.noteClosed`).
+    /// The second set: the closed tabs whose program ended just before (`surface-exited`).
+    @ObservationIgnored public var onClosed: (@MainActor (DaemonCloses, Set<String>) -> Void)?
+    /// Surfaces whose program ended lately (`surface-exited`), so the close that follows says why.
+    @ObservationIgnored private var exitedSurfaces: [Int: Date] = [:]
     /// A terminal tab drew output on the Mac (`surface-output`), or (nil) any
     /// may have: the event stream started again, so output in between was not
     /// heard. Grid cards read the Mac's screen only after this.
@@ -437,7 +443,8 @@ public final class WorkspaceSync {
             for await line in events {
                 guard !Task.isCancelled else { break }
                 let event = DaemonEvent.parse(line.data)
-                await self?.receive(event, sequence: line.sequence, from: client)
+                let exited = event == .treeChanged ? DaemonEvent.exitedSurface(line.data) : nil
+                await self?.receive(event, sequence: line.sequence, from: client, exited: exited)
             }
             // The stream ends with its channel. An unbind of this sync's own cancels this task first.
             guard !Task.isCancelled else { return }
@@ -678,9 +685,22 @@ public final class WorkspaceSync {
         await candidate.close()
     }
 
-    private func receive(_ event: DaemonEvent, sequence: UInt64, from client: DaemonClient) {
+    private func receive(_ event: DaemonEvent, sequence: UInt64, from client: DaemonClient, exited: Int? = nil) {
         guard self.client === client else { return }
+        if let exited { exitedSurfaces[exited] = Date() }
         enqueue(event, sequence: sequence)
+    }
+
+    /// A close event, read against the tree on screen before the list without it arrives.
+    private func noteClose(_ delta: DaemonTreeDelta) {
+        // The newest tree this phone holds: a frame's publication not handed on yet is newer.
+        guard let onClosed, let tree = pendingPublication?.tree ?? tree else { return }
+        let closes = tree.closes(of: delta)
+        guard !closes.isEmpty else { return }
+        let recent = Date().addingTimeInterval(-30)
+        exitedSurfaces = exitedSurfaces.filter { $0.value > recent }
+        let exited = Set(closes.tabs.keys.filter { tab in tree.surfaces[tab].map { exitedSurfaces[$0] != nil } ?? false })
+        onClosed(closes, exited)
     }
 
     func handle(_ event: DaemonEvent) { enqueue(event, sequence: nil) }
@@ -700,6 +720,7 @@ public final class WorkspaceSync {
 
     private func enqueue(_ event: DaemonEvent, sequence: UInt64?) {
         guard event != .other else { return }
+        if case .delta(let delta) = event, delta.kind.isClose { noteClose(delta) }
         if case .surfaceOutput(let surface) = event {
             terminalOutput(surface)
             return

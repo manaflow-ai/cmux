@@ -78,9 +78,43 @@ struct WorkspacesScreen: View {
     /// The list's refresh over its rows has run the quiet bound: "Updating…" in the top toast,
     /// when no connection banner applies (``WorkspacesList/updatingNotice``).
     @State private var listUpdating = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    private struct CloseNoticeClock: Equatable {
+        var id: UUID?
+        var active: Bool
+    }
 
     var body: some View {
         list
+    }
+
+    /// What closed under the person while they were in a workspace (its page went back here):
+    /// shown in the list's top toast while the list is the screen.
+    private var closeNotice: CloseNotice? {
+        shell.workspacesPath.isEmpty ? shell.store.closeNotice : nil
+    }
+
+    private func clearCloseNotice(_ notice: CloseNotice) {
+        guard shell.store.closeNotice?.id == notice.id else { return }
+        withAnimation(.default.unlessReduceMotion) { shell.store.closeNotice = nil }
+    }
+
+    /// The top toast's button: the close notice's Copy Text, else the connection banner's.
+    private var bannerAction: (() -> Void)? {
+        if let notice = closeNotice {
+            guard notice.draft != nil else { return nil }
+            return {
+                notice.copyDraft()
+                clearCloseNotice(notice)
+            }
+        }
+        return shell.bannerHasAction ? { shell.bannerAction() } : nil
+    }
+
+    private var closeNoticeDismiss: (() -> Void)? {
+        guard let notice = closeNotice else { return nil }
+        return { clearCloseNotice(notice) }
     }
 
     private var list: some View {
@@ -121,10 +155,19 @@ struct WorkspacesScreen: View {
                     // WorkspacesList owns the title and the Mac chip row.
                     SidebarToolbarItem(sidebar: shell.sidebar)
                 }
-                // One toast: a connection banner ("Reconnecting…", "Offline", pairing) wins over
-                // "Updating…", which says only that the rows are being read again.
-                .cmuxMobileBanner(shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil),
-                                  retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
+                // One toast: what closed under the person (the workspace they were in, T50) is said
+                // once, first; then a connection banner ("Reconnecting…", "Offline", pairing), which
+                // wins over "Updating…", which says only that the rows are being read again.
+                .cmuxMobileBanner(closeNotice?.bannerState
+                                    ?? shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil),
+                                  retry: bannerAction, onDismiss: closeNoticeDismiss)
+                // Its time counts from when it can be read (a close in the background waits).
+                .task(id: CloseNoticeClock(id: closeNotice?.id, active: scenePhase == .active)) {
+                    guard scenePhase == .active, let notice = closeNotice, let lifetime = notice.lifetime else { return }
+                    try? await Task.sleep(for: lifetime)
+                    guard !Task.isCancelled else { return }
+                    clearCloseNotice(notice)
+                }
         }
     }
 

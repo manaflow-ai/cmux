@@ -169,6 +169,12 @@ extension LiveCoordinator {
             ])
         }
         session.workspaces.onNotification = { [weak session] post in session?.terminalFeed.notificationPosted(post) }
+        // The Mac closed a tab or workspace: noted before the list without it, so a screen on it
+        // lands at once and says so (`ClosedLedger`), where a list merely missing it is held.
+        session.workspaces.onClosed = { [weak self, weak session] closes, exited in
+            guard let self, let session, self.sessions[session.macID] === session else { return }
+            self.store.noteClosed(macID: session.macID, tabs: closes.tabs, workspaces: closes.workspaces, exited: exited)
+        }
         // cmux on the Mac is still starting (the cold Mac app, T16): the list says so and waits.
         session.workspaces.onMacStarting = { [weak self, weak session] starting in
             guard let self, let session else { return }

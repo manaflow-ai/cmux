@@ -1,0 +1,68 @@
+import CmuxMobileModel
+import Foundation
+
+/// What the Mac closed, in the phone's ids, for the closed-under-you ledger (`AppStore.noteClosed`):
+/// a `tab-closed`, `pane-closed`, `screen-closed` or `workspace-closed` read against the tree the
+/// phone holds just before it (the tree after it no longer has what closed).
+public struct DaemonCloses: Equatable, Sendable {
+    /// Each closed tab's id, to its workspace's.
+    public var tabs: [String: String] = [:]
+    public var workspaces: Set<String> = []
+
+    public var isEmpty: Bool { tabs.isEmpty && workspaces.isEmpty }
+
+    public init(tabs: [String: String] = [:], workspaces: Set<String> = []) {
+        self.tabs = tabs
+        self.workspaces = workspaces
+    }
+}
+
+extension DaemonTree {
+    /// What `delta` closes, read in this tree (the one before it). Empty for any other kind, or
+    /// when this tree does not hold what it names (a replayed close, a tree not listed yet).
+    public func closes(of delta: DaemonTreeDelta) -> DaemonCloses {
+        guard delta.kind.isClose else { return DaemonCloses() }
+        let surfaceTab = delta.surface.map { Self.tabID(surface: $0) }
+        let workspace = workspace(handle: delta.workspace, key: delta.workspaceKey)
+            ?? surfaceTab.flatMap { tab in (workspaces + homeWorkspaces).first { $0.tabStubs.contains { $0.id == tab } } }
+        guard let workspace else { return DaemonCloses() }
+        var closes = DaemonCloses()
+        let tabs: [String]
+        switch delta.kind {
+        case .workspaceClosed:
+            closes.workspaces.insert(workspace.id)
+            tabs = workspace.tabStubs.map(\.id)
+        case .tabClosed:
+            tabs = surfaceTab.map { [$0] } ?? []
+        case .paneClosed:
+            guard let pane = delta.pane else { return closes }
+            tabs = workspace.tabStubs.map(\.id).filter { tabPlaces[$0]?.pane == pane }
+        case .screenClosed:
+            guard let screen = delta.screen else { return closes }
+            tabs = workspace.layout?.screens.first { $0.id == screen }?.panes.flatMap(\.tabIDs) ?? []
+        default:
+            tabs = []
+        }
+        for tab in tabs { closes.tabs[tab] = workspace.id }
+        return closes
+    }
+
+    /// The workspace a delta names: by its key when it has one, else by the daemon's number.
+    private func workspace(handle: Int?, key: String?) -> Workspace? {
+        let all = workspaces + homeWorkspaces
+        if let key, let found = all.first(where: { $0.id == key }) { return found }
+        guard let handle, let key = workspaceNumbers.first(where: { $0.value == handle })?.key else { return nil }
+        return all.first { $0.id == key }
+    }
+}
+
+extension DaemonEvent {
+    /// The surface a `surface-exited` line names (its program ended; with close on exit, its tab
+    /// closes next). The event itself re-lists the tree (`parse`); this reads only its surface.
+    public static func exitedSurface(_ line: Data) -> Int? {
+        guard line.range(of: Data("surface-exited".utf8)) != nil,
+              let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              object["event"] as? String == "surface-exited" else { return nil }
+        return object["surface"] as? Int
+    }
+}

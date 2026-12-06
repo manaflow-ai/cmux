@@ -39,7 +39,8 @@ struct WorkspacePageNotice: View {
     let source: WorkspaceTabsSource
 
     var body: some View {
-        ConnectionToast(source.activePageNotice)
+        // What closed on the Mac under the page (+ClosedUnderYou) comes first: it is said once.
+        ConnectionToast(source.closeNoticePage ?? source.activePageNotice)
             .id(source.activeTabID)
             .padding(.top, source.pageTopInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
