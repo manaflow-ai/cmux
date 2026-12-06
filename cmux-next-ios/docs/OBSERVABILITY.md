@@ -8,8 +8,8 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
   own daily aggregates) into Axiom; its crash and hang reports are ignored.
 - No analytics SDK. Sentry is linked for crashes, app hangs and out-of-memory terminations only (see "Sentry").
 - **Who sends:** cmux team accounts and TestFlight (cmux INTERNAL) builds always; App Store builds by default, with
-  Settings → Help → Diagnostics → Share diagnostics to turn it off. App Store records are anonymous: a random
-  per-install id, never the account, fixed vocabulary only. The service decides the audience from the verified
+  Settings → Help → Diagnostics → Share diagnostics to turn it off. App Store records carry no name, email or account id, but they are not anonymous: a random
+  per-install id is stored with each record, which the App Store label declares as linked; fixed vocabulary only. The upload's network address is used only for the anonymous rate limit and is not stored; Sentry receives the address of the connection that delivers a crash report. The service decides the audience from the verified
   token; the phone never claims it. Turning the App Store default on waits for the privacy-policy decision
   (PrivacyInfo.xcprivacy, App Store Connect label, review note), so it ships default-off until that lands.
 

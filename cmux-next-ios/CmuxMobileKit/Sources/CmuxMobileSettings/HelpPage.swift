@@ -78,7 +78,7 @@ struct HelpPage: View {
                 VStack(alignment: .leading, spacing: 6) {
                     switch sharing {
                     case .choice:
-                        Text("Sends anonymous connection, performance and crash information to cmux so problems can be found and fixed. It never includes your terminal, messages or files.")
+                        Text("Sends connection, performance and crash information to cmux so problems can be found and fixed. It is tied to a random code for this installation, not your name or email. It never includes your terminal, messages or files.")
                     case .always:
                         Text("Always on for cmux team accounts and TestFlight builds. It never includes your terminal, messages or files.")
                     case .none:
