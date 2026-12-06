@@ -220,6 +220,10 @@ import Testing
             clicked.open("t1", link: link)
         }
         #expect(opener.opens == 1)
+        // Review fix: a click on a ready build only brings it to the front, and the opener may send nothing for
+        // that: the card keeps Show instead of Opening… for good.
+        clicked.open("t1", link: link)
+        #expect(clicked.states["t1"]?.phase == .ready)
         clicked.stop()
     }
 
@@ -244,6 +248,15 @@ import Testing
             client.openLink = { handed.append($0) }
             client.open("t1", link: link)
             #expect(handed.count == 2 && opener.opens == 1, "HTTP \(refused)")
+            // Review fix: after a pause the opener is asked again (it may have been updated since); a refusal no
+            // longer holds until the app quits.
+            let later = ContinuousClock.now + HomeDevBuildClient.olderOpenerPause + .seconds(1)
+            client.now = { later }
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                client.openLink = { handed.append($0); done.resume() }
+                client.open("t1", link: link)
+            }
+            #expect(handed.count == 3 && opener.opens == 2, "HTTP \(refused)")
             client.stop()
         }
         #expect(HomeDevBuildClient.retryDelay(attempt: 0) == .seconds(1))
