@@ -504,7 +504,7 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
                           app.launch()
                       }
                       relaunch(Self.list, "")
-                      if app.descendants(matching: .any)["workspace.working"].firstMatch.waitForExistence(timeout: 30) {
+                      if C.label(app, contains: "is working").waitForExistence(timeout: 30) {
                           C.pause(0.5); self.extraShot("spinner-roles", "thinking")
                       }
                       relaunch(Self.macTerminals("answers"), "terminal.attach=hang")
