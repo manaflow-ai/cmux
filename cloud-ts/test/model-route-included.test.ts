@@ -208,6 +208,7 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     const status = (await (await fetch(`${app.url}/v1/model-route/inference`, { headers: as(token) })).json()) as { default?: { model: string; tier: string; consent_needed: boolean } };
     expect(status.default).toEqual({ agent: "claude", model: "particle-ai/particle-1", tier: "zdr", consent_needed: false } as never);
     expect((await fromMachine(thread!, "claude-sonnet-5-5")).stdout).toContain('"model":"particle-ai/particle-1"');
+    expect((await fromMachine(thread!, "claude-haiku-4-5")).stdout).toContain('"model":"particle-ai/particle-1"');
     plan.byDefault = undefined;
 
     // The month's credits used up: the router's 402 reaches the harness as it is, with its words.

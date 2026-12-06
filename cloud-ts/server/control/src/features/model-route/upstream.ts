@@ -136,7 +136,9 @@ export function includedModel(env: Env, model: string, byDefault?: string): stri
   if (model.includes("/")) return model;
   const m = model.toLowerCase();
   if (m.includes("opus")) return env.CLOUD_TS_INCLUDED_OPUS_MODEL ?? "anthropic/claude-opus-5.5";
-  if (m.includes("haiku")) return env.CLOUD_TS_INCLUDED_FAST_MODEL ?? "deepseek/deepseek-v4-flash";
+  // Where the router names a default (Particle-1 on its zero data retention key), the quick calls use it too: it is
+  // the model known to be served there, and it is priced as a fast model.
+  if (m.includes("haiku")) return env.CLOUD_TS_INCLUDED_FAST_MODEL ?? byDefault ?? "deepseek/deepseek-v4-flash";
   return env.CLOUD_TS_INCLUDED_MODEL ?? byDefault ?? "deepseek/deepseek-v4-pro";
 }
 
