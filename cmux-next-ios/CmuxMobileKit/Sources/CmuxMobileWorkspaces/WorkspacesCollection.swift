@@ -2176,6 +2176,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                         point: CGPoint) -> UIContextMenuConfiguration? {
+        // A finger on the list's own indicator is the indicator's, one that caught the list's coast
+        // there too (`WorkspacesScrollKnob.pressed`): the row under it opens no menu.
+        if knob.takes(point) { return nil }
         guard indexPaths.count == 1, let (id, item) = item(at: indexPaths[0]) else { return nil }
         switch item {
         case .row, .group: break

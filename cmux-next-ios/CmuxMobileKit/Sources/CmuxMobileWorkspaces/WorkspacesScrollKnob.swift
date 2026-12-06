@@ -107,6 +107,11 @@ final class WorkspacesScrollKnob: NSObject {
     private var seeking: (place: CGFloat, asked: Range<Int>, since: CFTimeInterval)?
     var isSeeking: Bool { seeking != nil }
     var isDragged: Bool { drag != nil }
+    /// A finger at `point` (in the list's space) is the indicator's: it holds it, or it is on it
+    /// while it shows.
+    func takes(_ point: CGPoint) -> Bool {
+        isDragged || (isShown && view.isUserInteractionEnabled && view.frame.contains(point))
+    }
 
     /// Places that needed other pages, and the longest any waited for them, in milliseconds (tests,
     /// the bench).
