@@ -25,9 +25,12 @@ required-features = ["runner"]
 default = ["runner"]
 # The runner's I/O (HTTP to the Worker, process groups). optchat-chief takes
 # the library only (default-features = false).
-runner = ["dep:ureq", "dep:libc"]
+runner = ["dep:ureq", "dep:libc", "dep:aws-lc-rs", "dep:rustls", "dep:webpki-roots"]
 
 [dependencies]
 serde_json = "1"
 ureq = { version = "2", features = ["json"], optional = true }
 libc = { version = "0.2", optional = true }
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"], optional = true }
+webpki-roots = { version = "1", optional = true }

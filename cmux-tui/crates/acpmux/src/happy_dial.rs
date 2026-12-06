@@ -173,8 +173,11 @@ pub async fn connect_ws(request: impl IntoClientRequest) -> Result<(Socket, Resp
 
 /// The TLS connector for an outbound `wss`: the platform's roots, read once per process, not at
 /// every connect (#64227). `cmux-hub-host` is a unix-only dependency, so Windows keeps
-/// tokio-tungstenite's own default (`None`), as before #64227.
+/// tokio-tungstenite's own default (`None`), as before #64227. Installs rustls's `aws-lc-rs`
+/// default provider first so the `None` path (Windows, or Unix when native root loading fails)
+/// never panics and always offers `X25519MLKEM768` first.
 pub fn tls_connector() -> Option<tokio_tungstenite::Connector> {
+    cmux_egress::install_tls_provider();
     #[cfg(unix)]
     {
         cmux_hub_host::net::native_tls_config().map(tokio_tungstenite::Connector::Rustls)

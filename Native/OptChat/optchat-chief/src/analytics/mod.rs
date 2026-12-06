@@ -580,7 +580,8 @@ enum PostError {
 
 fn post(endpoint: &str, batch: &[Value]) -> Result<(), PostError> {
     let body = json!({"api_key": PROJECT_KEY, "batch": batch});
-    match ureq::post(endpoint)
+    match optchat_host::tls::agent()
+        .post(endpoint)
         .timeout(TIMEOUT)
         .set("Content-Type", "application/json")
         .send_string(&body.to_string())

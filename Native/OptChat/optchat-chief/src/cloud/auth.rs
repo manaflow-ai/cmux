@@ -235,7 +235,9 @@ impl Default for UreqHttp {
 
 impl Http for UreqHttp {
     fn get(&self, url: &str) -> Result<Value, String> {
-        let request = ureq::get(url).timeout(std::time::Duration::from_secs(30));
+        let request = optchat_host::tls::agent()
+            .get(url)
+            .timeout(std::time::Duration::from_secs(30));
         match crate::build_space::apply(request, &self.space)?.call() {
             Ok(resp) => resp.into_json::<Value>().map_err(|e| format!("{url}: {e}")),
             Err(ureq::Error::Status(code, _)) => Err(format!("{url}: HTTP {code}")),
@@ -245,7 +247,9 @@ impl Http for UreqHttp {
 
     fn post(&self, url: &str, body: &Value, bearer: Option<&str>) -> Result<Value, String> {
         let mut req = crate::build_space::apply(
-            ureq::post(url).timeout(std::time::Duration::from_secs(30)),
+            optchat_host::tls::agent()
+                .post(url)
+                .timeout(std::time::Duration::from_secs(30)),
             &self.space,
         )?;
         if let Some(token) = bearer {

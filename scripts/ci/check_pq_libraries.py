@@ -6,8 +6,9 @@ where it is pinned, and the oldest version that has what cmux uses:
 
 - aws-lc-rs (AWS-LC, FIPS 140-3): stable `signature::ML_DSA_87` and `kem::ML_KEM_1024` from 1.18;
   cmux-tui/Cargo.lock and cmux-tui/crates/cmux-app-ffi/Cargo.lock (cmux-signed-envelope's hybrid check).
-- rustls: X25519MLKEM768 in its aws-lc-rs provider by default from 0.23.27 (the TLS row; cmux-tui
-  still builds rustls on the ring provider, which has no ML-KEM: reported, not failed, until it moves).
+- rustls: X25519MLKEM768 in its aws-lc-rs provider by default from 0.23.27 (with `aws_lc_rs` and
+  `prefer-post-quantum` enabled across every Cargo workspace that terminates or initiates TLS;
+  `iroh` uses `tls-aws-lc-rs` and `noq` uses `aws-lc-rs`).
 - swift-crypto: ML-DSA and ML-KEM (BoringSSL backend for macOS 14/15) from 4.0;
   Packages/macOS/CmuxNext/Package.resolved.
 - OpenSSL: ML-DSA from 3.5 (scripts/cmux-next/web-ota-pointer.py signs with it), checked with --openssl.
@@ -110,6 +111,42 @@ def openssl_row(binary: str | None) -> tuple[bool, str]:
     return ok, f"{path}: {text or 'does not run'}"
 
 
+TLS_MANIFESTS = (
+    "cmux-tui/Cargo.toml",
+    "cmux-tui/crates/cmux-proxy/Cargo.toml",
+    "cmux-tui/crates/cmux-remote/Cargo.toml",
+    "cmux-tui/crates/cmux-workspace-hack/Cargo.toml",
+    "cmux-next-ios/rust/Cargo.toml",
+    "workers/cmux-vm/cli/crates/cmux-vm-client/Cargo.toml",
+    "Native/DiffSidecar/Cargo.toml",
+    "Native/OptChat/optchat-host/Cargo.toml",
+    "Native/OptChat/chief-turn/Cargo.toml",
+    "cmux-screen/crates/cmux-screen-host/Cargo.toml",
+)
+
+
+def manifest_tls_problems(rel: str, text: str) -> list[str]:
+    """Verify a manifest's rustls / iroh / noq declarations keep hybrid PQ (X25519MLKEM768) active."""
+    problems: list[str] = []
+    for match in re.finditer(r"^rustls\s*=\s*\{([^\n]*)\}", text, re.M):
+        body = match.group(1)
+        if "workspace = true" in body:
+            continue
+        if "aws_lc_rs" not in body and "aws-lc-rs" not in body:
+            problems.append(f"{rel}: rustls declaration lacks aws_lc_rs provider (classical-only)")
+        if "prefer-post-quantum" not in body:
+            problems.append(f"{rel}: rustls declaration lacks prefer-post-quantum (offers X25519 first)")
+    for match in re.finditer(r"^iroh\s*=\s*\{([^\n]*)\}", text, re.M):
+        body = match.group(1)
+        if '"tls-ring"' in body:
+            problems.append(f"{rel}: iroh uses tls-ring (forces classical X25519); use tls-aws-lc-rs")
+    for match in re.finditer(r"^noq\s*=\s*\{([^\n]*)\}", text, re.M):
+        body = match.group(1)
+        if '"ring"' in body:
+            problems.append(f"{rel}: noq enables ring feature (overrides aws-lc-rs with classical X25519); use aws-lc-rs")
+    return problems
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--online", action="store_true", help="also compare with the newest registry release")
@@ -153,10 +190,10 @@ def main(argv: list[str]) -> int:
                 print(f"::notice::{label} {version} is out (released {released}); within the grace period")
     if args.online and online_checked > 0 and online_answered == 0:
         failures.append("online check failed closed: no package registry answered")
-    rustls_provider = (ROOT / "cmux-tui/Cargo.toml").read_text()
-    if re.search(r'^rustls = .*features = \[[^\]]*"ring"', rustls_provider, re.M):
-        print("::warning::rustls builds on the ring provider, which offers no X25519MLKEM768: TLS from cmux-tui is "
-              "classical-only until it moves to the aws-lc-rs provider")
+    for rel in TLS_MANIFESTS:
+        path = ROOT / rel
+        if path.exists():
+            failures.extend(manifest_tls_problems(rel, path.read_text()))
     if args.openssl is not None:
         ok, text = openssl_row(args.openssl or None)
         print(f"openssl {text}: {'ok' if ok else 'no ML-DSA (needs 3.5+)'}")

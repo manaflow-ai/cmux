@@ -173,7 +173,7 @@ fn ssh_ok(host: &str) -> bool {
 }
 
 fn http_ok(url: &str) -> bool {
-    let agent = ureq::AgentBuilder::new()
+    let agent = optchat_host::tls::agent_builder()
         .timeout(Duration::from_secs(6))
         .build();
     match agent.get(url).call() {

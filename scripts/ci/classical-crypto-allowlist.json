@@ -1,11 +1,6 @@
 {
  "$comment": "Files allowed a classical-only signature or key exchange (scripts/ci/check_classical_crypto.py). Each entry: count (may only go down; --update lowers it), reason, deadline (ISO date; the weekly pq-crypto-watch job fails past it). Deadlines follow the 2027 post-quantum target; CNSA 2.0 makes software and firmware signing PQ-only by 2030 and NIST IR 8547 disallows these algorithms in 2035.",
  "files": {
-  "Native/DiffSidecar/src/server.rs": {
-   "count": 1,
-   "deadline": "2027-03-31",
-   "reason": "TLS on rustls's ring provider (no X25519MLKEM768) in a separate Cargo workspace: move to the aws-lc-rs provider as cmux-tui did"
-  },
   "Native/OptChat/optchat-chief/src/cloud/auth.rs": {
    "count": 9,
    "deadline": "2027-12-31",
@@ -365,11 +360,6 @@
    "count": 1,
    "deadline": "2027-12-31",
    "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
-  },
-  "cmux-next-ios/rust/crates/cmux-mobile-link/src/testing.rs": {
-   "count": 1,
-   "deadline": "2027-03-31",
-   "reason": "TLS on rustls's ring provider (no X25519MLKEM768) in a separate Cargo workspace: move to the aws-lc-rs provider as cmux-tui did"
   },
   "cmux-next-ios/rust/scripts/build-xcframework.sh": {
    "count": 1,

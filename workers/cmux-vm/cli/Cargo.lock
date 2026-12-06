@@ -246,6 +246,8 @@ dependencies = [
  "cmux-vm-client",
  "futures",
  "nix",
+ "reqwest",
+ "rustls",
  "security-framework",
  "serde",
  "serde_json",
@@ -262,6 +264,7 @@ dependencies = [
  "progenitor-client",
  "regress",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
 ]
