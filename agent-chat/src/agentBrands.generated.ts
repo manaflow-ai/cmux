@@ -496,8 +496,8 @@ export const AGENT_BRANDS = {
 
 export type AgentBrandId = keyof typeof AGENT_BRANDS;
 
-/// Marks drawn at this many CSS px or smaller use their `small` art.
-export const AGENT_BRAND_SMALL_POINT_SIZE = 16;
+/// Marks drawn in a slot this many CSS px or smaller use their `small` art (16 px of ink).
+export const AGENT_BRAND_SMALL_POINT_SIZE = 23.3;
 
 /// Agent, alias, provider and brand ids, lowercased, to a brand; null means known but without a mark.
 export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> = {

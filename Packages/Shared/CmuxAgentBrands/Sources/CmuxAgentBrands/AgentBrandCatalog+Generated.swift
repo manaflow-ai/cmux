@@ -762,8 +762,8 @@ extension AgentBrandCatalog {
         ),
     ]
 
-    /// Marks drawn at this many points or smaller use their `small` art.
-    public static let smallPointSize: Double = 16
+    /// Marks drawn in a slot this many points or smaller use their `small` art (16 pt of ink).
+    public static let smallPointSize: Double = 23.3
     /// A mark with more path segments than this is a traced picture and needs `small` art.
     public static let tracedSegments = 1000
 

@@ -71,6 +71,46 @@ class AgentMarkChecks(unittest.TestCase):
         self.assertEqual(self.by_id["hermes"]["crop"], self.by_id["hermes"]["sourceViewBox"])
         self.assertNotIn("crop", self.by_id["claude"])
 
+    def test_small_art_switches_at_the_same_ink_size(self):
+        # Review on #75311: padding shrank the ink inside the slot, so a slot threshold of 16 drew Hermes Agent's
+        # traced portrait at 11 pt of ink. The threshold is a slot size now, set so the ink is 16 pt at the switch.
+        slot = gen.small_slot(self.brands)
+        hermes = self.by_id["hermes"]
+        x0, y0, x1, y1 = gen.optics.measure(hermes["paths"], hermes["crop"], gen.parse_path, n=gen.OPTICS_GRID)["bbox"]
+        ink = slot * max(x1 - x0, y1 - y0) / hermes["viewBox"][2]
+        self.assertGreaterEqual(ink, gen.SMALL_POINT_SIZE)
+        self.assertLess(ink, gen.SMALL_POINT_SIZE + 0.2)
+        # The iPhone's 32 pt avatar (mark share 0.5, divided by opticalFill) draws the wing.
+        self.assertLessEqual(32 * 0.5 / gen.optical_fill(self.brands), slot)
+
+    def test_renderers_refuse_combinations_they_draw_apart(self):
+        # Review on #75311: the web clips only the paths to a crop and the small-art surfaces skip it; small art has
+        # no tile frame. The generator refuses those combinations instead of drawing them apart.
+        import json, shutil
+        cases = (
+            ("hermes", lambda b: b["color"].__setitem__("tile", {"viewBox": "0 0 10 10", "radius": 1, "tone": "#000000"}),
+             "past the owner's crop"),
+            ("hermes", lambda b: b.pop("small"), "past the owner's crop|traced picture"),
+            ("kiro", lambda b: b.__setitem__("small", {"source": {"url": "u", "file": "f", "license": "l"}}),
+             "tiled mark cannot have `small` art"),
+        )
+        for bid, change, message in cases:
+            with self.subTest(bid=bid, message=message), tempfile.TemporaryDirectory() as tmp:
+                source = Path(tmp) / "agent-icons"
+                shutil.copytree(gen.SOURCE, source)
+                manifest = json.loads((source / "manifest.json").read_text())
+                change(next(b for b in manifest["brands"] if b["id"] == bid))
+                (source / "manifest.json").write_text(json.dumps(manifest))
+                if bid == "kiro":
+                    shutil.copy(source / "svg/kiro.svg", source / "svg/kiro.small.svg")
+                saved = gen.SOURCE, gen.REPO
+                gen.SOURCE, gen.REPO = source, Path(tmp)
+                try:
+                    with self.assertRaisesRegex(gen.SourceError, message):
+                        gen.load()
+                finally:
+                    gen.SOURCE, gen.REPO = saved
+
     def test_dense_and_thin_marks_weigh_the_same(self):
         # A dense square (Aider) is drawn smaller than a thin ring (Browser Use) until they weigh the same.
         def span(bid):
