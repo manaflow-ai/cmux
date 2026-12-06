@@ -146,11 +146,13 @@ public final class BrowserMeasure {
 
     public init() {}
 
-    /// Handles `message` from `page` when it is Measure's or asks for Measure; false for design mode's own.
+    /// Handles `message` from `page` when it is Measure's or asks for Measure, or asks for a picture
+    /// (``BrowserPagePicture``, the other tool over design mode); false for design mode's own.
     /// - Parameters:
     ///   - overDesignMode: Whether design mode is on in the page; Measure starts only over it.
     ///   - failed: Runs when the page refused Measure.
     public func handle(_ message: Data, from page: any BrowserTab, overDesignMode: Bool, failed: @escaping @MainActor () -> Void) -> Bool {
+        if BrowserPagePicture.handle(message, from: page) { return true }
         if BrowserMeasureScript.isRequest(message) {
             guard overDesignMode else { return true }
             let kept = guides.guides(for: page.state.url)

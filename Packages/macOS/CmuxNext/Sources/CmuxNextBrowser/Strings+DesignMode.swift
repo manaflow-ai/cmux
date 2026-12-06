@@ -112,6 +112,11 @@ public nonisolated struct BrowserDesignModeStrings: Sendable {
         String(localized: "browser.designMode.menuCopySelector", defaultValue: "Copy Selector", bundle: .localizedModule)
     }
 
+    /// The menu's row that puts the element's picture, framed, on the clipboard (CMUX-2261).
+    public var menuPicture: String {
+        String(localized: "browser.designMode.menuPicture", defaultValue: "Copy Picture", bundle: .localizedModule)
+    }
+
     /// The menu's row that moves the outline to the element's parent.
     public var menuSelectParent: String {
         String(localized: "browser.designMode.menuSelectParent", defaultValue: "Select Parent", bundle: .localizedModule)

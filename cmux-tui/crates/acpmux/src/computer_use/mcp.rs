@@ -50,18 +50,23 @@ fn fallback_session() -> String {
 /// (`cmux computer-use mcp --primary`).
 pub async fn run(primary: bool) -> Result<()> {
     let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-    // `cmux computer-use mcp` started by an agent's own config: its session
-    // is the one cmux names in the agent's env.
-    let session = var(SESSION_ENV)
-        .or_else(|| var(crate::agent_tools::AGENT_SESSION_ENV))
-        .unwrap_or_else(fallback_session);
+    // `cmux computer-use mcp` started by an agent's own config: its session is the one cmux
+    // names in the agent's env, else the agent's own session id (a terminal's Claude Code), so
+    // all its connections share one "Allow for this session" (CMUX-2264).
+    let shared = cmux_computer_use::session::agent_key(
+        &[SESSION_ENV, crate::agent_tools::AGENT_SESSION_ENV],
+        |name| var(name),
+    );
+    let ends_on_close = shared.is_none();
+    let session = shared.unwrap_or_else(fallback_session);
     let label = var(LABEL_ENV).unwrap_or_else(|| "An agent".to_owned());
     crate::parent_watch::exit_with_parent();
     // The agent's cmux workspace (its pane's or its chat's env): its name tags the agent's cursor.
     let workspace = var(WORKSPACE_ENV);
     let caller =
         Arc::new(Caller::new(SocketDaemon::from_env(), session, label).with_workspace(workspace));
-    serve(caller, primary, tokio::io::BufReader::new(tokio::io::stdin()), tokio::io::stdout()).await
+    let (input, output) = (tokio::io::BufReader::new(tokio::io::stdin()), tokio::io::stdout());
+    serve(caller, primary, ends_on_close, input, output).await
 }
 
 /// Whether the client is an agent with its own Computer Use that people
@@ -120,11 +125,14 @@ pub fn tools_list(defer: bool) -> Value {
     list
 }
 
-/// Serves MCP on `input`/`output` until `input` closes, then ends the
-/// session on the worker.
+/// Serves MCP on `input`/`output` until `input` closes, then ends the session on the worker
+/// when `ends_on_close` (a key only this process holds). A session shared with the agent's other
+/// connections is not ended here: the worker ends it when its last presence connection closes,
+/// or once idle, so one closing connection never drops the grants the others still use.
 pub async fn serve<D, R, W>(
     caller: Arc<Caller<D>>,
     primary: bool,
+    ends_on_close: bool,
     input: R,
     mut output: W,
 ) -> Result<()>
@@ -202,8 +210,10 @@ where
     drop(tx);
     let _ = tokio::time::timeout(FLUSH_LIMIT, writer.join_next()).await;
     writer.abort_all();
-    let end = caller.clone();
-    let _ = tokio::task::spawn_blocking(move || end.end_session()).await;
+    if ends_on_close {
+        let end = caller.clone();
+        let _ = tokio::task::spawn_blocking(move || end.end_session()).await;
+    }
     Ok(())
 }
 

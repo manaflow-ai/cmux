@@ -295,6 +295,9 @@ impl cu_upgrade::Host for CliHost<'_> {
 /// Names the CLI's Computer Use session (`cli:NAME`): scripts that set different names do not
 /// share element ids or last looks. Unset, every CLI call on this machine is session `cli`.
 const SESSION_ENV: &str = "CMUX_COMPUTER_USE_SESSION";
+/// The env cmux names an agent chat's session in (acpmux `computer_use::mcp::SESSION_ENV`,
+/// `agent_tools::AGENT_SESSION_ENV`), read in the same order as its MCP server reads them.
+const AGENT_NAMED: [&str; 2] = ["ACPMUX_COMPUTER_USE_SESSION", "CMUX_AGENT_SESSION"];
 
 /// The CLI's session key: `cli`, or `cli:NAME` from [`SESSION_ENV`] (its first 64 printable
 /// characters; empty or blank is `cli`).
@@ -304,12 +307,23 @@ pub(super) fn session_key(name: Option<&str>) -> String {
     if name.is_empty() { "cli".into() } else { format!("cli:{name}") }
 }
 
+/// The CLI's session key read through `var` (the env): `cli:NAME` when [`SESSION_ENV`] names one;
+/// else, in an agent's shell, the agent session's own key, so its MCP server and this CLI share
+/// one "Allow for this session" (CMUX-2264); else `cli`.
+pub(super) fn caller_key(var: impl Fn(&str) -> Option<String>) -> String {
+    match var(SESSION_ENV).filter(|n| !n.trim().is_empty()) {
+        Some(name) => session_key(Some(&name)),
+        None => cmux_computer_use::session::agent_key(&AGENT_NAMED, var)
+            .unwrap_or_else(|| session_key(None)),
+    }
+}
+
 /// The CLI's caller. Detached: each `cmux computer-use` is its own process, and a presence
 /// connection closing at its exit ended the session on the worker, so the element ids one call
 /// showed were `stale_element` in the next. The session now outlives the process and the
 /// worker ends it once idle (cmux-computer-use `server/detached.rs`).
 fn caller(global: &GlobalArgs) -> Caller<CliDaemon> {
-    let key = session_key(std::env::var(SESSION_ENV).ok().as_deref());
+    let key = caller_key(|name| std::env::var(name).ok());
     Caller::new(CliDaemon { global: global.clone() }, key, "cmux CLI".into()).detached()
 }
 

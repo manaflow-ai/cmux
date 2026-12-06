@@ -18,6 +18,31 @@ public final class ToastUndoStep: NSObject {
     weak var handle: CmuxToastHandle?
     weak var undoManager: UndoManager?
 
+    /// CMUX-2265: Cmd-Z and Edit > Undo take back the person's own steps only. A step made by a run that is not the
+    /// person's (an agent through the socket, MCP or the CLI, a script; ``CmuxToastCenter/causeOfUntagged`` answers
+    /// `.background`) goes on this stack instead, so the person's next Cmd-Z never undoes what an agent did. Its own
+    /// undo is ``undoAgentStep()``.
+    public static let agentSteps: UndoManager = {
+        let manager = UndoManager()
+        manager.levelsOfUndo = 50
+        return manager
+    }()
+
+    /// The stack a new step goes on: the window's for the person's change, ``agentSteps`` for any other run's. An undo
+    /// or redo puts its step where it runs.
+    static func stack(for window: UndoManager?) -> UndoManager? {
+        guard let window, !window.isUndoing, !window.isRedoing,
+              CmuxToastCenter.shared.causeOfUntagged() == .background else { return window }
+        return agentSteps
+    }
+
+    /// Takes back the newest step an agent made (``agentSteps``); false when there is none.
+    @discardableResult public static func undoAgentStep() -> Bool {
+        guard agentSteps.canUndo else { return false }
+        agentSteps.undo()
+        return true
+    }
+
     init(title: String, _ inverse: (@MainActor () -> Void)?) {
         self.title = title
         self.inverse = inverse
@@ -32,12 +57,13 @@ public final class ToastUndoStep: NSObject {
     public static func attach(title: String, filling: ToastUndoStep?, undoManager: UndoManager?, handle: CmuxToastHandle?,
                               _ run: @escaping @MainActor () -> Void) -> ToastUndoStep {
         let step: ToastUndoStep
-        if let target = filling ?? Self.filling, target.isEmpty, target.undoManager === undoManager {
+        // An agent step's undo runs its inverse with the window's manager: its redo is still the agent stack's step.
+        if let target = filling ?? Self.filling, target.isEmpty, target.undoManager === undoManager || target.undoManager === agentSteps {
             step = target
             step.fill(title: title, run)
         } else {
             step = ToastUndoStep(title: title, run)
-            step.undoManager = undoManager
+            step.undoManager = stack(for: undoManager)
             step.register()
         }
         step.handle = handle
@@ -62,7 +88,7 @@ public final class ToastUndoStep: NSObject {
     /// undo that comes first runs the inverse then. `abandon` (refused, a no-op) takes it off the stack and the toast.
     public static func pending(title: String, undoManager: UndoManager?, handle: CmuxToastHandle?) -> ToastUndoStep {
         let step = ToastUndoStep(title: title, nil)
-        step.undoManager = undoManager
+        step.undoManager = stack(for: undoManager)
         step.awaitsReply = true
         step.register()
         step.handle = handle
