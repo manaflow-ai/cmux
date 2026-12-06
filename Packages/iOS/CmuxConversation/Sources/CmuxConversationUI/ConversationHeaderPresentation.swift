@@ -3,18 +3,12 @@ import UIKit
 
 /// Presentation hooks for a host that uses the conversation outside Messages.
 /// The package continues to own header layout, controls and transcript insets.
+///
+/// The transcript's top and bottom scroll edges are always UIKit's own (iOS 26+): the header and
+/// the composer are `UIScrollEdgeElementContainerInteraction` containers, and the transcript's
+/// safe area reaches the header's bottom (`edgeTopInset`), so the system effect covers the whole
+/// floating header. Nothing draws an edge by hand (scripts/cmux-next/check-native-scroll-edges.py).
 public struct ConversationHeaderPresentation {
-    public enum ScrollEdge: Sendable, Equatable {
-        /// Preserve the package's platform-specific Messages wash/blur.
-        case messages
-        /// Use UIKit's native soft scroll edge effect on iOS 26+, top and
-        /// bottom, with nothing drawn by hand: the transcript's safe area is
-        /// extended to the header's bottom (`edgeTopInset`) so the system
-        /// pocket itself covers the whole floating header.
-        case system
-    }
-
-    public var scrollEdge: ScrollEdge
     /// Space below the header before the transcript starts. Nil preserves
     /// Messages' portrait/landscape spacing. Negative values are clamped to zero.
     public var transcriptTopSpacing: CGFloat?
@@ -23,13 +17,11 @@ public struct ConversationHeaderPresentation {
     public var avatarAccessibilityHint: String?
 
     public init(
-        scrollEdge: ScrollEdge = .messages,
         transcriptTopSpacing: CGFloat? = nil,
         actionAccessibilityLabel: String? = nil,
         avatarAccessibilityLabel: String? = nil,
         avatarAccessibilityHint: String? = nil
     ) {
-        self.scrollEdge = scrollEdge
         self.transcriptTopSpacing = transcriptTopSpacing
         self.actionAccessibilityLabel = actionAccessibilityLabel
         self.avatarAccessibilityLabel = avatarAccessibilityLabel
