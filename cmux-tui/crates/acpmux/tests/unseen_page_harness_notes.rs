@@ -21,7 +21,7 @@ use acpmux::server::{Origin, serve_connection_with};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
@@ -83,20 +83,55 @@ impl Page {
     }
 
     /// What the app sends when the page goes out of sight or comes back
-    /// (`AgentPaneTransport+Visibility.swift`), then one round trip, so the daemon has taken it.
+    /// (`AgentPaneTransport+Visibility.swift`), then one round trip: the connection reads in
+    /// order, so the daemon has taken it by the answer.
     async fn seen(&mut self, visible: bool) {
         let note = Message::notification(method::MUX_VIEW, json!({"visible": visible}));
         self.0.send(note.to_line()).await.unwrap();
         self.call("_acpmux/status", json!({})).await;
     }
 
-    /// The `_acpmux/harnesses_changed` notices that came, after one more round trip (a
-    /// notification sent before it has arrived by then); every notice taken.
-    async fn harness_notices(&mut self) -> Vec<Value> {
-        self.call("_acpmux/status", json!({})).await;
-        let notices = std::mem::take(&mut self.3);
-        notices.into_iter().filter(|n| n["method"] == method::MUX_HARNESSES_CHANGED).collect()
+    /// The `_acpmux/harnesses_changed` notices that came before `until` (with those buffered
+    /// during calls); with `first`, it stops waiting `QUIET` after the first one instead.
+    async fn notices(&mut self, until: Instant, first: bool) -> Vec<Value> {
+        let mut end = until;
+        let mut got: Vec<Value> = std::mem::take(&mut self.3)
+            .into_iter()
+            .filter(|n| n["method"] == method::MUX_HARNESSES_CHANGED)
+            .collect();
+        loop {
+            if first && !got.is_empty() {
+                end = end.min(Instant::now() + QUIET);
+            }
+            let Some(left) = end.checked_duration_since(Instant::now()) else { return got };
+            let Ok(line) = tokio::time::timeout(left, self.1.recv()).await else { return got };
+            let line = line.expect("the connection stays open");
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["method"] == method::MUX_HARNESSES_CHANGED {
+                got.push(v);
+            }
+        }
     }
+
+    /// The notices of the next 10 s, from the first one on: it waits for one, then `QUIET`.
+    async fn told(&mut self) -> Vec<Value> {
+        self.notices(Instant::now() + Duration::from_secs(10), true).await
+    }
+
+    /// The notices of the next `QUIET`: none is the answer a test wants.
+    async fn quiet(&mut self) -> Vec<Value> {
+        self.notices(Instant::now() + QUIET, false).await
+    }
+}
+
+/// How long a page waits for a notice that should not come (or a second one).
+const QUIET: Duration = Duration::from_millis(500);
+
+/// Whether `notices` holds one naming the harness `acme`.
+fn names_acme(notices: &[Value]) -> bool {
+    notices.iter().any(|n| {
+        n["params"]["harnesses"].as_array().is_some_and(|names| names.contains(&json!("acme")))
+    })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -115,29 +150,15 @@ async fn an_unseen_new_tab_page_hears_the_model_list_that_changed_once_it_shows(
     page.seen(false).await;
     // The model probe answers with a list the daemon did not have, and writes it.
     daemon.refresh_models().await;
-    let told = shown.harness_notices().await;
-    assert!(
-        told.iter().any(|n| n["params"]["harnesses"]
-            .as_array()
-            .is_some_and(|h| h.contains(&json!("acme")))),
-        "the page in sight hears the probe's list: {told:?}"
-    );
-    assert_eq!(
-        page.harness_notices().await,
-        Vec::<Value>::new(),
-        "an unseen page is pushed nothing"
-    );
+    let told = shown.told().await;
+    assert!(names_acme(&told), "the page in sight hears the probe's list: {told:?}");
+    assert_eq!(page.quiet().await, Vec::<Value>::new(), "an unseen page is pushed nothing");
 
-    // It shows again: it hears that the model list changed.
+    // It shows again: it hears that the model list changed, once.
     page.seen(true).await;
-    let notices = page.harness_notices().await;
+    let notices = page.told().await;
     assert_eq!(notices.len(), 1, "one notice for what changed while unseen: {notices:?}");
-    assert!(
-        notices[0]["params"]["harnesses"]
-            .as_array()
-            .is_some_and(|names| names.contains(&json!("acme"))),
-        "{notices:?}"
-    );
+    assert!(names_acme(&notices), "{notices:?}");
     // The read the notice makes the page do lists the probed model.
     let models = page.call("_acpmux/models", json!({})).await;
     assert!(models.to_string().contains("gemini-4-neon"), "{models}");
@@ -145,6 +166,6 @@ async fn an_unseen_new_tab_page_hears_the_model_list_that_changed_once_it_shows(
     // Out of sight and back with nothing changed: no notice.
     page.seen(false).await;
     page.seen(true).await;
-    assert_eq!(page.harness_notices().await, Vec::<Value>::new(), "nothing changed, nothing told");
+    assert_eq!(page.quiet().await, Vec::<Value>::new(), "nothing changed, nothing told");
     let _ = std::fs::remove_dir_all(&dir);
 }

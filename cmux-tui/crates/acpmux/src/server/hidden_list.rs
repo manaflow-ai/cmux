@@ -32,6 +32,8 @@ impl Conn {
     /// Synchronizes `interest` watch routing and `outbound` list pausing with the connection's
     /// hidden state under `subs`' lock. Returns the number of missed list updates when leaving the
     /// hidden state while watching (0 otherwise), so the caller can emit one catch-up notice.
+    /// Out of hiding, it also sends the harness feed's notes held meanwhile (`watch_note_or_owe`),
+    /// before that notice.
     pub(super) fn sync_list_hidden_locked(
         &self,
         hub: &Hub,
@@ -50,21 +52,24 @@ impl Conn {
             }
             return 0;
         }
+        // Not hidden by the check the fan-out holds notes by, whether or not `list_hidden_at` said
+        // so (a chat subscribed with no sync after it): what it held goes now.
+        let owed = std::mem::take(&mut *self.watch_notes_owed.lock_or_recover());
+        if self.watch_all.load(Ordering::SeqCst) {
+            for note in owed {
+                harness_admin::watch_note(self, note);
+            }
+        }
         if was_hidden != 0 {
             self.list_hidden_at.store(0, Ordering::SeqCst);
             let paused_dropped = self.out.set_list_paused(false);
             let rows_dropped = self.rows_left_out.swap(0, Ordering::SeqCst);
             let seq_at_hide = was_hidden - 1;
             let cursor_moved = hub.list_cursor().0.saturating_sub(seq_at_hide);
-            // The harness feed's notes held while hidden go now (`watch_note_or_owe`).
-            let owed = std::mem::take(&mut *self.watch_notes_owed.lock_or_recover());
             if self.watch_all.load(Ordering::SeqCst) {
                 *self.sent_rows.lock_or_recover() =
                     session_patch::SentRows::bounded(session_patch::bound(self.raw_text));
                 self.interest.set_watching(true);
-                for note in owed {
-                    harness_admin::watch_note(self, note);
-                }
                 return paused_dropped.saturating_add(rows_dropped).max(cursor_moved);
             }
             return 0;
