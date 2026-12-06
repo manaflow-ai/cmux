@@ -373,6 +373,7 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(browser_in_tree_content_view, "cmux_browser_in_tree_content_view");
   CMUX_BIND(browser_in_tree_widget_drawing, "cmux_browser_in_tree_widget_drawing");
   CMUX_BIND(browser_in_tree_draw_now, "cmux_browser_in_tree_draw_now");
+  CMUX_BIND(browser_reload_isolated_agent_chat, "cmux_browser_reload_isolated_agent_chat");
 #undef CMUX_BIND
 }
 
