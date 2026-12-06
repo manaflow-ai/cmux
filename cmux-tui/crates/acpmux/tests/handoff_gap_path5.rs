@@ -217,6 +217,7 @@ impl Daemon {
     }
 
     fn take_over(&mut self) {
+        hg5_flush_refused();
         eprintln!("HG5_TAKEOVER t={}", hg5_t());
         let mut old = self.child.take().expect("a daemon runs");
         self.start_with(&["--take-over"]);
@@ -264,7 +265,7 @@ impl Daemon {
                 while stdout.read_line(&mut line).unwrap_or(0) > 0 {
                     if [
                         "carrier", "handing", "handed", "stopp", "watchdog", "relay", "shutting",
-                        "registr",
+                        "regist", "slot", "close", "lease", "exit",
                     ]
                     .iter()
                     .any(|k| line.contains(k))
@@ -460,6 +461,31 @@ type Ws = tokio_tungstenite::WebSocketStream<acpmux::hub_carrier::HubStream>;
 /// One answer: when it came and which daemon (pid) gave it.
 type Answer = (Instant, u64);
 
+/// Refusals since the last take-over: (first ms, last ms, count, kind and reason of the first).
+static HG5_REFUSED: std::sync::Mutex<Option<(u128, u128, u32, String)>> =
+    std::sync::Mutex::new(None);
+
+fn hg5_refused(kind: &str, why: &str) {
+    let t = hg5_t();
+    let mut r = HG5_REFUSED.lock().unwrap();
+    match r.as_mut() {
+        Some(r) => {
+            r.1 = t;
+            r.2 += 1;
+        }
+        None => {
+            *r = Some((t, t, 1, format!("{kind} {}", why.chars().take(120).collect::<String>())))
+        }
+    }
+}
+
+/// One line per take-over: how many dials were refused, from when to when, and why.
+fn hg5_flush_refused() {
+    if let Some((first, last, n, why)) = HG5_REFUSED.lock().unwrap().take() {
+        eprintln!("HG5_REFUSED n={n} first_t={first} last_t={last} first_why={why}");
+    }
+}
+
 fn hg5_t() -> u128 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis()
@@ -539,7 +565,7 @@ async fn dial_attached(
                 _ => "timeout".into(),
                 Ok(Ok(_)) => unreachable!(),
             };
-            eprintln!("HG5_REFUSE dial t={} why={why}", hg5_t());
+            hg5_refused("dial", &why);
             seen.refused += 1;
             return None;
         }
@@ -557,7 +583,7 @@ async fn dial_attached(
                     _ => "timeout".into(),
                     Ok(Ok(_)) => unreachable!(),
                 };
-                eprintln!("HG5_REFUSE ws t={} why={why}", hg5_t());
+                hg5_refused("ws", &why);
                 seen.refused += 1;
                 return None;
             }
@@ -744,6 +770,7 @@ async fn handoff_gap_path5_through_the_hub_carrier_across_take_overs_under_load(
         .sum::<usize>();
 
     let show = |v: Option<u128>| v.map_or("none".to_owned(), |v| v.to_string());
+    hg5_flush_refused();
     println!(
         "handoff-gap-path5: p50_ms={} p95_ms={} max_ms={} failed={} refused={} lost_events={lost} \
          dup_events={duplicated} unknown_turns={unknown_turns} unreached={unreached} n={}",
