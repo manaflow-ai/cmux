@@ -376,24 +376,25 @@ struct PagedTabStrip: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tabs.strip")
-        .accessibilityValue(stripTrace)
+        .accessibilityValue(stripAccessibilityValue(p, rowX: rowX))
     }
 
-    /// The strip's accessibility value, for UI tests: the last drag or tap, and where the row rests
-    /// (`centered` when its offset puts the active chip in the middle of the screen; chip frames can
-    /// trail the row on iOS 27.2), the active tab's pane, what the strip's tap did with the last touch,
-    /// and the New Tab menu. One statement per piece: as one `+` chain in `body` it went past the type
-    /// checker's time limit beside other changes there.
-    private var stripTrace: String {
-        let p = paging
-        let centered = abs(rowOffset(p) - p.offset(activeIndex)) < 0.5 ? "centered" : "off"
-        var s = "\(trace); \(centered) \(activeIndex) of \(shown.count)"
-        s += "; in \(activePane)"
-        s += "; touch \(touches) \(touchNote); tap cancels \(tapCancels)"
+    /// The strip's accessibility value, for UI tests: the last drag or tap, whether the row is
+    /// `centered` on the active chip (chip frames can trail the row on iOS 27.2), which tab of how
+    /// many, the active tab's pane, what the strip's tap did with the last touch, the New Tab menu,
+    /// and a quick slide's state. Built in steps here, not as one interpolated expression in `body`:
+    /// that one timed out Xcode 26.6's type checker ("unable to type-check this expression in
+    /// reasonable time") and broke the iPhone build.
+    private func stripAccessibilityValue(_ p: StripPaging, rowX: CGFloat) -> String {
+        let rest: String = abs(rowX - p.offset(activeIndex)) < 0.5 ? "centered" : "off"
+        var value: String = "\(trace); \(rest) \(activeIndex) of \(shown.count); in \(activePane)"
+        value += "; touch \(touches) \(touchNote); tap cancels \(tapCancels)"
         let menu: String = newTabMenu == nil ? "off" : (menuArrived ? "on" : "waiting")
-        s += "; new tab menu \(menu)"
-        if let quick { s += "; quick \(quick.mode.rawValue): \(quick.state.trace)" }
-        return s
+        value += "; new tab menu \(menu)"
+        if let quick {
+            value += "; quick \(quick.mode.rawValue): \(quick.state.trace)"
+        }
+        return value
     }
 
     /// The offset the row is drawn at: the page swipe's position while one moves the page and the
@@ -478,9 +479,11 @@ struct PagedTabStrip: View {
                 touchNote = "down"
                 let buttonTook = Date().timeIntervalSince(buttonActedAt) < Self.buttonHolds
                 stripTouchAt = Date()
+                // While the row follows a page swipe's settle (`follow`) no chip is the current tab's
+                // yet: a tap on the tab the swipe left goes back to it, not to its menu.
                 tapDown = stripIndex(at: v.startLocation.x)
                     .flatMap { shown.indices.contains($0) ? $0 : nil }
-                    .map { ($0, shown[$0].id == activeID, buttonTook) }
+                    .map { ($0, shown[$0].id == activeID && follow == nil, buttonTook) }
             }
             .onEnded { v in
                 let began = tapStart ?? v.time
@@ -758,9 +761,11 @@ struct PagedTabStrip: View {
         }
     }
 
-    /// Springs the row to `index` and tells the parent, which springs the page with it.
+    /// Springs the row to `index` and tells the parent, which springs the page with it. While the
+    /// row follows a page swipe's settle (`follow`) the page carries it: the parent lands that
+    /// swipe first when the tap is the New Tab chip's, and the row then glides on to the chip.
     private func go(to index: Int) {
-        slide { x = paging.offset(index) }
+        if follow == nil { slide { x = paging.offset(index) } }
         // The parent's index of that chip (the same one, unless the Mac's list just changed).
         let id = shown.indices.contains(index) ? shown[index].viewID : nil
         onRelease(entries.firstIndex { $0.viewID == id } ?? index)
@@ -838,6 +843,15 @@ struct PagedTabStrip: View {
             .contentShape(.capsule)
         }
         .buttonStyle(GlassContentButtonStyle())
+        // Every touch is the strip's tap's (`chipTap`), which picks the chip under the finger as the
+        // row stood at touch-down (`stripIndex`); the button keeps VoiceOver's activate. With the
+        // quick slide off (Release's default) no hold takes the touch, and the buttons acted on it
+        // before the strip's tap saw it go down: the topmost button under the finger won, so a tap
+        // on the chip showing beside the held New Tab chip opened New Tab ("tap 9 from 0",
+        // PagedTabStripUITests.testChipTapQuickSlideOff and ChipTabMenuUITests'
+        // testChipMenuQuickSlideOff, failing on feat-cmux-next since cmux#74680), and on a busy
+        // simulator a button's page and the strip's tap could both act on one touch.
+        .allowsHitTesting(false)
         // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
         // title brightens as it nears the middle and dims as it leaves, active or not. The New Tab
         // chip always shows at the trailing edge, held there until the row brings it in (Aziz,
