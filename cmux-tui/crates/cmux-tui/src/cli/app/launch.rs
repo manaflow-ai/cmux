@@ -229,7 +229,7 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     };
     let mut process = Process::new(exe);
     process.arg0("cmux");
-    let mut process = super::super::chat_start::joined::acp_command(process, &words);
+    let mut process = super::super::chat_start::joined::acp_command(process, &words, None);
     process.stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
     let mut child = match process.spawn() {
         Ok(child) => child,
