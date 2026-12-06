@@ -153,20 +153,20 @@ fn age_secs(lstart: &str) -> Option<i64> {
 /// What the daemon says about one session: its status and last update, when it answers.
 /// `gone` when the daemon has no such session.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct SessionInfo {
-    pub(crate) status: Option<String>,
-    pub(crate) updated_at: Option<u64>,
+pub struct SessionInfo {
+    pub status: Option<String>,
+    pub updated_at: Option<u64>,
 }
 
 impl SessionInfo {
     /// The daemon answered that it has no such session.
-    pub(crate) fn gone() -> Self {
+    pub fn gone() -> Self {
         SessionInfo { status: Some("gone".to_owned()), ..SessionInfo::default() }
     }
 }
 
 /// Each session's info, by session id, as [`build`] reads it.
-pub(crate) type Sessions = std::collections::HashMap<String, SessionInfo>;
+pub type Sessions = std::collections::HashMap<String, SessionInfo>;
 
 async fn session_info(client: Option<&Client>, id: &str) -> SessionInfo {
     let Some(client) = client else { return SessionInfo::default() };
@@ -184,14 +184,14 @@ async fn session_info(client: Option<&Client>, id: &str) -> SessionInfo {
 /// not-found whose message starts "no session matches", read from the refusal itself, never a
 /// word inside the quoted name. That session reads `gone`, as the socket census reads one its
 /// hub does not hold. Any other failure (a timeout, a daemon gone) leaves the status unknown.
-pub(crate) fn is_no_session(e: &crate::rpc::RpcError) -> bool {
+pub fn is_no_session(e: &crate::rpc::RpcError) -> bool {
     e.code == crate::rpc::RpcError::not_found("").code
         && e.message.starts_with("no session matches ")
 }
 
 /// Whether a request to the daemon failed with its no-such-session refusal ([`is_no_session`]):
 /// the one test every CLI path that reads a session `gone` uses (`ps`, `gc`).
-pub(crate) fn refused_as_no_session(e: &anyhow::Error) -> bool {
+pub fn refused_as_no_session(e: &anyhow::Error) -> bool {
     e.downcast_ref::<crate::client::DaemonError>().is_some_and(|d| is_no_session(&d.0))
 }
 
@@ -205,7 +205,7 @@ const ARGS_KEPT: usize = 8;
 /// owner, state and reason, so nothing a judgment rests on goes. The cut rows are counted in
 /// `omitted: {reason: "too_large", argvTrimmed, bytes}`. False when even the cut census does
 /// not fit: the caller refuses and points to `acpmux ps --json`, which has no reply limit.
-pub(crate) fn fit_census(census: &mut Value, budget: usize) -> bool {
+pub fn fit_census(census: &mut Value, budget: usize) -> bool {
     let size = |v: &Value| serde_json::to_string(v).map_or(usize::MAX, |t| t.len());
     let before = size(census);
     if before <= budget {
@@ -333,7 +333,7 @@ fn referenced_by_live_host(o: &Owned, hosts: &[HostRow]) -> Option<String> {
 
 /// What the census reads from the process table and this home's records, before it asks about
 /// any session. Blocking: it reads every process's environment and probes host locks.
-pub(crate) struct Gathered {
+pub struct Gathered {
     daemon: Option<u32>,
     hosts: Vec<HostRow>,
     bad: Vec<agent_host::UnreadableRecord>,
@@ -343,7 +343,7 @@ pub(crate) struct Gathered {
 /// Reads the processes acpmux started and its host records. `caller` is the session the asker
 /// runs in: its processes read `yours` instead of `live`, and are never `orphaned` or a gc
 /// candidate (gc never ends the asker's own processes), even when their agent host has ended.
-pub(crate) fn gather(caller: Option<&str>) -> Gathered {
+pub fn gather(caller: Option<&str>) -> Gathered {
     let daemon = process_owner::daemon_pid();
     let (hosts, bad) = host_rows();
     let owned = started_by_acpmux(caller);
@@ -352,7 +352,7 @@ pub(crate) fn gather(caller: Option<&str>) -> Gathered {
 
 impl Gathered {
     /// The sessions the gathered processes name, each once, in the order first named.
-    pub(crate) fn session_ids(&self) -> Vec<String> {
+    pub fn session_ids(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for id in self.owned.iter().filter_map(|o| o.marks.as_ref()?.session_id.clone()) {
             if !out.contains(&id) {
@@ -380,7 +380,7 @@ pub async fn census() -> Value {
 /// with the reason), from `g` and each session's info in `sessions`. `connected`: the daemon
 /// answered (always, when the daemon builds it for `_acpmux/process/census`). Blocking: it probes
 /// locks and reads the process table again.
-pub(crate) fn build(g: &Gathered, sessions: &Sessions, connected: bool) -> Value {
+pub fn build(g: &Gathered, sessions: &Sessions, connected: bool) -> Value {
     let Gathered { daemon, hosts, bad, owned } = g;
     let (daemon, hosts) = (*daemon, hosts.as_slice());
     let mut processes = Vec::new();
@@ -503,12 +503,12 @@ pub(crate) fn build(g: &Gathered, sessions: &Sessions, connected: bool) -> Value
 /// creates its lock first and writes its record only once the harness runs, so a young lock with
 /// no record is a host still starting; and probing one could take its flock the moment the host
 /// tries to (a host's lock is never an old file: each start has a fresh nonce).
-pub(crate) const STRAY_LOCK_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+pub const STRAY_LOCK_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// Who names a lock: every readable record's (session, nonce), and every unreadable record's
 /// session, whatever its nonce (a record we cannot parse may still be the lock's).
 #[derive(Default)]
-pub(crate) struct LockNames {
+pub struct LockNames {
     pairs: Vec<(String, String)>,
     sessions: Vec<String>,
 }
@@ -529,13 +529,13 @@ impl LockNames {
         }
     }
 
-    pub(crate) fn names(&self, session: &str, nonce: &str) -> bool {
+    pub fn names(&self, session: &str, nonce: &str) -> bool {
         self.sessions.iter().any(|s| s == session)
             || self.pairs.iter().any(|(s, n)| s == session && n == nonce)
     }
 
     #[cfg(test)]
-    pub(crate) fn for_test(pairs: &[(&str, &str)], sessions: &[&str]) -> Self {
+    pub fn for_test(pairs: &[(&str, &str)], sessions: &[&str]) -> Self {
         Self {
             pairs: pairs.iter().map(|(s, n)| ((*s).to_owned(), (*n).to_owned())).collect(),
             sessions: sessions.iter().map(|s| (*s).to_owned()).collect(),
@@ -563,7 +563,7 @@ fn old_enough(path: &Path, min_age: std::time::Duration) -> bool {
         .is_some_and(|age| age >= min_age)
 }
 
-pub(crate) fn stray_locks_in(
+pub fn stray_locks_in(
     dirs: &[PathBuf],
     names: &LockNames,
     min_age: std::time::Duration,
@@ -588,7 +588,7 @@ pub(crate) fn stray_locks_in(
 /// Removes one stray lock, judged again under its own flock: the file is held while it is checked
 /// (still old, still the same file at that path, still named by no record) and unlinked, so no
 /// host can take it between the check and the unlink. `names` is read after the flock is taken.
-pub(crate) fn remove_stray_lock(
+pub fn remove_stray_lock(
     path: &Path,
     names: impl FnOnce() -> LockNames,
     min_age: std::time::Duration,

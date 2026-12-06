@@ -251,7 +251,7 @@ fn jitter(max: Duration) -> Duration {
 
 /// Run the watch for the daemon's life, on a fleet host ([`fleet_host`]);
 /// elsewhere it returns at once.
-pub(crate) async fn run() {
+pub async fn run() {
     if !cfg!(target_os = "linux") {
         return;
     }
@@ -302,7 +302,7 @@ pub(crate) async fn run() {
             let (installed, downloads, head, target) =
                 (installed.clone(), downloads.clone(), head.clone(), target.to_owned());
             let mut reads = std::mem::take(&mut reads);
-            let Ok(got) = tokio::task::spawn_blocking(move || {
+            let Ok(got) = crate::heap_future::spawn_blocking(move || {
                 let ours = reads.installed(&installed);
                 let not_newer = ours.as_ref().is_some_and(|o| {
                     o.sha256 != head && reads.not_newer(&downloads, &head, &target, o.commit_time)

@@ -195,16 +195,16 @@ pub(crate) struct UsageCache {
     /// not read it ([`Hub::reads_usage`]).
     evicted: StdMutex<HashMap<String, EvictedSource>>,
     /// How many launch envs were built (a test counts the passes that built none).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     launch_envs_built: std::sync::atomic::AtomicU64,
     /// How many whole passes ran, and how many chats the last one read: a gate's timed pass is
     /// one that ran, over the sources it says.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     passes: std::sync::atomic::AtomicU64,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     sources_read: std::sync::atomic::AtomicUsize,
     /// How long each pass's read takes on top of its own (a slow reader's stub).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     read_delay_ms: std::sync::atomic::AtomicU64,
 }
 
@@ -223,13 +223,13 @@ impl Default for UsageCache {
             models: StdMutex::new(None),
             launch_envs: StdMutex::new(HashMap::new()),
             evicted: StdMutex::new(HashMap::new()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             launch_envs_built: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             passes: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             sources_read: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             read_delay_ms: Default::default(),
         }
     }
@@ -434,7 +434,7 @@ impl Hub {
         }
         let models = self.usage_models();
         let (trackers, stats) = (self.usage_stats.trackers.clone(), self.usage_stats.stats.clone());
-        let task = tokio::task::spawn_blocking(move || {
+        let task = crate::heap_future::spawn_blocking(move || {
             let read_at = stats.lock().unwrap_or_else(|e| e.into_inner()).cache.stamp();
             let mut found = Vec::new();
             for (id, source) in &seeds {
@@ -527,7 +527,7 @@ impl Hub {
 
     /// Reads every chat's usage, after the pass that runs if one does, unless one started in
     /// the last few seconds and no turn ended since.
-    pub(crate) async fn refresh_usage_stats(&self) {
+    pub async fn refresh_usage_stats(&self) {
         let mut last = self.usage_stats.pass.lock().await;
         let now = crate::store::now_ms();
         let dirty = self.usage_stats.dirty.swap(false, Ordering::SeqCst);
@@ -755,7 +755,7 @@ impl Hub {
             }
         }
         let env = self.launch_env(m).await;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.usage_stats.launch_envs_built.fetch_add(1, Ordering::SeqCst);
         self.usage_stats
             .launch_envs
@@ -812,7 +812,7 @@ impl Hub {
                 .unwrap_or_else(|e| e.into_inner())
                 .retain(|id, _| listed.contains(id.as_str()));
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if whole {
             self.usage_stats.sources_read.store(sources.len(), Ordering::SeqCst);
             self.usage_stats.passes.fetch_add(1, Ordering::SeqCst);
@@ -824,16 +824,16 @@ impl Hub {
         let cache = &self.usage_stats;
         let (trackers, stats) = (cache.trackers.clone(), cache.stats.clone());
         // A read that stops waiting lets the pass go on; the trackers' lock keeps passes apart.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let delay = Duration::from_millis(cache.read_delay_ms.load(Ordering::SeqCst));
         let warm = cache.warm.clone();
         let (saved, swept_at) = (cache.saved.clone(), cache.swept_at.clone());
-        let pass = tokio::task::spawn_blocking(move || {
+        let pass = crate::heap_future::spawn_blocking(move || {
             let mut trackers = trackers.lock().unwrap_or_else(|e| e.into_inner());
             // Taken before the files are read: a turn's end or a transcript change meanwhile
             // leaves what this read writes stale (`TagCache::insert_at`).
             let read_at = stats.lock().unwrap_or_else(|e| e.into_inner()).cache.stamp();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             std::thread::sleep(delay);
             let mut fresh = Vec::with_capacity(sources.len());
             for (id, source) in &sources {
@@ -962,16 +962,16 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Hub {
     /// The next read runs a pass however soon, as after a turn's end.
-    pub(crate) fn usage_pass_due_for_test(&self) {
+    pub fn usage_pass_due_for_test(&self) {
         self.usage_stats.dirty.store(true, Ordering::SeqCst);
     }
 
     /// The candidates both ways, each timed in µs: as #43807 deduped them (a set of every
     /// candidate's id, each id copied) and as now (a set of the live ids); and how many.
-    pub(crate) fn usage_candidates_both_for_test(&self) -> (u128, u128, usize) {
+    pub fn usage_candidates_both_for_test(&self) -> (u128, u128, usize) {
         let now = crate::store::now_ms();
         let at = std::time::Instant::now();
         let mut seen = HashSet::new();
@@ -1003,7 +1003,7 @@ impl Hub {
     }
 
     /// How many whole passes ran, and how many chats the last one read.
-    pub(crate) fn usage_passes_for_test(&self) -> (u64, usize) {
+    pub fn usage_passes_for_test(&self) -> (u64, usize) {
         let cache = &self.usage_stats;
         (cache.passes.load(Ordering::SeqCst), cache.sources_read.load(Ordering::SeqCst))
     }

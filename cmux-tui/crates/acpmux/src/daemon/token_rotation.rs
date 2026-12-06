@@ -1,7 +1,7 @@
 use super::*;
 
 /// The rotation `websocket.tokenRotated` records (see `rotate_saved_token_once`).
-pub(crate) const TOKEN_ROTATION: u32 = 1;
+pub const TOKEN_ROTATION: u32 = 1;
 
 /// Builds before this one sent the saved WebSocket token to remote-origin
 /// connections (`_acpmux/status` `webUrl`), so a token saved by one may be

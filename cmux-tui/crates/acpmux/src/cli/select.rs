@@ -6,7 +6,7 @@ use anyhow::Result;
 use serde_json::Value;
 
 /// `--fields name, turn.activity` into its trimmed, non-empty field paths.
-pub(crate) fn parse_fields(text: &str) -> Result<Vec<String>> {
+pub fn parse_fields(text: &str) -> Result<Vec<String>> {
     let fields: Vec<String> = text
         .split(',')
         .map(str::trim)
@@ -25,7 +25,7 @@ pub(crate) fn parse_fields(text: &str) -> Result<Vec<String>> {
 /// The value at `path` in a session record: a top-level key, or a dotted path into nested
 /// objects and arrays (`turn.activity`, `lastMessage.text`, `pullRequests.0.number`). Keys may
 /// hold dots themselves (the tag `lane.reportsTo`): the longest key that matches wins.
-pub(crate) fn field<'a>(record: &'a Value, path: &str) -> Option<&'a Value> {
+pub fn field<'a>(record: &'a Value, path: &str) -> Option<&'a Value> {
     if let Some(value) = record.get(path) {
         return Some(value);
     }
@@ -44,7 +44,7 @@ pub(crate) fn field<'a>(record: &'a Value, path: &str) -> Option<&'a Value> {
 
 /// The record cut down to `fields`, keyed by the path as given (`{"turn.activity": …}`). A
 /// field the record lacks is null.
-pub(crate) fn project_fields(record: &Value, fields: &[String]) -> Value {
+pub fn project_fields(record: &Value, fields: &[String]) -> Value {
     let mut row = serde_json::Map::new();
     // Every selected key, null when the record lacks it (bench round 4 friction 10): a reader
     // tells "empty" from "not asked for" and every row has the same keys.
@@ -55,7 +55,7 @@ pub(crate) fn project_fields(record: &Value, fields: &[String]) -> Value {
 }
 
 /// One field as plain text: a string as is, nothing for a missing or null field, JSON otherwise.
-pub(crate) fn text_field(value: Option<&Value>) -> String {
+pub fn text_field(value: Option<&Value>) -> String {
     match value {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(text)) => text.clone(),
@@ -65,7 +65,7 @@ pub(crate) fn text_field(value: Option<&Value>) -> String {
 
 /// Whether the session carries `tag`: `key` (any value) or `key=value`. A tag is stored as a
 /// string or as `{"value": …}`.
-pub(crate) fn tag_matches(session: &Value, tag: &str) -> bool {
+pub fn tag_matches(session: &Value, tag: &str) -> bool {
     let (key, want) = tag.split_once('=').map_or((tag, None), |(k, v)| (k, Some(v)));
     let Some(have) = session.get("tags").and_then(|tags| tags.get(key)) else {
         return false;
@@ -79,7 +79,7 @@ pub(crate) fn tag_matches(session: &Value, tag: &str) -> bool {
 /// a name glob (`*` any run, `?` one character). A pattern with a `/` is `host/glob`: it matches
 /// only a peer's session, by its full `host/name` (a session here whose own name holds a `/` is
 /// not on that host). One without matches the name on any host.
-pub(crate) fn name_matches(session: &Value, patterns: &[String]) -> bool {
+pub fn name_matches(session: &Value, patterns: &[String]) -> bool {
     let name = session.get("name").and_then(Value::as_str).unwrap_or("");
     let peer = session.get("peer").and_then(Value::as_str);
     let bare = match peer {

@@ -17,22 +17,22 @@
 use super::*;
 
 /// The `_meta.acpmux` field.
-pub(crate) const FIELD: &str = "createKey";
+pub const FIELD: &str = "createKey";
 
 /// Listed at initialize: this daemon keeps create keys, so a create sent again with one never
 /// makes a second session. A CLI resends an unnamed create only to a daemon that lists it, and
 /// only when the daemon it first sent it to listed it too.
-pub(crate) const FEATURE: &str = "createKey";
+pub const FEATURE: &str = "createKey";
 
 /// Set (true) on the reply to a create its key found made already: the caller's session, not a
 /// new one.
-pub(crate) const REPLAYED: &str = "createReplayed";
+pub const REPLAYED: &str = "createReplayed";
 
 /// The longest key kept: a UUID is 36 bytes.
 const MAX_LEN: usize = 128;
 
 /// The key a create's `_meta.acpmux` names, checked: None when it names none.
-pub(crate) fn requested(meta: Option<&Value>) -> Result<Option<String>, RpcError> {
+pub fn requested(meta: Option<&Value>) -> Result<Option<String>, RpcError> {
     let Some(value) = meta.and_then(|m| m.get(FIELD)) else { return Ok(None) };
     match value {
         Value::Null => Ok(None),
@@ -57,7 +57,7 @@ pub(super) fn made_in(sessions: &HashMap<String, Arc<Session>>, key: &str) -> Op
 impl Hub {
     /// The session a create with `key` made, on this daemon or an earlier one: waits for the
     /// store's index first, since the earlier daemon's session is in it.
-    pub(crate) async fn created_with_key(&self, key: &str) -> Option<Arc<Session>> {
+    pub async fn created_with_key(&self, key: &str) -> Option<Arc<Session>> {
         self.wait_store().await;
         self.rehydrate_where(|m| m.create_key.as_deref() == Some(key));
         let sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

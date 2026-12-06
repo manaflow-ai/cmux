@@ -119,7 +119,7 @@ pub(crate) async fn handle(
     let id = session.id.clone();
     let method = method.to_owned();
     params.set("sessionId", json!(id));
-    let answer = tokio::task::spawn_blocking(move || {
+    let answer = crate::heap_future::spawn_blocking(move || {
         if method == method::MUX_FILE_PUT_BEGIN {
             return start(&id, &params);
         }

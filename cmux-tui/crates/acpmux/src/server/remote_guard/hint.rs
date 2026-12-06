@@ -346,23 +346,64 @@ fn command(params: &Value, start: &Start, host: Option<&str>, on_host: bool) -> 
     Retry { command, input }
 }
 
+/// Descriptor for one option of `acpmux new` (`acpmux_cli::command_new::NewArgs`).
+/// A contract test in `acpmux-cli` checks this table against `NewArgs::augment_args` so it
+/// stays exact without pulling `clap` into `acpmux`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewFlagSpec {
+    pub id: &'static str,
+    pub long: Option<&'static str>,
+    pub aliases: &'static [&'static str],
+    pub short: Option<char>,
+    pub takes_value: bool,
+}
+
+/// Every option flag of `acpmux new` (matching `acpmux_cli::command_new::NewArgs`).
+pub const NEW_FLAG_SPECS: &[NewFlagSpec] = &[
+    NewFlagSpec { id: "preset", long: Some("preset"), aliases: &[], short: Some('p'), takes_value: true },
+    NewFlagSpec { id: "host", long: Some("machine"), aliases: &["host"], short: None, takes_value: true },
+    NewFlagSpec { id: "stay", long: Some("stay"), aliases: &[], short: None, takes_value: false },
+    NewFlagSpec { id: "name", long: Some("name"), aliases: &[], short: Some('n'), takes_value: true },
+    NewFlagSpec { id: "cwd", long: Some("cwd"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "policy", long: Some("policy"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "mode", long: Some("mode"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "model", long: Some("model"), aliases: &["harness"], short: Some('m'), takes_value: true },
+    NewFlagSpec { id: "effort", long: Some("effort"), aliases: &[], short: Some('e'), takes_value: true },
+    NewFlagSpec { id: "harness_from", long: Some("harness-from"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "tags", long: Some("tag"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "detach", long: Some("detach"), aliases: &[], short: Some('d'), takes_value: false },
+    NewFlagSpec { id: "wait", long: Some("wait"), aliases: &[], short: None, takes_value: false },
+    NewFlagSpec { id: "quiet", long: Some("quiet"), aliases: &[], short: Some('q'), takes_value: false },
+    NewFlagSpec { id: "ephemeral", long: Some("ephemeral"), aliases: &[], short: None, takes_value: false },
+    NewFlagSpec { id: "timeout", long: Some("timeout"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "on_permission", long: Some("on-permission"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "retries", long: Some("retries"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "stall", long: Some("stall"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "prompt_id", long: Some("prompt-id"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "worktree", long: Some("worktree"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "prompt_file", long: Some("prompt-file"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "report_to", long: Some("report-to"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "parent", long: Some("parent"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "no_parent", long: Some("no-parent"), aliases: &[], short: None, takes_value: false },
+    NewFlagSpec { id: "group", long: Some("group"), aliases: &[], short: None, takes_value: true },
+    NewFlagSpec { id: "reuse", long: Some("reuse"), aliases: &[], short: None, takes_value: false },
+    NewFlagSpec { id: "force_admit", long: Some("force-admit"), aliases: &[], short: None, takes_value: false },
+    NewFlagSpec { id: "full", long: Some("full"), aliases: &[], short: None, takes_value: false },
+    NewFlagSpec { id: "require_asking", long: Some("require-asking"), aliases: &[], short: None, takes_value: false },
+    NewFlagSpec { id: "from", long: Some("from"), aliases: &[], short: None, takes_value: true },
+];
+
 /// Change only actual options, never another option's value or prompt words after `--`.
-/// Read value-taking flags from clap's grammar so future launcher options are preserved too.
 fn change_option(words: &mut Vec<String>, option: &str, value: Option<&str>) -> bool {
-    use clap::Args;
-    // Only creation flags take values here (the global flags are switches). Building the
-    // whole CLI grammar inside the request handler exhausts a debug worker's 2 MiB stack.
-    let new = crate::cli::command::NewArgs::augment_args(clap::Command::new("new"));
-    let args: Vec<_> = new.get_arguments().collect();
-    // A long flag by its name or a hidden alias (`--host` is `--machine`'s), so either spelling
+    // A long flag by its name or an alias (`--host` is `--machine`'s), so either spelling
     // is read with its value and counts as the same option.
     let arg_of = |name: &str| {
-        args.iter().copied().find(|a| {
-            a.get_long() == Some(name) || a.get_all_aliases().is_some_and(|all| all.contains(&name))
-        })
+        NEW_FLAG_SPECS
+            .iter()
+            .find(|a| a.long == Some(name) || a.aliases.contains(&name))
     };
     let wanted = option.trim_start_matches('-');
-    let wanted_id = arg_of(wanted).map(|a| a.get_id().clone());
+    let wanted_id = arg_of(wanted).map(|a| a.id);
     let mut i = 0;
     while let Some(word) = words.get(i) {
         if word == "--" {
@@ -371,11 +412,9 @@ fn change_option(words: &mut Vec<String>, option: &str, value: Option<&str>) -> 
         if let Some(long) = word.strip_prefix("--") {
             let (name, inline) = long.split_once('=').map_or((long, false), |(k, _)| (k, true));
             let arg = arg_of(name);
-            let takes = arg.is_some_and(|a| a.get_action().takes_values());
+            let takes = arg.is_some_and(|a| a.takes_value);
             let end = (i + if takes && !inline { 2 } else { 1 }).min(words.len());
-            if name == wanted
-                || (wanted_id.is_some() && arg.map(|a| a.get_id()) == wanted_id.as_ref())
-            {
+            if name == wanted || (wanted_id.is_some() && arg.map(|a| a.id) == wanted_id) {
                 let replacement = value.map(|v| format!("{option}={v}"));
                 words.splice(i..end, replacement);
                 return true;
@@ -384,10 +423,7 @@ fn change_option(words: &mut Vec<String>, option: &str, value: Option<&str>) -> 
         } else if let Some(shorts) = word.strip_prefix('-').filter(|s| !s.is_empty()) {
             let mut separate_value = false;
             for (offset, short) in shorts.char_indices() {
-                if args
-                    .iter()
-                    .any(|a| a.get_short() == Some(short) && a.get_action().takes_values())
-                {
+                if NEW_FLAG_SPECS.iter().any(|a| a.short == Some(short) && a.takes_value) {
                     separate_value = offset + short.len_utf8() == shorts.len();
                     break;
                 }

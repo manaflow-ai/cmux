@@ -354,7 +354,7 @@ impl Runner for ProcessRunner {
         env.push((super::exec_router::FORCE_ENV.to_owned(), mode.name().to_owned()));
         let dir = dir.to_owned();
         let streams = case.streams;
-        let (exit, stdout, stderr) = tokio::task::spawn_blocking(move || {
+        let (exit, stdout, stderr) = crate::heap_future::spawn_blocking(move || {
             capture(&argv, &dir, &env, &[super::exec_router::ROUTED_ENV], streams)
         })
         .await??;

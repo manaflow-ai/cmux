@@ -17,15 +17,15 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 /// The env var that sets [`bound`], in milliseconds.
-pub(crate) const ENV: &str = "ACPMUX_CLIENT_TIMEOUT_MS";
+pub const ENV: &str = "ACPMUX_CLIENT_TIMEOUT_MS";
 
 /// The default [`bound`].
 // timeout: hazard is a daemon that accepts and never answers; fallback is the error naming it.
-pub(crate) const DEFAULT: Duration = Duration::from_secs(15);
+pub const DEFAULT: Duration = Duration::from_secs(15);
 
 /// What kind of one-shot call this process is, when it is one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     /// A read (`ls`, `status`, `info`, `last`, `pending`): its replies are bounded too.
     Read,
     /// A short write (`send`, `register`): only its wait on a holder is bounded.
@@ -35,7 +35,7 @@ pub(crate) enum Kind {
 static ARMED: AtomicU8 = AtomicU8::new(0);
 
 /// Marks this process as a one-shot call of `kind` (`cli/entry.rs`).
-pub(crate) fn arm(kind: Kind) {
+pub fn arm(kind: Kind) {
     ARMED.store(
         match kind {
             Kind::Read => 1,
@@ -46,7 +46,7 @@ pub(crate) fn arm(kind: Kind) {
 }
 
 /// The one-shot kind [`arm`] set, if any.
-pub(crate) fn armed() -> Option<Kind> {
+pub fn armed() -> Option<Kind> {
     #[cfg(test)]
     if let Some((kind, _)) = TEST.with(std::cell::Cell::get) {
         return kind;
@@ -59,7 +59,7 @@ pub(crate) fn armed() -> Option<Kind> {
 }
 
 /// The bound: `ACPMUX_CLIENT_TIMEOUT_MS` when it parses to more than 0, else [`DEFAULT`].
-pub(crate) fn bound() -> Duration {
+pub fn bound() -> Duration {
     #[cfg(test)]
     if let Some((_, bound)) = TEST.with(std::cell::Cell::get) {
         return bound;
@@ -76,7 +76,7 @@ fn parse(value: Option<&str>) -> Duration {
 
 /// The error of a call whose daemon did not answer `what` within `waited`: the lock holder's
 /// pid when one lives, and the way out.
-pub(crate) fn not_answering(what: &str, waited: Duration, pid: Option<u32>) -> anyhow::Error {
+pub fn not_answering(what: &str, waited: Duration, pid: Option<u32>) -> anyhow::Error {
     let who = pid.map_or_else(|| "pid unknown".to_owned(), |pid| format!("pid {pid}"));
     anyhow::anyhow!(
         "acpmux daemon not answering ({who}, wedged?): no answer to {what} in {:.1}s; its log is \
@@ -87,7 +87,7 @@ pub(crate) fn not_answering(what: &str, waited: Duration, pid: Option<u32>) -> a
 }
 
 /// The live holder of this home's daemon lock.
-pub(crate) fn holder_pid() -> Option<u32> {
+pub fn holder_pid() -> Option<u32> {
     #[cfg(unix)]
     {
         crate::daemon::live_holder_pid(&crate::config::home().join("daemon.lock"))
@@ -108,7 +108,7 @@ thread_local! {
 
 /// Sets this thread's kind and bound for a test (a current-thread runtime polls on it).
 #[cfg(test)]
-pub(crate) fn set_for_test(kind: Option<Kind>, bound: Duration) {
+pub fn set_for_test(kind: Option<Kind>, bound: Duration) {
     TEST.with(|t| t.set(Some((kind, bound))));
 }
 

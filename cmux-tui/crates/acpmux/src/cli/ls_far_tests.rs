@@ -2,19 +2,6 @@
 
 use super::*;
 
-/// A relay whose listing runs `script` in `sh`.
-pub(crate) fn sh_relay(script: &str) -> SendRelay {
-    SendRelay {
-        argv: vec!["sh".into(), "-c".into(), "exit 1".into()],
-        ls_argv: Some(vec!["sh".into(), "-c".into(), script.into()]),
-    }
-}
-
-/// A relay that stalls: sleeps 30 s.
-pub(crate) fn stalled_relay() -> SendRelay {
-    sh_relay("sleep 30")
-}
-
 const ONE_ROW: &str = r#"printf '%s' '{"sessions":[{"peer":"relayed-vm","sessionId":"r-1","name":"relayed-vm/worker","status":"idle","updatedAt":5}]}'"#;
 
 #[test]

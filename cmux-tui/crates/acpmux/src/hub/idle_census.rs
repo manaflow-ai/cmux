@@ -28,7 +28,7 @@ impl Hub {
         #[cfg(unix)]
         if let (Some(pid), Some(sidecars)) = (pid, sidecars) {
             // The listing, each candidate's argv and the match all run in the bounded task.
-            let census = tokio::task::spawn_blocking(move || {
+            let census = crate::heap_future::spawn_blocking(move || {
                 // A reading shared with the pass's other censuses (`agent_host/proc_table.rs`).
                 let found = crate::agent_host::tree::under_shared(pid)?;
                 let (list, path) = (&sidecars.list, sidecars.path.as_deref());
@@ -103,7 +103,7 @@ impl Hub {
             Some(LaunchServers::Unknown(_)) => return None,
         };
         let given = child.given_servers.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let read = tokio::task::spawn_blocking(move || {
+        let read = crate::heap_future::spawn_blocking(move || {
             servers.extend(resolved(from_json(given.as_ref()), &path, &cwd));
             Servers { list: servers, path: Some(path) }
         });

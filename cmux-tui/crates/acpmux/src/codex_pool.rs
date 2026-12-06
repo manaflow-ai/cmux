@@ -817,7 +817,7 @@ async fn connect_or_start(
         .write(true)
         .open(&lock_path)
         .with_context(|| format!("open {}", lock_path.display()))?;
-    let lock = tokio::task::spawn_blocking(move || {
+    let lock = crate::heap_future::spawn_blocking(move || {
         use std::os::fd::AsRawFd as _;
         // SAFETY: a valid descriptor this closure owns.
         (unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } == 0).then_some(lock)

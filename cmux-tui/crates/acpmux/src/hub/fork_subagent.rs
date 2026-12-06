@@ -460,7 +460,7 @@ impl Hub {
         };
         let entry = {
             let (hub, sid, named) = (self.clone(), session.id.clone(), named.to_owned());
-            tokio::task::spawn_blocking(move || {
+            crate::heap_future::spawn_blocking(move || {
                 let mut records = Vec::new();
                 let kinds = ["subagent_spawned", "subagent_state_update", "subagent_progress"];
                 let _ = hub.store.scan_kinds(&sid, &kinds, &mut |e| {
@@ -476,7 +476,7 @@ impl Hub {
         let new_id = uuid::Uuid::now_v7().to_string();
         let named = named.to_owned();
         let handoff = session.input_handoff.clone().lock_owned().await;
-        let made = tokio::task::spawn_blocking(move || -> Result<SubagentCopy, RpcError> {
+        let made = crate::heap_future::spawn_blocking(move || -> Result<SubagentCopy, RpcError> {
             let (agent_id, family, text, copy_path) = match cut {
                 TurnCut::Claude => {
                     let sessions: Vec<String> =

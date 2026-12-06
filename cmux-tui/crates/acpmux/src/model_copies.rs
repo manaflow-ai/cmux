@@ -70,7 +70,7 @@ pub async fn add(session: &str, family: Option<&str>, blocks: &[Value]) -> Vec<V
     }
     let (session, limits, owned) = (session.to_owned(), limits(family), blocks.to_vec());
     let fallback = owned.clone();
-    tokio::task::spawn_blocking(move || add_blocking(&session, limits, owned))
+    crate::heap_future::spawn_blocking(move || add_blocking(&session, limits, owned))
         .await
         .unwrap_or(fallback)
 }

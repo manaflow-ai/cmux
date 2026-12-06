@@ -678,7 +678,7 @@ impl super::Hub {
             (m.cwd.clone(), m.turn_count <= 1)
         };
         let text = text.to_owned();
-        let job = tokio::task::spawn_blocking(move || {
+        let job = crate::heap_future::spawn_blocking(move || {
             if !enabled() {
                 return None;
             }

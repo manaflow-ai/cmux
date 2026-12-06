@@ -190,7 +190,7 @@ enum Gh {
 /// The call as `gh api` with the person's keyring login (no token from this daemon's env).
 async fn run_gh(plan: &Plan, gh: &str) -> Gh {
     let (plan, gh) = (plan.clone(), gh.to_owned());
-    match tokio::task::spawn_blocking(move || run_gh_blocking(&plan, &gh)).await {
+    match crate::heap_future::spawn_blocking(move || run_gh_blocking(&plan, &gh)).await {
         Ok(ran) => ran,
         Err(e) => Gh::Failed(RpcError::internal(format!("lost gh: {e}"))),
     }

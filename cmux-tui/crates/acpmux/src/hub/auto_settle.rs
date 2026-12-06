@@ -45,20 +45,20 @@ pub const SETTING_ON_MERGE: &str = "agents.autoSettle.onMerge";
 pub const SETTING_ON_CLOSE: &str = "agents.autoSettle.onClose";
 pub const SETTING_IDLE_DAYS: &str = "agents.autoSettle.idleDays";
 /// Why a chat settled (`merged`, `closed`, `idle`, `manual`); only on a settled chat.
-pub(crate) const SETTLED_TAG: &str = "settled";
+pub const SETTLED_TAG: &str = "settled";
 /// A chat's own override: [`NEVER`] keeps the rule off it.
-pub(crate) const OVERRIDE_TAG: &str = "autoSettle";
-pub(crate) const NEVER: &str = "never";
+pub const OVERRIDE_TAG: &str = "autoSettle";
+pub const NEVER: &str = "never";
 /// Set when a settled chat is un-settled: how many pull requests it had then.
-pub(crate) const UNSETTLED_TAG: &str = "unsettled";
+pub const UNSETTLED_TAG: &str = "unsettled";
 const ARCHIVED_TAG: &str = super::plan_build::ARCHIVED_TAG;
 
 const IDLE_DAYS_MAX: u64 = 365;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// How long an open or closed pull request's read stays fresh.
-pub(crate) const PR_RECHECK_MS: u64 = 10 * 60 * 1000;
+pub const PR_RECHECK_MS: u64 = 10 * 60 * 1000;
 /// When a chat due to settle but busy is looked at again.
-pub(crate) const BLOCKED_RECHECK_MS: u64 = 10 * 60 * 1000;
+pub const BLOCKED_RECHECK_MS: u64 = 10 * 60 * 1000;
 /// The most pull requests one pass reads; the rest wait for the next.
 const PR_READS_PER_PASS: usize = 30;
 /// One `gh` read's bound.
@@ -70,7 +70,7 @@ const AFTER_READ_MS: u64 = 1_000;
 
 /// The settings as the daemon reads them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Rules {
+pub struct Rules {
     pub on_merge: bool,
     pub on_close: bool,
     /// `idleDays` in ms; None when 0 or unset.
@@ -78,7 +78,7 @@ pub(crate) struct Rules {
 }
 
 impl Rules {
-    pub(crate) fn any(&self) -> bool {
+    pub fn any(&self) -> bool {
         self.on_merge || self.on_close || self.idle_ms.is_some()
     }
 
@@ -88,7 +88,7 @@ impl Rules {
 }
 
 /// The settings document's rules: all off for a missing or unreadable file.
-pub(crate) fn rules(doc: Option<&Value>) -> Rules {
+pub fn rules(doc: Option<&Value>) -> Rules {
     let Some(doc) = doc else { return Rules::default() };
     let get = |key: &str| crate::user_settings::value(doc, key);
     let on = |key: &str| get(key).and_then(|v| v.as_bool()) == Some(true);
@@ -112,7 +112,7 @@ pub(super) fn read_rules() -> Rules {
 
 /// Why a chat settled, as [`SETTLED_TAG`] says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Reason {
+pub enum Reason {
     Merged,
     Closed,
     Idle,
@@ -120,7 +120,7 @@ pub(crate) enum Reason {
 }
 
 impl Reason {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Merged => "merged",
             Self::Closed => "closed",
@@ -132,7 +132,7 @@ impl Reason {
 
 /// A pull request's state on GitHub.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PrState {
+pub enum PrState {
     Open,
     Merged,
     Closed,
@@ -140,7 +140,7 @@ pub(crate) enum PrState {
 
 /// What the rule reads of one chat.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Facts {
+pub struct Facts {
     pub archived: bool,
     pub never: bool,
     /// [`UNSETTLED_TAG`]'s pull request count.
@@ -151,7 +151,7 @@ pub(crate) struct Facts {
 }
 
 impl Facts {
-    pub(crate) fn of(m: &SessionMeta) -> Self {
+    pub fn of(m: &SessionMeta) -> Self {
         let now = now_ms();
         let tag = |k: &str| {
             m.tags.get(k).filter(|t| t.expires_at.is_none_or(|e| e > now)).map(|t| t.value.as_str())
@@ -178,7 +178,7 @@ impl Facts {
 }
 
 /// Whether, and why, a chat settles now, with `state` the known state of a pull request.
-pub(crate) fn decide(
+pub fn decide(
     rules: &Rules,
     facts: &Facts,
     state: impl Fn(&str) -> Option<PrState>,
@@ -204,7 +204,7 @@ pub(crate) fn decide(
 }
 
 /// When the chat's idle days end, if the idle rule is on and it may settle.
-pub(crate) fn idle_due_at(rules: &Rules, facts: &Facts) -> Option<u64> {
+pub fn idle_due_at(rules: &Rules, facts: &Facts) -> Option<u64> {
     if !facts.eligible(rules) {
         return None;
     }
@@ -213,7 +213,7 @@ pub(crate) fn idle_due_at(rules: &Rules, facts: &Facts) -> Option<u64> {
 
 /// The chat's pull requests whose state the rule still needs: all but merged ones, since a closed
 /// one can be reopened.
-pub(crate) fn to_read<'a>(
+pub fn to_read<'a>(
     rules: &Rules,
     facts: &'a Facts,
     state: impl Fn(&str) -> Option<PrState>,
@@ -230,7 +230,7 @@ pub(crate) fn to_read<'a>(
 }
 
 /// `owner/repo` and the number of a pull request's URL.
-pub(crate) fn pr_path(url: &str) -> Option<(String, u64)> {
+pub fn pr_path(url: &str) -> Option<(String, u64)> {
     let rest = url.strip_prefix("https://github.com/")?;
     let mut parts = rest.split('/');
     let (owner, repo, pull, n) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
@@ -245,7 +245,7 @@ pub(crate) fn pr_path(url: &str) -> Option<(String, u64)> {
 }
 
 /// What [`read_pr`]'s `gh api` prints (`STATE MERGED`, e.g. `closed true`) as a state.
-pub(crate) fn parse_state(out: &str) -> Option<PrState> {
+pub fn parse_state(out: &str) -> Option<PrState> {
     let mut words = out.split_whitespace();
     match (words.next()?, words.next()?) {
         ("open", _) => Some(PrState::Open),
@@ -276,7 +276,7 @@ async fn read_pr(url: &str) -> Option<PrState> {
 /// What the last reads said, by URL: the state and when it was read (Unix ms). The loop owns it;
 /// each pass keeps only the pull requests of chats still in the rule.
 #[derive(Default)]
-pub(crate) struct PrStates(HashMap<String, (PrState, u64)>);
+pub struct PrStates(HashMap<String, (PrState, u64)>);
 
 impl PrStates {
     fn known(&self, url: &str) -> Option<PrState> {
@@ -295,7 +295,7 @@ impl PrStates {
 
     /// Tests: what GitHub says of `url`.
     #[cfg(test)]
-    pub(crate) fn set(&mut self, url: &str, state: PrState) {
+    pub fn set(&mut self, url: &str, state: PrState) {
         self.0.insert(url.to_owned(), (state, now_ms()));
     }
 }
@@ -307,7 +307,7 @@ static WAKE: LazyLock<tokio::sync::Notify> = LazyLock::new(tokio::sync::Notify::
 
 /// A session's `gh pr merge` or `gh pr close` named `url`: it is read again at the next pass,
 /// which starts now.
-pub(crate) fn pr_changed(url: &str) {
+pub fn pr_changed(url: &str) {
     let mut changed = CHANGED.lock().unwrap_or_else(|e| e.into_inner());
     if changed.len() < PR_READS_PER_PASS * 10 && !changed.iter().any(|u| u == url) {
         changed.push(url.to_owned());
@@ -330,7 +330,7 @@ impl Hub {
                 return;
             }
             settings.borrow_and_update();
-            let rules = tokio::task::spawn_blocking(read_rules).await.unwrap_or_default();
+            let rules = crate::heap_future::spawn_blocking(read_rules).await.unwrap_or_default();
             if rules != was {
                 was = rules;
                 tracing::info!(?rules, "auto-settle");
@@ -360,7 +360,7 @@ impl Hub {
 
     /// One pass: settles each live chat that is due and not busy, reads the pull requests the
     /// rule still needs into `states`, and answers how long until the next pass.
-    pub(crate) async fn auto_settle_pass(
+    pub async fn auto_settle_pass(
         &self,
         rules: &Rules,
         states: &mut PrStates,
@@ -432,7 +432,7 @@ impl Hub {
 
     /// How long the loop sleeps until `next`. With a pull request rule on, never past
     /// [`PR_RECHECK_MS`]: a chat's first pull request, or one merged on GitHub, sends no wake.
-    pub(crate) fn auto_settle_wait(
+    pub fn auto_settle_wait(
         rules: &Rules,
         next: Option<u64>,
         now: u64,
@@ -447,7 +447,7 @@ impl Hub {
     /// Whether `session` is at work or in use, so it does not settle now (module docs). A chat
     /// whose harness ended (idle, disconnected) is not at work: only what still runs counts, not
     /// the idle reaper's rule for keeping a harness up.
-    pub(crate) fn settle_blocked(&self, session: &Session) -> bool {
+    pub fn settle_blocked(&self, session: &Session) -> bool {
         let working = session.turn().is_some()
             || session.turn_lock.try_lock().is_err()
             || session.harness_turn.load(Ordering::SeqCst)
@@ -479,7 +479,7 @@ impl Hub {
     /// facts are still `seen` under the meta lock the tags are written under, so an Unarchive, a
     /// person's prompt (it logs a record), an Archive or a new pull request since the pass read it
     /// wins, even within the same millisecond; answers whether it settled.
-    pub(crate) fn settle(
+    pub fn settle(
         &self,
         session: &Session,
         reason: Reason,
@@ -512,7 +512,7 @@ impl Hub {
     /// same way: the person brought it back. Whether anything changed: a chat that is neither
     /// archived nor settled is left alone (no record, so its idle days and pull request hold
     /// stay), as [`Hub::set_archived`] does.
-    pub(crate) fn unarchive(&self, session: &Session) -> Result<bool, RpcError> {
+    pub fn unarchive(&self, session: &Session) -> Result<bool, RpcError> {
         let change = |m: &SessionMeta| {
             [ARCHIVED_TAG, super::inactive_archive::ARCHIVED_BY_TAG, SETTLED_TAG]
                 .iter()
@@ -523,7 +523,7 @@ impl Hub {
     }
 
     /// The person's own prompt reached `session`: a settled chat comes back.
-    pub(crate) fn unsettle_on_person_prompt(&self, session: &Session) {
+    pub fn unsettle_on_person_prompt(&self, session: &Session) {
         let change = |m: &SessionMeta| m.tags.contains_key(SETTLED_TAG).then(|| brought_back(m));
         if let Err(e) = self.update_tags_answered(session, change, None) {
             tracing::warn!(session = %session.id, error = ?e, "un-settle not saved");

@@ -221,7 +221,7 @@ impl Hub {
             .into_iter()
             .map(|(peer, generation)| {
                 let hub = self.clone();
-                tokio::task::spawn_blocking(move || hub.save_peer_cache(&peer, generation, true))
+                crate::heap_future::spawn_blocking(move || hub.save_peer_cache(&peer, generation, true))
             })
             .collect();
         for save in saves {

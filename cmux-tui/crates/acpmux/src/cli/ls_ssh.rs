@@ -20,10 +20,10 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 /// How long a down peer's ssh listing may take before `ls` goes on without it.
-pub(crate) const LS_DEADLINE: Duration = Duration::from_secs(8);
+pub const LS_DEADLINE: Duration = Duration::from_secs(8);
 
 /// The `via` of a row read over ssh.
-pub(crate) const VIA: &str = "ssh";
+pub const VIA: &str = "ssh";
 
 type Listing = Result<Vec<Value>, String>;
 
@@ -40,7 +40,7 @@ const SCRIPT: &str = "for a in \"$HOME/.local/bin/acpmux\" acpmux; do if command
 /// until something uses it (`peer_demand.rs`: "Listing never dials"), and its rows are the peer
 /// cache's last-known ones. Reading it over ssh cost one login per saved peer on every `ls`,
 /// the whole saved list on a Mac whose peers had all closed idle.
-pub(crate) fn down_ssh_peers(peers: &[Value]) -> Vec<(String, String)> {
+pub fn down_ssh_peers(peers: &[Value]) -> Vec<(String, String)> {
     peers
         .iter()
         .filter_map(|p| {
@@ -66,7 +66,7 @@ pub(crate) fn down_ssh_peers(peers: &[Value]) -> Vec<(String, String)> {
 
 /// Every down ssh peer's rows read over ssh, in parallel: (the peers that answered, their rows).
 /// A peer that failed is said on stderr unless `quiet`.
-pub(crate) async fn rows(
+pub async fn rows(
     socket: &Path,
     peers: &[Value],
     quiet: bool,
@@ -78,7 +78,7 @@ pub(crate) async fn rows(
         let read = READS
             .get_or_init(Default::default)
             .run(path.clone(), || async move {
-                tokio::task::spawn_blocking(move || {
+                crate::heap_future::spawn_blocking(move || {
                     cached_read(&path, deadline, || read(&destination, deadline))
                 })
                 .await
@@ -147,7 +147,7 @@ const FAILED_FOR_MS: u64 = 1_000;
 const FAILED_FOR_MAX_MS: u64 = 120_000;
 
 /// How long a listing read at `failures` failures in a row (0: it answered) stays fresh.
-pub(crate) fn fresh_for_ms(failures: u32) -> u64 {
+pub fn fresh_for_ms(failures: u32) -> u64 {
     match failures {
         0 => OK_FOR_MS,
         n => FAILED_FOR_MS.saturating_mul(1 << (n - 1).min(16)).min(FAILED_FOR_MAX_MS),
@@ -270,7 +270,7 @@ fn tag(host: &str, row: Value) -> Value {
 
 /// `rows` with each of `hosts`' rows replaced by `far`: the stale rows the down link left go.
 /// How many rows `far` added.
-pub(crate) fn replace_rows(rows: &mut Vec<Value>, hosts: &[String], far: Vec<Value>) -> usize {
+pub fn replace_rows(rows: &mut Vec<Value>, hosts: &[String], far: Vec<Value>) -> usize {
     rows.retain(|r| {
         r.get("peer").and_then(Value::as_str).is_none_or(|p| !hosts.iter().any(|h| h == p))
     });

@@ -136,7 +136,7 @@ impl Hub {
     /// The automatic pass, on the retention worker: nothing when the setting is off or cloud
     /// history is not set up.
     pub(super) async fn transcript_offload_pass(self: &Arc<Self>) {
-        let Ok(Some(settings)) = tokio::task::spawn_blocking(settings_now).await else { return };
+        let Ok(Some(settings)) = crate::heap_future::spawn_blocking(settings_now).await else { return };
         let Some((_, state)) = folders() else { return };
         if !state.join(cmux_session_cloud::config::CONFIG_FILE).exists() {
             return;
@@ -154,7 +154,7 @@ impl Hub {
     ) -> Result<Value, RpcError> {
         if req.restore_all {
             let (home, state) = folders().ok_or_else(|| RpcError::internal("no home folder"))?;
-            let back = tokio::task::spawn_blocking(move || {
+            let back = crate::heap_future::spawn_blocking(move || {
                 let cloud = cmux_session_cloud::Cloud::get_in(&state)?.ok_or_else(|| {
                     anyhow::anyhow!("cloud history is off: no session-cloud.json")
                 })?;
@@ -165,7 +165,7 @@ impl Hub {
             .map_err(|e| RpcError::internal(format!("{e:#}")))?;
             return Ok(json!({"restored": back}));
         }
-        let set = tokio::task::spawn_blocking(settings_now).await.ok().flatten();
+        let set = crate::heap_future::spawn_blocking(settings_now).await.ok().flatten();
         let settings = Settings {
             days: req
                 .older_than_days
@@ -199,7 +199,7 @@ impl Hub {
             now_ms: now_ms(),
         };
         let hub = Arc::downgrade(self);
-        let report = tokio::task::spawn_blocking(move || {
+        let report = crate::heap_future::spawn_blocking(move || {
             let cloud = cmux_session_cloud::Cloud::get_in(&state)?;
             if cloud.is_none() && !dry_run {
                 anyhow::bail!("cloud history is off: no session-cloud.json");
@@ -227,7 +227,7 @@ impl Hub {
         let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return };
         mark_opening(&sid);
         let Some((home, state)) = folders() else { return };
-        let result = tokio::task::spawn_blocking(move || -> anyhow::Result<usize> {
+        let result = crate::heap_future::spawn_blocking(move || -> anyhow::Result<usize> {
             if !cmux_session_cloud::transcripts::needs_restore(&home, &state, &sid) {
                 return Ok(0);
             }

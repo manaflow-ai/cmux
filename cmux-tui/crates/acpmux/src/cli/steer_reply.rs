@@ -24,12 +24,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A send's wait for the end of the turn it steered into (`wait_end`); dropping it stops it.
-pub(crate) type EndWait =
+pub type EndWait =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + Send>>;
 
 /// What a waiting send heard of its steer.
 #[derive(Default)]
-pub(crate) struct SteerReply {
+pub struct SteerReply {
     /// The send's prompt id: its records name it.
     prompt_id: String,
     /// It was sent as a steer (`_meta.acpmux.steer`).
@@ -44,14 +44,14 @@ pub(crate) struct SteerReply {
 }
 
 impl SteerReply {
-    pub(crate) fn new(prompt_id: &str, asked: bool) -> Self {
+    pub fn new(prompt_id: &str, asked: bool) -> Self {
         Self { prompt_id: prompt_id.to_owned(), asked, ..Self::default() }
     }
 
     /// The prompt's answer: what the send answers, or `None` while the turn it steered into
     /// runs on. A steer keeps that turn (`turn`) either way, even when its end came first: the
     /// send's reply is that turn's.
-    pub(crate) fn answered(&mut self, answer: Result<Value>) -> Option<Result<Value>> {
+    pub fn answered(&mut self, answer: Result<Value>) -> Option<Result<Value>> {
         let Some(turn) = answer.as_ref().ok().and_then(steered_into) else {
             return Some(answer);
         };
@@ -62,7 +62,7 @@ impl SteerReply {
 
     /// A notification of the session: what the send answers when it ends the turn the steer
     /// went into.
-    pub(crate) fn heard(&mut self, m: &str, p: &Value) -> Option<Result<Value>> {
+    pub fn heard(&mut self, m: &str, p: &Value) -> Option<Result<Value>> {
         self.note_prompt(m, p);
         let (turn, end) = turn_end(m, p)?;
         match &self.into {
@@ -92,19 +92,19 @@ impl SteerReply {
     }
 
     /// It waits for the end of another prompt's turn, which is not the send's to stop.
-    pub(crate) fn waiting(&self) -> bool {
+    pub fn waiting(&self) -> bool {
         self.into.is_some()
     }
 
     /// The turn its steer went into, once the agent read it: the send's reply is that turn's.
-    pub(crate) fn turn(&self) -> Option<&str> {
+    pub fn turn(&self) -> Option<&str> {
         self.into.as_deref()
     }
 
     /// Its prompt may have gone into another prompt's running turn: a timeout leaves that turn
     /// running. A steer counts as one until a record shows it runs a turn of its own, since its
     /// steer record may still be on its way when the timeout passes.
-    pub(crate) fn in_another_turn(&self) -> bool {
+    pub fn in_another_turn(&self) -> bool {
         self.into.is_some() || (self.asked && !self.own_turn)
     }
 }
@@ -117,7 +117,7 @@ impl SteerReply {
 /// A failed request, a session on a machine that is unreachable, and a session whose turn is
 /// over with no end of it recorded within `WRITING_END_MS` are errors: the send never waits on
 /// a turn nobody can see end.
-pub(crate) async fn wait_end(client: Arc<Client>, id: String, turn: String) -> Result<Value> {
+pub async fn wait_end(client: Arc<Client>, id: String, turn: String) -> Result<Value> {
     let mut gone_since: Option<std::time::Instant> = None;
     loop {
         let info = json!({"sessionId": id, "waitLogs": false});

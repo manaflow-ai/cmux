@@ -44,7 +44,7 @@ pub async fn connect(path: &Path) -> io::Result<Stream> {
 #[cfg(windows)]
 pub async fn connect(path: &Path) -> io::Result<Stream> {
     let path = path.to_owned();
-    let stream = tokio::task::spawn_blocking(move || cmux::local_socket::connect_same_user(&path))
+    let stream = crate::heap_future::spawn_blocking(move || cmux::local_socket::connect_same_user(&path))
         .await
         .map_err(io::Error::other)??;
     bridge(stream)

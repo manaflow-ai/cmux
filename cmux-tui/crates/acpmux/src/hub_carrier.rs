@@ -1390,7 +1390,7 @@ impl KeyLease {
         loop {
             tokio::time::sleep(LINK_HANDOFF_EVERY).await;
             let at = home.clone();
-            if tokio::task::spawn_blocking(move || link_serves(&at)).await.unwrap_or(false) {
+            if crate::heap_future::spawn_blocking(move || link_serves(&at)).await.unwrap_or(false) {
                 break;
             }
         }
@@ -1508,7 +1508,7 @@ pub async fn start_configured(
     };
     // A copy of another machine's home never serves (condition 3), whatever its credential.
     let copied_home = state_dir.to_path_buf();
-    if tokio::task::spawn_blocking(move || {
+    if crate::heap_future::spawn_blocking(move || {
         crate::cli::cloud_join::copied_from_another_box_at(&copied_home)
     })
     .await

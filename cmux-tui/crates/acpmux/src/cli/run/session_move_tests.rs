@@ -726,32 +726,6 @@ async fn after_turn_waits_at_most_its_timeout_and_names_the_chat_and_step() {
     server.await.unwrap();
 }
 
-/// Item C: `--timeout` parses, 600 s by default.
-#[test]
-fn move_timeout_defaults_to_ten_minutes() {
-    use crate::cli::command::{Cli, Command, flatten};
-    use clap::Parser as _;
-    let parse = |argv: &[&str]| match flatten(Cli::try_parse_from(argv).unwrap().command.unwrap()) {
-        Command::MoveSessions(a) => a.timeout,
-        _ => panic!("not a move"),
-    };
-    assert_eq!(parse(&["acpmux", "session", "move", "a", "--machine", "m", "--after-turn"]), 600);
-    assert_eq!(
-        parse(&[
-            "acpmux",
-            "session",
-            "move",
-            "a",
-            "--machine",
-            "m",
-            "--after-turn",
-            "--timeout",
-            "30"
-        ]),
-        30
-    );
-}
-
 /// Item B: a move from a checkout on `main` never pushes `main`. Its HEAD (with a commit origin
 /// does not have) goes under a move's own ref outside `refs/heads`, the target checks that
 /// commit out detached, and the ref is deleted after; origin's `main` and branch list are as

@@ -75,7 +75,7 @@ pub(crate) async fn owned_paths(session: &str, blocks: &[Value]) -> Vec<std::pat
         return Vec::new();
     }
     let session = session.to_owned();
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         refs.iter()
             .filter_map(|(id, token)| crate::hub::file_uploads::owned_dir(&session, id, token))
             .collect()
@@ -337,7 +337,7 @@ pub async fn resolve_off_runtime(
         return Ok(());
     }
     let (id, mut owned) = (session.to_owned(), std::mem::take(blocks));
-    let read = tokio::task::spawn_blocking(move || {
+    let read = crate::heap_future::spawn_blocking(move || {
         let result = resolve(&id, web, &mut owned).and_then(|()| still_there(&owned));
         (result, owned)
     });

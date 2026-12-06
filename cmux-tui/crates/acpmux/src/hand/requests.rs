@@ -170,7 +170,7 @@ where
             let only = p.get_str("glob").map(str::to_owned);
             let limit = p.get_u64("limit").map(|n| n as usize);
             let grep = action == "fs.grep";
-            tokio::task::spawn_blocking(move || {
+            crate::heap_future::spawn_blocking(move || {
                 if grep {
                     fsops::grep(&path, &pattern, only.as_deref(), limit)
                 } else {

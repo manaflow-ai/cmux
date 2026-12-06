@@ -187,7 +187,7 @@ where
 /// team hub's machine list since it started", waiting up to 30 s first, or "... is not one of your
 /// machines the team hub lists"). On 2026-11-30 a move-ring benchmark's hub moves into one lane
 /// host were refused that way for hours, by that host's own key.
-pub(crate) async fn move_out(
+pub async fn move_out(
     hub: &std::sync::Arc<crate::hub::Hub>,
     request: crate::mesh_control::MoveOutParams,
     sender: Option<Value>,
@@ -645,7 +645,7 @@ impl Moving<'_> {
                 sent.set("sameFolder", json!(true));
             }
             if let (Folder::Worktree { branch, dirty, .. }, Some(c)) = (&mut folder, &checkout) {
-                let (dest, commit) = tokio::task::spawn_blocking({
+                let (dest, commit) = crate::heap_future::spawn_blocking({
                     let (top, dest, lane) =
                         (c.top.clone(), format!("refs/heads/{branch}"), lane.map(str::to_owned));
                     let prefix = branch_prefix();
@@ -750,7 +750,7 @@ async fn frozen_checkout(before: Option<&Checkout>) -> Result<Option<Checkout>> 
     let Some(before) = before.cloned() else {
         return Ok(None);
     };
-    Ok(Some(tokio::task::spawn_blocking(move || checkout_refreshed(before)).await??))
+    Ok(Some(crate::heap_future::spawn_blocking(move || checkout_refreshed(before)).await??))
 }
 
 /// Whether a hub move takes a running turn along: always for a real move (the begin stops it

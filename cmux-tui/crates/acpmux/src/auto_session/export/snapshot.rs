@@ -144,7 +144,7 @@ pub(crate) async fn upload<C: AutoCloud>(
     now: u64,
 ) -> Result<Stored, Failed> {
     let cwd = session.read_meta(|m| m.cwd.clone());
-    let folder = tokio::task::spawn_blocking(move || folder::read(&cwd, SNAPSHOT_MAX_BYTES)).await;
+    let folder = crate::heap_future::spawn_blocking(move || folder::read(&cwd, SNAPSHOT_MAX_BYTES)).await;
     let folder = match folder {
         Ok(Ok(folder)) => folder,
         Ok(Err(error)) if error.downcast_ref::<TooLarge>().is_some() => {
@@ -191,7 +191,7 @@ async fn agent_files(hub: &Arc<Hub>, session: &Arc<Session>) -> Result<Vec<Agent
     let (hub, meta) = (Arc::clone(hub), session.meta());
     let id = meta.id.clone();
     let read = move || native::read(&hub, &meta, SNAPSHOT_MAX_BYTES);
-    let error = match tokio::task::spawn_blocking(read).await {
+    let error = match crate::heap_future::spawn_blocking(read).await {
         Ok(Ok(files)) => return Ok(files),
         Ok(Err(error)) if error.downcast_ref::<TooLarge>().is_some() => {
             return Err(Failed::TooLarge);

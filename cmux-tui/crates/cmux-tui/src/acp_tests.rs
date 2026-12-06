@@ -60,7 +60,7 @@ fn harness_run_tab_runs_the_harness_in_a_new_tab_in_its_folder() {
 
 #[test]
 fn chats_open_runs_each_plan_in_a_new_tab_with_values_as_arguments() {
-    use acpmux::cli::chats::OpenOutcome;
+    use acpmux_cli::chats::OpenOutcome;
     use std::collections::BTreeMap;
     let words = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
     let session = OpenOutcome::Session { session_id: "s_1".into() };

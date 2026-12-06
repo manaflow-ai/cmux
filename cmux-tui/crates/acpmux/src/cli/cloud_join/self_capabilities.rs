@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// The waits between tries: five tries over about an hour (0, 2, 7, 22 and 62 minutes).
-pub(crate) const BACKOFF: [Duration; 4] = [
+pub const BACKOFF: [Duration; 4] = [
     Duration::from_secs(2 * 60),
     Duration::from_secs(5 * 60),
     Duration::from_secs(15 * 60),
@@ -35,7 +35,7 @@ pub(crate) const BACKOFF: [Duration; 4] = [
 
 /// What a start's statement did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Stated {
+pub enum Stated {
     /// No call: a copy of another box's join, revoked, or a list already recorded.
     NotNeeded,
     /// No call: not joined. Not settled: a later join or sign-in may find a record with no list
@@ -71,7 +71,7 @@ enum Answer {
 
 /// One statement at a time for this daemon, from its start or a relay reconnect, and none once
 /// one settled.
-pub(crate) struct Trigger {
+pub struct Trigger {
     in_flight: AtomicBool,
     settled: AtomicBool,
 }
@@ -94,13 +94,13 @@ impl Drop for InFlight<'_> {
 }
 
 impl Trigger {
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self { in_flight: AtomicBool::new(false), settled: AtomicBool::new(false) }
     }
 
     /// Starts a statement for the record in `home` in the background, unless one is running or
     /// one settled. None when it started none.
-    pub(crate) fn fire(
+    pub fn fire(
         &'static self,
         scope: &cmux_scope::Scope,
         why: &'static str,
@@ -150,25 +150,25 @@ fn fire(why: &'static str) {
 
 /// At daemon start, after its relay: states this machine's capabilities in the background when
 /// its record has none, as a task of `scope` (the hub's).
-pub(crate) fn state_at_start(scope: &cmux_scope::Scope) {
+pub fn state_at_start(scope: &cmux_scope::Scope) {
     SCOPE.get_or_init(|| scope.child("machine capabilities"));
     fire("start");
 }
 
 /// The start's pending leave kept the join (`server/machine_enroll.rs`): the statement it put
 /// off ([`Stated::Deferred`]) goes now.
-pub(crate) fn state_after_leave() {
+pub fn state_after_leave() {
     fire("leave kept the join");
 }
 
 /// A sign-in found this machine joined with no list (`enroll.rs`): states it, as a start does.
-pub(crate) fn state_on_sign_in() {
+pub fn state_on_sign_in() {
     fire("sign-in");
 }
 
 /// The joined mesh relay's hub answers again after failing (`server/mesh_relay.rs`): states this
 /// machine's capabilities when its record still has none and no statement is running.
-pub(crate) fn state_on_reconnect() {
+pub fn state_on_reconnect() {
     fire("reconnect");
 }
 
@@ -184,7 +184,7 @@ fn legacy_record(home: &Path, current: Option<&str>) -> Option<MachineCredential
 
 /// States this acpmux's list for the record in `home` (the box whose fingerprint is `current`),
 /// trying again after each of `backoff`'s waits while the hub does not answer.
-pub(crate) async fn state_at(home: &Path, current: Option<&str>, backoff: &[Duration]) -> Stated {
+pub async fn state_at(home: &Path, current: Option<&str>, backoff: &[Duration]) -> Stated {
     let sent = machine_capabilities();
     let mut waits = backoff.iter();
     loop {

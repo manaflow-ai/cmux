@@ -25,7 +25,6 @@ pub mod patch;
 pub mod policy;
 pub(crate) mod requests;
 
-use clap::Subcommand;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -58,27 +57,21 @@ impl HandError {
     }
 }
 
-#[derive(Subcommand)]
 pub enum HandCmd {
     /// Register this machine with a single-use pairing code (10 minutes).
     Pair {
         code: String,
         /// API origin, for example https://cloud-api.cmux.dev.
-        #[arg(long)]
         api: String,
         /// sandbox (the whole machine is the hand's) or mac (the home folder, a Cloud classifier per
         /// request, hard denies here, owner approval for anything not routine).
-        #[arg(long, default_value = "sandbox")]
         profile: String,
         /// A folder the hand may touch. Repeat for more. Default: / (sandbox), the home folder (mac).
-        #[arg(long = "root")]
         roots: Vec<PathBuf>,
         /// acpmux permission policy for agents: ask, approve-reads, approve-edits, deny-all.
         /// Default: approve-edits (sandbox), ask (mac).
-        #[arg(long)]
         agent_policy: Option<String>,
         /// Name shown in the Cloud (default: the host name).
-        #[arg(long)]
         name: Option<String>,
     },
     /// Connect and serve requests until stopped (the user service runs this).

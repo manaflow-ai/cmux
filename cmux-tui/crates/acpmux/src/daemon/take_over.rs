@@ -52,7 +52,7 @@ pub(super) fn managed_by_acpmux_unit() -> bool {
 fn launchd_job(xpc_service_name: Option<&str>) -> bool {
     cfg!(target_os = "macos")
         && xpc_service_name.is_some_and(|label| {
-            label == crate::cli::daemon_service::LAUNCHD_LABEL
+            label == crate::cli::daemon_service_spec::LAUNCHD_LABEL
                 || label
                     .strip_prefix(login_placement::LABEL_PREFIX)
                     .is_some_and(|hash| !hash.is_empty())
@@ -298,7 +298,7 @@ async fn take_over_holder(
             .flatten()
             .filter_map(|k| k.as_str().map(str::to_owned))
             .collect();
-        let _ = tokio::task::spawn_blocking(move || side.receive(&kinds, pid)).await;
+        let _ = crate::heap_future::spawn_blocking(move || side.receive(&kinds, pid)).await;
     }
     #[cfg(not(unix))]
     let _ = answer;

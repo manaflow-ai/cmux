@@ -62,14 +62,14 @@ pub const GATHER_META: &str = "gather";
 
 /// `_meta.acpmux.watchDueAt` of a time watch's wake (`watch_timers.rs` `fire_timers`), kept in
 /// its provenance as [`DUE_AT`]: the time the chat asked to be woken at.
-pub(crate) const WATCH_DUE_AT_META: &str = "watchDueAt";
+pub const WATCH_DUE_AT_META: &str = "watchDueAt";
 
 /// The provenance key a time watch's wake carries ([`stamp_due`]).
-pub(crate) const DUE_AT: &str = "dueAt";
+pub const DUE_AT: &str = "dueAt";
 
 /// `provenance` with the due time of the time watch whose wake `params` is ([`DUE_AT`]); as it
 /// was for every other prompt.
-pub(crate) fn stamp_due(provenance: Option<Value>, params: &Value) -> Option<Value> {
+pub fn stamp_due(provenance: Option<Value>, params: &Value) -> Option<Value> {
     let due = params.pointer("/_meta/acpmux/watchDueAt").and_then(Value::as_u64);
     match (provenance, due) {
         (Some(Value::Object(mut p)), Some(due)) => {
@@ -82,7 +82,7 @@ pub(crate) fn stamp_due(provenance: Option<Value>, params: &Value) -> Option<Val
 
 /// Whether a prompt is a time watch's wake ([`stamp_due`]): it never waits for a cold batch
 /// (module docs), only the burst window every agent message waits.
-pub(crate) fn due_wake(provenance: Option<&Value>) -> bool {
+pub fn due_wake(provenance: Option<&Value>) -> bool {
     provenance.and_then(|p| p.get(DUE_AT)).and_then(Value::as_u64).is_some()
 }
 
@@ -95,7 +95,7 @@ pub(super) fn requested(provenance: Option<&Value>) -> bool {
 /// answers it with; None when it joins the window. `agent` is whether it names another sender
 /// (else it is the person's own prompt), `fire` whether it is a fire notice, and `wakes_now`
 /// whether it asks to wake at once (`interrupt`, `steerNow`, `wakeOrFail`).
-pub(crate) fn gather_refusal(
+pub fn gather_refusal(
     agent: bool,
     class: Option<crate::prompt_class::PromptClass>,
     fire: bool,
@@ -120,37 +120,37 @@ pub(crate) fn gather_refusal(
 }
 
 /// The provenance kind of the compaction a cold batch runs first.
-pub(crate) const KIND: &str = "cold_wake_compact";
+pub const KIND: &str = "cold_wake_compact";
 /// Its prompt id's prefix: the inbox steers nothing into its turn.
-pub(crate) const COMPACT_ID_PREFIX: &str = "cold-wake-compact-";
+pub const COMPACT_ID_PREFIX: &str = "cold-wake-compact-";
 /// The shortest batch window of a cold chat.
-pub(crate) const MIN_WINDOW_MS: u64 = 60_000;
+pub const MIN_WINDOW_MS: u64 = 60_000;
 /// The longest batch window of a cold chat.
-pub(crate) const MAX_WINDOW_MS: u64 = 5 * 60_000;
+pub const MAX_WINDOW_MS: u64 = 5 * 60_000;
 /// The context at which the window is longest.
-pub(crate) const SIZE_FULL_TOKENS: u64 = 200_000;
+pub const SIZE_FULL_TOKENS: u64 = 200_000;
 /// How long cold a chat is when its window is longest.
-pub(crate) const COLD_FULL_MS: u64 = 30 * 60_000;
+pub const COLD_FULL_MS: u64 = 30 * 60_000;
 /// The context below which a cold chat opens no batch: re-reading it uncached costs little, so
 /// its wakes go in as before (a chat with no usage reported yet included).
-pub(crate) const MIN_BATCH_TOKENS: u64 = 20_000;
+pub const MIN_BATCH_TOKENS: u64 = 20_000;
 /// What a cold `/compact` costs on top of the context it reads uncached, in input-equivalent
 /// tokens (input 1x, cache read 0.1x, 1 h cache write 2x, output 5x): about 3.3K of summary
 /// output at 5x, about 10K of prefix rewrite and about 19.5K of post-compaction rewrite at 2x,
 /// fitted to real Claude Code turns at 99K and 218K of context (2026-11-25).
-pub(crate) const COLD_COMPACT_OVERHEAD_TOKENS: u64 = 76_000;
+pub const COLD_COMPACT_OVERHEAD_TOKENS: u64 = 76_000;
 
 /// What a wake of a cold chat with `context` tokens costs when it compacts first: the
 /// compaction reads the context uncached, plus [`COLD_COMPACT_OVERHEAD_TOKENS`].
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) const fn cold_compact_cost(context: u64) -> u64 {
+pub const fn cold_compact_cost(context: u64) -> u64 {
     context + COLD_COMPACT_OVERHEAD_TOKENS
 }
 
 /// What the same wake costs without compacting: the whole context rewritten into the 1 h cache,
 /// at 2x.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) const fn plain_wake_cost(context: u64) -> u64 {
+pub const fn plain_wake_cost(context: u64) -> u64 {
     2 * context
 }
 
@@ -163,9 +163,9 @@ pub(crate) const fn plain_wake_cost(context: u64) -> u64 {
 /// `the_default_line_sits_above_the_break_even` keeps the default where compacting pays. `agents.coldWake.compactAboveTokens`
 /// (or [`ENV_COMPACT_ABOVE`]) moves it within [`COMPACT_ABOVE_RANGE`] (Leo, 2026-11-25: "if we
 /// know for a fact 50k is beter, if people can adjust it, fine. else, fix forward").
-pub(crate) const DEFAULT_COMPACT_ABOVE_TOKENS: u64 = 100_000;
+pub const DEFAULT_COMPACT_ABOVE_TOKENS: u64 = 100_000;
 /// The range the compaction line is clamped to.
-pub(crate) const COMPACT_ABOVE_RANGE: (u64, u64) = (10_000, 500_000);
+pub const COMPACT_ABOVE_RANGE: (u64, u64) = (10_000, 500_000);
 /// Settings > General > Prompt Cache: batch a cold chat's wakes on an interval (off by default).
 pub const SETTING_ENABLED: &str = "agents.coldWake.enabled";
 /// And compact a large cold chat before its batch goes in (off by default, like batching; Leo,
@@ -182,7 +182,7 @@ pub const ENV_COMPACT_ABOVE: &str = "ACPMUX_COLD_COMPACT_ABOVE_TOKENS";
 
 /// The cold wake's knobs as the daemon reads them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Knobs {
+pub struct Knobs {
     /// Batch a cold chat's wakes.
     pub enabled: bool,
     /// Compact a large cold chat first (needs `enabled`).
@@ -193,7 +193,7 @@ pub(crate) struct Knobs {
 
 /// An on/off environment value: `1|true|on` or `0|false|off`; anything else (or unset) says
 /// nothing and the settings file decides.
-pub(crate) fn env_flag(value: Option<&str>) -> Option<bool> {
+pub fn env_flag(value: Option<&str>) -> Option<bool> {
     match value?.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "on" | "yes" => Some(true),
         "0" | "false" | "off" | "no" => Some(false),
@@ -207,7 +207,7 @@ pub(crate) fn env_flag(value: Option<&str>) -> Option<bool> {
 /// our personal fleet situation"; our fleet turns both on in its own settings), at
 /// [`DEFAULT_COMPACT_ABOVE_TOKENS`]; compacting first needs batching on; a line out of
 /// [`COMPACT_ABOVE_RANGE`] is clamped to it, and a non-number is the default.
-pub(crate) fn settings_with(doc: Option<&Value>, env: impl Fn(&str) -> Option<String>) -> Knobs {
+pub fn settings_with(doc: Option<&Value>, env: impl Fn(&str) -> Option<String>) -> Knobs {
     let get = |key: &str| doc.and_then(|d| crate::user_settings::value(d, key));
     let flag = |key: &str, var: &str| {
         env_flag(env(var).as_deref())
@@ -228,7 +228,7 @@ pub(crate) fn settings_with(doc: Option<&Value>, env: impl Fn(&str) -> Option<St
 
 /// The knobs from the settings file alone, the environment unset.
 #[cfg(test)]
-pub(crate) fn settings(doc: Option<&Value>) -> Knobs {
+pub fn settings(doc: Option<&Value>) -> Knobs {
     settings_with(doc, |_| None)
 }
 
@@ -236,7 +236,7 @@ pub(crate) fn settings(doc: Option<&Value>) -> Knobs {
 thread_local! {
     /// The knobs a test thread runs with, whatever the settings file says (batching is off by
     /// default; a `#[tokio::test]` runs on one thread).
-    pub(crate) static KNOBS_FOR_TEST: std::cell::Cell<Option<Knobs>> =
+    pub static KNOBS_FOR_TEST: std::cell::Cell<Option<Knobs>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -254,12 +254,12 @@ fn read_settings() -> Knobs {
 
 /// A chat whose usage names no cache expiry is cold this long after its last turn ended (the
 /// prompt cache's default lifetime).
-pub(crate) const NO_EXPIRY_TTL_MS: u64 = 5 * 60_000;
+pub const NO_EXPIRY_TTL_MS: u64 = 5 * 60_000;
 
 /// How long the chat of `meta` has been cold at `now` (unix ms), and its context's tokens; None
 /// while its cache is warm, nothing says when it lapses (no turn ended yet), or its context is
 /// under [`MIN_BATCH_TOKENS`].
-pub(crate) fn coldness(meta: &SessionMeta, now: u64) -> Option<(u64, u64)> {
+pub fn coldness(meta: &SessionMeta, now: u64) -> Option<(u64, u64)> {
     let usage = meta.usage.as_ref();
     let expires = cache_expires_at(meta)?;
     let cold = now.checked_sub(expires).filter(|c| *c > 0)?;
@@ -270,7 +270,7 @@ pub(crate) fn coldness(meta: &SessionMeta, now: u64) -> Option<(u64, u64)> {
 /// When the chat's prompt cache lapses: its last `usage_update`'s `cacheExpiresAt`, or
 /// [`NO_EXPIRY_TTL_MS`] after its last turn ended, the later of the two; None when neither is
 /// known. The inbox's warm hold (`inbox.rs` `WARM_HOLD_MS`) ends by it.
-pub(crate) fn cache_expires_at(meta: &SessionMeta) -> Option<u64> {
+pub fn cache_expires_at(meta: &SessionMeta) -> Option<u64> {
     let expires = meta
         .usage
         .as_ref()
@@ -286,7 +286,7 @@ pub(crate) fn cache_expires_at(meta: &SessionMeta) -> Option<u64> {
 }
 
 /// The batch window of a chat `cold_ms` cold with `tokens` of context (module docs).
-pub(crate) fn window_ms(cold_ms: u64, tokens: u64) -> u64 {
+pub fn window_ms(cold_ms: u64, tokens: u64) -> u64 {
     let size = (tokens as f64 / SIZE_FULL_TOKENS as f64).min(1.0);
     let cold = (cold_ms as f64 / COLD_FULL_MS as f64).min(1.0);
     let spread = (MAX_WINDOW_MS - MIN_WINDOW_MS) as f64 * size.max(cold);
@@ -295,7 +295,7 @@ pub(crate) fn window_ms(cold_ms: u64, tokens: u64) -> u64 {
 
 /// Whether a cold batch of a chat with `tokens` of context compacts first, at the compaction line
 /// `line` ([`Knobs::compact_above`]).
-pub(crate) fn compacts(tokens: u64, line: u64) -> bool {
+pub fn compacts(tokens: u64, line: u64) -> bool {
     tokens >= line
 }
 
@@ -304,7 +304,7 @@ pub(crate) fn compacts(tokens: u64, line: u64) -> bool {
 /// what the compaction would, with no model call and nothing summarized away. A chat it leaves
 /// above the line still needs `/compact`, and surgery on top would only add a harness restart
 /// and a second rewritten prefix, so it compacts alone. No estimate (no stored usage) is no.
-pub(crate) fn surgery_suffices(dry: &Result<Value, RpcError>, line: u64) -> bool {
+pub fn surgery_suffices(dry: &Result<Value, RpcError>, line: u64) -> bool {
     let Ok(dry) = dry else { return false };
     let masked = dry.get("maskedResults").and_then(Value::as_u64).unwrap_or(0);
     let after = dry.get("tokensAfter").and_then(Value::as_u64);
@@ -315,12 +315,12 @@ pub(crate) fn surgery_suffices(dry: &Result<Value, RpcError>, line: u64) -> bool
 
 /// Whether a surgery's answer says it applied: anything else (`applied: false`, an error) keeps
 /// the `/compact` a cold batch ran before surgery.
-pub(crate) fn surgery_applied(answer: &Result<Value, RpcError>) -> bool {
+pub fn surgery_applied(answer: &Result<Value, RpcError>) -> bool {
     answer.as_ref().is_ok_and(|v| v.get("applied").and_then(Value::as_bool) == Some(true))
 }
 
 /// Whether a prompt's provenance is a cold batch's compaction.
-pub(crate) fn is_own(provenance: Option<&Value>) -> bool {
+pub fn is_own(provenance: Option<&Value>) -> bool {
     provenance.and_then(|p| p.get("kind")).and_then(Value::as_str) == Some(KIND)
 }
 
@@ -330,18 +330,18 @@ pub(crate) fn is_own(provenance: Option<&Value>) -> bool {
 /// gathered message always waits in the queue (`agent_gather.rs`), so the continuation's "nothing
 /// waits" check (`auto_resume.rs` `check_cut`) refused every cold compaction: 15 of 15 on one lane
 /// VM over 48 h logged `auto_resume.superseded` and none ran.
-pub(crate) fn goes_ahead_of_batch(session: &Session, provenance: Option<&Value>) -> bool {
+pub fn goes_ahead_of_batch(session: &Session, provenance: Option<&Value>) -> bool {
     is_own(provenance) && session.queue().iter().all(|q| q.aside() || q.goes_in_by_itself())
 }
 
 /// Whether the running turn is a cold batch's compaction: nothing steers into it.
-pub(crate) fn compaction_runs(session: &Session) -> bool {
+pub fn compaction_runs(session: &Session) -> bool {
     session.turn().is_some_and(|t| t.prompt_id.starts_with(COMPACT_ID_PREFIX))
 }
 
 /// A batch's deadline (unix ms), as `Session::cold_batch` holds it.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Batch {
+pub struct Batch {
     pub due: u64,
 }
 

@@ -290,7 +290,7 @@ async fn refresh(
     let activity = hub.chat_activity();
     let read_with = activity.clone();
     let service = service.clone();
-    let rows = tokio::task::spawn_blocking(move || {
+    let rows = crate::heap_future::spawn_blocking(move || {
         specs
             .into_iter()
             .map(|spec| (service.window_rows(&spec, &activity), spec))

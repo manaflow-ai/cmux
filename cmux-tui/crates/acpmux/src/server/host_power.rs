@@ -299,7 +299,7 @@ pub(crate) async fn power() -> Option<Power> {
     {
         return p;
     }
-    let p = tokio::task::spawn_blocking(read_now).await.ok().flatten();
+    let p = crate::heap_future::spawn_blocking(read_now).await.ok().flatten();
     *cached = Some((Instant::now(), p));
     p
 }

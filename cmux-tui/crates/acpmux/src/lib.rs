@@ -20,7 +20,7 @@
 pub mod abi_compat;
 pub mod abi_hello;
 pub mod accept_errors;
-pub(crate) mod acp_key_auth;
+pub mod acp_key_auth;
 pub mod acpmux_mcp;
 pub mod acpmux_mcp_names;
 pub mod adopt;
@@ -57,7 +57,7 @@ pub mod bg_run;
 #[cfg(unix)]
 pub mod bg_supervisor;
 #[path = "cli/bounded_child.rs"]
-pub(crate) mod bounded_child;
+pub mod bounded_child;
 pub mod build_info;
 pub mod byo_endpoint;
 pub mod caller_stats;
@@ -79,8 +79,9 @@ pub mod claude_stdio;
 pub mod claude_token;
 pub mod cli;
 pub mod cli_caller;
+pub mod cli_meta;
 pub mod client;
-pub(crate) mod client_deadline;
+pub mod client_deadline;
 pub mod clock;
 pub(crate) mod clock_text;
 pub mod close_why;
@@ -124,7 +125,7 @@ pub mod cpu_class;
 pub mod customize_run;
 pub mod cwd_pin;
 pub mod daemon;
-pub(crate) mod daemon_parts;
+pub mod daemon_parts;
 pub(crate) mod daemon_pause;
 pub mod daemon_priority;
 pub mod daemon_skew;
@@ -179,7 +180,7 @@ pub mod parked_wait;
 pub(crate) mod pause_quiet;
 pub mod spec_exec;
 mod subscription_store;
-mod subscriptions;
+pub mod subscriptions;
 /// GitHub's MCP server needs the Cloud agent's unix socket (`github_mcp.rs`): elsewhere it is
 /// never offered, and the command says so.
 #[cfg(not(unix))]
@@ -212,17 +213,17 @@ pub mod harness_health;
 pub mod harness_icon_set;
 pub mod harness_install;
 pub mod harness_limits;
-pub(crate) mod harness_secret_ref;
+pub mod harness_secret_ref;
 pub(crate) mod heap_future;
 pub mod heap_profile;
 pub mod heap_return;
 pub mod heap_sample;
 pub mod heavy_precheck;
 pub(crate) mod heavy_tool_env;
-pub(crate) mod home_fs;
+pub mod home_fs;
 #[cfg(all(test, acpmux_tests_rest))]
 mod home_writers_by_path_tests;
-pub(crate) mod host_fingerprint;
+pub mod host_fingerprint;
 pub mod host_load;
 pub mod host_load_watch;
 pub mod host_pressure;
@@ -241,7 +242,7 @@ pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
 mod job;
-mod joined_model_plane;
+pub mod joined_model_plane;
 pub mod terminal_autocompact;
 pub mod turns_file;
 #[cfg(all(test, acpmux_tests_rest))]
@@ -264,7 +265,7 @@ pub mod launch_policy;
 pub mod left_on_mac;
 pub mod link_v2;
 #[cfg(target_os = "linux")]
-pub(crate) mod linux_sandbox;
+pub use acpmux_sandbox as linux_sandbox;
 pub mod list_bytes;
 pub mod listener_record;
 /// The TCP ports listening here, numbers only, for the person's other machines (`listening_ports.rs`).
@@ -285,11 +286,11 @@ pub mod mac_lock;
 #[cfg(feature = "hub-carrier")]
 pub mod machine_call_service;
 #[path = "cli/machine_consent.rs"]
-pub(crate) mod machine_consent;
+pub mod machine_consent;
 /// File and command actions for another of the person's machines (`machine_call_service.rs`).
 pub mod machine_files;
 pub(crate) mod machine_info;
-pub(crate) mod machine_record;
+pub mod machine_record;
 /// A local route to each of the person's other machines' cmux-tui session (`machine_routes.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod machine_routes;
@@ -328,7 +329,7 @@ pub(crate) mod opencode_ask;
 #[path = "daemon/owner_exit.rs"]
 pub(crate) mod owner_exit;
 #[cfg(windows)]
-mod owner_only;
+pub mod owner_only;
 pub mod pairing;
 pub mod parent_watch;
 pub mod parse_budget;
@@ -338,7 +339,7 @@ pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
 pub mod peer_verbs;
-pub(crate) mod state_read_cache;
+pub mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
 pub mod perf_trace;
@@ -364,11 +365,11 @@ pub mod placement;
 // `acpmux machine cells`: lane hosts against their caps and the registry (RFD 0181 B2).
 pub mod care_machine;
 pub mod cell_report;
-pub(crate) mod host_drain;
-pub(crate) mod host_drain_hold;
+pub mod host_drain;
+pub mod host_drain_hold;
 pub mod plan_build_records;
 #[cfg(not(unix))]
-mod platform;
+pub mod platform;
 pub mod pr_poller;
 pub mod pricing;
 mod private_file;
@@ -394,8 +395,8 @@ pub(crate) mod questions;
 mod quiet_dirs;
 pub mod race_records;
 pub mod range_fetch;
-pub(crate) mod rearm;
-pub(crate) mod rebalance;
+pub mod rearm;
+pub mod rebalance;
 pub mod recovery;
 pub mod registry;
 pub(crate) mod remote_chain_profile;
@@ -420,16 +421,16 @@ pub mod secret_scan;
 pub mod self_command;
 pub mod send_fanout;
 pub mod send_trace;
-pub(crate) mod sender_env;
+pub mod sender_env;
 pub mod sender_harness;
 pub mod sender_program;
 pub mod sender_token;
 pub mod sent_by;
 pub mod server;
-mod session_budget;
+pub mod session_budget;
 mod session_disk;
 pub mod session_env;
-mod session_handle;
+pub mod session_handle;
 pub mod session_icon;
 pub mod session_identity;
 pub mod session_liveness;
@@ -449,7 +450,7 @@ pub mod sha256;
 pub mod share_approval;
 /// The share host: a joined Mac's daemon serves screen shares with no app running (`share_host/`).
 pub mod share_host;
-pub(crate) mod single_flight;
+pub mod single_flight;
 mod stamp_pool;
 /// The manifest a move asks its target about before it freezes anything (`transfer_preflight.rs`).
 pub mod transfer_preflight;
@@ -467,7 +468,7 @@ pub mod shell_words;
 pub mod sidecar_census;
 #[cfg(feature = "sim")]
 pub mod sim_agent;
-pub(crate) mod slow_notice;
+pub mod slow_notice;
 // The scanner is `test_support`'s, a unix module; the scan reads the same sources anywhere.
 pub mod perf_watch;
 pub mod scorecard;
@@ -479,13 +480,13 @@ mod source_scan_smoke;
 pub mod sr2_cost_labels;
 pub mod sr2_priority;
 pub mod ssh_config_hosts;
-pub(crate) mod ssh_forward;
+pub mod ssh_forward;
 pub(crate) mod ssh_forward_owners;
 pub(crate) mod ssh_master_sockets;
 pub mod start_refusals;
 pub mod stash;
 pub mod stats;
-pub(crate) mod stderr;
+pub mod stderr;
 pub mod store;
 #[cfg(all(test, acpmux_tests_rest))]
 mod stress;
@@ -517,7 +518,7 @@ mod test_stack;
 pub mod test_support;
 pub(crate) mod time_breakdown;
 pub mod todo_tools;
-pub(crate) mod tool_env;
+pub mod tool_env;
 pub mod tool_mentions;
 pub mod tools_mcp;
 pub mod touched_files;
@@ -530,9 +531,9 @@ pub mod tui_entry;
 pub mod turn_attestation;
 pub(crate) mod turn_errors;
 pub use turn_errors::failure_cause;
-pub(crate) mod uniichat_endpoint;
+pub mod uniichat_endpoint;
 pub(crate) mod unread_records;
-pub(crate) mod update_caller;
+pub mod update_caller;
 pub mod update_inventory;
 pub mod update_turns;
 pub mod usage_insights;

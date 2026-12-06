@@ -284,7 +284,7 @@ impl Hub {
     /// setting is 0 or absent. With [`EXPORT_SETTING`] set, each chat is exported first.
     pub(super) async fn history_delete_pass(self: &Arc<Self>) {
         let Ok((after, export)) =
-            tokio::task::spawn_blocking(|| (delete_after_now(), export_to_now())).await
+            crate::heap_future::spawn_blocking(|| (delete_after_now(), export_to_now())).await
         else {
             return;
         };
@@ -323,7 +323,7 @@ impl Hub {
         let after = match req.older_than_days {
             Some(0) => None,
             Some(days) => Some(std::time::Duration::from_secs(u64::from(days) * 86_400)),
-            None => tokio::task::spawn_blocking(delete_after_now).await.ok().flatten(),
+            None => crate::heap_future::spawn_blocking(delete_after_now).await.ok().flatten(),
         };
         let Some(after) = after else {
             return Err(RpcError::invalid_params(format!(
@@ -369,7 +369,7 @@ impl Hub {
             let dir = self.store.session_path(&session.id);
             let size = match dir.clone() {
                 Some(dir) => {
-                    tokio::task::spawn_blocking(move || folder_bytes(&dir)).await.unwrap_or(0)
+                    crate::heap_future::spawn_blocking(move || folder_bytes(&dir)).await.unwrap_or(0)
                 }
                 None => 0,
             };
@@ -411,7 +411,7 @@ impl Hub {
             if let (false, Some(to), Some(dir)) = (purge, req.export.clone(), dir) {
                 let id = session.id.clone();
                 let exported =
-                    tokio::task::spawn_blocking(move || export_chat(&dir, &to.join(&id))).await;
+                    crate::heap_future::spawn_blocking(move || export_chat(&dir, &to.join(&id))).await;
                 match exported {
                     Ok(Ok(())) => {}
                     Ok(Err(e)) => {

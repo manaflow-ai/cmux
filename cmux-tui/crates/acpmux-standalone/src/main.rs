@@ -63,5 +63,5 @@ fn main() -> anyhow::Result<()> {
     // still one thread when `process_main` runs.
     acpmux::hub::install_build(acpmux_build_id::build());
     // SAFETY: no other thread runs yet (the line above starts none).
-    unsafe { acpmux::cli::entry::process_main() }
+    unsafe { acpmux_cli::entry::process_main() }
 }

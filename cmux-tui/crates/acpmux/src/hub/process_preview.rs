@@ -80,7 +80,7 @@ pub(super) async fn first_listening(
     if previews.is_empty() {
         return None;
     }
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         previews
             .into_iter()
             .find(|(port, _)| cmux_local_url::probe(*port).is_some())

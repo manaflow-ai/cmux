@@ -73,7 +73,7 @@ pub(super) fn request(name: &str, args: &Value) -> Result<(&'static str, Value),
             {
                 return Err("a time watch (at, every) takes no sessions and no match".to_owned());
             }
-            let params = crate::cli::watch::time_params(
+            let params = crate::cli::watch_core::time_params(
                 arg(args, "to").map(str::to_owned),
                 arg(args, "at"),
                 arg(args, "every"),
@@ -91,7 +91,7 @@ pub(super) fn request(name: &str, args: &Value) -> Result<(&'static str, Value),
                         .to_owned(),
                 );
             }
-            let mut params = crate::cli::watch::add_params(
+            let mut params = crate::cli::watch_core::add_params(
                 sessions,
                 arg(args, "to").map(str::to_owned),
                 strings("until")?,
@@ -116,7 +116,7 @@ pub(super) async fn call(daemon: &Arc<Client>, name: &str, args: &Value) -> Valu
         Err(e) => return error_result(e),
     };
     match daemon.request(m, params).await {
-        Ok(reply) => ok(crate::cli::watch::text(m, &reply), reply),
+        Ok(reply) => ok(crate::cli::watch_core::text(m, &reply), reply),
         Err(e) => refusal(e),
     }
 }

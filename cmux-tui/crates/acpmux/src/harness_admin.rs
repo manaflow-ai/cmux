@@ -1245,7 +1245,7 @@ pub(crate) async fn prepare_endpoint_models(
     let key = match (key, item) {
         (Some(key), _) => Some(zeroize::Zeroizing::new(key.to_owned())),
         (None, None) => None,
-        (None, Some(item)) => tokio::task::spawn_blocking(move || {
+        (None, Some(item)) => crate::heap_future::spawn_blocking(move || {
             let (service, account) = match item.split_once('/') {
                 Some((s, a)) => (s, Some(a)),
                 None => (item.as_str(), None),

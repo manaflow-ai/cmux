@@ -72,7 +72,7 @@ impl Hub {
         }
         // A stat each, off the runtime.
         let ids: Vec<String> = candidates.iter().map(|s| s.id.clone()).collect();
-        let Ok(with_folder) = tokio::task::spawn_blocking(move || {
+        let Ok(with_folder) = crate::heap_future::spawn_blocking(move || {
             ids.into_iter()
                 .filter(|id| crate::agent::session_tmp::has_folder(id))
                 .collect::<std::collections::HashSet<String>>()
@@ -129,7 +129,7 @@ impl Hub {
         }
         if !aside.is_empty() {
             let _ =
-                tokio::task::spawn_blocking(move || crate::agent::session_tmp::remove_all(&aside))
+                crate::heap_future::spawn_blocking(move || crate::agent::session_tmp::remove_all(&aside))
                     .await;
         }
         pass

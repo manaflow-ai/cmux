@@ -5,14 +5,14 @@ use std::borrow::Cow;
 /// One line without its terminal control sequences or the prefix tracing's compact formatter adds.
 /// Callers clean whole texts ([`clean_stderr_lines`]) or streams ([`StderrStream`]).
 #[cfg(test)]
-pub(crate) fn clean_stderr_line(line: &str) -> String {
+pub fn clean_stderr_line(line: &str) -> String {
     clean_stripped_line(&strip_ansi(line))
 }
 
 /// Each line of `text` without terminal control sequences or the prefix tracing's compact
 /// formatter adds, with control sequences removed from the whole text first: a string control's payload (DCS, OSC, SOS, PM, APC) may span lines, and none
 /// of it may reach the person. Empty lines stay, so callers keep their own filtering.
-pub(crate) fn clean_stderr_lines(text: &str) -> Vec<String> {
+pub fn clean_stderr_lines(text: &str) -> Vec<String> {
     strip_ansi(text).lines().map(clean_stripped_line).collect()
 }
 
@@ -20,24 +20,24 @@ pub(crate) fn clean_stderr_lines(text: &str) -> Vec<String> {
 /// APC) may run across lines, so the control a line ends inside is carried to the next line: its
 /// payload never reads as text, however the stream is cut into lines, turns or buffers.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct StderrStream {
+pub struct StderrStream {
     open: Option<StringControl>,
 }
 
 impl StderrStream {
     /// Whether the stream is inside a string control (its next line is still payload).
-    pub(crate) fn is_open(&self) -> bool {
+    pub fn is_open(&self) -> bool {
         self.open.is_some()
     }
 
     /// One line cleaned on its own, with no stream before it.
-    pub(crate) fn clean_line_of(mut self, line: &str) -> String {
+    pub fn clean_line_of(mut self, line: &str) -> String {
         self.clean_line(line)
     }
 
     /// `line` without control sequences or the tracing prefix, read as the continuation of every
     /// line before it.
-    pub(crate) fn clean_line(&mut self, line: &str) -> String {
+    pub fn clean_line(&mut self, line: &str) -> String {
         let opener = match self.open {
             Some(StringControl::Osc) => "\x1b]",
             Some(StringControl::Other) => "\x1bP",

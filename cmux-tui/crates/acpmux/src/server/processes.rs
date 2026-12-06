@@ -157,7 +157,7 @@ async fn census(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
         }
     };
     let blocking_failed = |e: tokio::task::JoinError| RpcError::internal(format!("census: {e}"));
-    let gathered = tokio::task::spawn_blocking(move || process_census::gather(caller.as_deref()))
+    let gathered = crate::heap_future::spawn_blocking(move || process_census::gather(caller.as_deref()))
         .await
         .map_err(blocking_failed)?;
     let wanted = gathered.session_ids();
@@ -172,7 +172,7 @@ async fn census(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
         }
     }
     let mut census =
-        tokio::task::spawn_blocking(move || process_census::build(&gathered, &sessions, true))
+        crate::heap_future::spawn_blocking(move || process_census::build(&gathered, &sessions, true))
             .await
             .map_err(blocking_failed)?;
     if !process_census::fit_census(&mut census, crate::hub::reply_fit::REPLY_BYTES) {

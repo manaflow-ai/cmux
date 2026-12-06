@@ -142,7 +142,7 @@ impl<C: AutoCloud + 'static> Ctx<C> {
                 let stop = self.hub.auto_stop_turn(&session).await;
                 let hub = self.hub.clone();
                 // Off the async workers: it reads process records.
-                let at_work = tokio::task::spawn_blocking(move || hub.auto_needs_run(&session))
+                let at_work = crate::heap_future::spawn_blocking(move || hub.auto_needs_run(&session))
                     .await
                     .unwrap_or(false);
                 let needs_run = at_work || stop.carried.is_some();

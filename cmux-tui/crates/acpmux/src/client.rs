@@ -94,7 +94,7 @@ impl Client {
 
     /// A renewal proves its origin from the local socket peer and inbox. Put it on the wire
     /// before waiting for the daemon; it needs none of the normal hello's caller capabilities.
-    pub(crate) async fn renew_registration(path: &Path, params: Value) -> Result<Value> {
+    pub async fn renew_registration(path: &Path, params: Value) -> Result<Value> {
         let client = Self::open_socket(path).await?;
         client.request(method::MUX_REGISTER, params).await
     }

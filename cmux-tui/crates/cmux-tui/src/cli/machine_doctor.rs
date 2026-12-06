@@ -17,8 +17,8 @@
 
 use std::io::Write;
 
-use acpmux::cli::host_join_doctor::{self as doctor, JoinStep, Print};
-use acpmux::cli::host_steps::StepState;
+use acpmux_cli::host_join_doctor::{self as doctor, JoinStep, Print};
+use acpmux_cli::host_steps::StepState;
 use serde_json::Value;
 
 use super::OutputMode;

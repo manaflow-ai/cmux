@@ -136,13 +136,13 @@ fn attributes(sd: &Local) -> SECURITY_ATTRIBUTES {
 
 /// Creates `path` (which must not exist) owner-only for writing, never
 /// through a link (O_EXCL | O_NOFOLLOW, mode 0600 on Unix).
-pub(crate) fn create_new(path: &Path) -> io::Result<File> {
+pub fn create_new(path: &Path) -> io::Result<File> {
     open_owner_only(path, CREATE_NEW, GENERIC_WRITE, FILE_SHARE_READ)
 }
 
 /// Opens `path` for appending, creating it owner-only when missing; an
 /// existing file that is wider is narrowed (the daemon log; 0600 on Unix).
-pub(crate) fn open_append(path: &Path) -> io::Result<File> {
+pub fn open_append(path: &Path) -> io::Result<File> {
     use std::os::windows::fs::MetadataExt;
     // FILE_APPEND_DATA | SYNCHRONIZE, plus read attributes for metadata.
     // Shared like std's opens: a running daemon holds the log as its stdout
@@ -171,7 +171,7 @@ pub(crate) fn open_append(path: &Path) -> io::Result<File> {
 
 /// Open an existing state file for reading without following a reparse point,
 /// narrowing a wider DACL before its contents are consumed.
-pub(crate) fn open_read(path: &Path) -> io::Result<File> {
+pub fn open_read(path: &Path) -> io::Result<File> {
     use std::os::windows::fs::MetadataExt;
 
     let file = open_owner_only(
@@ -197,13 +197,13 @@ pub(crate) fn open_read(path: &Path) -> io::Result<File> {
 
 /// Open or create a state file for read/write without following a reparse
 /// point, narrowing a wider DACL before it can be used as daemon.lock.
-pub(crate) fn open_rw(path: &Path) -> io::Result<File> {
+pub fn open_rw(path: &Path) -> io::Result<File> {
     open_rw_with(path, OPEN_ALWAYS)
 }
 
 /// [`open_rw`] of a state file that must exist already, never made here (a
 /// log segment the journal store writes in place).
-pub(crate) fn open_rw_existing(path: &Path) -> io::Result<File> {
+pub fn open_rw_existing(path: &Path) -> io::Result<File> {
     open_rw_with(path, OPEN_EXISTING)
 }
 
@@ -280,7 +280,7 @@ fn open_directory(path: &Path) -> io::Result<File> {
 /// Makes `dir` and missing parents; `dir` itself, when made here, is
 /// owner-only (mode 0700 on create on Unix). An existing folder is left as
 /// it is.
-pub(crate) fn create_dir_all(dir: &Path) -> io::Result<()> {
+pub fn create_dir_all(dir: &Path) -> io::Result<()> {
     crate::config::refuse_lost_home(dir).map_err(io::Error::other)?;
     create_missing_directories(&missing_directories(dir))
 }
@@ -322,7 +322,7 @@ fn create_missing_directories(missing: &[std::path::PathBuf]) -> io::Result<()> 
 
 /// Makes `dir` owner-only, or checks an existing one: a wider folder is
 /// refused (mode 0700 and the uid check on Unix).
-pub(crate) fn private_dir(dir: &Path) -> io::Result<()> {
+pub fn private_dir(dir: &Path) -> io::Result<()> {
     // Capture every absent component before validating the existing chain.
     // A component planted during validation still gets CreateDirectoryW's
     // AlreadyExists path and the full object check below.
@@ -384,7 +384,7 @@ fn ensure_safe_parent(path: &Path) -> io::Result<()> {
 
 /// The volume serial and file index of `path` itself (a link is not followed): what stays the
 /// same for one folder however it is renamed, and differs for a new folder made at its path.
-pub(crate) fn file_id(path: &Path) -> io::Result<(u64, u64)> {
+pub fn file_id(path: &Path) -> io::Result<(u64, u64)> {
     let name = wide(path);
     // SAFETY: a NUL-terminated path; the handle is owned by File below.
     let handle = unsafe {
@@ -426,7 +426,7 @@ fn same_opened_object(left: &File, right: &File) -> io::Result<bool> {
 
 /// `daemon.rs` `narrow_to_owner`: an existing file or folder that is not
 /// owner-only already gets the owner-only access list; a failure is logged.
-pub(crate) fn narrow(path: &Path) {
+pub fn narrow(path: &Path) {
     let result = (|| {
         let opened = open_for_security(path, true)?;
         ensure_opened_owner(&opened)?;
@@ -446,7 +446,7 @@ pub(crate) fn narrow(path: &Path) {
 
 /// Replaces `path`'s access list with the owner-only one (and its owner
 /// with our user).
-pub(crate) fn restrict(path: &Path) -> io::Result<()> {
+pub fn restrict(path: &Path) -> io::Result<()> {
     let opened = open_for_security(path, true)?;
     ensure_opened_owner(&opened)?;
     let is_dir = opened_is_dir(&opened)?;
@@ -484,14 +484,14 @@ fn restrict_opened(opened: &File, is_dir: bool) -> io::Result<()> {
 
 /// The other SID that can change `path`: its owner, or one granted change
 /// rights; None when only our user (and the always-allowed SIDs) can.
-pub(crate) fn changer_other_than_us(path: &Path) -> io::Result<Option<String>> {
+pub fn changer_other_than_us(path: &Path) -> io::Result<Option<String>> {
     let opened = open_for_security(path, false)?;
     wider_opened(&opened, CHANGE_RIGHTS)
 }
 
 /// True when only our user (and the always-allowed SIDs) can read or
 /// change `path`.
-pub(crate) fn only_owner_reads(path: &Path) -> io::Result<bool> {
+pub fn only_owner_reads(path: &Path) -> io::Result<bool> {
     let opened = open_for_security(path, false)?;
     only_owner_reads_opened(&opened)
 }
@@ -499,7 +499,7 @@ pub(crate) fn only_owner_reads(path: &Path) -> io::Result<bool> {
 /// True when `path` has an explicit DACL that does not inherit entries from
 /// its parent. Effective owner-only access alone is insufficient here because
 /// a private directory can make an unprotected child appear owner-only.
-pub(crate) fn dacl_is_protected(path: &Path) -> io::Result<bool> {
+pub fn dacl_is_protected(path: &Path) -> io::Result<bool> {
     let opened = open_for_security(path, false)?;
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
     let status = unsafe {

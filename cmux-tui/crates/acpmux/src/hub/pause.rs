@@ -20,7 +20,7 @@ use super::*;
 
 /// Listed in `initialize`'s `_meta.acpmux.features`: this daemon serves `_acpmux/pause` and
 /// `_acpmux/wake`.
-pub(crate) const FEATURE: &str = "sessionPause";
+pub const FEATURE: &str = "sessionPause";
 
 /// The refusal of a pause: the session is not idle (`what` holds it).
 fn not_idle(session: &Session, what: &str) -> RpcError {
@@ -32,7 +32,7 @@ fn not_idle(session: &Session, what: &str) -> RpcError {
 impl Hub {
     /// Hibernates `session` now (module docs): `{sessionId, paused, exitMs}`, or `paused: false`
     /// with `reason` `stopped` (closed: no agent runs) or `paused` (already hibernated).
-    pub(crate) async fn pause(&self, session: &Arc<Session>) -> Result<Value, RpcError> {
+    pub async fn pause(&self, session: &Arc<Session>) -> Result<Value, RpcError> {
         let not_paused =
             |reason: &str| json!({"sessionId": session.id, "paused": false, "reason": reason});
         if self.stopping.load(Ordering::SeqCst) {
@@ -89,7 +89,7 @@ impl Hub {
     /// `{sessionId, woke, tookMs}`, or `woke: false` with `reason` `running` (its agent is up) or
     /// `stopped` (closed: its next prompt starts it). A failed start is the request's error, and
     /// the session stays hibernated.
-    pub(crate) async fn wake(self: &Arc<Self>, session: &Arc<Session>) -> Result<Value, RpcError> {
+    pub async fn wake(self: &Arc<Self>, session: &Arc<Session>) -> Result<Value, RpcError> {
         if !self.waking(session) || session.status() == SessionStatus::Closed {
             let running = session.child.lock().await.is_some();
             let reason = if running { "running" } else { "stopped" };

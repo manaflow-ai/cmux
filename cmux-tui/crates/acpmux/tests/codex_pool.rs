@@ -17,6 +17,21 @@ use std::time::{Duration, Instant};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_codex_pool_server.py");
 
+fn acpmux_bin() -> PathBuf {
+    if let Some(env_bin) = std::env::var_os("ACPMUX_TEST_BIN") {
+        return PathBuf::from(env_bin);
+    }
+    let exe = std::env::current_exe().expect("test binary path");
+    let name = if cfg!(windows) { "acpmux.exe" } else { "acpmux" };
+    if let Some(dir) = exe.parent().and_then(Path::parent) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    panic!("build the acpmux binary first (`cargo build -p acpmux-cli --bin acpmux`) or set ACPMUX_TEST_BIN")
+}
+
 struct Link {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -26,7 +41,7 @@ struct Link {
 
 impl Link {
     fn start(home: &Path, log: &Path, session: &str, extra: &[(&str, &str)]) -> Self {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_acpmux"));
+        let mut cmd = Command::new(acpmux_bin());
         cmd.args(["codex-link", "--", FAKE, "app-server"])
             .env("ACPMUX_HOME", home)
             .env("FAKE_POOL_LOG", log)

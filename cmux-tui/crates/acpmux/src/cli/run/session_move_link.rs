@@ -10,25 +10,25 @@ use std::time::{Duration, Instant};
 
 /// A copy estimated past this is slow: passed over by `auto`, refused for a named host without
 /// `--slow-ok`. The chat runs all through the copy, so this bounds the wait, not a freeze.
-pub(crate) const SLOW_COPY: Duration = Duration::from_secs(2 * 3600);
+pub const SLOW_COPY: Duration = Duration::from_secs(2 * 3600);
 /// A copy estimated past this is named in a warning.
-pub(crate) const WARN_COPY: Duration = Duration::from_secs(10 * 60);
+pub const WARN_COPY: Duration = Duration::from_secs(10 * 60);
 /// What an event log's pages weigh once compressed, of their size (zstd level 3 on a coordinator
 /// chat's log: 8.46 MB to 0.88 MB, plus base64): an estimate, on the heavy side.
-pub(crate) const WIRE_RATIO: f64 = 0.15;
+pub const WIRE_RATIO: f64 = 0.15;
 /// A copy under this many bytes on the wire is not worth probing the link for.
-pub(crate) const PROBE_OVER: u64 = 32 << 20;
+pub const PROBE_OVER: u64 = 32 << 20;
 /// The probe's bytes, and the longest it waits.
 const PROBE_BYTES: usize = 1 << 20;
 const PROBE_BOUND: Duration = Duration::from_secs(8);
 
 /// The bytes a copy of `history` bytes of log sends.
-pub(crate) fn wire_bytes(history: u64) -> u64 {
+pub fn wire_bytes(history: u64) -> u64 {
     (history as f64 * WIRE_RATIO) as u64
 }
 
 /// Seconds a copy of `wire` bytes takes at `rate` bytes a second.
-pub(crate) fn copy_secs(wire: u64, rate: f64) -> f64 {
+pub fn copy_secs(wire: u64, rate: f64) -> f64 {
     wire as f64 / rate.max(1.0)
 }
 
@@ -36,7 +36,7 @@ pub(crate) fn copy_secs(wire: u64, rate: f64) -> f64 {
 /// takes 1 MiB of bytes that do not compress, less one that takes none (the handshake and the
 /// round trip). A link that does not finish in [`PROBE_BOUND`] is at most that fast. `None`
 /// when the probe could not run at all.
-pub(crate) fn probe_rate(ssh: &str) -> Option<f64> {
+pub fn probe_rate(ssh: &str) -> Option<f64> {
     let timed = |bytes: usize| -> Option<(f64, bool)> {
         let argv = crate::cli::hosts::ssh_argv(ssh, "cat >/dev/null").ok()?;
         let mut cmd = cmux_process::Command::new("ssh");
@@ -74,7 +74,7 @@ fn noise(n: usize) -> Vec<u8> {
 }
 
 /// `1.0 MB/s`, `96 KB/s`.
-pub(crate) fn rate_text(rate: f64) -> String {
+pub fn rate_text(rate: f64) -> String {
     if rate >= 1e6 { format!("{:.1} MB/s", rate / 1e6) } else { format!("{:.0} KB/s", rate / 1e3) }
 }
 

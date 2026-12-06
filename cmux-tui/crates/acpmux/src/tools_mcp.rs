@@ -77,7 +77,7 @@ pub const INSTRUCTIONS_IN_PROMPT_ENV: &str = "ACPMUX_MCP_INSTRUCTIONS_IN_PROMPT"
 /// The instructions server `name` of [`SERVERS`] gives at `initialize` with the env
 /// [`crate::tool_env`] reads (the acpmux server's depend on its tool allowlist), whatever
 /// [`INSTRUCTIONS_IN_PROMPT_ENV`] says. None for a server without any, or not one of these.
-pub(crate) fn instructions_of(name: &str) -> Option<String> {
+pub fn instructions_of(name: &str) -> Option<String> {
     match name {
         crate::offer_mcp::SERVER_NAME => Some(crate::offer_mcp::INSTRUCTIONS.to_owned()),
         crate::subsession_mcp::SERVER_NAME => Some(crate::subsession_mcp::instructions()),
@@ -92,20 +92,20 @@ pub fn owns(name: &str, args: &[String]) -> bool {
     SERVERS.iter().any(|(n, word)| *n == name && args.last().is_some_and(|a| a == word))
 }
 
-pub(crate) type CallFuture = Pin<Box<dyn Future<Output = Value> + Send>>;
+pub type CallFuture = Pin<Box<dyn Future<Output = Value> + Send>>;
 /// A server's `tools/call`: `call(session, params)`.
-pub(crate) type Call = Arc<dyn Fn(String, Value) -> CallFuture + Send + Sync>;
+pub type Call = Arc<dyn Fn(String, Value) -> CallFuture + Send + Sync>;
 /// A server's own reading of `initialize`'s params: the instructions it answers with.
-pub(crate) type OnInitialize = Arc<dyn Fn(&Value) -> Option<String> + Send + Sync>;
+pub type OnInitialize = Arc<dyn Fn(&Value) -> Option<String> + Send + Sync>;
 /// A server's `tools/list` when it depends on what `initialize` said.
-pub(crate) type List = Arc<dyn Fn() -> Value + Send + Sync>;
-pub(crate) type HandleFuture = Pin<Box<dyn Future<Output = Option<Value>> + Send>>;
+pub type List = Arc<dyn Fn() -> Value + Send + Sync>;
+pub type HandleFuture = Pin<Box<dyn Future<Output = Option<Value>> + Send>>;
 /// A server that answers every request itself (a bridge to a remote MCP server: its tools are
 /// the remote's): the JSON-RPC reply to the message, without [`SERVER_META`] in its params.
-pub(crate) type Handle = Arc<dyn Fn(Value) -> HandleFuture + Send + Sync>;
+pub type Handle = Arc<dyn Fn(Value) -> HandleFuture + Send + Sync>;
 
 /// One server a process answers for.
-pub(crate) struct Served {
+pub struct Served {
     pub name: &'static str,
     /// The session (or bridge address) its calls act for.
     pub session: String,
@@ -124,7 +124,7 @@ pub(crate) struct Served {
 
 /// `call` as a [`Call`]. It is only ever called to make its future, under a lock, so it need
 /// not be `Sync`.
-pub(crate) fn boxed<F, Fut>(call: F) -> Call
+pub fn boxed<F, Fut>(call: F) -> Call
 where
     F: Fn(String, Value) -> Fut + Send + 'static,
     Fut: Future<Output = Value> + Send + 'static,
@@ -144,7 +144,7 @@ where
 /// `server/mod.rs` `REQUEST_WORK_LIMIT`), so a card that waits for the person holds no other
 /// call.
 #[derive(Default)]
-pub(crate) struct Daemon {
+pub struct Daemon {
     held: tokio::sync::Mutex<Option<Arc<Client>>>,
     /// The socket it dials; none: this process's daemon (`daemon::connect`).
     socket: Option<std::path::PathBuf>,
@@ -159,13 +159,13 @@ const DAEMON_RETURN_WAIT: std::time::Duration = std::time::Duration::from_secs(2
 
 impl Daemon {
     /// The daemon at `socket`, dialed as is: the gateway's own (`mcp_gateway.rs`).
-    pub(crate) fn at(socket: std::path::PathBuf) -> Self {
+    pub fn at(socket: std::path::PathBuf) -> Self {
         Self { held: Default::default(), socket: Some(socket), reached: Default::default() }
     }
 
     /// The connection, made now if there is none. It names its caller by the session and
     /// caller token [`crate::tool_env`] reads where it is made.
-    pub(crate) async fn client(&self) -> Result<Arc<Client>> {
+    pub async fn client(&self) -> Result<Arc<Client>> {
         let mut held = self.held.lock().await;
         if let Some(client) = held.as_ref().filter(|client| !client.is_closed()) {
             return Ok(client.clone());
@@ -188,7 +188,7 @@ impl Daemon {
     }
 
     /// Drops the connection when no call holds it, so an idle chat holds none.
-    pub(crate) fn release(&self) {
+    pub fn release(&self) {
         if let Ok(mut held) = self.held.try_lock()
             && held.as_ref().is_some_and(|client| Arc::strong_count(client) == 1)
         {
@@ -198,7 +198,7 @@ impl Daemon {
 }
 
 /// The makers of [`SERVERS`], in its order.
-pub(crate) const MAKERS: [fn(&Arc<Daemon>) -> Result<Served>; 8] = [
+pub const MAKERS: [fn(&Arc<Daemon>) -> Result<Served>; 8] = [
     crate::secret_mcp::served,
     crate::offer_mcp::served,
     crate::subsession_mcp::served,
@@ -212,7 +212,7 @@ pub(crate) const MAKERS: [fn(&Arc<Daemon>) -> Result<Served>; 8] = [
 /// Every server of [`SERVERS`] whose session the env ([`crate::tool_env`]) names, on `daemon`.
 /// One it does not name (the secret tools without the card) is not asked for: `cmux mcp serve`
 /// asks only for the servers acpmux gave it.
-pub(crate) fn servers(daemon: &Arc<Daemon>) -> Vec<Served> {
+pub fn servers(daemon: &Arc<Daemon>) -> Vec<Served> {
     MAKERS
         .iter()
         .filter_map(|make| {
@@ -223,7 +223,7 @@ pub(crate) fn servers(daemon: &Arc<Daemon>) -> Vec<Served> {
 
 /// Server `name` for the session in env `session_env`: `tools/call` is
 /// `call(daemon, session, params)` on `daemon`'s connection.
-pub(crate) fn served<F, Fut>(
+pub fn served<F, Fut>(
     name: &'static str,
     session_env: &str,
     tools: Value,
@@ -263,7 +263,7 @@ where
 }
 
 /// The one server `served` makes, on stdin and stdout with a daemon connection of its own.
-pub(crate) async fn serve_one(served: fn(&Arc<Daemon>) -> Result<Served>) -> Result<()> {
+pub async fn serve_one(served: fn(&Arc<Daemon>) -> Result<Served>) -> Result<()> {
     serve(vec![served(&Arc::default())?]).await
 }
 
@@ -291,7 +291,7 @@ fn pick<'a>(servers: &'a [Served], params: &mut Value) -> Result<&'a Served, Str
 }
 
 /// An MCP stdio server for `servers` on stdin and stdout, until the client closes stdin.
-pub(crate) async fn serve(servers: Vec<Served>) -> Result<()> {
+pub async fn serve(servers: Vec<Served>) -> Result<()> {
     // Stdin may stay open after the agent died (`parent_watch.rs`).
     crate::parent_watch::exit_with_parent();
     // The writer and the calls under way: cancelled when the client closes stdin.
@@ -346,7 +346,7 @@ pub(crate) async fn serve(servers: Vec<Served>) -> Result<()> {
 }
 
 /// What a message gets back from [`answer`].
-pub(crate) enum Answer {
+pub enum Answer {
     /// Nothing: a notification.
     None,
     /// This JSON-RPC message.
@@ -358,7 +358,7 @@ pub(crate) enum Answer {
 /// The answer of `servers` to JSON-RPC `message`: `initialize` answers the server it names
 /// ([`SERVER_META`]) with its name and instructions, `tools/list` its tools, `tools/call` runs its
 /// tool for its session.
-pub(crate) fn answer(servers: &[Served], message: &Value) -> Answer {
+pub fn answer(servers: &[Served], message: &Value) -> Answer {
     let Some(id) = message.get("id").cloned() else { return Answer::None };
     let verb = message["method"].as_str().unwrap_or_default();
     let error = |code: i64, text: String| {

@@ -192,7 +192,7 @@ impl Hub {
         session: &Arc<Session>,
         cause: Option<&'static str>,
     ) -> Option<(Facts, Decision, bool)> {
-        let read = tokio::task::spawn_blocking(|| {
+        let read = crate::heap_future::spawn_blocking(|| {
             let (source, set) = super::admission::registry_source();
             let (registry, _) = super::admission::read_registry(&source, set);
             let registry = registry?;

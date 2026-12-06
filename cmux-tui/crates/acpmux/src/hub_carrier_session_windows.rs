@@ -19,7 +19,7 @@ const SPLICE_BYTES: usize = 64 * 1024;
 /// The session socket at `path`, owned by this user, as a duplex the circuit carries.
 pub(crate) async fn connect_session(path: &Path) -> std::io::Result<DuplexStream> {
     let path = path.to_path_buf();
-    let socket = tokio::task::spawn_blocking(move || cmux::local_socket::connect_same_user(&path))
+    let socket = crate::heap_future::spawn_blocking(move || cmux::local_socket::connect_same_user(&path))
         .await
         .map_err(std::io::Error::other)??;
     Ok(splice(socket))

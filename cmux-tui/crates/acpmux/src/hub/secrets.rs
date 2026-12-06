@@ -503,7 +503,7 @@ impl Hub {
             purpose,
             asked_by: session.id.clone(),
         };
-        tokio::task::spawn_blocking(move || store.keep(&ask))
+        crate::heap_future::spawn_blocking(move || store.keep(&ask))
             .await
             .map_err(|e| RpcError::internal(format!("keeping the key: {e}")))?
             .map_err(|e| RpcError::invalid_params(format!("the key was not kept: {e}")))?;

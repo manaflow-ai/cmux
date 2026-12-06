@@ -16,7 +16,7 @@ use serde_json::Value;
 /// A row's paused or stranded state, or none (it runs, it is idle after a turn that ended, or it
 /// waits on a person).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PauseState {
+pub enum PauseState {
     /// acpmux continues it by itself: `reason` (`capacity`, `rate_limit`, `transport`,
     /// `agent_exited`, `context`), at `resumes_at` (epoch ms) when known.
     Paused { reason: String, resumes_at: Option<u64> },
@@ -31,7 +31,7 @@ pub(crate) enum PauseState {
 /// pool, "Individual quota reached ... Resets in 11m24s." its Gemini pool. Leo, 2026-12-03: "if
 /// u guys use agy ... my account still has stuff": a row said only "stranded: rate limit" while
 /// the account's Gemini models still had room.
-pub(crate) fn pool_note(error: &str, ended_at: Option<u64>) -> Option<String> {
+pub fn pool_note(error: &str, ended_at: Option<u64>) -> Option<String> {
     let lower = error.to_ascii_lowercase();
     let (pool, other) = if lower.contains("third-party quota") {
         ("Claude pool", lower.contains("switch to gemini").then_some("Gemini has room"))
@@ -53,7 +53,7 @@ pub(crate) fn pool_note(error: &str, ended_at: Option<u64>) -> Option<String> {
 /// The class of a failed turn's error, for a stranded row: one of `resume_cause`'s
 /// (`capacity`, `rate_limit`, `transport`, `agent_exited`, `context`, `disk`),
 /// `auth` (a sign-in failure), `refused` (a bad or refused request), else `error`.
-pub(crate) fn cause(error: &str) -> &'static str {
+pub fn cause(error: &str) -> &'static str {
     if crate::turn_errors::is_route_account_signed_out(error) {
         return ROUTE_ACCOUNT_SIGNED_OUT;
     }
@@ -73,7 +73,7 @@ pub(crate) fn cause(error: &str) -> &'static str {
 /// connection, a dead agent): such a strand is acpmux's own gap, not the chat's. Only the
 /// tests read it since #55073 (no caller in the daemon).
 #[cfg(test)]
-pub(crate) fn is_outage(cause: &str) -> bool {
+pub fn is_outage(cause: &str) -> bool {
     matches!(
         cause,
         "capacity"
@@ -89,7 +89,7 @@ pub(crate) fn is_outage(cause: &str) -> bool {
 /// (`turn_errors::is_route_account_signed_out`): "paused: route account signed out, resumes
 /// 00:41Z", never "paused: capacity" (Leo, 2026-11-30: "you are \"waiting for capacity\" FOR
 /// NOTHING").
-pub(crate) const ROUTE_ACCOUNT_SIGNED_OUT: &str = "route_account_signed_out";
+pub const ROUTE_ACCOUNT_SIGNED_OUT: &str = "route_account_signed_out";
 
 /// The row's last turn's error when it says the route's account is signed out.
 fn route_signed_out(row: &Value) -> bool {
@@ -100,7 +100,7 @@ fn route_signed_out(row: &Value) -> bool {
 }
 
 /// The row's paused or stranded state ([module docs](self)).
-pub(crate) fn of_row(row: &Value) -> Option<PauseState> {
+pub fn of_row(row: &Value) -> Option<PauseState> {
     let retry = &row["retry"];
     if let Some(reason) = retry.get("reason").and_then(Value::as_str) {
         let resumes_at = retry.get("nextAt").and_then(Value::as_u64);
@@ -133,7 +133,7 @@ pub(crate) fn of_row(row: &Value) -> Option<PauseState> {
 }
 
 /// When a pause resumes, as `HH:MMZ`, or `soon` when not known yet.
-pub(crate) fn resumes_line(resumes_at: Option<u64>) -> String {
+pub fn resumes_line(resumes_at: Option<u64>) -> String {
     resumes_at
         .and_then(|at| i64::try_from(at).ok())
         .and_then(chrono::DateTime::from_timestamp_millis)
@@ -142,7 +142,7 @@ pub(crate) fn resumes_line(resumes_at: Option<u64>) -> String {
 
 /// The short line `acpmux ls` shows: `paused: capacity, resumes 22:41Z` or
 /// `stranded: capacity`.
-pub(crate) fn short_line(state: &PauseState) -> String {
+pub fn short_line(state: &PauseState) -> String {
     match state {
         PauseState::Paused { reason, resumes_at } => {
             format!("paused: {}, resumes {}", reason.replace('_', " "), resumes_line(*resumes_at))
@@ -153,7 +153,7 @@ pub(crate) fn short_line(state: &PauseState) -> String {
 
 /// [`short_line`] of a row, with the model pool its quota error names ([`pool_note`]):
 /// "stranded: rate limit; Claude pool out until 12:10Z; Gemini has room".
-pub(crate) fn row_line(row: &Value, state: &PauseState) -> String {
+pub fn row_line(row: &Value, state: &PauseState) -> String {
     let line = short_line(state);
     let last = &row["lastTurn"];
     let error = last.get("errorText").and_then(Value::as_str).unwrap_or_default();

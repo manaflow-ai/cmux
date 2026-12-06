@@ -21,18 +21,15 @@ const DEPTH: usize = 3;
 /// The most folders one add shares.
 const MAX_SHARED: usize = 64;
 
-#[derive(clap::Args, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct AddArgs {
     /// The worktree's name: its folder, and `cmux/<name>` is its branch.
     pub name: String,
     /// The ref or commit a new branch starts at (default: the current branch).
-    #[arg(long)]
     pub base: Option<String>,
     /// Share these folder names instead of node_modules, .venv and target (repeatable).
-    #[arg(long = "share")]
     pub share: Vec<String>,
     /// Share nothing: only the checkout.
-    #[arg(long)]
     pub no_share: bool,
 }
 

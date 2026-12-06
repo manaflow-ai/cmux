@@ -196,7 +196,7 @@ impl Hub {
         let triager = self.prompt_triager.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let answer = match triager {
             Some(triager) => {
-                let run = tokio::task::spawn_blocking(move || triager(text));
+                let run = crate::heap_future::spawn_blocking(move || triager(text));
                 match tokio::time::timeout(TRIAGE_TIMEOUT, run).await {
                     Ok(Ok(verdict)) => return verdict,
                     Ok(Err(e)) => return Err(e.to_string()),

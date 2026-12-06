@@ -36,7 +36,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// A chat folder's git checkout, as this machine sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Checkout {
+pub struct Checkout {
     /// The checkout's top folder (`git rev-parse --show-toplevel`).
     pub top: PathBuf,
     /// The branch checked out; None for a detached HEAD.
@@ -51,13 +51,13 @@ pub(crate) struct Checkout {
 
 /// Whether `branch` is one others share and a move must never push: `main`, `master`, or the
 /// checkout's `default_branch` (origin's HEAD).
-pub(crate) fn shared_branch(branch: &str, default_branch: Option<&str>) -> bool {
+pub fn shared_branch(branch: &str, default_branch: Option<&str>) -> bool {
     matches!(branch, "main" | "master") || default_branch == Some(branch)
 }
 
 /// Where the chat's folder goes on the target.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Folder {
+pub enum Folder {
     /// The same path under the target's home.
     Plain { cwd: String },
     /// A worktree of `branch` of `repo` (`owner/name`) on the target, then `subdir` inside it.
@@ -79,7 +79,7 @@ pub(crate) enum Folder {
 
 /// Whether the chat `summary` (`_acpmux/info`) may move now; the reason when not. With
 /// `running_ok` a running turn is no reason: the move takes it along.
-pub(crate) fn refusal(summary: &Value, running_ok: bool) -> Option<String> {
+pub fn refusal(summary: &Value, running_ok: bool) -> Option<String> {
     if summary.get("movedTo").is_some_and(|m| !m.is_null()) {
         let to = moved_to_text(&summary["movedTo"]);
         return Some(format!("it moved away already ({to}); it never runs here again"));
@@ -98,13 +98,13 @@ pub(crate) fn refusal(summary: &Value, running_ok: bool) -> Option<String> {
 }
 
 /// A turn admitted but not yet started also needs the person's running-turn choice.
-pub(crate) fn running(summary: &Value) -> bool {
+pub fn running(summary: &Value) -> bool {
     summary.get("turn").is_some_and(|t| !t.is_null())
         || summary.get("status").and_then(Value::as_str) == Some("running")
 }
 
 /// `HOST/SESSION` of a `movedTo` record, for a sentence.
-pub(crate) fn moved_to_text(to: &Value) -> String {
+pub fn moved_to_text(to: &Value) -> String {
     let host = to["host"].as_str().unwrap_or("another daemon");
     match to["sessionId"].as_str() {
         Some(id) => format!("to {host}/{id}"),
@@ -114,7 +114,7 @@ pub(crate) fn moved_to_text(to: &Value) -> String {
 
 /// `owner/name` of a GitHub-style remote URL: `https://github.com/o/n(.git)`,
 /// `git@github.com:o/n(.git)`, `ssh://git@github.com/o/n`. None for anything else.
-pub(crate) fn repo_slug(url: &str) -> Option<String> {
+pub fn repo_slug(url: &str) -> Option<String> {
     let url = url.trim();
     let path = if let Some(rest) = url.split_once("://").map(|(_, r)| r) {
         rest.split_once('/')?.1
@@ -140,7 +140,7 @@ pub(crate) fn repo_slug(url: &str) -> Option<String> {
 
 /// A branch name safe to hand a remote script as one line: git's own rules (no `..`, no
 /// leading `-`, no control or space characters), nothing a shell or git reads as an option.
-pub(crate) fn plain_branch(branch: &str) -> bool {
+pub fn plain_branch(branch: &str) -> bool {
     !branch.is_empty()
         && !branch.starts_with(['-', '/', '.'])
         && !branch.ends_with(['/', '.'])
@@ -160,7 +160,7 @@ fn under(path: &Path, base: &Path) -> Option<PathBuf> {
 /// Where the folder `cwd` of a chat on this machine (home `home`) goes on a target whose home
 /// is `target_home`; `checkout` is its git checkout, if it is in one. `target_cwd` (`--cwd`)
 /// names the folder there outright.
-pub(crate) fn plan_folder(
+pub fn plan_folder(
     cwd: &Path,
     home: &Path,
     checkout: Option<&Checkout>,
@@ -229,7 +229,7 @@ pub(crate) fn plan_folder(
 /// plain folder whose files go with it (`files_go`). A folder `--cwd` names (`named`) is
 /// whatever it is there; uncommitted changes left behind may hold the settings or MCP config the
 /// record was made from; a plain folder made empty has none of it. Those record anew there.
-pub(crate) fn same_folder(folder: &Folder, named: bool, files_go: bool, changes_go: bool) -> bool {
+pub fn same_folder(folder: &Folder, named: bool, files_go: bool, changes_go: bool) -> bool {
     match folder {
         _ if named => false,
         Folder::Plain { .. } => files_go,

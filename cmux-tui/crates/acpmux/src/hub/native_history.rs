@@ -264,7 +264,7 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
     let _turn = READS.acquire().await.map_err(|e| RpcError::internal(e.to_string()))?;
     let session = session.clone();
     let hub = hub.clone();
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         let mut input = std::fs::File::open(&file).map_err(|_| stale())?;
         let mut hop: Option<chain::Hop> = None;
         let mark = match mark {
@@ -357,7 +357,7 @@ async fn which_transcript(
             return Err(stale());
         };
         let id = chained.id.clone();
-        let file = tokio::task::spawn_blocking(move || crate::adopt::find_claude(&home, &id))
+        let file = crate::heap_future::spawn_blocking(move || crate::adopt::find_claude(&home, &id))
             .await
             .ok()
             .flatten()
@@ -387,7 +387,7 @@ async fn which_transcript(
         let ids: Vec<String> = meta.previous_agent_session_ids.iter().rev().cloned().collect();
         let wanted = mark.clone();
         let found =
-            tokio::task::spawn_blocking(move || chain::seeded_by_mark(&home, &ids, &wanted))
+            crate::heap_future::spawn_blocking(move || chain::seeded_by_mark(&home, &ids, &wanted))
                 .await
                 .ok()
                 .flatten();
@@ -408,7 +408,7 @@ async fn transcript(hub: &Arc<Hub>, session: &Session) -> Option<PathBuf> {
     }
     let id = meta.agent_session_id.clone().filter(|id| super::subagent_transcript::plain_id(id))?;
     let home = super::subagent_transcript::claude_home(hub, &meta).await?;
-    tokio::task::spawn_blocking(move || crate::adopt::find_claude(&home, &id)).await.ok().flatten()
+    crate::heap_future::spawn_blocking(move || crate::adopt::find_claude(&home, &id)).await.ok().flatten()
 }
 
 #[cfg(test)]

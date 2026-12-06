@@ -175,7 +175,7 @@ impl Hub {
             let kept = IN_MEMORY.lock().unwrap_or_else(|e| e.into_inner());
             return kept.get(&session.id).cloned().unwrap_or_default();
         };
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             let turn = turn(&folder);
             let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
             read(&folder)
@@ -227,7 +227,7 @@ impl Hub {
             kept.insert(session.id.clone(), merged);
             return Ok(held);
         };
-        let written = tokio::task::spawn_blocking(move || {
+        let written = crate::heap_future::spawn_blocking(move || {
             let turn = turn(&folder);
             let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
             write(&folder, &chips)

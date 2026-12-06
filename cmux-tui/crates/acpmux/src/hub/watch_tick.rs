@@ -235,7 +235,7 @@ async fn run(state: Arc<State>) {
         let weak = Arc::downgrade(&state);
         #[cfg(test)]
         super::idle_cost::blocking();
-        let checked = tokio::task::spawn_blocking(move || {
+        let checked = crate::heap_future::spawn_blocking(move || {
             if start {
                 held = Events::start(weak);
             }

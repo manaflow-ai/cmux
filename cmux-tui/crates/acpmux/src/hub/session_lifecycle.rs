@@ -393,7 +393,7 @@ impl Hub {
     /// so a person can run one by hand).
     pub async fn lifecycle_now(self: &Arc<Self>, req: LifecycleRequest) -> Result<Value, RpcError> {
         let hub = self.clone();
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             let idle = settings_doc()
                 .as_ref()
                 .map_or(std::time::Duration::from_secs(DEFAULT_HOURS * 3600), idle_hours);
@@ -419,7 +419,7 @@ impl Hub {
             let mut wait = FIRST_PASS_AFTER;
             loop {
                 settings.borrow_and_update();
-                let on = tokio::task::spawn_blocking(|| idle_after_now().is_some());
+                let on = crate::heap_future::spawn_blocking(|| idle_after_now().is_some());
                 if !on.await.unwrap_or(false) {
                     if settings.changed().await.is_err() {
                         return;
@@ -442,7 +442,7 @@ impl Hub {
                 if hub.shutting_down() {
                     return;
                 }
-                let pass = tokio::task::spawn_blocking(move || {
+                let pass = crate::heap_future::spawn_blocking(move || {
                     if let Some(idle) = idle_after_now() {
                         let log = crate::config::home().join(LOG);
                         hub.lifecycle_pass(idle, false, Some(&log));
@@ -470,7 +470,7 @@ impl Hub {
         let unarchived = self.set_archived(&session, false, false)? || deleted;
         let hub = self.clone();
         let chat = session.clone();
-        let rehydrated = tokio::task::spawn_blocking(move || hub.rehydrate_chat(&chat))
+        let rehydrated = crate::heap_future::spawn_blocking(move || hub.rehydrate_chat(&chat))
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
             .map_err(|e| RpcError::internal(format!("{e:#}")))?;

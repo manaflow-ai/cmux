@@ -472,7 +472,7 @@ impl Client {
         guard: tokio::sync::OwnedMutexGuard<()>,
     ) -> Result<String, Failure> {
         let client_id = self.endpoints.client_id.clone();
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             let _guard = guard;
             save(&places, reauth, &client_id, sign_in, reject_existing)
         })

@@ -149,7 +149,7 @@ fn aside_path(dir: &Path, label: &str) -> Result<PathBuf, String> {
 
 /// Removes a folder this import made, when what came after it failed. Best effort.
 pub(super) async fn discard(dir: PathBuf) {
-    let _ = tokio::task::spawn_blocking(move || home_fs::remove_dir_all(&dir)).await;
+    let _ = crate::heap_future::spawn_blocking(move || home_fs::remove_dir_all(&dir)).await;
 }
 
 /// A folder for a chat started in the Cloud: `remote` cloned at `branch`, or at the remote's

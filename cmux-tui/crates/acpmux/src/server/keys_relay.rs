@@ -299,7 +299,7 @@ pub(super) async fn mint(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
                 ));
             }
             let argv = ask.argv(&machine);
-            let answer = tokio::task::spawn_blocking(move || run_cli(&argv))
+            let answer = crate::heap_future::spawn_blocking(move || run_cli(&argv))
                 .await
                 .map_err(|e| RpcError::internal(format!("the mint stopped: {e}")))??;
             reply(&answer).ok_or_else(|| {

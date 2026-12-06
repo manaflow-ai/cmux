@@ -1308,7 +1308,10 @@ impl Hub {
         // resumes the same agent session, and run the prompt once more.
         // A fallback that cannot start now takes no turn: `(profile, why)`.
         let mut unstartable = None;
-        if let Err(e) = &result {
+        if result.is_err() {
+            crate::heap_future::heap(|| async {
+                let Err(e) = result.clone() else { return };
+                let e = &e;
             // A pool launcher that dies on the prompt (its proxy is down)
             // moves the session too, not only a usage or auth limit.
             // A stopped session's agent closed because of the stop: no failover starts it again.
@@ -1532,6 +1535,8 @@ impl Hub {
                     }
                 }
             }
+            })
+            .await;
         }
         if let Some((to, why)) = unstartable
             && let Err(e) = &result

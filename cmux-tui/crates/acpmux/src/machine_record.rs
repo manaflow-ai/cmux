@@ -12,16 +12,16 @@ use crate::host_fingerprint;
 
 pub const CONSENT_REQUIRED: &str = "consent_required";
 
-pub(crate) const CREDENTIAL_FILE: &str = "machine-credential.json";
+pub const CREDENTIAL_FILE: &str = "machine-credential.json";
 static CONSENT_HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// A hand later switches config::home to its private agent daemon. Consent
 /// continues to belong to the physical machine's original enrolled state.
-pub(crate) fn retain_machine_consent_home() {
+pub fn retain_machine_consent_home() {
     let _ = CONSENT_HOME.set(crate::config::home());
 }
 
-pub(crate) fn consent_home() -> PathBuf {
+pub fn consent_home() -> PathBuf {
     CONSENT_HOME.get().cloned().unwrap_or_else(state_dir)
 }
 
@@ -81,7 +81,7 @@ pub struct MachineCredential {
 /// every sender they stamp. None when the record in `home` is missing, unreadable, revoked, a
 /// copy (marked, or joined on a box whose fingerprint is not `current`), took the default name,
 /// or names nothing a session name may be.
-pub(crate) fn joined_name_at(home: &std::path::Path, current: Option<&str>) -> Option<String> {
+pub fn joined_name_at(home: &std::path::Path, current: Option<&str>) -> Option<String> {
     let record = load_at(home).ok().flatten()?;
     let joined = record.host_fingerprint.as_deref();
     let other_box = joined.zip(current).is_some_and(|(joined, here)| joined != here);
@@ -91,7 +91,7 @@ pub(crate) fn joined_name_at(home: &std::path::Path, current: Option<&str>) -> O
 }
 
 /// A hub-supplied id the store keeps: non-empty, one line, and no secret-shaped text.
-pub(crate) fn safe_id(value: &str) -> Option<String> {
+pub fn safe_id(value: &str) -> Option<String> {
     Some(value)
         .filter(|s| {
             !s.is_empty()
@@ -186,7 +186,7 @@ pub fn signed_in_machines_granted(consent: &Value, account: Option<&str>) -> boo
 }
 
 /// Every consent surface the person can grant on this machine.
-pub(crate) fn is_consent_surface(surface: &str) -> bool {
+pub fn is_consent_surface(surface: &str) -> bool {
     matches!(surface, "screen" | "control" | SIGNED_IN_MACHINES)
 }
 
@@ -198,13 +198,13 @@ pub enum ConsentState {
     Granted,
 }
 
-pub(crate) fn state_dir() -> PathBuf {
+pub fn state_dir() -> PathBuf {
     crate::config::home()
 }
 
 /// What `record`, read from `home`, is to the box whose fingerprint is `current`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CopyState {
+pub enum CopyState {
     /// Joined here, or nothing to compare (no fingerprint on the record or this box).
     Own,
     /// Copied from another box and settled on this one: marked `cloned` here, the node key
@@ -217,7 +217,7 @@ pub(crate) enum CopyState {
 
 /// Whether `stamp`, a box fingerprint recorded in `home`, names another box than `current`. A
 /// missing stamp or a box with no fingerprint compares nothing.
-pub(crate) fn other_box(
+pub fn other_box(
     home: &std::path::Path,
     stamp: Option<&str>,
     current: Option<&str>,
@@ -225,7 +225,7 @@ pub(crate) fn other_box(
     matches!((stamp, current), (Some(then), Some(here)) if !host_fingerprint::same_box(home, then, here))
 }
 
-pub(crate) fn copy_state(
+pub fn copy_state(
     home: &std::path::Path,
     record: &MachineCredential,
     current: Option<&str>,
@@ -250,7 +250,7 @@ pub(crate) fn copy_state(
 /// another box makes the home a copy not settled here, whatever the record says: the node key
 /// beside it is that box's. Every caller that decides "copied home" goes through it
 /// ([`copied_here`], [`copied_at`], [`node_key_copied_at`], `host join`'s set-aside).
-pub(crate) fn home_copy_state(
+pub fn home_copy_state(
     home: &std::path::Path,
     record: Option<&MachineCredential>,
     current: Option<&str>,
@@ -273,7 +273,7 @@ pub(crate) fn home_copy_state(
 /// ([`settle_clone_at`]), so a record still unsettled when read again after the key means that
 /// key is the copy's. A `host join` or a settled start may replace it meanwhile with this box's
 /// own (registered) key, which is never marked.
-pub(crate) fn settle_evidence(
+pub fn settle_evidence(
     home: &std::path::Path,
     record: Option<&MachineCredential>,
     current: Option<&str>,
@@ -304,7 +304,7 @@ pub(crate) fn settle_evidence(
 /// (`mesh_node_key::record_copied_key`, which keeps every key it was ever told). A `machine
 /// leave` may delete this record right after, and the key may stay (the cmux link adopted
 /// it); the record keeps every later holder, the link included, from serving that key here.
-pub(crate) fn copied_here(
+pub fn copied_here(
     home: &std::path::Path,
     record: &MachineCredential,
     current: Option<&str>,
@@ -316,7 +316,7 @@ pub(crate) fn copied_here(
 /// settled here (found live, and recorded), or the key is one recorded as copied
 /// (`mesh_node_key::serves_copied_key`, which outlives the record). A home settled here (its
 /// own fresh key) is not. What the cmux link asks before it adopts or serves the key.
-pub(crate) fn node_key_copied_at(home: &std::path::Path) -> bool {
+pub fn node_key_copied_at(home: &std::path::Path) -> bool {
     let current = host_fingerprint::current();
     let record = load_at(home).ok().flatten();
     settle_evidence(home, record.as_ref(), current.as_deref()) == CopyState::Unsettled
@@ -326,7 +326,7 @@ pub(crate) fn node_key_copied_at(home: &std::path::Path) -> bool {
 /// Whether `home`'s machine record provably belongs to this box: live, made (or settled) on a
 /// box with a fingerprint, that box this one, and no evidence of a copy
 /// (`home_copy_state`). A box that names no machine proves nothing.
-pub(crate) fn record_own_here(home: &std::path::Path) -> bool {
+pub fn record_own_here(home: &std::path::Path) -> bool {
     let Some(current) = host_fingerprint::current() else { return false };
     let Some(record) = load_at(home).ok().flatten() else { return false };
     let stamped =
@@ -339,7 +339,7 @@ pub(crate) fn record_own_here(home: &std::path::Path) -> bool {
 /// Whether the node key in acpmux home `home` is provably this box's own
 /// (`mesh_node_key::node_key_own_here`): the record is live and joined or settled on this
 /// box, nothing shows a copy, and the key is not one recorded as copied.
-pub(crate) fn node_key_own_at(home: &std::path::Path) -> bool {
+pub fn node_key_own_at(home: &std::path::Path) -> bool {
     let current = host_fingerprint::current();
     let Some(record) = load_at(home).ok().flatten() else { return false };
     !record.revoked
@@ -347,7 +347,7 @@ pub(crate) fn node_key_own_at(home: &std::path::Path) -> bool {
         && !crate::mesh_node_key::serves_copied_key(home)
 }
 
-pub(crate) fn load() -> Result<Option<MachineCredential>> {
+pub fn load() -> Result<Option<MachineCredential>> {
     load_at(&state_dir())
 }
 
@@ -355,20 +355,20 @@ pub(crate) fn load() -> Result<Option<MachineCredential>> {
 /// sends it only as the bearer of its own hub request.
 ///
 /// A record copied from another box is no credential of this one: None, as if not joined.
-pub(crate) fn machine_credential() -> Result<Option<MachineCredential>> {
+pub fn machine_credential() -> Result<Option<MachineCredential>> {
     let current = host_fingerprint::current();
     Ok(load()?.filter(|record| !copied_here(&state_dir(), record, current.as_deref())))
 }
 
 /// The person this machine recorded at join, for `controlFrom`'s `sameUser` entry. None when
 /// the machine is not joined, is revoked, or recorded no person.
-pub(crate) fn machine_user_id() -> Option<String> {
+pub fn machine_user_id() -> Option<String> {
     // A copy of another box's join speaks for nobody here.
     let record = machine_credential().ok().flatten()?;
     (!record.revoked).then_some(record.user_id?).and_then(|user| safe_id(&user))
 }
 
-pub(crate) fn load_at(home: &std::path::Path) -> Result<Option<MachineCredential>> {
+pub fn load_at(home: &std::path::Path) -> Result<Option<MachineCredential>> {
     let path = home.join(CREDENTIAL_FILE);
     match std::fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -380,7 +380,7 @@ pub(crate) fn load_at(home: &std::path::Path) -> Result<Option<MachineCredential
     Ok(Some(serde_json::from_slice(&bytes).context("read machine credential")?))
 }
 
-pub(crate) fn authority() -> Result<crate::machine_consent::Authority> {
+pub fn authority() -> Result<crate::machine_consent::Authority> {
     crate::machine_consent::Authority::current(consent_home())
 }
 
@@ -388,12 +388,12 @@ pub(crate) fn authority() -> Result<crate::machine_consent::Authority> {
 /// tool, a login shell) shares the lock's open file description from its fork until its exec,
 /// so closing this descriptor alone would leave the lock held until then, and the next
 /// nonblocking take would fail as if another holder were still at work.
-pub(crate) struct HeldLock(pub(crate) std::fs::File);
+pub struct HeldLock(pub std::fs::File);
 
 impl HeldLock {
     /// Takes `file`'s exclusive lock without waiting (`flock` on Unix, `LockFileEx` on Windows);
     /// `busy` is the error when another holder has it.
-    pub(crate) fn take(file: std::fs::File, busy: &'static str) -> Result<Self> {
+    pub fn take(file: std::fs::File, busy: &'static str) -> Result<Self> {
         match file.try_lock() {
             Ok(()) => Ok(HeldLock(file)),
             Err(std::fs::TryLockError::WouldBlock) => Err(anyhow::anyhow!(busy)),
@@ -408,7 +408,7 @@ impl Drop for HeldLock {
     }
 }
 
-pub(crate) fn consent_status() -> Value {
+pub fn consent_status() -> Value {
     authority().map(|authority| authority.status()).unwrap_or_else(
         |_| json!({"consentRequired":true,"consent":Consent::default(),"lastRefusal":null}),
     )
@@ -475,7 +475,7 @@ pub fn require_joined_consent_from(surface: &str, requester: Requester) -> Resul
     Err(anyhow!(CONSENT_REQUIRED))
 }
 
-pub(crate) fn record_consent_refusal(surface: &str) -> Result<()> {
+pub fn record_consent_refusal(surface: &str) -> Result<()> {
     authority()?.refused(surface)
 }
 
@@ -484,26 +484,26 @@ pub(crate) fn record_consent_refusal(surface: &str) -> Result<()> {
 /// enrollment). Such a join is the person's consent for their other machines' workspace
 /// circuits (`session_service`), as it is for screen sharing.
 #[cfg(feature = "hub-carrier")]
-pub(crate) fn joined_from_another_device() -> bool {
+pub fn joined_from_another_device() -> bool {
     machine_credential().ok().flatten().is_some_and(|record| {
         !record.revoked && record.joined_by.as_deref() != Some(JOINED_BY_SIGN_IN)
     })
 }
 
 /// `joined_by` of a join signing in made.
-pub(crate) const JOINED_BY_SIGN_IN: &str = "sign-in";
+pub const JOINED_BY_SIGN_IN: &str = "sign-in";
 
 /// The pending join's file (`cli::cloud_join::recovery`), read here for its fingerprint only.
-pub(crate) mod recovery {
+pub mod recovery {
     use std::path::Path;
 
-    pub(crate) const FILE: &str = "machine-join.pending.json";
+    pub const FILE: &str = "machine-join.pending.json";
 
     /// The box a join pending in `home` was proposed on: `None` when there is none (or it cannot be
     /// read: `cloud_join::recovery`'s `read` refuses it before it is used), `Some(None)` for one an
     /// older build wrote with no fingerprint. Read for its fingerprint only, by any process that
     /// decides whether `home` was copied (`home_copy_state`).
-    pub(crate) fn pending_made_on(home: &Path) -> Option<Option<String>> {
+    pub fn pending_made_on(home: &Path) -> Option<Option<String>> {
         let file = crate::config::private_state_file(&home.join(FILE)).ok()?;
         let pending: serde_json::Value =
             serde_json::from_reader(std::io::BufReader::new(file)).ok()?;

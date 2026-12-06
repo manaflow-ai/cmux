@@ -757,7 +757,7 @@ impl Hub {
     ) -> anyhow::Result<T> {
         let (hub, session) = (self.clone(), session.clone());
         // bare blocking (daemon): owned startup, loader, probe, timer, or restore work
-        tokio::task::spawn_blocking(move || processes::trim(&session, read(&hub, &session)))
+        crate::heap_future::spawn_blocking(move || processes::trim(&session, read(&hub, &session)))
             .await
             .map_err(|e| anyhow::anyhow!("the chat's log was not read: {e}"))
     }
@@ -1558,7 +1558,7 @@ pub(super) async fn end_host_blocking(
             return false;
         }
     }
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         agent_host::terminate_unadoptable(&dir, &session_id, nonce.as_deref(), host_pid)
             .unwrap_or(false)
     })

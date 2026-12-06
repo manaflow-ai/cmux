@@ -182,7 +182,7 @@ impl Hub {
         // A request that names no model, on Claude Code: the text model the person chose
         // (`agents.titles.model`, `model_settings.rs`), else the small model as before.
         let chosen = if req.model.is_none() && recipe == Recipe::Claude {
-            tokio::task::spawn_blocking(crate::model_settings::text_model).await.ok().flatten()
+            crate::heap_future::spawn_blocking(crate::model_settings::text_model).await.ok().flatten()
         } else {
             None
         };
@@ -333,7 +333,7 @@ impl Hub {
             .map_err(|_| timed_out())?
             .map_err(|e| failed(e.to_string()))?;
         // One fixed empty cwd; this run's files in its own folder (`places.rs`).
-        let places = tokio::task::spawn_blocking(|| {
+        let places = crate::heap_future::spawn_blocking(|| {
             let places = Places::for_daemon();
             places.ensure().map(|()| places)
         })

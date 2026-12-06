@@ -533,7 +533,7 @@ impl Hub {
             });
             let read = match (root, base) {
                 (Some(root), Some(base)) => {
-                    tokio::task::spawn_blocking(move || read_change(&root, &base))
+                    crate::heap_future::spawn_blocking(move || read_change(&root, &base))
                         .await
                         .unwrap_or_else(|e| Err(e.to_string()))
                 }

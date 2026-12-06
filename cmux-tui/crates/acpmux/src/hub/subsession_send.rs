@@ -65,7 +65,7 @@ impl Hub {
         // `prompt_uploads.rs`).
         crate::attach::check_wire(&json!({"sessionId": target.id, "prompt": blocks}))?;
         let (id, web) = (target.id.clone(), Self::web_turn(caller));
-        let received = tokio::task::spawn_blocking(move || {
+        let received = crate::heap_future::spawn_blocking(move || {
             if crate::prompt_uploads::any(&blocks) {
                 crate::prompt_uploads::resolve(&id, web, &mut blocks)?;
             }

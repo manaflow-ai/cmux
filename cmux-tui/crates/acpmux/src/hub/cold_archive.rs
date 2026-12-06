@@ -199,7 +199,7 @@ impl Hub {
     ) -> Result<Value, RpcError> {
         let hub = self.clone();
         let s = session.clone();
-        let done = tokio::task::spawn_blocking(move || {
+        let done = crate::heap_future::spawn_blocking(move || {
             if archived {
                 let hosted = Self::live_host_sessions();
                 hub.cold_archive_chat(&s, None, &hosted).map(|_| ()).map_err(|why| {
@@ -392,7 +392,7 @@ impl Hub {
                 }
                 let h = hub.clone();
                 drop(hub);
-                if let Err(e) = tokio::task::spawn_blocking(move || h.settle_rehydrated()).await {
+                if let Err(e) = crate::heap_future::spawn_blocking(move || h.settle_rehydrated()).await {
                     tracing::warn!("cold archive: drop rehydrated previews: {e}");
                 }
             }

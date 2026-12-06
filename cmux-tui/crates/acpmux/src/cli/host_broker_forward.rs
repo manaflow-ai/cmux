@@ -346,7 +346,7 @@ const EARLY_BYTES: usize = 64 * 1024;
 const FIRST_BYTES_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Carry one client connection to the first owner whose pipe opens (module docs).
-pub(crate) async fn carry_any(
+pub async fn carry_any(
     mut client: UnixStream,
     owners: &Owners,
     daemon: &Path,
@@ -395,7 +395,7 @@ async fn first_bytes(client: &mut UnixStream) -> Vec<u8> {
 /// A `remote.pipe` to `owner`'s lane-gh broker on the daemon at `daemon`, past its reply line,
 /// whose stream starts with `early`, sent with the request so the daemon puts them behind the
 /// stream's OPEN.
-pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Result<UnixStream> {
+pub async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Result<UnixStream> {
     let mut stream = UnixStream::connect(daemon)
         .await
         .with_context(|| format!("this machine's daemon at {}", daemon.display()))?;

@@ -51,7 +51,7 @@ pub(super) async fn handle(
     }
     let home = dirs::home_dir().ok_or_else(|| RpcError::internal("no home directory"))?;
     let gate = hub.trust_gate();
-    let made = tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
+    let made = crate::heap_future::spawn_blocking(move || -> Result<PathBuf, String> {
         let paths = gate.or_else(crate::trust::Paths::current).ok_or("no home directory")?;
         let cwd = make(&projects_root(&home), &name)?;
         if let Err(failure) = crate::trust::set(&paths, &cwd.to_string_lossy(), "trusted") {

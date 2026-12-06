@@ -28,13 +28,13 @@ const TUI_MAX_BYTES: usize = 512 * 1024 * 1024;
 /// Where the channel's cmux-tui for this host is: its tree and the sha256 the channel file names
 /// for it, if any. Read from the R2 channel in `prepare`, before acpmux's build is chosen.
 #[derive(Debug, Clone)]
-pub(crate) struct TuiSource {
+pub struct TuiSource {
     key: String,
     listed: Option<String>,
 }
 
 impl TuiSource {
-    pub(crate) fn of(feed: &Channel, target: &str) -> TuiSource {
+    pub fn of(feed: &Channel, target: &str) -> TuiSource {
         TuiSource { key: feed.key.clone(), listed: feed.binaries.get(&name(target)).cloned() }
     }
 }
@@ -45,7 +45,7 @@ fn name(target: &str) -> String {
 
 /// What one run did with cmux-tui.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum TuiOutcome {
+pub enum TuiOutcome {
     /// No cmux-tui beside acpmux: nothing launches it, nothing is installed.
     Absent,
     /// cmux-tui is a symlink, kept.
@@ -60,7 +60,7 @@ pub(crate) enum TuiOutcome {
 }
 
 impl TuiOutcome {
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         let (outcome, message) = match self {
             TuiOutcome::Absent => ("absent", None),
             TuiOutcome::Symlink => ("symlink", None),
@@ -73,7 +73,7 @@ impl TuiOutcome {
     }
 
     /// The line `host self-update` prints, None when there is nothing to say.
-    pub(crate) fn line(&self) -> Option<String> {
+    pub fn line(&self) -> Option<String> {
         match self {
             TuiOutcome::Absent | TuiOutcome::Symlink | TuiOutcome::Current => None,
             TuiOutcome::Skipped(why) => Some(format!("cmux-tui: left as it is ({why})")),
@@ -87,7 +87,7 @@ impl TuiOutcome {
 
 /// Bring `tui` (the cmux-tui beside acpmux) to the build of `source` (the R2 channel's tree, or
 /// why it could not be read) for `target`. The caller decided acpmux's step allows it.
-pub(crate) async fn refresh(
+pub async fn refresh(
     tui: &Path,
     fetch: &dyn Fetch,
     source: &Result<TuiSource, String>,

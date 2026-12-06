@@ -189,7 +189,7 @@ async fn prepare_blocks(
     }
     if !by_reference && fits_inline(&sizes, text) {
         let paths = paths.to_vec();
-        return tokio::task::spawn_blocking(move || inline_blocks(&paths)).await?;
+        return crate::heap_future::spawn_blocking(move || inline_blocks(&paths)).await?;
     }
     // Checked before any byte is sent, so no upload is left behind for a prompt that would be
     // refused: this daemon resolves references, and a peer's chat is refused at the begin
@@ -625,7 +625,7 @@ impl Saved {
                 == Some("deadline_exceeded");
         let (hub, session) = (hub.clone(), self.session.clone());
         let (dir, owned) = (self.dir.take(), std::mem::take(&mut self.owned));
-        let _ = tokio::task::spawn_blocking(move || {
+        let _ = crate::heap_future::spawn_blocking(move || {
             let taken = accepted.is_some();
             // Whether it ran or may still run: its files stay.
             let keep = match accepted {
@@ -693,7 +693,7 @@ pub async fn held_released(hub: &Arc<crate::hub::Hub>, session: &str, prompt_id:
     let key = (session.to_owned(), prompt_id.to_owned());
     let Some(held) = held_dirs().remove(&key) else { return };
     let hub = hub.clone();
-    let _ = tokio::task::spawn_blocking(move || {
+    let _ = crate::heap_future::spawn_blocking(move || {
         if !hub.ran_prompt(&key.0, &key.1) {
             held.remove();
         }

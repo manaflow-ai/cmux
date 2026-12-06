@@ -124,7 +124,7 @@ impl Hub {
         let moved = route.clone();
         let before = route_account::home_var(&family).and_then(|var| env.get(var).cloned());
         let fam = family.clone();
-        let route_env = tokio::task::spawn_blocking(move || routes::env_for(&route, &fam, &state))
+        let route_env = crate::heap_future::spawn_blocking(move || routes::env_for(&route, &fam, &state))
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
             .map_err(|e| gated_route_error(&e, "route.spawn.env"))?;
@@ -261,7 +261,7 @@ impl Hub {
         let needs_restart = match launch {
             Some(Some(route)) => {
                 let (dir, _) = routes::places(&*self.config.read().await);
-                !tokio::task::spawn_blocking(move || {
+                !crate::heap_future::spawn_blocking(move || {
                     let Some((id, instance)) = route.split_once(':') else { return false };
                     routes::find(dir.as_deref(), id).is_ok_and(|current| {
                         current.file.credential_instance.as_deref().unwrap_or_default() == instance
@@ -429,7 +429,7 @@ impl Hub {
             let (dir, home) = routes::places(&config);
             (dir, home, profile)
         };
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             // The launch token still identifies an older local ChatGPT host when its route
             // and bindings are gone. A token without a readable deadline needs a restart.
             #[cfg(unix)]
@@ -487,7 +487,7 @@ impl Hub {
             let family = crate::config::derive_family(&meta.harness, profile);
             let state2 = state.clone();
             let found = found.clone();
-            tokio::task::spawn_blocking(move || routes::env_for(&found, &family, &state2))
+            crate::heap_future::spawn_blocking(move || routes::env_for(&found, &family, &state2))
                 .await
                 .map_err(|e| RpcError::internal(e.to_string()))?
                 .map_err(|e| route_error(&e))?;

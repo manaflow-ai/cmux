@@ -1,0 +1,25 @@
+[package]
+name = "acpmux-sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Linux remote-chain sandbox (bwrap, seccomp user-notify supervisor, outbound proxy, Seatbelt policy parser) for acpmux"
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+regex.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+thiserror = "2"
+tokio = { version = "1.52", features = ["fs", "io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+uuid = { version = "1.20", features = ["v7"] }
+wait-timeout.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "test-util"] }

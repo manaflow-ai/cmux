@@ -29,11 +29,11 @@ use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
 
 /// Runs one of the fixed scripts where the folder is, its stdin given.
-pub(crate) type Exec<'a> = &'a dyn Fn(&str, &[u8]) -> Result<RemoteOut>;
+pub type Exec<'a> = &'a dyn Fn(&str, &[u8]) -> Result<RemoteOut>;
 
 /// A checkout's uncommitted work, read against `base` (its HEAD).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Carry {
+pub struct Carry {
     pub base: String,
     /// `git diff --binary` from `base` to the working tree; empty when the final worktree matches `base`.
     pub patch: Vec<u8>,
@@ -157,7 +157,7 @@ fn failed(out: &RemoteOut, what: &str) -> anyhow::Error {
 /// checkout is on this machine, so a registry file is read for a token; on another machine it
 /// stays behind unread. The repository gains only unreferenced objects, as `git stash create`
 /// leaves; nothing the person sees changes.
-pub(crate) fn snapshot(exec: Exec<'_>, top: &Path, local: bool) -> Result<Carry> {
+pub fn snapshot(exec: Exec<'_>, top: &Path, local: bool) -> Result<Carry> {
     let top_line = top.to_string_lossy();
     if top_line.contains('\n') {
         bail!("the checkout folder's name has a line break");
@@ -325,7 +325,7 @@ fn leave_out(_top: &Path, _relative: &[u8]) -> Option<&'static str> {
 /// The target folder and base commit are plain lines, followed by a tar stream containing
 /// only `staged`, `patch`, `intent`, `intent-placeholders`, `paths` and `recovery-paths`. The candidate index is prepared under the target's
 /// index lock and published only after the worktree apply succeeds. Exit 4: different HEAD.
-pub(crate) const APPLY_SCRIPT: &str = r#"read -r d || exit 2; read -r base || exit 2
+pub const APPLY_SCRIPT: &str = r#"read -r d || exit 2; read -r base || exit 2
 top=$(git -C "$d" rev-parse --show-toplevel) || exit 2
 head=$(git -C "$top" rev-parse HEAD) || exit 2
 if [ "$head" != "$base" ]; then echo "the new worktree is at $head, not $base" >&2; exit 4; fi
@@ -559,7 +559,7 @@ if ! mv -- "$real.lock" "$real"; then
 fi"#;
 
 /// [`APPLY_SCRIPT`]'s stdin for `carry` in `folder`, framed without shell-sized variables.
-pub(crate) fn apply_input(folder: &str, carry: &Carry) -> Result<Vec<u8>> {
+pub fn apply_input(folder: &str, carry: &Carry) -> Result<Vec<u8>> {
     let mut input = format!("{folder}\n{}\n", carry.base).into_bytes();
     {
         let mut archive = tar::Builder::new(&mut input);
@@ -584,7 +584,7 @@ pub(crate) fn apply_input(folder: &str, carry: &Carry) -> Result<Vec<u8>> {
 
 /// The base a carry was read against must be the commit the move pushed: one that moved on
 /// between the two would apply the patch to the wrong tree.
-pub(crate) fn check_base(carry: &Carry, pushed: &str) -> Result<()> {
+pub fn check_base(carry: &Carry, pushed: &str) -> Result<()> {
     if carry.base != pushed {
         return Err(anyhow!(
             "the checkout moved from {pushed} to {} while it was read: move it again",

@@ -65,7 +65,7 @@ async fn deliver(
 /// acked and could not deliver.
 async fn deliver_owed(hub: &Arc<Hub>, session: &Arc<Session>) -> Result<(), String> {
     let (reader, chat) = (hub.clone(), session.clone());
-    let owed = tokio::task::spawn_blocking(move || reader.auto_inbox_owed(&chat))
+    let owed = crate::heap_future::spawn_blocking(move || reader.auto_inbox_owed(&chat))
         .await
         .map_err(|error| error.to_string())?;
     for (id, text) in owed {
@@ -89,7 +89,7 @@ pub(super) async fn drain<C: AutoCloud + 'static>(
         let messages = ctx.cloud.inbox(id, after).await.map_err(|error| error.to_string())?;
         let Some(through) = messages.iter().map(|message| message.n).max() else { break };
         let (hub, chat, page) = (ctx.hub.clone(), session.clone(), messages);
-        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        crate::heap_future::spawn_blocking(move || -> anyhow::Result<()> {
             let logged = hub.auto_inbox_logged(&chat);
             for message in &page {
                 let held = logged.iter().any(|(id, _)| *id == message.id);

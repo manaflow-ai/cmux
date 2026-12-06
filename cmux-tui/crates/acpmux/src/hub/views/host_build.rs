@@ -19,18 +19,18 @@ use crate::hub::*;
 
 /// Whether a host on `host_build` runs another build than the daemon's (`daemon`, `build()`).
 /// No host (none live, an agent the daemon runs as its own child): false.
-pub(crate) fn host_build_differs(host_build: Option<&str>, daemon: &str) -> bool {
+pub fn host_build_differs(host_build: Option<&str>, daemon: &str) -> bool {
     host_build.is_some_and(|host| host != daemon)
 }
 
 /// The build `session`'s live agent host runs, from the host record. None without one, and while
 /// a start or stop holds the child's slot: a summary never waits on it.
-pub(crate) fn live_host_build(session: &Session) -> Option<String> {
+pub fn live_host_build(session: &Session) -> Option<String> {
     session.child.try_lock().ok()?.as_ref()?.host_build()
 }
 
 /// `acpmux session info`'s line for a summary whose host is on another build.
-pub(crate) fn other_build_host_line(summary: &Value) -> Option<String> {
+pub fn other_build_host_line(summary: &Value) -> Option<String> {
     if summary.get("hostBuildDiffers").and_then(Value::as_bool) != Some(true) {
         return None;
     }
@@ -41,7 +41,7 @@ pub(crate) fn other_build_host_line(summary: &Value) -> Option<String> {
 }
 
 /// `acpmux daemon status`'s line for its `hostsOnOtherBuilds`, when any is.
-pub(crate) fn other_build_hosts_line(status: &Value) -> Option<String> {
+pub fn other_build_hosts_line(status: &Value) -> Option<String> {
     let n = status.get("hostsOnOtherBuilds").and_then(Value::as_u64).filter(|n| *n > 0)?;
     let hosts = if n == 1 { "live host" } else { "live hosts" };
     Some(format!("hosts:    {n} {hosts} on another build than the daemon's"))

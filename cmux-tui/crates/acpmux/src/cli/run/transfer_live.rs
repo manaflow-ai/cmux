@@ -28,7 +28,7 @@
 
 use super::*;
 #[path = "move_levels.rs"]
-pub(crate) mod move_levels;
+pub mod move_levels;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -64,7 +64,7 @@ pub(super) const WHOLE_FREEZE_LIMIT: u64 = 256 << 20;
 
 /// What a move's copy may do and where its progress goes.
 #[derive(Clone, Default)]
-pub(crate) struct Live {
+pub struct Live {
     /// Stop a copy whose estimate is past this (`SLOW`); `None`: no bound.
     pub max_copy: Option<Duration>,
     /// Where the target is, for the progress line (`lane-vm-7`).
@@ -401,7 +401,7 @@ fn mb(bytes: u64) -> String {
 }
 
 /// `2h 05m`, `14m 03s`, `9s`.
-pub(crate) fn duration_text(secs: f64) -> String {
+pub fn duration_text(secs: f64) -> String {
     let s = secs.max(0.0).round() as u64;
     match (s / 3600, (s % 3600) / 60, s % 60) {
         (0, 0, s) => format!("{s}s"),
@@ -412,7 +412,7 @@ pub(crate) fn duration_text(secs: f64) -> String {
 
 /// One line for a progress report: `pre-copy round 1 to HOST: 120.3 MB of 6.80 GB (wire 12.1 MB,
 /// 1.0 MB/s), about 1h 52m left`.
-pub(crate) fn progress_text(r: &Value) -> String {
+pub fn progress_text(r: &Value) -> String {
     let n = |k: &str| r.get(k).and_then(Value::as_u64).unwrap_or(0);
     let phase = r.get("phase").and_then(Value::as_str).unwrap_or("?");
     let target = r.get("target").and_then(Value::as_str).filter(|t| !t.is_empty());
@@ -443,7 +443,7 @@ pub(crate) fn progress_text(r: &Value) -> String {
 
 /// `session info`'s `move:` line for a move whose target has not said whether it took the
 /// chat (`moveUndecided`): since when, and once the chat is offered back, how to take it.
-pub(crate) fn move_undecided_line(info: &Value, now_ms: u64) -> Option<String> {
+pub fn move_undecided_line(info: &Value, now_ms: u64) -> Option<String> {
     let u = info.get("moveUndecided").filter(|u| u.is_object())?;
     let since = u.get("since").and_then(Value::as_u64)?;
     let ago = duration_text(now_ms.saturating_sub(since) as f64 / 1000.0);
@@ -459,7 +459,7 @@ pub(crate) fn move_undecided_line(info: &Value, now_ms: u64) -> Option<String> {
 }
 
 /// `session info`'s `move:` line, while a move of the chat reports.
-pub(crate) fn move_progress_line(info: &Value) -> Option<String> {
+pub fn move_progress_line(info: &Value) -> Option<String> {
     let r = info.get("moveProgress").filter(|r| r.is_object())?;
     Some(format!("move:      {}", progress_text(r)))
 }

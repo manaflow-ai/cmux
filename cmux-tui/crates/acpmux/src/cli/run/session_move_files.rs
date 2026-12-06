@@ -14,12 +14,12 @@
 use super::*;
 
 /// The most a packed folder may be (compressed bytes) to travel inside a move.
-pub(crate) const MAX_BYTES: u64 = 64 << 20;
+pub const MAX_BYTES: u64 = 64 << 20;
 
 /// Reads the folder (line 1) and the byte bound (line 2) from stdin. Prints `missing` when the
 /// folder is not there, `big N` when its pack passed the bound (N = max+1, the most it wrote), else `ok N` then the
 /// pack in base64. Notes for the person go on stderr with the `acpmux move: ` prefix.
-pub(crate) const PACK_SCRIPT: &str = r#"read -r d || exit 2; read -r max || exit 2
+pub const PACK_SCRIPT: &str = r#"read -r d || exit 2; read -r max || exit 2
 case "$d" in /*) ;; *) exit 2;; esac
 if [ ! -d "$d" ]; then echo missing; exit 0; fi
 cd -- "$d" || exit 2
@@ -45,7 +45,7 @@ echo"#;
 
 /// Unpacks a pack on the target: the folder on line 1, then the `tar.gz` bytes. Prints the
 /// folder's real path (a new one beside it when it already holds anything).
-pub(crate) const UNPACK_SCRIPT: &str = r#"read -r d || exit 2
+pub const UNPACK_SCRIPT: &str = r#"read -r d || exit 2
 case "$d" in /*) ;; *) exit 2;; esac
 if [ -e "$d" ] && [ -n "$(ls -A -- "$d" 2>/dev/null)" ]; then
   d=$(mktemp -d "$d.moved.XXXXXX") || exit 1
@@ -61,7 +61,7 @@ cd -- "$d" && pwd -P"#;
 
 /// What [`pack_folder`] read.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Packed {
+pub enum Packed {
     /// The folder is not on the source: only its path moves, as before.
     Missing,
     /// The pack is this many bytes, over the bound; nothing is carried.
@@ -71,7 +71,7 @@ pub(crate) enum Packed {
 }
 
 /// [`PACK_SCRIPT`] on the source (this machine, or the ssh host `ssh`) for `dir`.
-pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
+pub fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     use base64::Engine as _;
     let input = format!("{}\n{MAX_BYTES}\n", dir.display());
     let out = match ssh {
@@ -106,14 +106,14 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
 }
 
 /// [`UNPACK_SCRIPT`] on the ssh host `host` (this machine when empty); the folder there.
-pub(crate) fn unpack_folder(host: &str, cwd: &str, pack: &[u8]) -> Result<String> {
+pub fn unpack_folder(host: &str, cwd: &str, pack: &[u8]) -> Result<String> {
     unpack_with(UNPACK_SCRIPT, host, cwd, pack)
 }
 
 /// Unpacks a pack into the folder the move was told to use (`--cwd`): the chat's files and
 /// their uncommitted edits land in it, over what a seed or an earlier, cancelled try put there.
 /// Nothing in it is deleted.
-pub(crate) const UNPACK_INTO_SCRIPT: &str = r#"read -r d || exit 2
+pub const UNPACK_INTO_SCRIPT: &str = r#"read -r d || exit 2
 case "$d" in /*) ;; *) exit 2;; esac
 mkdir -p -- "$d" || exit 1
 b=$(mktemp) || exit 1
@@ -123,7 +123,7 @@ tar -xzf "$b" -C "$d" || exit 1
 cd -- "$d" && pwd -P"#;
 
 /// [`unpack_folder`] into the named folder `cwd` itself ([`UNPACK_INTO_SCRIPT`]).
-pub(crate) fn unpack_into(host: &str, cwd: &str, pack: &[u8]) -> Result<String> {
+pub fn unpack_into(host: &str, cwd: &str, pack: &[u8]) -> Result<String> {
     unpack_with(UNPACK_INTO_SCRIPT, host, cwd, pack)
 }
 

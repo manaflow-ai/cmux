@@ -8,7 +8,7 @@ const FOODS: &[&str] = &[
     "Miso", "Mochi", "Nori", "Olive", "Peach", "Pear", "Pepper", "Plum", "Sage", "Tofu", "Yuzu",
 ];
 
-pub(crate) fn valid(handle: &str) -> bool {
+pub fn valid(handle: &str) -> bool {
     (2..=24).contains(&handle.len())
         && handle.starts_with(|c: char| c.is_ascii_alphabetic())
         && handle.ends_with(|c: char| c.is_ascii_alphanumeric())
@@ -32,16 +32,16 @@ fn default_parts(id: &str) -> (usize, Cow<'_, str>) {
     (usize::from(food) % FOODS.len(), Cow::Owned(format!("{tail:012x}")))
 }
 
-pub(crate) fn default_handle(id: &str) -> String {
+pub fn default_handle(id: &str) -> String {
     let (food, tail) = default_parts(id);
     format!("{}-{}", FOODS.get(food).copied().unwrap_or_default(), tail.to_ascii_lowercase())
 }
 
-pub(crate) fn display<'a>(handle: Option<&'a str>, id: &str) -> Cow<'a, str> {
+pub fn display<'a>(handle: Option<&'a str>, id: &str) -> Cow<'a, str> {
     handle.filter(|h| valid(h)).map_or_else(|| Cow::Owned(default_handle(id)), Cow::Borrowed)
 }
 
-pub(crate) fn matches(value: Option<&str>, id: &str, key: &str) -> bool {
+pub fn matches(value: Option<&str>, id: &str, key: &str) -> bool {
     if let Some(handle) = value.filter(|h| valid(h)) {
         return handle.eq_ignore_ascii_case(key);
     }
@@ -57,7 +57,7 @@ pub(crate) fn matches(value: Option<&str>, id: &str, key: &str) -> bool {
 /// A `session.alias` tag as people say it: the lane-gh broker writes its spaces as `+`
 /// ("Logan+dot+chats-going-blank"), and `acpmux ls` prints it with spaces again
 /// (`cli/ls_table.rs` `alias`), so a key typed from that listing finds it (`hub/key_route.rs`).
-pub(crate) fn spoken_alias(raw: &str) -> Cow<'_, str> {
+pub fn spoken_alias(raw: &str) -> Cow<'_, str> {
     let raw = raw.trim();
     if raw.contains('+') && !raw.contains(char::is_whitespace) {
         Cow::Owned(raw.replace('+', " "))
@@ -68,7 +68,7 @@ pub(crate) fn spoken_alias(raw: &str) -> Cow<'_, str> {
 
 /// Whether `shown`, a cell `acpmux ls` printed (`cli/output.rs` `short`: runs of space as one,
 /// cut short with `…`), shows `value`: the whole of it in any case, or its start when cut.
-pub(crate) fn shown_matches(shown: &str, value: &str) -> bool {
+pub fn shown_matches(shown: &str, value: &str) -> bool {
     let lower = |s: &str| {
         s.split_whitespace()
             .collect::<Vec<_>>()

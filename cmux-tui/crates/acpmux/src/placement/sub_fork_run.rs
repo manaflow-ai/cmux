@@ -282,7 +282,7 @@ impl Harness for AcpmuxHarness {
             out(Frame::Out(l));
         }
         // Its stdout ended, so it is exiting: the wait is short, off the runtime's workers.
-        let status = tokio::task::spawn_blocking(move || child.wait())
+        let status = crate::heap_future::spawn_blocking(move || child.wait())
             .await
             .map_err(|e| format!("acpmux send: {e}"))?
             .map_err(|e| format!("acpmux send: {e}"))?;
@@ -440,7 +440,7 @@ impl ForkLink for CloudLink {
 
 /// `cmd`'s output, waited for off the runtime's workers.
 async fn output(mut cmd: cmux_process::Command) -> std::io::Result<cmux_process::Output> {
-    tokio::task::spawn_blocking(move || cmd.output()).await.map_err(std::io::Error::other)?
+    crate::heap_future::spawn_blocking(move || cmd.output()).await.map_err(std::io::Error::other)?
 }
 
 /// A reader that keeps its process alive (and kills it when dropped).

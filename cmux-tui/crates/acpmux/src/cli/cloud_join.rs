@@ -7,19 +7,19 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 mod enroll;
-pub(crate) use crate::host_fingerprint;
+pub use crate::host_fingerprint;
 mod leave;
 mod recovery;
 mod self_capabilities;
 mod sent_credential;
 mod to_revoke;
 
-pub(crate) use enroll::{
+pub use enroll::{
     EnrollOutcome, EnrollRequest, JOINED_BY_SIGN_IN, LeaveOutcome, enroll_self,
     finish_leave_at_start, leave_if_auto, leave_pending, mint_join_token, record_leave_intent,
     relay_may_start,
 };
-pub(crate) use self_capabilities::{
+pub use self_capabilities::{
     state_after_leave as state_capabilities_after_leave,
     state_at_start as state_capabilities_at_start,
     state_on_reconnect as state_capabilities_on_reconnect,
@@ -27,7 +27,7 @@ pub(crate) use self_capabilities::{
 
 // The join record and the consent gate live in `crate::machine_record`, which lower modules
 // read; these keep their `cli::cloud_join` paths.
-pub(crate) use crate::machine_record::authority;
+pub use crate::machine_record::authority;
 #[cfg(test)]
 use crate::machine_record::home_copy_state;
 pub(super) use crate::machine_record::load_at;
@@ -39,7 +39,7 @@ use crate::machine_record::{
     CREDENTIAL_FILE, CopyState, consent_home, copied_here, copy_state, load, other_box,
     settle_evidence, state_dir,
 };
-pub(crate) use crate::machine_record::{
+pub use crate::machine_record::{
     HeldLock, consent_status, is_consent_surface, machine_credential, machine_user_id,
     node_key_copied_at, record_consent_refusal, safe_id,
 };
@@ -53,7 +53,7 @@ const MAX_TOKEN_BYTES: usize = 512;
 
 /// The capability that says this machine's acpmux runs the vault's egress proxy: the hub then
 /// gives it proxy entries' values (`GET /v1/vault/machine`), never otherwise.
-pub(crate) const VAULT_PROXY_CAPABILITY: &str = "vault.proxy.v1";
+pub const VAULT_PROXY_CAPABILITY: &str = "vault.proxy.v1";
 
 /// Whether this acpmux runs the vault's egress proxy. Every build carries it (`vault::egress`,
 /// started on the first spawn that has a proxy entry, for the daemon's life), with no switch
@@ -74,7 +74,7 @@ fn machine_capabilities() -> Vec<String> {
 /// Where a join says what it did: printed for a person (`Text`), as JSON, or nowhere
 /// (`Quiet`, the daemon's sign-in enroll, which answers its caller instead).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Report {
+pub enum Report {
     Text,
     Json,
     Quiet,
@@ -91,7 +91,7 @@ pub const CLONED_HINT: &str = "this machine's acpmux state was copied from anoth
 
 /// What the start-of-daemon clone check found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CloneCheck {
+pub enum CloneCheck {
     NotJoined,
     /// No fingerprint here (no OS identity): nothing to compare.
     Unknown,
@@ -106,7 +106,7 @@ pub(crate) enum CloneCheck {
 /// The non-secret part of a joined machine identity. The bearer credential is
 /// intentionally absent so callers cannot accidentally serialize it.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct MachineIdentity {
+pub struct MachineIdentity {
     pub machine_id: String,
     pub team_id: String,
     pub name: String,
@@ -116,7 +116,7 @@ pub(crate) struct MachineIdentity {
 
 impl MachineIdentity {
     /// Copy only the non-secret fields used by local capability reporting.
-    pub(crate) fn from_record(record: &MachineCredential) -> Self {
+    pub fn from_record(record: &MachineCredential) -> Self {
         Self {
             machine_id: record.machine_id.clone(),
             team_id: record.team_id.clone(),
@@ -190,7 +190,7 @@ fn save_at(home: &std::path::Path, record: &MachineCredential) -> Result<()> {
 /// another box is marked `cloned` and this box gets a fresh `node.wg.key`, so it never answers
 /// with the original's credential or key. The hub is not called: the original box's credential
 /// stays as it is. An older record with no fingerprint adopts this box's.
-pub(crate) fn settle_clone_at_start() -> Result<CloneCheck> {
+pub fn settle_clone_at_start() -> Result<CloneCheck> {
     settle_clone_at_start_in(&state_dir())
 }
 
@@ -250,14 +250,14 @@ pub(super) mod hooks {
 }
 
 /// Whether this home's record was joined on another box (marked or not yet marked).
-pub(crate) fn copied_from_another_box() -> bool {
+pub fn copied_from_another_box() -> bool {
     copied_from_another_box_at(&state_dir())
 }
 
 /// Whether the record in acpmux home `home` was joined on another box (marked or not yet
 /// marked): the clone check of every caller that knows which home it serves (the hub carrier,
 /// the cmux link through `mesh_node_key::home_copied`), never this process's environment.
-pub(crate) fn copied_from_another_box_at(home: &std::path::Path) -> bool {
+pub fn copied_from_another_box_at(home: &std::path::Path) -> bool {
     copied_at(home, host_fingerprint::current().as_deref())
 }
 
@@ -292,7 +292,7 @@ pub fn joined_device_at(home: &std::path::Path) -> Option<JoinedDevice> {
 }
 
 /// Owner of the active join in the specified authority's namespace.
-pub(crate) fn browser_app_owner(hub: &str) -> Option<(String, String)> {
+pub fn browser_app_owner(hub: &str) -> Option<(String, String)> {
     let record = active_join_at(&state_dir())?;
     let joined_origin = origin(Some(record.hub_origin)).ok()?;
     if joined_origin != hub {
@@ -347,7 +347,7 @@ fn copied_at(home: &std::path::Path, current: Option<&str>) -> bool {
 
 /// [`settle_clone_at_start`] in `home`, as the box whose fingerprint is `current`. The caller
 /// holds the join lock.
-pub(crate) fn settle_clone_at(home: &std::path::Path, current: Option<&str>) -> Result<CloneCheck> {
+pub fn settle_clone_at(home: &std::path::Path, current: Option<&str>) -> Result<CloneCheck> {
     let Some(mut record) = load_at(home)? else { return Ok(CloneCheck::NotJoined) };
     match copy_state(home, &record, current) {
         CopyState::Unsettled => {
@@ -503,12 +503,12 @@ fn record_user_id(token: &str, user_id: Option<String>) -> Result<()> {
 
 /// This box's joined identity. A record copied here from the box that joined it names that other
 /// box, so it is not this one's: the same check [`machine_credential`] makes.
-pub(crate) fn identity() -> Result<Option<MachineIdentity>> {
+pub fn identity() -> Result<Option<MachineIdentity>> {
     Ok(machine_credential()?.as_ref().map(MachineIdentity::from_record))
 }
 
 /// A stored hub origin, checked as `host join` checks it.
-pub(crate) fn hub_origin(value: &str) -> Result<String> {
+pub fn hub_origin(value: &str) -> Result<String> {
     origin(Some(value.to_owned()))
 }
 
@@ -520,13 +520,13 @@ pub fn access_token_user(token: &str) -> Option<String> {
 }
 
 /// `value`, else `CMUX_PLATFORM_ORIGIN`, else production, checked as `host join` checks it.
-pub(crate) fn hub_origin_or_default(value: Option<String>) -> Result<String> {
+pub fn hub_origin_or_default(value: Option<String>) -> Result<String> {
     origin(value)
 }
 
 /// The relay client reads the joined bearer in-process from the owner-only store.
 /// It never receives a command, URL or environment value containing the credential.
-pub(crate) fn read_join_credential(hub_origin: &str) -> Result<String> {
+pub fn read_join_credential(hub_origin: &str) -> Result<String> {
     let record = load()?.ok_or_else(|| anyhow!("machine credential is missing"))?;
     anyhow::ensure!(!record.revoked, "revoked: run machine add again");
     anyhow::ensure!(
@@ -544,7 +544,7 @@ pub(crate) fn read_join_credential(hub_origin: &str) -> Result<String> {
 /// At daemon start: a daemon whose own state holds a join or consent keeps the account-wide
 /// requirement. One with neither (every Windows daemon: no OS account home is read there)
 /// needs no authority, so the start never depends on it.
-pub(crate) fn retain_own_machine_consent_requirement() -> Result<()> {
+pub fn retain_own_machine_consent_requirement() -> Result<()> {
     if !super::machine_consent::has_own_requirement(&consent_home())? {
         return Ok(());
     }
@@ -557,7 +557,7 @@ fn load_consent() -> Consent {
 
 /// Held until redeem and both local writes complete. A competing installer exits
 /// without redeeming; it can safely retry after this process finishes.
-pub(crate) fn join_lock() -> Result<HeldLock> {
+pub fn join_lock() -> Result<HeldLock> {
     crate::config::private_state_dir(&state_dir())?;
     join_lock_at(&state_dir())
 }
@@ -572,7 +572,7 @@ fn join_lock_at(dir: &std::path::Path) -> Result<HeldLock> {
     HeldLock::take(file, "another machine join is in progress; retry when it finishes")
 }
 
-pub(crate) fn credential_present() -> Result<bool> {
+pub fn credential_present() -> Result<bool> {
     let current = host_fingerprint::current();
     load()
         .map(|value| {
@@ -581,7 +581,7 @@ pub(crate) fn credential_present() -> Result<bool> {
         .map_err(|e| store_error_from(e).into())
 }
 
-pub(crate) fn already_joined(replace: bool, report: Report) -> Result<bool> {
+pub fn already_joined(replace: bool, report: Report) -> Result<bool> {
     let Some(record) = load().map_err(store_error_from)? else { return Ok(false) };
     // A copy of another box's join is no join of this one: the new join line makes one.
     if replace
@@ -626,7 +626,7 @@ fn store_error() -> crate::cli::errors::AppError {
 
 /// [`store_error`] that names what failed (a path refused, a lock held, a write that did not land),
 /// so a join that stops here says why. Its cause is a local file or lock error, never a token.
-pub(crate) fn store_error_from(cause: impl std::fmt::Display) -> crate::cli::errors::AppError {
+pub fn store_error_from(cause: impl std::fmt::Display) -> crate::cli::errors::AppError {
     store_error_with(format!("local machine store unavailable: {cause:#}"))
 }
 
@@ -718,13 +718,13 @@ pub async fn leave(local_only: bool, json_out: bool) -> Result<()> {
     leave::run(local_only, json_out).await
 }
 
-pub(crate) fn join_incomplete() -> Result<bool> {
+pub fn join_incomplete() -> Result<bool> {
     Ok(recovery::pending_origin()?.is_some())
 }
 
 /// Update only the credential that made the request. A late response from an old
 /// replaced credential must never revoke or timestamp the replacement.
-pub(crate) fn record_auth_result(token: &str, revoked: bool, heartbeat: bool) -> Result<()> {
+pub fn record_auth_result(token: &str, revoked: bool, heartbeat: bool) -> Result<()> {
     record_auth_result_at(&state_dir(), token, revoked, heartbeat, crate::store::now_ms())
 }
 
@@ -769,9 +769,49 @@ fn record_auth_result_at(
     Ok(())
 }
 
+/// A heartbeat older than this means the machine has dropped off the mesh
+/// (the hub's own limit, cmux#27079).
+pub const HEARTBEAT_WITHIN_MS: u64 = 90_000;
+
 /// How old a stored heartbeat may be before a new one is written: a third of the doctor's
 /// `HEARTBEAT_WITHIN_MS`, so `host join --status` never reads a live machine as stale.
-const HEARTBEAT_PERSIST_MS: u64 = crate::cli::host_join_doctor::HEARTBEAT_WITHIN_MS / 3;
+const HEARTBEAT_PERSIST_MS: u64 = HEARTBEAT_WITHIN_MS / 3;
+
+/// Refuse to redeem a join credential into a symlinked `ACPMUX_HOME`.
+pub fn refuse_symlinked_home() -> Result<()> {
+    refuse_symlinked_home_at(&crate::config::home())
+}
+
+pub fn refuse_symlinked_home_at(home: &std::path::Path) -> Result<()> {
+    let is_link = std::fs::symlink_metadata(home).is_ok_and(|meta| meta.file_type().is_symlink());
+    if !is_link {
+        return Ok(());
+    }
+    let message = match std::fs::read_link(home) {
+        Ok(target) => {
+            let target = match home.parent() {
+                Some(parent) if target.is_relative() => parent.join(target),
+                _ => target,
+            };
+            format!(
+                "acpmux home {} is a symlink to {}; nothing was redeemed. Rerun with ACPMUX_HOME={} acpmux machine join",
+                home.display(),
+                target.display(),
+                target.display()
+            )
+        }
+        Err(_) => format!(
+            "acpmux home {} is a symlink; nothing was redeemed. Rerun with ACPMUX_HOME set to the directory it points to",
+            home.display()
+        ),
+    };
+    Err(crate::cli::errors::AppError::new(
+        crate::cli::errors::Code::Runtime,
+        "join.home_symlink",
+        message,
+    )
+    .into())
+}
 
 fn heartbeat_fresh(record: &MachineCredential, now_ms: u64) -> bool {
     record
@@ -784,7 +824,7 @@ fn heartbeat_fresh(record: &MachineCredential, now_ms: u64) -> bool {
 
 /// Records the WireGuard public key the hub now holds for `machine_id` (a rekey,
 /// `crate::machine_tunnel`). Only that machine's record changes.
-pub(crate) fn record_wg_public_key(machine_id: &str, wg_public_key: &str) -> Result<()> {
+pub fn record_wg_public_key(machine_id: &str, wg_public_key: &str) -> Result<()> {
     let _lock = join_lock()?;
     if let Some(mut record) = load()?
         && record.machine_id == machine_id
@@ -881,19 +921,19 @@ pub async fn status(hub: Option<String>, json_out: bool) -> Result<()> {
 
 /// The person-proven local daemon RPC calls this writer, and so does the CLI run under sudo as
 /// this Mac's admin (`consent_admin.rs`). A plain shell has no person key and no admin proof.
-pub(crate) fn set_consent_for_person(surface: &str, granted: bool) -> Result<Consent> {
+pub fn set_consent_for_person(surface: &str, granted: bool) -> Result<Consent> {
     authority()?.set(surface, granted)
 }
 
 /// `machine_consent_set {surface, granted: null}`: clears the person's own setting of `screen` or
 /// `control` here, so the signed grants decide again (`consent_grant.rs`). The person only.
-pub(crate) fn clear_consent_for_person(surface: &str) -> Result<Consent> {
+pub fn clear_consent_for_person(surface: &str) -> Result<Consent> {
     authority()?.set_local(surface, None, machine_user_id().as_deref())
 }
 
 /// `_acpmux/machine_consent_get`'s answer: [`consent_status_for`] plus the pinned grantors, the
 /// pending grantor ask and the last lines of the grant log (`consent_grant.rs`).
-pub(crate) fn consent_status_with_grants(
+pub fn consent_status_with_grants(
     params: &Value,
     own: Option<&super::consent_grant::OwnGrantor>,
 ) -> Value {
@@ -912,7 +952,7 @@ pub(crate) fn consent_status_with_grants(
 /// approval was admitted for (`share_host/approval.rs`: the owner's tap on their own device,
 /// signed by its device key). It holds only for the account this machine is joined as, so an
 /// approval for any other account, or a machine with no join, grants nothing.
-pub(crate) fn grant_signed_in_machines_for(account: &str) -> std::result::Result<(), String> {
+pub fn grant_signed_in_machines_for(account: &str) -> std::result::Result<(), String> {
     grant_signed_in_machines_as(account, machine_user_id().as_deref(), |user| {
         authority()?.set_as(SIGNED_IN_MACHINES, true, Some(user))?;
         Ok(())
@@ -920,7 +960,7 @@ pub(crate) fn grant_signed_in_machines_for(account: &str) -> std::result::Result
 }
 
 /// [`grant_signed_in_machines_for`], given the account this machine is joined as and the writer.
-pub(crate) fn grant_signed_in_machines_as(
+pub fn grant_signed_in_machines_as(
     account: &str,
     joined_as: Option<&str>,
     write: impl FnOnce(String) -> Result<()>,
@@ -945,7 +985,7 @@ pub fn signed_in_machines_granted_here() -> (bool, Option<String>) {
 /// for its Computer Use helper, which serves only this Mac's own sessions), a requirement only
 /// sign-in joins made gates nothing ([`machine_consent::Authority::status_for`]); every other
 /// caller gets the requirement as it is.
-pub(crate) fn consent_status_for(params: &Value) -> Value {
+pub fn consent_status_for(params: &Value) -> Value {
     let local = params.get("use").and_then(Value::as_str) == Some("localComputerUse");
     for_this_account(
         authority()
@@ -956,21 +996,21 @@ pub(crate) fn consent_status_for(params: &Value) -> Value {
 
 /// A consent status as it holds for the account this machine is joined as now
 /// ([`super::machine_consent::for_account`]): what the app and the session gate read.
-pub(crate) fn for_this_account(status: Value) -> Value {
+pub fn for_this_account(status: Value) -> Value {
     super::machine_consent::for_account(status, machine_user_id().as_deref())
 }
 
 /// [`record_consent_refusal`], naming the machine that asked (a host the hub lists). A
 /// `signedInMachines` ask names the account it was made for.
 #[cfg(feature = "hub-carrier")]
-pub(crate) fn record_consent_refusal_from(surface: &str, from: Option<&str>) -> Result<()> {
+pub fn record_consent_refusal_from(surface: &str, from: Option<&str>) -> Result<()> {
     let user = (surface == SIGNED_IN_MACHINES).then(machine_user_id).flatten();
     authority()?.refused_by(surface, from, user.as_deref())
 }
 
 /// The hub's generated client (cmux-cloud-client), as `bearer` when given,
 /// with the join's 10 s deadline and no redirects.
-pub(crate) fn hub_client(hub: &str, bearer: Option<&str>) -> Result<cmux_cloud_client::Client> {
+pub fn hub_client(hub: &str, bearer: Option<&str>) -> Result<cmux_cloud_client::Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     cmux_cloud_client::client_for(
         hub,
@@ -982,7 +1022,7 @@ pub(crate) fn hub_client(hub: &str, bearer: Option<&str>) -> Result<cmux_cloud_c
     .context("build hub client")
 }
 
-pub(crate) fn http_client() -> Result<reqwest::Client> {
+pub fn http_client() -> Result<reqwest::Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     crate::happy_dial::http_client()
         .default_headers(cmux_build_space::headers()?)

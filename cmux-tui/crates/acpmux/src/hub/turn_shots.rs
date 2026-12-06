@@ -317,7 +317,7 @@ pub(super) fn turn_refused(session: &Session, turn: &str) {
     let known = PENDING.lock().unwrap_or_else(PoisonError::into_inner).contains_key(&key);
     if known && let Some(dir) = turn_dir(&root(), &key.0, &key.1) {
         finish(&key);
-        tokio::task::spawn_blocking(move || drop_turn(&dir));
+        crate::heap_future::spawn_blocking(move || drop_turn(&dir));
     }
 }
 
@@ -351,7 +351,7 @@ pub(super) fn turn_began(session: &Session, turn: &str) {
         pending.insert(key.clone(), pending_turn);
     }
     let socket = host_socket();
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         let taken = crate::home_fs::create_dirs(&dir)
             .ok()
             .and_then(|()| capture(&socket, &base, &workspace, None, &dir.join(BEFORE)));
@@ -402,12 +402,12 @@ pub(super) fn turn_ended(scope: &cmux_scope::Scope, session: &Session, turn: &st
         };
         let Some((workspace, tab)) = shown else {
             if let Some(dir) = turn_dir(&root(), &key.0, &key.1) {
-                let _ = tokio::task::spawn_blocking(move || drop_turn(&dir)).await;
+                let _ = crate::heap_future::spawn_blocking(move || drop_turn(&dir)).await;
             }
             finish(&key);
             return;
         };
-        let _ = tokio::task::spawn_blocking(move || {
+        let _ = crate::heap_future::spawn_blocking(move || {
             let base = root();
             if let Some(dir) = turn_dir(&base, &key.0, &key.1) {
                 // No after (the tab gone or no longer shown, or a picture too large): `settle`
@@ -455,7 +455,7 @@ pub(crate) async fn turn_shots(session: &str, turn: &str) -> Value {
             _ => json!({}),
         }
     };
-    let mut reply = tokio::task::spawn_blocking(read).await.unwrap_or_else(|_| json!({}));
+    let mut reply = crate::heap_future::spawn_blocking(read).await.unwrap_or_else(|_| json!({}));
     if let Some(fields) = reply.as_object_mut() {
         fields.insert("sessionId".into(), json!(session));
         fields.insert("turnId".into(), json!(turn));

@@ -259,7 +259,7 @@ pub(super) async fn queue(
     let kept = hub.outbox.attachments_path(&new);
     if let Some(path) = kept.clone() {
         let request = new.request.clone();
-        tokio::task::spawn_blocking(move || crate::hub::outbox::keep_attachments(&path, &request))
+        crate::heap_future::spawn_blocking(move || crate::hub::outbox::keep_attachments(&path, &request))
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
             .map_err(|e| crate::recovery::write_error("cannot keep the attachments", e, None))?;
@@ -270,7 +270,7 @@ pub(super) async fn queue(
     // its clamped priority never starves the write the sender waits on.
     let added = {
         let (hub, new) = (hub.clone(), new.clone());
-        tokio::task::spawn_blocking(move || crate::qos::on_screen(|| hub.outbox.add(new)))
+        crate::heap_future::spawn_blocking(move || crate::qos::on_screen(|| hub.outbox.add(new)))
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
     };
@@ -560,7 +560,7 @@ async fn drop_own_uploads(hub: &Arc<Hub>, new: &Delivery, kept: &Delivery) {
             let params = json!({"uploadId": upload, "ownerToken": token});
             let id = session.id.clone();
             let _ =
-                tokio::task::spawn_blocking(move || crate::hub::file_uploads::cancel(&id, &params))
+                crate::heap_future::spawn_blocking(move || crate::hub::file_uploads::cancel(&id, &params))
                     .await;
         } else if let Some((peer, id, _)) = hub.resolve_remote(&new.target) {
             let params = json!({"sessionId": id, "uploadId": upload, "ownerToken": token});
@@ -1579,7 +1579,7 @@ fn start_attempt(d: &mut Delivery, attempt: u32) {
 
 /// Deletes a settled delivery's kept attachments.
 async fn forget_attachments(path: std::path::PathBuf) {
-    let _ = tokio::task::spawn_blocking(move || crate::home_fs::remove_file(path)).await;
+    let _ = crate::heap_future::spawn_blocking(move || crate::home_fs::remove_file(path)).await;
 }
 
 /// The session a kept send is delivered as (`Delivery::caller`, `Delivery::unproven_caller`): one

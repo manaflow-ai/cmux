@@ -456,7 +456,7 @@ pub async fn pull(
     wait_for_lock: bool,
 ) -> Result<Outcome, Failure> {
     let lock_home = home.clone();
-    let held = tokio::task::spawn_blocking(move || lock(&lock_home, wait_for_lock))
+    let held = crate::heap_future::spawn_blocking(move || lock(&lock_home, wait_for_lock))
         .await
         .map_err(|_| Failure::code("vault.internal"))?
         .map_err(Failure::code)?;
@@ -475,7 +475,7 @@ pub async fn pull(
         answer
     };
     let used = record.credential.clone();
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         let _held = held;
         settle(
             &home,

@@ -15,7 +15,7 @@ impl Hub {
         if self.chats.get().is_some() {
             return Ok(());
         }
-        let service = tokio::task::spawn_blocking(move || ChatService::start(sources))
+        let service = crate::heap_future::spawn_blocking(move || ChatService::start(sources))
             .await
             .map_err(|e| format!("chat index start: {e}"))?;
         let _ = self.chats.set(service.clone());
@@ -27,7 +27,7 @@ impl Hub {
             waiter(&service);
         }
         // Settings sent during the first scan went only to the file.
-        tokio::task::spawn_blocking(move || service.reload_settings())
+        crate::heap_future::spawn_blocking(move || service.reload_settings())
             .await
             .map_err(|e| format!("chat settings: {e}"))?;
         Ok(())

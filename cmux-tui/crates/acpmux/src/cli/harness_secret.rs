@@ -64,7 +64,7 @@ pub fn delete_command(os: &str, id: &str, key: &str) -> StoreCommand {
 }
 
 /// The command that deletes one item by its service and account.
-pub(crate) fn delete_item(os: &str, service: &str, account: &str) -> StoreCommand {
+pub fn delete_item(os: &str, service: &str, account: &str) -> StoreCommand {
     let argv: Vec<String> = if os == "macos" {
         ["/usr/bin/security", "delete-generic-password", "-s", service, "-a", account]
             .iter()

@@ -34,7 +34,7 @@ pub(crate) async fn upload<C: AutoCloud>(
     while after < through {
         let (reader, chat) = (hub.clone(), session.clone());
         let from = after;
-        let page = tokio::task::spawn_blocking(move || {
+        let page = crate::heap_future::spawn_blocking(move || {
             let mut page = reader.auto_events(
                 &chat,
                 from,

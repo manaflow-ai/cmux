@@ -278,7 +278,7 @@ impl Hub {
                     && crate::claude_auth::spawned(&session.id)
                         .is_some_and(|s| crate::claude_auth::find(&s.env).endpoint.is_none()) =>
             {
-                tokio::task::spawn_blocking(crate::cloud_model_plane::route_arrives)
+                crate::heap_future::spawn_blocking(crate::cloud_model_plane::route_arrives)
                     .await
                     .unwrap_or(false)
             }
@@ -682,7 +682,7 @@ impl Hub {
             {
                 return false;
             }
-            let Ok(Some(ended)) = tokio::task::spawn_blocking(login_session::ended).await else {
+            let Ok(Some(ended)) = crate::heap_future::spawn_blocking(login_session::ended).await else {
                 return false;
             };
             tracing::warn!(

@@ -1,0 +1,83 @@
+[package]
+name = "acpmux-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The acpmux command line, clap grammar, and `acpmux` binary, split out of `acpmux` so the daemon library stays free of clap and CLI dispatch"
+
+[[bin]]
+name = "acpmux"
+path = "src/main.rs"
+
+[features]
+default = ["build-id"]
+build-id = ["acpmux/build-id"]
+tailnet = ["acpmux/tailnet"]
+hub-carrier = ["acpmux/hub-carrier", "dep:cmux-remote"]
+dhat-heap = ["acpmux/dhat-heap", "dep:dhat"]
+mimalloc-gnu = ["acpmux/mimalloc-gnu"]
+mimalloc-v2 = ["acpmux/mimalloc-v2", "mimalloc/v2", "mimalloc-gnu"]
+musl-malloc = ["acpmux/musl-malloc"]
+
+[dependencies]
+acpmux = { path = "../acpmux", default-features = false }
+acpmux-book = { path = "../acpmux-book" }
+acpmux-client = { path = "../acpmux-client", features = ["tokio"] }
+acpmux-core = { path = "../acpmux-core" }
+acpmux-list-types = { path = "../acpmux-list-types" }
+acpmux-sandbox.workspace = true
+anyhow = "1"
+base64 = "0.22"
+chrono.workspace = true
+clap = { version = "4.5", features = ["derive"] }
+cmux-build-space.workspace = true
+cmux-chat-index.workspace = true
+cmux-cloud-api.workspace = true
+cmux-config.workspace = true
+cmux-egress.workspace = true
+cmux-file-lock.workspace = true
+cmux-host.workspace = true
+cmux-intent.workspace = true
+cmux-json.workspace = true
+cmux-pool-pod.workspace = true
+cmux-process.workspace = true
+cmux-remote = { workspace = true, optional = true }
+cmux-scope.workspace = true
+cmux-session-cloud.workspace = true
+cmux-tailnet-front.workspace = true
+cmux-tui-platform.workspace = true
+cmux-tui-util = { workspace = true, features = ["tokio"] }
+cmux-worktree-care.workspace = true
+dhat = { version = "0.3", optional = true }
+dirs = "6"
+futures = "0.3"
+futures-util = "0.3"
+getrandom.workspace = true
+libc = "0.2"
+regex = "1"
+reqwest.workspace = true
+ring.workspace = true
+rustls.workspace = true
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2.workspace = true
+tempfile = "3"
+tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "net", "sync", "time", "fs", "signal"] }
+tokio-tungstenite.workspace = true
+toml.workspace = true
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.20", features = ["v7"] }
+wait-timeout.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+acpmux = { path = "../acpmux", default-features = false, features = ["test-support"] }
+cmux-unix-socket = { workspace = true, features = ["test-support"] }
+png.workspace = true
+tokio = { version = "1.52", features = ["test-util"] }

@@ -454,7 +454,7 @@ impl Hub {
         let homes = self.harness_homes.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let acpmux_home = crate::config::home();
         let chat_id = session.id.clone();
-        tokio::task::spawn_blocking(move || -> Result<Target, Option<Unreached>> {
+        crate::heap_future::spawn_blocking(move || -> Result<Target, Option<Unreached>> {
             // A registered chat is bridged whatever the settings say (`register.rs`). Any other
             // only while listed: Codex by its queue, Claude by `by_setting` (the peer key, as a
             // Claude CLI session's own `SendMessage` opens it).
@@ -813,7 +813,7 @@ impl Hub {
         }
         let hub = Arc::clone(self);
         let id = session.id.clone();
-        let read = tokio::task::spawn_blocking(move || {
+        let read = crate::heap_future::spawn_blocking(move || {
             let mut ids = HashSet::new();
             let scanned = hub.store.scan_heads(&id, &mut |head| {
                 if head.dir == "mux" && head.kind == "bridge_delivered" {
@@ -1056,7 +1056,7 @@ async fn terminal_target(
     let deadline = tokio::time::Instant::now() + REGISTER_WAIT;
     loop {
         let (fam, sid, d) = (family.to_owned(), agent_session_id.to_owned(), driver.clone());
-        let found = tokio::task::spawn_blocking(move || terminal_target_now(&fam, &sid, &d))
+        let found = crate::heap_future::spawn_blocking(move || terminal_target_now(&fam, &sid, &d))
             .await
             .unwrap_or(TerminalTarget::Gone);
         match found {

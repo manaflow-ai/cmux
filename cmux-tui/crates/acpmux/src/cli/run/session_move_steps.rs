@@ -75,7 +75,7 @@ pub(super) async fn move_steps(
     let need = match &checkout {
         // Its tree is on the other machine; placement goes by free disk alone.
         Some(_) if source.ssh().is_some() => 0,
-        Some(c) => tokio::task::spawn_blocking({
+        Some(c) => crate::heap_future::spawn_blocking({
             let top = c.top.clone();
             move || tree_bytes(&top)
         })
@@ -97,7 +97,7 @@ pub(super) async fn move_steps(
     };
     if remote.copy_secs.is_none() && wire > link::PROBE_OVER && !target.ssh.is_empty() {
         let ssh = target.ssh.clone();
-        remote.rate = tokio::task::spawn_blocking(move || link::probe_rate(&ssh)).await?;
+        remote.rate = crate::heap_future::spawn_blocking(move || link::probe_rate(&ssh)).await?;
         remote.copy_secs = remote.rate.map(|r| link::copy_secs(wire, r));
     }
     if let (Some(secs), Some(rate)) = (remote.copy_secs, remote.rate) {
@@ -306,7 +306,7 @@ pub(super) async fn move_steps(
         // Moved whatever this says: a failed resume leaves the chat there with its queue held.
         let dst = dst_end.client();
         let resumed = match dst.request(method::MUX_INFO, json!({"sessionId": there})).await {
-            Ok(info) => super::extra::resume_held(dst, &there, &info).await,
+            Ok(info) => super::resume_held(dst, &there, &info).await,
             Err(e) => Err(e),
         };
         o.resumed = resumed.map_err(|e| format!("{e:#}"));

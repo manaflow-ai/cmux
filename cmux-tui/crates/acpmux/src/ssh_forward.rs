@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 
 /// A live forward. Ends (ssh killed, its folder removed) when dropped.
-pub(crate) struct Forward {
+pub struct Forward {
     /// The socket here that reaches the remote daemon.
     pub local: PathBuf,
     dir: PathBuf,
@@ -20,13 +20,13 @@ pub(crate) struct Forward {
 
 impl Forward {
     /// Forwards `remote_socket` on the ssh host `host`, and waits (up to 30s) until it is up.
-    pub(crate) async fn open(host: &str, remote_socket: &str) -> Result<Self> {
+    pub async fn open(host: &str, remote_socket: &str) -> Result<Self> {
         let ledger = crate::ssh_forward_owners::ledger_dir(&crate::config::home());
         Self::open_with(std::ffi::OsStr::new("ssh"), &ledger, host, remote_socket).await
     }
 
     /// [`Forward::open`] with the ssh program and the owners' folder named (a test's stand-in).
-    pub(crate) async fn open_with(
+    pub async fn open_with(
         ssh_program: &std::ffi::OsStr,
         ledger: &Path,
         host: &str,
@@ -96,20 +96,20 @@ impl Forward {
 
 impl Forward {
     #[cfg(test)]
-    pub(crate) fn ssh_pid(&self) -> Option<u32> {
+    pub fn ssh_pid(&self) -> Option<u32> {
         self.ssh.as_ref().and_then(|s| s.id())
     }
 
     /// The owner dies without its drop running (SIGKILL): its end of the ssh's stdin closes.
     #[cfg(test)]
-    pub(crate) fn owner_dies(mut self) {
+    pub fn owner_dies(mut self) {
         drop(self.ssh.as_mut().and_then(|s| s.stdin.take()));
         std::mem::forget(self);
     }
 
     /// Ends the forward and waits for its ssh to exit, so it leaves no zombie behind while the
     /// caller goes on (a move of several chats waits minutes on the next one's turn).
-    pub(crate) async fn close(mut self) {
+    pub async fn close(mut self) {
         if let Some(mut ssh) = self.ssh.take() {
             kill_group(&ssh);
             let _ = ssh.kill().await;
@@ -130,7 +130,7 @@ impl Drop for Forward {
 /// Kills `child` and reaps it without holding up the caller: on a tokio runtime the bounded wait
 /// runs on a blocking thread (a forward dropped on an error path must not stall a worker for up
 /// to 2 s); with no runtime it waits here.
-pub(crate) fn reap_off_worker(mut child: tokio::process::Child) {
+pub fn reap_off_worker(mut child: tokio::process::Child) {
     if matches!(child.try_wait(), Ok(Some(_))) {
         return;
     }
@@ -178,7 +178,7 @@ fn kill_group(child: &tokio::process::Child) {
 
 /// Kills `child` and reaps it (bounded, 2 s): `kill_on_drop` alone signals it but leaves it
 /// unwaited, a defunct child of the move until its process ends.
-pub(crate) fn reap(child: &mut tokio::process::Child) {
+pub fn reap(child: &mut tokio::process::Child) {
     if matches!(child.try_wait(), Ok(Some(_))) {
         return;
     }
@@ -197,7 +197,7 @@ pub(crate) fn reap(child: &mut tokio::process::Child) {
 /// config's `ControlMaster auto` per host): a forward a mux client asks for is the shared
 /// master's and outlives the killed client there (its listener still bound), and the peer link's
 /// `ssh -W` to the same host rides that master, so the move's ssh never takes part in it.
-pub(crate) fn forward_argv(host: &str, local: &Path, remote: &str) -> Vec<String> {
+pub fn forward_argv(host: &str, local: &Path, remote: &str) -> Vec<String> {
     let mut argv: Vec<String> = [
         "-N",
         "-o",

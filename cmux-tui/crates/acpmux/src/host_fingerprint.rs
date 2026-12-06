@@ -17,14 +17,14 @@ pub const MARKER: &str = "clone-boot";
 pub const DONE: &str = "clone-boot.done";
 
 /// The current box's fingerprint, or None when the OS names no machine.
-pub(crate) fn current() -> Option<String> {
+pub fn current() -> Option<String> {
     os_machine_identity().map(|raw| of(&raw))
 }
 
 #[cfg(test)]
 thread_local! {
     /// `Some(fp)` stands in for [`machine_only`] on this thread (`Some(None)`: none).
-    pub(crate) static TEST_MACHINE_ONLY: std::cell::RefCell<Option<Option<String>>> =
+    pub static TEST_MACHINE_ONLY: std::cell::RefCell<Option<Option<String>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -46,7 +46,7 @@ fn machine_only() -> Option<String> {
 /// id. A Cloud fork keeps the original's machine id until it is rekeyed, so the machine id
 /// alone never counts in a home cmux-host marked as a copy (`clone-boot`, or `clone-boot.done`
 /// once spent: `hub/clone_boot.rs`).
-pub(crate) fn same_box(home: &std::path::Path, joined: &str, here: &str) -> bool {
+pub fn same_box(home: &std::path::Path, joined: &str, here: &str) -> bool {
     if joined == here {
         return true;
     }

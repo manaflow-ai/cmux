@@ -59,27 +59,27 @@ use std::time::{Duration, Instant};
 
 /// How often the OS thread looks at the beat: each check is a wakeup of an idle daemon, and a
 /// stall is still seen within [`STALL`] plus one check, well under the waiter's replace.
-pub(crate) const CHECK_EVERY: Duration = Duration::from_millis(2500);
+pub const CHECK_EVERY: Duration = Duration::from_millis(2500);
 /// A beat this old is a stalled runtime. At load 60 a runnable worker waits tens to hundreds of
 /// milliseconds for a core (`hung_holder.rs`), so 5 s is a runtime that runs nothing, and it
 /// is a third of the 15 s after which a waiter replaces the daemon: the stacks come first.
 // timeout: the stall's threshold, no event to wait for; when passed it logs and captures stacks
-pub(crate) const STALL: Duration = Duration::from_secs(5);
+pub const STALL: Duration = Duration::from_secs(5);
 /// A stall still going at this age is captured a second time.
 // timeout: the second capture's age, no event to wait for; when passed it captures again
-pub(crate) const SECOND_CAPTURE: Duration = Duration::from_secs(60);
+pub const SECOND_CAPTURE: Duration = Duration::from_secs(60);
 /// A stall still going at this age ends the daemon ([`Step::Wedged`]): a minute in which no
 /// worker ran a single task is a wedge (a lock no task gives back), not load. At load 60 a worker
 /// waits hundreds of milliseconds for a core, and the waiter replaces a silent holder at 15 s.
 // timeout: bound on a held runtime; when passed the process exits non-zero for a fresh start
-pub(crate) const STALL_EXIT: Duration = Duration::from_secs(60);
+pub const STALL_EXIT: Duration = Duration::from_secs(60);
 /// Overrides [`STALL_EXIT`] in whole seconds; `off` or `0` turns the exit off.
-pub(crate) const STALL_EXIT_ENV: &str = "ACPMUX_STALL_EXIT_SECS";
+pub const STALL_EXIT_ENV: &str = "ACPMUX_STALL_EXIT_SECS";
 /// The daemon's exit status when its runtime stayed held past [`STALL_EXIT`].
-pub(crate) const EXIT_RUNTIME_STALL: i32 = super::stop_causes::EXIT_RUNTIME_STALL;
+pub const EXIT_RUNTIME_STALL: i32 = super::stop_causes::EXIT_RUNTIME_STALL;
 
 /// The stall exit's bound from `value` (the env's): none when off, never under [`STALL`].
-pub(crate) fn stall_exit_from(value: Option<&str>) -> Option<Duration> {
+pub fn stall_exit_from(value: Option<&str>) -> Option<Duration> {
     let bound = match value.map(str::trim) {
         None | Some("") => STALL_EXIT,
         Some("off") | Some("0") => return None,
@@ -97,11 +97,11 @@ fn stall_exit() -> Option<Duration> {
 
 /// The most captures in one hour, whatever the stalls: a runtime that stalls every minute
 /// writes a few files, not hundreds.
-pub(crate) const MAX_CAPTURES_PER_HOUR: usize = 6;
+pub const MAX_CAPTURES_PER_HOUR: usize = 6;
 /// The newest capture files kept in `stalls/`.
-pub(crate) const KEEP: usize = 20;
+pub const KEEP: usize = 20;
 /// Each daemon's first capture is kept too, for this many of the newest daemons.
-pub(crate) const KEEP_FIRSTS: usize = 20;
+pub const KEEP_FIRSTS: usize = 20;
 /// The most one capture may take: `sample` runs for 2 s; a capture past this is ended.
 // timeout: bound on one stack capture; when passed the capture is killed and the line says so
 #[cfg(target_os = "macos")]
@@ -109,7 +109,7 @@ const CAPTURE_BOUND: Duration = Duration::from_secs(20);
 
 /// What one check decided.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Step {
+pub enum Step {
     /// The runtime beats.
     Fine,
     /// The runtime ran no task for `silent`; `capture` says whether to take stacks now.
@@ -124,7 +124,7 @@ pub(crate) enum Step {
 
 /// The check's state: sans I/O, so a test feeds times instead of stalling a runtime.
 #[derive(Debug, Default)]
-pub(crate) struct Watch {
+pub struct Watch {
     /// The beat's age when the stall was first seen, and when (watch time).
     stall: Option<Stall>,
     /// When captures were taken (watch time), the last hour's.
@@ -143,13 +143,13 @@ struct Stall {
 
 impl Watch {
     /// A watch whose stall past `exit_after` is [`Step::Wedged`].
-    pub(crate) fn exiting(exit_after: Option<Duration>) -> Self {
+    pub fn exiting(exit_after: Option<Duration>) -> Self {
         Self { exit_after, ..Self::default() }
     }
 
     /// One check at `now` (time since the watch's origin): the newest beat at `beat` on the same
     /// clock, and how late this thread's own sleep came back.
-    pub(crate) fn check(&mut self, now: Duration, beat: Duration, own_late: Duration) -> Step {
+    pub fn check(&mut self, now: Duration, beat: Duration, own_late: Duration) -> Step {
         let silent = now.saturating_sub(beat);
         if own_late >= STALL {
             // The thread did not run either: whatever silence the beat shows, the runtime had no
@@ -219,7 +219,7 @@ static REST: (std::sync::Mutex<()>, std::sync::Condvar) =
 static PROBING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The runtime's park hook (`cli/entry.rs`): a worker ran out of tasks, so the runtime runs them.
-pub(crate) fn parked() {
+pub fn parked() {
     HOOKED.store(true, Ordering::Relaxed);
     mark_worker();
     stamp();
@@ -227,7 +227,7 @@ pub(crate) fn parked() {
 
 /// The runtime's unpark hook (`cli/entry.rs`): wakes the watch when it sleeps on a parked runtime.
 /// One atomic load per unpark otherwise.
-pub(crate) fn unparked() {
+pub fn unparked() {
     if RESTING.load(Ordering::SeqCst) {
         let _turn = REST.0.lock().unwrap_or_else(|e| e.into_inner());
         RESTING.store(false, Ordering::SeqCst);
@@ -249,7 +249,7 @@ fn rest(idle: impl Fn() -> bool) -> bool {
 }
 
 /// [`rest`], at most `bound`.
-pub(crate) fn rest_for(bound: Duration, idle: impl Fn() -> bool) -> bool {
+pub fn rest_for(bound: Duration, idle: impl Fn() -> bool) -> bool {
     if !HOOKED.load(Ordering::Relaxed) {
         return false;
     }
@@ -275,7 +275,7 @@ pub(crate) fn rest_for(bound: Duration, idle: impl Fn() -> bool) -> bool {
 
 /// Starts the beat on the current runtime and the watch thread. Called once from the daemon's
 /// start, inside its runtime.
-pub(crate) fn start() {
+pub fn start() {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
@@ -329,7 +329,7 @@ fn watch(runtime: tokio::runtime::Handle, dir: PathBuf) {
 /// next sleep's lateness counts from when the action ended, so a capture slow on a slow disk is
 /// this thread's own work, not the process not running; so is `rest`'s sleep on a parked runtime.
 /// `rounds` bounds it for a test.
-pub(crate) fn drive(
+pub fn drive(
     rounds: Option<usize>,
     exit_after: Option<Duration>,
     mut rest: impl FnMut() -> bool,
@@ -435,7 +435,7 @@ static WORKERS: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
 
 /// The runtime's park hook (`cli/entry.rs`): records this thread as a worker, once. The blocking
 /// pool's threads never park through it, so a capture tells the two apart.
-pub(crate) fn mark_worker() {
+pub fn mark_worker() {
     thread_local! {
         static MARKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
@@ -503,7 +503,7 @@ fn chrono_like_stamp() -> String {
 }
 
 /// Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
-pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
+pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -519,7 +519,7 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
 /// Keeps the newest `keep` `stall-*.txt` files in `dir`, and the first file of each of the newest
 /// [`KEEP_FIRSTS`] daemons (the pid ends the name): a daemon restarted again and again would
 /// otherwise prune the start of its own stall.
-pub(crate) fn prune(dir: &Path, keep: usize) {
+pub fn prune(dir: &Path, keep: usize) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let mut files: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -660,7 +660,7 @@ fn write_stacks(file: &Path) -> std::io::Result<()> {
 
 /// The calling thread's id, from `/proc/thread-self` ("PID/task/TID").
 #[cfg(target_os = "linux")]
-pub(crate) fn own_tid() -> Option<String> {
+pub fn own_tid() -> Option<String> {
     let link = std::fs::read_link("/proc/thread-self").ok()?;
     link.file_name().and_then(|n| n.to_str()).map(str::to_string)
 }
@@ -718,15 +718,15 @@ impl Summary {
 /// A syscall a thread sits in, by name, and the fd it acts on when its first argument is one.
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Blocked {
-    pub(crate) name: &'static str,
-    pub(crate) fd: Option<u64>,
+pub struct Blocked {
+    pub name: &'static str,
+    pub fd: Option<u64>,
 }
 
 /// Reads `/proc/<tid>/syscall` ("NR ARG0 ARG1 ... SP PC"): the call's name for those that act on
 /// files, and its fd (a dirfd of `AT_FDCWD` is none).
 #[cfg(target_os = "linux")]
-pub(crate) fn blocked_on(syscall: &str) -> Option<Blocked> {
+pub fn blocked_on(syscall: &str) -> Option<Blocked> {
     let mut parts = syscall.split_whitespace();
     let nr: i64 = parts.next()?.parse().ok()?;
     let arg0 = parts.next().and_then(|a| u64::from_str_radix(a.trim_start_matches("0x"), 16).ok());

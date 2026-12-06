@@ -84,7 +84,7 @@ impl AppError {
         Self::new(Code::Timeout, "timeout", message)
     }
     pub fn no_session(key: &str) -> Self {
-        let program = crate::cli::entry::program();
+        let program = crate::cli_meta::program();
         Self::new(
             Code::NoSession,
             "no_session",
@@ -115,14 +115,14 @@ impl AppError {
             let mut tail = if let Some(chat) = chat {
                 chat.to_owned()
             } else if candidates.is_empty() {
-                format!("run `{} ls` for its sessions", crate::cli::entry::program())
+                format!("run `{} ls` for its sessions", crate::cli_meta::program())
             } else {
                 format!("did you mean: {}", candidates.join(", "))
             };
             // A daemon that says a chat may register the name (`registerHint`): the same line,
             // with this CLI's own spelling.
             if chat.is_none() && field("registerHint").is_some() {
-                let program = crate::cli::entry::program();
+                let program = crate::cli_meta::program();
                 let hint = crate::hub::no_session::register_hint(program, host, name);
                 tail.push_str(&format!("; {hint}"));
             }
@@ -151,9 +151,9 @@ impl AppError {
             format!(
                 "no session matches {key:?}; close matches: {}; use one of those names, or run `{} ls`; {}",
                 crate::session_name::candidate_list(&candidates),
-                crate::cli::entry::program(),
+                crate::cli_meta::program(),
                 crate::hub::no_session::register_hint(
-                    crate::cli::entry::program(),
+                    crate::cli_meta::program(),
                     "its machine",
                     bare_name(key)
                 )
@@ -206,7 +206,7 @@ impl AppError {
 
     /// The text-mode report, then what to do on its own line, as the command the caller typed.
     pub fn text(&self) -> String {
-        self.text_as(crate::cli::entry::program())
+        self.text_as(crate::cli_meta::program())
     }
 
     /// `<program>: <code>: <message>`, named as the caller typed it: `cmux: …` under the cmux front door

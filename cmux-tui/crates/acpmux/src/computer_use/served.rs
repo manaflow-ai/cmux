@@ -107,7 +107,7 @@ pub(crate) fn served(_daemon: &Arc<crate::tools_mcp::Daemon>) -> Result<crate::t
             bridge.display.lock().unwrap_or_else(PoisonError::into_inner).touch();
             let caller = bridge.caller.clone();
             // A call may wait on the person's card or a worker restart: off the runtime.
-            tokio::task::spawn_blocking(move || super::mcp::call(&caller, &params))
+            crate::heap_future::spawn_blocking(move || super::mcp::call(&caller, &params))
                 .await
                 .unwrap_or_else(|e| {
                     crate::secret_mcp::error_result(format!("the call stopped: {e}"))

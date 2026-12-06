@@ -251,7 +251,7 @@ pub(crate) async fn pass(v1: Arc<Hub>, tee: Arc<BookTee>) {
         // Looked at off the runtime's workers: it reads the chat's folder.
         let hub = v1.clone();
         let look = id.clone();
-        let cold = tokio::task::spawn_blocking(move || hub.store.is_cold(&look)).await;
+        let cold = crate::heap_future::spawn_blocking(move || hub.store.is_cold(&look)).await;
         if cold.unwrap_or(true) {
             tee.counters.pass_cold.fetch_add(1, Ordering::Relaxed);
             continue;
@@ -264,7 +264,7 @@ pub(crate) async fn pass(v1: Arc<Hub>, tee: Arc<BookTee>) {
         running.spawn(async move {
             handle.wait_ready().await;
             let registry = tee.registry.clone();
-            let _ = tokio::task::spawn_blocking(move || registry.evict(&id)).await;
+            let _ = crate::heap_future::spawn_blocking(move || registry.evict(&id)).await;
             tee.counters.pass_live.fetch_sub(1, Ordering::SeqCst);
             tee.counters.pass_closed.fetch_add(1, Ordering::Relaxed);
         });

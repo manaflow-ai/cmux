@@ -76,7 +76,7 @@ impl Hub {
             // Weak: the watcher never keeps a stopped hub alive; the hub's scope ends it.
             let weak = Arc::downgrade(self);
             self.scope.spawn_until_cancelled("session-budget-watch", async move {
-                let floor = tokio::task::spawn_blocking(|| {
+                let floor = crate::heap_future::spawn_blocking(|| {
                     // The hosts slice's total (`session_total.rs`), once per daemon.
                     crate::session_total::limit_hosts_slice(
                         &crate::session_budget::daemon_totals().1,
@@ -96,7 +96,7 @@ impl Hub {
                         return;
                     }
                     let (manager, home) = (manager.clone(), home.clone());
-                    let (actions, tick) = tokio::task::spawn_blocking(move || {
+                    let (actions, tick) = crate::heap_future::spawn_blocking(move || {
                         let (budget, _) = crate::session_budget::daemon_budget();
                         let free = crate::session_budget::home_disk().map_or(u64::MAX, |(_, f)| f);
                         let mut known = std::mem::take(
@@ -265,7 +265,7 @@ impl Hub {
                     return;
                 }
                 let worker = hub.clone();
-                let actions = tokio::task::spawn_blocking(move || worker.session_store_pass())
+                let actions = crate::heap_future::spawn_blocking(move || worker.session_store_pass())
                     .await
                     .unwrap_or_default();
                 for (id, action) in actions {

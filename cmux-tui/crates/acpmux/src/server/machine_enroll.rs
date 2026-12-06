@@ -169,7 +169,7 @@ async fn enroll_transition_with<D: Future<Output = Option<MeshRelayConfig>>>(
 
 /// config.json's `meshRelay` now; the one this daemon loaded when config.json cannot be read.
 pub(super) async fn relay_on_disk(hub: &Arc<Hub>) -> Option<MeshRelayConfig> {
-    match tokio::task::spawn_blocking(crate::config::Config::load).await {
+    match crate::heap_future::spawn_blocking(crate::config::Config::load).await {
         Ok(Ok(config)) => config.mesh_relay,
         _ => hub.config.read().await.mesh_relay.clone(),
     }

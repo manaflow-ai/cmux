@@ -76,7 +76,7 @@ async fn join(conn: &Arc<Conn>, params: &Value) -> Result<Value, RpcError> {
     let confirmed = params.get("confirmed").and_then(Value::as_bool) == Some(true);
     if !confirmed {
         let probe_host = request.host.clone();
-        let ask = tokio::task::spawn_blocking(move || {
+        let ask = crate::heap_future::spawn_blocking(move || {
             unconfirmed_answer(false, &probe_host, |host| {
                 let owned = crate::tailnet::Tailnet::locate()
                     .and_then(|t| t.status())
@@ -140,7 +140,7 @@ pub(super) fn unconfirmed_answer(
 
 async fn candidates(hub: &Arc<Hub>) -> Result<Value, RpcError> {
     let peers = hub.peers();
-    let listed = tokio::task::spawn_blocking(move || {
+    let listed = crate::heap_future::spawn_blocking(move || {
         let tailnet = crate::tailnet::Tailnet::locate().and_then(|t| t.status());
         let ssh_hosts = crate::ssh_config_hosts::ssh_config_targets();
         let error = tailnet.as_ref().err().map(|e| format!("{e:#}"));
@@ -162,7 +162,7 @@ pub(super) fn list(
     let mut rows = Vec::new();
     let mut named = std::collections::HashSet::new();
     if let Some(status) = tailnet {
-        for c in crate::cli::host_candidates::candidates(status, peers) {
+        for c in crate::cli::host_candidates_core::candidates(status, peers) {
             if c.already_peer || !c.online {
                 continue;
             }
@@ -185,7 +185,7 @@ pub(super) fn list(
     let peer_hosts: Vec<String> = peers
         .iter()
         .filter_map(|p| p.get("url").and_then(Value::as_str))
-        .filter_map(crate::cli::host_candidates::url_host)
+        .filter_map(crate::cli::host_candidates_core::url_host)
         .map(|h| h.to_ascii_lowercase())
         .collect();
     for host in ssh_hosts {

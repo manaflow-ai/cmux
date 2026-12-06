@@ -60,7 +60,7 @@ pub(super) async fn handle(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Resul
     };
     let text = line(text)?;
     let (hub, t) = (hub.clone(), text.clone());
-    let appended = tokio::task::spawn_blocking(move || append_all(&hub, &t))
+    let appended = crate::heap_future::spawn_blocking(move || append_all(&hub, &t))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?;
     Ok(json!({"appended": appended}))

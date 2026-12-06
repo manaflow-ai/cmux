@@ -125,7 +125,7 @@ impl Hub {
             .spawn_profile_for(meta, &profile, &defaults.env)
             .await
             .map_err(|error| anyhow::anyhow!(error.message))?;
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             profile.env = crate::agent::resolved_profile_env(&profile)?;
             Ok(profile)
         })

@@ -25,28 +25,28 @@
 use super::*;
 
 /// The tag a deleted chat carries: when it was deleted (Unix ms).
-pub(crate) const DELETED_TAG: &str = "deleted";
+pub const DELETED_TAG: &str = "deleted";
 /// The tag a deleted chat carries: until when it may be restored (Unix ms).
-pub(crate) const DELETED_UNTIL_TAG: &str = "deletedUntil";
+pub const DELETED_UNTIL_TAG: &str = "deletedUntil";
 /// How long a deleted chat may be restored: 7 days, as a Cloud machine
 /// (`machine_delete_grace_days`, cmux-platform#1984).
-pub(crate) const GRACE: std::time::Duration = std::time::Duration::from_secs(7 * 86_400);
+pub const GRACE: std::time::Duration = std::time::Duration::from_secs(7 * 86_400);
 /// The capability a daemon that keeps deleted chats lists (`capabilities.rs`).
-pub(crate) const FEATURE: &str = "chat-soft-delete-v1";
+pub const FEATURE: &str = "chat-soft-delete-v1";
 
 /// Until when `meta`'s chat may be restored, when it is deleted.
-pub(crate) fn deleted_until(meta: &SessionMeta) -> Option<u64> {
+pub fn deleted_until(meta: &SessionMeta) -> Option<u64> {
     meta.tags.get(DELETED_UNTIL_TAG)?.value.parse().ok()
 }
 
 /// Whether the request asks for the grace (`grace: true`).
-pub(crate) fn asks_grace(params: &Value) -> bool {
+pub fn asks_grace(params: &Value) -> bool {
     params.get("grace").and_then(Value::as_bool) == Some(true)
 }
 
 /// The deleted chats this daemon keeps, by id: each one's metadata as it left the map.
 #[derive(Default)]
-pub(crate) struct Deleted(StdMutex<HashMap<String, SessionMeta>>);
+pub struct Deleted(StdMutex<HashMap<String, SessionMeta>>);
 
 impl Deleted {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, SessionMeta>> {
@@ -69,7 +69,7 @@ fn deleted_row(meta: &SessionMeta) -> Value {
 impl Hub {
     /// Deletes `session` with the grace (module docs): stopped as `stop_why` stops it (and only
     /// when `condition` holds), marked, saved, and out of the map. The reply.
-    pub(crate) async fn soft_delete(
+    pub async fn soft_delete(
         &self,
         session: &Arc<Session>,
         condition: super::stop_if_idle::StopCondition,
@@ -135,7 +135,7 @@ impl Hub {
     }
 
     /// `_acpmux/deleted`: the deleted chats, soonest purged first.
-    pub(crate) fn deleted_chats(&self) -> Value {
+    pub fn deleted_chats(&self) -> Value {
         let mut rows: Vec<&SessionMeta> = Vec::new();
         let deleted = self.deleted.lock();
         rows.extend(deleted.values());
@@ -145,7 +145,7 @@ impl Hub {
 
     /// `_acpmux/undelete`: deleted chat `key` (its id, or its name when one deleted chat has it)
     /// back in the map inside the grace, closed, with its whole log. Its summary.
-    pub(crate) fn undelete(&self, key: &str) -> Result<Value, RpcError> {
+    pub fn undelete(&self, key: &str) -> Result<Value, RpcError> {
         let not_deleted = || {
             RpcError::invalid_params(format!("no deleted chat is named {key:?}"))
                 .with_data(json!({"reason": "session.not_deleted"}))

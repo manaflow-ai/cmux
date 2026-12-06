@@ -76,7 +76,6 @@ impl Translator {
         let upd = |u: Value| {
             Message::notification(method::SESSION_UPDATE, json!({"sessionId": sid, "update": u}))
         };
-        let mut out = Vec::new();
         // A local slash command answers with a synthetic assistant line, or
         // `/clear` with its reset, before its result (Claude Code 2.1.299);
         // `/compact` with its boundary, and nothing else (2.1.303).
@@ -114,8 +113,8 @@ impl Translator {
         {
             self.turn_output.store(true, Ordering::SeqCst);
         }
-        match kind {
-            "system" if sub == "init" => {
+        match match kind {
+            "system" if sub == "init" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 if let Some(s) = line.get("session_id").and_then(Value::as_str) {
                     *self.session_id.lock().await = Some(s.to_owned());
                 }
@@ -165,18 +164,18 @@ impl Translator {
                         out.push(upd(u));
                     }
                 }
-            }
+            }; out })),
             // Claude Code's whole command list after a change mid-session
             // (skills found in a subdirectory, a reload): it replaces ours.
-            "system" if sub == "commands_changed" => {
+            "system" if sub == "commands_changed" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 if let Some(cmds) = line.get("commands").and_then(Value::as_array) {
                     *self.slash_commands.lock().await = cmds.clone();
                     if let Some(u) = self.commands_update(false).await {
                         out.push(upd(u));
                     }
                 }
-            }
-            "stream_event" => {
+            }; out })),
+            "stream_event" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 let ev = line.get("event").cloned().unwrap_or(Value::Null);
                 match ev.get("type").and_then(Value::as_str) {
                     Some("message_start") => {
@@ -251,8 +250,8 @@ impl Translator {
                     }
                     _ => {}
                 }
-            }
-            "assistant" => {
+            }; out })),
+            "assistant" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 // A subagent's text and thinking, which Claude Code sends only
                 // in its whole lines (Leo: "why subagents have so little
                 // talking?"), go to its session before the line's tool calls.
@@ -381,22 +380,22 @@ impl Translator {
                         out.push(upd(call));
                     }
                 }
-            }
+            }; out })),
             // Claude Code's queue of the lines it was given: the turn's prompt waits behind a
             // turn of Claude Code's own (`queued`) until it starts. Only the prompt's own uuid
             // counts; a steered line's never holds a result.
-            "command_lifecycle" => {
+            "command_lifecycle" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 let command = line.get("command_uuid").and_then(Value::as_str).unwrap_or("");
                 let prompt = self.prompt_echo.lock().await;
                 if !command.is_empty() && prompt.as_deref() == Some(command) {
                     let state = line.get("state").and_then(Value::as_str).unwrap_or("");
                     self.prompt_queued.store(state == "queued", Ordering::SeqCst);
                 }
-            }
+            }; out })),
             // Claude Code's echo of a user line it read (`--replay-user-messages`):
             // first the turn's prompt, then each steered line in order.
             // Matched by the line's uuid; an echo of anything else is ignored.
-            "user" if line.get("isReplay").and_then(Value::as_bool) == Some(true) => {
+            "user" if line.get("isReplay").and_then(Value::as_bool) == Some(true) => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 let uuid = line.get("uuid").and_then(Value::as_str).unwrap_or("");
                 let mut prompt = self.prompt_echo.lock().await;
                 if !uuid.is_empty() && prompt.as_deref() == Some(uuid) {
@@ -435,7 +434,7 @@ impl Translator {
                         self.stdin_replies.lock().await.push(json!({"type": "control_request", "request_id": format!("int-{n}"), "request": {"subtype": "interrupt"}}));
                     }
                 }
-            }
+            }; out })),
             // The summary a compaction leaves: the synthetic user line after
             // its boundary. It is not a prompt; acpmux keeps it as the context
             // a handoff or fallback carries.
@@ -444,11 +443,11 @@ impl Translator {
                     && line.get("isSynthetic").and_then(Value::as_bool) == Some(true)
                     && compaction_summary_text(line).is_some()
                     && self.awaiting_summary.swap(false, Ordering::SeqCst) =>
-            {
+            crate::heap_future::DispatchOutcome::Ready((|| { let mut out = Vec::new(); {
                 if !compaction_fenced && let Some(text) = compaction_summary_text(line) {
                     out.push(upd(json!({"sessionUpdate": "compaction_summary", "text": text})));
                 }
-            }
+            }; out })()),
             // A Stop hook that blocked the stop: Claude Code writes its reason as a synthetic user
             // line, `Stop hook feedback:\n<reason>`, and the agent goes on. The chat draws it as one
             // quiet line, so what the agent writes next reads as the hook's doing, not the agent
@@ -459,12 +458,12 @@ impl Translator {
                 if parent.is_none()
                     && line.get("isSynthetic").and_then(Value::as_bool) == Some(true)
                     && stop_hook_feedback(line).is_some() =>
-            {
+            crate::heap_future::DispatchOutcome::Ready((|| { let mut out = Vec::new(); {
                 if let Some(reason) = stop_hook_feedback(line) {
                     out.push(upd(json!({"sessionUpdate": "stop_hook_feedback", "text": reason})));
                 }
-            }
-            "user" => {
+            }; out })()),
+            "user" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 for c in line
                     .pointer("/message/content")
                     .and_then(Value::as_array)
@@ -577,8 +576,8 @@ impl Translator {
                         }
                     }
                 }
-            }
-            "control_request" => {
+            }; out })),
+            "control_request" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 let req = line.get("request").unwrap_or(&Value::Null);
                 let rid = line.get("request_id").and_then(Value::as_str).unwrap_or("").to_owned();
                 match req.get("subtype").and_then(Value::as_str) {
@@ -661,9 +660,9 @@ impl Translator {
                     // response, so claude does not wait on it.
                     other => self.decline_control(&rid, other.unwrap_or("?")).await,
                 }
-            }
+            }; out })),
             // Claude Code no longer needs the answer to one of its requests.
-            "control_cancel_request" => {
+            "control_cancel_request" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 let rid = line.get("request_id").and_then(Value::as_str).unwrap_or("");
                 // A gate hook Claude Code stopped waiting on: its late answer is dropped.
                 self.forget_gate(rid).await;
@@ -673,8 +672,8 @@ impl Translator {
                         json!({"requestId": id}),
                     ));
                 }
-            }
-            "control_response" => {
+            }; out })),
+            "control_response" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 let resp = line.get("response").cloned().unwrap_or(Value::Null);
                 let rid = resp.get("request_id").and_then(Value::as_str).unwrap_or("");
                 let ok = resp.get("subtype").and_then(Value::as_str) == Some("success");
@@ -796,8 +795,8 @@ impl Translator {
                     })));
                 }
                 // "int-*" acks need no reply; the result message ends the turn.
-            }
-            "result" => {
+            }; out })),
+            "result" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 // A compaction's summary comes before its turn's result.
                 self.awaiting_summary.store(false, Ordering::SeqCst);
                 let cancelled_compaction = main_line
@@ -1077,10 +1076,10 @@ impl Translator {
                     });
                 }
                 drop(carry);
-            }
+            }; out })),
             // A compaction left the context smaller than the last message held:
             // the ring waits for the next message rather than refill (cx-ncc.79).
-            "system" if sub == "compact_boundary" && parent.is_none() => {
+            "system" if sub == "compact_boundary" && parent.is_none() => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 // There is no source turn id. Neither a fresh running status nor a
                 // boundary count proves that this is not the stopped compaction's tail.
                 // Keep turn-result attribution separate from GUI/context metadata.
@@ -1104,10 +1103,10 @@ impl Translator {
                 if !self.cancelled_compaction_boundary.load(Ordering::SeqCst) {
                     out.push(upd(compaction_update("completed", line)));
                 }
-            }
+            }; out })),
             // Claude Code 2.1.303 says `status: compacting` when a compaction
             // starts, and clears it with `compact_result` when it ends.
-            "system" if sub == "status" && parent.is_none() => {
+            "system" if sub == "status" && parent.is_none() => crate::heap_future::DispatchOutcome::Ready((|| { let mut out = Vec::new(); {
                 let result = line.get("compact_result").and_then(Value::as_str);
                 match (line.get("status").and_then(Value::as_str), result) {
                     (Some("compacting"), _) => out.push(upd(compaction_update("running", line))),
@@ -1116,12 +1115,12 @@ impl Translator {
                     }
                     _ => {}
                 }
-            }
+            }; out })()),
             // Claude Code retrying a model call it was refused (429, 529, no response). Without
             // this a turn that only retries reads as running with no activity: the offload
             // probes' 2026-12-01 haiku seeds sat 122 s at `activity: null` (`hub/activity.rs`
             // names it as the turn's activity).
-            "system" if sub == "api_retry" && parent.is_none() => {
+            "system" if sub == "api_retry" && parent.is_none() => crate::heap_future::DispatchOutcome::Ready((|| { let mut out = Vec::new(); {
                 let field = |key: &str| line.get(key).cloned().unwrap_or(Value::Null);
                 out.push(upd(json!({
                     "sessionUpdate": "session_info_update",
@@ -1133,16 +1132,16 @@ impl Translator {
                         "error": field("error"),
                     }}},
                 })));
-            }
+            }; out })()),
             // The account's plan usage limits, newest per window (`usage_limits.rs`).
-            "rate_limit_event" => out.extend(self.usage_limits_update(line).await),
-            "prompt_suggestion" if parent.is_none() => {
+            "rate_limit_event" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); { out.extend(self.usage_limits_update(line).await); }; out })),
+            "prompt_suggestion" if parent.is_none() => crate::heap_future::DispatchOutcome::Ready((|| { let mut out = Vec::new(); {
                 out.extend(self.suggestion_update(line).map(upd))
-            }
+            }; out })()),
             // Another session's message Claude Code holds instead of giving it to the model, and
             // how that hold ends (`hub/native_messaging.rs`). Information only: Claude Code has
             // no host approval for it.
-            "system" if sub == "peer_message_hold" => {
+            "system" if sub == "peer_message_hold" => crate::heap_future::DispatchOutcome::Ready((|| { let mut out = Vec::new(); {
                 let field = |key: &str| line.get(key).cloned().unwrap_or(Value::Null);
                 out.push(upd(json!({
                     "sessionUpdate": crate::claude_stdio::native_messaging::HOLD_UPDATE,
@@ -1154,8 +1153,8 @@ impl Translator {
                     "cause": field("cause"),
                     "outcome": field("outcome"),
                 })));
-            }
-            "system" if sub.starts_with("task_") => {
+            }; out })()),
+            "system" if sub.starts_with("task_") => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(|| async { let mut out = Vec::new(); {
                 if let Some(update) = self.background_shell_task(sub, line, &sid).await {
                     out.push(update);
                 }
@@ -1172,10 +1171,12 @@ impl Translator {
                     }
                     out.push(upd(update));
                 }
-            }
-            _ => {}
+            }; out })),
+            _ => crate::heap_future::DispatchOutcome::Ready((|| { let mut out = Vec::new(); {}; out })()),
+        } {
+            crate::heap_future::DispatchOutcome::Ready(out) => out,
+            crate::heap_future::DispatchOutcome::Pending(fut) => fut.await,
         }
-        out
     }
 
     /// Claude's task events for a subagent: `task_started` or `task_updated`

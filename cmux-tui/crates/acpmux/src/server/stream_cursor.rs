@@ -100,7 +100,7 @@ pub(super) async fn catch_up(
                 break;
             }
             let (h, sid, f) = (hub.clone(), id.clone(), filter.clone());
-            let read = tokio::task::spawn_blocking(move || {
+            let read = crate::heap_future::spawn_blocking(move || {
                 h.events_page(
                     &sid,
                     after,

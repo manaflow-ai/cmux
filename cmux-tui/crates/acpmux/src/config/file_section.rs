@@ -32,7 +32,7 @@ impl Config {
     }
 
     /// [`Config::section_at`] of this home's config.json.
-    pub(crate) fn section<T: DeserializeOwned + Default>(key: &str) -> Option<T> {
+    pub fn section<T: DeserializeOwned + Default>(key: &str) -> Option<T> {
         Self::section_at(&Self::path(), key)
     }
 }

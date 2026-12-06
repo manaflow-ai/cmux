@@ -9,8 +9,8 @@ pub fn prompt_attribution_lead(block: &Value) -> bool {
 }
 /// Adds acpmux's marks of who wrote a prompt to `params` (`prompt_attribution.rs`), for tests
 /// of the readers that pick its blocks.
-#[cfg(test)]
-pub(crate) fn prompt_attribution_mark(
+#[cfg(any(test, feature = "test-support"))]
+pub fn prompt_attribution_mark(
     params: &mut Value,
     sender: Option<&str>,
     provenance: Option<&Value>,

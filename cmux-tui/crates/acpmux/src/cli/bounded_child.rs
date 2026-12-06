@@ -17,7 +17,7 @@ use tokio::time::Instant;
 
 /// What a bounded child did. `written` is the stdin write's result when stdin was given.
 #[derive(Debug)]
-pub(crate) struct Finished {
+pub struct Finished {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
@@ -28,7 +28,7 @@ pub(crate) struct Finished {
 /// (whichever were piped), until DEADLINE. On expiry its process group is killed, it is reaped
 /// and the error is `ErrorKind::TimedOut` with WHAT in its text. With no deadline it waits as
 /// long as the child and its pipes take.
-pub(crate) fn wait(
+pub fn wait(
     mut child: Child,
     stdin: Option<Vec<u8>>,
     deadline: Option<Instant>,

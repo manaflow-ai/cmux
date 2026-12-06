@@ -135,7 +135,7 @@ impl<C: AutoCloud + 'static> Ctx<C> {
         let title: String =
             meta.title.clone().unwrap_or_default().chars().take(TITLE_MAX_CHARS).collect();
         let cwd = meta.cwd.clone();
-        let repo = tokio::task::spawn_blocking(move || {
+        let repo = crate::heap_future::spawn_blocking(move || {
             let top = folder::top_of(&cwd)?;
             let (remote, branch) = folder::remote_and_branch(&top)?;
             Some(Repo { remote, branch })
@@ -230,7 +230,7 @@ impl<C: AutoCloud + 'static> Ctx<C> {
         // Taken before the read: work that ends right after the read still changes it.
         let settles = self.hub.auto_work_settles(&session);
         let hub = self.hub.clone();
-        let needs_run = tokio::task::spawn_blocking(move || hub.auto_needs_run(&session))
+        let needs_run = crate::heap_future::spawn_blocking(move || hub.auto_needs_run(&session))
             .await
             .unwrap_or(false);
         self.tell(Command::Work { id, change, needs_run, settles: needs_run.then_some(settles) });
@@ -308,7 +308,7 @@ impl<C: AutoCloud + 'static> Ctx<C> {
     async fn unsent(&self, id: &str, after: u64) {
         let Some(session) = self.session(id) else { return };
         let hub = self.hub.clone();
-        let read = tokio::task::spawn_blocking(move || hub.auto_unsent(&session, after)).await;
+        let read = crate::heap_future::spawn_blocking(move || hub.auto_unsent(&session, after)).await;
         for (prompt, text) in read.unwrap_or_default() {
             if super::switch::message_id(Some(&prompt)) != prompt {
                 continue;

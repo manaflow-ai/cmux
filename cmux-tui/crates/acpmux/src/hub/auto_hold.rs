@@ -264,7 +264,7 @@ impl Hub {
         };
         let agent = child.as_ref().and_then(|child| child.pid);
         let id = session.id.clone();
-        let marked = tokio::task::spawn_blocking(move || {
+        let marked = crate::heap_future::spawn_blocking(move || {
             let mut marked = tree::marked("ACPMUX_SESSION_ID", &id);
             if let Some(agent) = agent {
                 let spared = tree::spared_now();
@@ -304,7 +304,7 @@ impl Hub {
                 break;
             }
             let batch = fresh.clone();
-            let _ = tokio::task::spawn_blocking(move || tree::signal_still_running(&batch, signal))
+            let _ = crate::heap_future::spawn_blocking(move || tree::signal_still_running(&batch, signal))
                 .await;
             reached.extend(fresh);
         }

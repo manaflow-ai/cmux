@@ -100,7 +100,7 @@ async fn serve(args: Args) -> Result<()> {
         .ok_or_else(|| anyhow!("gateway url {port}"))?;
     println!("{}", json!({"socket": socket, "port": port, "keys": keys, "tokens": tokens}));
     // Serve until the bench closes stdin; the pooled servers' stdin closes with this process.
-    tokio::task::spawn_blocking(|| {
+    crate::heap_future::spawn_blocking(|| {
         let mut sink = Vec::new();
         let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut sink);
     })

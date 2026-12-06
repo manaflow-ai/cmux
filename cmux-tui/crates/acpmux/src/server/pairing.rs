@@ -283,7 +283,7 @@ pub(super) async fn dispatch(
             let own = crate::cli::consent_grant::OwnGrantor::of(&hub.person.macs.view(&json!({})));
             let params = params.clone();
             // The store's reads (and its lock) stay off the async thread.
-            tokio::task::spawn_blocking(move || {
+            crate::heap_future::spawn_blocking(move || {
                 crate::cli::cloud_join::consent_status_with_grants(&params, own.as_ref())
             })
             .await

@@ -208,7 +208,7 @@ fn run_blocking(dir: &Path, argv: &[String], stdin: &str, bound: Duration) -> Op
 
 async fn run(dir: &Path, argv: Vec<String>, stdin: String, bound: Duration) -> Option<Ran> {
     let dir = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || run_blocking(&dir, &argv, &stdin, bound)).await.ok()?
+    crate::heap_future::spawn_blocking(move || run_blocking(&dir, &argv, &stdin, bound)).await.ok()?
 }
 
 fn git(args: &[&str]) -> Vec<String> {

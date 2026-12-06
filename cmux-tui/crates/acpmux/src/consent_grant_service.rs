@@ -82,7 +82,7 @@ impl ConsentGate for ConfiguredConsentGate {
         let own = own_grantor(&hub);
         let fixed = self.fixed.clone();
         let host = host.to_owned();
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             let (authority, mut target) = match fixed {
                 Some((root, target)) => {
                     let legacy = root.join("daemon-home");
@@ -132,7 +132,7 @@ fn daemon_target(node_key: Option<String>, own: Option<OwnGrantor>) -> Target {
 async fn this_target(hub: &Hub) -> Target {
     let node_key = hub.hub_carrier.get().map(|carrier| carrier.public_key());
     let own = own_grantor(hub);
-    tokio::task::spawn_blocking(move || daemon_target(node_key, own)).await.unwrap_or_default()
+    crate::heap_future::spawn_blocking(move || daemon_target(node_key, own)).await.unwrap_or_default()
 }
 
 /// Runs `work` on the account's consent authority off the async thread; None when it is
@@ -140,7 +140,7 @@ async fn this_target(hub: &Hub) -> Target {
 async fn with_authority<T: Send + 'static>(
     work: impl FnOnce(&crate::cli::machine_consent::Authority) -> T + Send + 'static,
 ) -> Option<T> {
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         crate::cli::cloud_join::authority().ok().map(|authority| work(&authority))
     })
     .await

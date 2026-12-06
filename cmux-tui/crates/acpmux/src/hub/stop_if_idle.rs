@@ -39,20 +39,20 @@ use super::*;
 /// Listed in `initialize`'s `_meta.acpmux.features`: this daemon takes `ifIdle` on
 /// `_acpmux/kill`. An older one would ignore it and stop the session anyway, so the CLI refuses
 /// to send it to a daemon that does not list it.
-pub(crate) const FEATURE: &str = "stopIfIdle";
+pub const FEATURE: &str = "stopIfIdle";
 /// The JSON-RPC error code of a conditional stop's refusal.
-pub(crate) const NOT_IDLE_CODE: i64 = -32030;
+pub const NOT_IDLE_CODE: i64 = -32030;
 /// The session has work: a turn, a queued prompt, a pending permission, a tool call.
-pub(crate) const BUSY: &str = "busy";
+pub const BUSY: &str = "busy";
 /// The session's revision moved past the one the caller expected.
-pub(crate) const REVISION_MOVED: &str = "revision_moved";
+pub const REVISION_MOVED: &str = "revision_moved";
 /// A conditional stop of a session on a peer: refused, since an older peer would ignore the
 /// condition. Run it on the session's own host.
-pub(crate) const REMOTE: &str = "stop_if_idle_remote";
+pub const REMOTE: &str = "stop_if_idle_remote";
 
 /// What a stop request asks beyond the stop itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct StopCondition {
+pub struct StopCondition {
     pub if_idle: bool,
     pub expect_revision: Option<u64>,
 }
@@ -60,7 +60,7 @@ pub(crate) struct StopCondition {
 impl StopCondition {
     /// `ifIdle` and `expectRevision` from a `_acpmux/kill` request; `expectRevision` needs
     /// `ifIdle`.
-    pub(crate) fn from_params(params: &Value) -> Result<Self, RpcError> {
+    pub fn from_params(params: &Value) -> Result<Self, RpcError> {
         let if_idle = match params.get("ifIdle") {
             None | Some(Value::Null) => false,
             Some(Value::Bool(b)) => *b,
@@ -81,14 +81,14 @@ impl StopCondition {
     /// Whether the request may ask for a conditional stop: any `ifIdle` but `false` or null, or
     /// any `expectRevision` but null, malformed ones included. A peer that would ignore the
     /// condition gets none of these (`server/peer_forward.rs`).
-    pub(crate) fn asked(params: &Value) -> bool {
+    pub fn asked(params: &Value) -> bool {
         params.get("ifIdle").is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)))
             || params.get("expectRevision").is_some_and(|v| !v.is_null())
     }
 }
 
 /// The refusal of a conditional stop.
-pub(crate) fn refusal(
+pub fn refusal(
     session: &Session,
     reason: &str,
     busy_with: Option<&str>,
@@ -110,7 +110,7 @@ pub(crate) fn refusal(
 }
 
 /// The refusal of a conditional stop of a peer's session (`server/peer_forward.rs`).
-pub(crate) fn remote_refusal(peer: &str) -> RpcError {
+pub fn remote_refusal(peer: &str) -> RpcError {
     RpcError::new(
         -32000,
         format!(
@@ -123,13 +123,13 @@ pub(crate) fn remote_refusal(peer: &str) -> RpcError {
 
 impl Hub {
     /// The session's revision: its log's last sequence (`lastSeq`).
-    pub(crate) fn revision(session: &Session) -> u64 {
+    pub fn revision(session: &Session) -> u64 {
         session.read_meta(|m| m.last_seq)
     }
 
     /// Stop the session as `kill` does, or refuse when the condition does not hold.
     #[cfg(test)]
-    pub(crate) async fn stop(
+    pub async fn stop(
         &self,
         session: &Arc<Session>,
         purge: bool,
@@ -140,7 +140,7 @@ impl Hub {
     }
 
     /// `stop`, recording who closed it and why (`close_why.rs`).
-    pub(crate) async fn stop_why(
+    pub async fn stop_why(
         &self,
         session: &Arc<Session>,
         purge: bool,
@@ -155,7 +155,7 @@ impl Hub {
 
     /// `kill`, only when the session is idle (and, with `expect`, still at that revision), checked
     /// and done under the leases every turn, agent start and mode change takes (module docs).
-    pub(crate) async fn kill_if_idle(
+    pub async fn kill_if_idle(
         &self,
         session: &Arc<Session>,
         purge: bool,

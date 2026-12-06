@@ -21,7 +21,7 @@
 /// Names the sender of every `acpmux send` run with it set and no `--from`.
 pub const FROM_ENV: &str = "ACPMUX_FROM";
 
-pub(crate) use crate::sender_env::japanese;
+pub use crate::sender_env::japanese;
 pub use crate::sender_env::{SUBAGENT_ENV, subagent_word};
 
 /// A Claude Code subagent that runs an `acpmux` command inside its lead's session.
@@ -193,7 +193,7 @@ fn sending_as(
 /// (`hub/lane_report_subagents.rs`); a Codex one has no hook to take them, so only a reply its
 /// send waits for reaches it.
 fn subagent_line(name: &str, sub: &Subagent, hooked: bool, japanese: bool) -> String {
-    let program = crate::cli::entry::program();
+    let program = crate::cli_meta::program();
     let (label, kind) = (sub.label(), &sub.kind);
     let id = sub.id.chars().take(8).collect::<String>();
     match (hooked, japanese) {
@@ -260,7 +260,7 @@ fn agent_in(named: bool, env: impl Fn(&str) -> Option<String>) -> bool {
 }
 
 /// It runs in an acpmux session that its caller token proves to the daemon.
-pub(crate) fn in_session(env: impl Fn(&str) -> Option<String>) -> bool {
+pub fn in_session(env: impl Fn(&str) -> Option<String>) -> bool {
     let set = |key: &str| env(key).is_some_and(|v| !v.trim().is_empty());
     set("ACPMUX_SESSION_ID") && set(crate::hub::person::CALLER_TOKEN_ENV)
 }

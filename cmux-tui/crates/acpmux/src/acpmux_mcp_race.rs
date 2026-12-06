@@ -6,7 +6,7 @@
 //! chat and the daemon refuses nothing here it would not refuse the CLI.
 
 use super::{arg, error_result, ok, refusal};
-use crate::cli::race::{MAX_ATTEMPTS, attempts, race_text, target, with_hints};
+use crate::cli::race_core::{MAX_ATTEMPTS, attempts, race_text, target, with_hints};
 use crate::client::Client;
 use crate::rpc::method;
 use cmux_json::JsonSet as _;

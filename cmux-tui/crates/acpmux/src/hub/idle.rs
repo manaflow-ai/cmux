@@ -294,7 +294,7 @@ impl Hub {
         let store = meta.claude_store(&profile.env);
         let cwd = meta.cwd.clone();
         let probe = sid.clone();
-        let stored = tokio::task::spawn_blocking(move || {
+        let stored = crate::heap_future::spawn_blocking(move || {
             crate::adopt::claude_session_exists_near(&store, &probe, &cwd)
         })
         .await
@@ -836,7 +836,7 @@ impl Hub {
         }
         // An agent host still running, adopted or not, would lose its daemon; records that
         // cannot be read may hide one.
-        let live = tokio::task::spawn_blocking(Self::read_live_host_sessions).await.ok().flatten();
+        let live = crate::heap_future::spawn_blocking(Self::read_live_host_sessions).await.ok().flatten();
         if live.is_none_or(|live| !live.is_empty()) {
             return Some("an agent host");
         }

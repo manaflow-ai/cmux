@@ -166,7 +166,7 @@ impl Peer {
         let peer = self.name.clone();
         self.scope.spawn_named("peer-wake", async move {
             let started = std::time::Instant::now();
-            let outcome = tokio::task::spawn_blocking(move || {
+            let outcome = crate::heap_future::spawn_blocking(move || {
                 crate::machine_wake::run_peer_wake(&argv, WAKE_HOOK_FOR)
             })
             .await

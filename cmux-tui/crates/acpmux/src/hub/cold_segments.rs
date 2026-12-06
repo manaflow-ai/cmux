@@ -107,7 +107,7 @@ impl Hub {
                 let ids = std::mem::take(&mut *set.lock().unwrap_or_else(|e| e.into_inner()));
                 let worker = hub.clone();
                 let done =
-                    tokio::task::spawn_blocking(move || worker.cold_segments_round(ids)).await;
+                    crate::heap_future::spawn_blocking(move || worker.cold_segments_round(ids)).await;
                 match done {
                     Ok(true) => hub.cold_sealed_wake.notify_one(),
                     Ok(false) => {}

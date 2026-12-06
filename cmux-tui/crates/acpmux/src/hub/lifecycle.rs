@@ -275,7 +275,7 @@ impl Hub {
         let cwd_map = adopt.as_ref().map(|a| a.cwd_map.clone()).unwrap_or_default();
         let fam = store_family.clone();
         let (cwd, adopted_cwd, git) =
-            tokio::task::spawn_blocking(move || start_folder(cwd, recorded, &fam, &cwd_map))
+            crate::heap_future::spawn_blocking(move || start_folder(cwd, recorded, &fam, &cwd_map))
                 .await
                 .map_err(|e| RpcError::internal(e.to_string()))??;
         // A folder profile runs only in chats whose folder is inside its folder (H4).
@@ -973,7 +973,7 @@ impl Hub {
         {
             let id = session.id.clone();
             let _ =
-                tokio::task::spawn_blocking(move || crate::agent::session_tmp::remove_session(&id))
+                crate::heap_future::spawn_blocking(move || crate::agent::session_tmp::remove_session(&id))
                     .await;
         }
     }

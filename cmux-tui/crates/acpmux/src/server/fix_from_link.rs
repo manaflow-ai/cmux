@@ -109,7 +109,7 @@ pub async fn handle(
     let name =
         format!("{}-{}", issue.number, crate::subsession_worktree::slug(&issue_context.title));
     let branch = branch_name(&issue, &issue_context.title);
-    let ensured = tokio::task::spawn_blocking({
+    let ensured = crate::heap_future::spawn_blocking({
         let checkout = checkout.clone();
         let name = name.clone();
         let branch = branch.clone();
@@ -248,7 +248,7 @@ async fn find_checkout(
     requested: Option<PathBuf>,
 ) -> Result<PathBuf, RpcError> {
     let issue = issue.clone();
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         let home = dirs::home_dir().ok_or_else(|| RpcError::not_found("no home folder"))?;
         if let Some(path) = requested {
             let root = git_root(&path).map_err(|_| {

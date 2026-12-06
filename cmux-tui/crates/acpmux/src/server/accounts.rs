@@ -64,7 +64,7 @@ pub(super) async fn handle(
                 }
             };
             let filter = family.clone();
-            let listed = tokio::task::spawn_blocking(move || {
+            let listed = crate::heap_future::spawn_blocking(move || {
                 list(dir.as_deref(), &state, &routes::bindings(&state))
                     .into_iter()
                     .filter(|a| {
@@ -121,7 +121,7 @@ pub(super) async fn handle(
                     Ok::<_, RpcError>((on, revision.to_owned()))
                 })
                 .transpose()?;
-            tokio::task::spawn_blocking(move || {
+            crate::heap_future::spawn_blocking(move || {
                 set(dir.as_deref(), &state, &id, enabled, name, cloud_use, instance)
             })
             .await

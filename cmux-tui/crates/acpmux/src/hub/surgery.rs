@@ -604,7 +604,7 @@ impl Hub {
         };
         // A look first, writing nothing: a chat with nothing to mask keeps its harness running.
         let look = file.clone();
-        let found = tokio::task::spawn_blocking(move || family.mask(&look, opts))
+        let found = crate::heap_future::spawn_blocking(move || family.mask(&look, opts))
             .await
             .map_err(anyhow::Error::from)
             .and_then(|r| r);
@@ -625,7 +625,7 @@ impl Hub {
             self.detach_child(session).await;
         }
         let read = file.clone();
-        let made = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<(Masked, _)>> {
+        let made = crate::heap_future::spawn_blocking(move || -> anyhow::Result<Option<(Masked, _)>> {
             let Some(m) = family.mask(&read, opts)? else { return Ok(None) };
             let path = family.write(&read, &m)?;
             Ok(Some((m, path)))

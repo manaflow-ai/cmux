@@ -31,7 +31,7 @@ struct Order {
     /// page of the whole list reads its own rows from here, not a hash and sort of every chat.
     by_key: BTreeMap<(u128, String), OrderRow>,
     /// How many times every chat was sorted again (`Hub::list_order_rebuilds_for_test`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     rebuilds: u64,
 }
 
@@ -146,7 +146,7 @@ impl Hub {
                 order.place(&id, Some(OrderRow::Evicted(evicted)));
             }
             order.built = true;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 order.rebuilds += 1;
             }
@@ -262,30 +262,39 @@ impl Hub {
     /// Sorts the order if it is not sorted yet, else patches it: the daemon's start task does it
     /// first, before any log is read (`daemon.rs`), and the load pass again once every log is
     /// read (`log_load.rs`), where it patches what the logs moved.
-    pub(crate) fn sort_list_order(&self) {
+    pub fn sort_list_order(&self) {
         drop(self.patched_order());
     }
 
     /// Reads the order as a daemon's load pass does once every log is read (`log_load.rs`): a
     /// seed that puts sessions in place goes through no load pass.
-    #[cfg(test)]
-    pub(crate) fn warm_list_order_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn warm_list_order_for_test(&self) {
         self.sort_list_order();
     }
 
     /// The order as a deferred start holds it before its load pass (`Hub::new` sorts it at
     /// once): never sorted, so the first reader sorts every chat.
-    #[cfg(test)]
-    pub(crate) fn unsort_list_order_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unsort_list_order_for_test(&self) {
         let mut order = self.list_order.0.lock().unwrap_or_else(|e| e.into_inner());
         *order = Order::default();
     }
 
     /// How many times the order sorted every chat (its first read, a cursor the log could not
     /// follow, a count that did not match): a gate's timed read must be none of those.
-    #[cfg(test)]
-    pub(crate) fn list_order_rebuilds_for_test(&self) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn list_order_rebuilds_for_test(&self) -> u64 {
         self.list_order.0.lock().unwrap_or_else(|e| e.into_inner()).rebuilds
+    }
+
+    /// Tells chat `id`'s row changed, as a change no record carries does: the order's next read
+    /// patches it. Panics when no chat has that id: a renamed fixture row would otherwise take
+    /// the patch out of a gate's timed samples unseen.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tell_row_for_test(&self, id: &str) {
+        let session = self.session_by_id(id).unwrap_or_else(|| panic!("no chat {id} to tell"));
+        self.events.row_changed(&session);
     }
 
     /// The order's rows, in order, sorting nothing: what a test compares with a sort of every chat.

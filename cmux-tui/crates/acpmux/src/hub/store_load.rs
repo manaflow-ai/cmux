@@ -92,7 +92,7 @@ impl Hub {
 
     pub async fn load_store_async(self: &Arc<Self>) {
         let hub = self.clone();
-        let result = tokio::task::spawn_blocking(move || {
+        let result = crate::heap_future::spawn_blocking(move || {
             tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: store load");
             hub.load_from_store(true);
             // Lanes started before this daemon report to their starters again
@@ -157,7 +157,7 @@ impl Hub {
             return;
         }
         let (hub, id) = (self.clone(), id.to_owned());
-        let installed = tokio::task::spawn_blocking(move || {
+        let installed = crate::heap_future::spawn_blocking(move || {
             if hub
                 .sessions
                 .lock()

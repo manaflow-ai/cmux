@@ -34,35 +34,35 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// At most one cmux-rd replacement a day, so a share is cut by an update at most that often.
-pub(crate) const REPLACE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+pub const REPLACE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The join line's reason file in the share host's folder (`share_host::linux::INSTALL_FAILED`
 /// in `share_host::DIR`; that module is Unix only, this command builds everywhere).
-pub(crate) const INSTALL_FAILED: &str = "share-host/cmux-rd-install";
+pub const INSTALL_FAILED: &str = "share-host/cmux-rd-install";
 /// cmux-rd under the user's home (`share_host::linux::cmux_rd_path`).
-pub(crate) const CMUX_RD: &str = ".local/bin/cmux-rd";
+pub const CMUX_RD: &str = ".local/bin/cmux-rd";
 /// The host's on-demand virtual display (cmux-rd-host's `setup::DISPLAY_UNIT`).
 const DISPLAY_UNIT: &str = "cmux-screen-display.service";
 const RD_MAX_BYTES: usize = 512 * 1024 * 1024;
 
 /// Where cmux-rd is and what decides its replacement; tests point it at a fake home.
-pub(crate) struct RdPaths {
+pub struct RdPaths {
     /// `~/.local/bin/cmux-rd`, the path the host's unit runs.
-    pub(crate) rd: PathBuf,
+    pub rd: PathBuf,
     /// `<acpmux home>/share-host/cmux-rd-install`.
-    pub(crate) install_failed: PathBuf,
+    pub install_failed: PathBuf,
     /// The gnu target cmux-rd is built for (it links glibc).
-    pub(crate) target: &'static str,
+    pub target: &'static str,
     /// The youngest installed cmux-rd that may be replaced: [`REPLACE_EVERY`], zero with `--now`.
-    pub(crate) min_age: Duration,
+    pub min_age: Duration,
     /// Whether a share may be live: the on-demand virtual display runs.
-    pub(crate) display_busy: fn() -> bool,
+    pub display_busy: fn() -> bool,
     /// This machine holds its join (`share_host::joined`): it gets cmux-rd with none installed.
-    pub(crate) joined: bool,
+    pub joined: bool,
 }
 
 impl RdPaths {
     /// This machine's, None off Linux.
-    pub(crate) fn here(user: &Path, home: &Path, acpmux_target: &str, now: bool) -> Option<Self> {
+    pub fn here(user: &Path, home: &Path, acpmux_target: &str, now: bool) -> Option<Self> {
         Some(RdPaths {
             rd: user.join(CMUX_RD),
             install_failed: home.join(INSTALL_FAILED),
@@ -75,7 +75,7 @@ impl RdPaths {
 }
 
 /// The gnu target of a Linux acpmux target: cmux-rd's build for it.
-pub(crate) fn gnu_target(acpmux_target: &str) -> Option<&'static str> {
+pub fn gnu_target(acpmux_target: &str) -> Option<&'static str> {
     match acpmux_target {
         "x86_64-unknown-linux-musl" => Some("x86_64-unknown-linux-gnu"),
         "aarch64-unknown-linux-musl" => Some("aarch64-unknown-linux-gnu"),
@@ -113,7 +113,7 @@ fn virtual_display_runs() -> bool {
 
 /// [`virtual_display_runs`] from its facts: whether the display unit is active, and whether it
 /// is enabled at boot (the always-on display of an older cmux-rd).
-pub(crate) fn display_busy(active: bool, always_on: bool) -> bool {
+pub fn display_busy(active: bool, always_on: bool) -> bool {
     active && !always_on
 }
 
@@ -131,7 +131,7 @@ fn systemctl_ok(args: &[&str]) -> bool {
 
 /// What one run did with cmux-rd.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum RdOutcome {
+pub enum RdOutcome {
     /// This machine is not joined, and no join installed cmux-rd.
     NotJoined,
     /// cmux-rd is a symlink, kept.
@@ -149,7 +149,7 @@ pub(crate) enum RdOutcome {
 }
 
 impl RdOutcome {
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         let (outcome, message) = match self {
             RdOutcome::NotJoined => ("notJoined", None),
             RdOutcome::Symlink => ("symlink", None),
@@ -163,7 +163,7 @@ impl RdOutcome {
     }
 
     /// The line `host self-update` prints, None when there is nothing to say.
-    pub(crate) fn line(&self) -> Option<String> {
+    pub fn line(&self) -> Option<String> {
         match self {
             RdOutcome::NotJoined | RdOutcome::Symlink | RdOutcome::Current => None,
             RdOutcome::NoBuild => Some("cmux-rd: the channel has no cmux-rd build".to_owned()),
@@ -175,7 +175,7 @@ impl RdOutcome {
 }
 
 /// Bring cmux-rd to `feed`'s build (the module doc), at `now`.
-pub(crate) async fn refresh(
+pub async fn refresh(
     paths: &RdPaths,
     fetch: &dyn Fetch,
     feed: &Channel,

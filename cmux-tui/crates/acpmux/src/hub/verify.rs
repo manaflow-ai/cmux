@@ -296,7 +296,7 @@ struct Ran {
 async fn run_cmd(dir: &Path, prog: &str, args: &[&str]) -> Option<Ran> {
     let (dir, prog) = (dir.to_path_buf(), prog.to_owned());
     let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-    tokio::task::spawn_blocking(move || run_cmd_blocking(&dir, &prog, &args)).await.ok()?
+    crate::heap_future::spawn_blocking(move || run_cmd_blocking(&dir, &prog, &args)).await.ok()?
 }
 
 /// The check as its own niced process group, its output in a file (so a long one never fills a

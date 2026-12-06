@@ -43,7 +43,7 @@ fn field<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, RpcError> {
-    tokio::task::spawn_blocking(f)
+    crate::heap_future::spawn_blocking(f)
         .await
         .map_err(|e| RpcError::internal(format!("fork_merge: {e}")))?
         .map_err(RpcError::invalid_params)

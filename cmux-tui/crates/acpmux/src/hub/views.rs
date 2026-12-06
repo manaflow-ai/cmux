@@ -3,12 +3,12 @@
 use super::*;
 use cmux_json::JsonSet as _;
 
-mod host_build;
+pub mod host_build;
 mod host_load;
 mod reserve_shadow;
 mod update_turns;
 
-pub(crate) use host_build::{
+pub use host_build::{
     host_build_differs, live_host_build, other_build_host_line, other_build_hosts_line,
 };
 
@@ -21,7 +21,7 @@ pub const SUBAGENT_NAMES: usize = 5;
 
 /// What a session runs below its turn now, as its summary says it.
 #[derive(Debug, PartialEq)]
-pub(crate) struct RunningWork {
+pub struct RunningWork {
     /// Its subagents that run now, at any depth (`SubagentTree::running_now`).
     pub subagents: usize,
     /// The first [`SUBAGENT_NAMES`] of their labels, oldest first; an unnamed one has none.
@@ -32,7 +32,7 @@ pub(crate) struct RunningWork {
 
 /// `session`'s running work: without a running turn (`turn_runs` false) only its background
 /// subagents still run. `commands` is the session's running background commands.
-pub(crate) fn running_work(session: &Session, turn_runs: bool, commands: usize) -> RunningWork {
+pub fn running_work(session: &Session, turn_runs: bool, commands: usize) -> RunningWork {
     let tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
     let running = tree.running_now(turn_runs);
     let names = running
@@ -50,7 +50,7 @@ pub(crate) fn running_work(session: &Session, turn_runs: bool, commands: usize) 
 /// it: 6.5 MB of a 38 MB list of 10,790 rows, up to 78 KB a row, which every agent page held and
 /// parsed again on each change (Leo, 2026-11-18: "typing in the composer still slow"). Only the
 /// chat's own pane reads it, from its attach and its attached `session_changed`, which keep it.
-pub(crate) fn without_summary_tools(mut summary: Value) -> Value {
+pub fn without_summary_tools(mut summary: Value) -> Value {
     if let Some(row) = summary.as_object_mut() {
         row.remove("tools");
         row.remove("toolsMutable");
@@ -66,7 +66,7 @@ pub(crate) fn without_summary_tools(mut summary: Value) -> Value {
 
 /// The detail-only member a census row leaves out beside the inventory: a chat's time
 /// breakdown, its spans one per turn (`hub/time_breakdown.rs`).
-pub(crate) const CENSUS_LEAVES_OUT: &str = "timeBreakdown";
+pub const CENSUS_LEAVES_OUT: &str = "timeBreakdown";
 
 /// The most of a chat's title a census row shows. A harness may title a chat with its whole first
 /// prompt: one fleet host's list rows came to 4 KB each with them, and its list of 3,700 to more
@@ -100,7 +100,7 @@ fn activity_parent(m: &SessionMeta) -> Option<&str> {
 }
 
 /// [`activity_parent`], for the closed-row cache (`Hub::cached_closed_summary`).
-pub(crate) fn activity_parent_id(m: &SessionMeta) -> Option<&str> {
+pub fn activity_parent_id(m: &SessionMeta) -> Option<&str> {
     activity_parent(m)
 }
 
@@ -418,7 +418,7 @@ pub fn decide(summary: &mut Value) {
 /// fixed set of key reads and at most a handful of items and nine facts, whatever the row holds.
 /// `whole` for a read with tools; else the census form (`composer_status::census`), and no
 /// member at all when it has nothing worth a census row.
-pub(crate) fn set_composer_status(summary: &mut Value, whole: bool) {
+pub fn set_composer_status(summary: &mut Value, whole: bool) {
     use crate::protocol::composer_status::{SessionFacts, census, composer_status};
     if !summary.is_object() {
         return;
@@ -515,7 +515,7 @@ impl Hub {
 
     /// Chat decoration needs only the direct parent, never the full metadata or
     /// the lineage root walk. Release the child's lock before looking up its parent.
-    pub(crate) fn spawned_by_session(&self, session: &Session) -> Option<String> {
+    pub fn spawned_by_session(&self, session: &Session) -> Option<String> {
         let parent = session.read_meta(|m| activity_parent(m).map(str::to_owned))?;
         self.listed_parent(&session.id, parent)
     }
@@ -542,7 +542,7 @@ impl Hub {
     /// The whole row of a chat for the `session_changed` that follows one of its records: its
     /// summary, with the time breakdown only when the row owes it
     /// (`time_breakdown::State::row_snapshot`). Built once per record (`HubEvent::row`).
-    pub(crate) fn session_change_summary(&self, session: &Session, seq: u64) -> Value {
+    pub fn session_change_summary(&self, session: &Session, seq: u64) -> Value {
         self.summary_with_tools(session, true, Some(seq))
     }
 
@@ -598,14 +598,14 @@ impl Hub {
 
     /// [`Self::seed_time_breakdown`] for a server test that needs a chat with a breakdown.
     #[cfg(test)]
-    pub(crate) fn seed_time_breakdown_for_test(&self, session: &Session) {
+    pub fn seed_time_breakdown_for_test(&self, session: &Session) {
         self.seed_time_breakdown(session, false);
     }
 
     /// Whether a time-breakdown seed of the chat is running, for a server test that waits out
     /// the one an attach started.
     #[cfg(test)]
-    pub(crate) fn time_breakdown_seeding_for_test(&self, session: &Session) -> bool {
+    pub fn time_breakdown_seeding_for_test(&self, session: &Session) -> bool {
         session.time_breakdown.lock().unwrap_or_else(|e| e.into_inner()).seeding
     }
 
@@ -777,7 +777,7 @@ impl Hub {
 
     /// Census rows omit the inventory and cut a long title (`TITLE_CHARS`); `_acpmux/info` and
     /// attach keep both.
-    pub(crate) fn session_list_summary(&self, session: &Session) -> Value {
+    pub fn session_list_summary(&self, session: &Session) -> Value {
         self.summary_with_tools(session, false, None)
     }
 
@@ -787,14 +787,14 @@ impl Hub {
     /// while the configuration is being written: a config write emits session events under its
     /// lock, and a summary built then must not say false, which would take Fork and Edit off a
     /// Claude or Codex chat.
-    pub(crate) fn forks_any_turn(&self, m: &crate::store::SessionMeta) -> Option<bool> {
+    pub fn forks_any_turn(&self, m: &crate::store::SessionMeta) -> Option<bool> {
         let cfg = self.config.try_read().ok()?;
         Some(cfg.profile(&m.harness).and_then(|p| crate::config::turn_cut(&m.harness, p)).is_some())
     }
 
     /// Everything a row reads from the session and the daemon, owned and comparable: two
     /// equal gathers render the same row (`render_row`, `live_rows.rs`).
-    pub(crate) fn row_inputs(
+    pub fn row_inputs(
         &self,
         session: &Session,
         with_tools: bool,
@@ -1487,7 +1487,7 @@ impl Hub {
 /// The longest `status` waits on any one reading that may wait. Under the app lookup's first
 /// 5 s ask (`AgentPaneHost.lookupStatusAttempts`) with room for the reply.
 // timeout: a reading past it is reported null, never an error; status itself always answers.
-pub(crate) const STATUS_READING_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+pub const STATUS_READING_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// `reading`, or None when it misses [`STATUS_READING_BUDGET`].
 async fn within_status_budget<T>(reading: impl std::future::Future<Output = T>) -> Option<T> {
@@ -1519,7 +1519,7 @@ async fn live_agents(sessions: &[Arc<Session>]) -> (usize, usize) {
 
 /// Whether a command line runs `cmux-tui acp …` (a cmux session daemon, or
 /// enroll's `~/.local/bin/acpmux` link to a cmux-tui), not `acpmux …`.
-pub(crate) fn runs_as_cmux_tui_acp<A: AsRef<std::ffi::OsStr>>(
+pub fn runs_as_cmux_tui_acp<A: AsRef<std::ffi::OsStr>>(
     args: impl IntoIterator<Item = A>,
 ) -> bool {
     let mut args = args.into_iter();
@@ -1535,7 +1535,7 @@ mod lane_tests;
 /// A row gathered by `Hub::row_inputs`: what `render_row` turns into the row, compared whole
 /// so a cached row is reused only when every input is the same (`live_rows.rs`).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct RowInputs {
+pub struct RowInputs {
     summary: crate::protocol::session::SessionSummary,
     extras: Vec<(&'static str, Value)>,
     notice: bool,
@@ -1544,7 +1544,7 @@ pub(crate) struct RowInputs {
 }
 
 /// The row from its inputs: pure, so equal inputs give equal bytes.
-pub(crate) fn render_row(inputs: &RowInputs) -> Value {
+pub fn render_row(inputs: &RowInputs) -> Value {
     let mut summary = serde_json::to_value(&inputs.summary).unwrap_or(Value::Null);
     for (key, value) in &inputs.extras {
         summary.set(*key, value.clone());

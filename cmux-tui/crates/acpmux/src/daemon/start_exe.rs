@@ -29,14 +29,14 @@ const NIGHTLY_ACPMUX: &str = "/Applications/cmux NIGHTLY.app/Contents/Resources/
 /// A binary the daemon could start from, with its embedded commit time (None: unreadable or
 /// unstamped).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Candidate {
+pub struct Candidate {
     pub exe: PathBuf,
     pub commit_time: Option<u64>,
 }
 
 /// The binary a start runs and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Choice {
+pub struct Choice {
     pub this: SelfCommand,
     /// The chosen binary's commit time, when known.
     pub commit_time: Option<u64>,
@@ -46,7 +46,7 @@ pub(crate) struct Choice {
 /// Pick between this command's own binary and `others`: the newest strictly newer one, else
 /// `own`. A candidate whose commit time is unknown is never picked, and nothing replaces an own
 /// binary whose commit time is unknown (no guess).
-pub(crate) fn choose(own: &Candidate, others: &[Candidate]) -> (Option<usize>, String) {
+pub fn choose(own: &Candidate, others: &[Candidate]) -> (Option<usize>, String) {
     let Some(own_time) = own.commit_time.filter(|t| *t > 0) else {
         return (None, "this command's own binary (its commit time is unknown)".to_owned());
     };
@@ -69,7 +69,7 @@ pub(crate) fn choose(own: &Candidate, others: &[Candidate]) -> (Option<usize>, S
 }
 
 /// What this command starts the daemon of `home` from (see the module docs).
-pub(crate) fn current(home: &Path) -> std::io::Result<Choice> {
+pub fn current(home: &Path) -> std::io::Result<Choice> {
     let this = SelfCommand::current()?;
     if !super::is_shared_home(home) {
         return Ok(Choice {
@@ -120,7 +120,7 @@ fn usable(exe: &Path) -> bool {
 }
 
 /// Whether `a` and `b` resolve to the same file.
-pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
+pub fn same_file(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
@@ -129,7 +129,7 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
 
 /// The commit time a binary's `acpmux-commit-time=<secs>;` stamp names, read from its bytes as
 /// the host install script's `acpmux_ct` reads it; None without one.
-pub(crate) fn embedded_commit_time(bytes: &[u8]) -> Option<u64> {
+pub fn embedded_commit_time(bytes: &[u8]) -> Option<u64> {
     const KEY: &[u8] = b"acpmux-commit-time=";
     let mut from = 0;
     while let Some(i) = memchr::memmem::find(bytes.get(from..)?, KEY) {
@@ -146,7 +146,7 @@ pub(crate) fn embedded_commit_time(bytes: &[u8]) -> Option<u64> {
 
 /// [`embedded_commit_time`] of the file at `path`, read in chunks (a stamp split across two
 /// chunks is still found); None when it cannot be read or carries none.
-pub(crate) fn commit_time_of(path: &Path) -> Option<u64> {
+pub fn commit_time_of(path: &Path) -> Option<u64> {
     const CHUNK: usize = 1 << 20;
     // Longer than any stamp: `acpmux-commit-time=` and a u64 and `;`.
     const OVERLAP: usize = 64;
@@ -171,7 +171,7 @@ pub(crate) fn commit_time_of(path: &Path) -> Option<u64> {
 /// its binary) is an older build than the one the restart chose: another client of an older
 /// build started it first. The same file, the restarting command's own build, or an unknown
 /// commit time on either side is never stale.
-pub(crate) fn stale_winner(
+pub fn stale_winner(
     choice: &Choice,
     own_build: &str,
     daemon_exe: Option<&Path>,

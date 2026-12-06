@@ -46,7 +46,7 @@ pub async fn serve(
         return Ok(());
     }
     let listen_node = node.clone();
-    let opening = tokio::task::spawn_blocking(move || listen_node.listen_tcp(443));
+    let opening = crate::heap_future::spawn_blocking(move || listen_node.listen_tcp(443));
     let listener = tokio::select! {
         biased;
         () = restart.requested() => return Ok(()),
@@ -93,7 +93,7 @@ pub async fn serve(
                 let (node, hub, fqdn, mut stop) = (node.clone(), hub.clone(), fqdn.clone(), closing.clone());
                 let restart = restart.clone();
                 connections.spawn(async move {
-                    let prepare = tokio::task::spawn_blocking(move || -> Result<_> {
+                    let prepare = crate::heap_future::spawn_blocking(move || -> Result<_> {
                         let status = node.status()?;
                         ensure!(status.dns_name().as_deref() == Some(&fqdn), "tailnet name changed");
                         ensure!(owner_allowed(&status, &node.whois(&remote)?), "tailnet peer refused");

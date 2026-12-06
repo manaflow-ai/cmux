@@ -941,7 +941,7 @@ pub fn is_message_id(id: &str) -> bool {
 }
 
 /// The heartbeat claims only an agent suffix; the platform supplies its member namespace.
-pub(crate) fn valid_team_suffix(value: &str) -> bool {
+pub fn valid_team_suffix(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))

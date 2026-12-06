@@ -122,7 +122,7 @@ pub(super) async fn handle(
             let id = need("id")?;
             let editing = m == method::MUX_ROUTE_EDIT;
             let params = params.clone();
-            let route = tokio::task::spawn_blocking(move || {
+            let route = crate::heap_future::spawn_blocking(move || {
                 if !editing {
                     let file = routes::file_from_json(&params)?;
                     let replace = params.get("replace").and_then(Value::as_bool).unwrap_or(false);
@@ -170,7 +170,7 @@ pub(super) async fn handle(
         method::MUX_ROUTE_REMOVE => {
             let id = need("id")?;
             let removing = id.clone();
-            let backup = tokio::task::spawn_blocking(move || {
+            let backup = crate::heap_future::spawn_blocking(move || {
                 routes::remove(dir.as_deref(), &state, &removing)
             })
             .await
@@ -180,7 +180,7 @@ pub(super) async fn handle(
         }
         method::MUX_ROUTE_RESTORE => {
             let backup = need("backup")?;
-            tokio::task::spawn_blocking(move || routes::restore(dir.as_deref(), &state, &backup))
+            crate::heap_future::spawn_blocking(move || routes::restore(dir.as_deref(), &state, &backup))
                 .await
                 .map_err(joined)?
                 .map(|r| r.view())

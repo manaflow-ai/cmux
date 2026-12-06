@@ -167,7 +167,7 @@ pub(crate) fn install_path(bundle: &Path) -> PathBuf {
 
 /// The app's bundled acpmux, including a renamed app or an update clone.
 #[cfg(unix)]
-pub(crate) fn is_app_acpmux(exe: &Path) -> bool {
+pub fn is_app_acpmux(exe: &Path) -> bool {
     bundled_acpmux(exe, bundle_id)
 }
 
@@ -512,7 +512,7 @@ async fn watch_app(mut app: App, executable: Executable) -> bool {
         app.follow(&executable);
         // No socket to try: only the executable decides.
         let reachable = match app.socket.clone() {
-            Some(probe) => tokio::task::spawn_blocking(move || app_reachable(&probe)).await.ok(),
+            Some(probe) => crate::heap_future::spawn_blocking(move || app_reachable(&probe)).await.ok(),
             None => Some(true),
         };
         let now = Instant::now();
@@ -540,7 +540,7 @@ async fn watch_app(mut app: App, executable: Executable) -> bool {
                 let deleted = executable.gone() || app.clone_orphaned();
                 let installed = if deleted && !app.is_dev() {
                     let app = app.clone();
-                    tokio::task::spawn_blocking(move || app.installed(&app.search_folders()))
+                    crate::heap_future::spawn_blocking(move || app.installed(&app.search_folders()))
                         .await
                         .ok()
                         .flatten()

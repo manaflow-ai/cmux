@@ -18,6 +18,8 @@ resolver = "2"
 members = [
     "crates/cmux-workspace-hack",
     "crates/acpmux",
+    "crates/acpmux-sandbox",
+    "crates/acpmux-cli",
     "crates/cmux-bytes",
     "crates/cmux-pool-pod",
     "crates/cmux-terminal-host-protocol",
@@ -262,6 +264,8 @@ members = [
 ]
 default-members = [
     "crates/acpmux",
+    "crates/acpmux-sandbox",
+    "crates/acpmux-cli",
     "crates/acpmux-core",
     "crates/acpmux-client",
     "crates/acpmux-list-types",
@@ -558,6 +562,8 @@ cmux-panic-log = { path = "crates/cmux-panic-log" }
 cmux-agent-pane-policy = { path = "crates/cmux-agent-pane-policy" }
 cmux-daemon-conn-core = { path = "crates/cmux-daemon-conn-core" }
 acpmux-hot = { path = "crates/acpmux-hot" }
+acpmux-sandbox = { path = "crates/acpmux-sandbox" }
+acpmux-cli = { path = "crates/acpmux-cli" }
 cmux-chat-index = { path = "crates/cmux-chat-index" }
 cmux-palette-ranker = { path = "crates/cmux-palette-ranker" }
 cmux-keymap = { path = "crates/cmux-keymap" }

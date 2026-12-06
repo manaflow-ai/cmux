@@ -287,7 +287,7 @@ pub(super) async fn run(local_only: bool, json_out: bool) -> Result<()> {
     // The screen host the join set up stops now, verified gone, before the join's files go
     // (share_host/linux.rs).
     #[cfg(target_os = "linux")]
-    let host_stopped = tokio::task::spawn_blocking(crate::share_host::linux::stop_host)
+    let host_stopped = crate::heap_future::spawn_blocking(crate::share_host::linux::stop_host)
         .await
         .unwrap_or_else(|e| Err(format!("the screen host's stop did not finish ({e})")));
     // A join sets up no screen host process elsewhere (the Mac's is the daemon itself).

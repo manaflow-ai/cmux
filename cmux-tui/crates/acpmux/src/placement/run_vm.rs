@@ -625,7 +625,7 @@ async fn replay(
 async fn run_here(command: &str) -> anyhow::Result<i32> {
     let command = command.to_owned();
     // The command's own terminal streams: it runs here exactly as the agent asked.
-    let status = tokio::task::spawn_blocking(move || {
+    let status = crate::heap_future::spawn_blocking(move || {
         cmux_process::Command::new("/bin/sh")
             .arg("-c")
             .arg(command)

@@ -51,15 +51,15 @@ mod exec;
 use exec::exec_with;
 
 /// The inherited daemon lock.
-pub(crate) const LOCK_FD: &str = "--handoff-lock-fd";
+pub const LOCK_FD: &str = "--handoff-lock-fd";
 /// The inherited unix socket listener.
-pub(crate) const UNIX_FD: &str = "--handoff-unix-fd";
+pub const UNIX_FD: &str = "--handoff-unix-fd";
 /// The inherited WebSocket listener.
-pub(crate) const WS_FD: &str = "--handoff-ws-fd";
+pub const WS_FD: &str = "--handoff-ws-fd";
 /// How many restarts this process came through as an exec in place.
-pub(crate) const COUNT: &str = "--handoff-count";
+pub const COUNT: &str = "--handoff-count";
 /// Every handoff argument of `daemon run`, as `daemon handoff-check` lists them.
-pub(crate) const FLAGS: [&str; 4] = [LOCK_FD, UNIX_FD, WS_FD, COUNT];
+pub const FLAGS: [&str; 4] = [LOCK_FD, UNIX_FD, WS_FD, COUNT];
 /// The handoff this build takes, as `daemon handoff-check` names it.
 const VERSION: u64 = 1;
 
@@ -153,12 +153,12 @@ fn enabled() -> bool {
 
 /// How many restarts this process came through as an exec in place (`_acpmux/status`
 /// `handoffs`).
-pub(crate) fn count() -> u32 {
+pub fn count() -> u32 {
     HANDOFFS.load(Ordering::SeqCst)
 }
 
 /// The line `daemon handoff-check` prints: this build, and the handoff it takes.
-pub(crate) fn check_line() -> serde_json::Value {
+pub fn check_line() -> serde_json::Value {
     serde_json::json!({"build": crate::build_info::build(), "handoff": VERSION, "args": FLAGS})
 }
 
@@ -197,7 +197,7 @@ pub(super) fn keep_ws(fd: RawFd) {
 /// A web listener bound again in place of the one at `bound` (`server/ws_listener_health.rs`):
 /// the copy kept for the exec is closed when it is that listener's, and `new` kept in its place
 /// (only with `start`, as [`keep_ws`]). `true` when the kept copy was the one at `bound`.
-pub(crate) fn replace_ws_copy(bound: SocketAddr, new: Option<std::os::fd::BorrowedFd<'_>>) -> bool {
+pub fn replace_ws_copy(bound: SocketAddr, new: Option<std::os::fd::BorrowedFd<'_>>) -> bool {
     let mut kept = kept();
     let matches = |fd: &OwnedFd| {
         use std::os::fd::AsFd as _;
@@ -222,7 +222,7 @@ pub(crate) fn replace_ws_copy(bound: SocketAddr, new: Option<std::os::fd::Borrow
 /// daemon, a stop under way, or no verdict on the installed build); `Some(Ok)` armed the exec,
 /// which the request [`commit`]s as it begins the stop; `Some(Err)` is a failed check, and
 /// nothing changed: the daemon serves on.
-pub(crate) async fn prepare(reason: &str) -> Option<Result<(), String>> {
+pub async fn prepare(reason: &str) -> Option<Result<(), String>> {
     let frozen = kept().frozen;
     if !enabled() || reason.starts_with("handover") || frozen {
         return None;
@@ -265,7 +265,7 @@ async fn arm() -> Result<bool, String> {
     check_args.push("handoff-check".into());
     let (program, name) = (installed.clone(), arg0.clone());
     // bare blocking (daemon): one short child the restart request waits for, bounded by its deadline.
-    let checked = tokio::task::spawn_blocking(move || {
+    let checked = crate::heap_future::spawn_blocking(move || {
         tracing::debug!(target: super::HANDOFF_TIMING, "handoff timing: check");
         check(&program, &name, &check_args)
     })
@@ -376,7 +376,7 @@ pub(super) fn split_run(args: &[String]) -> (usize, Vec<String>) {
 /// await before it wakes the stop): whether this stop is its exec in place. False when a stop
 /// began meanwhile. A request that failed after its check never commits, so a later plain stop
 /// exits as v1 does.
-pub(crate) fn commit() -> bool {
+pub fn commit() -> bool {
     kept().commit()
 }
 
@@ -417,7 +417,7 @@ pub(super) fn keep_lock(lock: DaemonLock) {
 /// build in place, with the kept descriptors. Returns only when there was nothing to exec (None),
 /// a stop signal came meanwhile ([`signalled`]) or the exec failed: then this ends as v1's stop
 /// does, and the status to exit with.
-pub(crate) fn exec_if_armed() -> Option<i32> {
+pub fn exec_if_armed() -> Option<i32> {
     let mut kept = kept();
     if !kept.frozen {
         return None;

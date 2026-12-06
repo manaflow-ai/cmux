@@ -13,7 +13,7 @@ struct Flight<T> {
     waiters: usize,
 }
 
-pub(crate) struct SingleFlight<K, T> {
+pub struct SingleFlight<K, T> {
     flights: Mutex<HashMap<K, Flight<T>>>,
 }
 
@@ -45,7 +45,7 @@ impl<K: Eq + Hash, T> Drop for Waiter<'_, K, T> {
 }
 
 impl<K: Eq + Hash + Clone, T: Clone + Send + 'static> SingleFlight<K, T> {
-    pub(crate) async fn run<F>(&self, key: K, operation: impl FnOnce() -> F) -> T
+    pub async fn run<F>(&self, key: K, operation: impl FnOnce() -> F) -> T
     where
         F: Future<Output = T> + Send + 'static,
     {

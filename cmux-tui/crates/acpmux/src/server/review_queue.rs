@@ -184,7 +184,7 @@ async fn verdict(
     let (h, s, u, from_app) =
         (hub.clone(), session.clone(), url.to_owned(), origin == Origin::LocalApp);
     // The verdict answers once its audit line is on disk.
-    let entry = tokio::task::spawn_blocking(move || {
+    let entry = crate::heap_future::spawn_blocking(move || {
         h.record_review_verdict(&s, &u, accepted, comment.as_deref(), from_app)
     })
     .await
@@ -263,7 +263,7 @@ async fn audit(hub: &Arc<Hub>, origin: Origin, params: &Value) -> Result<Value, 
     let q = Query::from_params(params).map_err(RpcError::invalid_params)?;
     let hub = Arc::clone(hub);
     // Reads the file: off the runtime.
-    tokio::task::spawn_blocking(move || hub.audit.page(&q))
+    crate::heap_future::spawn_blocking(move || hub.audit.page(&q))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?
         .map_err(|e| RpcError::internal(format!("audit: {e}")))

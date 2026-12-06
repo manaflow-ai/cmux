@@ -246,7 +246,7 @@ impl Hub {
             return Ok(json!({"accepted": false, "reason": "this machine has no home folder"}));
         };
         let at = home.clone();
-        let folder = tokio::task::spawn_blocking(move || ensure_folder_serial(&at))
+        let folder = crate::heap_future::spawn_blocking(move || ensure_folder_serial(&at))
             .await
             .ok()
             .flatten()

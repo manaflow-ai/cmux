@@ -44,7 +44,7 @@ impl Hub {
     ) -> Result<(), RpcError> {
         let argv = profile.argv.clone();
         if let Ok(Err(e)) =
-            tokio::task::spawn_blocking(move || crate::peer_verbs::check_argv(&argv)).await
+            crate::heap_future::spawn_blocking(move || crate::peer_verbs::check_argv(&argv)).await
         {
             return Err(RpcError::new(crate::peer_verbs::PEER_NEEDS_UPDATE, e.message())
                 .with_data(json!({"peer": e.peer, "verb": e.verb, "path": e.path})));
@@ -116,7 +116,7 @@ impl Hub {
         let sources = source_tools.context_parts(claude);
         let preset = if !remote && claude {
             let argv = profile.argv.clone();
-            tokio::task::spawn_blocking(move || crate::context_inventory::preset_source(&argv))
+            crate::heap_future::spawn_blocking(move || crate::context_inventory::preset_source(&argv))
                 .await
                 .ok()
                 .flatten()

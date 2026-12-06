@@ -12,7 +12,7 @@ impl Hub {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn insert_test_session(&self, meta: SessionMeta) -> Arc<Session> {
+    pub fn insert_test_session(&self, meta: SessionMeta) -> Arc<Session> {
         let id = meta.id.clone();
         let session = self.make_session(meta);
         self.sessions.lock_or_recover().insert(id, session.clone());

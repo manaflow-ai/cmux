@@ -40,7 +40,7 @@ pub(super) async fn prepare(
     let mut base: Option<(String, bool, PathBuf)> = None;
     if let (Folder::Bundle { branch, dirty, .. }, Some(c)) = (&folder, &checkout) {
         // No origin: the repository goes itself, read after the freeze.
-        let read = tokio::task::spawn_blocking({
+        let read = crate::heap_future::spawn_blocking({
             let (top, ssh) = (c.top.clone(), source.ssh().map(str::to_owned));
             move || read_bundle(ssh.as_deref(), &top)
         })
@@ -59,7 +59,7 @@ pub(super) async fn prepare(
         let named = args.cwd.is_some();
         let outside_git = !named || (source.ssh().is_none() && !in_git(cwd).await);
         if cwd != home && outside_git {
-            let read = tokio::task::spawn_blocking({
+            let read = crate::heap_future::spawn_blocking({
                 let (dir, ssh) = (cwd.to_path_buf(), source.ssh().map(str::to_owned));
                 move || files::pack_folder(ssh.as_deref(), &dir)
             })
@@ -90,7 +90,7 @@ pub(super) async fn prepare(
         // A shared branch (main, master, origin's HEAD) is never pushed: its HEAD goes under a ref
         // of this move's own, and the target checks that commit out detached.
         let dest = if *snapshot { snapshot_ref() } else { format!("refs/heads/{branch}") };
-        let (dest, commit) = tokio::task::spawn_blocking({
+        let (dest, commit) = crate::heap_future::spawn_blocking({
             let (top, dest, ssh) = (c.top.clone(), dest.clone(), source.ssh().map(str::to_owned));
             let lane = lane_of(&o.name);
             let prefix = branch_prefix();
@@ -121,7 +121,7 @@ pub(super) async fn prepare(
         if args.carry_changes {
             // Read after the freeze and push even when display status looks clean:
             // submodule.<name>.ignore can hide work the carry must refuse.
-            let read = tokio::task::spawn_blocking({
+            let read = crate::heap_future::spawn_blocking({
                 let (top, ssh) = (top.clone(), source.ssh().map(str::to_owned));
                 move || match ssh {
                     None => carry::snapshot(&|script, input| run_here(script, input), &top, true),
@@ -153,7 +153,7 @@ pub(super) async fn prepare(
     }
     o.stages.add("folder.read", reading);
     let making = std::time::Instant::now();
-    let there = tokio::task::spawn_blocking({
+    let there = crate::heap_future::spawn_blocking({
         let (host, folder) = (target.ssh.clone(), folder.clone());
         let named = args.cwd.is_some();
         let pin = at.as_ref().map(|(r, c, _)| (r.clone(), c.clone()));
@@ -176,7 +176,7 @@ pub(super) async fn prepare(
     if let Some((dest, _, top)) = at {
         // The target has the commit (or failed to): the move's own ref is not left on origin.
         let (ssh, lane) = (source.ssh().map(str::to_owned), lane_of(&o.name));
-        let _ = tokio::task::spawn_blocking(move || match ssh {
+        let _ = crate::heap_future::spawn_blocking(move || match ssh {
             None => drop_ref(&top, &dest, lane.as_deref()),
             Some(ssh) => drop_ref_on(&ssh, &top, &dest, lane.as_deref()),
         })
@@ -188,7 +188,7 @@ pub(super) async fn prepare(
     if let Some(carry) = carry.filter(|c| {
         !c.patch.is_empty() || !c.staged_patch.is_empty() || !c.intent_to_add.is_empty()
     }) {
-        tokio::task::spawn_blocking({
+        crate::heap_future::spawn_blocking({
             let (host, there) = (target.ssh.clone(), there.clone());
             move || apply_carry(&host, &there, &carry)
         })

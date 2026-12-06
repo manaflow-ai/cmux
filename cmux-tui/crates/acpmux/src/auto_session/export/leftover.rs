@@ -57,7 +57,7 @@ pub(crate) async fn write(
     let cwd = session.read_meta(|m| m.cwd.clone());
     let (file, scratch) = file_of(hub, session, now);
     let anchor = anchor.to_owned();
-    let cut = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Leftover>> {
+    let cut = crate::heap_future::spawn_blocking(move || -> anyhow::Result<Option<Leftover>> {
         let Some(top) = folder::top_of(&cwd) else { return Ok(None) };
         let Some((files, patch)) = folder::since(&top, &anchor)? else { return Ok(None) };
         put(&file, &patch, scratch)?;
@@ -79,7 +79,7 @@ pub(crate) async fn write(
 /// `show`: the files the kept changes touch, and the patch when it is text of a readable size.
 pub(crate) async fn show(leftover: &Leftover) -> Value {
     let path = PathBuf::from(&leftover.path);
-    let patch = tokio::task::spawn_blocking(move || std::fs::read(path).ok())
+    let patch = crate::heap_future::spawn_blocking(move || std::fs::read(path).ok())
         .await
         .ok()
         .flatten()
@@ -97,7 +97,7 @@ pub(crate) async fn show(leftover: &Leftover) -> Value {
 /// stays until this succeeds.
 pub(crate) async fn apply(leftover: &Leftover) -> Result<(), String> {
     let (top, path) = (PathBuf::from(&leftover.top), PathBuf::from(&leftover.path));
-    let applied = tokio::task::spawn_blocking(move || super::apply::apply(&top, &path)).await;
+    let applied = crate::heap_future::spawn_blocking(move || super::apply::apply(&top, &path)).await;
     match applied {
         Ok(Ok(())) => {
             discard(leftover).await;
@@ -111,7 +111,7 @@ pub(crate) async fn apply(leftover: &Leftover) -> Result<(), String> {
 /// `discard`: the patch file goes.
 pub(crate) async fn discard(leftover: &Leftover) {
     let path = Path::new(&leftover.path).to_path_buf();
-    let _ = tokio::task::spawn_blocking(move || crate::home_fs::remove_file(path)).await;
+    let _ = crate::heap_future::spawn_blocking(move || crate::home_fs::remove_file(path)).await;
 }
 
 #[cfg(all(test, acpmux_tests_rest, unix))]

@@ -100,7 +100,7 @@ impl Peer {
         let (destination, _) = self.ssh_parts().context("not an ssh peer")?;
         let host =
             destination.rsplit_once('@').map_or(destination.as_str(), |(_, host)| host).to_owned();
-        let resolved = tokio::task::spawn_blocking(move || {
+        let resolved = crate::heap_future::spawn_blocking(move || {
             let program = crate::cli::ssh_join::ssh_program();
             crate::cli::ssh_join::ssh_hostname(&program, &host).unwrap_or(host)
         })

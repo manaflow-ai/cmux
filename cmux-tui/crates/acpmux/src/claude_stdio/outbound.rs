@@ -10,8 +10,8 @@ impl Translator {
         match msg {
             Message::Request { id, method: m, params } => {
                 let p = params.clone().unwrap_or(Value::Null);
-                match m.as_str() {
-                    method::INITIALIZE => {
+                match match m.as_str() {
+                    method::INITIALIZE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         // None for a process no person started (`hub/host_level.rs`).
                         let for_agent = p
                             .pointer(&format!(
@@ -51,8 +51,8 @@ impl Translator {
                             lines,
                             Message::ok(id.clone(), initialize_answer()),
                         )
-                    }
-                    method::SESSION_NEW | method::SESSION_LOAD => {
+                    } })),
+                    method::SESSION_NEW | method::SESSION_LOAD => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         // The claude process already carries the session.
                         // Its id arrives in system/init on the first turn; for
                         // a resumed process we already know it.
@@ -77,8 +77,8 @@ impl Translator {
                                 Outbound::Lines(vec![])
                             }
                         }
-                    }
-                    method::SESSION_PROMPT => {
+                    } })),
+                    method::SESSION_PROMPT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         let steer =
                             p.pointer("/_meta/steer").and_then(Value::as_bool) == Some(true);
                         if steer && !self.in_turn.load(Ordering::SeqCst) {
@@ -178,8 +178,8 @@ impl Translator {
                             .collect();
                         pending.insert(id.to_string(), Pending::Prompt);
                         Outbound::Lines(pause.into_iter().chain([line]).collect())
-                    }
-                    method::SESSION_SET_MODE => {
+                    } })),
+                    method::SESSION_SET_MODE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         let mode =
                             p.get("modeId").and_then(Value::as_str).unwrap_or("default").to_owned();
                         self.pending
@@ -189,8 +189,8 @@ impl Translator {
                         Outbound::Lines(vec![
                             json!({"type": "control_request", "request_id": format!("ctl-{}", id), "request": {"subtype": "set_permission_mode", "mode": mode}}),
                         ])
-                    }
-                    method::SESSION_SET_CONFIG_OPTION => {
+                    } })),
+                    method::SESSION_SET_CONFIG_OPTION => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         let cid = p.get("configId").and_then(Value::as_str).unwrap_or("");
                         let val = p.get("value").and_then(Value::as_str).unwrap_or("").to_owned();
                         match cid {
@@ -304,8 +304,8 @@ impl Translator {
                                 RpcError::invalid_params(format!("unknown config option {other}")),
                             )),
                         }
-                    }
-                    method::SESSION_SET_MODEL => {
+                    } })),
+                    method::SESSION_SET_MODEL => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         let val = p.get("modelId").and_then(Value::as_str).unwrap_or("default");
                         let val = super::model_id(val);
                         self.pending
@@ -315,8 +315,8 @@ impl Translator {
                         Outbound::Lines(vec![
                             json!({"type": "control_request", "request_id": format!("ctl-{}", id), "request": {"subtype": "set_model", "model": val}}),
                         ])
-                    }
-                    STOP_TASK => {
+                    } })),
+                    STOP_TASK => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         let task = p.get("taskId").and_then(Value::as_str).unwrap_or("");
                         if task.is_empty() {
                             return Outbound::Reply(Message::err(
@@ -328,8 +328,8 @@ impl Translator {
                         Outbound::Lines(vec![
                             json!({"type": "control_request", "request_id": format!("stop-{}", id), "request": {"subtype": "stop_task", "task_id": task}}),
                         ])
-                    }
-                    BACKGROUND_TASKS => {
+                    } })),
+                    BACKGROUND_TASKS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         let tool = p.get("toolCallId").and_then(Value::as_str);
                         let tool = tool.filter(|t| !t.is_empty());
                         // The foreground shells it may move are the person's once they
@@ -361,11 +361,11 @@ impl Translator {
                         Outbound::Lines(vec![
                             json!({"type": "control_request", "request_id": format!("bg-{}", id), "request": request}),
                         ])
-                    }
-                    FOREGROUND_WORK => {
+                    } })),
+                    FOREGROUND_WORK => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         Outbound::Reply(Message::ok(id.clone(), self.foreground_work().await))
-                    }
-                    MCP_RECONNECT => {
+                    } })),
+                    MCP_RECONNECT => crate::heap_future::DispatchOutcome::Ready((|| -> Outbound { {
                         let server = p.get("server").and_then(Value::as_str).unwrap_or("");
                         if server.is_empty() {
                             return Outbound::Reply(Message::err(
@@ -378,8 +378,8 @@ impl Translator {
                         Outbound::Lines(vec![
                             json!({"type": "control_request", "request_id": format!("mcp-{}", id), "request": {"subtype": "mcp_reconnect", "serverName": server}}),
                         ])
-                    }
-                    SIDE_QUESTION => {
+                    } })()),
+                    SIDE_QUESTION => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         // Check at the writer as well as the hub: the main turn
                         // may have ended after the hub selected the native path.
                         if !self.in_turn.load(Ordering::SeqCst) {
@@ -418,8 +418,8 @@ impl Translator {
                             "request_id": format!("side-{}", id),
                             "request": request,
                         })])
-                    }
-                    RECAP => {
+                    } })),
+                    RECAP => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         // Only between turns: a recap asked while a turn runs would describe
                         // work still under way, and the hub asks only an idle chat.
                         if self.in_turn.load(Ordering::SeqCst) {
@@ -435,8 +435,8 @@ impl Translator {
                             "request_id": format!("side-{}", id),
                             "request": {"subtype": "side_question", "question": RECAP_PROMPT},
                         })])
-                    }
-                    WARM => {
+                    } })),
+                    WARM => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         // Only on an idle process: a pooled agent no chat has taken yet.
                         if self.in_turn.load(Ordering::SeqCst) {
                             return Outbound::Reply(Message::err(
@@ -450,14 +450,14 @@ impl Translator {
                             "request_id": format!("side-{}", id),
                             "request": {"subtype": "side_question", "question": WARM_QUESTION},
                         })])
-                    }
-                    RENAME => self.rename(id, &p).await,
-                    method::MUX_SUBAGENT_STOP => self.subagent_stop(id, &p).await,
-                    method::MUX_STEER_WITHDRAW => self.withdraw_steer(id, &p).await,
+                    } })),
+                    RENAME => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { self.rename(id, &p).await })),
+                    method::MUX_SUBAGENT_STOP => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { self.subagent_stop(id, &p).await })),
+                    method::MUX_STEER_WITHDRAW => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { self.withdraw_steer(id, &p).await })),
                     // Send now on a steer Claude Code has not read: its step stops, so it
                     // reads the steer; with none waiting, or while a foreground subagent runs
                     // (`interrupt_ends_work`), nothing stops.
-                    method::MUX_STEP_NOW => {
+                    method::MUX_STEP_NOW => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
                         if !self.in_turn.load(Ordering::SeqCst)
                             || self.steers.lock().await.is_empty()
                             || self.interrupt_ends_work().await
@@ -468,17 +468,20 @@ impl Translator {
                             ));
                         }
                         Outbound::Lines(vec![self.step_interrupt(Some(id))])
-                    }
-                    method::SESSION_FORK => {
+                    } })),
+                    method::SESSION_FORK => crate::heap_future::DispatchOutcome::Ready((|| -> Outbound { {
                         // Forking needs a new process (--fork-session); the hub does that.
                         Outbound::Reply(Message::err(
                             id.clone(),
                             RpcError::new(-32002, "fork is handled by respawn"),
                         ))
-                    }
-                    other => {
+                    } })()),
+                    other => crate::heap_future::DispatchOutcome::Ready((|| -> Outbound { {
                         Outbound::Reply(Message::err(id.clone(), RpcError::method_not_found(other)))
-                    }
+                    } })()),
+                } {
+                    crate::heap_future::DispatchOutcome::Ready(v) => v,
+                    crate::heap_future::DispatchOutcome::Pending(fut) => fut.await,
                 }
             }
             Message::Notification { method: m, params, .. } => {
@@ -501,7 +504,7 @@ impl Translator {
                     Outbound::Lines(vec![])
                 }
             }
-            Message::Response { id, result, error } => {
+            Message::Response { id, result, error } => crate::heap_future::box_fut(|| async {
                 // The hub answered the policy gate about a tool call (`policy_gate.rs`).
                 if let Some(reply) = self.gate_answer(id, result.as_ref(), error.is_some()).await {
                     return Outbound::Lines(vec![reply]);
@@ -565,7 +568,7 @@ impl Translator {
                 Outbound::Lines(vec![
                     json!({"type": "control_response", "response": {"subtype": "success", "request_id": ctl_id, "response": response}}),
                 ])
-            }
+            }).await
         }
     }
 

@@ -115,7 +115,7 @@ impl Hub {
                     // and waits to try again when the log refused the end (`bg_registry.rs`).
                     let ended = hub.clone();
                     let (d, s, i) = (dir.clone(), session.clone(), id.clone());
-                    let _ = tokio::task::spawn_blocking(move || {
+                    let _ = crate::heap_future::spawn_blocking(move || {
                         ended.bg_ended_until_logged(&d, &s, &i)
                     })
                     .await;

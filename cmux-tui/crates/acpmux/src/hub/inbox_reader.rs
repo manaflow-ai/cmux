@@ -351,7 +351,7 @@ impl Hub {
             Err(e) => return (waited, Err(e.to_string())),
         };
         if let Some(summarizer) = test_summarizer(session_id) {
-            let run = tokio::task::spawn_blocking(move || summarizer(prompt));
+            let run = crate::heap_future::spawn_blocking(move || summarizer(prompt));
             let answer = match tokio::time::timeout(READ_TIMEOUT, run).await {
                 Ok(Ok(answer)) => answer,
                 Ok(Err(e)) => Err(e.to_string()),

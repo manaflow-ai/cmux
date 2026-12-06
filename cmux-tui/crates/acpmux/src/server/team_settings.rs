@@ -38,7 +38,7 @@ pub(super) async fn handle(
     });
     if changed {
         let hub = Arc::clone(hub);
-        let saved = tokio::task::spawn_blocking(move || hub.team_settings().save()).await;
+        let saved = crate::heap_future::spawn_blocking(move || hub.team_settings().save()).await;
         match saved {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {

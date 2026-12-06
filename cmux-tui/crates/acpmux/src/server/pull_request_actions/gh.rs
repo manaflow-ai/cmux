@@ -29,7 +29,7 @@ async fn capture(mut stream: impl AsyncRead + Unpin, tail: bool) -> std::io::Res
 pub(super) async fn read(cwd: &Path, args: &[String], tail: bool) -> Result<String, RpcError> {
     let cwd = cwd.to_owned();
     let args = args.to_vec();
-    let child = tokio::task::spawn_blocking(move || {
+    let child = crate::heap_future::spawn_blocking(move || {
         Command::new("gh")
             .args(args)
             .current_dir(cwd)
@@ -64,7 +64,7 @@ async fn collect(
     // Keep the leader unreaped while signalling its owned group. A helper that inherits
     // a pipe cannot survive the leader and hold this read open, and the PID cannot be reused.
     let wait = async move {
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             let exited = child.exited_within(limit)?;
             #[cfg(unix)]
             {

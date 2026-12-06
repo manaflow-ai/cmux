@@ -9,7 +9,7 @@ static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Hit {
+pub struct Hit {
     pub session: String,
     pub session_id: String,
     pub host: String,
@@ -21,13 +21,13 @@ pub(crate) struct Hit {
 }
 
 #[derive(Default, serde::Deserialize, serde::Serialize)]
-pub(crate) struct Answer {
+pub struct Answer {
     pub hits: Vec<Hit>,
     pub incomplete: Vec<String>,
 }
 
 impl Answer {
-    pub(crate) fn newest(&mut self, limit: usize) {
+    pub fn newest(&mut self, limit: usize) {
         self.hits.sort_unstable_by(|a, b| {
             b.at.cmp(&a.at)
                 .then_with(|| a.host.cmp(&b.host))
@@ -93,7 +93,7 @@ impl Hub {
         answer
     }
 
-    pub(crate) async fn search_history(
+    pub async fn search_history(
         self: &Arc<Self>,
         params: &Value,
         include_peers: bool,
@@ -105,7 +105,7 @@ impl Hub {
         let limit = query.limit;
         let hub = self.clone();
         let slot = READS.acquire().await.map_err(|error| RpcError::internal(error.to_string()))?;
-        let local = tokio::task::spawn_blocking(move || {
+        let local = crate::heap_future::spawn_blocking(move || {
             let _slot = slot;
             hub.search_local_history(&query, !include_peers)
         });

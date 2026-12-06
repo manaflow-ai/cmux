@@ -251,7 +251,7 @@ pub(crate) async fn usage_upload_loop(mut settings: tokio::sync::watch::Receiver
         // Marked seen before the read: a change after it ends the wait below at once.
         settings.borrow_and_update();
         sharer.reread();
-        if !tokio::task::spawn_blocking(|| sharer.enabled()).await.unwrap_or(false) {
+        if !crate::heap_future::spawn_blocking(|| sharer.enabled()).await.unwrap_or(false) {
             if settings.changed().await.is_err() {
                 return;
             }

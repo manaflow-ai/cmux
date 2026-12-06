@@ -11,7 +11,7 @@ const AFTER: Duration = Duration::from_secs(10);
 
 /// `read`'s result. When it takes more than [`AFTER`], one line on stderr says that the daemon
 /// has not answered `what` yet, and where its log is.
-pub(crate) async fn noted<T>(what: &str, read: impl Future<Output = T>) -> T {
+pub async fn noted<T>(what: &str, read: impl Future<Output = T>) -> T {
     noted_to(what, after(), read, |line| eprintln!("{line}")).await
 }
 

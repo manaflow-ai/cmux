@@ -12,10 +12,6 @@ homepage = "https://github.com/manaflow-ai/cmux/tree/main/cmux-tui/crates/acpmux
 keywords = ["acp", "agents", "multiplexer", "tmux", "headless"]
 categories = ["command-line-utilities", "development-tools"]
 
-[[bin]]
-name = "acpmux"
-path = "src/main.rs"
-
 # Dev only: the pause-policy replay (src/bin/pause_replay.rs) scores Cloud agent VM pause
 # policies over recorded session timelines. Never in a shipped build.
 [[bin]]
@@ -90,7 +86,8 @@ dhat-heap = ["dep:dhat"]
 mimalloc-gnu = []
 # Bench only: mimalloc's v2 line in place of v3, on a gnu build, for the same A/B (v3 held about
 # 2.5x the live bytes at n=1,000 with the resident cap, job 5056393a; v2 was no better, eb7f270b).
-mimalloc-v2 = ["mimalloc/v2", "mimalloc-gnu"]
+# The mimalloc crate itself is linked only in the binary crates (`acpmux-cli`, `acpmux-standalone`).
+mimalloc-v2 = ["mimalloc-gnu"]
 # Bench only: musl's own malloc (mallocng) in place of mimalloc on a musl build, for the musl allocator A/B of
 # scripts/measure/alloc-musl-ab.sh. Never in a shipped build (RFD 0156: musl's malloc kept freed pages).
 musl-malloc = []
@@ -156,6 +153,7 @@ cmux-embed.workspace = true
 # The list's read and follow for the CLI and MCP list callers (`cli/list_read.rs`).
 acpmux-client = { path = "../acpmux-client", features = ["tokio"] }
 acpmux-core = { path = "../acpmux-core" }
+acpmux-sandbox.workspace = true
 # cmux.share-approval.v1, shared with the iPhone that asks with it (share_approval.rs).
 cmux-share-approval.workspace = true
 # The resume failure classes and their retry budgets (`acpmux_list_types::resume`).
@@ -242,8 +240,6 @@ cmux-usage-patterns.workspace = true
 cmux-usage-share.workspace = true
 # What package installs a shell call runs (`hub/tool_installs.rs`).
 cmux-command-class.workspace = true
-clap = { version = "4.5", features = ["derive"] }
-cmux-intent.workspace = true
 dirs = "6"
 # Read the containing app identity for DEV helper discovery and the app orphan exit
 # (src/daemon/app_orphan.rs).
@@ -340,12 +336,6 @@ iroh = { workspace = true, optional = true }
 # The change-only, path-following inotify watch (`quiet_dirs.rs`) of the harness, settings and
 # login-env watches; `notify` asks for every open. Already in the tree through `notify`, with its features.
 inotify = { version = "0.11", default-features = false }
-# The daemon's allocator on musl Linux (src/main.rs, acpmux-standalone): musl's malloc, the shipped
-# static build's, never gave freed pages back, and a daemon up 12 h held 2.5 GB with a flat live
-# heap (RFD 0156). mimalloc returns them on its own. gnu builds keep glibc's malloc (it held 70 MB
-# less than mimalloc v3 at n=1,000, cmux#57621) unless the bench feature `mimalloc-gnu` is on; the
-# dependency stays on every Linux target so that feature builds there.
-mimalloc = { version = "0.1", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

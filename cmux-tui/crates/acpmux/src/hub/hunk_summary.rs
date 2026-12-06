@@ -46,7 +46,7 @@ impl Hub {
         let cache = Cache::for_daemon();
         let kept = {
             let (cache, key) = (cache.clone(), key.clone());
-            tokio::task::spawn_blocking(move || cache.get(&key)).await.ok().flatten()
+            crate::heap_future::spawn_blocking(move || cache.get(&key)).await.ok().flatten()
         };
         if let Some(text) = kept {
             return Ok(json!({"text": text, "key": key, "cached": true}));
@@ -65,7 +65,7 @@ impl Hub {
         };
         {
             let (key, text) = (key.clone(), text.clone());
-            let saved = tokio::task::spawn_blocking(move || cache.put(&key, &text)).await;
+            let saved = crate::heap_future::spawn_blocking(move || cache.put(&key, &text)).await;
             if let Ok(Err(e)) = saved {
                 tracing::debug!("hunk summary not kept: {e}");
             }

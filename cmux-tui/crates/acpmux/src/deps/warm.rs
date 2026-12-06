@@ -80,7 +80,7 @@ fn present(plan: &Plan) -> bool {
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> std::io::Result<T> + Send + 'static,
 ) -> anyhow::Result<T> {
-    Ok(tokio::task::spawn_blocking(f).await??)
+    Ok(crate::heap_future::spawn_blocking(f).await??)
 }
 
 /// Unpack a project's own `node_modules` to the side, then move it in with

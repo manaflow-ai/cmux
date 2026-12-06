@@ -65,7 +65,7 @@ pub(super) async fn handle(
         (routes::places(&config).0, codex_path(&config, &home))
     };
     let lookup = id.clone();
-    let target = tokio::task::spawn_blocking(move || target(dir.as_deref(), &lookup))
+    let target = crate::heap_future::spawn_blocking(move || target(dir.as_deref(), &lookup))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))??;
     let home = match target {

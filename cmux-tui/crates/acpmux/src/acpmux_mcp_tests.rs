@@ -1509,7 +1509,7 @@ fn a_thread_listing_names_its_sender_once_and_the_reader_never() {
                         "harness": null, "kind": null, "pid": null, "owner": null}}]})
     };
     let mut listed = as_the_daemon_lists();
-    let text = crate::cli::session_inbox::describe(&listed);
+    let text = crate::cli::session_inbox_core::describe(&listed);
     trim_threads(&mut listed);
     assert!(text.contains("0 unread of 3"), "the text line stopped saying it: {text}");
     assert!(listed.get("sessionId").is_none(), "the reader's own id: {listed}");

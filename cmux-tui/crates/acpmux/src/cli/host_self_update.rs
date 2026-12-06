@@ -56,7 +56,7 @@ use std::process::{Child, Command, Stdio};
 pub(super) mod rd;
 
 #[path = "host_self_update_fast_patch.rs"]
-pub(crate) mod fast_patch;
+pub mod fast_patch;
 use rd::{RdOutcome, RdPaths};
 
 #[path = "host_self_update_controller.rs"]
@@ -68,10 +68,10 @@ use controller::marker_skip;
 pub(super) mod tui;
 
 #[path = "host_self_update_ring.rs"]
-pub(crate) mod ring_tick;
+pub mod ring_tick;
 
 #[path = "host_self_update_bundle.rs"]
-pub(crate) mod bundle_tick;
+pub mod bundle_tick;
 
 #[path = "host_update_watch.rs"]
 pub(super) mod watch;
@@ -89,7 +89,7 @@ pub(super) const ROLLED_BACK: &str = "rolled-back";
 
 /// A channel file as CI writes it.
 #[derive(Debug, Deserialize)]
-pub(crate) struct Channel {
+pub struct Channel {
     /// The tree whose folder (`cmux-tui/tree/<key>/`) holds the binaries.
     pub(super) key: String,
     /// The channel commit the tree was tested for. The binaries may report an
@@ -118,7 +118,7 @@ pub(crate) struct Channel {
 
 impl Channel {
     /// A channel file's contents, its key and commit full lowercase hashes.
-    pub(crate) fn parse(body: &[u8]) -> Result<Channel> {
+    pub fn parse(body: &[u8]) -> Result<Channel> {
         let channel: Channel =
             serde_json::from_slice(body).context("the channel file is not a channel")?;
         if !lower_hex(&channel.key, 40) {
@@ -140,7 +140,7 @@ impl Channel {
     }
 
     /// The sha256 of the acpmux build for `target`.
-    pub(crate) fn sha256_for(&self, target: &str) -> Result<&str> {
+    pub fn sha256_for(&self, target: &str) -> Result<&str> {
         let name = format!("cmux-tui-acpmux-{target}");
         let sha = self
             .binaries
@@ -167,7 +167,7 @@ impl Channel {
         self.revokes(&crate::sha256::sha256_hex(bytes), build.as_deref().and_then(build_commit))
     }
 
-    pub(crate) fn binary_url(&self, target: &str) -> String {
+    pub fn binary_url(&self, target: &str) -> String {
         format!("{FILES}/tree/{}/cmux-tui-acpmux-{target}", self.key)
     }
 }
@@ -178,7 +178,7 @@ fn lower_hex(text: &str, len: usize) -> bool {
 }
 
 /// The URL of a channel's file; a channel is lowercase letters, digits and `-`.
-pub(crate) fn channel_url(channel: &str) -> Result<String> {
+pub fn channel_url(channel: &str) -> Result<String> {
     let plain = !channel.is_empty()
         && channel.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     if !plain {
@@ -885,11 +885,11 @@ pub(super) async fn refresh_tui(
 
 /// The file in [`REMOTE_HOME`] that turns [`idle_restart`] off when it says
 /// `0` (else `ACPMUX_UPDATE_IDLE_RESTART` in the timer's environment).
-pub(crate) const IDLE_RESTART_FILE: &str = "update.idle-restart";
+pub const IDLE_RESTART_FILE: &str = "update.idle-restart";
 
 /// The file in [`REMOTE_HOME`] that holds when (the host's `date +%s`) the
 /// last idle restart was made.
-pub(crate) const IDLE_RESTARTED_FILE: &str = "update.idle-restarted";
+pub const IDLE_RESTARTED_FILE: &str = "update.idle-restarted";
 
 /// Starts the line [`idle_state`] reads.
 const IDLE_STATE: &str = "ACPMUX_IDLE_STATE=";
@@ -1048,7 +1048,7 @@ impl Remote for LocalRemote {
 /// window), refused when `SHA` is given and the channel names another
 /// commit, and it appends one line to the fast-patch runs file; `--json`
 /// carries the line as `fastPatch` once the update ran.
-pub(crate) async fn self_update(
+pub async fn self_update(
     channel: &str,
     now: bool,
     allow_downgrade: bool,

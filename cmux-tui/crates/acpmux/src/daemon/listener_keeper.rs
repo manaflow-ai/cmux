@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use super::listener_handover::{self, Received};
 
 /// The keeper's argument: `acpmux __hold-listeners HOME KIND=FD...`.
-pub(crate) const HOLD_ARG: &str = "__hold-listeners";
+pub const HOLD_ARG: &str = "__hold-listeners";
 /// The keeper's socket, in the home.
 const HELD: &str = "listeners-held.sock";
 /// How long a keeper holds the listeners for the next daemon.
@@ -51,7 +51,7 @@ fn held_path(home: &Path) -> PathBuf {
 }
 
 /// The stopping daemon's side: start a keeper with copies of its TCP listeners. The kinds held.
-pub(crate) fn hold_for_next(home: &Path) -> Vec<&'static str> {
+pub fn hold_for_next(home: &Path) -> Vec<&'static str> {
     let held = listener_handover::offered_tcp();
     if held.is_empty() || !cmux_unix_socket::fits(&held_path(home)) {
         return Vec::new();
@@ -155,7 +155,7 @@ fn scope_prefix() -> Option<Vec<OsString>> {
 }
 
 /// The next daemon's side: the listeners a keeper holds for this home, if one does.
-pub(crate) fn take_held(home: &Path) -> Received {
+pub fn take_held(home: &Path) -> Received {
     let path = held_path(home);
     let mut received = Received::default();
     if !path.exists() {

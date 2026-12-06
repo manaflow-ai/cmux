@@ -213,7 +213,7 @@ impl Hub {
             loop {
                 // Marked seen before the read: a change after it ends the wait below at once.
                 settings.borrow_and_update();
-                let on = tokio::task::spawn_blocking(|| archive_after_now().is_some());
+                let on = crate::heap_future::spawn_blocking(|| archive_after_now().is_some());
                 if !on.await.unwrap_or(false) {
                     if settings.changed().await.is_err() {
                         return;
@@ -227,7 +227,7 @@ impl Hub {
                     return;
                 }
                 // The settings file and each archive's save are disk work.
-                let pass = tokio::task::spawn_blocking(move || {
+                let pass = crate::heap_future::spawn_blocking(move || {
                     if let Some(after) = archive_after_now() {
                         hub.inactive_archive_pass(after, now_ms());
                     }

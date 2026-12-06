@@ -1,7 +1,7 @@
 /// `ACPMUX_HOME` or `ACPMUX_SOCKET` as the environment has it. The lib's unit tests take one
 /// only inside the temp folder: every agent shell exports its live daemon's, and a `cargo test`
 /// run from a chat must neither write that home nor dial that socket. Elsewhere, as is.
-pub(crate) fn env_path(name: &str) -> Option<std::ffi::OsString> {
+pub fn env_path(name: &str) -> Option<std::ffi::OsString> {
     let value = std::env::var_os(name)?;
     #[cfg(test)]
     {

@@ -176,7 +176,7 @@ where
                 // A call may wait on the person or on a worker restart: the
                 // next request is read meanwhile.
                 calls.spawn(async move {
-                    let result = tokio::task::spawn_blocking(move || call(&caller, &params))
+                    let result = crate::heap_future::spawn_blocking(move || call(&caller, &params))
                         .await
                         .unwrap_or_else(|e| {
                             crate::secret_mcp::error_result(format!("the call stopped: {e}"))
@@ -203,7 +203,7 @@ where
     let _ = tokio::time::timeout(FLUSH_LIMIT, writer.join_next()).await;
     writer.abort_all();
     let end = caller.clone();
-    let _ = tokio::task::spawn_blocking(move || end.end_session()).await;
+    let _ = crate::heap_future::spawn_blocking(move || end.end_session()).await;
     Ok(())
 }
 

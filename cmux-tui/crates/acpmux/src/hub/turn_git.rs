@@ -25,7 +25,7 @@ pub(super) async fn turn_git(session: &Session) -> Map<String, Value> {
     // Whether HEAD is on a remote, for the unpushed sidecar rule: read only for a reply that
     // says done, and only for a HEAD this session moved (`sidecars.rs`).
     let check_push = super::sidecars_turn::wants_push_check(session);
-    let read = tokio::task::spawn_blocking(move || {
+    let read = crate::heap_future::spawn_blocking(move || {
         let git = GitState::read(&cwd);
         let worktree = super::worktree_care::revive::origin_of(&cwd, &git);
         let pushed = match (&git.head, &initial) {

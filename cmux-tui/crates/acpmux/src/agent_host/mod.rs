@@ -42,7 +42,7 @@ pub(crate) mod scope;
 pub(crate) mod scope_kill;
 pub mod sweep;
 #[cfg(unix)]
-pub(crate) mod tree;
+pub mod tree;
 pub(crate) mod unresolved;
 mod wait;
 pub use wait::{

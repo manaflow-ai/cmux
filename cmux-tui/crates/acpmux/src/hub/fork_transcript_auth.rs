@@ -18,7 +18,7 @@ pub(super) async fn verified_parent(
         return false;
     };
     let (hub, meta, parent) = (hub.clone(), meta.clone(), parent.meta());
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         let verified = legacy_link(&*hub.store, &meta, &parent);
         {
             let Ok(mut current) = session.meta.lock() else {

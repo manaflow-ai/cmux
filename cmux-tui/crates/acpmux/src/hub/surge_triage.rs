@@ -294,7 +294,7 @@ use sha2::Digest as _;
 async fn off_runtime<T: Send + 'static>(
     read: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, RpcError> {
-    tokio::task::spawn_blocking(read)
+    crate::heap_future::spawn_blocking(read)
         .await
         .map_err(|e| RpcError::internal(format!("surge triage: a store read failed: {e}")))
 }

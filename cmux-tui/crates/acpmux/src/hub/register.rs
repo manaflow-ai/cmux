@@ -82,7 +82,7 @@ fn with_registered<T>(f: impl FnOnce(&mut HashSet<String>) -> T) -> T {
 
 /// Reads the registered set now, at the daemon's start, so no request is the first use that
 /// reads the file.
-pub(crate) fn load_registered() {
+pub fn load_registered() {
     with_registered(|_| ());
 }
 
@@ -109,7 +109,7 @@ pub(super) fn mark_registered_for_test(id: &str) {
 /// Whether `session` is a chat its own session registered: the daemon's record alone. The
 /// `bridge.registered` tag only shows it; tags are a client's to edit (set, remove, or pass at
 /// creation), so neither adding nor removing one changes what is registered.
-pub(crate) fn is_registered(session: &Session) -> bool {
+pub fn is_registered(session: &Session) -> bool {
     with_registered(|set| set.contains(&session.id))
 }
 
@@ -203,7 +203,7 @@ enum Found {
 /// can tell which of its commands sent (Lawrence, 2026-11-28, of 203 codes no one in the chat
 /// asked for: "who is sending this message get them to stop").
 #[derive(Debug, Default, Clone)]
-pub(crate) struct Caller {
+pub struct Caller {
     pub pid: u32,
     /// Its command line, cut short.
     pub command: String,
@@ -256,7 +256,7 @@ const LAUNCHERS: &[&str] = &["acpmux", "cmux"];
 /// its Bash tool, and that shell's forks for a pipeline) or acpmux's own launcher. A script
 /// file, an interpreter or any other program a command started is not the chat: it may run
 /// for days with the chat's environment (a deploy loop), and the chat never saw it send.
-pub(crate) fn chat_ran_it(between: &[(u32, String, Vec<String>)]) -> bool {
+pub fn chat_ran_it(between: &[(u32, String, Vec<String>)]) -> bool {
     between.iter().all(|(_, exe, args)| {
         let name = exe.rsplit('/').next().unwrap_or(exe);
         let command_line = || {
@@ -274,7 +274,7 @@ pub(crate) fn chat_ran_it(between: &[(u32, String, Vec<String>)]) -> bool {
 /// ([`chat_ran_it`]), so the chat (or its person, at its prompt) typed this very command. The
 /// code's echo proved the same thing with a round trip: that the chat chose to run `register`.
 /// A script or any other program the chat started is not the chat, and keeps the code.
-pub(crate) fn one_step(direct: bool, between: &[(u32, String, Vec<String>)]) -> bool {
+pub fn one_step(direct: bool, between: &[(u32, String, Vec<String>)]) -> bool {
     direct && chat_ran_it(between)
 }
 
@@ -303,7 +303,7 @@ fn auto_why(
 }
 
 /// The nearest of `ancestry` that `live` lists, with `socket` its inbox when one is given.
-pub(crate) fn nearest_claude(
+pub fn nearest_claude(
     ancestry: &[u32],
     live: &[crate::claude_peers::Peer],
     socket: Option<&std::path::Path>,
@@ -316,7 +316,7 @@ pub(crate) fn nearest_claude(
 }
 
 /// `ancestry` (the caller first) up to, not including, this daemon's own pid.
-pub(crate) fn below_daemon(mut ancestry: Vec<u32>) -> Vec<u32> {
+pub fn below_daemon(mut ancestry: Vec<u32>) -> Vec<u32> {
     let me = std::process::id();
     if let Some(at) = ancestry.iter().position(|p| *p == me) {
         ancestry.truncate(at);
@@ -373,7 +373,7 @@ impl Hub {
         let homes = self.harness_homes();
         let socket = req.socket.clone();
         let renew = req.renew;
-        let found = tokio::task::spawn_blocking(move || {
+        let found = crate::heap_future::spawn_blocking(move || {
             // Only the caller's own processes: never past this daemon, which a desktop shell may
             // have started.
             let ancestry = crate::sender_harness::ancestors(peer_pid);
@@ -873,7 +873,7 @@ async fn prove_claude(
         }
     }
     let (peer, home) = (claimed.clone(), claude_home.to_path_buf());
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         if !crate::claude_peers::is_claude_code(peer.pid) {
             return Err(format!("process {} is not signed as Claude Code", peer.pid));
         }

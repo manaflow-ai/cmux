@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-pub(crate) mod exe_path;
+pub mod exe_path;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod exe_swap;
 mod lock;
@@ -18,7 +18,7 @@ mod log_cap;
 #[cfg(unix)]
 mod open_file_limit;
 #[cfg(unix)]
-pub(crate) use lock::live_holder_pid;
+pub use lock::live_holder_pid;
 #[cfg(unix)]
 pub(crate) use lock::socket_held_by_other;
 use lock::{
@@ -28,15 +28,15 @@ use lock::{
 mod running;
 pub use running::connect_running;
 mod snapshot_clear;
-pub(crate) mod start_exe;
-pub(crate) use snapshot_clear::clear_peer_snapshots;
+pub mod start_exe;
+pub use snapshot_clear::clear_peer_snapshots;
 mod app_orphan;
 pub(crate) use app_orphan::in_dev_bundle;
 #[cfg(unix)]
-pub(crate) use app_orphan::is_app_acpmux;
+pub use app_orphan::is_app_acpmux;
 // Decided on every platform so its tests run everywhere; used on macOS only.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) mod login_placement;
+pub mod login_placement;
 #[cfg(target_os = "macos")]
 pub(crate) mod login_session;
 // Reports to the Cloud agent's socket, which only Cloud machines (Linux) have; decided on
@@ -50,7 +50,7 @@ mod cloud_handoff;
 mod cloud_activity;
 // A restart request that execs in place with `acpmux.v2` `start` (Unix only).
 #[cfg(unix)]
-pub(crate) mod handoff;
+pub mod handoff;
 #[cfg(all(test, unix))]
 pub(crate) use cloud_activity::probe as cloud_activity_probe;
 // Connect to the daemon, or start one and connect (the client side).
@@ -62,11 +62,11 @@ pub use connect::{
 mod handover;
 mod home_watch;
 #[cfg(unix)]
-pub(crate) mod hung_holder;
+pub mod hung_holder;
 #[cfg(unix)]
 pub(crate) mod listener_handover;
 #[cfg(unix)]
-pub(crate) mod listener_keeper;
+pub mod listener_keeper;
 mod managed_unit;
 // A launchd job's start stands by while another daemon holds its home (`daemon/launchd_standby.rs`).
 mod launchd_standby;
@@ -78,7 +78,7 @@ use managed_unit::{managed_unit_connect_with, managed_unit_restart_wait};
 mod take_over;
 use take_over::{acquire_daemon_lock, managed_by_acpmux_unit};
 mod token_rotation;
-pub(crate) use token_rotation::TOKEN_ROTATION;
+pub use token_rotation::TOKEN_ROTATION;
 use token_rotation::{random_token, rotate_saved_token_once};
 mod detached_spawn;
 #[cfg_attr(not(unix), allow(unused_imports))]
@@ -88,7 +88,7 @@ pub(crate) use detached_spawn::log_start_choice;
 #[cfg(unix)]
 use detached_spawn::{open_daemon_log, spawn_detached};
 mod notify;
-pub(crate) use crate::daemon_parts::first_run_listen;
+pub use crate::daemon_parts::first_run_listen;
 pub use crate::daemon_parts::{daemon_prefix, set_daemon_prefix};
 pub(crate) use crate::owner_exit;
 /// A process's start time, which with its pid names it (the test owner, `owner_exit.rs`).
@@ -97,7 +97,7 @@ mod persist_retry;
 mod person_key;
 // A retired build's sooner stop and the clearing of dead daemons' records (`daemon/prune.rs`).
 #[cfg(unix)]
-pub(crate) mod prune;
+pub mod prune;
 #[cfg(unix)]
 pub(crate) use crate::daemon_parts::not_dumpable;
 #[cfg(unix)]
@@ -111,15 +111,15 @@ pub use person_key::start_keyed;
 // The provisioning exec's person key for the running daemon (Cloud machines).
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) mod provision;
-pub(crate) mod runtime_stall;
+pub mod provision;
+pub mod runtime_stall;
 #[cfg(unix)]
 mod socket_rebind;
 mod stop_causes;
 mod stop_watchdog;
 #[cfg(unix)]
 pub(crate) mod term_backstop;
-pub(crate) use stop_watchdog::shutdown_time_left;
+pub use stop_watchdog::shutdown_time_left;
 pub(crate) mod supervision;
 #[cfg(unix)]
 pub(crate) use crate::term_sender;
@@ -127,7 +127,7 @@ pub(crate) use crate::term_sender;
 use stop_causes::next_signal;
 use stop_causes::{AbortOnDrop, store_asks_to_stop};
 pub use stop_causes::{EXIT_REPAIR, exit_status};
-pub(crate) mod owner_relaunch;
+pub mod owner_relaunch;
 #[cfg(target_os = "linux")]
 mod restart_backoff;
 pub(crate) mod unused_exit;
@@ -342,7 +342,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         handover::reclaim_from_dev(&lock, &socket_path(), &home()).await;
     }
     // None: another daemon answers for this home and its ready line went out; nothing to do.
-    let lock_wait = async {
+    let lock_wait = crate::heap_future::heap(|| async {
         match acquire_daemon_lock(&lock, opts.take_over, opts.ready_fd.is_none()).await {
             Ok(lock) => Ok(Some(lock)),
             Err(e) => {
@@ -403,7 +403,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                 }
             }
         }
-    };
+    });
     let _lock_file = match adopted_lock {
         Some(lock) => lock,
         None => tokio::select! {
@@ -444,7 +444,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // recorded owner, never found by name (`ssh_forward_owners.rs`). One pass, off the workers.
     {
         let ledger = crate::ssh_forward_owners::ledger_dir(&home());
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             let reaped =
                 crate::ssh_forward_owners::reap_recorded(std::ffi::OsStr::new("ssh"), &ledger);
             if reaped.ended > 0 {
@@ -814,7 +814,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // is marked cloned and this box gets its own node key, before the WireGuard transport and
     // the mesh relay read either.
     // Off the async workers: it may wait a bounded while for the join lock.
-    let settled = tokio::task::spawn_blocking(crate::cli::cloud_join::settle_clone_at_start)
+    let settled = crate::heap_future::spawn_blocking(crate::cli::cloud_join::settle_clone_at_start)
         .await
         .unwrap_or_else(|e| Err(anyhow!("clone check task: {e}")));
     let clone_unsettled = match settled {
@@ -865,7 +865,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     // Migrate legacy grants once per start, including grants without a route.
     let (_, subscription_home) = crate::routes::places(&config);
-    drop(tokio::task::spawn_blocking(move || {
+    drop(crate::heap_future::spawn_blocking(move || {
         crate::subscription_store::migrate_legacy(&subscription_home);
     }));
     // Serve before reading session metadata or logs. Exact-id chat reads load on demand.
@@ -1248,7 +1248,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             loop {
                 let pass = dir.clone();
                 let _ =
-                    tokio::task::spawn_blocking(move || crate::ssh_master_sockets::sweep(&pass))
+                    crate::heap_future::spawn_blocking(move || crate::ssh_master_sockets::sweep(&pass))
                         .await;
                 tokio::time::sleep(crate::ssh_master_sockets::EVERY).await;
             }
@@ -1323,7 +1323,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             {
                 let _phase = gauges.phase("list order");
                 let sorting = hub.clone();
-                if let Err(e) = tokio::task::spawn_blocking(move || sorting.sort_list_order()).await
+                if let Err(e) = crate::heap_future::spawn_blocking(move || sorting.sort_list_order()).await
                 {
                     tracing::error!("sorting the list order failed: {e}");
                 }
@@ -1334,7 +1334,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             // ends, a chat with no pin reads as pinned here. A later start finds the marker.
             if let Some(cutoff) = place_migration {
                 let migrating = hub.clone();
-                tokio::task::spawn_blocking(move || {
+                crate::heap_future::spawn_blocking(move || {
                     migrating.migrate_place_modes(&home(), cutoff);
                 });
             }
@@ -1354,7 +1354,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             // request does not wait on global startup. Release builds have no seam.
             #[cfg(debug_assertions)]
             if std::env::var_os("ACPMUX_TEST_HOLD_STARTUP").is_some() {
-                let held = tokio::task::spawn_blocking(|| {
+                let held = crate::heap_future::spawn_blocking(|| {
                     crate::hub::test_hold("ACPMUX_TEST_HOLD_STARTUP")
                 });
                 let _ = held.await;
@@ -1529,7 +1529,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // Whether a client's request began the stop: only that one can be a restart's exec in place.
     #[cfg(unix)]
     let by_request = std::sync::atomic::AtomicBool::new(false);
-    let shutdown = async {
+    let shutdown = crate::heap_future::heap(|| async {
         // Every stop names its cause in the log (`app_orphan` and `unused` name their own).
         #[cfg(unix)]
         let mut app_orphan = std::pin::pin!(app_orphan);
@@ -1648,7 +1648,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                 },
             }
         }
-    };
+    });
     // A restart that execs in place ends the accept loop when its stop begins (below).
     let unix_accept = unix.abort_handle();
     tokio::select! {
@@ -1906,7 +1906,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // daemon never wakes for them; the last ones are written here.
     let _ = tokio::time::timeout(
         shutdown_left(),
-        tokio::task::spawn_blocking(cmux_usage_patterns::flush),
+        crate::heap_future::spawn_blocking(cmux_usage_patterns::flush),
     )
     .await;
     let _ = cleanup_done.send(());
@@ -1964,12 +1964,12 @@ pub async fn wait_for_exit() -> bool {
     wait_for_lock_release_with_budget(home().join("daemon.lock"), Some(EXIT_BUDGET)).await
 }
 
-pub(crate) use lock::Exited;
+pub use lock::Exited;
 
 /// Wait, at most [`EXIT_BUDGET`], for the daemon `old` (the lock's holder before the stop) to
 /// exit: the lock freed, or that process gone with a successor holding the lock already
 /// (`lock::wait_for_exit_of`).
-pub(crate) async fn wait_for_exit_of(old: Option<u32>) -> Exited {
+pub async fn wait_for_exit_of(old: Option<u32>) -> Exited {
     lock::wait_for_exit_of(home().join("daemon.lock"), old, EXIT_BUDGET).await
 }
 
@@ -1978,7 +1978,7 @@ pub(crate) async fn wait_for_exit_of(old: Option<u32>) -> Exited {
 mod state_file_tests;
 
 /// Use the same home classification for initial launch and CLI restart.
-pub(crate) fn uses_shared_home() -> bool {
+pub fn uses_shared_home() -> bool {
     is_shared_home(&home())
 }
 

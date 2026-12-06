@@ -71,7 +71,7 @@ pub fn home() -> PathBuf {
 
 // `ACPMUX_HOME` and `ACPMUX_SOCKET` as the environment has them (`config/env_path.rs`).
 mod env_path;
-pub(crate) use env_path::env_path;
+pub use env_path::env_path;
 
 // The implicit test home (`config/test_home.rs`): a test-only module, as its setup may panic.
 #[cfg(test)]
@@ -372,7 +372,7 @@ pub(crate) mod seams {
 /// created by an older build under a permissive umask. Refuse links and a
 /// directory owned by another user before changing its permissions.
 #[cfg(unix)]
-pub(crate) fn private_state_dir(dir: &Path) -> Result<()> {
+pub fn private_state_dir(dir: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
 
     refuse_lost_home(dir)?;
@@ -501,7 +501,7 @@ pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
 /// Open an existing state file without following a final symlink, verify its
 /// owner and type, and narrow an older file to mode 0600 before reading it.
 #[cfg(unix)]
-pub(crate) fn private_state_file(path: &Path) -> Result<std::fs::File> {
+pub fn private_state_file(path: &Path) -> Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
 
     let file = std::fs::OpenOptions::new()
@@ -583,7 +583,7 @@ fn remember_acl_checked(metadata: &std::fs::Metadata) {
 /// Open or create an owner-only regular state file for read/write without
 /// following a pre-positioned final symlink (daemon.lock).
 #[cfg(unix)]
-pub(crate) fn private_state_rw(path: &Path) -> Result<std::fs::File> {
+pub fn private_state_rw(path: &Path) -> Result<std::fs::File> {
     refuse_lost_home(path)?;
 
     let file = crate::home_fs::OpenOptions::new()
@@ -724,18 +724,18 @@ fn refuse_extended_acl(_file: &std::fs::File, _path: &Path) -> Result<()> {
 /// Windows: owner-only DACL on the directory and children, including a
 /// directory an older build made with inherited wider permissions.
 #[cfg(windows)]
-pub(crate) fn private_state_dir(dir: &Path) -> Result<()> {
+pub fn private_state_dir(dir: &Path) -> Result<()> {
     crate::owner_only::private_dir(dir)?;
     Ok(())
 }
 
 #[cfg(windows)]
-pub(crate) fn private_state_file(path: &Path) -> Result<std::fs::File> {
+pub fn private_state_file(path: &Path) -> Result<std::fs::File> {
     Ok(crate::owner_only::open_read(path)?)
 }
 
 #[cfg(windows)]
-pub(crate) fn private_state_rw(path: &Path) -> Result<std::fs::File> {
+pub fn private_state_rw(path: &Path) -> Result<std::fs::File> {
     Ok(crate::owner_only::open_rw(path)?)
 }
 

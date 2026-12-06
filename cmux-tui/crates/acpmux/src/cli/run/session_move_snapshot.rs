@@ -33,7 +33,7 @@ const TRANSFER_SCHEMA: &str = "acpmux.transfer.v1";
 /// A bundle made from a copy: its files (relative path, bytes) and the manifest
 /// `transfer_receive` takes.
 #[derive(Debug)]
-pub(crate) struct SnapshotBundle {
+pub struct SnapshotBundle {
     pub files: Vec<(String, Vec<u8>)>,
     pub manifest: Value,
     /// Records carried, and the first seq among them.
@@ -44,7 +44,7 @@ pub(crate) struct SnapshotBundle {
 }
 
 /// The chat as `HOST/ID`: a qualified key as is, else under `--from HOST`.
-pub(crate) fn qualified(key: &str, from: Option<&str>) -> Result<String> {
+pub fn qualified(key: &str, from: Option<&str>) -> Result<String> {
     if key.contains('/') {
         return Ok(key.to_owned());
     }
@@ -56,7 +56,7 @@ pub(crate) fn qualified(key: &str, from: Option<&str>) -> Result<String> {
 
 /// The bundle for chat `new_id` made from `snapshot` (a `_acpmux/peer_snapshot` reply), in
 /// `cwd` when given (else the folder its row names), stamped `now` (ms).
-pub(crate) fn bundle_from_snapshot(
+pub fn bundle_from_snapshot(
     snapshot: &Value,
     new_id: &str,
     cwd: Option<&str>,
@@ -146,7 +146,7 @@ pub(crate) fn bundle_from_snapshot(
 }
 
 /// Pages `bundle` into a receive on `dst` and finishes it there: the chat's summary there.
-pub(crate) async fn send_bundle(
+pub async fn send_bundle(
     dst: &Client,
     bundle: &SnapshotBundle,
     from: Value,
@@ -179,7 +179,7 @@ const MOVES_AT_ONCE: usize = 16;
 
 /// `session move --from-snapshot`: each chat in `args` started on the target from this
 /// machine's copy.
-pub(crate) async fn run(args: MoveArgs, json_out: bool) -> Result<()> {
+pub async fn run(args: MoveArgs, json_out: bool) -> Result<()> {
     let local = connect(true).await?;
     let peers = local.request("_acpmux/peers", json!({})).await?;
     let here = crate::pairing::machine_name();

@@ -490,7 +490,7 @@ impl<K: PartialEq + Send + 'static, T: Clone + Send + 'static> Recent<K, T> {
         if let Some(v) = self.fresh(&key) {
             return Some(v);
         }
-        let v = tokio::task::spawn_blocking(read).await.ok()?;
+        let v = crate::heap_future::spawn_blocking(read).await.ok()?;
         let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         *slot = Some((std::time::Instant::now(), key, v.clone()));
         Some(v)
