@@ -30,7 +30,7 @@ import {
 } from "@cloud-ts/protocol/ext/model-route";
 import { MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetention, InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
-import { PLAN_PRICING } from "@cloud-ts/protocol/ext/pricing";
+import { OTHER_PLAN_UPGRADE_TO, PLAN_PRICING } from "@cloud-ts/protocol/ext/pricing";
 import type { AccountUsage, CreditBalance, LimitDetails, PricedPlanId, UsageBar } from "@cloud-ts/protocol/ext/pricing";
 import { CREDIT_PACKS, PRICING_VERSION, packCredits } from "@cloud-ts/protocol/ext/pricing";
 import { INFERENCE_CONSENT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE } from "@cloud-ts/protocol/ext/model-route";
@@ -55,6 +55,8 @@ import {
   type Credential,
   downstreamHeaders,
   includedBody,
+  includedFetch,
+  includedInProcess,
   includedModel,
   includedUpstream,
   jwtExpiry,
@@ -457,7 +459,7 @@ export function modelRoute(): ModelRouteFeature {
     const token = accountToken(userId);
     if (!token) return { reason: "signed_out" };
     try {
-      const res = await fetch(`${base}${path}`, {
+      const res = await includedFetch(`${base}${path}`, {
         method: put === undefined ? "GET" : (method ?? "PUT"),
         headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(put === undefined ? {} : { "content-type": "application/json" }) },
         ...(put === undefined ? {} : { body: JSON.stringify(put) }),
@@ -480,7 +482,8 @@ export function modelRoute(): ModelRouteFeature {
     const r = await router(req, userId, path);
     return "reason" in r || r.status !== 200 ? null : (r.body as T);
   };
-  const upgradeOf = (plan: string | null | undefined) => (plan && Object.hasOwn(PLAN_PRICING, plan) ? PLAN_PRICING[plan as PricedPlanId].upgrade_to : null);
+  // A plan this pricing does not cover (Team, a classic plan, a pass, none) is offered NEXT Plus.
+  const upgradeOf = (plan: string | null | undefined) => (plan && Object.hasOwn(PLAN_PRICING, plan) ? PLAN_PRICING[plan as PricedPlanId].upgrade_to : OTHER_PLAN_UPGRADE_TO);
   /** `details.limit` of a model-usage refusal (pricing.ts LimitDetails): the plan, what lifts it, and the credits there are. */
   const limitOf = async (userId: string | null | undefined, refusal: TierRefusal): Promise<LimitDetails | null> => {
     if (refusal.code === INFERENCE_CONSENT_CODE || refusal.code === INFERENCE_UNAVAILABLE_CODE) return null;
@@ -540,6 +543,9 @@ export function modelRoute(): ModelRouteFeature {
     const r = resolve(family, thread);
     if ("error" in r) return;
     const origin = new URL(upstreamUrl(ctx.env, r.cred, "", "")).origin;
+    // An included upstream called in process has no connection to open.
+    const inc = included();
+    if (inc && includedInProcess() && origin === new URL(inc).origin) return;
     const now = Date.now();
     if (now - (warmedAt.get(origin) ?? 0) < 20_000) return;
     warmedAt.set(origin, now);
@@ -636,7 +642,7 @@ export function modelRoute(): ModelRouteFeature {
 
       let up: Response;
       try {
-        up = await fetch(upstreamUrl(ctx.env, cred, api.path, rc.url.search), {
+        up = await (source === "included" ? includedFetch : fetch)(upstreamUrl(ctx.env, cred, api.path, rc.url.search), {
           method: req.method,
           headers: upstreamHeaders(req.headers, cred),
           body,
@@ -909,7 +915,7 @@ export function modelRoute(): ModelRouteFeature {
           const token = accountToken(rc.principal?.userId);
           if (!token) return json(unavailable("signed_out"));
           try {
-            const res = await fetch(`${base}/included`, {
+            const res = await includedFetch(`${base}/included`, {
               headers: { authorization: `Bearer ${token}`, accept: "application/json" },
               signal: AbortSignal.timeout(10_000),
             });

@@ -51,6 +51,20 @@ const trim = (u: string) => u.replace(/\/+$/, "");
  * cmux plan's included models, or null where this control plane has none (`CLOUD_TS_INCLUDED_UPSTREAM`; `off` or
  * unset is none).
  */
+let includedVia: typeof fetch | undefined;
+/**
+ * How the included upstream is called where it is not reached over the network: a control plane served inside the
+ * platform (the hosted Cloud) hands the platform's own handler here, and names any https origin in
+ * CLOUD_TS_INCLUDED_UPSTREAM. Unset: the global `fetch`.
+ */
+export const setIncludedFetch = (via: typeof fetch | undefined): void => {
+  includedVia = via;
+};
+/** `fetch` for a call to the included upstream. */
+export const includedFetch: typeof fetch = ((input: RequestInfo | URL, init?: RequestInit) => (includedVia ?? fetch)(input as never, init)) as typeof fetch;
+/** Whether the included upstream is called in process (no connection to open ahead of a call). */
+export const includedInProcess = (): boolean => includedVia !== undefined;
+
 export function includedUpstream(env: Env): string | null {
   const v = env.CLOUD_TS_INCLUDED_UPSTREAM?.trim();
   if (!v || v === "off") return null;

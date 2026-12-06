@@ -344,9 +344,22 @@ export class Extras {
     return thread;
   }
 
-  /** The start's fields beyond the picks: environment, snapshot, variables, GitHub login. */
-  async startFields(s: ExtSession): Promise<Partial<CreateThreadRequest> & GithubThreadOptions> {
-    const out: Partial<CreateThreadRequest> & GithubThreadOptions = { ...this.github.startFields() };
+  /** Begins what a start reads from this computer (the GitHub login and git identity), before the start asks. */
+  warmStart(): void {
+    this.github.warm();
+  }
+
+  /** The start's GitHub field, read without holding the bridge still (github.ts `startFieldsSoon`). */
+  githubFields(): Promise<GithubThreadOptions> {
+    return this.github.startFieldsSoon();
+  }
+
+  /**
+   * The start's fields beyond the picks: environment, snapshot, variables, GitHub login. `github` is the GitHub
+   * field when the caller read it already (`githubFields`, side by side with the start's other reads).
+   */
+  async startFields(s: ExtSession, github?: GithubThreadOptions): Promise<Partial<CreateThreadRequest> & GithubThreadOptions> {
+    const out: Partial<CreateThreadRequest> & GithubThreadOptions = { ...(github ?? (await this.github.startFieldsSoon())) };
     if (s.start?.environmentId) out.environmentId = s.start.environmentId;
     // Variables by reference are read on this computer now; a value given outright wins. Names only are logged.
     const read = s.start?.envRefs ? resolveRefs(s.start.noFolder ? undefined : s.cwd, s.start.envRefs) : undefined;
