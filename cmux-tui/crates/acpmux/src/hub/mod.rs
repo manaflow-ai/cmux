@@ -74,6 +74,8 @@ pub(crate) mod capacity_wait;
 mod history_bytes;
 mod resume_gate;
 mod shared_row;
+#[cfg(all(test, acpmux_tests_hub))]
+pub(crate) use shared_row::MAX_HELD_ROWS;
 #[cfg(test)]
 pub(crate) use shared_row::held_rows;
 pub use shared_row::{EventRow, SharedRow};
