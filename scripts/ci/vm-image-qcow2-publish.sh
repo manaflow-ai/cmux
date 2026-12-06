@@ -19,7 +19,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 : "${SNAPSHOT:?SNAPSHOT (sh-...) is required}" "${TAG:?TAG is required}" "${OUT_DIR:?OUT_DIR is required}"
 : "${R2_BUCKET:=cmux-fleet-artifacts}"
 # R2_PRESIGNED_URLS: instead of a key, a JSON object of presigned URLs by "NAME METHOD" for exactly the objects below
-# (cloud-vm-image-roll.yml's qcow2-grant job mints an expiring write token in billing-e2e and presigns them, because
+# (cloud-vm-image-roll.yml's qcow2 job mints expiring R2 credentials and presigns them in an earlier step, because
 # no key this job's environment holds can write cmux-fleet-artifacts).
 if [ -z "${R2_PRESIGNED_URLS:-}" ] && { [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ]; }; then
   echo "::warning title=qcow2 export::no R2 credentials in this run; nothing exported"
