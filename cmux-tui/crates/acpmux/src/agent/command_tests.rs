@@ -615,3 +615,112 @@ fn an_agent_never_inherits_another_harness_login() {
         Some("own")
     );
 }
+
+/// A gateway launcher's Codex (`sr2 codex app-server`) runs as the launcher, with exactly the
+/// words a plain `codex app-server` launch gets after its `codex` word: the options acpmux adds
+/// (a hoisted `-c`) go to Codex, never before the launcher's subcommand, and `CODEX_PATH` does
+/// not replace the launcher, which picks its own codex.
+#[test]
+fn a_gateway_launchers_codex_gets_codexs_words_after_its_codex() {
+    let profile = |argv: &[&str], env: &[(&str, &str)]| crate::config::HarnessProfile {
+        kind: crate::config::HarnessKind::Acp,
+        argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+        env: env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+        description: None,
+        fallback: None,
+        family: Some("codex".into()),
+        models: vec![],
+        model: None,
+        effort: None,
+        policy: None,
+    };
+    let built = |p: &crate::config::HarnessProfile| {
+        let cmd = harness_command("codex-sr2", p, &std::env::temp_dir(), None, None).unwrap();
+        let program = cmd.as_std().get_program().to_string_lossy().into_owned();
+        let args: Vec<String> =
+            cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        (program, args)
+    };
+    let tail = ["app-server", "-c", "personality=\"pragmatic\""];
+    let (_, plain) = built(&profile(&[&["codex"][..], &tail].concat(), &[]));
+    let (program, args) = built(&profile(
+        &[&["/opt/gw/sr2", "codex"][..], &tail].concat(),
+        &[("CODEX_PATH", "/opt/other/codex")],
+    ));
+    assert_eq!(program, "/opt/gw/sr2");
+    assert_eq!(args.first().map(String::as_str), Some("codex"), "{args:?}");
+    assert_eq!(args[1..], plain[..], "{args:?}");
+    let sub = args.iter().position(|a| a == "app-server").expect("app-server");
+    let config = args.iter().position(|a| a == "personality=\"pragmatic\"").expect("-c");
+    assert!(0 < config && config < sub, "{args:?}");
+}
+
+/// No agent ever starts with the background gateway priority, so no process it starts (a
+/// `claude -p` in its shell, a helper) inherits it: not from the hub's class, a profile, or a
+/// login's header line, on Claude Code or any other harness (Lawrence, 2026-12-04: "never send
+/// background"). An interactive class still goes through.
+#[cfg(unix)]
+#[test]
+fn no_agent_or_child_inherits_the_background_priority() {
+    let env_of = |kind: crate::config::HarnessKind, priority: &str| {
+        let mut profile: HarnessProfile = serde_json::from_value(serde_json::json!({
+            "argv": ["/usr/bin/true"],
+            "env": {
+                "SUBROUTER_PRIORITY": priority,
+                "ANTHROPIC_BASE_URL": "http://sr2-gateway.example:4016",
+                "ANTHROPIC_CUSTOM_HEADERS": "X-Subrouter-Session: s1\nX-Subrouter-Priority: background",
+            }
+        }))
+        .unwrap();
+        profile.kind = kind;
+        let id = "01a15d7d-b692-76b3-b8de-a9a71809de2b";
+        command_env(
+            &harness_command(
+                "local",
+                &profile,
+                &std::env::temp_dir(),
+                None,
+                Some((id, "helper-3")),
+            )
+            .unwrap(),
+        )
+    };
+    for kind in [crate::config::HarnessKind::ClaudeStdio, crate::config::HarnessKind::default()] {
+        for priority in ["background", "Lane"] {
+            let env = env_of(kind, priority);
+            assert_eq!(var(&env, "SUBROUTER_PRIORITY"), None, "{kind:?} {priority}");
+            let headers = var(&env, "ANTHROPIC_CUSTOM_HEADERS").unwrap_or_default();
+            assert!(
+                !headers.to_ascii_lowercase().contains("priority: background"),
+                "{kind:?} {priority}: {headers}"
+            );
+            assert!(headers.contains("X-Subrouter-Session: s1"), "{kind:?}: {headers}");
+        }
+    }
+    // A login's only line was background: the variable goes, not an empty one.
+    let lone = |headers: &str| {
+        let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
+            "argv": ["/usr/bin/true"],
+            "kind": "claude-stdio",
+            "env": {
+                "SUBROUTER_PRIORITY": "background",
+                "ANTHROPIC_BASE_URL": "http://sr.example:9000",
+                "ANTHROPIC_CUSTOM_HEADERS": headers,
+            }
+        }))
+        .unwrap();
+        let id = "01a15d7d-b692-76b3-b8de-a9a71809de2b";
+        let cmd =
+            harness_command("local", &profile, &std::env::temp_dir(), None, Some((id, "helper-3")))
+                .unwrap();
+        var(&command_env(&cmd), "ANTHROPIC_CUSTOM_HEADERS")
+    };
+    assert_eq!(lone("X-Subrouter-Priority: background"), None);
+    let env = env_of(crate::config::HarnessKind::ClaudeStdio, "interactive");
+    assert_eq!(var(&env, "SUBROUTER_PRIORITY").as_deref(), Some("interactive"));
+    assert!(
+        var(&env, "ANTHROPIC_CUSTOM_HEADERS")
+            .is_some_and(|h| h.contains("X-Subrouter-Priority: interactive")),
+        "{env:?}"
+    );
+}
