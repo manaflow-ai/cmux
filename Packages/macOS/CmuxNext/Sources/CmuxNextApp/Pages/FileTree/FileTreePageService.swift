@@ -90,14 +90,13 @@ final class FileTreePageService: InternalPageProvider {
         var tab = tabs[key] ?? Tab()
         let link = tab.link, onMachine = tab.machine != nil
         let fileAccess = services.viewers.editorPages.machineFiles(on: tab.machine, noFollow: onMachine)
+        let listRemote: (@MainActor (URL) async throws -> Data?)? = link.map { git in { @MainActor (dir: URL) async throws -> Data? in // typed: inline, the type checker gave up on the call
+            do { return try await git.read("git.files.list", params: ["path": .string(dir.path)]) }
+            catch { if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }; return nil } } }
+        let reachesThroughLink: (@MainActor (String) async -> Bool)? = link.map { git in { @MainActor (path: String) async -> Bool in await git.reachesThroughLink(path) } }
         let provider = FileTreePageProvider(
-            folder: tab.folder, onMachine: onMachine, files: fileAccess,
-            noFolderMessage: FileTreeStrings.noFolder, unavailableMessage: FileTreeStrings.unavailable,
-            listRemote: link.map { git in { @MainActor (dir: URL) async throws -> Data? in
-                do { return try await git.read("git.files.list", params: ["path": .string(dir.path)]) }
-                catch { if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }; return nil }
-            } },
-            reachesThroughLink: link.map { git in { path in await git.reachesThroughLink(path) } }
+            folder: tab.folder, onMachine: onMachine, files: fileAccess, noFolderMessage: FileTreeStrings.noFolder,
+            unavailableMessage: FileTreeStrings.unavailable, listRemote: listRemote, reachesThroughLink: reachesThroughLink
         ) { [weak self] file in
             guard let self else { return FileTreeStrings.unavailable }
             return await self.open(file, from: key)
