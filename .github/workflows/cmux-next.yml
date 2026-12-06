@@ -2108,7 +2108,6 @@ jobs:
 
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
-        continue-on-error: true
         run: bash scripts/ci/ensure-openssl-pq.sh
       # Why: note-162
       - name: Web update pointer

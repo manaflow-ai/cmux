@@ -229,8 +229,8 @@ pub fn verify_payload_bytes(
 
 fn ct_eq_32(left: &[u8; 32], right: &[u8; 32]) -> bool {
     let mut diff = 0u8;
-    for i in 0..32 {
-        diff |= std::hint::black_box(left[i] ^ right[i]);
+    for (&lhs, &rhs) in left.iter().zip(right.iter()) {
+        diff |= std::hint::black_box(lhs ^ rhs);
     }
     std::hint::black_box(diff) == 0
 }

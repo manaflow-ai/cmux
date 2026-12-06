@@ -31,7 +31,7 @@ if [[ "${1:-}" == "--check" ]]; then
 fi
 
 found=""
-IFS=: read -r -a path_dirs <<<"${PATH:-}"
+IFS=: read -r -a path_dirs < <(printf '%s\n' "${PATH:-}")
 for candidate in "${CMUX_OPENSSL:-}" "${path_dirs[@]/%//openssl}" \
   /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
   if [[ -n "$candidate" && -x "$candidate" ]] && has_ml_dsa "$candidate"; then
