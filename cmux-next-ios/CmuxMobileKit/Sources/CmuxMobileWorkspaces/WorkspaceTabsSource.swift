@@ -1542,6 +1542,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// taken again from that page (a terminal's still off the main thread, a browser's snapshot)
     /// and an agent card catches up with its chat, so the quick slide's frozen preview of it is
     /// the tab as it was left, not as the grid last saw it.
+    /// A chat: its preview is a page of transcript (80 to 110 ms to build) that changes with every
+    /// token of a streaming answer, and its page is plain views the screen copy holds whole.
+    public func capturesLivePage(for id: TabsKitTab.ID) -> Bool {
+        workspaceTab(id)?.kind == .agent
+    }
+
     public func refreshCardStill(for id: TabsKitTab.ID) {
         guard let tab = workspaceTab(id) else { return }
         switch tab.kind {

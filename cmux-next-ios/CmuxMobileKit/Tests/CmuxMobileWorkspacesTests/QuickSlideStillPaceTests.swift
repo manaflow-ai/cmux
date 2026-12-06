@@ -10,7 +10,8 @@ import UIKit
 /// jumped, again and again, for as long as the agent streamed. The dock drew the streaming tab's
 /// still (a layout and a drawing of the whole page on the main thread, 80 to 110 ms) every 0.6 s.
 /// A card that keeps changing is now drawn less and less often, and a tab the person leaves is
-/// still drawn at once.
+/// still drawn at once. The tab on screen, where its page can be copied from the screen (a chat),
+/// is not drawn for its card's changes at all.
 @MainActor @Suite(.serialized) struct QuickSlideStillPaceTests {
     @Observable final class Counter { var value = 0 }
 
@@ -54,6 +55,53 @@ import UIKit
         store.refresh(tab.id)
         try await until(1.5) { store.renders > before }
         #expect(store.renders > before, "a tab that is left is drawn within 1.5 s")
+    }
+
+    /// The tab on screen, where its page can be copied from the screen (a chat): its card's changes
+    /// draw nothing at all, the dock's picture comes from the screen, and the still is built again
+    /// after the tab is left.
+    @Test func theTabOnScreenIsNeverDrawnAgainBecauseItsCardChanged() async throws {
+        let counter = Counter()
+        let store = QuickSlidePreviewStore()
+        let tab = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
+        let other = TabsKitTab(id: "other", kind: "agent", title: "Other", address: .placeholder("Other"))
+        let make: @MainActor (TabsKitTab) -> AnyView = { tab in
+            tab.id == "streaming" ? AnyView(Card(counter: counter)) : AnyView(Card(counter: Counter()))
+        }
+        store.sync([tab, other], active: tab.id, layout: Self.layout, capturable: { _ in true }, make: make)
+        try await until(10) { store.stills.count == 2 }
+        try #require(store.stills.count == 2, "both stills are drawn when their tabs join the pane")
+        let first = store.renders
+        let end = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < end {
+            counter.value += 1
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(store.renders == first, "the tab on screen was drawn \(store.renders - first) times while its card changed")
+
+        // The dock opens over it: one picture of the screen, no drawing of the card.
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: Self.layout.page)
+            let page = UILabel(frame: window.bounds)
+            page.text = "On screen"
+            page.textColor = .white
+            page.backgroundColor = .systemBlue
+            window.addSubview(page)
+            window.isHidden = false
+            window.layoutIfNeeded()
+            store.screen = page
+            store.captureActive()
+            #expect(store.captures == 1)
+            #expect(store.renders == first, "a picture of the screen draws no card")
+            window.isHidden = true
+        }
+
+        // The person moves to the other tab: the one left is built again, with what it shows now.
+        store.sync([tab, other], active: other.id, layout: Self.layout, capturable: { _ in true }, make: make)
+        store.refresh(tab.id)
+        try await until(QuickSlidePreviewStore.afterCapture + 2) { store.renders > first }
+        #expect(store.renders > first, "a tab that is left is drawn again")
     }
 
     @Test func theWaitDoublesWhileACardKeepsChangingAndEndsWhenItIsQuiet() {
