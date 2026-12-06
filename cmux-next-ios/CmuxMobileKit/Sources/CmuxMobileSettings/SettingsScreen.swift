@@ -488,7 +488,8 @@ struct SettingsLabel: View {
                 VStack(alignment: .leading, spacing: 2) {
                     UnbrokenText(title).foregroundStyle(theme.colors.label)
                     if let value {
-                        Text(value).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2)
+                        // Unbroken like the title: at AX5 the root's Browser value broke as "Automat-" / "ic".
+                        UnbrokenText(value).foregroundStyle(theme.colors.label2)
                     }
                 }
             } else {
