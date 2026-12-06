@@ -1746,6 +1746,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// The tab whose name the person is editing (the screen shows the field).
     public var renamingTab: WorkspaceTab?
+    /// The titles tabs had before this phone named them (Rename Tab…), by tab: what Clear Tab Name
+    /// shows again until the Mac's list arrives.
+    @ObservationIgnored private var titlesBeforeNaming: [String: String] = [:]
 
     public func startRename(_ id: TabsKitTab.ID) {
         renamingTab = workspaceTab(id)
@@ -1757,11 +1760,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let workspace, let creator, let tab = workspaceTab(id), title != tab.title,
               let old = store.renameTab(id, in: workspaceID, to: title) else { return }
+        // Named at once, as the title is: Rename Tab…'s question offers Clear Tab Name before the
+        // Mac's list says the tab has a name, and Clear Tab Name has the title to go back to.
+        let wasNamed = tab.hasCustomName == true
+        store.updateTab(id, in: workspaceID) { $0.hasCustomName = true }
+        if !wasNamed { titlesBeforeNaming[id] = old }
         refreshTabs()
         do {
             try await creator.backend.renameTab(tab, in: workspace, to: title)
         } catch {
             store.renameTab(id, in: workspaceID, to: old)
+            store.updateTab(id, in: workspaceID) { $0.hasCustomName = tab.hasCustomName }
+            if !wasNamed { titlesBeforeNaming[id] = nil }
             refreshTabs()
             show(TabNotice(action: .rename(title: old), macName: macName, reason: Self.message(error)))
             CmuxMobileTheme.standard.haptics.error()
@@ -1839,6 +1849,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
         guard let workspace, let creator, let tab = workspaceTab(id) else { return }
         do {
             try await creator.backend.clearTabName(tab, in: workspace)
+            // Unnamed at once, under the title it had before this phone named it; the Mac's list
+            // then brings the title its program or page gives it.
+            let before = titlesBeforeNaming.removeValue(forKey: id)
+            store.updateTab(id, in: workspaceID) {
+                $0.hasCustomName = false
+                if let before { $0.title = before }
+            }
             refreshTabs()
         } catch {
             show(TabNotice(action: .rename(title: tab.title), macName: macName, reason: Self.message(error)))

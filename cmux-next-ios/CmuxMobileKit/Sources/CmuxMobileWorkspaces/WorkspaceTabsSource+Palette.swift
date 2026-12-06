@@ -48,8 +48,9 @@ public struct PaletteCommand: Identifiable {
 }
 
 /// The command palette (the Mac's Command Palette…, `WindowActionCatalog` and `CmuxNextPalette`):
-/// the rows are the page menu's and card menu's own items for the tab on screen, the + menu's
-/// new-tab options and the workspace-wide jumps, so every phone action is searchable and none is
+/// the rows are every action for the tab on screen (`allTabActions(for:)`: the tab menu's rows
+/// and the ones it leaves to the palette), the card menu's own items, the + menu's new-tab
+/// options and the workspace-wide jumps, so every phone action is searchable and none is
 /// listed twice. Typed text adds New Tab from Text and Open Link after the matching actions; a query also finds tabs in
 /// every workspace (Search Tabs).
 extension WorkspaceTabsSource {
@@ -107,7 +108,7 @@ extension WorkspaceTabsSource {
                                       run: item.action))
         }
         if let active = tabs.first(where: { $0.id == activeTabID }) {
-            for item in pageMenu(for: active).flatMap({ $0 }) { add(item) }
+            for item in allTabActions(for: active).flatMap({ $0 }) { add(item) }
             for item in cardMenu(for: active).flatMap({ $0 }) { add(item) }
         }
         // The + menu's options (New Agent Chat, New Terminal, New Browser Tab, …).

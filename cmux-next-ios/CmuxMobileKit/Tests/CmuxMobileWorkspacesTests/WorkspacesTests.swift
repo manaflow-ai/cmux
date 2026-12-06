@@ -349,11 +349,13 @@ import SwiftUI
         // Left / Right (TabsKit adds Close Tab and Close Other Tabs); its More's moves are in the page menu.
         #expect(source.cardMenu(for: terminal).map { $0.map(\.title) }
             == [["Rename Tab…", "Pin Tab", "Duplicate Tab"], ["New Tab Group"], ["Close Tabs to the Left", "Close Tabs to the Right"]])
-        let page = source.pageMenu(for: terminal).flatMap { $0 }.map(\.title)
+        let page = source.allTabActions(for: terminal).flatMap { $0 }.map(\.title)
         #expect(page.contains("Move Tab to Workspace…") && page.contains("Move Tab to New Workspace"))
+        // The tab's menu has the two moves as one row (TabDrawerMenuTests).
+        #expect(source.pageMenu(for: terminal).flatMap { $0 }.contains { $0.title == WorkspaceTabsSource.moveTitle })
         #expect(source.pageMenu(for: source.tabs[0]).flatMap { $0 }.contains { $0.title == "Rename Tab…" })
-        // A chat duplicates too (a second tab of the same chat, as on the Mac).
-        #expect(source.pageMenu(for: source.tabs[0]).flatMap { $0 }.contains { $0.title == "Duplicate Tab" })
+        // A chat duplicates too (a second tab of the same chat, as on the Mac): a palette row.
+        #expect(source.allTabActions(for: source.tabs[0]).flatMap { $0 }.contains { $0.title == "Duplicate Tab" })
         source.startRename(terminal.id)
         #expect(source.renamingTab?.id == terminal.id)
         await source.rename(terminal.id, to: "build")
@@ -438,7 +440,7 @@ import SwiftUI
         #expect(source.toastText == nil)
 
         let docs = try #require(source.tabs.first { $0.id == "t-docs" })
-        let rows = source.pageMenu(for: docs).flatMap { $0 }.map(\.title)
+        let rows = source.allTabActions(for: docs).flatMap { $0 }.map(\.title)
         // A local web view (no Mac stream) has no Hard Reload; its web address opens in Safari.
         #expect(rows.contains("Open in Safari") && !rows.contains("Hard Reload"))
     }
@@ -451,7 +453,7 @@ import SwiftUI
         #expect(source.otherWorkspaces.map(\.id).contains("ws-web"))
         #expect(!source.otherWorkspaces.contains { $0.macID != "mac-studio" || $0.id == "ws-cmux" })
         let zsh = try #require(source.tabs.first { $0.id == "t-zsh" })
-        source.pageMenu(for: zsh).flatMap { $0 }.first { $0.title == "Move Tab to Workspace…" }?.action()
+        source.allTabActions(for: zsh).flatMap { $0 }.first { $0.title == "Move Tab to Workspace…" }?.action()
         #expect(source.movingTab?.id == "t-zsh")
         let webCount = store.workspace(id: "ws-web")?.tabs.count ?? 0
         await source.move("t-zsh", to: "ws-web")
@@ -522,12 +524,13 @@ import SwiftUI
 
     /// Reopen / Delete Saved Tab Group… (the Mac's palette rows, in the page menu): the
     /// chooser lists the Mac's saved groups; an open one is not reopened again.
-    @Test func savedTabGroupsFromThePageMenu() async throws {
+    @Test func savedTabGroupsFromThePalette() async throws {
         let backend = MockWorkspaceCreationBackend(latency: .zero)
         let (_, source) = make(backend: backend)
         let zsh = try #require(source.tabs.first { $0.id == "t-zsh" })
-        let titles = source.pageMenu(for: zsh).flatMap { $0 }.map(\.title)
+        let titles = source.allTabActions(for: zsh).flatMap { $0 }.map(\.title)
         #expect(titles.contains("Reopen Saved Tab Group…") && titles.contains("Delete Saved Tab Group…"))
+        #expect(!source.pageMenu(for: zsh).flatMap { $0 }.map(\.title).contains("Reopen Saved Tab Group…"))
         #expect(!source.cardMenu(for: zsh).flatMap { $0 }.map(\.title).contains("Reopen Saved Tab Group…"))
 
         // None saved: one line, no chooser.
@@ -652,8 +655,10 @@ import SwiftUI
         let workspace = try #require(source.workspace)
         #expect(workspace.screenLabel(ofTab: ids[0]) == "Screen 1" && workspace.screenLabel(ofTab: ids.last!) == "logs")
         let kit = try #require(source.tabs.first)
+        #expect(source.allTabActions(for: kit).flatMap { $0 }.first { $0.id == "screens" }?.title == "Screens (2)")
+        // The tab's menu shows the row for two screens or more, the count at its trailing edge.
         let item = try #require(source.pageMenu(for: kit).flatMap { $0 }.first { $0.id == "screens" })
-        #expect(item.title == "Screens (2)")
+        #expect(item.title == "Screens" && item.detail == "2")
         item.action()
         #expect(source.route == .screens)
         #expect(source.tabs(on: second).map(\.id) == [ids.last!])
@@ -686,7 +691,10 @@ import SwiftUI
         let (store, source) = make(backend: backend)
         let claude = try #require(source.tabs.first { $0.id == "t-claude" })
         let menu = source.pageMenu(for: claude).flatMap { $0 }.map(\.title)
-        #expect(menu.contains("Fork Conversation…") && menu.contains("Archive") && menu.contains("Duplicate Tab"))
+        #expect(menu.contains("Fork Conversation…") && menu.contains("Archive"))
+        // A chat's Duplicate Tab is the palette's: Fork Conversation… is how a chat is copied from a phone.
+        #expect(!menu.contains("Duplicate Tab"))
+        #expect(source.allTabActions(for: claude).flatMap { $0 }.map(\.title).contains("Duplicate Tab"))
         // Fork Conversation… asks where (the Mac's fork destinations); In a New Tab is the fork beside it.
         source.pageMenu(for: claude).flatMap { $0 }.first { $0.title == "Fork Conversation…" }?.action()
         #expect(source.forkingTab?.id == "t-claude")
@@ -880,7 +888,11 @@ import SwiftUI
         let store = AppStore.mock(tabMemory: .inMemory(["ws-cmux": "t-zsh"]))
         let source = WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", terminal: content)
         let kit = try #require(source.tabs.first { $0.id == "t-zsh" })
-        let groups = source.pageMenu(for: kit)
+        // The tab's menu: the terminal's own rows it keeps (Paste among its quick buttons), Command
+        // Palette…, which lists the rest, and Close Tab.
+        #expect(source.pageMenu(for: kit).map { $0.map(\.title) } == [["Paste"], ["Files and Links"], ["Command Palette…"], ["Close Tab"]])
+        #expect(source.pageMenu(for: kit).first?.first?.quickTitle == "Paste")
+        let groups = source.allTabActions(for: kit)
         #expect(groups.first?.map(\.title) == ["Files and Links", "Paste"])
         // Design/terminal P1: Back leaves the workspace, so no "All Workspaces". Command Palette…
         // (#32570) leads the layout group, which has no Panes, Screens or Send Message here, and
