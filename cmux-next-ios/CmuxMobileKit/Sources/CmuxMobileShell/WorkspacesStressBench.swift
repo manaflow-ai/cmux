@@ -278,6 +278,10 @@ final class WorkspacesStressBench {
         monitor.event("bench", detail: "start \(load.title): \(load.summary)" + (load.seconds > 0 ? ", \(load.seconds.formatted()) s" : ""))
         if load.autoScroll {
             monitor.codeScrolls = true
+            if load.fingerScroll {
+                ListApplyProbe.shared.codeDrivenScroll = true
+                monitor.event("bench", detail: "the list counts the bench's scroll as a finger's (finger=1)")
+            }
             let scroller = PerfAutoScroller(hard: load.scrollStyle == "hard", knob: load.scrollStyle == "knob")
             scroller.start()
             self.scroller = scroller
@@ -304,6 +308,7 @@ final class WorkspacesStressBench {
         scroller?.stop()
         scroller = nil
         monitor.codeScrolls = false
+        if load.autoScroll, load.fingerScroll { ListApplyProbe.shared.codeDrivenScroll = false }
         let seconds = ProcessInfo.processInfo.systemUptime - startedUptime
         let run = PerfRun(id: runID, load: load, startedAt: startedAt, seconds: seconds,
                           samples: monitor.samples.filter { $0.seq > startSeq },

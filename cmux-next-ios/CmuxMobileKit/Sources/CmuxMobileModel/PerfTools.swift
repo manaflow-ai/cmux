@@ -51,6 +51,12 @@ public final class PerfTools {
         /// The list shows every workspace at once for the run, as it did before it showed them a
         /// page at a time (`WorkspacesListPages`): the two compared on one build.
         public var wholeList = false
+        /// The list is told that the bench's scroll is a scroll, as a finger's is
+        /// (`ListApplyProbe.codeDrivenScroll`). A scroll from code sets none of UIKit's dragging
+        /// flags, so without this the list takes its at-rest paths under the bench's scroll: a
+        /// reorder applies at once instead of waiting for the scroll to end. Off unless asked for
+        /// (`finger=1`): the bench as it was, so runs made before stay comparable.
+        public var fingerScroll = false
         /// Tabs a workspace of the fake Mac: 1, or 4 over two panes (the usual shape of one in use).
         public var tabs = 1
 
