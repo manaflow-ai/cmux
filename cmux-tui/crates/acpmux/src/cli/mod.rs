@@ -125,6 +125,7 @@ pub(crate) mod resume_report;
 pub mod retry;
 pub mod run;
 pub mod run_elsewhere_carrier;
+pub mod run_on;
 pub mod search_all;
 pub(crate) mod select;
 pub(crate) mod send_notice;

@@ -884,6 +884,11 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             }
         }
         // No daemon: what this binary serves (`capabilities.rs`).
+        // The far command's own exit code, its output printed as it came.
+        Some(Command::RunOn(args)) => {
+            let code = crate::cli::run_on::run(args).await;
+            std::process::exit(code)
+        }
         Some(Command::RunElsewhereCarrier(args)) => {
             // The bg task's shell reads the far run's own exit code.
             match crate::cli::run_elsewhere_carrier::run(args).await {

@@ -204,6 +204,8 @@ pub mod github_session_env {
 pub mod github_status;
 pub mod goal;
 pub mod hand;
+/// Remote hands: a chat's file and shell calls on another of the person's machines (`hands/`).
+pub mod hands;
 pub mod happy_dial;
 pub mod harness_admin;
 pub mod harness_config;

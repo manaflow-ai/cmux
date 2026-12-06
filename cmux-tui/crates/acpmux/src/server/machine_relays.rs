@@ -18,6 +18,7 @@ pub(super) fn handles(m: &str) -> bool {
             | method::MUX_COMPUTER_USE_MACHINES
             | method::MUX_COMPUTER_USE_STATE
             | method::MUX_MACHINE_FILES_CALL
+            | method::MUX_HANDS_CALL
             | method::MUX_MACHINE_PORTS_CALL
     )
 }
@@ -34,6 +35,7 @@ pub(super) async fn dispatch(
         method::MUX_COMPUTER_USE_MACHINES => super::computer_use_relay::machines(hub, conn).await,
         method::MUX_COMPUTER_USE_STATE => super::computer_use_relay::state(hub, conn).await,
         method::MUX_MACHINE_FILES_CALL => super::machine_files_relay::call(hub, conn, params).await,
+        method::MUX_HANDS_CALL => super::machine_files_relay::hands_call(hub, conn, params).await,
         method::MUX_MACHINE_PORTS_CALL => super::machine_ports_relay::call(hub, conn, params).await,
         _ => Err(RpcError::new(-32601, format!("not a machine relay call: {m}"))),
     }

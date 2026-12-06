@@ -1544,6 +1544,8 @@ pub async fn start_configured(
         .set_consent_gate(Arc::new(crate::consent_grant_service::ConfiguredConsentGate::new(hub)));
     // Off under the same grant: this machine runs Computer Use calls for those machines.
     carrier.set_machine_call_gate(Arc::new(crate::machine_call_service::ConfiguredGate::new(hub)));
+    // Remote hands calls from this daemon go straight to the carrier (`hands/link.rs`).
+    crate::hands::link::install(hub);
     // A move's pages, only to the machine its move names (`hub/transfer_pull.rs`); and this
     // machine's own way to the source of a move it pulls. A move needs `move` in
     // `meshRelay.controlFrom` on the target, off by default.
