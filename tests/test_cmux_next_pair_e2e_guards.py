@@ -347,6 +347,19 @@ class AppDataContainerTests(unittest.TestCase):
         self.assertIn("app_data_container(simctl, a.udid, a.bundle_id)", source[install:install + 400])
         self.assertNotIn('"get_app_container", a.udid, a.bundle_id', source)
 
+    def test_the_app_acpmux_root_is_the_run_homes_not_the_accounts(self):
+        # #74771's runs 9 to 16: the app's acpmux under the account's home and the daemon's under the
+        # run's HOME were two daemons, and hostd refused every phone request naming a chat the Mac started.
+        self.assertEqual(PAIR.app_acpmux_root({"HOME": "/runs/7/home"}), "/runs/7/home/.acpmux")
+        account = PAIR.pwd.getpwuid(PAIR.os.getuid()).pw_dir
+        self.assertEqual(PAIR.app_acpmux_root({}), PAIR.os.path.join(account, ".acpmux"))
+
+    def test_the_mac_app_is_launched_with_the_run_homes_acpmux_root(self):
+        source = inspect.getsource(PAIR.main)
+        self.assertIn("CMUX_NEXT_ACPMUX_ROOT=app_acpmux_root()", source)
+        # Set after the inherited environment drops every CMUX variable, so the run's own root wins.
+        self.assertLess(source.index('if not k.startswith("CMUX")'), source.index("CMUX_NEXT_ACPMUX_ROOT="))
+
 
 if __name__ == "__main__":
     unittest.main()
