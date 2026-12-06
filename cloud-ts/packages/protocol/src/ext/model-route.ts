@@ -166,6 +166,9 @@ export type InferenceStatus =
 /**
  * A caller with no live connection (a CLI) hands its cmux account token on these three routes in this header; it is
  * kept as `account.token` is. Only a token minted as the account, never a fixed API token.
+ *
+ * PUT /v1/model-route/account takes the same header and only keeps the token (AccountTokenResult): a command sends
+ * it before a chat's start or prompt, so the chat's model calls reach the router as the person.
  */
 export const MODEL_ROUTE_ACCOUNT_HEADER = "x-cmux-account-token";
 

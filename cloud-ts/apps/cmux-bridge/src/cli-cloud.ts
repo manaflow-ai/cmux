@@ -39,6 +39,8 @@ export type CloudContext = {
   auth: AccountAuth;
   /** `--no-model-login` on this command: no login is sent, at the start or when the backend asks again. */
   noModelLogin?: boolean;
+  /** Set once this command handed the account's token to the model route: each fresh token follows (handAccount). */
+  handsAccount?: boolean;
   /** Lines the work says on the way (a folder's packing, a projection): stderr for the CLI, nothing for MCP. */
   log: (line: string) => void;
 };
@@ -108,10 +110,27 @@ async function putLogin(c: CloudContext, chat: string): Promise<void> {
   }
 }
 
+/** Hands one account token to the model route. Never throws: a backend without included models has no such route. */
+async function putAccount(c: CloudContext, token: string): Promise<void> {
+  await c.client.call("PUT", "/v1/model-route/account", undefined, { [MODEL_ROUTE_ACCOUNT_HEADER]: token }).catch(() => undefined);
+}
+
+/**
+ * The cmux account's token goes to the model route before a chat's start or prompt, as it does from the app's bridge
+ * (`account.token`): a chat with no model login of its own runs on the models the person's plan includes, and the
+ * router takes those calls only as the person. Only a token minted as the account, never a fixed one.
+ */
+async function handAccount(c: CloudContext): Promise<void> {
+  if (!c.auth.byCommand) return;
+  await c.auth.ready(5_000);
+  c.handsAccount = true;
+  if (c.opts.token) await putAccount(c, c.opts.token);
+}
+
 /** A follow-up prompt: the chat's model login goes first, since a backend that restarted holds none for it. */
 async function send(c: CloudContext, a: Json): Promise<Json> {
   if (a.model_login === false) c.noModelLogin = true;
-  await putLogin(c, a.chat as string);
+  await Promise.all([putLogin(c, a.chat as string), handAccount(c)]);
   return c.ops.chatSend({ thread: a.chat as string, text: a.prompt as string, steer: a.steer === true, wait: a.wait === true, timeout_s: a.timeout as number | undefined });
 }
 
@@ -157,6 +176,8 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   if (a.model_login === false) c.noModelLogin = true;
   const login = a.model_login !== false ? await modelLogin(c)(agent, str(a, "model")) : undefined;
   if (login) extra.credentials = { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) };
+  // With no login of its own the chat runs on the plan's included models, which are called as the person.
+  await handAccount(c);
   let folder: Awaited<ReturnType<typeof folderStart>> | undefined;
   const said: string[] = [];
   if (folderPath) {
@@ -695,7 +716,8 @@ export function cloudContext(env: Env = process.env, o: { url?: string; team?: s
   const named: Env = { ...env, ...(o.url ? { CMUX_CLOUD_V2_URL: o.url } : {}), ...(o.team ? { CMUX_CLOUD_V2_TEAM: o.team } : {}) };
   const opts = optionsFromEnv(named);
   if (!opts.token && !opts.tokenCommand) opts.tokenCommand = [cmuxCli(named), "--json", "auth", "token"];
-  const auth = accountAuth(opts, opts.tokenCommand);
+  // A command that started or prompted a chat keeps handing the account's token on while it waits (handAccount).
+  const auth = accountAuth(opts, opts.tokenCommand, { onToken: (token) => void (c?.handsAccount && putAccount(c, token)) });
   const client = new CloudClient(opts);
   const c: CloudContext = { ops: undefined as unknown as Ops, client, opts, env: named, auth, log: o.log ?? (() => {}) };
   // A backend that lost a chat's model login (it restarted mid-turn) asks for it on the chat: a command waiting on

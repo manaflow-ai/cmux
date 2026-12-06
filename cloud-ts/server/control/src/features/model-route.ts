@@ -925,6 +925,13 @@ export function modelRoute(): ModelRouteFeature {
             return json(unavailable("upstream"));
           }
         },
+        // A caller with no live connection (a CLI) hands the person's cmux account token before a start or a prompt,
+        // as the bridge's `account.token` does: kept in memory as theirs, and nothing of it is answered.
+        "PUT /v1/model-route/account": (req, rc) => {
+          if (!included()) return json({ error: "this control plane has no included models" }, 404);
+          const r = setAccountToken(rc.principal?.userId, req.headers.get(MODEL_ROUTE_ACCOUNT_HEADER));
+          return json(r, "error" in r ? 400 : 200);
+        },
         "GET /v1/model-route/retention": async (req, rc) => {
           const r = await router(req, rc.principal?.userId, "/retention");
           return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);

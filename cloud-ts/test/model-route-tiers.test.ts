@@ -302,6 +302,38 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
   expect(await get<InferenceStatus>(await jwt("tiers-2"), "/v1/model-route/inference")).toEqual({ state: "unavailable", reason: "signed_out" });
 });
 
+test("a chat started by a command with no model login: the command hands the account token on, and the chat's model call is served as the person", async () => {
+  state.consentAt = 1;
+  state.refuse = "";
+  const token = await jwt("tiers-start");
+  // Nothing of this person is held: a model call of theirs would be told to sign in.
+  expect(await get<InferenceStatus>(token, "/v1/model-route/inference")).toEqual({ state: "unavailable", reason: "signed_out" });
+  // Only an account token is kept, and nothing of it is answered.
+  const hand = (t: string) => fetch(`${app.url}/v1/model-route/account`, { method: "PUT", headers: { ...as(token), [MODEL_ROUTE_ACCOUNT_HEADER]: t } });
+  expect((await hand("not-a-token")).status).toBe(400);
+  expect((await fetch(`${app.url}/v1/model-route/account`, { method: "PUT", headers: as(token) })).status).toBe(400);
+  expect(await get<InferenceStatus>(token, "/v1/model-route/inference")).toEqual({ state: "unavailable", reason: "signed_out" });
+
+  writeFileSync(tokenFile, JSON.stringify({ access_token: token, expires_in: 600 }));
+  const c = cloudContext({ CMUX_CLOUD_V2_URL: app.url, CMUX_CLOUD_V2_TOKEN: "", CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["cat", tokenFile]), CMUX_CLOUD_V2_STATE: `${dir}/cli-start-state` });
+  try {
+    const started = await CLOUD_OPS.find((o) => o.tool === "cloud_start_chat")!.run(c, { prompt: "hello", agent: "echo", model_login: false, github_login: false, wait: true, timeout: 30 });
+    expect(started).toMatchObject({ state: "ended", stop: "end_turn" });
+    const thread = app.control.getThread(String(started.thread_id))!;
+    const calls = state.calls.length;
+    const out = await until(async () => {
+      const o = await fromMachine(thread);
+      return o.stdout.trim().endsWith("200") ? o : null;
+    });
+    expect(out.stdout).toContain('"text":"ok"');
+    expect(state.calls.length).toBeGreaterThan(calls);
+    // Kept as theirs: a later read needs no token handed with it.
+    expect((await get<InferenceStatus>(token, "/v1/model-route/inference")).state).toBe("included");
+  } finally {
+    c.auth.close();
+  }
+});
+
 test("the commands: status, agreeing only with --yes, taking it back, the cap", async () => {
   state.consentAt = null;
   state.puts.length = 0;
