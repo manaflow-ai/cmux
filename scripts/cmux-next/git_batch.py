@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
 OBJECT_HEADER = re.compile(rb"^[0-9a-f]{40,64} (blob|tree|commit|tag) (\d+)$")
@@ -138,14 +139,14 @@ def fetch_missing_ids(repo: Path, remote: str, oids, env: dict[str, str] | None 
 
 
 def fetch_blobs(repo: Path, remote: str, specs: list[str], env: dict[str, str] | None = None,
-                only_missing: bool = False) -> int:
-    """Fetch the blobs `<rev>:<path>` SPECS name from REMOTE in ONE fetch (ONLY_MISSING: only those the clone lacks,
-    asked of rev-list first); returns how many ids it fetched (0 on any failure: the caller then reads as before,
-    fetching blob by blob)."""
+                only_missing: bool = False, *, known_ids: Iterable[str] = ()) -> int:
+    """Fetch known blob IDs and blobs named by SPECS in one fetch. With ONLY_MISSING, ask rev-list what is absent.
+    The return value counts the requested IDs on success or 0 if the fetch fails."""
+    oids = set(known_ids)
     try:
-        oids = blob_ids(repo, specs, env)
+        oids.update(blob_ids(repo, specs, env))
     except (OSError, subprocess.SubprocessError):
-        return 0
+        pass
     return fetch_missing_ids(repo, remote, oids, env) if only_missing else fetch_ids(repo, remote, oids, env)
 
 
@@ -170,16 +171,24 @@ def cat_file(repo: Path, specs: list[str], env: dict[str, str] | None = None, id
     if not specs:
         return {}
     # Many specs of one rev are read by blob id (resolve_specs): the same blobs, the same answer, a fraction of the time.
-    queries = resolve_specs(repo, specs, env)
+    listed_revs: set[str] = set()
+    queries = resolve_specs(repo, specs, env, listed_revs=listed_revs)
     remote = promisor_remote(repo, env)
     if remote is None:
         return _cat_file_batch(repo, specs, env, ids, set(), queries)
+
+    def prefetch(wanted: list[str], *, only_missing: bool = False) -> None:
+        # A successful recursive listing already found every requested blob in that revision.
+        unresolved = [spec for spec in wanted if spec.partition(":")[0] not in listed_revs]
+        known_ids = (queries[spec] for spec in wanted if spec in queries)
+        fetch_blobs(repo, remote, unresolved, env, only_missing=only_missing, known_ids=known_ids)
+
     if not honors_no_lazy_fetch(env):
         # A git before 2.44 (2.43: the GCP lane VMs') ignores GIT_NO_LAZY_FETCH, so the probe below would fetch blob
         # by blob itself. Ask rev-list which blobs the clone lacks instead, fetch those in one fetch, then read.
         # fs-agent-lane-10, 2026-11-24: reads blob by blob wrote a pack a second, 2372 in an hour, into the host's
         # shared wt mirror.
-        fetch_blobs(repo, remote, specs, env, only_missing=True)
+        prefetch(specs, only_missing=True)
         return _cat_file_batch(repo, specs, env, ids, set(), queries)
     missing: set[str] = set()
     quiet = {**(os.environ if env is None else env), "GIT_NO_LAZY_FETCH": "1"}
@@ -190,14 +199,17 @@ def cat_file(repo: Path, specs: list[str], env: dict[str, str] | None = None, id
         return _cat_file_batch(repo, specs, env, ids, set())
     if missing:
         again = [spec for spec in specs if spec in missing]
-        fetch_blobs(repo, remote, again, env)
+        prefetch(again)
         found.update(_cat_file_batch(repo, again, env, ids, set(), queries))
     return found
 
 
-def resolve_specs(repo: Path, specs: list[str], env: dict[str, str] | None = None) -> dict[str, str]:
+def resolve_specs(repo: Path, specs: list[str], env: dict[str, str] | None = None,
+                  *, listed_revs: set[str] | None = None) -> dict[str, str]:
     """{spec: the blob id it names} for each `<rev>:<path>` of SPECS whose rev has RESOLVE_MIN_SPECS specs or more,
     from one `ls-tree -r` of that rev (trees only: local in a blobless clone, read with GIT_NO_LAZY_FETCH).
+
+    LISTED_REVS, when given, gets each revision whose recursive listing succeeded.
 
     `cat-file --batch` resolves every `<rev>:<path>` from the rev's root tree again: on 2026-11-21 the pre-push gate's
     trees of a merge push (about 13,000 files at each of four revs) spent 26-33 s a side in it on a Linux workstation, about 350 s
@@ -220,6 +232,8 @@ def resolve_specs(repo: Path, specs: list[str], env: dict[str, str] | None = Non
             continue
         if listing.returncode != 0:
             continue
+        if listed_revs is not None:
+            listed_revs.add(rev)
         for entry in listing.stdout.split(b"\0"):
             meta, _, name = entry.partition(b"\t")
             fields = meta.split()
