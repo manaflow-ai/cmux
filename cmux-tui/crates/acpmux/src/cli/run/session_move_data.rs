@@ -1047,7 +1047,7 @@ mod endpoint_lifecycle_tests {
     }
 
     #[tokio::test]
-    async fn a_reaped_endpoint_has_no_group_id_to_signal_on_drop() {
+    async fn a_completed_endpoint_cleanup_accepts_independent_writer_exit() {
         let cmd = command(None, "exit 0").unwrap();
         let mut endpoint = Endpoint::spawn(cmd, None).unwrap();
         assert!(
@@ -1058,6 +1058,12 @@ mod endpoint_lifecycle_tests {
                 .success()
         );
         assert!(endpoint.child.id().is_none());
+        // Cleanup must observe closed relay pipes even when Darwin refuses a
+        // repeated signal to the already-ended group. No cached PID is used.
+        tokio::time::timeout(Duration::from_secs(2), endpoint.shutdown())
+            .await
+            .expect("completed endpoint cleanup is bounded")
+            .unwrap();
         drop(endpoint);
     }
 

@@ -204,11 +204,7 @@ fn drain(group: &cmux_process::ChildGroup, lifetime: Option<&std::fs::File>) -> 
     loop {
         // The separate watchdog stays unreaped even if the status waiter has
         // reaped the endpoint itself. Never signal this ID after releasing it.
-        if let Err(error) = group.signal(libc::SIGKILL) {
-            if error.raw_os_error() != Some(libc::ESRCH) {
-                return Err(error).context("ending the lane-copy process group");
-            }
-        }
+        let signal = group.signal(libc::SIGKILL);
         let lifetime = lifetime.context("lane-copy stderr lifetime owner missing")?;
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -233,7 +229,15 @@ fn drain(group: &cmux_process::ChildGroup, lifetime: Option<&std::fs::File>) -> 
             bail!("lane-copy descendant observation exceeded its deadline; source retained");
         }
         if observed.revents & libc::POLLHUP != 0 {
+            // Darwin may reject a signal to a group containing only zombies.
+            // Writer closure is the independent exit proof; a signal error must
+            // still fail cleanup whenever a known relay writer remains alive.
             return Ok(());
+        }
+        if let Err(error) = signal {
+            if error.raw_os_error() != Some(libc::ESRCH) {
+                return Err(error).context("ending the lane-copy process group");
+            }
         }
     }
 }
