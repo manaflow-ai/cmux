@@ -34,8 +34,8 @@ nonisolated extension HomeTunables {
 
 /// Pure policy helpers for ``HomeTunables/topLeftButtons``, ``HomeTunables/multipleChiefs``, and
 /// ``HomeTunables/peopleMessaging``.
-public nonisolated struct HomeMessagingPolicy {
-    public nonisolated init() {}
+public struct HomeMessagingPolicy {
+    public init() {}
     public static let multipleChiefsDisabledMessage = "Only one Chief is supported right now. Enable Multiple Chiefs in Debug Settings to create another."
     public static let peopleMessagingDisabledMessage = "Group chats and DMs to other people are disabled right now. Enable them in Debug Settings."
 
@@ -51,11 +51,11 @@ public nonisolated struct HomeMessagingPolicy {
         HomeTunables.peopleMessaging.value(in: store)
     }
 
-    @MainActor public static func peopleUnavailable() -> String? {
+    public static func peopleUnavailable() -> String? {
         HomeTunables.peopleMessaging.value ? nil : peopleMessagingDisabledMessage
     }
 
-    @MainActor public static func multipleChiefsUnavailable() -> String? {
+    public static func multipleChiefsUnavailable() -> String? {
         HomeTunables.multipleChiefs.value ? nil : multipleChiefsDisabledMessage
     }
 
