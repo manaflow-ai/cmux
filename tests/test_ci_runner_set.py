@@ -38,7 +38,8 @@ LIVE = re.compile(r"^(?:vars|needs|matrix)\.|^fromJSON\(.*\b(?:vars|needs|matrix
 INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
 # The persistent Linux pool's label (cmux-linux): a runner group, not one size, so naming it
 # literally is reading the pool. Only this exact label; any other literal still fails.
-POOL_LABELS = frozenset({"'cmux-linux'"})
+# cmux-lane-host-linux is the owned lane-host pool, also a runner group (#70563 moved ci-guards' light jobs to it).
+POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'"})
 POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
@@ -47,22 +48,18 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'app-compile-fleet'}),
     'fleet-compile-check.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
      {'compile-check'}),
+    'rfd0135-gates.yml': ('one acpmux rustc outgrows a shared Linux slot even at CARGO_BUILD_JOBS=1 (owned-pool-unfit, #73949): each gate takes a one-job high-memory VM',
+     {'gates'}),
     'cla.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
      {'CLAAssistant'}),
     'cla-policy-guard.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
      {'validate'}),
     'cdn-bills-read.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'read'}),
-    'cloud-level4-journey.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
-     {'journey'}),
     'cloud-probe-team-grant.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'grant'}),
     'cmux-next-pair-e2e-reconnect-nightly.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'reconnect'}),
-    'customize-prompts-cold-model.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
-     {'prompts'}),
-    'localization-fill.yml': ('secret-bearing jobs on the one-job secret or repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
-     {'open', 'translate'}),
     'machine-join-e2e.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'share'}),
     'pr-media-privacy.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -213,7 +210,6 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'ci-ui-tests.yml': {'dispatch'},
     'classic-api-guard.yml': {'classic-api'},
     'classic-deploy-guard.yml': {'guard'},
-    'claude.yml': {'claude'},
     'cloud-capture-provision.yml': {'provision'},
     'cloud-chat-proof-nightly-dispatch.yml': {'proof'},
     'cloud-claude-matrix.yml': {'matrix'},
@@ -240,7 +236,6 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'cmux-next-web-pieces.yml': {'switch'},
     'cmux-tui-artifacts.yml': {'publish'},
     'cmux-tui-release-delivery.yml': {'delivery'},
-    'coderouter-team-claude-account.yml': {'add'},
     'contributor-welcome.yml': {'welcome'},
     'cu-driver-eval-dispatch.yml': {'dispatch'},
     'debug-labs-keys-dispatch.yml': {'dispatch'},

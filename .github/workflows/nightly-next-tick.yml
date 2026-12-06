@@ -98,6 +98,10 @@ jobs:
       # main's promote-nightly-next.
       actions: write
       contents: read
+    # Every gh rate-limit wait in this job stops at 5 minutes: a 3600 s default wait
+    # cannot finish inside the 40-minute bound above.
+    env:
+      GH_BUDGET_WAIT_MAX_SECONDS: "300"
     steps:
       # Leo's checkout-429 order: 0 github.com git fetches. The four checkouts below were this job's (a branch
       # checkout 150 deep and the tooling, each with a retry), every tick. The host's cmux mirror serves both when
@@ -498,10 +502,39 @@ jobs:
           #     with SIGPIPE whenever head exited before git's last write, and the alarm was silently
           #     skipped (more often the more commits waited). A line without nightly-next is not waiting
           #     for it: on 2026-12-02 the first-parent log named one older than nightly-next itself.
+          #     The alarm names its cause when one is plain ("WE NEED TO IMPROVE THE SIGNAL TO NOISE
+          #     RATIO OF CI", Leo, 2026-12-05): on 2026-12-05 it said "nothing was promoted" from 09:33Z
+          #     while feat-cmux-next did not compile from 6c917c82 (08:48Z, cmux-next/compile failure)
+          #     until cmux#75040 (10:33Z), and finding that took reading every refusal and status by hand.
+          #     So a stalled tick reads the compile statuses (cmux-next/compile, nightly-golden/compile)
+          #     of the waiting commits, newest first, up to TICK_STALL_CAUSE_READS: the newest verdict red
+          #     names the oldest red commit of that run. A reason every asked commit shares is named
+          #     after the walk (below).
+          stalled=""
           if [[ -n "$promoted" ]] && waiting="$(git log --ancestry-path --format=%ct "$promoted..HEAD" 2>/dev/null | awk 'NR == 1 || $1 < m {m = $1} END {if (NR) print m}')" && [[ -n "$waiting" ]]; then
             waited_min=$(( ($(date +%s) - waiting) / 60 ))
             if (( waited_min >= ${TICK_STALL_MINUTES:-45} )); then
-              echo "::error title=nightly-next stalled::the oldest commit above nightly-next (${promoted:0:12}) landed ${waited_min} min ago and nothing was promoted: ${behind:-$walk_n} commits wait (bound ${TICK_STALL_MINUTES:-45} min)"
+              stalled="the oldest commit above nightly-next (${promoted:0:12}) landed ${waited_min} min ago and nothing was promoted: ${behind:-$walk_n} commits wait (bound ${TICK_STALL_MINUTES:-45} min)"
+              red="" red_url="" unread=0 reads=0 capped=""
+              while read -r c; do
+                if (( reads++ >= ${TICK_STALL_CAUSE_READS:-40} )); then capped=1; break; fi
+                verdict="$(gh api "repos/$GITHUB_REPOSITORY/commits/$c/statuses?per_page=100" --jq '[.[] | select(.context == "cmux-next/compile" or .context == "nightly-golden/compile")] | group_by(.context) | map(.[0]) | (map(select(.state == "failure" or .state == "error")) | .[0]) as $f | if $f then "failure \($f.target_url // "")" elif any(.[]; .state == "success") then "success" else "none" end' 2>/dev/null || true)"
+                [[ "$verdict" =~ ^(failure|success|none) ]] || verdict=""
+                case "$verdict" in
+                  failure*) red="$c" red_url="${verdict#failure}"; red_url="${red_url# }" ;;
+                  success) break ;;
+                  *) [[ -n "$red" ]] || unread=$((unread + 1)) ;;
+                esac
+              done < "$walk"
+              if [[ -n "$red" ]]; then
+                since="since ${red:0:12}"
+                [[ -z "$capped" ]] || since="since ${red:0:12} or earlier (${TICK_STALL_CAUSE_READS:-40} commits read)"
+                newer=""
+                (( unread == 0 )) || newer="; the $unread newer commits have no compile verdict yet"
+                echo "::error title=nightly-next stalled::feat-cmux-next does not compile $since (${red_url:-no check url})$newer. $stalled"
+              else
+                echo "::error title=nightly-next stalled::$stalled"
+              fi
             fi
           fi
           # 4. The precheck first, for the whole walk (scripts/ci/nightly_next_precheck_scan.py): each
@@ -600,6 +633,11 @@ jobs:
               plain=". No commit that fast-forwards from nightly-next (${promoted:0:12}) has a published, marked cmux-tui tree yet; the tip's request starts its tree build (its backfill line above)"
             fi
             echo "::warning title=nightly-next tick::no newer feat-cmux-next commit is promotable ($(wc -l < "$refusals" | tr -d ' ') refused): $tally$plain"
+            # Stalled, and every asked commit refused for one reason: the stall alarm names it.
+            reasons="$(sed -E 's/^not promoting( [0-9a-f]{12})?: //; s/[0-9a-f]{12,40}/<sha>/g' "$refusals" | sort -u)"
+            if [[ -n "$stalled" && -n "$reasons" && "$(wc -l <<< "$reasons" | tr -d ' ')" == 1 ]]; then
+              echo "::error title=nightly-next stalled::every one of the $(wc -l < "$refusals" | tr -d ' ') commits asked is refused for one reason: $reasons. $stalled"
+            fi
           fi
 
       - name: Read the cmux-bot budget after the tick
@@ -783,6 +821,34 @@ jobs:
           GH_APP_TOKEN_ATTEMPTS: "1"
         working-directory: .tick-tooling
         run: bash scripts/ci/nightly_next_cancelled_tip.sh "$GITHUB_REPOSITORY"
+
+      # A stale app FFI pin fails every nightly-next build (app-ffi-op-pin), and the re-pin PR is only re-decided when
+      # an FFI release publishes: ask app-ffi-repin.yml again when its PR sits on one head (scripts/ci/app_ffi_repin_stall.sh).
+      # Its dispatch goes out as the cmux-bot App (scripts/ci/cron_dispatch_token_lint.py): the read token above is
+      # actions: read, so this step mints its own actions: write token, github.token only when the mint fails.
+      - name: Mint the cmux-bot token for the re-pin dispatch
+        id: repin-dispatch-token
+        if: vars.CMUX_BOT_APP_ID != '' && steps.app-spend.outputs.low != 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
+          permission-contents: read
+          permission-pull-requests: read
+
+      - name: Re-ask a stalled app FFI re-pin
+        if: steps.app-spend.outputs.low != 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ steps.repin-dispatch-token.outputs.token || github.token }}
+          GH_BUDGET_WAIT_ATTEMPTS: "1"
+          GH_APP_TOKEN_ATTEMPTS: "1"
+        working-directory: .tick-tooling
+        run: bash scripts/ci/app_ffi_repin_stall.sh "$GITHUB_REPOSITORY"
 
       # This job's spend: the pool again and the difference from the reading above (an upper
       # bound, since every job holding a cmux-bot token spends the same pool).
