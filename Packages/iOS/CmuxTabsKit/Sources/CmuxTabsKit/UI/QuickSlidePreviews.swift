@@ -14,7 +14,10 @@ import SwiftUI
 ///
 /// Kept warm: a tab's still is drawn when the tab joins the pane, and again when what its card
 /// shows changes (its `TabsKitStillWatch` hears it) or the tab is left; one still per display frame,
-/// nearest the active tab first, and none while a quick slide, a swipe or a zoom runs (`held`).
+/// nearest the active tab first, and none while a quick slide, a swipe or a zoom runs (`held`) or
+/// while a page scrolls under a finger or glides (the link runs in the default run loop mode only).
+/// A still is a layout and a drawing of the whole page on the main thread (about 100 ms for a long
+/// chat), so a card that keeps changing is drawn less and less often (`interval(after:)`).
 /// A closed tab's still goes with it. The stills share `QuickSlidePreviewBudget.bytes`.
 @MainActor @Observable final class QuickSlidePreviewStore {
     /// What every still depends on: the page and card sizes, the scale and the appearance.
@@ -45,8 +48,22 @@ import SwiftUI
     /// When each still was last drawn: a tab whose card keeps changing (a streaming chat, a
     /// terminal printing) is drawn again at most every `minInterval`, not every frame.
     @ObservationIgnored private var drawnAt: [TabsKitTab.ID: CFTimeInterval] = [:]
+    /// The least time between two drawings of a tab's still, where it is more than `minInterval`:
+    /// it doubles each time the card changes again right after a drawing, up to `maxInterval`.
+    @ObservationIgnored private var intervals: [TabsKitTab.ID: CFTimeInterval] = [:]
     @ObservationIgnored private var retry: Task<Void, Never>?
-    static let minInterval: CFTimeInterval = 0.5
+    nonisolated static let minInterval: CFTimeInterval = 0.5
+    /// A streaming chat's still was drawn every 0.6 s for as long as it streamed, each drawing
+    /// 80 to 110 ms of the main thread: a reader scrolling the chat saw the page stand for 3 to 5
+    /// frames and jump (Aziz's recording of 2026-12-05). Now at most every 8 s, and never mid-scroll.
+    nonisolated static let maxInterval: CFTimeInterval = 8
+
+    /// The least time until a still is drawn again, for a card that changed `sinceDrawn` after its
+    /// last drawing while it waited `current`: twice as long when the change came within two waits
+    /// (the card keeps changing), `minInterval` again once it has been quiet for longer.
+    nonisolated static func interval(after sinceDrawn: CFTimeInterval, current: CFTimeInterval) -> CFTimeInterval {
+        sinceDrawn < current * 2 ? min(current * 2, maxInterval) : minInterval
+    }
     /// Stills that came out one flat colour (the card drew nothing yet: no frame, no picture),
     /// by tab: never shown (the live card stands in) and drawn again, at most `blankTries` times.
     @ObservationIgnored private var blanks: [TabsKitTab.ID: Int] = [:]
@@ -76,6 +93,7 @@ import SwiftUI
             // New, or its title, kind or page changed: its card is built again.
             tabs[tab.id] = tab
             watches[tab.id] = nil
+            intervals[tab.id] = nil
             stale.insert(tab.id)
         }
         let center = list.firstIndex { $0.id == active } ?? 0
@@ -86,6 +104,8 @@ import SwiftUI
     /// `id`'s page may show something new (it was just left): its still is drawn again.
     func refresh(_ id: TabsKitTab.ID) {
         guard tabs[id] != nil else { return }
+        // Left by the person: drawn at once, however often its card changed before.
+        intervals[id] = nil
         stale.insert(id)
         wake()
     }
@@ -109,6 +129,7 @@ import SwiftUI
         watches[id] = nil
         stale.remove(id)
         drawnAt[id] = nil
+        intervals[id] = nil
         blanks[id] = nil
         if stills[id] != nil { stills[id] = nil }
     }
@@ -117,7 +138,9 @@ import SwiftUI
         guard link == nil, !held, !stale.isEmpty, make != nil else { return }
         let target = LinkTarget { [weak self] in self?.step() ?? false }
         let link = CADisplayLink(target: target, selector: #selector(LinkTarget.frame(_:)))
-        link.add(to: .main, forMode: .common)
+        // Not `.common`: a drawing in a scroll's own frames is a stall the reader sees. The link
+        // fires again when the page comes to rest.
+        link.add(to: .main, forMode: .default)
         self.target = target
         self.link = link
     }
@@ -131,7 +154,7 @@ import SwiftUI
     /// Draws the next stale still that is due; false when none is (a later one waits for its turn).
     private func step() -> Bool {
         let now = CACurrentMediaTime()
-        let due = { (id: TabsKitTab.ID) in now - (self.drawnAt[id] ?? 0) >= Self.minInterval }
+        let due = { (id: TabsKitTab.ID) in now - (self.drawnAt[id] ?? 0) >= (self.intervals[id] ?? Self.minInterval) }
         guard !held, let next = order.first(where: { stale.contains($0) && due($0) }) else {
             stopLink()
             if !held, !stale.isEmpty { wakeLater() }
@@ -145,8 +168,10 @@ import SwiftUI
     private func wakeLater() {
         retry?.cancel()
         // A redraw cadence for still pictures, not synchronization.
+        let now = CACurrentMediaTime()
+        let soonest = stale.map { (drawnAt[$0] ?? 0) + (intervals[$0] ?? Self.minInterval) - now }.min() ?? Self.minInterval
         retry = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(Int(Self.minInterval * 1000)))
+            try? await Task.sleep(for: .milliseconds(Int(max(soonest, 0.05) * 1000)))
             guard !Task.isCancelled else { return }
             self?.wake()
         }
@@ -161,6 +186,8 @@ import SwiftUI
             // What the card shows changed (its page's snapshot, the Mac's screen, a chat's last
             // turn): drawn again on a later frame.
             guard let self, self.tabs[id] != nil else { return }
+            let sinceDrawn = CACurrentMediaTime() - (self.drawnAt[id] ?? 0)
+            self.intervals[id] = Self.interval(after: sinceDrawn, current: self.intervals[id] ?? Self.minInterval)
             self.stale.insert(id)
             self.wake()
         }
