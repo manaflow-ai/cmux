@@ -4,13 +4,25 @@ use serde_json::json;
 #[test]
 fn a_repeat_of_the_same_announce_is_dropped_and_a_change_goes() {
     let gate = AnnounceGate::default();
+    let note = json!({"peer": "mini", "state": "online", "load": [1, 2]});
+    assert!(gate.fresh("_acpmux/peer_state_changed", Some(&note)));
+    assert!(!gate.fresh("_acpmux/peer_state_changed", Some(&note)), "a repeat went out");
+    let changed = json!({"peer": "mini", "state": "offline", "load": [1, 2]});
+    assert!(gate.fresh("_acpmux/peer_state_changed", Some(&changed)));
+    // Back to the first: a change from what was last said, so it goes.
+    assert!(gate.fresh("_acpmux/peer_state_changed", Some(&note)));
+}
+
+/// A nudge's payload is not its state (the model lists are read apart): two identical
+/// `harnesses_changed` can be two real changes, so the gate passes both.
+#[test]
+fn nudges_are_never_dropped() {
+    let gate = AnnounceGate::default();
     let note = json!({"harnesses": ["claude", "codex"], "diagnostics": []});
     assert!(gate.fresh("_acpmux/harnesses_changed", Some(&note)));
-    assert!(!gate.fresh("_acpmux/harnesses_changed", Some(&note)), "a repeat went out");
-    let changed = json!({"harnesses": ["claude"], "diagnostics": []});
-    assert!(gate.fresh("_acpmux/harnesses_changed", Some(&changed)));
-    // Back to the first: a change from what was last said, so it goes.
     assert!(gate.fresh("_acpmux/harnesses_changed", Some(&note)));
+    assert!(gate.fresh("_acpmux/start_mode_changed", Some(&json!({}))));
+    assert!(gate.fresh("_acpmux/start_mode_changed", Some(&json!({}))));
 }
 
 #[test]
@@ -44,8 +56,6 @@ fn other_methods_and_empty_announces() {
     let update = json!({"sessionId": "s1", "update": {"text": "x"}});
     assert!(gate.fresh("session/update", Some(&update)));
     assert!(gate.fresh("session/update", Some(&update)), "a non-announce was gated");
-    assert!(gate.fresh("_acpmux/start_mode_changed", Some(&json!({}))));
-    assert!(!gate.fresh("_acpmux/start_mode_changed", Some(&json!({}))));
     assert!(gate.fresh("_acpmux/connections.changed", None));
     assert!(!gate.fresh("_acpmux/connections.changed", None));
 }

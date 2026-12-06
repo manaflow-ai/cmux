@@ -417,6 +417,10 @@ impl Hub {
     /// `_acpmux/harnesses_changed` with the current harness names: a model
     /// list changed, so watchers read `_acpmux/models` again.
     pub(super) async fn announce_harnesses(&self) {
+        // A probe batch announces once, when it ends (`model_probe.rs` `ProbeBatch`).
+        if super::model_probe::ProbeBatch::mark() {
+            return;
+        }
         let cfg = self.config.read().await;
         let names: Vec<&String> = cfg.harnesses.keys().collect();
         self.send_harness_change(

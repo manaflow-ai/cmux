@@ -30,9 +30,17 @@ pub(super) const MAX_KEYS: usize = 4096;
 /// The fields that name what a row notification is about, first found wins.
 const IDENTITY: &[&str] = &["sessionId", "chatId", "chat_id", "window", "peer", "name", "id"];
 
-/// A notification the gate covers: a state announce (`*_changed`, `*.changed`).
+/// Announces whose payload does not carry the state they announce: `_acpmux/harnesses_changed`
+/// names the harnesses while the model lists it says changed are read with `_acpmux/models`, and
+/// `_acpmux/start_mode_changed` is `{}`. An identical payload can still mean "read again", so the
+/// gate never drops one; their sources announce only on a real diff, once per change
+/// (`hub/model_probe.rs` `ProbeBatch`, `model_lists` `changed`).
+const NUDGES: &[&str] = &["_acpmux/harnesses_changed", "_acpmux/start_mode_changed"];
+
+/// A notification the gate covers: a state announce (`*_changed`, `*.changed`) that carries its
+/// state.
 pub(super) fn covers(method: &str) -> bool {
-    method.ends_with("changed")
+    method.ends_with("changed") && !NUDGES.contains(&method)
 }
 
 #[derive(Default)]
