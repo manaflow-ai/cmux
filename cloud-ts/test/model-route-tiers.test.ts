@@ -523,14 +523,14 @@ test("the offer lists every included model with its own tier, the default first"
     default_model: "particle-ai/particle-1",
     models: [
       { id: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash", zdr: true, via: "Particle" },
-      { id: "particle-ai/particle-1", name: "Particle-1", zdr: true, via: "Particle" },
+      { id: "particle-ai/particle-1", name: "Particle-1", zdr: true, via: "Particle", efforts: ["none", "low", "medium", "high"], default_effort: "medium" },
       { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", zdr: false, via: "Particle" },
       { id: "anthropic/claude-opus-5.5", name: "Claude Opus 5.5", zdr: false },
     ],
   } as Exclude<IncludedModels, { state: "unavailable" }>;
   const retention = { available: true, models: [{ id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" }] } as InferenceRetention;
   expect(includedOffers(read, retention, "particle-ai/particle-1", false)).toEqual([
-    { id: "included:particle-ai/particle-1", agent: "claude", model: "particle-ai/particle-1", name: "Particle-1", provider: "Particle", tier: "zdr", rank: 0, preselect: "no_login" },
+    { id: "included:particle-ai/particle-1", agent: "claude", model: "particle-ai/particle-1", name: "Particle-1", provider: "Particle", tier: "zdr", rank: 0, preselect: "no_login", efforts: ["none", "low", "medium", "high"], default_effort: "medium" },
     { id: "included:deepseek-ai/deepseek-v41-flash-1017", agent: "claude", model: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash", provider: "Particle", tier: "zdr", rank: 1 },
     { id: "included:moonshotai/kimi-k3.1-pro", agent: "claude", model: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", provider: "Particle", tier: "retained", rank: 2 },
   ]);

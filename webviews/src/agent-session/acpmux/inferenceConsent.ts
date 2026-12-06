@@ -32,6 +32,9 @@ export type InferenceTiers = {
     agent?: string;
     model?: string;
     preselect?: string;
+    /** The model's reasoning levels and the one it runs at with none picked (the picker's Reasoning column). */
+    efforts?: string[];
+    default_effort?: string;
   }[];
   retention?: {
     available: boolean;
