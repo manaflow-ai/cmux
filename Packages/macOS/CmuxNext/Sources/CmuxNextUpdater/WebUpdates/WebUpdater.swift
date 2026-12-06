@@ -327,7 +327,7 @@ public final class WebUpdater {
                     await Self.removeStaging([file])
                     // An archive that does not match its signed pointer stays wrong: not again until
                     // the pointer changes.
-                    if let refusal = error as? WebUpdateRefusal, Self.isLasting(refusal), self.channel == channel { etag = tag }
+                    if Self.isLasting(error), self.channel == channel { etag = tag }
                     throw error
                 }
                 let casMiss: String? = if case .miss(let why) = cas { why } else { nil }

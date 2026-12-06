@@ -321,6 +321,11 @@
    "deadline": "2027-12-31",
    "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
   },
+  "cmux-next-ios/backend/src/standby.ts": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
+  },
   "cmux-next-ios/backend/vitest.config.ts": {
    "count": 2,
    "deadline": "2027-12-31",
@@ -338,6 +343,11 @@
   },
   "cmux-next-ios/rust/crates/cmux-mobile-host/src/seal.rs": {
    "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
+  },
+  "cmux-next-ios/rust/crates/cmux-mobile-host/src/standby.rs": {
+   "count": 2,
    "deadline": "2027-12-31",
    "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
   },

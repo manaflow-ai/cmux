@@ -97,7 +97,7 @@ fn an_unsigned_foreign_or_incomplete_release_pins_nothing() {
             .is_none()
     );
     // The production keys do not trust a test key.
-    let production = cmux_signed_envelope::linux_release::trusted_keys();
+    let production = linux_release::trusted_keys();
     assert!(!production.is_empty());
     assert!(
         release_pin(&good, ReleasePlace::Commit(COMMIT), "linux", "x86_64", cache, &production)
