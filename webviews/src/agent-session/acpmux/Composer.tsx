@@ -189,6 +189,11 @@ import type { RepickMachine } from "./cloudRepick";
 import { useExperimentSwitch } from "../../experiments/switches";
 import { experimentArm } from "../../experiments/experiment";
 import { promptSuggestionLook } from "./promptSuggestionLook.experiment";
+import { composerOutcomeHints } from "./composerOutcomeHints.experiment";
+import { setHintsRevealed, useHintsRevealed, useOutcomeHints } from "./composerOutcomeHintsModel";
+import { agentName } from "./agents";
+import { Tooltip } from "../../ui/Tooltip";
+import { Button } from "../../ui/Button";
 import { cloudStartComposerLook } from "./cloudStartComposer.experiment";
 import { composerShellLook } from "./composer/shellLook.experiment";
 import { composerFooterControls } from "./composer/footerControls.experiment";
@@ -769,6 +774,18 @@ export function Composer(props: Props) {
   ).placeControl;
   usePropChurn("composer", stable, acpmuxPerf.enabled, (key) => acpmuxPerf.render(key));
   return <MemoComposer {...stable} {...(place === undefined ? {} : { placeControl: place })} />;
+}
+
+/// The quiet row's end: the outcome hints' "?" (its `hint` arm only) before the context ring.
+function withHintToggle(hint: React.ReactNode, ring: React.ReactNode): React.ReactNode {
+  return hint ? (
+    <>
+      {hint}
+      {ring}
+    </>
+  ) : (
+    ring
+  );
 }
 
 /// The prompt box with the agent's `/` command menu: the prompt over a bar with +, mode and model
@@ -2611,10 +2628,44 @@ function ComposerFrame({
           : onOpenInWindow || steersAlways
             ? COMPOSER_LABELS.placeholderSteerQuick
             : COMPOSER_LABELS.placeholder;
+  const outcomeArm = experimentArm(composerOutcomeHints);
+  const outcomeHints = useOutcomeHints();
+  const hintsShown = useHintsRevealed();
+  const harness = snapshot.summary?.harness ?? snapshot.summary?.family;
+  const responder = harness
+    ? agentName(harness, snapshot.catalog.find((entry) => entry.id === harness || entry.family === harness)?.name)
+    : undefined;
+  const outcomePlaceholder =
+    responder && outcomeHints.placeholder
+      ? t(outcomeHints.placeholder === "agent" ? "composer.placeholderAgent" : "composer.placeholderAgentModes", {
+          agent: responder,
+        })
+      : undefined;
+  // The `hint` arm's quiet "?" at the end of the quiet row: a press shows the long placeholder, every
+  // / row's description and Return's keycap, and a second press hides them (composerOutcomeHintsModel.ts).
+  const hintToggle = outcomeArm === "hint" && !shell && (
+    <Tooltip label={t(hintsShown ? "composer.hintsHide" : "composer.hintsShow")}>
+      <Button
+        bare
+        className="acpmux-composer-hints-toggle"
+        aria-pressed={hintsShown}
+        aria-label={t(hintsShown ? "composer.hintsHide" : "composer.hintsShow")}
+        data-composer-hints={hintsShown ? "shown" : "hidden"}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => setHintsRevealed(!hintsShown)}
+      >
+        ?
+      </Button>
+    </Tooltip>
+  );
   // A side session's idle prompt reads "Reply in this session…" (`placeholder` prop); mid-turn and Esc hints win, as they say what a key does now. Otherwise `agentPane.composerPlaceholder` (empty by default) replaces cmux's idle text.
   const idlePlaceholder = placeholder || composerPlaceholder;
   const placeholderText =
-    idlePlaceholder && placeholderKey === COMPOSER_LABELS.placeholder ? idlePlaceholder : t(placeholderKey);
+    idlePlaceholder && placeholderKey === COMPOSER_LABELS.placeholder
+      ? idlePlaceholder
+      : outcomePlaceholder && placeholderKey === COMPOSER_LABELS.placeholder
+        ? outcomePlaceholder
+        : t(placeholderKey);
   // An idle new chat suggests the open PR another chat in this checkout made, Tab to take it (promptSuggestion.ts; Leo 2026-10-18). It never sends: Tab writes, Return sends.
   const cwd = snapshot.summary?.cwd;
   const branch = snapshot.summary?.branch;
@@ -3670,6 +3721,7 @@ function ComposerFrame({
                 <SlashMenu
                   key={query}
                   mark={typedSlash?.mark ?? "/"}
+                  query={query ?? ""}
                   matches={matches}
                   active={selected}
                   empty={t(COMPOSER_LABELS.noMatchingCommands)}
@@ -3805,9 +3857,9 @@ function ComposerFrame({
         // the location strip goes, and holds its place (inert, ContextRing) before usage is reported so
         // nothing moves (hq#1957). The context-usage setting (showContextUsage) or its right-click hides
         // it, and the menu picks context or plan usage limits (composerRing; UsageRingMenu).
-        ring={
-          showContextUsage &&
-          chatHasFirstSend(snapshot) && (
+        ring={withHintToggle(
+          hintToggle,
+          showContextUsage && chatHasFirstSend(snapshot) && (
             <UsageRingMenu>
               <LiveContextRing
                 // A usage update renders this ring alone, not the composer (liveSummary.ts).
@@ -3829,8 +3881,8 @@ function ComposerFrame({
                   : {})}
               />
             </UsageRingMenu>
-          )
-        }
+          ),
+        )}
         actionsLead={
           <>
             {dictation && <DictationStrip dictation={dictation} shown={!!listening} />}
