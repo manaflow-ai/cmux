@@ -49,8 +49,10 @@ public final class BrowserDownload: Identifiable {
     @ObservationIgnored
     var retryHandler: (() -> Bool)?
     /// Validates a warned download in Chromium (API 44) or releases a staged file.
+    /// Returns false only if an engine validation call explicitly failed and the
+    /// warning must remain active.
     @ObservationIgnored
-    var keepWarningHandler: (() -> Void)?
+    var keepWarningHandler: (() -> Bool)?
     /// Discards a warned download and deletes its staged file.
     @ObservationIgnored
     var discardWarningHandler: (() -> Void)?
@@ -133,13 +135,19 @@ public final class BrowserDownload: Identifiable {
     /// Clears a previously raised warning (for example after engine validation).
     func clearSecurityWarning() {
         securityWarning = nil
+        if finishedWhileWarned {
+            finishedWhileWarned = false
+            complete(.finished)
+        }
     }
 
     /// Explicitly approves a dangerous or insecure download and lets it land.
     public func keepAnyway() {
         guard canKeepOrDiscardWarning else { return }
+        if let keepWarningHandler, !keepWarningHandler() {
+            return
+        }
         securityWarning = nil
-        keepWarningHandler?()
         if finishedWhileWarned {
             finishedWhileWarned = false
             complete(.finished)
@@ -210,9 +218,14 @@ public final class BrowserDownload: Identifiable {
     func complete(_ end: Status) {
         guard status == .inProgress, end != .inProgress else { return }
         if end == .finished, securityWarning != nil {
-            // Hold the staged file outside Downloads until the person clicks Keep Anyway or Discard.
+            // Hold the staged file outside Downloads until the person clicks Keep Anyway or Discard,
+            // and notify listeners so the Downloads popup can surface the pending warning row.
             finishedWhileWarned = true
             fraction = 1
+            named()
+            let handlers = finishHandlers
+            finishHandlers = []
+            handlers.forEach { $0(self) }
             return
         }
         // A download that ends before its engine named it is named first.

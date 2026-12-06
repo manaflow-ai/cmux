@@ -120,11 +120,14 @@ import Testing
         d2.destination = p2.finalURL
         d2.placement = p2
         var kept = false
-        d2.keepWarningHandler = { kept = true }
+        d2.keepWarningHandler = { kept = true; return true }
         d2.flagSecurityWarning(.insecureConnection)
+        var finishedNotified = false
+        d2.onFinish { _ in finishedNotified = true }
         d2.complete(.finished)
 
         #expect(d2.status == .inProgress)
+        #expect(finishedNotified)
         #expect(!FileManager.default.fileExists(atPath: p2.finalURL.path))
 
         d2.keepAnyway()
@@ -133,6 +136,17 @@ import Testing
         #expect(d2.status == .finished)
         #expect(d2.securityWarning == nil)
         #expect(FileManager.default.fileExists(atPath: p2.finalURL.path))
+
+        // PageInfoSite classifies Safe Browsing and HTTPS-First errors (never secure padlock).
+        var sbState = BrowserTabState()
+        sbState.loadError = BrowserLoadError.safeBrowsing(threat: .malware, failingURL: URL(string: "https://evil.example/"))
+        #expect(PageInfoSite.omnibarSecurity(for: sbState) == .dangerous)
+        #expect(PageInfoSite(state: sbState).connection == .dangerous)
+
+        var httpState = BrowserTabState()
+        httpState.loadError = BrowserLoadError.httpsFirstWarning(for: URL(string: "http://legacy.example/")!)
+        #expect(PageInfoSite.omnibarSecurity(for: httpState) == .insecure)
+        #expect(PageInfoSite(state: httpState).connection == .insecure)
     }
 
     @Test func cefDownloadsHandlesAPI44SecurityAndSafeBrowsingBeforeAnswer() async throws {

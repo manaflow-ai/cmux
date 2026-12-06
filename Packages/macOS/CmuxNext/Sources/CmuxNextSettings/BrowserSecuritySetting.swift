@@ -15,6 +15,12 @@ public nonisolated struct BrowserSecuritySetting: Hashable, Sendable {
         self.httpsFirst = httpsFirst
     }
 
+    static func apply(_ root: JSONValue, to snapshot: inout CmuxConfigSnapshot) {
+        let (value, diags) = parse(root)
+        snapshot.browserSecurity = value
+        snapshot.diagnostics += diags
+    }
+
     static func parse(_ root: JSONValue) -> (BrowserSecuritySetting, [SettingsDiagnostic]) {
         var result = fallback
         var diagnostics: [SettingsDiagnostic] = []

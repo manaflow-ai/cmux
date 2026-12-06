@@ -2,7 +2,7 @@ public import CmuxNextBrowser
 public import CmuxNextSettings
 
 extension BrowserHTTPSFirstMode {
-    public init(_ setting: BrowserHTTPSFirstSetting) {
+    public nonisolated init(_ setting: BrowserHTTPSFirstSetting) {
         switch setting {
         case .off: self = .off
         case .balanced: self = .balanced
@@ -35,18 +35,18 @@ public enum BrowserSecurityPreference {
         let initialMode = BrowserHTTPSFirstMode(initial.httpsFirst)
         webKit.configureSafeBrowsing(safeBrowsing)
         webKit.setHTTPSFirst(initialMode)
-        cef.configureSafeBrowsing(safeBrowsing)
-        cef.setHTTPSFirst(initialMode)
+        CEFSecurity.configureSafeBrowsing(safeBrowsing)
+        CEFSecurity.setHTTPSFirst(initialMode)
         var last = initial
-        loops.add(ObservationLoop { [weak settings, weak webKit, weak cef] in
+        loops.add(ObservationLoop { [weak settings, weak webKit] in
             guard let security = settings?.snapshot.browserSecurity, security != last else { return }
             last = security
             let mode = BrowserHTTPSFirstMode(security.httpsFirst)
             safeBrowsing.isEnabled = security.safeBrowsing
             webKit?.setHTTPSFirst(mode)
             webKit?.syncSafeBrowsing()
-            cef?.setHTTPSFirst(mode)
-            cef?.syncSafeBrowsing()
+            CEFSecurity.setHTTPSFirst(mode)
+            CEFSecurity.syncSafeBrowsing()
         })
     }
 }

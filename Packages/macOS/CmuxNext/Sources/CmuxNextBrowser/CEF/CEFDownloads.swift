@@ -93,10 +93,15 @@ final class CEFDownloads {
     private var admitting: Set<Int32> = []
     /// Downloads whose file name is being looked up (`start`), by token.
     private var placing: Set<Int32> = []
-    /// Downloads flagged by Chromium API 44 danger/insecure events, by token.
-    private var chromiumWarned: Set<Int32> = []
+    /// Downloads flagged by Chromium API 44 danger/insecure events, tracking which
+    /// validations (`dangerous`, `insecure`) must be called on Keep Anyway.
+    private var chromiumWarned: [Int32: (dangerous: Bool, insecure: Bool)] = [:]
     /// Downloads flagged by cmux's Swift Safe Browsing / HTTPS-First checks, by token.
-    private var swiftWarned: Set<Int32> = []
+    private var swiftWarned: [Int32: (dangerous: Bool, insecure: Bool)] = [:]
+    /// Originating browser IDs by download token (used for mixed-content checks on redirects).
+    private var downloadBrowsers: [Int32: Int32] = [:]
+    /// Redirected URLs already checked via Safe Browsing / HTTPS-First per download token.
+    private var checkedRedirectURLs: [Int32: Set<String>] = [:]
 
     init(shim: @escaping () -> CEFDownloadShim?) {
         self.shim = shim
@@ -147,11 +152,13 @@ final class CEFDownloads {
             admitThenStart(id: id, browser: browser, url: url, suggestedName: suggestedName, total: total)
         case let .progress(id, received, total, speed, paused):
             items[id]?.update(received: received, total: total, bytesPerSecond: speed, paused: paused)
-        case let .security(id, dangerType, insecureStatus, _, _):
-            applySecurity(id: id, dangerType: dangerType, insecureStatus: insecureStatus)
+        case let .security(id, dangerType, insecureStatus, _, url):
+            applySecurity(id: id, dangerType: dangerType, insecureStatus: insecureStatus, url: url)
         case let .done(id, end, reason, path):
-            chromiumWarned.remove(id)
-            swiftWarned.remove(id)
+            chromiumWarned.removeValue(forKey: id)
+            swiftWarned.removeValue(forKey: id)
+            downloadBrowsers.removeValue(forKey: id)
+            checkedRedirectURLs.removeValue(forKey: id)
             // Chromium ended it while the question was open: nothing started.
             if admitting.remove(id) != nil || placing.remove(id) != nil { return }
             guard let item = items.removeValue(forKey: id) else { return }
@@ -260,15 +267,12 @@ final class CEFDownloads {
         item.cancelHandler = { shim.control(id, 0) }
         item.pauseHandler = { paused in shim.control(id, paused ? 1 : 2) }
         item.discardWarningHandler = { shim.control(id, 0) }
+        downloadBrowsers[id] = browser
         let insecureDanger = URL(string: url).flatMap { httpsFirstMode().insecureDownloadDanger(for: $0, fromPage: pageURL(browser)) }
         if let danger = safeBrowsingDanger ?? insecureDanger {
-            swiftWarned.insert(id)
+            swiftWarned[id] = (dangerous: safeBrowsingDanger?.isDangerous ?? false, insecure: insecureDanger != nil)
             item.flagSecurityWarning(danger)
-            item.keepWarningHandler = { [weak self] in
-                self?.swiftWarned.remove(id)
-                if danger.isDangerous { _ = shim.validateDangerous(id) }
-                if insecureDanger != nil { _ = shim.validateInsecure(id) }
-            }
+            installKeepHandler(for: id, item: item)
         }
         if let source = URL(string: url), ["http", "https"].contains(source.scheme?.lowercased()) {
             // Retry starts it again from its tab, to the file the person chose if they chose one.
@@ -283,27 +287,63 @@ final class CEFDownloads {
         deliver(browser, item)
     }
 
-    private func applySecurity(id: Int32, dangerType: Int32, insecureStatus: Int32) {
+    private func installKeepHandler(for id: Int32, item: BrowserDownload) {
+        item.keepWarningHandler = { [weak self] in
+            guard let self else { return false }
+            let cr = self.chromiumWarned[id]
+            let sw = self.swiftWarned[id]
+            let needsDangerous = (cr?.dangerous ?? false) || (sw?.dangerous ?? false)
+            let needsInsecure = (cr?.insecure ?? false) || (sw?.insecure ?? false)
+            if cr != nil, let shim = self.shim() {
+                if cr?.dangerous == true, !shim.validateDangerous(id) { return false }
+                if cr?.insecure == true, !shim.validateInsecure(id) { return false }
+            } else if let shim = self.shim() {
+                if needsDangerous { _ = shim.validateDangerous(id) }
+                if needsInsecure { _ = shim.validateInsecure(id) }
+            }
+            self.swiftWarned.removeValue(forKey: id)
+            self.chromiumWarned.removeValue(forKey: id)
+            return true
+        }
+    }
+
+    private func applySecurity(id: Int32, dangerType: Int32, insecureStatus: Int32, url: String) {
         guard let item = items[id] else { return }
+        if !url.isEmpty, url != item.sourceURL?.absoluteString,
+           checkedRedirectURLs[id, default: []].insert(url).inserted,
+           let redirected = URL(string: url) {
+            let browser = downloadBrowsers[id] ?? 0
+            if let insecureDanger = httpsFirstMode().insecureDownloadDanger(for: redirected, fromPage: pageURL(browser)) {
+                let prev = swiftWarned[id] ?? (false, false)
+                swiftWarned[id] = (prev.dangerous, true)
+                if item.securityWarning?.isDangerous != true {
+                    item.flagSecurityWarning(insecureDanger)
+                }
+                installKeepHandler(for: id, item: item)
+            }
+            if let service = safeBrowsing(), service.covers(redirected) {
+                Task { [weak self, weak item] in
+                    guard case .unsafe(let threat) = await service.verdict(redirected, isMainFrame: false),
+                          let self, let item, self.items[id] === item else { return }
+                    let prev = self.swiftWarned[id] ?? (false, false)
+                    self.swiftWarned[id] = (true, prev.insecure)
+                    item.flagSecurityWarning(.fromSafeBrowsing(threat))
+                    self.installKeepHandler(for: id, item: item)
+                }
+            }
+        }
         guard let danger = BrowserDownloadDanger.fromChromium(dangerType: dangerType, insecureStatus: insecureStatus) else {
-            if chromiumWarned.remove(id) != nil, !swiftWarned.contains(id) {
+            if chromiumWarned.removeValue(forKey: id) != nil, swiftWarned[id] == nil {
                 item.clearSecurityWarning()
             }
             return
         }
-        chromiumWarned.insert(id)
+        let prev = chromiumWarned[id] ?? (false, false)
+        chromiumWarned[id] = (dangerous: prev.dangerous || danger.isDangerous, insecure: prev.insecure || insecureStatus >= 3)
         if item.securityWarning?.isDangerous != true || danger.isDangerous {
             item.flagSecurityWarning(danger)
         }
-        let needsDangerous = danger.isDangerous
-        let needsInsecure = insecureStatus >= 3
-        item.keepWarningHandler = { [weak self] in
-            self?.swiftWarned.remove(id)
-            self?.chromiumWarned.remove(id)
-            guard let shim = self?.shim() else { return }
-            if needsDangerous { _ = shim.validateDangerous(id) }
-            if needsInsecure { _ = shim.validateInsecure(id) }
-        }
+        installKeepHandler(for: id, item: item)
         logger.notice("download \(id) flagged security warning: \(danger.rawValue, privacy: .public) danger=\(dangerType) insecure=\(insecureStatus)")
     }
 }
@@ -330,8 +370,8 @@ extension CEFDownloads {
                 validateInsecure: { id in shim.downloadSecurity.validateInsecure?(id) == 1 }
             )
         }
-        downloads.safeBrowsing = { [weak runtime] in runtime?.safeBrowsingGate?.service }
-        downloads.httpsFirstMode = { [weak runtime] in runtime?.httpsFirstMode ?? .balanced }
+        downloads.safeBrowsing = { [weak runtime] in runtime?.security.safeBrowsingGate?.service }
+        downloads.httpsFirstMode = { [weak runtime] in runtime?.security.httpsFirstMode ?? .balanced }
         downloads.pageURL = { [weak runtime] browser in runtime?.tabsByBrowser[browser]?.committedURL }
         let logger = downloads.logger
         // A page's download asks its tab (`AutomaticDownloadGate`); one

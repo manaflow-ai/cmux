@@ -9,7 +9,8 @@ import Foundation
 public final class ClickFixClipboardObserver {
     private let pasteboard: NSPasteboard
     private let inspect: (String, URL?) -> ClickFixGuard.Finding?
-    private let timer: DemandTimer
+    private let firstTimer: DemandTimer
+    private let followUpTimer: DemandTimer
     private var lastChangeCount: Int
     /// Last clipboard changeCount that already produced a warning, so we never prompt twice for one copy.
     private var warnedChangeCount: Int?
@@ -18,7 +19,8 @@ public final class ClickFixClipboardObserver {
                 clock: any Clock<Duration> = ContinuousClock(),
                 inspect: @escaping (String, URL?) -> ClickFixGuard.Finding? = ClickFixGuard.inspect) {
         self.pasteboard = pasteboard
-        self.timer = DemandTimer(owner: "Browser.clickFixClipboard", clock: clock)
+        self.firstTimer = DemandTimer(owner: "Browser.clickFixClipboard", clock: clock)
+        self.followUpTimer = DemandTimer(owner: "Browser.clickFixClipboard.followUp", clock: clock)
         self.inspect = inspect
         self.lastChangeCount = pasteboard.changeCount
     }
@@ -37,22 +39,37 @@ public final class ClickFixClipboardObserver {
         return finding
     }
 
-    /// Schedules one bounded post-gesture check so renderer-side
-    /// `navigator.clipboard.writeText` IPC has time to update the pasteboard
-    /// without polling. Subsequent clicks coalesce into the latest check.
+    /// Snapshots the pasteboard changeCount at gesture time (so a command the
+    /// person copied earlier in Terminal is never blamed on the webpage they
+    /// click next) and schedules two bounded post-gesture checks (default 150ms
+    /// + 750ms) to catch both synchronous and delayed `navigator.clipboard.writeText`
+    /// writes within transient user activation without polling.
     public func scheduleCheck(after delay: Duration = .milliseconds(150),
+                              followUp: Duration? = .milliseconds(750),
                               sourceURL: URL?,
                               enabled: @escaping @MainActor () -> Bool,
                               onFinding: @escaping @MainActor (ClickFixGuard.Finding) -> Void) {
-        timer.schedule(after: delay) { @MainActor [weak self] in
+        // Baseline at gesture start so pre-existing clipboard contents are ignored.
+        lastChangeCount = pasteboard.changeCount
+        let run: @MainActor () -> Void = { [weak self] in
             guard let self, let finding = self.checkChange(sourceURL: sourceURL, enabled: enabled()) else { return }
             onFinding(finding)
         }
+        firstTimer.schedule(after: delay, action: run)
+        if let followUp {
+            followUpTimer.schedule(after: followUp, action: run)
+        } else {
+            followUpTimer.cancel()
+        }
     }
 
-    /// Clears the pasteboard after the person clicks "Clear Clipboard".
+    /// Clears the pasteboard after the person clicks "Clear Clipboard", ONLY
+    /// when the pasteboard still holds the warned copy (so a newer copy made in
+    /// another app is never wiped).
     public func clearClipboard() {
+        guard let warned = warnedChangeCount, pasteboard.changeCount == warned else { return }
         pasteboard.clearContents()
         lastChangeCount = pasteboard.changeCount
+        warnedChangeCount = nil
     }
 }

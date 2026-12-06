@@ -52,7 +52,7 @@ class Hold : public CefResourceRequestHandler {
     }
     if (!g_safe_browsing.load()) return RV_CONTINUE;
     const std::string url = request->GetURL().ToString();
-    const int token = gate().Hold(callback);
+    const int token = gate().Hold(callback, browser_id_);
     CefPostTask(TID_UI, base::BindOnce(
                             [](int browser_id, int token, bool main_frame, std::string url) {
                               Emit(CMUX_SHIM_SAFE_BROWSING_CHECK, browser_id, token, main_frame ? 1 : 0, 0, url);
@@ -107,7 +107,18 @@ void ApplyHttpsFirst(CefRefPtr<CefRequestContext> context) {
 }
 
 void ForgetSafeBrowsingHolds() {
-  gate().Clear();
+  // Disable holding BEFORE draining so no IO-thread OnBeforeResourceLoad can
+  // insert a new CefCallback between ForgetSafeBrowsingHolds and CefShutdown.
+  g_safe_browsing.store(false);
+  for (auto& cb : gate().TakeAll()) {
+    if (cb) cb->Cancel();
+  }
+}
+
+void CancelSafeBrowsingHoldsForBrowser(int browser_id) {
+  for (auto& cb : gate().TakeForBrowser(browser_id)) {
+    if (cb) cb->Cancel();
+  }
 }
 
 }  // namespace cmux_shim

@@ -80,6 +80,8 @@
     case CMUX_SHIM_AUTH_PROMPT:
     case CMUX_SHIM_JS_DIALOG:
     case CMUX_SHIM_JS_DIALOG_DISMISSED:
+    case CMUX_SHIM_SAFE_BROWSING_CHECK:
+    case CMUX_SHIM_DOWNLOAD_SECURITY:
       return true;
   }
   return false;
@@ -627,6 +629,7 @@ class Client : public CefClient,
     ForgetFileDialogRoute(id);
     TakeHostClose(id);
     ForgetNavigationGuard(id);
+    CancelSafeBrowsingHoldsForBrowser(id);
     ForgetCertificateState(id);
     registrations_.erase(id);
     ForgetDevToolsProtocol(id);

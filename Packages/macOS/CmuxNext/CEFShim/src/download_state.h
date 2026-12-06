@@ -82,17 +82,19 @@ class DownloadTable {
     return false;
   }
 
-  // Records a danger_type / insecure_status observation for a live token.
-  // Returns true only when either value changed from the last recorded state,
-  // so progress updates do not spam duplicate DOWNLOAD_SECURITY events.
-  bool NoteSecurity(int token, int danger_type, int insecure_status) {
+  // Records a danger_type / insecure_status / final_url observation for a live
+  // token. Returns true only when any field changed from the last recorded
+  // state, so progress updates do not spam duplicate DOWNLOAD_SECURITY events.
+  bool NoteSecurity(int token, int danger_type, int insecure_status, const std::string& final_url = "") {
     Entry* entry = Find(token);
     if (!entry) return false;
-    if (entry->last_danger_type == danger_type && entry->last_insecure_status == insecure_status) {
+    const bool url_changed = !final_url.empty() && final_url != entry->last_url;
+    if (entry->last_danger_type == danger_type && entry->last_insecure_status == insecure_status && !url_changed) {
       return false;
     }
     entry->last_danger_type = danger_type;
     entry->last_insecure_status = insecure_status;
+    if (!final_url.empty()) entry->last_url = final_url;
     return true;
   }
 
@@ -170,6 +172,7 @@ class DownloadTable {
     bool cancel_held = false;
     int last_danger_type = 0;
     int last_insecure_status = 0;
+    std::string last_url;
   };
 
   Entry* Find(int token) {

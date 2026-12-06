@@ -34,70 +34,110 @@ public nonisolated struct ClickFixGuard: Sendable {
     /// Inspects clipboard `text` copied while `sourceURL` was active.
     /// Returns nil for local/first-party pages and benign developer snippets.
     public static func inspect(_ text: String, sourceURL: URL?) -> Finding? {
-        guard !text.isEmpty, text.utf8.count <= maxLength else { return nil }
         if let sourceURL {
             guard ["http", "https"].contains(sourceURL.scheme?.lowercased() ?? ""),
                   let reach = BrowserHostReach(url: sourceURL), reach.isPublic else { return nil }
         }
+        // Trim before enforcing the length cap so leading whitespace cannot evade inspection.
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let lower = trimmed.lowercased()
+        guard !trimmed.isEmpty, trimmed.utf8.count <= maxLength else { return nil }
         let singleLine = collapsedPreview(trimmed)
 
-        if isEncodedOrHiddenPowerShell(lower) {
-            return Finding(kind: .encodedPowerShell, preview: singleLine)
-        }
-        if isQuarantineBypassChain(lower) {
-            return Finding(kind: .quarantineBypass, preview: singleLine)
-        }
-        if isRemoteScriptLauncher(lower) {
-            return Finding(kind: .remoteScriptLauncher, preview: singleLine)
-        }
-        if isCaptchaObfuscatedCommand(trimmed, lower: lower) {
-            return Finding(kind: .captchaObfuscation, preview: singleLine)
-        }
-        if isSuspiciousPipeToShell(lower) {
-            return Finding(kind: .pipeToShell, preview: singleLine)
+        // Inspect line-by-line (joining backslash continuations) so unrelated
+        // snippets copied from a long README/doc page are not cross-correlated.
+        let segments = commandSegments(from: trimmed)
+        for segment in segments {
+            let lower = segment.lowercased()
+            let normalized = collapseWhitespace(lower)
+            if isEncodedOrHiddenPowerShell(normalized) {
+                return Finding(kind: .encodedPowerShell, preview: singleLine)
+            }
+            if isQuarantineBypassChain(normalized) {
+                return Finding(kind: .quarantineBypass, preview: singleLine)
+            }
+            if isRemoteScriptLauncher(normalized) {
+                return Finding(kind: .remoteScriptLauncher, preview: singleLine)
+            }
+            if isCaptchaObfuscatedCommand(segment, lower: lower, normalized: normalized) {
+                return Finding(kind: .captchaObfuscation, preview: singleLine)
+            }
+            if isSuspiciousPipeToShell(normalized) {
+                return Finding(kind: .pipeToShell, preview: singleLine)
+            }
         }
         return nil
     }
 
-    private static func isEncodedOrHiddenPowerShell(_ lower: String) -> Bool {
-        let hasPowerShell = containsWord(lower, "powershell") || containsWord(lower, "powershell.exe")
-            || containsWord(lower, "pwsh")
-        let hasHiddenOrEncoded = lower.contains("-enc ") || lower.contains("-encodedcommand")
-            || lower.contains("-w hidden") || lower.contains("-windowstyle hidden")
-            || lower.contains("-ep bypass") || lower.contains("executionpolicy bypass")
-        let hasDownloadExec = (lower.contains("irm ") || lower.contains("iwr ")
-            || lower.contains("invoke-restmethod") || lower.contains("invoke-webrequest")
-            || lower.contains("downloadstring") || lower.contains("frombase64string"))
-            && (lower.contains("| iex") || lower.contains("|iex") || lower.contains("invoke-expression"))
-        return (hasPowerShell && (hasHiddenOrEncoded || hasDownloadExec)) || hasDownloadExec
+    private static func commandSegments(from trimmed: String) -> [String] {
+        let rawLines = trimmed.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: true)
+        var segments: [String] = []
+        var current = ""
+        for raw in rawLines {
+            let line = String(raw)
+            if current.isEmpty {
+                current = line
+            } else {
+                current += " " + line
+            }
+            if current.hasSuffix("\\") {
+                current.removeLast()
+            } else {
+                segments.append(current)
+                current = ""
+            }
+        }
+        if !current.isEmpty { segments.append(current) }
+        return segments
     }
 
-    private static func isQuarantineBypassChain(_ lower: String) -> Bool {
-        let stripsQuarantine = lower.contains("xattr -c") || lower.contains("xattr -cr")
-            || lower.contains("xattr -d com.apple.quarantine") || lower.contains("xattr -rd com.apple.quarantine")
+    private static func collapseWhitespace(_ text: String) -> String {
+        text.split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " ")
+    }
+
+    private static func isEncodedOrHiddenPowerShell(_ norm: String) -> Bool {
+        let hasPowerShell = containsWord(norm, "powershell") || containsWord(norm, "powershell.exe")
+            || containsWord(norm, "pwsh")
+        let hasHiddenOrEncoded = norm.contains("-enc ") || norm.contains("-encodedcommand")
+            || norm.contains("-w hidden") || norm.contains("-windowstyle hidden")
+            || norm.contains("-ep bypass") || norm.contains("executionpolicy bypass")
+        let hasDownload = containsWord(norm, "irm") || containsWord(norm, "iwr")
+            || norm.contains("invoke-restmethod") || norm.contains("invoke-webrequest")
+            || norm.contains("downloadstring") || norm.contains("frombase64string")
+        let hasIex = containsPipeTarget(norm, "iex") || norm.contains("invoke-expression")
+        // Require either explicit powershell + hidden/encoded flags, or a
+        // hidden/encoded/base64/downloadstring chain; plain `irm https://... | iex`
+        // without obfuscation/hidden flags or raw IP is used by standard installers.
+        let obfuscatedDownloadExec = hasDownload && hasIex
+            && (hasHiddenOrEncoded || norm.contains("downloadstring") || norm.contains("frombase64string") || containsRawIPURL(norm))
+        return (hasPowerShell && (hasHiddenOrEncoded || (hasDownload && hasIex))) || obfuscatedDownloadExec
+    }
+
+    private static func isQuarantineBypassChain(_ norm: String) -> Bool {
+        guard containsWord(norm, "xattr") else { return false }
+        let stripsQuarantine = norm.contains("com.apple.quarantine")
+            || norm.contains("xattr -c") || norm.contains("xattr -cr") || norm.contains("xattr -rc")
+            || norm.contains("xattr -r -c") || norm.contains("xattr -c -r")
         guard stripsQuarantine else { return false }
-        return lower.contains("curl ") || lower.contains("wget ") || lower.contains("http://")
-            || lower.contains("https://") || lower.contains("chmod +x") || lower.contains("base64")
+        return containsWord(norm, "curl") || containsWord(norm, "wget") || norm.contains("http://")
+            || norm.contains("https://") || norm.contains("chmod +x") || containsWord(norm, "base64")
     }
 
-    private static func isRemoteScriptLauncher(_ lower: String) -> Bool {
-        if containsWord(lower, "mshta"), lower.contains("http://") || lower.contains("https://") {
+    private static func isRemoteScriptLauncher(_ norm: String) -> Bool {
+        if containsWord(norm, "mshta"), norm.contains("http://") || norm.contains("https://") {
             return true
         }
-        if containsWord(lower, "osascript"), lower.contains("do shell script"),
-           lower.contains("http://") || lower.contains("https://") || lower.contains("base64") || lower.contains("curl ") {
+        if containsWord(norm, "osascript"), norm.contains("do shell script"),
+           norm.contains("http://") || norm.contains("https://") || containsWord(norm, "base64") || containsWord(norm, "curl") {
             return true
         }
         return false
     }
 
-    private static func isCaptchaObfuscatedCommand(_ original: String, lower: String) -> Bool {
-        let hasExec = lower.contains("curl ") || lower.contains("wget ") || lower.contains("powershell")
-            || lower.contains("mshta ") || lower.contains("osascript") || lower.contains("base64")
-            || lower.contains("| sh") || lower.contains("| bash") || lower.contains("| zsh")
+    private static func isCaptchaObfuscatedCommand(_ original: String, lower: String, normalized: String) -> Bool {
+        let hasExec = containsWord(normalized, "curl") || containsWord(normalized, "wget")
+            || containsWord(normalized, "powershell") || containsWord(normalized, "mshta")
+            || containsWord(normalized, "osascript") || containsWord(normalized, "base64")
+            || containsPipeToShell(normalized) || containsProcessSubstShell(normalized)
         guard hasExec else { return false }
         let lureTokens = ["i am not a robot", "not a robot", "captcha", "verify human", "human verification",
                           "verification id", "verification code", "cloudflare verification"]
@@ -106,25 +146,50 @@ public nonisolated struct ClickFixGuard: Sendable {
         return hasHashComment && (lureTokens.contains(where: lower.contains) || (hasWidePadding && lower.contains("verify")))
     }
 
-    private static func isSuspiciousPipeToShell(_ lower: String) -> Bool {
-        let pipesToShell = lower.contains("| sh") || lower.contains("|sh")
-            || lower.contains("| bash") || lower.contains("|bash")
-            || lower.contains("| zsh") || lower.contains("|zsh")
-            || lower.contains("| python") || lower.contains("| osascript")
-        guard pipesToShell else { return false }
+    private static func isSuspiciousPipeToShell(_ norm: String) -> Bool {
+        let runsInShell = containsPipeToShell(norm) || containsProcessSubstShell(norm)
+        guard runsInShell else { return false }
         // Base64-decoded payload piped straight into a shell is a hallmark of ClickFix.
-        if lower.contains("base64 -d") || lower.contains("base64 --decode") {
+        if norm.contains("base64 -d") || norm.contains("base64 -D") || norm.contains("base64 --decode") {
             return true
         }
-        // Remote fetch piped to shell with silent/temp/obfuscation flags (`curl -fsSL ... | sh`
-        // with eval/nohup/disown/backgrounding or raw IPv4 URL).
-        let hasDownloader = lower.contains("curl ") || lower.contains("wget ")
+        let hasDownloader = containsWord(norm, "curl") || containsWord(norm, "wget")
         guard hasDownloader else { return false }
-        if lower.contains("nohup ") || lower.contains("disown") || lower.contains("/tmp/")
-            || lower.contains("eval ") || containsRawIPURL(lower) {
+        if containsWord(norm, "nohup") || containsWord(norm, "disown") || norm.contains("/tmp/")
+            || containsWord(norm, "eval") || containsRawIPURL(norm) {
             return true
         }
         return false
+    }
+
+    private static func containsPipeToShell(_ norm: String) -> Bool {
+        for shell in ["sh", "bash", "zsh", "python", "python3", "osascript"] {
+            if containsPipeTarget(norm, shell) { return true }
+        }
+        return false
+    }
+
+    /// Matches `| <target>` or `|<target>` with a strict word boundary after `<target>`
+    /// so `| shasum` or `| sha256sum` never match `| sh`.
+    private static func containsPipeTarget(_ norm: String, _ target: String) -> Bool {
+        var cursor = norm.startIndex
+        while let pipe = norm[cursor...].firstIndex(of: "|") {
+            var after = norm.index(after: pipe)
+            while after < norm.endIndex, norm[after] == " " { after = norm.index(after: after) }
+            if norm[after...].hasPrefix(target) {
+                let end = norm.index(after, offsetBy: target.count)
+                if end == norm.endIndex || !isWordChar(norm[end]) { return true }
+            }
+            cursor = norm.index(after: pipe)
+        }
+        return false
+    }
+
+    /// Matches `sh -c "$(curl ...)"`, `bash <(curl ...)`, `zsh <(wget ...)`, etc.
+    private static func containsProcessSubstShell(_ norm: String) -> Bool {
+        let hasSubshell = norm.contains("sh -c") || norm.contains("bash -c") || norm.contains("zsh -c")
+            || norm.contains("bash <(") || norm.contains("zsh <(") || norm.contains("sh <(")
+        return hasSubshell && (containsWord(norm, "curl") || containsWord(norm, "wget") || containsWord(norm, "base64"))
     }
 
     private static func containsRawIPURL(_ lower: String) -> Bool {
@@ -132,12 +197,9 @@ public nonisolated struct ClickFixGuard: Sendable {
             var cursor = lower.startIndex
             while let scheme = lower.range(of: prefix, range: cursor..<lower.endIndex) {
                 let after = lower[scheme.upperBound...]
-                let hostEnd = after.firstIndex(where: { $0 == "/" || $0 == ":" || $0 == " " || $0 == "\"" || $0 == "'" }) ?? after.endIndex
+                let hostEnd = after.firstIndex(where: { $0 == "/" || $0 == ":" || $0 == " " || $0 == "\"" || $0 == "'" || $0 == ")" }) ?? after.endIndex
                 let host = String(after[..<hostEnd])
-                let parts = host.split(separator: ".")
-                if parts.count == 4 && parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isASCII) && UInt8($0) != nil }) {
-                    return true
-                }
+                if SafeBrowsingURL.ipv4(Array(host.utf8)) != nil { return true }
                 cursor = scheme.upperBound
             }
         }

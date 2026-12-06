@@ -3,11 +3,7 @@ import Foundation
 /// Proceed on cmux's certificate or Safe Browsing warning page.
 extension CEFTab: BrowserCertificateBypassing {
     public func proceedPastCertificateError() {
-        if let error = state.loadError, error.safeBrowsingThreat != nil, let url = error.failingURL {
-            runtime.safeBrowsingGate?.service.proceed(to: url)
-            load(url)
-            return
-        }
+        if runtime.security.proceedIfSafeBrowsing(on: self) { return }
         ChromiumNetError.proceed(on: self)
     }
 }

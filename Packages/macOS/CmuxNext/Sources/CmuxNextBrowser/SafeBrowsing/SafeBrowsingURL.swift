@@ -43,7 +43,10 @@ public nonisolated struct SafeBrowsingURL: Hashable, Sendable {
         var authority = Array(rest[..<authorityEnd])
         let afterAuthority = rest[authorityEnd...]
         if let at = authority.lastIndex(of: UInt8(ascii: "@")) { authority.removeSubrange(...at) }
+        // Strip port `:digits` only outside a bracketed IPv6 literal (`[::1]:8080`).
+        let closingBracket = authority.lastIndex(of: UInt8(ascii: "]"))
         if let colon = authority.lastIndex(of: UInt8(ascii: ":")),
+           closingBracket.map({ colon > $0 }) ?? true,
            authority[authority.index(after: colon)...].allSatisfy({ (0x30...0x39).contains($0) }) {
             authority.removeSubrange(colon...)
         }
@@ -122,28 +125,22 @@ public nonisolated struct SafeBrowsingURL: Hashable, Sendable {
         }
     }
 
-    /// Percent-unescapes until nothing changes (`%2525` is `%`).
+    /// Percent-unescapes until nothing changes (`%2525` is `%`), in O(n) time
+    /// using an output stack so crafted `%2525...` inputs cannot stall `@MainActor`.
     static func unescaped(_ input: [UInt8]) -> [UInt8] {
-        var current = input
-        while true {
-            var output: [UInt8] = []
-            output.reserveCapacity(current.count)
-            var index = 0
-            var changed = false
-            while index < current.count {
-                if current[index] == UInt8(ascii: "%"), index + 2 < current.count,
-                   let high = hexValue(current[index + 1]), let low = hexValue(current[index + 2]) {
-                    output.append(high << 4 | low)
-                    index += 3
-                    changed = true
-                } else {
-                    output.append(current[index])
-                    index += 1
-                }
+        var stack: [UInt8] = []
+        stack.reserveCapacity(input.count)
+        for byte in input {
+            stack.append(byte)
+            while stack.count >= 3,
+                  stack[stack.count - 3] == UInt8(ascii: "%"),
+                  let high = hexValue(stack[stack.count - 2]),
+                  let low = hexValue(stack[stack.count - 1]) {
+                stack.removeLast(3)
+                stack.append((high << 4) | low)
             }
-            if !changed { return output }
-            current = output
         }
+        return stack
     }
 
     /// Escapes bytes at or below space, at or above DEL, `#` and `%`, with
@@ -162,12 +159,25 @@ public nonisolated struct SafeBrowsingURL: Hashable, Sendable {
         return String(decoding: output, as: UTF8.self)
     }
 
-    /// Lowercase, no leading or trailing dots, dot runs as one; an IPv4
+    /// Lowercase, IDN-encoded to ASCII Punycode, no leading or trailing dots,
+    /// dot runs as one; IPv6 literals kept whole (`isAddress = true`); an IPv4
     /// address in any form `inet_aton` reads (`3279880203`, `0x7f.1`) as
     /// dotted decimal.
     private static func canonicalHost(_ input: [UInt8]) -> ([UInt8], Bool) {
+        let normalizedInput: [UInt8]
+        if input.contains(where: { $0 >= 0x80 }),
+           let utf8Host = String(bytes: input, encoding: .utf8),
+           let asciiHost = Self.idnaASCIIHost(utf8Host) {
+            normalizedInput = Array(asciiHost.utf8)
+        } else {
+            normalizedInput = input
+        }
+        if normalizedInput.first == UInt8(ascii: "["), normalizedInput.last == UInt8(ascii: "]") {
+            let lower = normalizedInput.map { (0x41...0x5A).contains($0) ? $0 + 0x20 : $0 }
+            return (lower, true)
+        }
         var host: [UInt8] = []
-        for byte in input {
+        for byte in normalizedInput {
             let lower = (0x41...0x5A).contains(byte) ? byte + 0x20 : byte
             if lower == UInt8(ascii: "."), host.last == UInt8(ascii: ".") || host.isEmpty { continue }
             host.append(lower)
@@ -179,9 +189,16 @@ public nonisolated struct SafeBrowsingURL: Hashable, Sendable {
         return (host, false)
     }
 
+    private static func idnaASCIIHost(_ host: String) -> String? {
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = host
+        return components.percentEncodedHost
+    }
+
     /// `inet_aton`: one to four parts, each decimal, octal (leading 0) or
     /// hex (0x); the last part fills the bytes left.
-    private static func ipv4(_ host: [UInt8]) -> [UInt8]? {
+    static func ipv4(_ host: [UInt8]) -> [UInt8]? {
         let parts = host.split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
         guard (1...4).contains(parts.count) else { return nil }
         var values: [UInt64] = []

@@ -26,9 +26,9 @@ extension WebKitEngine {
     func admitMainFrameLoad(_ url: URL, in tab: WebKitTab, decide: @escaping @MainActor (Bool) -> Void) {
         let needsRecheck = url.scheme?.lowercased() == "https" && url.host().map { needsCertificateRecheck($0, profile: tab.profileID) } == true
         let safeBrowsing = self.safeBrowsing
-        let checkSafeBrowsing = safeBrowsing?.covers(url) == true
+        let checkSafeBrowsing = safeBrowsing?.covers(url, profile: tab.profileID) == true
         guard needsRecheck || checkSafeBrowsing else { return decide(true) }
-        if checkSafeBrowsing, let immediate = safeBrowsing?.immediateVerdict(url, isMainFrame: true), case .unsafe(let threat) = immediate {
+        if checkSafeBrowsing, let immediate = safeBrowsing?.immediateVerdict(url, isMainFrame: true, profile: tab.profileID), case .unsafe(let threat) = immediate {
             decide(false)
             showSafeBrowsingInterstitial(url, threat: threat, in: tab)
             return
@@ -38,7 +38,7 @@ extension WebKitEngine {
         let admission = (certificateAdmissions[tabID] ?? 0) + 1
         certificateAdmissions[tabID] = admission
         Task { [weak self, weak tab] in
-            if checkSafeBrowsing, let service = safeBrowsing, case .unsafe(let threat) = await service.verdict(url, isMainFrame: true) {
+            if checkSafeBrowsing, let service = safeBrowsing, case .unsafe(let threat) = await service.verdict(url, isMainFrame: true, profile: profile) {
                 let newest = self?.certificateAdmissions[tabID] == admission
                 if newest { self?.certificateAdmissions[tabID] = nil }
                 decide(false)

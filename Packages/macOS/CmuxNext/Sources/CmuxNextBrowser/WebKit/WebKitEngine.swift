@@ -71,8 +71,8 @@ public final class WebKitEngine: BrowserEngine {
     var pendingHTTPSUpgrades: [BrowserTabID: (upgraded: URL, originalHTTP: URL)] = [:]
     /// ClickFix clipboard warning observer for WebKit tabs (CMUX-2524).
     let clickFixObserver = ClickFixClipboardObserver()
-    /// Retains engine-lifetime preference observation handles (`BrowserLinkClickPreference`).
-    public var preferenceObservers: [AnyObject] = []
+    /// Retains the engine-lifetime preference observation owner (`BrowserLinkClickPreference`).
+    public var preferenceObserver: AnyObject?
     /// Answers every tab's `<input type="file">` (the tab's `runOpenPanelWith`): the App's one
     /// made-ahead panel (`AppServices.openPanel`, passed through `TabContentCache`), which agent
     /// composer pages share, so a browser tab's file input gets the panel made ahead when one is,
@@ -145,8 +145,9 @@ public final class WebKitEngine: BrowserEngine {
         // A page-opened window's view must be made from WebKit's configuration, which links it to its opener.
         if webViewConfiguration == nil, configuration.profile == .default, let spare = spareTab.take() {
             spare.adoptSpare(id: configuration.id, zoom: configuration.zoom)
-            // Low Power Mode may have changed while it waited (it was in no open-tab list).
+            // Low Power Mode and Safe Browsing may have changed while it waited (it was in no open-tab list).
             applyRenderRate(fullRate: WebKitRenderRate.prefersFullRate(lowPowerMode: lowPowerMode.isEnabled), to: spare)
+            spare.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled = safeBrowsing?.isEnabled ?? true
             tab = spare
         } else {
             if webViewConfiguration == nil { spareTab.noteLikely() }

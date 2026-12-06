@@ -217,4 +217,73 @@ import Testing
         #expect(!error.isBenignInterruption)
         #expect(!error.engineShowsPage)
     }
+
+    @Test func v5MixedFrameOnlyAndTopLevelAndInvalidDurationAndZeroTTL() async throws {
+        let evil = try #require(URL(string: "https://mixed-threat.example/landing"))
+        let hash = try #require(SafeBrowsingURL(evil.absoluteString)?.fullHashes.first)
+        let payload: [String: Any] = [
+            "fullHashes": [[
+                "fullHash": hash.base64EncodedString(),
+                "fullHashDetails": [
+                    ["threatType": "MALWARE", "attributes": []],
+                    ["threatType": "SOCIAL_ENGINEERING", "attributes": ["FRAME_ONLY"]],
+                ],
+            ]],
+            "cacheDuration": "0s",
+        ]
+        let decoded = try SafeBrowsingHTTPBackend.decodeV5(try JSONSerialization.data(withJSONObject: payload))
+        #expect(decoded.cacheDuration == .zero)
+        // Top-level malware must NOT be suppressed by sibling FRAME_ONLY detail.
+        let service = SafeBrowsingService(backend: FakeBackend { _ in decoded })
+        #expect(await service.verdict(evil, isMainFrame: true) == .unsafe(.malware))
+
+        // Non-finite durations ("inf", "nan") must return nil instead of trapping.
+        #expect(SafeBrowsingHTTPBackend.duration("infs") == nil)
+        #expect(SafeBrowsingHTTPBackend.duration("nans") == nil)
+        #expect(SafeBrowsingHTTPBackend.duration("999999999999s") == .seconds(86_400))
+    }
+
+    @Test func coalescedConcurrentLookupsBothSeeUnsafeVerdictAndProfileProceedIsScoped() async throws {
+        let evil = try #require(URL(string: "https://coalesce-evil.example/p"))
+        let hash = try #require(SafeBrowsingURL(evil.absoluteString)?.fullHashes.first)
+        let service = SafeBrowsingService(backend: FakeBackend { _ in
+            try await Task.sleep(for: .milliseconds(15))
+            return SafeBrowsingSearchResult(
+                matches: [SafeBrowsingMatch(fullHash: hash, threats: [.socialEngineering])],
+                cacheDuration: .seconds(60)
+            )
+        })
+        async let v1 = service.verdict(evil, isMainFrame: true, browserID: 1, profile: .default)
+        async let v2 = service.verdict(evil, isMainFrame: true, browserID: 2, profile: .default)
+        let (r1, r2) = await (v1, v2)
+        #expect(r1 == .unsafe(.socialEngineering))
+        #expect(r2 == .unsafe(.socialEngineering))
+        #expect(service.stats.requests == 1)
+
+        // Proceed in one profile must not disable protection in another profile (e.g. incognito).
+        let incognito = BrowserProfileID(rawValue: "incognito-test")
+        service.proceed(to: evil, profile: .default)
+        #expect(!service.covers(evil, profile: .default))
+        #expect(service.covers(evil, profile: incognito))
+    }
+
+    @Test func canonicalizationHandlesIDNIPv6AndObfuscatedLocalAddresses() throws {
+        // IPv6 literals are treated as addresses (never split on dots).
+        let mapped = try #require(SafeBrowsingURL("http://[::ffff:192.0.2.128]/a"))
+        #expect(mapped.hostIsAddress)
+        #expect(mapped.expressions.allSatisfy { $0.hasPrefix("[::ffff:192.0.2.128]/") })
+
+        // Obfuscated loopback/private IPv4 & IPv6 literals stay local; public octal IPv4 is public.
+        #expect(BrowserHostReach("2130706433").isLocal)
+        #expect(BrowserHostReach("0x7f000001").isLocal)
+        #expect(BrowserHostReach("127.1").isLocal)
+        #expect(BrowserHostReach("0177.0.0.1").isLocal)
+        #expect(BrowserHostReach("10.1").isLocal)
+        #expect(BrowserHostReach("0xbox").isLocal)
+        #expect(BrowserHostReach("[::]").isLocal)
+        #expect(BrowserHostReach("[0:0:0:0:0:0:0:1]").isLocal)
+        #expect(BrowserHostReach("[::ffff:127.0.0.1]").isLocal)
+        #expect(BrowserHostReach("[::ffff:10.0.0.1]").isLocal)
+        #expect(BrowserHostReach("010.1.2.3").isPublic) // 8.1.2.3
+    }
 }

@@ -26,6 +26,11 @@ final class WebKitWebView: WKWebView {
         super.mouseDown(with: event)
     }
 
+    override func mouseUp(with event: NSEvent) {
+        if let owner { owner.engine?.scheduleClickFixCheck(on: owner) }
+        super.mouseUp(with: event)
+    }
+
     override func rightMouseDown(with event: NSEvent) {
         lastUserInput = .now
         owner?.automaticDownloads.userGesture()
@@ -58,6 +63,7 @@ final class WebKitWebView: WKWebView {
         }
         lastUserInput = .now
         owner?.automaticDownloads.userGesture()
+        if let owner { owner.engine?.scheduleClickFixCheck(on: owner) }
         super.keyDown(with: event)
     }
 

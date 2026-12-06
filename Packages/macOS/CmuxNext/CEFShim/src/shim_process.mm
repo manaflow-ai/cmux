@@ -238,7 +238,10 @@ void ReleaseRequestContext(const std::string& key) {
 }
 
 void ForEachRequestContext(const std::function<void(CefRefPtr<CefRequestContext>)>& body) {
-  for (auto& [key, context] : request_contexts()) body(context);
+  if (CefRefPtr<CefRequestContext> global = CefRequestContext::GetGlobalContext()) body(global);
+  for (auto& [key, context] : request_contexts()) {
+    if (initialized_contexts().count(key)) body(context);
+  }
 }
 
 CefRefPtr<CefRequestContext> ExistingRequestContext(const std::string& cache_path) {

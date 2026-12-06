@@ -19,6 +19,9 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     /// Each running download's progress, mirrored into its item.
     private var progressObservations: [ObjectIdentifier: NSKeyValueObservation] = [:]
 
+    /// Downloads for which the person already approved an earlier insecure warning.
+    private var approvedWarnings: Set<UUID> = []
+
     init(tab: WebKitTab) {
         self.tab = tab
     }
@@ -30,6 +33,10 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
         if let source, let engine = tab.engine {
             if let danger = engine.httpsFirstMode.insecureDownloadDanger(for: source, fromPage: tab.state.url) {
                 item.flagSecurityWarning(danger)
+                item.keepWarningHandler = { [weak self, weak item] in
+                    if let item { self?.approvedWarnings.insert(item.id) }
+                    return true
+                }
             }
         }
         if let chosen { chosenDestinations[ObjectIdentifier(download)] = chosen }
@@ -107,7 +114,10 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
         if pausing.contains(ObjectIdentifier(download)), status != .finished { return }
         // `complete` quarantines a finished file (`BrowserDownloadPolicy`).
         progressObservations.removeValue(forKey: ObjectIdentifier(download))?.invalidate()
-        items.removeValue(forKey: ObjectIdentifier(download))?.complete(status)
+        if let item = items.removeValue(forKey: ObjectIdentifier(download)) {
+            approvedWarnings.remove(item.id)
+            item.complete(status)
+        }
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
@@ -133,21 +143,29 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
             placement.discard()
             return nil
         }
-        // Safe Browsing & insecure/mixed-content check on the final response URL before landing (CMUX-2524/2530).
-        let finalURL = response.url ?? item.sourceURL
+        // Safe Browsing & insecure/mixed-content check on BOTH original and final
+        // redirected URLs before landing (CMUX-2524/2530).
+        let urlsToCheck = [item.sourceURL, response.url].compactMap { $0 }
         let pageURL = tab?.state.url
-        let insecureDanger = finalURL.flatMap { tab?.engine?.httpsFirstMode.insecureDownloadDanger(for: $0, fromPage: pageURL) }
+        let insecureDanger = urlsToCheck.compactMap { tab?.engine?.httpsFirstMode.insecureDownloadDanger(for: $0, fromPage: pageURL) }.first
         var safeBrowsingDanger: BrowserDownloadDanger?
-        if let finalURL, let service = tab?.engine?.safeBrowsing, service.covers(finalURL),
-           case .unsafe(let threat) = await service.verdict(finalURL, isMainFrame: false) {
-            safeBrowsingDanger = .fromSafeBrowsing(threat)
+        if let service = tab?.engine?.safeBrowsing {
+            var seen = Set<String>()
+            for candidate in urlsToCheck where seen.insert(candidate.absoluteString).inserted && service.covers(candidate, profile: tab?.profileID) {
+                if case .unsafe(let threat) = await service.verdict(candidate, isMainFrame: false, profile: tab?.profileID) {
+                    safeBrowsingDanger = .fromSafeBrowsing(threat)
+                    break
+                }
+            }
         }
         // Re-check after awaiting Safe Browsing: the download may have been cancelled while waiting.
         guard let item = items[ObjectIdentifier(download)], item.status == .inProgress else {
             placement.discard()
             return nil
         }
-        if let danger = safeBrowsingDanger ?? insecureDanger {
+        if let danger = safeBrowsingDanger {
+            item.flagSecurityWarning(danger)
+        } else if let danger = insecureDanger, !approvedWarnings.contains(item.id) {
             item.flagSecurityWarning(danger)
         }
         item.suggestedFilename = DownloadDestination.sanitizedFilename(suggestedFilename)

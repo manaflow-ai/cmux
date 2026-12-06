@@ -217,13 +217,7 @@ final class CEFRuntime {
     /// True when `--load-extension` is in use (development, verification).
     private(set) var loadsUnpackedExtensions = false
     /// `browser.builtInAdBlocker`, asked at start (the App supplies it).
-    var builtInAdBlockerSetting: @MainActor () -> Bool = { true }
-    /// Safe Browsing request gate injected from the composition root (`CEFRuntime+Security`).
-    var safeBrowsingGate: CEFSafeBrowsingGate?
-    /// HTTPS-First mode applied to every Chromium profile (`CEFRuntime+Security`).
-    var httpsFirstMode: BrowserHTTPSFirstMode = .balanced
-    /// ClickFix clipboard warning observer (CMUX-2524).
-    let clickFixObserver = ClickFixClipboardObserver()
+    var builtInAdBlockerSetting: @MainActor () -> Bool = { true }; let security = CEFSecurityController()
     /// The managed preference domain Chromium reads Chrome enterprise policies
     /// from, asked at start (the App supplies it); nil reads none.
     var chromePolicyIDSetting: @MainActor () -> String? = { nil }
@@ -520,10 +514,9 @@ final class CEFRuntime {
     ) throws(BrowserEngineError) {
         do {
             let library = try loaded.get()
-            let clock = ContinuousClock()
-            let started = clock.now
-            try CEFStartSteps.shared.initialize { () throws(BootError) in try initialize(library, prep: prep, environment: environment) }
-            state = .ready
+            let clock = ContinuousClock(); let started = clock.now
+            security.applyBeforeInitialize(to: library.shim); try CEFStartSteps.shared.initialize { () throws(BootError) in try initialize(library, prep: prep, environment: environment) }
+            state = .ready; security.apply(to: library.shim)
             // In-tree pages need fork API 39; an older engine keeps child-window pages, and says so in debug.cef.
             InTreePages.shared.engineResolved(CEFInTreeCalls.support(shim: library.shim, apiVersion: library.shim.forkAPIVersion()))
             // The fork cancels an in-tree page's alert, confirm or prompt that no handler takes: cmux asks them
@@ -531,7 +524,6 @@ final class CEFRuntime {
             library.shim.setJSDialogs(InTreePages.shared.isActive ? 1 : 0)
             // In tree every chooser goes to the app from the start (`choosersGoToApp`); with the mode off nothing changes here.
             if InTreePages.shared.isActive { library.shim.setFileDialogs(1); fileDialogTrace.routedToApp = true }
-            applySecuritySettings()
             CEFStartSteps.shared.timed("ready_hooks") {
                 startChildMonitor(); windowGuard.start(); ChromiumPageWindowMain.install()
                 observeDisplays()

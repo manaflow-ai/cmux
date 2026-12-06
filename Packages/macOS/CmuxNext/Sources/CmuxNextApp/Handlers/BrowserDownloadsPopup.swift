@@ -301,36 +301,7 @@ private struct BrowserDownloadPopupRow: View {
                     if inside { model.pointerEntered() }
                 }
             ))
-            // Show Discard / Keep for dangerous or insecure downloads (CMUX-2530),
-            // otherwise Show in Finder on the hovered row (Chrome's folder button).
-            if download.canKeepOrDiscardWarning {
-                HStack(spacing: 4) {
-                    Button(BrowserHitStrings.downloadDiscard) { download.discardWarning() }
-                        .buttonStyle(.cmuxPressFill)
-                        .font(Font(Typography.caption))
-                        .foregroundStyle(model.colors.danger)
-                    Button(BrowserHitStrings.downloadKeepAnyway) { download.keepAnyway() }
-                        .buttonStyle(.cmuxPressFill)
-                        .font(Font(Typography.caption))
-                        .foregroundStyle(model.colors.secondary)
-                }
-            } else {
-                ZStack {
-                    if hovered, let file = BrowserDownloadsMenu.draggableFile(download) {
-                        Button { model.onReveal(file) } label: {
-                            Image(systemName: "folder")
-                                .font(Font(Typography.body))
-                                .foregroundStyle(model.colors.secondary)
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.cmuxPressFill)
-                        .themedHelp(BrowserHitStrings.downloadShowInFinder)
-                        .accessibilityLabel(BrowserHitStrings.downloadShowInFinder)
-                    }
-                }
-                .frame(width: 24, height: 24)
-            }
+            BrowserDownloadRowTrailing(download: download, hovered: hovered, model: model)
         }
         .padding(.horizontal, 8)
         .frame(maxHeight: .infinity)

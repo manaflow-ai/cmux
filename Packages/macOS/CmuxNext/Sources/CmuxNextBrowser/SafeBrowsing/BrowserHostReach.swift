@@ -1,4 +1,5 @@
 import CmuxNextBrowserCore
+import Darwin
 public import Foundation
 
 /// Whether a host is on the public internet or only on this Mac or its
@@ -27,32 +28,45 @@ public nonisolated struct BrowserHostReach: Hashable, Sendable {
     public var isLocal: Bool {
         if host.isEmpty || BrowserURLResolver.isLoopback(host) { return true }
         if host.contains(":") {
-            // IPv6: loopback, unique local fc00::/7, link-local fe80::/10.
-            return host == "::1" || host.hasPrefix("fc") || host.hasPrefix("fd") || host.hasPrefix("fe8")
-                || host.hasPrefix("fe9") || host.hasPrefix("fea") || host.hasPrefix("feb")
+            return Self.isLocalIPv6(host)
         }
-        if let octets = ipv4 {
-            switch (octets[0], octets[1]) {
-            case (10, _), (127, _), (0, _), (192, 168), (169, 254): return true
-            case (172, 16...31), (100, 64...127): return true
-            default: return false
-            }
+        if let octets = SafeBrowsingURL.ipv4(Array(host.utf8)) {
+            return Self.isLocalIPv4(octets)
         }
         if [".local", ".localhost", ".internal", ".lan", ".home.arpa", ".ts.net", ".test"].contains(where: host.hasSuffix) {
             return true
         }
-        // A dotless all-digit or 0x name is a numeric address to the resolver, not a LAN name.
-        if host.utf8.allSatisfy({ (0x30...0x39).contains($0) }) || host.hasPrefix("0x") { return false }
         return !host.contains(".")
     }
 
-    private var ipv4: [UInt8]? {
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return nil }
-        let octets = parts.compactMap { part -> UInt8? in
-            guard (1...3).contains(part.count), part.utf8.allSatisfy({ (0x30...0x39).contains($0) }) else { return nil }
-            return UInt8(part)
+    private static func isLocalIPv4(_ octets: [UInt8]) -> Bool {
+        guard octets.count == 4 else { return false }
+        switch (octets[0], octets[1]) {
+        case (10, _), (127, _), (0, _), (192, 168), (169, 254): return true
+        case (172, 16...31), (100, 64...127): return true
+        default: return false
         }
-        return octets.count == 4 ? octets : nil
+    }
+
+    private static func isLocalIPv6(_ raw: String) -> Bool {
+        // Strip IPv6 zone identifier (e.g. `fe80::1%en0`) before parsing.
+        let bare = raw.split(separator: "%", maxSplits: 1).first.map(String.init) ?? raw
+        var addr = in6_addr()
+        guard bare.withCString({ inet_pton(AF_INET6, $0, &addr) }) == 1 else {
+            // Unparseable colon literal: treat as non-public to avoid leaking weird intranet syntax.
+            return true
+        }
+        let bytes = withUnsafeBytes(of: &addr) { Array($0) }
+        // Unspecified `::` or loopback `::1`
+        if bytes[0..<15].allSatisfy({ $0 == 0 }) && (bytes[15] == 0 || bytes[15] == 1) { return true }
+        // Unique local `fc00::/7`
+        if (bytes[0] & 0xFE) == 0xFC { return true }
+        // Link-local `fe80::/10`
+        if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true }
+        // IPv4-mapped `::ffff:0:0/96`
+        if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
+            return isLocalIPv4(Array(bytes[12..<16]))
+        }
+        return false
     }
 }

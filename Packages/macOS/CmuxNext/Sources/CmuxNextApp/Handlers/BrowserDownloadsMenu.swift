@@ -46,7 +46,7 @@ enum BrowserDownloadsMenu {
         case "browser.download.open", "browser.download.reveal": file(of: download) != nil
         case "browser.download.togglePause": download.canPause
         case "browser.download.retry": download.canRetry
-        case "browser.download.cancel": download.status == .inProgress
+        case "browser.download.cancel": download.status == .inProgress && !download.canKeepOrDiscardWarning
         case "browser.download.copyLink": webLink(of: download) != nil
         default: false
         }

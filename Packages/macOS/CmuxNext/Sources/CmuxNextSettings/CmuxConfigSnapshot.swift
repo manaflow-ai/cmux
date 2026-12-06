@@ -66,10 +66,8 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var homeBubbleColors: [String: String] = [:]
     /// `chief.reactionsCanWake`, `chief.reactionClassifier.*`: whether a tapback can wake the Chief, and the classifier (Claude Haiku) that decides.
     public var chiefReactions = ChiefReactionSettings.fallback
-    /// `browser.builtInAdBlocker`; on when unset.
-    public var browserBuiltInAdBlocker = BuiltInAdBlockerSetting.fallback
-    /// `browser.safeBrowsing` and `browser.httpsFirst` (CMUX-2524, CMUX-2526).
-    public var browserSecurity = BrowserSecuritySetting.fallback
+    /// `browser.builtInAdBlocker`, `browser.safeBrowsing`, `browser.httpsFirst`; on/balanced when unset.
+    public var browserBuiltInAdBlocker = BuiltInAdBlockerSetting.fallback; public var browserSecurity = BrowserSecuritySetting.fallback
     /// `browser.showAgentCursor`; on when unset.
     public var browserShowAgentCursor = AgentCursorSetting.fallback
     /// `browser.agentMouse.*`: how an agent's pointer moves; human motion,
@@ -427,10 +425,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         snapshot.take(BrowserCookieBannerSetting.parse(root), \.browserImportCookieBanner)
         snapshot.take(BrowserCookieSyncSetting.parse(root), \.browserImportCookieSync)
         snapshot.take(HomeChiefBubbleStyleSetting.parse(root), \.homeChiefBubbleStyle)
-        snapshot.take(BuiltInAdBlockerSetting.parse(root), \.browserBuiltInAdBlocker)
-        let parsedSecurity = BrowserSecuritySetting.parse(root)
-        snapshot.browserSecurity = parsedSecurity.0
-        snapshot.diagnostics += parsedSecurity.1
+        snapshot.take(BuiltInAdBlockerSetting.parse(root), \.browserBuiltInAdBlocker); BrowserSecuritySetting.apply(root, to: &snapshot)
         snapshot.take(AgentCursorSetting.parse(root), \.browserShowAgentCursor)
         snapshot.take(AgentMouseSetting.parse(root), \.browserAgentMouse)
         snapshot.takeHome(root)

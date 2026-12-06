@@ -374,8 +374,10 @@ bool IsWebStoreURL(const std::string& url);
 CefRefPtr<CefResourceRequestHandler> SafeBrowsingRequestHandler(CefRefPtr<CefBrowser> browser,
                                                                 CefRefPtr<CefRequest> request,
                                                                 CefRefPtr<CefResourceRequestHandler> inner);
-// Releases every request still waiting for a verdict (before CefShutdown).
+// Releases every request still waiting for a verdict (before CefShutdown),
+// or those belonging to a closing tab (OnBeforeClose).
 void ForgetSafeBrowsingHolds();
+void CancelSafeBrowsingHoldsForBrowser(int browser_id);
 // HTTPS-First's profile preferences from the host's setting (UI thread).
 void ApplyHttpsFirst(CefRefPtr<CefRequestContext> context);
 // The Web Store's CRX download URL (https://clients2.google.com/service/

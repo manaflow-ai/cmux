@@ -11,8 +11,10 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace cmux_shim {
 
@@ -38,11 +40,11 @@ class SafeBrowsingGate {
   enum class Answer { kUnknown, kContinue, kRefuse };
 
   // A request starts waiting; its token (never 0, unique in a process).
-  int Hold(Callback callback) {
+  int Hold(Callback callback, int browser_id = 0) {
     std::lock_guard<std::mutex> lock(mutex_);
     const int token = next_;
     next_ = next_ == INT32_MAX ? 1 : next_ + 1;
-    waiting_.emplace(token, std::move(callback));
+    waiting_.emplace(token, Entry{browser_id, std::move(callback)});
     return token;
   }
 
@@ -53,13 +55,40 @@ class SafeBrowsingGate {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = waiting_.find(token);
     if (it == waiting_.end()) return Answer::kUnknown;
-    *out = std::move(it->second);
+    *out = std::move(it->second.callback);
     waiting_.erase(it);
     return refuse ? Answer::kRefuse : Answer::kContinue;
   }
 
-  // Before CefShutdown: every waiting callback is released (Chromium
-  // cancels a request whose callback goes unanswered).
+  // Removes and returns every waiting callback owned by `browser_id` so the
+  // caller can cancel them outside the lock when the tab closes.
+  std::vector<Callback> TakeForBrowser(int browser_id) {
+    std::vector<Callback> taken;
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto it = waiting_.begin(); it != waiting_.end();) {
+      if (it->second.browser_id == browser_id) {
+        taken.push_back(std::move(it->second.callback));
+        it = waiting_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    return taken;
+  }
+
+  // Before CefShutdown: removes and returns every waiting callback so the
+  // caller can cancel them cleanly before dropping references.
+  std::vector<Callback> TakeAll() {
+    std::vector<Callback> taken;
+    std::lock_guard<std::mutex> lock(mutex_);
+    taken.reserve(waiting_.size());
+    for (auto& kv : waiting_) {
+      taken.push_back(std::move(kv.second.callback));
+    }
+    waiting_.clear();
+    return taken;
+  }
+
   void Clear() {
     std::lock_guard<std::mutex> lock(mutex_);
     waiting_.clear();
@@ -71,9 +100,14 @@ class SafeBrowsingGate {
   }
 
  private:
+  struct Entry {
+    int browser_id = 0;
+    Callback callback{};
+  };
+
   std::mutex mutex_;
   int next_ = 1;
-  std::map<int, Callback> waiting_;
+  std::map<int, Entry> waiting_;
 };
 
 }  // namespace cmux_shim

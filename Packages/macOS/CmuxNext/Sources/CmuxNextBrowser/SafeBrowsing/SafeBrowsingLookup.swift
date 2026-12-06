@@ -1,53 +1,6 @@
 import CmuxEgress
 public import Foundation
 
-/// What a Safe Browsing list says a URL is.
-public nonisolated enum SafeBrowsingThreat: String, CaseIterable, Hashable, Sendable {
-    case malware = "MALWARE"
-    case socialEngineering = "SOCIAL_ENGINEERING"
-    case unwantedSoftware = "UNWANTED_SOFTWARE"
-    case potentiallyHarmfulApplication = "POTENTIALLY_HARMFUL_APPLICATION"
-
-    /// Which matters most when one URL is on several lists: the warning
-    /// names the worst (Chrome's order).
-    var severity: Int {
-        switch self {
-        case .malware: 3
-        case .socialEngineering: 2
-        case .unwantedSoftware: 1
-        case .potentiallyHarmfulApplication: 0
-        }
-    }
-}
-
-/// One full hash a server matched, with the lists it is on.
-public nonisolated struct SafeBrowsingMatch: Hashable, Sendable {
-    public var fullHash: Data
-    public var threats: Set<SafeBrowsingThreat>
-    /// The threat applies to frames only (v5 `FRAME_ONLY`): a top-level
-    /// page with this hash is not blocked.
-    public var frameOnly: Bool
-
-    public init(fullHash: Data, threats: Set<SafeBrowsingThreat>, frameOnly: Bool = false) {
-        self.fullHash = fullHash
-        self.threats = threats
-        self.frameOnly = frameOnly
-    }
-}
-
-/// The answer for a set of 4-byte hash prefixes: the full hashes on a list
-/// and how long the answer holds for every prefix asked (the ones without a
-/// match included).
-public nonisolated struct SafeBrowsingSearchResult: Sendable {
-    public var matches: [SafeBrowsingMatch]
-    public var cacheDuration: Duration
-
-    public init(matches: [SafeBrowsingMatch], cacheDuration: Duration) {
-        self.matches = matches
-        self.cacheDuration = cacheDuration
-    }
-}
-
 /// A server that finds full hashes by prefix. Production uses
 /// `SafeBrowsingHTTPBackend`; tests pass a fake.
 public nonisolated protocol SafeBrowsingBackend: Sendable {
@@ -181,18 +134,26 @@ public nonisolated struct SafeBrowsingHTTPBackend: SafeBrowsingBackend {
         var matches: [SafeBrowsingMatch] = []
         for entry in root["fullHashes"] as? [[String: Any]] ?? [] {
             guard let encoded = entry["fullHash"] as? String, let hash = Data(base64Encoded: encoded), hash.count == 32 else { continue }
-            var threats = Set<SafeBrowsingThreat>()
-            var frameOnly = false
+            var topLevelThreats = Set<SafeBrowsingThreat>()
+            var frameOnlyThreats = Set<SafeBrowsingThreat>()
             for detail in entry["fullHashDetails"] as? [[String: Any]] ?? [] {
                 guard let type = (detail["threatType"] as? String).flatMap(SafeBrowsingThreat.init(rawValue:)) else { continue }
                 let attributes = detail["attributes"] as? [String] ?? []
                 // A detail with an attribute this client does not know is dropped whole.
                 guard attributes.allSatisfy({ ["CANARY", "FRAME_ONLY"].contains($0) }) else { continue }
                 if attributes.contains("CANARY") { continue }
-                if attributes.contains("FRAME_ONLY") { frameOnly = true }
-                threats.insert(type)
+                if attributes.contains("FRAME_ONLY") {
+                    frameOnlyThreats.insert(type)
+                } else {
+                    topLevelThreats.insert(type)
+                }
             }
-            if !threats.isEmpty { matches.append(SafeBrowsingMatch(fullHash: hash, threats: threats, frameOnly: frameOnly)) }
+            if !topLevelThreats.isEmpty {
+                matches.append(SafeBrowsingMatch(fullHash: hash, threats: topLevelThreats, frameOnly: false))
+            }
+            if !frameOnlyThreats.isEmpty {
+                matches.append(SafeBrowsingMatch(fullHash: hash, threats: frameOnlyThreats, frameOnly: true))
+            }
         }
         let duration = (root["cacheDuration"] as? String).flatMap(Self.duration) ?? .seconds(300)
         return SafeBrowsingSearchResult(matches: matches, cacheDuration: duration)
@@ -214,27 +175,14 @@ public nonisolated struct SafeBrowsingHTTPBackend: SafeBrowsingBackend {
             if let until = date(entry["expireTime"]) { expiry = min(expiry, until) }
             if !threats.isEmpty { matches.append(SafeBrowsingMatch(fullHash: hash, threats: threats)) }
         }
-        let seconds = max(0, expiry.timeIntervalSince(now))
+        let rawSeconds = expiry.timeIntervalSince(now)
+        let seconds = rawSeconds.isFinite ? min(max(0, rawSeconds), 86_400) : 0
         return SafeBrowsingSearchResult(matches: matches, cacheDuration: .milliseconds(Int64(seconds * 1000)))
     }
 
     /// A protobuf JSON `Duration` (`"3.5s"`).
     static func duration(_ text: String) -> Duration? {
-        guard text.hasSuffix("s"), let seconds = Double(text.dropLast()), seconds >= 0 else { return nil }
-        return .milliseconds(Int64(seconds * 1000))
-    }
-}
-
-extension SafeBrowsingThreat {
-    /// The Web Risk names of the lists cmux asks for.
-    nonisolated static let webRiskTypes = ["MALWARE", "SOCIAL_ENGINEERING", "UNWANTED_SOFTWARE", "SOCIAL_ENGINEERING_EXTENDED_COVERAGE"]
-
-    nonisolated init?(webRisk name: String) {
-        switch name {
-        case "MALWARE": self = .malware
-        case "SOCIAL_ENGINEERING", "SOCIAL_ENGINEERING_EXTENDED_COVERAGE": self = .socialEngineering
-        case "UNWANTED_SOFTWARE": self = .unwantedSoftware
-        default: return nil
-        }
+        guard text.hasSuffix("s"), let seconds = Double(text.dropLast()), seconds.isFinite, seconds >= 0 else { return nil }
+        return .milliseconds(Int64(min(seconds, 86_400) * 1000))
     }
 }

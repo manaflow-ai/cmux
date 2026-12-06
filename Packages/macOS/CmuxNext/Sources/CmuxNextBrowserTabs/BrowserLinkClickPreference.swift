@@ -3,7 +3,7 @@ public import CmuxNextSettings
 
 extension BrowserLinkClickMapping {
     /// Pure: cmux.json `browser.links.*` as the browser module's value (1:1).
-    public init(_ setting: BrowserLinkClickSetting) {
+    public nonisolated init(_ setting: BrowserLinkClickSetting) {
         func action(_ value: BrowserLinkClickSetting.Action) -> BrowserLinkAction {
             switch value {
             case .currentTab: .currentTab
@@ -24,10 +24,9 @@ extension BrowserLinkClickMapping {
 /// `browser.httpsFirst`).
 @MainActor
 public enum BrowserLinkClickPreference {
-    /// Retains the app-lifetime preference observers; returns the owner token
-    /// if a caller/test wants to scope their lifetime.
-    @discardableResult
-    public static func follow(_ settings: SettingsController, webKit: WebKitEngine, cef: CEFEngine) -> AnyObject {
+    /// Installs app-lifetime preference observers on `webKit` (replacing any
+    /// prior observer so repeated calls never duplicate subscriptions).
+    public static func follow(_ settings: SettingsController, webKit: WebKitEngine, cef: CEFEngine) {
         let loops = BrowserPreferenceLoops()
         cef.builtInAdBlocker = { [weak settings] in settings?.snapshot.browserBuiltInAdBlocker ?? true }  // browser.builtInAdBlocker, read at Chromium start
         // Chrome enterprise policies and browser security follow from here too: AppDelegate is at its line budget.
@@ -41,7 +40,6 @@ public enum BrowserLinkClickPreference {
             webKit?.linkClicks = mapping
             cef?.linkClicks = mapping
         })
-        webKit.preferenceObservers.append(loops)
-        return loops
+        webKit.preferenceObserver = loops
     }
 }

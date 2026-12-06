@@ -21,14 +21,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Downloads (shim_downloads.mm, fork API 44): query or validate Chromium's
-// danger type (download::DownloadDangerType) and insecure download status
-// (download::DownloadItem::InsecureDownloadStatus) by shim download token.
-CMUX_SHIM_EXPORT int cmux_shim_download_danger_type(int download_id);
-CMUX_SHIM_EXPORT int cmux_shim_download_insecure_status(int download_id);
-CMUX_SHIM_EXPORT int cmux_shim_download_validate_dangerous(int download_id);
-CMUX_SHIM_EXPORT int cmux_shim_download_validate_insecure(int download_id);
-
 #ifdef __cplusplus
 extern "C" {
 #endif

@@ -12,7 +12,7 @@ nonisolated struct CEFShimDownloadSecurity: Sendable {
     let validateDangerous: (@convention(c) (Int32) -> Int32)?
     let validateInsecure: (@convention(c) (Int32) -> Int32)?
 
-    init(_ r: CEFShimLibrary.Resolver) throws {
+    init(_ r: CEFShimLibrary.Resolver) throws(CEFShimLibrary.LoadError) {
         safeBrowsingSetEnabled = try r("cmux_shim_safe_browsing_set_enabled")
         safeBrowsingAnswer = try r("cmux_shim_safe_browsing_answer")
         setHTTPSFirst = try r("cmux_shim_set_https_first")

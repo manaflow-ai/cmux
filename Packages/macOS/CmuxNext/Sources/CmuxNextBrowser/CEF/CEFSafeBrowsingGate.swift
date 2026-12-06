@@ -29,15 +29,24 @@ final class CEFSafeBrowsingGate {
         setHolding(service.isActive)
     }
 
-    func check(token: Int32, mainFrame: Bool, url: String) {
+    func check(browserID: Int32 = 0, token: Int32, mainFrame: Bool, url: String, profile: BrowserProfileID? = nil) {
         guard let address = URL(string: url) else { return answer(token, false) }
-        if let now = service.immediateVerdict(address, isMainFrame: mainFrame) {
+        let scopedBrowser: Int32? = browserID != 0 ? browserID : nil
+        if let now = service.immediateVerdict(address, isMainFrame: mainFrame, browserID: scopedBrowser, profile: profile) {
             return finish(token, now, mainFrame: mainFrame)
         }
+        // Capture `answer` and `service` so a replaced/deallocated gate still
+        // releases the waiting C++ CefCallback instead of leaking it to shutdown.
+        let answer = self.answer
+        let service = self.service
         // task-owner: one lookup per held request; it always answers (the service's timeout bounds it).
         Task { [weak self] in
-            guard let self else { return }
-            finish(token, await service.verdict(address, isMainFrame: mainFrame), mainFrame: mainFrame)
+            let verdict = await service.verdict(address, isMainFrame: mainFrame, browserID: scopedBrowser, profile: profile)
+            if let self {
+                self.finish(token, verdict, mainFrame: mainFrame)
+            } else {
+                answer(token, false)
+            }
         }
     }
 

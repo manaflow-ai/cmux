@@ -1,7 +1,7 @@
-# CMUX_PUBLISHED_KEYS_WRITE=1 cargo test -p cmux-config --test published_keys
 # Every settings key cmux has published, one per line, sorted. It only grows: a key
-# tests/published_keys.rs). Add new rows with:
 # that is no longer a row needs an entry in retired-keys.json (cmux-config
+# tests/published_keys.rs). Add new rows with:
+# CMUX_PUBLISHED_KEYS_WRITE=1 cargo test -p cmux-config --test published_keys
 agentPane.attachmentView
 agentPane.composerLook
 agentPane.composerPlaceholder
