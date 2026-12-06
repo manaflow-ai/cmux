@@ -53,4 +53,25 @@ set -e
 [ "$x86_ver_fail" = 1 ] || fail "x86_64 without chromium field two milestones behind must fail (got $x86_ver_fail)"
 [ "$x86_patch_fail" = 1 ] || fail "x86_64 same-milestone patch lag with --fail-on-patch-lag must fail (got $x86_patch_fail)"
 [ "$x86_empty" = 2 ] || fail "empty x86_64.chromium must be exit 2 (got $x86_empty)"
+
+# CMUX-2529: 70-day CT log list expiry cliff & 2027 MTC milestone tracking.
+printf '{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"2026-12-06","x86_64":{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"2026-12-06"}}' > "$work/m159-fresh.json"
+printf '{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"2026-09-20"}' > "$work/m159-ct-expired.json"
+printf '{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"2026-12-06","x86_64":{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"2026-09-20"}}' > "$work/m159-x86-ct-expired.json"
+printf '{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"not-a-date"}' > "$work/m159-bad-date.json"
+
+fresh_out="$(python3 "$check" --manifest "$work/m159-fresh.json" --stable 159.0.8154.59 --today 2027-02-13)"
+echo "$fresh_out" | grep -q "CT log list age: 69 day(s)" || fail "69-day build must report age (got: $fresh_out)"
+echo "$fresh_out" | grep -q "MTC) readiness: on-track" || fail "M159 must report MTC on-track (got: $fresh_out)"
+
+set +e
+python3 "$check" --manifest "$work/m159-fresh.json" --stable 159.0.8154.59 --today 2027-02-14 >/dev/null 2>&1; ct_70=$?
+python3 "$check" --manifest "$work/m159-ct-expired.json" --stable 159.0.8154.59 --today 2026-12-06 >/dev/null 2>&1; ct_old=$?
+python3 "$check" --manifest "$work/m159-x86-ct-expired.json" --stable 159.0.8154.59 --today 2026-12-06 >/dev/null 2>&1; ct_x86=$?
+python3 "$check" --manifest "$work/m159-bad-date.json" --stable 159.0.8154.59 --today 2026-12-06 >/dev/null 2>&1; ct_bad=$?
+set -e
+[ "$ct_70" = 1 ] || fail "exact 70-day CT log list cliff must fail (got $ct_70)"
+[ "$ct_old" = 1 ] || fail "expired arm64 CT log list must fail (got $ct_old)"
+[ "$ct_x86" = 1 ] || fail "expired x86_64 CT log list must fail (got $ct_x86)"
+[ "$ct_bad" = 2 ] || fail "invalid built_at date must exit 2 (got $ct_bad)"
 echo "chromium-currency: ok"

@@ -164,7 +164,21 @@ impl ServerCertVerifier for Inspecting {
             ocsp_response,
             now,
         );
-        mark(&server_name.to_str(), public.is_err());
+        let host = server_name.to_str();
+        let is_inspected = public.is_err();
+        mark(&host, is_inspected);
+        // When the chain verified against the public Web PKI (not an
+        // enterprise TLS-inspecting proxy), enforce embedded RFC 6962 CT
+        // SCTs on cmux-owned domains and the emergency SPKI blocklist.
+        if !is_inspected {
+            crate::ct::verify_public_pki_policy(&host, end_entity, intermediates).map_err(
+                |err| {
+                    rustls::Error::InvalidCertificate(rustls::CertificateError::Other(
+                        rustls::OtherError(Arc::new(err)),
+                    ))
+                },
+            )?;
+        }
         Ok(verified)
     }
 
