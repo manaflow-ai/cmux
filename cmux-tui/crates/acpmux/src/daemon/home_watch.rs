@@ -12,7 +12,7 @@
 //! /Users never wake us. The look is the same few `stat`s an event runs, so its cost is constant;
 //! it is there because an event can be missed (a folder watch under load, a watch whose channel
 //! closed), and a daemon that missed the one event saying another daemon took its socket kept
-//! running for hours beside the socket's owner (2026-12-06, a Mac at load 100-250; RFD 0082: the
+//! running for hours beside the socket's owner (2026-12-06, a Mac under heavy load; RFD 0082: the
 //! old instance drains and stops once the new one has the listener).
 //! A socket replaced by a listener that answers and is not this daemon's is a takeover, not a
 //! loss to bind again: the daemon stops (its hosted agents live on for the owner to adopt).
