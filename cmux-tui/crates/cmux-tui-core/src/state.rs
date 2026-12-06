@@ -96,6 +96,7 @@ mod last_workspace_closes_space_tests;
 pub(crate) mod layout_bulk;
 #[cfg(test)]
 mod layout_bulk_tests;
+pub(crate) mod layout_sizing;
 #[cfg(test)]
 mod mixed_order_tests;
 #[cfg(test)]

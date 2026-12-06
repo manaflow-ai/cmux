@@ -82,15 +82,15 @@ import {
 import {
   cloudV2Agent,
   cloudV2ModelName,
-  cloudV2ModelUnnamed,
   cloudV2On,
+  cloudV2OwnModels,
+  cloudV2LastModel,
   cloudV2PendingChip,
+  rememberCloudV2Model,
   cloudV2PickerCatalog,
   cloudV2PickerEntries,
   isCloudV2Chat,
-  cloudV2OwnModels,
-  cloudV2LastModel,
-  rememberCloudV2Model,
+  cloudV2ModelUnnamed,
 } from "./cloudV2";
 import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
 import { defaultModel } from "./harnessSwitch";

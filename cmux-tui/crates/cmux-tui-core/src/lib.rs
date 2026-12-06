@@ -276,6 +276,10 @@ pub use resource_api::{ResourceMachineRequest, ResourceMachineService};
 pub use resource_selector::{ResolvedResourcePath, ResourceSelectors, ResourceTarget};
 pub use shell_integration::AGENT_SHIMS_ENV;
 pub use short_id::assign_short_ids;
+pub use state::layout_sizing::{
+    CLOSE_SIZING_POLICY_CAPABILITY, CloseSizingPolicy, LAYOUT_REVISION_FENCE_CAPABILITY,
+    SPLIT_SIZING_POLICY_CAPABILITY, STALE_LAYOUT_REVISION_CODE, SplitSizingPolicy,
+};
 pub use surface::{
     AttachFrame, AttachFrameReceiver, AttachStream, BrowserAttachState, BrowserFrame,
     BrowserFrameStream, BrowserFrameUpdate, BrowserSource, BrowserStatus,
