@@ -25,7 +25,7 @@ export class LinkRouter {
 
   /** Follows `href` from the current file. `split` (a Shift-click): what leaves the page opens in the split on the right. */
   async follow(href: string, options: { split?: boolean } = {}): Promise<void> {
-    const split = options.split ? { split: true } : {};
+    const split: { split?: true } = options.split ? { split: true } : {};
     const { store, client } = this.deps;
     const from = store.getState().config?.path;
     const link = parseLink(href);

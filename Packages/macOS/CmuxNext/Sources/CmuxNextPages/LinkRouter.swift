@@ -165,16 +165,19 @@ public final class LinkRouter {
     /// A Shift-click's web link in the split on the right of `source` (``splitOpener``): the person asked for a
     /// cmux browser split, so only the external rules and host list send it out (as Cmd-Option's `explicit`).
     /// False, opening nothing, for any other link (a path, a `cmux://` link), a link those rules send out, or
-    /// while the cmux browser is off: the caller opens it as a plain click.
+    /// while the cmux browser is off: the caller opens it as a plain click. True once it is the cmux browser's.
     @discardableResult
     public func openInSplit(_ url: URL, source: String?) -> Bool {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), routing().browserEnabled,
               target(for: url, explicit: true) == .cmuxBrowser else { return false }
         record("browser-split:" + url.absoluteString)
-        var ran = false, opened = false
-        prepareCmuxPage(url, source) { [self] in ran = true; opened = splitOpener(url, source) }
-        // A cmux site page readies its profile first and opens after: it is on its way.
-        return ran ? opened : true
+        // A split that cannot open (no window or pane for `source`, the action unavailable) still opens the link,
+        // where a plain click puts it: a Shift-click never loses its link, also after a cmux site page's profile
+        // was readied first (the open then runs later, when no caller can fall back any more).
+        prepareCmuxPage(url, source) { [self] in
+            if !splitOpener(url, source) { record("browser:" + url.absoluteString); openInCmux(url, false, source) }
+        }
+        return true
     }
 
     /// Opens `url` in `target` whatever the link setting (a menu's Open in cmux Browser, Open in

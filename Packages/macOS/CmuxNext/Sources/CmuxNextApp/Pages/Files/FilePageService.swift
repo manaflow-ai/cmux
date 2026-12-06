@@ -565,7 +565,7 @@ final class FilePageTabHost: FilePageHosting {
         try await service?.look.setPreference(key: key, value: value, by: writer)
     }
     func opened(_ url: URL) { service?.opened(url, in: key) }
-    func openExternal(_ url: URL, split: Bool) { if !split || !LinkRouter.shared.openInSplit(url, source: service?.pane(of: key)?.selectedTab?.id) { service?.openExternal(url, from: key) } }
+    func openExternal(_ url: URL, split: Bool) { if !split || !LinkRouter.shared.openInSplit(url, source: key) { service?.openExternal(url, from: key) } }
     func openFile(_ url: URL, split: Bool) { service?.openFile(url, from: key, split: split) }
     func openAppLink(_ url: URL) -> Bool { service?.openAppLink(url) ?? false }
     func edited(_ url: URL, text: String, baseHash: String?, writable: Bool) -> RecoveryDraftAcceptance {
