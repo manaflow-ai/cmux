@@ -546,6 +546,17 @@ impl Hub {
         self.summary_with_tools(session, true, Some(seq))
     }
 
+    /// [`Hub::session_change_summary`] as the kept row itself, for a reader that only reads it
+    /// (a watcher's `session_changed`, `server::deliver`): no copy of it.
+    pub(crate) fn session_change_row(&self, session: &Session, seq: u64) -> Arc<Value> {
+        self.live_row_shared(session, true, Some(seq))
+    }
+
+    /// [`Hub::session_list_summary`] as the kept row itself, as [`Hub::session_change_row`].
+    pub(crate) fn session_list_row(&self, session: &Session) -> Arc<Value> {
+        self.live_row_shared(session, false, None)
+    }
+
     /// Start restoring a chat's time breakdown off the request path, at most one at a time. Until
     /// it is done, Session Info and attach carry no breakdown; the next read after it does. It
     /// restores the saved copy (`time_breakdown::FILE`) and folds only the records past it; a
