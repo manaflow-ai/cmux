@@ -775,7 +775,7 @@ jobs:
     needs: [target, rust]
     # After the rust job: skipped when the change has no rust layer.
     if: ${{ (!cancelled() && inputs.look_result == '' && needs.target.outputs.ok == 'true' && (needs.rust.result == 'success' || needs.rust.result == 'skipped')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
     permissions: {}
     steps:
@@ -1115,8 +1115,10 @@ jobs:
             # reads a .txt line by line); a hit there withholds every file.
             if python3 scripts/ci/pr_media_privacy.py check --path-prefix "$PR" "$hv/text/hv-text.txt"; then
               if compgen -G "$hv/media/*" >/dev/null; then
-                if python3 scripts/pr-media.py --pr "$PR" --repo "$GITHUB_REPOSITORY" --force "$hv/media"; then
-                  uploaded=(--uploaded)
+                # Its output names each file it put up: a gif it could not make is left out, and so is its link.
+                if python3 scripts/pr-media.py --pr "$PR" --repo "$GITHUB_REPOSITORY" --force "$hv/media" \
+                    | tee "$hv/pr-media.out"; then
+                  uploaded=(--uploaded --uploaded-log "$hv/pr-media.out")
                 else
                   echo "::warning title=hot verify::pr-media refused or failed the upload; the comment carries no shots"
                 fi

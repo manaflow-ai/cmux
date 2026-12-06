@@ -1635,6 +1635,7 @@ dependencies = [
  "cmux-json",
  "cmux-process",
  "cmux-tcp-listeners",
+ "cmux-tui-platform",
  "getrandom 0.3.4",
  "hmac",
  "libc",
@@ -3165,6 +3166,7 @@ dependencies = [
  "uuid",
  "x25519-dalek",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -4219,6 +4221,7 @@ dependencies = [
  "libc",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "uds_windows",
  "url",
  "windows-sys 0.61.2",

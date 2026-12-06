@@ -10,12 +10,12 @@
 // In the tray a line also says what kind of thing it is before its name (Leo 2026-10-21 on a tray
 // line that showed a raw shell line: "is that a command or a subagent?"): "Command" in words, a
 // subagent by its own icon, never the word on every line under a header that says it already (Leo,
-// 2026-10-29: "why are you saying sub-agent so many fucking times? Like, you can just add the icon
+// 2026-10-29: "why are you saying sub-agent so many times? Like, you can just add the icon
 // when it's in here"). A line that opens something ends in a chevron. A line with nothing to open is
 // a disabled button with no hover at all (subagents.css).
 //
 // In the tray a line has one anatomy, after Claude desktop's and Claude Code's subagent rows (Leo,
-// 2026-10-31: "why is this still so ass in latest nightly", and earlier "eg a lot of these
+// 2026-10-31: "why is this still so bad in latest nightly", and earlier "eg a lot of these
 // subtitles are bad"): one leading glyph (its own icon or its harness's mark; the spinner only on
 // a working line that shows no time, or retries), never a second kind glyph beside it; the title;
 // one muted trailing meta (what it spent, a state worth reading, its time); the chevron. No agent-type subtitle on the line (the

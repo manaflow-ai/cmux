@@ -203,8 +203,9 @@ What it needs:
   `mobile.allowIPhoneConnections`). The setting lives in the shared `~/.config/cmux-next/cmux-next.json`
   that every build reads, so a fresh tag starts with the person's choice. Only the person turns it
   on; when it is off, `review.sh` reports that as the blocker.
-- The `personal` profile in `~/.secrets/cmuxterm-dev.env` and `~/.config/cmux-next/dev-account` naming
-  it, so the tagged Mac signs in to the same account as the phone (`scripts/setup-team-dev.sh`).
+- The `personal` profile in `~/.secrets/cmuxterm-dev.env` (`scripts/setup-team-dev.sh`). `review.sh` names
+  its account to the tagged Mac at launch (`CMUX_DEV_AUTH_ACCOUNT`), so the Mac signs in to the same
+  account as the phone; no `~/.config/cmux-next/dev-account` file is needed.
 - A development profile on this Mac for each bundle (the app and its two notification
   extensions) that names each phone; the team wildcard profile covers all three. A phone no
   profile names gets a `BLOCKED: signing failed` line: register it in the team first. The phone
@@ -219,11 +220,15 @@ receipt). Their Linux tests: `python3 ios/tests/test_cnx_review.py`.
 
 ## Terminal on iPhone
 
-- **Projection** ([#49901](https://github.com/manaflow-ai/cmux/pull/49901), the default): the
+- **What ships (2026-12-04):** the app was reset to its 2026-11-22 state (#73277), which has no
+  projecting session: the phone claims its grid for every terminal it shows (Fit to Phone, Leo's
+  2026-11-30 call, #69185), and the Mac pane takes the phone's grid while the page is on screen.
+  The projection below is not in the app; the crate and its harness stay.
+- **Projection** ([#49901](https://github.com/manaflow-ai/cmux/pull/49901), not shipped now): the
   phone re-wraps the Mac's terminal text at its own width, and the Mac pane keeps its grid. The phone
   claims a size only for the exception, a full-screen app on the alternate screen, and releases it
   when the app exits. Settings → Terminal → Fit to Phone (off by default) keeps the old resize, and the
-  terminal page's menu toggles it per program. It is the default because its cell-by-cell parity
+  terminal page's menu toggles it per program. It was the default because its cell-by-cell parity
   harness is green in CI ("cargo test (terminal projection parity)", `cmux-next-terminal.yml`). The logic
   is Rust (the `cmux-terminal-projection` crate); Swift is glue. Size claims:
   [PROTOCOL.md](PROTOCOL.md), "Terminal size claims".

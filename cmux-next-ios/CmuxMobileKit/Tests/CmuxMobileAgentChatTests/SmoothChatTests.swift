@@ -35,6 +35,9 @@ import Testing
         return events
     }
 
+    /// Every finished turn's "Worked for" open (the transcript's disclosure keys `worked-…`).
+    static let allOpen: (String) -> Bool? = { $0.hasPrefix("worked-") ? true : nil }
+
     // MARK: Coalescing
 
     /// Counts changes to what it watches (re-arming after each).
@@ -146,7 +149,12 @@ import Testing
         let store = AgentChatStore(source: Silent())
         store.apply(.batch((0..<5).flatMap { Self.turn($0, edit: $0 == 4) }))
         let builder = ChatTranscriptBuilder(diffs: ChatDiffCache())
-        let ids = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false).flatMap { $0.rows.map(\.id) }
+        let closed = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false).flatMap { $0.rows.map(\.id) }
+        #expect(Set(closed).count == closed.count)
+        #expect(closed.contains("worked-u-t4") && !closed.contains("e-c4"), "the edit is under its turn's Worked for")
+        // Every Worked for open: the rows under them too.
+        let ids = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false,
+                                folds: Self.allOpen).flatMap { $0.rows.map(\.id) }
         #expect(Set(ids).count == ids.count)
         #expect(ids.first == "session-start")
         #expect(ids.contains("u-t0") && ids.contains("a-t4") && ids.contains("e-c4"))
@@ -192,15 +200,16 @@ import Testing
         store.apply(.batch((0..<3).flatMap { Self.turn($0, edit: $0 == 2) }))
         let cache = ChatDiffCache()
         let builder = ChatTranscriptBuilder(diffs: cache)
-        _ = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false)
-        // The snippet and the edited-files card: one diff each, still computing.
+        _ = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false, folds: Self.allOpen)
+        // The snippet (its turn's Worked for open) and the edited-files card: one diff each, still computing.
         #expect(cache.computations == 2)
         await cache.settle()
         for _ in 0..<20 {
-            _ = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false)
+            _ = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false, folds: Self.allOpen)
         }
         #expect(cache.computations == 2)
-        let rows = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false).last?.rows ?? []
+        let rows = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false,
+                                 folds: Self.allOpen).last?.rows ?? []
         let card = rows.first { $0.id == "f-t2" }
         let snippet = rows.first { $0.id == "e-c2" }
         guard case .editedFiles(let changes)? = card?.kind, case .edit(_, let files)? = snippet?.kind else {
