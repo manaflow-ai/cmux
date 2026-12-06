@@ -9,6 +9,7 @@
 //! - `window_history_*`
 //! - `window_keybind_*`
 //! - `window_launch_*`
+//! - `window_notification_routing_*`
 //! - `window_notifications_*`
 //! - `window_remote_*`
 //! - `window_restore_*`
@@ -52,6 +53,9 @@ use serde_json::{Value, json};
 
 use crate::ERR_INVALID;
 
+#[path = "window_rules_misc/routing_ops.rs"]
+mod routing_ops;
+
 #[path = "window_rules_misc/blueprint_ops.rs"]
 mod blueprint_ops;
 #[path = "window_rules_misc/drag_ops.rs"]
@@ -80,6 +84,7 @@ const DOMAINS: &[&[u8]] = &[
     b"window_history_",
     b"window_keybind_",
     b"window_launch_",
+    b"window_notification_routing_",
     b"window_notifications_",
     b"window_remote_",
     b"window_restore_",
@@ -548,6 +553,10 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             }
             let facts: Facts = read(request)?;
             json!({ "inSeconds": update_idle::next_check_in(facts.seconds_since_last_check, facts.interval_seconds) })
+        }
+        // A notification's press, view, approval and reply routing (the app's `NotificationCenterService` rules).
+        operation if operation.starts_with(b"window_notification_routing_") => {
+            routing_ops::respond(operation, request)?
         }
         // The drag ops (sidebar rows, docs, groups, the tab strip and the tab drag session).
         operation if drag_ops::DOMAINS.iter().any(|domain| operation.starts_with(domain)) => {

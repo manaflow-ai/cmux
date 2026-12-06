@@ -37,6 +37,7 @@ pub mod notification_keys;
 pub mod notification_notices;
 pub mod notification_policy;
 pub mod notification_rings;
+pub mod notification_routing;
 pub mod notification_settings;
 pub mod notifications;
 pub mod notifications_panel;
