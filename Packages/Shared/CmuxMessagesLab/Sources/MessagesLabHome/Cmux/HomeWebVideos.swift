@@ -66,6 +66,24 @@ final class HomeWebVideos: Sendable {
     /// The local path `source` names as spelled (its name and folder on the card); nil for a web source.
     static func localPath(_ source: String) -> String? { WebMedia.localPath(source, home: localHome) }
 
+    /// What a local video's file is now (its real path, size and modification time; "missing" when nothing is
+    /// there): an agent records to the same path again, or a recording is still being written when its reply names
+    /// it, and a new stamp reads the file again.
+    static func stamp(_ source: String) -> String {
+        guard let file = localFile(source),
+              let values = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              let size = values.fileSize, let modified = values.contentModificationDate else { return "missing" }
+        return "\(file.path)\u{0}\(size)\u{0}\(modified.timeIntervalSinceReferenceDate)"
+    }
+
+    /// The first atom of a QuickTime movie that does not begin with `ftyp` (an older or camera `.mov`), which
+    /// AVFoundation reads; ``describe(_:key:bytes:ext:poster:)`` then decides whether it has a picture.
+    static func leadingMovieAtom(_ head: Data) -> Bool {
+        let bytes = [UInt8](head.prefix(8))
+        guard bytes.count == 8, let atom = String(bytes: bytes[4 ..< 8], encoding: .ascii) else { return false }
+        return ["moov", "mdat", "wide", "free", "skip", "pnot"].contains(atom)
+    }
+
     private static func realPath(_ path: String) -> String? {
         guard let resolved = realpath(path, nil) else { return nil }
         defer { free(resolved) }
@@ -73,6 +91,9 @@ final class HomeWebVideos: Sendable {
     }
 
     struct Ready: Sendable, Equatable {
+        /// Its playback key (``attachmentRef(for:)``'s hash) and poster's name: the source's, and for a local file
+        /// also its ``stamp(_:)``, so a file recorded again shows its own poster and plays its own frames.
+        var key: String
         var file: URL
         var poster: URL
         var width: Int
@@ -100,6 +121,8 @@ final class HomeWebVideos: Sendable {
         /// Loads with no click waiting for a slot (``autoSlots``), oldest first, and how many run.
         var waiting: [String] = []
         var running = 0
+        /// Each local video's ``stamp(_:)`` when it was last read.
+        var stamps: [String: String] = [:]
         var fetch: Fetch?
         var onChange: (@MainActor @Sendable (String) -> Void)?
     }
@@ -239,6 +262,19 @@ final class HomeWebVideos: Sendable {
     }
 
     private func startIfClickFree(_ source: String) -> State {
+        if Self.isLocal(source) {
+            // A file that changed since it was read (recorded again, written to the end, put back) is read again.
+            let now = Self.stamp(source)
+            let begin: Bool = locked.withLock { s in
+                let state = s.states[source] ?? .idle
+                if state == .loading || state == .idle { return state == .idle }
+                guard s.stamps[source] != now else { return false }
+                s.states[source] = .idle
+                return true
+            }
+            if begin { start(source, click: false) }
+            return self.state(source)
+        }
         let state = self.state(source)
         guard state == .idle,
               Self.isLocal(source) || (WebMedia.clickFreeHops(source) != nil && locked.withLock({ $0.fetch != nil })) else { return state }
@@ -259,6 +295,8 @@ final class HomeWebVideos: Sendable {
                 return nil
             }
             s.states[source] = .loading
+            // A local file makes no request: it takes no slot and never waits for one.
+            if local { return .some(s.fetch) }
             // A load with no click waits for a slot; a click never waits.
             if !click, s.running >= Self.autoSlots {
                 s.waiting.append(source)
@@ -271,10 +309,10 @@ final class HomeWebVideos: Sendable {
             notify(source)
             return
         }
-        run(source, click: click, fetch: fetch)
+        run(source, click: click, slot: !local, fetch: fetch)
     }
 
-    private func run(_ source: String, click: Bool, fetch: Fetch?) {
+    private func run(_ source: String, click: Bool, slot: Bool, fetch: Fetch?) {
         // task-owner: one load per source; it ends when the video is ready or refused, and this store keeps it
         // (``settle()``) until then.
         let task = Task.detached(priority: .utility) { [self] in
@@ -282,13 +320,14 @@ final class HomeWebVideos: Sendable {
             let after: (source: String, fetch: Fetch?)? = locked.withLock { s in
                 s.states[source] = next
                 s.tasks.removeValue(forKey: source)
+                guard slot else { return nil }
                 s.running -= 1
                 guard !s.waiting.isEmpty else { return nil }
                 s.running += 1
                 return (s.waiting.removeFirst(), s.fetch)
             }
             notify(source)
-            if let after { run(after.source, click: false, fetch: after.fetch) }
+            if let after { run(after.source, click: false, slot: true, fetch: after.fetch) }
         }
         locked.withLock { s in
             // The load may have ended already (a refusing fetch): keep no finished task.
@@ -312,7 +351,7 @@ final class HomeWebVideos: Sendable {
         for ext in WebMedia.videoExtensions {
             let file = directory.appendingPathComponent(name).appendingPathExtension(ext)
             guard let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { continue }
-            if let ready = await Self.describe(file, bytes: size, ext: ext, poster: poster) { return .ready(ready) }
+            if let ready = await Self.describe(file, key: name, bytes: size, ext: ext, poster: poster) { return .ready(ready) }
         }
         let hops = click ? nil : WebMedia.clickFreeHops(source)
         let data = await fetch(url, hops, click ? WebMedia.maximumBytes : WebMedia.autoMaximumBytes,
@@ -324,7 +363,7 @@ final class HomeWebVideos: Sendable {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let file = directory.appendingPathComponent(name).appendingPathExtension(ext)
             try data.write(to: file, options: [.atomic])
-            guard let ready = await Self.describe(file, bytes: data.count, ext: ext, poster: poster)
+            guard let ready = await Self.describe(file, key: name, bytes: data.count, ext: ext, poster: poster)
             else {
                 try? FileManager.default.removeItem(at: file)
                 return .failed
@@ -337,15 +376,20 @@ final class HomeWebVideos: Sendable {
 
     /// A video file on this Mac: read where it is (no copy), only when its first bytes are a movie this Mac plays.
     private func prepareLocal(_ source: String) async -> State {
+        let stamp = Self.stamp(source)
+        locked.withLock { $0.stamps[source] = stamp }
         guard let file = Self.localFile(source),
               let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true,
               let size = values.fileSize, size > 0, let handle = try? FileHandle(forReadingFrom: file) else { return .failed }
         let head = (try? handle.read(upToCount: 12)) ?? Data()
         try? handle.close()
-        guard let ext = WebMedia.container(head), WebMedia.localVideoExtensions.contains(ext),
-              (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil,
-              let ready = await Self.describe(file, bytes: size, ext: ext,
-                                              poster: directory.appendingPathComponent(Self.name(source) + "-poster.png")) else { return .failed }
+        let named = file.pathExtension.lowercased()
+        guard let ext = WebMedia.container(head) ?? (Self.leadingMovieAtom(head) ? named : nil),
+              WebMedia.localVideoExtensions.contains(ext),
+              (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil else { return .failed }
+        let key = Self.name(source + "\u{0}" + stamp)
+        guard let ready = await Self.describe(file, key: key, bytes: size, ext: ext,
+                                              poster: directory.appendingPathComponent(key + "-poster.png")) else { return .failed }
         return .ready(ready)
     }
 
@@ -355,7 +399,7 @@ final class HomeWebVideos: Sendable {
 
     /// The video's first frame (written to `poster`), its shown size and its length; nil when it has no picture
     /// this Mac can decode.
-    private static func describe(_ file: URL, bytes: Int, ext: String, poster: URL) async -> Ready? {
+    private static func describe(_ file: URL, key: String, bytes: Int, ext: String, poster: URL) async -> Ready? {
         let asset = AVURLAsset(url: file)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let loaded = try? await track.load(.naturalSize, .preferredTransform) else { return nil }
@@ -371,7 +415,7 @@ final class HomeWebVideos: Sendable {
         CGImageDestinationAddImage(dest, frame, nil)
         guard CGImageDestinationFinalize(dest) else { return nil }
         let seconds = (try? await asset.load(.duration)).map(CMTimeGetSeconds)
-        return Ready(file: file, poster: poster, width: width, height: height,
+        return Ready(key: key, file: file, poster: poster, width: width, height: height,
                      duration: seconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }, bytes: bytes, ext: ext)
     }
 
@@ -402,7 +446,7 @@ final class HomeWebVideos: Sendable {
     /// The playback reference of a ready web video's bubble (``HomeVideo`` plays and sizes by it).
     func attachmentRef(for a: Attachment) -> AttachmentRef? {
         guard let source = Self.source(a.id), case .ready(let r) = state(source) else { return nil }
-        return AttachmentRef(hash: Self.name(source), name: a.fileName, mimeType: a.mimeType, byteCount: r.bytes,
+        return AttachmentRef(hash: r.key, name: a.fileName, mimeType: a.mimeType, byteCount: r.bytes,
                              width: r.width, height: r.height, durationMs: r.duration.map { CrashGuard.int(($0 * 1000).rounded()) })
     }
 
@@ -419,7 +463,7 @@ extension HomeWebVideos: HomeVideoSource {
     nonisolated func originalURL(for ref: AttachmentRef) async throws -> URL {
         let file = locked.withLock { s in
             s.states.lazy.compactMap { source, state -> URL? in
-                guard case .ready(let r) = state, Self.name(source) == ref.hash else { return nil }
+                guard case .ready(let r) = state, r.key == ref.hash else { return nil }
                 return r.file
             }.first
         }

@@ -10,7 +10,7 @@ extension HomeProjection {
         guard !stopped, let store = controller.store else { return }
         for item in shown where !item.isRetracted {
             let names = item.parts.contains { part in
-                if case .text(let text, _) = part { return text.contains(source) }
+                if case .text(let text, _) = part { return HomeMapping.namesVideo(text, source) }
                 return false
             }
             let id = HomeMapping.id(item, aliases: aliases)
@@ -60,8 +60,20 @@ extension HomeProjection {
     func openWebVideoCard(_ attachment: ID) -> Bool {
         guard let source = HomeWebVideos.source(attachment) else { return false }
         if let path = HomeWebVideos.localPath(source) {
-            // A file on this Mac never opens from its card: Finder shows it (it plays in its bubble once it can).
-            if webVideos.state(source) == .failed { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+            switch webVideos.state(source) {
+            // A ready one's Open in its menu opens the file itself, as an attachment's does (attachmentFile).
+            case .ready: return false
+            case .failed:
+                // Finder shows the file, or its folder when nothing is there (yet): the bubble plays it once the file
+                // changes and the reply draws again (HomeWebVideos.stamp).
+                let file = URL(fileURLWithPath: path)
+                if FileManager.default.fileExists(atPath: path) {
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                } else if FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path) {
+                    NSWorkspace.shared.activateFileViewerSelecting([file.deletingLastPathComponent()])
+                }
+            case .idle, .loading, .needsClick: break
+            }
             return true
         }
         switch webVideos.state(source) {

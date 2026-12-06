@@ -94,8 +94,10 @@ public enum WebMedia {
     // Lawrence, 2026-12-05, of the Chief pane's web videos: "like if the agent sends me a video". A video file an
     // agent names on this Mac (a recording it just made, a path, a `file://` link, a Markdown link or picture to it)
     // plays inline with no click in every chat pane: a local file is the person's own, so no site learns anything.
-    // `schemas/web-media/policy.json` `local` writes this rule down; the agent pane's host (AgentPaneReplyPaths), the
-    // Chief pane (HomeWebVideos) and the page's deny list (paths.ts) are tested against it.
+    // `schemas/web-media/policy.json` `local` writes this rule down. The Chief pane (HomeWebVideos) decides by
+    // ``localVideo(_:home:roots:)``; the agent pane's host (AgentPaneReplyPaths, which also reads the chat's own folders
+    // and relative paths) takes ``localVideoExtensions``, ``deniedFolders`` and ``isDeniedName(_:)`` from here; the
+    // page's deny list (paths.ts) is tested against the file.
 
     /// The movies AVFoundation reads, which a local video must be (WebM plays only from the web, in the page).
     public static let localVideoExtensions: Set<String> = ["mov", "mp4", "m4v"]

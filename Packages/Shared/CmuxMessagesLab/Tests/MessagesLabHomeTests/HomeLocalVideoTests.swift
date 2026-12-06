@@ -162,4 +162,61 @@ import Testing
         await videos.prepare(path)
         #expect(Self.parts(text, videos).count == before)
     }
+
+    // MARK: Review of #75427
+
+    /// "`in.mov` to `out.mp4`" is two code spans in a sentence, never one path: the line keeps its words, and files a
+    /// sentence only mentions show when they are there.
+    @Test func aLineOfTwoCodeSpansKeepsItsWords() {
+        let videos = Self.videos(Network())
+        let missing = "/tmp/cmux-home-local-video-\(UUID().uuidString)"
+        for line in ["`\(missing)/in.mov` to `\(missing)/out.mp4`", "<\(missing)/a.mp4> or <\(missing)/b.mp4>"] {
+            let parts = Self.parts("Converted:\n\(line)", videos)
+            #expect(Self.videoParts(parts).isEmpty, "\(line): \(Self.shown(parts))")
+            #expect(Self.shown(parts).count == 1, "\(line): the words stay: \(Self.shown(parts))")
+        }
+    }
+
+    /// One file however it is spelled is one video.
+    @Test func oneRecordingSpelledTwoWaysIsOneVideo() throws {
+        let path = try Self.recording()
+        let parts = Self.parts("Saved to \(path) ([open](file://\(path))).", Self.videos(Network()))
+        #expect(Self.videoParts(parts).count == 1, "\(Self.shown(parts))")
+    }
+
+    /// A recording still being written, or missing, when its reply draws plays once the file is there: the store
+    /// reads a file again when it changed (HomeWebVideos.stamp).
+    @Test func aRecordingThatArrivesLaterPlaysWhenItIsThere() async throws {
+        let folder = URL(fileURLWithPath: "/tmp", isDirectory: true).appendingPathComponent("cmux-home-local-video-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let path = folder.appendingPathComponent("late.mp4").path
+        let videos = Self.videos(Network())
+        await videos.prepare(path)
+        #expect(Self.videoParts(Self.parts(path, videos)).first?.transfer == .failed)
+        try Data(contentsOf: Self.fixture).write(to: URL(fileURLWithPath: path))
+        _ = Self.parts(path, videos)
+        await videos.settle()
+        #expect(Self.videoParts(Self.parts(path, videos)).first?.kind == "video", "the file is there now")
+    }
+
+    /// An agent that records to the same path again gets the new recording, not the first one's poster.
+    @Test func aRecordingMadeAgainIsReadAgain() async throws {
+        let path = try Self.recording()
+        let videos = Self.videos(Network())
+        await videos.prepare(path)
+        let first = try #require(Self.videoParts(Self.parts(path, videos)).first)
+        #expect(first.kind == "video")
+        try Data("no movie now".utf8).write(to: URL(fileURLWithPath: path))
+        _ = Self.parts(path, videos)
+        await videos.settle()
+        #expect(Self.videoParts(Self.parts(path, videos)).first?.transfer == .failed, "the new file is read, not the old poster kept")
+    }
+
+    /// A QuickTime movie may begin with another atom than `ftyp` (an older or camera `.mov`); AVFoundation reads it.
+    @Test func aMovieThatStartsWithAnotherAtomIsAMovie() {
+        for atom in ["moov", "mdat", "wide", "free"] {
+            #expect(HomeWebVideos.leadingMovieAtom(Data([0, 0, 0, 8]) + Data(atom.utf8) + Data(count: 4)), "\(atom)")
+        }
+        #expect(!HomeWebVideos.leadingMovieAtom(Data("<html><body>".utf8)))
+    }
 }

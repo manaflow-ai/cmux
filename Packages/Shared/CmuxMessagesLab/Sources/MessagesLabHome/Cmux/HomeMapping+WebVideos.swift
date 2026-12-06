@@ -55,7 +55,12 @@ extension HomeMapping {
                 continue
             }
             pending.append(line)
-            for source in videoLinks(in: trimmed) where seen.insert(source).inserted { after.append(source) }
+            // A file a sentence only mentions ("converted `in.mov` to `out.mp4`") shows when it is there; a line that
+            // is only the file always does (a card that shows it in Finder until it can play).
+            for source in videoLinks(in: trimmed)
+            where (HomeWebVideos.localPath(source) == nil || FileManager.default.fileExists(atPath: source)) && seen.insert(source).inserted {
+                after.append(source)
+            }
         }
         flush()
         show(after)
@@ -68,6 +73,13 @@ extension HomeMapping {
         return text.split(separator: "\n").contains { !videoLinks(in: String($0)).isEmpty }
     }
 
+    /// Whether `text` names the video `source` (its rows draw again when that video changes).
+    static func namesVideo(_ text: String, _ source: String) -> Bool {
+        if text.contains(source) { return true }
+        guard mayHoldVideo(text) else { return false }
+        return text.split(separator: "\n").contains { videoLinks(in: String($0)).contains(source) }
+    }
+
     /// A cheap first look: `text` holds a web address or a movie's extension.
     private static func mayHoldVideo(_ text: String) -> Bool {
         text.contains("https://") || [".mp4", ".mov", ".m4v"].contains { text.range(of: $0, options: .caseInsensitive) != nil }
@@ -76,8 +88,10 @@ extension HomeMapping {
     /// The video `candidate` names, as its source: a web video (``WebMedia/kind(of:)``) or a video file on this Mac
     /// that plays with no click (``HomeWebVideos/isLocal(_:)``). `picture`: it was written as a picture
     /// (`![alt](…)`), where a GitHub attachment with no extension is a screenshot, never a video.
+    /// A local video's source is its absolute path, so one file however it is spelled (`/tmp/a.mp4`,
+    /// `file:///tmp/a.mp4`, `~/…`) is one video.
     static func videoSource(_ candidate: String, picture: Bool = false) -> String? {
-        if HomeWebVideos.isLocal(candidate) { return candidate }
+        if HomeWebVideos.isLocal(candidate) { return HomeWebVideos.localPath(candidate) }
         guard WebMedia.kind(of: candidate) == .video else { return nil }
         if picture, let url = URL(string: candidate), WebMedia.isAttachment(url) { return nil }
         return candidate
@@ -88,8 +102,17 @@ extension HomeMapping {
     static func soleVideo(_ line: String) -> String? {
         var link = line
         var marked = false
-        if link.count > 2, link.hasPrefix("`"), link.hasSuffix("`") { link = String(link.dropFirst().dropLast()); marked = true }
-        if link.hasPrefix("<"), link.hasSuffix(">") { link = String(link.dropFirst().dropLast()); marked = true }
+        // One code span or one `<…>` around the whole line: "`a.mov` to `b.mp4`" is two spans, not one path.
+        if link.count > 2, link.hasPrefix("`"), link.hasSuffix("`") {
+            link = String(link.dropFirst().dropLast())
+            guard !link.contains("`") else { return nil }
+            marked = true
+        }
+        if link.hasPrefix("<"), link.hasSuffix(">") {
+            link = String(link.dropFirst().dropLast())
+            guard !link.contains("<"), !link.contains(">") else { return nil }
+            marked = true
+        }
         let picture = link.hasPrefix("![")
         if picture { link.removeFirst() }
         if let named = link.wholeMatch(of: #/\[[^\]]*\]\(<?([^()<>]+?)>?\)/#) { link = String(named.1); marked = true }
@@ -103,6 +126,8 @@ extension HomeMapping {
     /// The videos `line` names, in reading order: links and pictures to one, a `code` span or `<…>` that is only one,
     /// and bare addresses and paths. A code span with anything else in it stays code.
     static func videoLinks(in line: String) -> [String] {
+        // Most lines name no video: only a line with a web address or a movie's extension is scanned.
+        guard mayHoldVideo(line) else { return [] }
         let marks = #/`([^`]*)`|(!?)\[[^\]]*\]\(<?([^()<>]+?)>?\)|<([^<>]+)>|((?:https://|file://|~/|/)[^\s<>()\[\]"'`]+)/#
         var out: [String] = []
         for match in line.matches(of: marks) {
