@@ -855,7 +855,7 @@ pub(in crate::cli) const ACTIONS: &[ActionSpec] = &[
             req("title", "<value>", "Title"),
             req("body", "<value>", "Body"),
             opt("subtitle", "<value>", "Subtitle"),
-            opt("level", "<info|success|warning|error>", "Level"),
+            opt("level", "<info|warning|error>", "Level"),
             opt("terminal", "<term_id>", "Terminal the notification is about"),
         ],
     ),
