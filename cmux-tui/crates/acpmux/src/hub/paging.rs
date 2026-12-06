@@ -965,6 +965,33 @@ impl Hub {
         Ok(found)
     }
 
+    /// The newest `mux` record of one of `kinds` in a session's log after `after` and before
+    /// `before`, read back by kind (`server/requests/turn_opener.rs` `turn_end`: one turn's
+    /// records, from the page back to the turn's opener).
+    pub fn newest_mux_between(
+        &self,
+        id: &str,
+        after: u64,
+        before: u64,
+        kinds: &[&str],
+    ) -> Result<Option<EventRecord>> {
+        let skip =
+            |dir: &[u8], kind: &[u8]| dir != b"mux" || !kinds.iter().any(|k| k.as_bytes() == kind);
+        let mut found = None;
+        self.store.scan_back(id, after, before, &skip, &mut |rec| {
+            if rec.seq >= before
+                || rec.seq <= after
+                || rec.dir != "mux"
+                || !kinds.contains(&rec.kind.as_str())
+            {
+                return true;
+            }
+            found = Some(rec);
+            false
+        })?;
+        Ok(found)
+    }
+
     /// The newest prompts (`user_message`) of a session's log before `before`, oldest first, each
     /// cut to [`prompt_index_msg`], at most `limit` of them and about `max_bytes` of JSON (always
     /// one): the thread rail lays out a long chat's every turn from its first frame instead of

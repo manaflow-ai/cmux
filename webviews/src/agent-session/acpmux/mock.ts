@@ -901,6 +901,7 @@ export class MockAcpmuxSocket {
           // The prompt of the turn the page starts inside, read with it as acpmux does
           // (server/requests/turn_opener.rs).
           turnOpener: this.turnOpener(target, page),
+          ...this.turnEnd(target, page),
         };
       }
       case "_acpmux/archive": {
@@ -1591,6 +1592,22 @@ export class MockAcpmuxSocket {
     if (!page.hasMore || !first || first.seq <= 1 || opens(first)) return null;
     const prompts = this.page(target, { beforeSeq: first.seq, limit: 16, kinds: ["user_message"] }).events;
     return [...prompts].reverse().find(opens) ?? null;
+  }
+
+  /// The newest turn end between the page's opener and the page, for a page that holds no turn's start
+  /// or end, as acpmux names it (server/requests/turn_opener.rs `turn_end`): `{}` when unsaid.
+  private turnEnd(target: string, page: { events: EventRecord[]; hasMore: boolean }): { turnEnd?: EventRecord | null } {
+    const opener = this.turnOpener(target, page);
+    const first = page.events[0];
+    const ends = (event: EventRecord) =>
+      event.dir === "mux" && ["turn_end", "turn_result", "turn_error"].includes(event.kind);
+    const opens = (event: EventRecord) =>
+      event.dir === "mux" && event.kind === "user_message" && event.msg?.steer !== true;
+    if (!opener || !first || !page.hasMore || page.events.some((event) => opens(event) || ends(event))) return {};
+    const end = this.events
+      .filter((event) => event.sessionId === target && event.seq > opener.seq && event.seq < first.seq && ends(event))
+      .at(-1);
+    return { turnEnd: end ?? null };
   }
 
   private record(target: string, step: Step, at = Date.now()): EventRecord {

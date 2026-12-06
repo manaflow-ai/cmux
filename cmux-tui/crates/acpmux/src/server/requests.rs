@@ -3636,7 +3636,7 @@ async fn dispatch_method(
             // runtime's workers, so a hello never waits behind them (`qos::off_worker`).
             let (page, opener) = crate::qos::off_worker(|| {
                 let page = if hidden { read() } else { crate::qos::on_screen(read) }?;
-                let opener = turn_opener::turn_opener(hub, &s.id, &page);
+                let opener = turn_opener::with_end(hub, &s.id, &page);
                 anyhow::Ok((page, opener))
             })
             .map_err(|e| RpcError::internal(e.to_string()))?;
@@ -3661,7 +3661,7 @@ async fn dispatch_method(
             // moves it.
             let reader = crate::author::author(&params).ok().flatten();
             let read_through = hub.read_through(&s, crate::hub::reader_of(reader.as_ref()));
-            let mut reply = json!({"session": detail, "events": events, "hasMore": page.has_more, "lastSeq": last, "pageThrough": through, "presence": presence, "turnOpener": opener, "readThrough": read_through});
+            let mut reply = json!({"session": detail, "events": events, "hasMore": page.has_more, "lastSeq": last, "pageThrough": through, "presence": presence, "turnOpener": opener[0], "turnEnd": opener[1], "readThrough": read_through});
             // Asked `settled` and none answered: say so, and write it for the chat's next open.
             if let Some(key) = settled_key {
                 reply["settled"] = Value::Null;

@@ -7379,14 +7379,27 @@ export class AcpmuxDirectClient {
     if (!pageAfterEndedTurn(page, result?.hasMore === true, result?.session?.status === "running")) return result;
     const first = Math.min(...page.map((event) => event.seq));
     try {
-      const ends = await this.typed("_acpmux/events", {
-        sessionId,
-        beforeSeq: first,
-        limit: 1,
-        kinds: [...TURN_END_KINDS],
-      });
-      const end = records(ends?.events).at(-1);
       const opener = result?.turnOpener as EventRecord | null | undefined;
+      // acpmux names the newest end since the page's opener with the attach (`turnEnd`,
+      // server/requests/turn_opener.rs): no round trip of its own before the first frame (chatOpenTrips).
+      // Only an older acpmux, a `false` (no answer for this page), or no opener to bound it by leave it to this read.
+      const served =
+        typeof result?.turnEnd === "object" && opener && typeof opener.seq === "number"
+          ? (result.turnEnd as EventRecord | null)
+          : undefined;
+      const end =
+        served !== undefined
+          ? (served ?? undefined)
+          : records(
+              (
+                await this.typed("_acpmux/events", {
+                  sessionId,
+                  beforeSeq: first,
+                  limit: 1,
+                  kinds: [...TURN_END_KINDS],
+                })
+              )?.events,
+            ).at(-1);
       // No end since the page's turn opened: that turn never ended in the log, nothing to read.
       if (!end || (opener && typeof opener.seq === "number" && end.seq < opener.seq)) return result;
       const from =

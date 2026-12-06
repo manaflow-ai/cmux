@@ -46,6 +46,17 @@ fn a_steer_does_not_start_a_turn() {
     assert!(!starts_turn(&agent));
 }
 
+#[test]
+fn a_turn_end_closes_a_turn_and_a_prompt_does_not() {
+    for kind in ["turn_end", "turn_result", "turn_error"] {
+        assert!(ends_turn(&rec(7, kind, json!({}))));
+    }
+    assert!(!ends_turn(&rec(8, "user_message", json!({"text": "go"}))));
+    let mut agent = rec(9, "turn_end", json!({}));
+    agent.dir = "in".into();
+    assert!(!ends_turn(&agent));
+}
+
 /// Before wiring `turn_opener` to `Store::turn_offsets_before`, `PROMPTS_READ = 16` stopped after
 /// 16 steers and returned `None`, losing the turn's opening prompt on attach.
 #[test]

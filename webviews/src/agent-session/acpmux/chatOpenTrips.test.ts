@@ -132,11 +132,14 @@ test("a chat's first frame waits on the handshake and one round trip", async () 
 });
 
 /// A read of the chat's records other than the rail's prompt index (direct.ts readPromptIndex) and the
-/// open's backfill of the history under its first page (direct.ts backfillOpen, after first paint).
+/// open's backfill of the history under its first page (direct.ts backfillOpen, after first paint), nor
+/// an older acpmux's probe for the turn end before the page (direct.ts wholeEndedTurn: a current one names
+/// it with the attach, `turnEnd`, so the first test sees no read at all).
 const openerRead = (request: { method: string; params?: any }) =>
   request.method === "_acpmux/events" &&
   request.params?.promptIndex !== true &&
-  !(Array.isArray(request.params?.kinds) && request.params.kinds.includes("transcript"));
+  !(Array.isArray(request.params?.kinds) && request.params.kinds.includes("transcript")) &&
+  !(Array.isArray(request.params?.kinds) && request.params.kinds.includes("turn_end"));
 
 /// A chat whose newest page starts inside a long turn: its prompt, then more records than a page holds.
 function longTurn(socket: unknown, id: string): void {
