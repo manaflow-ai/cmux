@@ -49,7 +49,7 @@ class Handler : public CefDownloadHandler {
     if (IsWebStoreCrxURL(item->GetOriginalUrl().ToString())) return false;
     const int browser_id = browser ? browser->GetIdentifier() : 0;
     const std::string orig_url = item->GetOriginalUrl().ToString();
-    const std::string final_url = item->GetUrl().ToString();
+    const std::string final_url = item->GetURL().ToString();
     const int token = downloads().Begin(ContextOf(browser), item->GetId(), callback, browser_id);
     Emit(CMUX_SHIM_DOWNLOAD_STARTED, browser_id, token, item->GetTotalBytes(), 0,
          orig_url, suggested_name.ToString());
@@ -82,7 +82,7 @@ class Handler : public CefDownloadHandler {
     const int insecure =
         api.download_get_insecure_status ? api.download_get_insecure_status(browser_id, item->GetId()) : 0;
     const std::string orig_url = item->GetOriginalUrl().ToString();
-    const std::string final_url = item->GetUrl().ToString();
+    const std::string final_url = item->GetURL().ToString();
     const std::string changed_url = (!final_url.empty() && final_url != orig_url) ? final_url : "";
     if (downloads().NoteSecurity(token, danger, insecure, changed_url)) {
       Emit(CMUX_SHIM_DOWNLOAD_SECURITY, browser_id, token, danger, insecure,
