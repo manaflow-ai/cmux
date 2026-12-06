@@ -563,6 +563,11 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         guard let message = body as? [String: Any], let type = message["type"] as? String else { return }
         switch type {
         case "ready":
+            #if DEBUG
+            // `CMUX_MOBILE_FAULTS markdown.web=hang`: the pooled page never says it is ready (its host's
+            // plain-text fallback stays).
+            if MockFaults.mode("markdown.web") == "hang" { return }
+            #endif
             isReady = true
             failedLoads = 0
             #if DEBUG

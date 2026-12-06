@@ -310,8 +310,8 @@ final class ShellModel {
         }
         if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-no-workspaces") { store.workspaces = [] }
         // `CMUX_MOBILE_FAULTS team.data=hang`: the team's data is still on its way (a cold open from a
-        // notification before the workspaces came).
-        if mockMode, MockFaults.mode("team.data") == "hang" { store.teamDataState = .loading }
+        // notification before the workspaces came): none listed yet.
+        if mockMode, MockFaults.mode("team.data") == "hang" { store.workspaces = []; store.teamDataState = .loading }
         // `-cmux-mobile-refuse-next-create`: the next workspace the Mac makes is refused (New Task's draft comes back).
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."

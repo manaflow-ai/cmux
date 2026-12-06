@@ -921,6 +921,10 @@ struct TaskImageEncoder {
 
     @concurrent
     static func encode(_ data: Data) async -> TaskImage? {
+        #if DEBUG
+        // `CMUX_MOBILE_FAULTS task.photos=hang`: a photo that never finishes drawing (its tile spins).
+        if MockFaults.mode("task.photos") == "hang" { try? await Task.sleep(for: .seconds(24 * 3600)) }
+        #endif
         guard let image = UIImage(data: data) else { return nil }
         let size = image.size
         let scale = min(1, longSide / max(size.width, size.height, 1))
