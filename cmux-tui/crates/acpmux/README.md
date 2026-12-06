@@ -531,6 +531,12 @@ minutes.
 into the receiving chat's inbox, in a thread, and the agent hears of it as one notice at its next
 tool step; it is never a turn or a steer of its own. false puts plain sends back on the queue.
 
+`idleCensusV2` (default false; `ACPMUX_IDLE_CENSUS_V2=1` also turns it on): the idle census's
+fixes for chats it kept awake by mistake, dogfooded on our own machines before they become the
+default. It judges a wrapper or agent binary an install moved away by the path it was started as,
+and waits up to 20 s instead of 3 s for its process table and MCP configs on a loaded machine.
+Idle exit after `ACPMUX_IDLE_CHILD_SECS` (120 s) is on with or without it.
+
 `queueMaxPrompts` (default 1000) and `queueMaxBytes` (default 268435456, 256 MiB; 0 is no limit
 for either): the most prompts one chat's queue holds, and the most bytes of prompt content they
 hold. A prompt that would wait past either is refused with `queue.full` or `queue.bytes`

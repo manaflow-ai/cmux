@@ -79,6 +79,44 @@ pub(crate) struct Servers {
 /// The most the idle pass waits for the configs to be read, or for `ps`.
 pub(crate) const CENSUS_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// The most the idle pass waits for its own census: the process table (`ps -axww`), the servers
+/// its harness was given, and a retry of the configs its start could not read in time. A start
+/// waits [`CENSUS_BUDGET`]; the idle pass holds up no person, so it waits longer. On a heavily
+/// loaded Mac one `ps -axww` can take several seconds: past 3 s every census sharing that reading
+/// came back unknown ("its MCP servers or the processes under it are not known"), each of those
+/// harnesses stayed up another idle period, and the harnesses kept up kept the load up.
+pub(crate) const IDLE_CENSUS_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether the idle census's fixes are on (config `idleCensusV2`, or `ACPMUX_IDLE_CENSUS_V2=1`):
+/// [`IDLE_CENSUS_BUDGET`] for the idle pass, and a moved-away binary judged by its exec path
+/// (`agent_host::tree::identity`). Off by default while our machines dogfood them.
+static CENSUS_V2: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// [`CENSUS_V2`] as the config says now (`Hub::idle_census` sets it before each census).
+pub(crate) fn set_census_v2(config: Option<bool>) {
+    let on = config.unwrap_or(false) || env_census_v2();
+    CENSUS_V2.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the idle census's fixes are on: the config's last word, or the environment's (an
+/// agent host has no config).
+pub(crate) fn census_v2() -> bool {
+    CENSUS_V2.load(std::sync::atomic::Ordering::Relaxed) || env_census_v2()
+}
+
+fn env_census_v2() -> bool {
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENV.get_or_init(|| {
+        std::env::var("ACPMUX_IDLE_CENSUS_V2").is_ok_and(|v| matches!(v.as_str(), "1" | "true"))
+    })
+}
+
+/// The idle pass's census budget: [`IDLE_CENSUS_BUDGET`] with [`census_v2`], else
+/// [`CENSUS_BUDGET`], as before.
+pub(crate) fn idle_census_budget() -> std::time::Duration {
+    if census_v2() { IDLE_CENSUS_BUDGET } else { CENSUS_BUDGET }
+}
+
 /// Interpreters that run a server as a script (its `#!` line): `node /usr/local/bin/npx`.
 const INTERPRETERS: &[&str] =
     &["node", "nodejs", "bun", "deno", "python", "ruby", "perl", "sh", "bash", "zsh", "dash"];
@@ -175,7 +213,7 @@ impl LaunchServers {
         family: String,
         kind: crate::config::HarnessKind,
     ) -> Self {
-        Self::read_marked(launch, family, kind, Default::default()).await
+        Self::read_marked(launch, family, kind, Default::default(), CENSUS_BUDGET).await
     }
 
     /// `read`, with `running` set until its blocking task ends.
@@ -184,6 +222,7 @@ impl LaunchServers {
         family: String,
         kind: crate::config::HarnessKind,
         running: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        budget: std::time::Duration,
     ) -> Self {
         running.store(true, std::sync::atomic::Ordering::Release);
         let marker = ReadRunning(running.clone());
@@ -195,7 +234,7 @@ impl LaunchServers {
             let _marker = marker;
             resolved(from_launch(&family, &launch), &at, &launch.cwd)
         });
-        match tokio::time::timeout(CENSUS_BUDGET, read).await {
+        match tokio::time::timeout(budget, read).await {
             Ok(Ok(servers)) => Self::Known { servers, path, cwd },
             _ => Self::Unknown(Box::new(retry)),
         }
@@ -216,7 +255,10 @@ impl LaunchServers {
             return None;
         }
         let running = read.running.clone();
-        match Self::read_marked(&read.launch, read.family.clone(), read.kind, running).await {
+        // The idle pass waits on nobody: the same read gets the idle census's budget. With a
+        // start's 3 s, a loaded Mac missed it at every pass and the harness never slept.
+        let (launch, family) = (&read.launch, read.family.clone());
+        match Self::read_marked(launch, family, read.kind, running, idle_census_budget()).await {
             known @ Self::Known { .. } => Some(known),
             Self::Unknown(_) => None,
         }

@@ -1748,6 +1748,14 @@ pub struct Config {
     /// gone or not busy. Default 21600000 (6 h); 0 turns it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalled_turn_end_ms: Option<u64>,
+    /// `idleCensusV2`: the idle census's fixes for chats it wrongly kept awake, off by default
+    /// while our own machines dogfood them (`sidecar_census::census_v2`): it judges a wrapper or
+    /// agent binary an install moved away by the path it was started as, and it waits
+    /// `IDLE_CENSUS_BUDGET` (20 s), not 3 s, for its process table and MCP configs on a loaded
+    /// machine. `ACPMUX_IDLE_CENSUS_V2=1` turns it on too. Idle exit itself (`ACPMUX_IDLE_CHILD_SECS`,
+    /// 120 s) is on either way.
+    #[serde(rename = "idleCensusV2", default, skip_serializing_if = "Option::is_none")]
+    pub idle_census_v2: Option<bool>,
     /// `queueMaxPrompts`: the most prompts one chat holds waiting for their turn (`hub/queue.rs`).
     /// One more is refused with `queue.full` before anything is copied or written, so a client
     /// that sends faster than the agent runs cannot grow the queue, its log and every later

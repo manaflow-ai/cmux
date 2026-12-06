@@ -351,9 +351,50 @@ pub struct Identity {
 }
 
 /// [`exe`], [`argv`] and [`cwd`] of `pid`; `None` when the executable or argv cannot be read.
-#[cfg(unix)]
+/// The executable is the one the census judges by ([`census_exe`]): the path the process was
+/// started as, once an install moved the running file away from it.
+/// Off `idleCensusV2` (`sidecar_census::census_v2`), as before: the running file.
+#[cfg(target_os = "macos")]
+pub fn identity(pid: u32) -> Option<Identity> {
+    if !crate::sidecar_census::census_v2() {
+        return Some(Identity { exe: exe(pid)?, argv: argv(pid)?, cwd: cwd(pid) });
+    }
+    let args = procargs2(pid)?;
+    let running = exe(pid)?;
+    let exe = census_exe(running, procargs2_exec_path(&args), |p| std::fs::canonicalize(p).ok());
+    Some(Identity { exe, argv: procargs2_argv(&args)?, cwd: cwd(pid) })
+}
+
+/// [`exe`], [`argv`] and [`cwd`] of `pid`; `None` when the executable or argv cannot be read.
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn identity(pid: u32) -> Option<Identity> {
     Some(Identity { exe: exe(pid)?, argv: argv(pid)?, cwd: cwd(pid) })
+}
+
+/// The program the idle census judges a process by: `running`, the file `proc_pidpath` names,
+/// unless `exec`, the path the kernel recorded at its exec (`KERN_PROCARGS2`, which `exec -a` and
+/// `process.title` leave alone), now names another file. `proc_pidpath` follows the running file,
+/// not its path: an install that moves the old binary away (`sr2` to `sr2.prev`) makes it name
+/// `sr2.prev`, and it keeps that name once `sr2.prev` holds a newer copy and the running file is
+/// gone. A Claude update moves `~/.local/bin/claude` on to a new version the same way. The
+/// wrapper harness (`sr2 claude2 ...`) was then no wrapper (`sidecar_census.rs` `wrapper`), its
+/// own `claude` counted as unknown work, and the idle chat stayed resident for hours (2026-12-05).
+/// [`exe`] itself stays the running file: a replaced binary is what `stale_host_respawn.rs`
+/// looks for.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn census_exe(
+    running: std::path::PathBuf,
+    exec: Option<std::path::PathBuf>,
+    canonical: impl Fn(&std::path::Path) -> Option<std::path::PathBuf>,
+) -> std::path::PathBuf {
+    let Some(exec) = exec else { return running };
+    match (canonical(&running), canonical(&exec)) {
+        (Some(r), Some(e)) if r == e => running,
+        // The path it was started as holds another file now: the running one was moved away.
+        (_, Some(_)) => exec,
+        // Nothing is at its exec path any more: the file it runs.
+        (_, None) => running,
+    }
 }
 
 /// The exec path in a `KERN_PROCARGS2` answer (the path the process was exec'd as); `None` when
