@@ -29,6 +29,7 @@ Run with --check to fail when an output is out of date or an SVG breaks the rule
 """
 import argparse
 import importlib.util
+import tomllib
 import json
 import math
 import re
@@ -343,10 +344,11 @@ def check_harness_profiles(agents, lookup, directory=HARNESSES):
         for key in [agent["id"], *agent["aliases"]]:
             by_id[key.lower()] = agent
     for path in sorted(directory.glob("*.toml")):
-        # Top-level keys only: the first `[table]` header ends them.
-        text = re.split(r"^\[", path.read_text(), maxsplit=1, flags=re.M)[0]
         where = path.relative_to(REPO) if path.is_relative_to(REPO) else path
-        fields = dict(re.findall(r'^(id|icon)\s*=\s*"([^"]*)"', text, re.M))
+        try:
+            fields = tomllib.loads(path.read_text())
+        except tomllib.TOMLDecodeError as error:
+            raise SourceError(f"{where}: {error}")
         hid = fields.get("id", path.stem)
         agent = by_id.get(hid.lower())
         if agent is None:
@@ -386,7 +388,7 @@ def swift_member(bid):
 
 
 def swift(brands, agents, lookup, cases):
-    lines = [f"// {HEADER}", "// swiftlint:disable all", "", "extension AgentBrandID {"]
+    lines = [f"// {HEADER}", "// swiftlint:disable all", "", "import Foundation", "", "extension AgentBrandID {"]
     lines.append("    /// Every brand with a mark, in manifest order.")
     lines.append("    public static let allCases: [AgentBrandID] = [" + ", ".join("." + swift_member(b["id"]) for b in brands) + "]")
     for b in brands:
@@ -428,7 +430,9 @@ def swift(brands, agents, lookup, cases):
         if glows:
             lines.append("            glows: [")
             for g in glows:
-                lines.append(f"                AgentBrandGlow(d: {swift_str(g['d'])}, color: 0x{g['color'][1:]}, blur: {swift_num(g['blur'])}),")
+                region = ", ".join(f"{k}: {swift_num(v)}" for k, v in zip(("x", "y", "width", "height"), g["region"]))
+                lines.append(f"                AgentBrandGlow(d: {swift_str(g['d'])}, color: 0x{g['color'][1:]}, blur: {swift_num(g['blur'])}, "
+                             f"region: CGRect({region})),")
             lines.append("            ],")
         else:
             lines.append("            glows: [],")

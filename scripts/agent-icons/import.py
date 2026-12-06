@@ -214,6 +214,8 @@ def build_glows(recipe, view_box, cache):
     root = ET.fromstring(fetch(recipe["fetch"], cache))
     precision = recipe.get("precision", 2)
     filters = {f.get("id"): f for f in root.iter(GLOW_SVG_NS + "filter")}
+    if any(g.get("transform") for g in root.iter(GLOW_SVG_NS + "g")):
+        raise ValueError("a <g transform> in the color file: fold group transforms in before importing")
     defs, body = [], []
     for group in root.iter(GLOW_SVG_NS + "g"):
         ref = re.fullmatch(r"url\(#(.+)\)", group.get("filter") or "")
@@ -221,7 +223,11 @@ def build_glows(recipe, view_box, cache):
             continue
         source = filters[ref.group(1)]
         blur = source.find(GLOW_SVG_NS + "feGaussianBlur")
-        (shape,) = list(group)
+        shapes = list(group)
+        # Only the shape's own transform is folded in: refuse a layout this importer would misplace.
+        if len(shapes) != 1 or group.get("transform") or len(source) != 1:
+            raise ValueError(f"<g filter={group.get('filter')}>: expected one shape, no group transform, one feGaussianBlur")
+        (shape,) = shapes
         fid = f"g{len(defs)}"
         region = " ".join(f'{k}="{round(float(source.get(k)), precision):g}"' for k in ("x", "y", "width", "height"))
         defs.append(f'<filter id="{fid}" {region} filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">'

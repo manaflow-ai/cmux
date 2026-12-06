@@ -198,19 +198,19 @@ public struct AgentBrandRenderer {
         let device = context.userSpaceToDeviceSpaceTransform
         let scale = max(hypot(device.a, device.b), hypot(device.c, device.d))
         guard scale.isFinite, scale > 0, let layer = AgentBrandGlowLayer.image(for: spec, box: box, pixelsPerUnit: scale) else { return }
-        context.saveGState()
-        defer { context.restoreGState() }
-        let clip = CGMutablePath()
+        // Each filled path clips with its own fill rule, so an even-odd mark's holes stay clear.
         for item in spec.paths where item.strokeWidth == nil {
-            if let path = path(item.d) { clip.addPath(path) }
+            guard let path = path(item.d) else { continue }
+            context.saveGState()
+            context.addPath(path)
+            context.clip(using: item.evenOdd ? .evenOdd : .winding)
+            // `layer.rect` is in view-box units, y down; a CGImage draws with its first row at the rect's max y
+            // in a y-up space, so flip about the rect (every mark's view box runs y down).
+            context.translateBy(x: 0, y: layer.rect.minY + layer.rect.maxY)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(layer.image, in: layer.rect)
+            context.restoreGState()
         }
-        context.addPath(clip)
-        context.clip()
-        // `layer.rect` is in view-box units, y down; a CGImage draws with its first row at the rect's max y
-        // in a y-up space, so flip about the rect when the view box runs y down (every mark's does).
-        context.translateBy(x: 0, y: layer.rect.minY + layer.rect.maxY)
-        context.scaleBy(x: 1, y: -1)
-        context.draw(layer.image, in: layer.rect)
     }
 }
 
@@ -257,7 +257,11 @@ enum AgentBrandGlowLayer {
             shape.restoreGState()
             blur(shape, sigma: glow.blur * pixelsPerUnit)
             guard let blurred = shape.makeImage() else { continue }
+            // The owner's filter region bounds the blurred shape, as feGaussianBlur's does on the web.
+            accumulated.saveGState()
+            accumulated.clip(to: glow.region.applying(place))
             accumulated.draw(blurred, in: CGRect(x: 0, y: 0, width: width, height: height))
+            accumulated.restoreGState()
         }
         guard let image = accumulated.makeImage() else { return nil }
         let unitPad = pad / pixelsPerUnit
@@ -289,6 +293,5 @@ enum AgentBrandGlowLayer {
         memcpy(data, scratch, rowBytes * context.height)
         #endif
     }
-}
 }
 #endif

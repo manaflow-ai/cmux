@@ -340,7 +340,7 @@ function BrandMark({ agent, size = 16, label, onDark, reserve, fallback, tint }:
             <clipPath id={`${gradientId}-clip`}>
               {spec.paths.map((path, index) =>
                 path.strokeWidth ? null : (
-                  <path key={index} d={path.d} fillRule={path.evenOdd ? "evenodd" : undefined} />
+                  <path key={index} d={path.d} clipRule={path.evenOdd ? "evenodd" : undefined} />
                 ),
               )}
             </clipPath>

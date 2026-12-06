@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// A brand that has a mark in design/agent-icons, such as `.claude` or `.openai`.
 /// Codex and ChatGPT share `.openai`; `AgentBrandCatalog.brand(for:)` maps any agent,
@@ -82,10 +85,13 @@ public struct AgentBrandGlow: Hashable, Sendable {
     public let color: UInt32
     /// The Gaussian blur's standard deviation, in view-box units.
     public let blur: Double
-    public init(d: String, color: UInt32, blur: Double) {
+    /// The owner's filter region, in view-box units: the blurred shape is cut off outside it.
+    public let region: CGRect
+    public init(d: String, color: UInt32, blur: Double, region: CGRect) {
         self.d = d
         self.color = color
         self.blur = blur
+        self.region = region
     }
 }
 
