@@ -39,6 +39,8 @@ extension DevSwitches {
         .tabsQuickSlideLanding,
         .featuresVoice,
         .browserKeybar,
+        .chatList,
+        .chatPace,
         .perfMonitor,
         .workspacesFirstList,
         .workspacesPaging,
