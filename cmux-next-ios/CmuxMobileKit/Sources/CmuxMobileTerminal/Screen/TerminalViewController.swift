@@ -572,19 +572,21 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // UI tests read every page's dock as it is laid out (`-cmux-dock-probe`, TerminalTabDockUITests).
         TerminalDockProbe.register(self)
         #endif
-        // The bottom soft edge follows the dock like a system toolbar, through a shelf behind the
-        // dock's rows over the same rect (BottomEdgeShelf), never the dock itself: glass in a scroll
-        // edge container takes the edge's own glass style, which on iOS 26 drew a draft taller than
-        // about 70 pt lighter with a bright rim (ComposerTallRimUITests).
-        let edgeShelf = BottomEdgeShelf(scrollView: scrollView)
-        edgeShelf.translatesAutoresizingMaskIntoConstraints = false
-        bottomStack.insertSubview(edgeShelf, at: 0)
-        NSLayoutConstraint.activate([
-            edgeShelf.topAnchor.constraint(equalTo: bottomStack.topAnchor),
-            edgeShelf.bottomAnchor.constraint(equalTo: bottomStack.bottomAnchor),
-            edgeShelf.leadingAnchor.constraint(equalTo: bottomStack.leadingAnchor),
-            edgeShelf.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor),
-        ])
+        // The bottom soft edge follows the dock like a system toolbar. On iOS 26 through a shelf
+        // behind the dock's rows over the same rect (BottomEdgeShelf), not the dock: glass in a scroll
+        // edge container takes the edge's own glass style, which there drew a draft taller than about
+        // 70 pt lighter with a bright rim (ComposerTallRimUITests). On iOS 27 the dock is the
+        // container (BottomEdgeShelf.isNeeded).
+        if let edgeShelf = BottomEdgeShelf.bottomEdge(following: bottomStack, of: scrollView) {
+            edgeShelf.translatesAutoresizingMaskIntoConstraints = false
+            bottomStack.insertSubview(edgeShelf, at: 0)
+            NSLayoutConstraint.activate([
+                edgeShelf.topAnchor.constraint(equalTo: bottomStack.topAnchor),
+                edgeShelf.bottomAnchor.constraint(equalTo: bottomStack.bottomAnchor),
+                edgeShelf.leadingAnchor.constraint(equalTo: bottomStack.leadingAnchor),
+                edgeShelf.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor),
+            ])
+        }
 
         // The joystick's thumb while dragged, above the key bar's clip.
         let thumb = UIHostingController(rootView: JoystickThumbOverlay(engine: model.joystickEngine))
