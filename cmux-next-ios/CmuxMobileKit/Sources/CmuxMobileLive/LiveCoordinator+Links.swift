@@ -1151,6 +1151,10 @@ extension LiveCoordinator {
             session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation))
             chiefLive = true
             chiefStatus = nil
+            #if DEBUG
+            // `CMUX_MOBILE_CHIEF_OPEN_BENCH=N` (scripts/chief-open-bench.sh): time Chief's open over this link.
+            ChiefOpenBench.startIfAsked(link: link)
+            #endif
         } catch {
             // An older hostd without the `chief` service closes it as unknown.
             let reason = LinkController.reason(error)
