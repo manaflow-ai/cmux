@@ -82,6 +82,7 @@
 .github/workflows/billing-nightly.yml
 .github/workflows/billing.yml
 .github/workflows/cas-replay.yml
+.github/workflows/changed-tests.yml
 .github/workflows/chief-evals.yml
 .github/workflows/ci-cloud-overflow-probe.yml
 .github/workflows/ci-compile-attribution.yml
