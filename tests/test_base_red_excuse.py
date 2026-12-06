@@ -1340,7 +1340,8 @@ class GlaedaKeptLog(unittest.TestCase):
         "ios_kit_base_red.py": "not switched yet: follow-up to the glaeda job-log cache",
         "nightly_next_retry_exhausted.py": "not switched yet: follow-up to the glaeda job-log cache",
         "post_merge_batch.py": "not switched yet: follow-up to the glaeda job-log cache",
-        "nightly_status.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "nightly_status.py": "not switched yet (a50157a006 reads a failed nightly job's log): follow-up to the "
+                             "glaeda job-log cache",
     }
 
     def test_every_job_log_reader_asks_glaeda_gh_first(self):
@@ -20176,7 +20177,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
-            "cmux-next-size-budget.yml"),
+            "cmux-next-size-budget.yml",
+            # The workflow start lint outside pr-router (scripts/ci/workflow_start_lint.py): red only on a finding the
+            # change adds over its base.
+            "workflow-file-lint.yml"),
     }
 
     @classmethod
@@ -20214,11 +20218,19 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
         self.assertEqual(excuse.GUARD_JOBS, frozenset(excuse.derive_guard_jobs()["jobs"]))
 
     def test_every_pull_request_workflow_is_classified(self):
-        listed = [file for files in self.NOT_GUARD_WORKFLOWS.values() for file in files]
+        # A set: two pull requests that classify the same new workflow merge cleanly and are both right, so a
+        # repeat is no red (cmux#72666 and #73055 both listed agent-turn-cloud.yml and turned the base red). What
+        # can drift is checked below, every mismatch in one run: a stale entry (removed), a missing one
+        # (unclassified), a contradiction (conflicting), and one workflow under two reasons (two_reasons).
+        listed = {file for files in self.NOT_GUARD_WORKFLOWS.values() for file in files}
         guard = set(excuse.GUARD_WORKFLOWS) | {file for file, _ in excuse.GUARD_JOB_IDS}
-        # Report every mismatch in one run: a duplicate must not hide unclassified workflows after a base merge.
-        with self.subTest(check="duplicates"):
-            self.assertEqual(len(listed), len(set(listed)), "a workflow is listed twice")
+        with self.subTest(check="two_reasons"):
+            reasons = {}
+            for reason, files in self.NOT_GUARD_WORKFLOWS.items():
+                for file in set(files):
+                    reasons.setdefault(file, []).append(reason)
+            self.assertEqual({file: why for file, why in reasons.items() if len(why) > 1}, {},
+                             "a workflow is classified under two reasons: keep one")
         with self.subTest(check="unclassified"):
             self.assertEqual(sorted(self.pull_request_workflows() - guard - set(listed)), [],
                              "a workflow that runs on pull requests is neither in excuse.GUARD_WORKFLOWS nor "

@@ -6972,7 +6972,10 @@ PACKAGE_JOBS = {
                   "schemas/sidebar-hover-card-rules/vectors.json", "schemas/sidebar-item-info/vectors.json",
                   "schemas/sidebar-layout-engine/vectors.json", "schemas/sidebar-layout-fold/vectors.json",
                   "schemas/sidebar-region-layout/vectors.json", "schemas/sidebar-row-rules/vectors.json",
-                  "schemas/window-registry-store/vectors.json", "schemas/window-registry/vectors.json")
+                  "schemas/window-registry-store/vectors.json", "schemas/window-registry/vectors.json",
+                  # acpmux's one protected-folder list (1b810efc44), which a crate the kit reaches now
+                  # include_str!s (2026-12-06: test_the_declared_reads_cover_the_tree failed on it at feat-cmux-next)
+                  "cmux-tui/crates/acpmux/data/protected-folders.json")
     },
 }
 SWIFT_PATH_PACKAGE = re.compile(r'\.package\s*\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')
