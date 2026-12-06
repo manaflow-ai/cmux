@@ -90,7 +90,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-GIT_COW_VERSION = "2026.11.28"
+GIT_COW_VERSION = "2026.12.06"
 LANDING_REFS = ("origin/feat-cmux-next", "origin/main")
 DEFAULT_BASES = ("origin/feat-cmux-next", "HEAD")
 # The seed moves to the commit asked for once this many files differ.
@@ -104,6 +104,7 @@ REFUSED_EXTENSIONS = (b"link", b"sdir")
 CLONE_NOFOLLOW = 0x0001
 F_LOG2PHYS = 49  # <sys/fcntl.h>
 GITLINK_MODE = 0o160000
+CE_SKIP_WORKTREE = 0x4000
 
 
 # ---------------------------------------------------------------- utilities
@@ -501,6 +502,11 @@ def resolve_commit(repo: Path, commit: Optional[str]) -> str:
     raise GitError(f"no such commit: {commit or ' or '.join(DEFAULT_BASES)}")
 
 
+def _sparse_rules(worktree: Path) -> Optional[bytes]:
+    sparse = git_dir(worktree) / "info" / "sparse-checkout"
+    return sparse.read_bytes() if sparse.is_file() else None
+
+
 def clone_from_seed(seed: Seed, dest: Path, oid_size: int) -> Tuple[str, int]:
     """Fill `dest` (a worktree made with --no-checkout) with clones of the seed's
     files, and write its index: the seed's entries with the clones' stat data.
@@ -508,6 +514,8 @@ def clone_from_seed(seed: Seed, dest: Path, oid_size: int) -> Tuple[str, int]:
     shared, so the seed does not move meanwhile."""
     with FileLock(seed.lock_path, exclusive=False):
         seed_commit = seed.commit()
+        if _sparse_rules(seed.root) != _sparse_rules(dest):
+            raise ValueError("sparse-checkout rules differ from the seed")
         seed_index = read_index(git_dir(seed.root) / "index", oid_size)
         check_index_rewritable(seed_index, seed.root)
         made: List[Path] = []
@@ -527,7 +535,8 @@ def clone_from_seed(seed: Seed, dest: Path, oid_size: int) -> Tuple[str, int]:
             raise
     entries = []
     for entry in seed_index.entries:
-        if entry.mode == GITLINK_MODE or entry.flags & 0x8000:  # submodule or assume-valid: as the seed has it
+        # Submodule, assume-valid, or sparse-checkout skip-worktree (not on disk): keep as the seed has it.
+        if entry.mode == GITLINK_MODE or entry.flags & 0x8000 or entry.extended & CE_SKIP_WORKTREE:
             entries.append(entry)
             continue
         # A file the clean seed lacks raises: the caller checks out instead.
@@ -772,7 +781,7 @@ def _dedupe_entries(worktree: Path, seed: Seed, seed_entries: Dict[bytes, IndexE
         seed_entry = seed_entries.get(entry.path)
         mode = entry.mode
         if (seed_entry is None or entry.stage != 0 or mode & 0o170000 != 0o100000
-                or entry.flags & 0x8000 or entry.extended & 0x4000
+                or entry.flags & 0x8000 or entry.extended & CE_SKIP_WORKTREE
                 or seed_entry.oid != entry.oid or seed_entry.mode != mode or entry.stat[9] == 0):
             continue
         file_path = worktree / os.fsdecode(entry.path)
