@@ -46,7 +46,7 @@ REGISTERED = frozenset({
 })
 
 UNREGISTERED = frozenset({
-    "classic-migration-staging.yml", "signer-key-handoff.yml", "cmux-mobile-link-stats.yml", "cmux-next-fast-tier-batch.yml",
+    "classic-migration-staging.yml", "cmux-mobile-link-stats.yml", "cmux-next-fast-tier-batch.yml",
     "cmux-next-pr-pipeline-ios-batch.yml", "cmux-next-pr-pipeline-linux-batch.yml",
     "cmux-next-pr-pipeline-mac-batch.yml", "cmux-next-tooling-tests-batch.yml",
     "cmux-web-layer-fork.yml", "internal-token-staging.yml",
