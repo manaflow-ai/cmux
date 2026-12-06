@@ -324,10 +324,9 @@ UNRESCUED_WORKFLOW_PATHS = {
         "declared macos_26 pool, or the owned side label only while CI_BLACKSMITH_MACOS is off (note-350), so a "
         "stuck or refused job ends at its 90-minute timeout and the dispatcher re-dispatches it",
     ".github/workflows/first-user-journey-ios.yml":
-        "feat-cmux-next only (main's copy only dispatches it), nightly and manual, no pull request: the walk takes "
-        "the screenshots lane's pick (an owned simulator mini when CI_IOS_OWNED allows) on attempt 1 and "
-        "retry_runs_on (Blacksmith macOS) from attempt 2, so a stuck or refused job ends at its 75-minute timeout "
-        "and the next night's run or a person's re-run takes Blacksmith",
+        "feat-cmux-next only (main's copy only dispatches it), nightly and manual, no pull request: the walk asks "
+        "the CI controller for its own per-run grant label (cmux-<run>-<attempt>-mac with one simulator), which no "
+        "standing runner carries, so the controller's label bound (hq sched labels.go) re-runs a walk no Mac took",
     ".github/workflows/ios-reliability-matrix.yml":
         "feat-cmux-next only, with no copy on main to list in SIDE_WORKFLOW_PATHS yet: its phone cells take the kit "
         "lane's pick (an owned simulator mini) on attempt 1 and Blacksmith macOS 26 from attempt 2, so a stuck or "
