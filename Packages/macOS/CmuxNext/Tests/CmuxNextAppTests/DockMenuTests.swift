@@ -87,6 +87,104 @@ struct DockMenuTests {
         func dockMenuRefuse(_ reason: String) {}
     }
 
+    /// The rows the one-pass build keeps are the ones a filter and sort of every lane listed (the build before
+    /// hq#43384), over random lanes, ties, read, archived, snoozed and hidden chats.
+    @Test func theOnePassBuildListsWhatASortOfEveryLaneListed() {
+        var random = SystemRandomNumberGenerator()
+        for round in 0..<200 {
+            let count = Int.random(in: 0...60, using: &random)
+            let lanes = (0..<count).map { index in
+                Self.lane("r\(round)-\(index)", updated: TimeInterval(Int.random(in: 0...20, using: &random)),
+                          unread: Bool.random(using: &random), hidden: Int.random(in: 0..<8, using: &random) == 0)
+            }
+            var marks = AgentPriorityMarks.State()
+            for lane in lanes where Int.random(in: 0..<6, using: &random) == 0 { marks.read[lane.id] = AgentPriorityMarks.stamp(lane) }
+            for lane in lanes where Int.random(in: 0..<8, using: &random) == 0 { marks.archived.insert(lane.id) }
+            for lane in lanes where Int.random(in: 0..<8, using: &random) == 0 {
+                marks.snoozed[lane.id] = .init(stamp: AgentPriorityMarks.stamp(lane), until: Date(timeIntervalSince1970: 1000))
+            }
+            let (shown, more) = (Int.random(in: 0...4, using: &random), Int.random(in: 0...6, using: &random))
+            let now = Date(timeIntervalSince1970: 100)
+            #expect(DockMenuChats.make(lanes: lanes.shuffled(using: &random), marks: marks, now: now, shown: shown, more: more)
+                == Self.sortedBuild(lanes, marks: marks, now: now, shown: shown, more: more))
+        }
+    }
+
+    /// The build before hq#43384: every lane filtered and sorted.
+    static func sortedBuild(_ lanes: [AgentActivityLane], marks: AgentPriorityMarks.State, now: Date, shown: Int, more: Int) -> DockMenuChats {
+        let listed = lanes.filter { lane in
+            guard !lane.sidebarRequiresOpen, !marks.archived.contains(lane.id) else { return false }
+            return !marks.isSnoozed(lane.id, stamp: AgentPriorityMarks.stamp(lane), now: now)
+        }.sorted(by: DockMenuChats.newerFirst)
+        guard let first = listed.first else { return .empty }
+        let chat = { (lane: AgentActivityLane) in DockMenuChats.Chat(id: lane.id, title: DockMenuChats.title(lane.title.isEmpty ? lane.name : lane.title)) }
+        let unreadLanes = listed.filter { $0.unread && marks.read[$0.id] != AgentPriorityMarks.stamp($0) }
+        let unread = unreadLanes.prefix(shown).map(chat)
+        let shownUnread = Set(unread.map(\.id))
+        let recentLanes = listed.dropFirst().filter { !shownUnread.contains($0.id) }
+        return DockMenuChats(last: chat(first), unread: Array(unread), unreadMore: unreadLanes.dropFirst(shown).prefix(more).map(chat),
+                             recent: recentLanes.prefix(shown).map(chat), recentMore: recentLanes.dropFirst(shown).prefix(more).map(chat))
+    }
+
+    /// The store's probe: a write copies the map only while a reader keeps it.
+    @Test func aLaneStoreCountsTheWritesThatCopyTheMapForAReaderThatKeptIt() {
+        let store = AgentLaneStore()
+        store.lanes = ["a": Self.lane("a", updated: 1), "b": Self.lane("b", updated: 1)]
+        store.set("a", Self.lane("a", updated: 2))
+        #expect(store.sharedCopies == 0)
+        let kept = store.lanes
+        store.set("a", Self.lane("a", updated: 3))
+        #expect(store.sharedCopies == 1)
+        #expect(kept["a"]?.updatedAt == Date(timeIntervalSince1970: 2))
+        store.set("a", Self.lane("a", updated: 4))
+        #expect(store.sharedCopies == 1)
+    }
+
+    /// hq#43384 (hang-watch 6d9d678297): the Dock menu handed a copy of the whole lane map to a detached build, so
+    /// while that build ran, the feed's next `AgentLaneStore.set` copied every lane on the main thread (2.1 and 2.2 s
+    /// on Leo's Mac, waiting on page faults). Agents stream steps while the Dock rebuilds: no write may copy the map.
+    @Test func theDockMenuNeverKeepsTheLanesMapSoAgentStepsWriteInPlace() async throws {
+        let count = 20_000
+        let store = AgentLaneStore()
+        store.lanes = Dictionary(uniqueKeysWithValues: (0..<count).map { ("s\($0)", Self.lane("s\($0)", updated: TimeInterval($0))) })
+        let clock = ContinuousClock()
+        // What one shared write costs at this size: the copy the hang sampled.
+        let kept = store.lanes
+        var started = clock.now
+        store.set("s0", Self.lane("s0", updated: 0.5))
+        let sharedWrite = clock.now - started
+        #expect(kept.count == count)
+        let probeCopies = store.sharedCopies
+        // What the Dock's build costs on the main thread now, at this size.
+        started = clock.now
+        _ = DockMenuChats.make(lanes: store.lanes.values, marks: .init())
+        let build = clock.now - started
+
+        let controller = DockMenuController(lanes: store, marks: AgentPriorityMarks(defaults: nil), host: Host(), throttle: .zero)
+        controller.start()
+        var inWrites = Duration.zero, slowest = Duration.zero
+        let writes = 200
+        var lastID = ""
+        for step in 0..<writes {
+            lastID = "s\((step * 97) % count)"
+            started = clock.now
+            store.set(lastID, Self.lane(lastID, updated: TimeInterval(count + step)))
+            let took = clock.now - started
+            inWrites += took
+            slowest = max(slowest, took)
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        let deadline = clock.now + .seconds(20)
+        while controller.chats.last?.id != lastID, clock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        controller.stop()
+        let copies = store.sharedCopies - probeCopies
+        print("dock-lane-copy: lanes=\(count) writes=\(writes) sharedCopies=\(copies) writesTotal=\(inWrites) slowestWrite=\(slowest) "
+            + "oneSharedWrite=\(sharedWrite) dockBuildOnMain=\(build)")
+        #expect(probeCopies == 1)
+        #expect(controller.chats.last?.id == lastID)
+        #expect(copies == 0)
+    }
+
     @Test func theMenuIsBuiltFromCachedRowsWithoutCallingTheHost() {
         let host = Host()
         let controller = DockMenuController(lanes: AgentLaneStore(), marks: AgentPriorityMarks(defaults: nil), host: host)
