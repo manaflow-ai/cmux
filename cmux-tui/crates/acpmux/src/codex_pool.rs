@@ -110,11 +110,6 @@ const RESUME_WAIT: Duration = Duration::from_secs(30);
 mod rejoin;
 pub use rejoin::{INTERRUPTED, Rejoin, UNANSWERED};
 #[cfg(unix)]
-#[path = "codex_pool_exec.rs"]
-mod exec;
-#[cfg(unix)]
-use exec::exec_own;
-#[cfg(unix)]
 #[path = "codex_pool_server_exit.rs"]
 mod server_exit;
 #[cfg(unix)]
@@ -774,6 +769,13 @@ pub fn take_seat(home: &Path, uid: u32, key: &str, chat: Option<&str>) -> Result
 pub fn take_seat(_home: &Path, _uid: u32, _key: &str, _chat: Option<&str>) -> Result<Seat> {
     Err(crate::platform::unsupported("the shared Codex app-server"))
 }
+
+/// The chat's own `codex app-server` in this process's place ([`exec::exec_own`]).
+#[cfg(unix)]
+#[path = "codex_pool_exec.rs"]
+mod exec;
+#[cfg(unix)]
+use exec::exec_own;
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>;
 
