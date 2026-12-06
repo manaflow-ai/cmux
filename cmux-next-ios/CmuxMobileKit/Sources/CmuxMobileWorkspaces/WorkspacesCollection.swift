@@ -169,6 +169,9 @@ struct WorkspacesCollection: UIViewRepresentable {
             view.contentInset.bottom = bottomRoom
             view.verticalScrollIndicatorInsets.bottom = bottomRoom
         }
+        // The connection banner's slot over the list's top (`cmuxMobileBanner`): the list runs
+        // under the bars, so the banner's SwiftUI safe-area inset never reaches it (T40).
+        context.coordinator.setBannerInset(context.environment.cmuxMobileBannerInset)
     }
 }
 
@@ -638,6 +641,14 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     // MARK: Updates
+
+    /// The connection banner's room the list carries: its first line rests under the banner.
+    private var bannerInset = BannerContentInset()
+
+    func setBannerInset(_ inset: CGFloat) {
+        guard let collectionView else { return }
+        bannerInset.apply(inset, to: collectionView, animated: true)
+    }
 
     func update(model: WorkspacesListModel, actions: WorkspacesCollectionActions, animated: Bool, membershipKey: Int) {
         self.actions = actions
