@@ -1,4 +1,3 @@
-import { harnessFamily } from "./agentRuns";
 import type { SenderIconBadge } from "./senderIconLook";
 
 /// The type label is already established by a list heading or a harness mark. Keep it out of
@@ -31,6 +30,8 @@ export function foreignHarness(
   // omit the claude/codex or whatever icons and only do the diamonds?").
   const own = harness ?? chatHarness;
   if (!own) return undefined;
-  if (badge !== "none") return own;
-  return chatHarness && harnessFamily(own) === harnessFamily(chatHarness) ? undefined : own;
+  // Badged or not, it wears its family's plain mark: with Sender Badge None (the default) the mark draws
+  // alone, never a session-toned sparkle (Leo, 2026-11-29: "ive decided on it so just color off").
+  void badge;
+  return own;
 }

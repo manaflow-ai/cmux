@@ -592,7 +592,7 @@
         {
           "key": "agentPane.display.senderIcon.badge",
           "name": "senderIconBadge",
-          "note": "The small glyph in the session's color on a sender's icon (webviews subagents/SenderIcon.tsx); none draws the mark alone.",
+          "note": "The small glyph in the session's color on a sender's icon (webviews subagents/SenderIcon.tsx); none (the default) draws the mark alone. Leo, 2026-11-29: \"we can probably remove teh colouring/subscripted symbol on teh claude icons/chatgpt icons cuz it's just... probably enough at this point that we have the labels?\", then \"ive decided on it so just color off\".",
           "title": {
             "key": "settings.agentPane.display.senderIcon.badge",
             "text": "Sender Badge"
@@ -625,7 +625,7 @@
               }
             }
           ],
-          "default": "diamond",
+          "default": "none",
           "keywords": [
             "agent",
             "chat",
