@@ -137,7 +137,9 @@ fn component_updater_stays_enabled_by_default_and_supports_explicit_opt_out() {
     let path = std::path::Path::new("/tmp/p");
     let default_args = launch_args(&options(), path).unwrap();
     assert!(
-        !default_args.iter().any(|a| normalize_switch_name(a).as_deref() == Some("disable-component-update")),
+        !default_args
+            .iter()
+            .any(|a| normalize_switch_name(a).as_deref() == Some("disable-component-update")),
         "Component Updater should stay enabled by default for CRLSet/CT/PKI updates: {default_args:?}"
     );
     assert_eq!(default_args.last().map(String::as_str), Some("about:blank"));
