@@ -1189,7 +1189,10 @@ KEEP_ON_EVERY_HEAD = {("backend.yml", "preview-cleanup"), ("cmux-next-guards.yml
                       # workflow-start-lint (#56527): a workflow-only diff ends after its checkout; it gates the heads it
                       # lints, so a land-tier gate on it would skip exactly the pull requests it guards.
                       # Its egress-new-sites step (a job of its own until 2026-11-30) inherits this.
-                      ("cmux-next-guards.yml", "workflow-start-lint")}
+                      ("cmux-next-guards.yml", "workflow-start-lint"),
+                      # bash32-syntax (#75974): land-tier gated, it skipped every feat-cmux-next head, so #75676 merged a
+                      # script macOS /bin/bash 3.2 cannot parse and the base went red; its paths keep it to *.sh diffs.
+                      ("signing-keychain-macos.yml", "bash32-syntax")}
 # The per-push compile tier (#67763, RFD 0200's per-push tier): compile-route reads the merge's two parents and starts
 # only the compile a head's diff can break, on every head, so a land-tier gate would move those breaks to land. Its
 # fail-fast and merged-past-red jobs follow the compiles they report on.
