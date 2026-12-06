@@ -74,8 +74,9 @@ final class SidebarRows {
         let refs = WorkspaceLayoutRefs(machines: machines)
         let membership = profile == nil ? nil : WindowProfiles.membership(machines)
         return { value in
-            if refs.ownedElsewhere(value, window: windowID, registry: registry) { return true }
-            guard let profile, let membership, let id = refs.workspaceID(for: .workspace(value)) else { return false }
+            guard let id = refs.workspaceID(for: .workspace(value)) else { return false }
+            if let owner = registry.owner(of: id), owner != windowID, !registry.isGuest(id, in: windowID) { return true }
+            guard let profile, let membership else { return false }
             return !WindowProfiles.shows(id, profile: profile, machines: machines, membership: membership)
         }
     }

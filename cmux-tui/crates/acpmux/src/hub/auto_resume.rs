@@ -184,14 +184,17 @@ pub const CAPACITY_MAX_WAIT_MS: u64 = 300_000;
 /// lifts itself; a capacity wait is [`capacity_wait`]. A refused connection (`error` says
 /// `ECONNREFUSED`: the inference gateway is down, [`super::turn_errors::is_refused_connection`])
 /// is a transport error waited out the same way, with capacity's capped waits: its outage ends
-/// when the gateway listens again, which four attempts over 26 minutes may not see. Every other
-/// transport error keeps its configured attempts. Off (`[]`) stays off.
+/// when the gateway listens again, which four attempts over 26 minutes may not see. So is a
+/// route whose upstream account needs reauth ([`super::turn_errors::is_route_account_signed_out`]):
+/// it ends when that account is signed in or skipped, and it is never drawn as capacity. Every
+/// other transport error keeps its configured attempts. Off (`[]`) stays off.
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
     let outage = match reason {
         RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
         RetryReason::Transport => {
             super::turn_errors::is_refused_connection(error)
                 || super::turn_errors::is_route_refused(error)
+                || super::turn_errors::is_route_account_signed_out(error)
         }
         RetryReason::AgentExited | RetryReason::Context => false,
     };
@@ -893,7 +896,7 @@ impl Hub {
         // to continue (`restart_resume.rs`), and Quit Everything continues nothing.
         let cut = cut.filter(|_| !self.shutting_down());
         // Read before the mark's lock: the chat's meta is never taken under it.
-        let cause = cut.as_ref().and_then(|c| super::goal_watch::cut_cause(session, c.error));
+        let (cause, once) = super::goal_watch::cut_plan(session, cut.as_ref().map(|c| c.error));
         let compaction = Self::take_compaction(session, turn_id);
         let mut pending = session.auto_resume.lock();
         let ending = match pending.as_ref() {
@@ -969,7 +972,7 @@ impl Hub {
         // Off the turn's path: the turn lock is still held here.
         tokio::spawn(async move {
             let configured = hub.config.read().await.auto_resume_delays_ms.clone();
-            let delays = effective_delays(configured);
+            let delays = super::goal_watch::once_capped(once, effective_delays(configured));
             // A chat past its context window goes on only once compacted, and at once.
             let context = reason == RetryReason::Context;
             if context && !hub.can_compact(&session).await {

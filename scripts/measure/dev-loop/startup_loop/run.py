@@ -24,6 +24,9 @@ GRAPH = {"compile": [], "link": ["compile"], "sign": ["link"], "quit": [], "laun
 ANCHOR = 'defer { DebugTimings.markLaunch("did_finish_launching_end") }'
 IDLE_S = 15  # after a launch: time for the window, the typed key's echo and the app to go idle before the next step
 EXEC_SETTLE_MS = 5000  # a new process's path can still change by exec this long after its start (Watcher.sweep)
+# Executables whose own name says little (Python 12.6 s, bash 1.9 s at fa3a6bd6): the watcher reads their argv once
+# (KERN_PROCARGS2) and uncovered_by_process names them by the script they run.
+INTERPRETERS = ("python", "python3", "Python", "bash", "sh", "zsh", "node", "bun", "perl", "ruby", "git", "env")
 FRONT_WAIT_S = 10  # tab.focus to the seeded terminal tab back in front (front_drift); the app answers in well under 1 s
 LAUNCH_WAIT_S = 180  # LaunchServices' open to the app's process: a few s; 60 s once ran out (step a8b4d181c32ad2c06b3a0126)
 
@@ -46,6 +49,7 @@ class Watcher(threading.Thread):
         self.lib = ctypes.CDLL("/usr/lib/libproc.dylib")
         self.interval, self.procs, self.live, self.lock, self.stop_flag = interval, {}, {}, threading.Lock(), False
         self.buf = (ctypes.c_int * 16384)()
+        self.lib_c = ctypes.CDLL("/usr/lib/libc.dylib")
 
     def path(self, pid):
         buf = ctypes.create_string_buffer(4096)
@@ -59,8 +63,43 @@ class Watcher(threading.Thread):
         import struct
         fields = struct.unpack("<12I16s32s6I2Q", raw.raw)
         name = fields[13].split(b"\0")[0].decode(errors="replace") or fields[12].split(b"\0")[0].decode(errors="replace")
-        return {"pid": pid, "ppid": fields[4], "path": self.path(pid),
-                "name": name, "start": fields[20] * 1000.0 + fields[21] / 1000.0, "end": None}
+        path = self.path(pid)
+        rec = {"pid": pid, "ppid": fields[4], "path": path,
+               "name": name, "start": fields[20] * 1000.0 + fields[21] / 1000.0, "end": None}
+        if os.path.basename(path) in SCRIPT_HOSTS:
+            rec["script"] = self.script(pid)
+        return rec
+
+    def script(self, pid):
+        """The script a shell or interpreter runs: its first argument that is not an option (KERN_PROCARGS2), or ""."""
+        mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+        size = ctypes.c_size_t(65536)
+        buf = ctypes.create_string_buffer(size.value)
+        libc = getattr(self, "libc", None) or ctypes.CDLL("/usr/lib/libc.dylib")
+        self.libc = libc
+        if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0 or size.value < 8:
+            return ""
+        raw = buf.raw[:size.value]
+        argc = int.from_bytes(raw[:4], "little")
+        rest = raw[4:].split(b"\0", 1)[1].lstrip(b"\0") if b"\0" in raw[4:] else b""
+        argv = rest.split(b"\0")[:argc]
+        return script_of([a.decode(errors="replace") for a in argv])
+
+    def args(self, pid):
+        """pid's argv (KERN_PROCARGS2: argc, the exec path, NUL padding, then argv), [] when unreadable."""
+        size = ctypes.c_size_t(0)
+        mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+        if self.lib_c.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or size.value < 8:
+            return []
+        buf = ctypes.create_string_buffer(size.value)
+        if self.lib_c.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
+            return []
+        return parse_procargs(buf.raw[:size.value])
+
+    def label(self, rec):
+        """rec's argv, read once its path names an interpreter (the read is a syscall per process, so only those)."""
+        if rec.get("argv") is None and os.path.basename(rec["path"] or rec["name"]).split(".")[0] in INTERPRETERS:
+            rec["argv"] = self.args(rec["pid"])
 
     def sweep(self):
         n = self.lib.proc_listallpids(self.buf, ctypes.sizeof(self.buf))
@@ -75,6 +114,7 @@ class Watcher(threading.Thread):
                     key = (pid, rec["start"])
                     self.procs.setdefault(key, rec)
                     self.live[pid] = key
+                    self.label(self.procs[key])
             for pid in list(self.live):
                 if pid not in pids:
                     self.procs[self.live.pop(pid)]["end"] = t
@@ -87,7 +127,12 @@ class Watcher(threading.Thread):
                 if t - rec["start"] < EXEC_SETTLE_MS:
                     path = self.path(pid)
                     if path:
+                        if path != rec["path"]:
+                            rec["argv"] = None  # an exec: read the new program's argv
                         rec["path"] = path
+                    if os.path.basename(rec["path"]) in SCRIPT_HOSTS and (rec.get("script") or "-c").startswith("-c"):
+                        rec["script"] = self.script(pid)  # an `sh -c "exec script.sh"` phase became the script
+                    self.label(rec)
 
     def run(self):
         while not self.stop_flag:
@@ -141,9 +186,12 @@ def classify(procs):
             continue
         if base in ("ld", "ld64", "ld-prime", "ld64.lld"):
             cls = "link"
-        elif base in ("clang", "clang++"):
+        elif base in ("clang", "clang++", "swiftc", "swift-driver", "swift"):
+            # A driver whose child is ld is a link: the app stub links through clang, and the CmuxNextApp framework (a
+            # SwiftPM dynamic product) through swiftc. Counted as compile, that framework link sat in the compile stage
+            # while the link floor (every Ld command in the log) already holds it.
             cls = "link" if any(os.path.basename(c["path"]) in ("ld", "ld64", "ld-prime") for c in by_pid.get(r["pid"], [])) else "compile"
-        elif base in ("swift-frontend", "swiftc", "swift-driver", "swift"):
+        elif base == "swift-frontend":
             cls = "compile"
         elif base == "codesign":
             cls = "sign"
@@ -151,6 +199,93 @@ def classify(procs):
             continue
         spans.append((cls, r["start"], r["end"]))
     return spans
+
+
+SCRIPT_HOSTS = ("bash", "sh", "zsh", "dash", "python3", "Python", "perl", "ruby", "node", "bun")
+COMPILE_TOOLS = ("swift-frontend", "swiftc", "swift-driver", "swift", "clang", "clang++")
+
+
+def script_of(argv):
+    """The script an interpreter's argv runs: the first non-option argument after argv[0], shortened to its last two
+    path parts; `-c CODE` becomes "-c " and CODE's end (Xcode runs a phase as `sh -c .../Script-ID.sh`)."""
+    for i, a in enumerate(argv[1:], 1):
+        if a == "-c":
+            code = argv[i + 1] if i + 1 < len(argv) else ""
+            return "-c " + "/".join(code.split("/")[-2:])[:60]
+        if a.startswith("-"):
+            continue
+        return "/".join(a.split("/")[-2:])
+    return ""
+
+
+def owner_of(rec, by_pid):
+    """Who started a compile process: the chain of its first non-compile ancestors, newest first, as
+    `name[:script]`, at most three, e.g. `bash:cmux-next/bundle-server-helper.sh<SWBBuildService`."""
+    chain, pid = [], rec["ppid"]
+    for _ in range(32):
+        r = by_pid.get(pid)
+        if r is None or len(chain) == 3:
+            break
+        base = os.path.basename(r["path"]) or r["name"]
+        if base not in COMPILE_TOOLS:
+            chain.append(base + (":" + r["script"] if r.get("script") else ""))
+            if base in ("SWBBuildService", "XCBBuildService", "xcodebuild", "reload.sh"):
+                break
+        pid = r["ppid"]
+    return "<".join(chain) or "?"
+
+
+def compile_by_owner(procs, t0, t1, top=12):
+    """ms of [t0, t1] some compile process covers, each moment to the newest live one, keyed `tool @ owner`
+    (owner_of). Shows whether a round's compile is Xcode's own Swift jobs or a script phase's swiftc or clang."""
+    by_pid = dict((r["pid"], r) for r in procs)
+    by_ppid = {}
+    for r in procs:
+        by_ppid.setdefault(r["ppid"], []).append(r)
+    comp = []
+    for r in procs:
+        base = os.path.basename(r["path"]) or r["name"]
+        if r["end"] is None or base not in COMPILE_TOOLS:
+            continue
+        if base in ("clang", "clang++", "swiftc", "swift-driver", "swift") and any(os.path.basename(c["path"]) in ("ld", "ld64", "ld-prime")
+                                                for c in by_ppid.get(r["pid"], [])):
+            continue
+        comp.append((r["start"], r["end"], "%s @ %s" % (base, owner_of(r, by_pid))))
+    points = sorted(set([t0, t1] + [min(max(t, t0), t1) for a, b, _ in comp for t in (a, b)]))
+    total = {}
+    for a, b in zip(points, points[1:]):
+        mid = (a + b) / 2
+        live = [c for c in comp if c[0] <= mid < c[1]]
+        if live:
+            key = max(live, key=lambda c: c[0])[2]
+            total[key] = total.get(key, 0.0) + (b - a)
+    count = {}
+    for _, _, k in comp:
+        count[k] = count.get(k, 0) + 1
+    return dict(("%s (x%d)" % (k, count[k]), round(v, 1))
+                for k, v in sorted(total.items(), key=lambda kv: -kv[1])[:top])
+
+
+TASK_LINE = re.compile(r"^([A-Z][A-Za-z]+) (.*?)\(in target '([^']+)'")
+
+
+def build_log_census(text, top=25):
+    """Xcode's tasks in one round's build log: count per `Kind target` (SwiftCompile, SwiftEmitModule, SwiftDriver,
+    CompileC, Ld, CodeSign, ...), and each PhaseScriptExecution by phase name. A one-line edit should show one
+    SwiftCompile of CmuxNextApp."""
+    kinds, phases = {}, {}
+    for line in text.splitlines():
+        m = TASK_LINE.match(line)
+        if not m:
+            continue
+        kind, rest, target = m.groups()
+        if kind == "PhaseScriptExecution":
+            name = re.split(r" /", rest, 1)[0].replace("\\ ", " ")
+            phases[name] = phases.get(name, 0) + 1
+        key = "%s %s" % (kind, target)
+        kinds[key] = kinds.get(key, 0) + 1
+    return {"tasks": dict(sorted(kinds.items(), key=lambda kv: -kv[1])[:top]),
+            "task_total": sum(kinds.values()), "script_phases": phases}
 
 
 def sweep(spans, t0, t1, order=("compile", "link", "sign", "quit")):
@@ -212,6 +347,55 @@ def frontend_command(text, suffix):
         if any(p.endswith(suffix) for p in prim):
             return argv, cwd
     return None, None
+
+
+def driver_command(text, suffix):
+    """The builtin-SwiftDriver command (argv, cwd) of the module whose .SwiftFileList names a file ending with suffix.
+
+    Xcode 26.6's Swift Build logs each module as builtin-SwiftDriver, builtin-Swift-Compilation-Requirements and
+    builtin-Swift-Compilation lines, with no swift-frontend command (step 3bd98c55e8484ff07f320a1e: 17880 lines,
+    0 swift-frontend). A module with no readable file list matches on -module-name, the folder before suffix's file."""
+    cwd, module = None, suffix.strip("/").split("/")[0]
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("cd "):
+            cwd = shlex.split(s)[1]
+        if not s.startswith("builtin-SwiftDriver "):
+            continue
+        try:
+            words = shlex.split(s.split(" -- ", 1)[1] if " -- " in s else s[len("builtin-SwiftDriver "):])
+        except ValueError:
+            continue
+        filelist = next((w[1:] for w in words if w.startswith("@") and w.endswith(".SwiftFileList")), None)
+        if filelist and os.path.exists(filelist):
+            if any(f.strip().strip("'\"").endswith(suffix) for f in open(filelist, errors="replace")):
+                return words, cwd
+        elif "-module-name" in words[:-1] and words[words.index("-module-name") + 1] == module:
+            return words, cwd
+    return None, None
+
+
+# Driver options that change what -driver-print-jobs prints: an incremental driver prints only the jobs its last build
+# left out of date (none, after the round), batch mode puts many primaries in one job, parseable output prints JSON.
+DRIVER_DROP = {"-incremental", "-enable-incremental-file-hashing", "-enable-batch-mode", "-parseable-output",
+               "-use-frontend-parseable-output"}
+
+
+def driver_replay(argv, cwd, suffix, tmp, run=subprocess.run):
+    """The swift-frontend command for suffix that the module's own driver command plans: the driver line rerun with
+    -driver-print-jobs, one file per job, every file inline (no -filelist), and -save-temps so the output file maps and
+    module maps the printed job names outlive the driver."""
+    swiftc = argv[0] if os.path.isabs(argv[0]) else run(["xcrun", "--find", "swiftc"], capture_output=True,
+                                                        text=True).stdout.strip() or argv[0]
+    cmd = [swiftc] + [a for a in argv[1:] if a not in DRIVER_DROP] + [
+        "-disable-batch-mode", "-driver-filelist-threshold", "1000000", "-save-temps", "-driver-print-jobs"]
+    p = run(cmd, cwd=cwd, capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=tmp + "/"))
+    jobs, _ = frontend_command(p.stdout, suffix)
+    if not jobs:
+        raise RuntimeError("compile floor: %s -driver-print-jobs (exit %d) printed no swift-frontend job for %s: %s" % (
+            os.path.basename(swiftc), p.returncode, os.path.basename(suffix),
+            ((p.stderr or "") + (p.stdout or ""))[-600:].strip()))
+    return jobs, cwd
 
 
 def log_census(paths, suffix):
@@ -350,7 +534,48 @@ def failure_lines(text, limit=1500):
     return " || ".join(parts)[:limit * 2]
 
 
-def uncovered_by_process(procs, spans, t0, t1, root_pid, top=8):
+def parse_procargs(raw):
+    """argv out of a KERN_PROCARGS2 buffer: a 4-byte argc, the exec path, NUL padding, then argc NUL-ended strings."""
+    if len(raw) < 4:
+        return []
+    argc = int.from_bytes(raw[:4], "little")
+    rest = raw[4:]
+    end = rest.find(b"\0")
+    if end < 0:
+        return []
+    i = end
+    while i < len(rest) and rest[i:i + 1] == b"\0":
+        i += 1
+    words = rest[i:].split(b"\0")[:argc]
+    return [w.decode(errors="replace") for w in words]
+
+
+def process_label(rec):
+    """An executable's name, plus the script an interpreter runs (`Python nightly_version.py`, `bash ensure-ghosttykit.sh`,
+    `git status`, `Python -c`): the first word after the interpreter that is not an option."""
+    name = os.path.basename(rec.get("path") or "") or rec.get("name") or "?"
+    argv = rec.get("argv") or []
+    if os.path.basename(name).split(".")[0] not in INTERPRETERS or len(argv) < 2:
+        return name
+    words = argv[1:]
+    if os.path.basename(argv[0]) == "env" or name == "env":
+        words = [w for w in words if "=" not in w]
+    if name == "git":  # git's subcommand, past -C DIR, -c K=V and the other options
+        i = 0
+        while i < len(words) and words[i].startswith("-"):
+            i += 2 if words[i] in ("-C", "-c", "--git-dir", "--work-tree") else 1
+        return "git %s" % words[i] if i < len(words) else name
+    for i, w in enumerate(words):
+        if w == "-c":
+            return "%s -c" % name
+        if w in ("-m",) and i + 1 < len(words):
+            return "%s -m %s" % (name, words[i + 1])
+        if not w.startswith("-"):
+            return "%s %s" % (name, os.path.basename(w) if "/" in w or w.endswith((".py", ".sh", ".js", ".ts")) else w)
+    return name
+
+
+def uncovered_by_process(procs, spans, t0, t1, root_pid, top=16):
     """ms of [t0, t1] no compile/link/sign/quit span covers, each moment to the newest live process under root_pid
     (reload.sh), by executable name: where a round's unattributed build time goes (cargo, node, xcodebuild's own
     planning, a script phase). Moments with none of them live are `(none)`. Sampled at 10 ms, so shorter processes
@@ -375,7 +600,7 @@ def uncovered_by_process(procs, spans, t0, t1, root_pid, top=8):
         if any(s <= mid < e for _, s, e in spans):
             continue
         live = [r for r in mine if r["start"] <= mid < ends(r)]
-        name = (os.path.basename(max(live, key=lambda r: r["start"])["path"]) or "?") if live else "(none)"
+        name = process_label(max(live, key=lambda r: r["start"])) if live else "(none)"
         total[name] = total.get(name, 0.0) + (b - a)
     return dict(sorted(((k, round(v, 1)) for k, v in total.items()), key=lambda kv: -kv[1])[:top])
 
@@ -746,9 +971,13 @@ class Loop:
             spans = classify(procs) + [("quit", span[0], span[1])]
             build = sweep(spans, t0, r1)
             gaps = uncovered_by_process(procs, spans, r0, r1, reload_pid)
+            owners = compile_by_owner(procs, t0, r1)
+            census = build_log_census(build_log)
+            log(label, "compile by owner", owners, "build log", census["task_total"], "tasks", census["tasks"],
+                "script phases", census["script_phases"])
             p, outp, request, pid = self.launch(label, 3600)
             pending = {"label": label, "t0": t0, "reload": [r0, r1], "build": build, "request": request,
-                       "build_log": build_log, "procs": len(procs), "gaps": gaps}
+                       "build_log": build_log, "procs": len(procs), "gaps": gaps, "owners": owners, "census": census}
             time.sleep(IDLE_S)
             if not alive(pid):
                 raise RuntimeError("round %s: relaunched app %d ended by itself" % (label, pid))
@@ -781,7 +1010,8 @@ class Loop:
             "finished_launching_ms": row.get("finished_launching"), "first_window_frame_committed_ms":
                 (row.get("marks") or {}).get("first_window_frame_committed"),
             "terminal_input_accepted_ms": (row.get("marks") or {}).get("terminal_input_accepted"),
-            "processes_sampled": pending["procs"], "reload_uncovered_by_process_ms": pending["gaps"]}})
+            "processes_sampled": pending["procs"], "reload_uncovered_by_process_ms": pending["gaps"],
+            "compile_by_owner_ms": pending["owners"], "build_log_census": pending["census"]}})
         log(label, "end_to_end", round(e2e), stages)
 
     def run_floors_build(self, n):
@@ -791,15 +1021,25 @@ class Loop:
         text = next((open(p, errors="replace").read() for p in logs if os.path.exists(p)
                      and frontend_command(open(p, errors="replace").read(), suffix)[0]), "")
         argv, cwd = frontend_command(text, suffix)
+        source = "the build log's swift-frontend command"
         if not argv:
-            raise RuntimeError("compile floor: no swift-frontend command for AppDelegate.swift in the round build logs (%s)"
-                               % log_census(logs, suffix))
+            # Xcode 26.6 logs no frontend command; its driver line plans the same compile.
+            text = next((open(p, errors="replace").read() for p in logs if os.path.exists(p)
+                         and driver_command(open(p, errors="replace").read(), suffix)[0]), "")
+            dargv, dcwd = driver_command(text, suffix)
+            if not dargv:
+                raise RuntimeError("compile floor: no swift-frontend or builtin-SwiftDriver command for AppDelegate.swift "
+                                   "in the round build logs (%s)" % log_census(logs, suffix))
+            argv, cwd = driver_replay(dargv, dcwd, suffix, tmp)
+            source = "its module's builtin-SwiftDriver command replayed with -driver-print-jobs"
+        self.notes.append("compile floor: AppDelegate.swift's swift-frontend job from %s" % source)
         cmd = remap_frontend(argv, suffix, tmp)
         for _ in range(n):
             self.floors["compile"].append(round(timed(cmd, cwd), 1))
         links = link_commands(text)
         if not links:
-            raise RuntimeError("link floor: no Ld command in the round build log")
+            raise RuntimeError("link floor: no Ld command in the round build log (%d lines starting Ld)"
+                               % sum(l.startswith("Ld") for l in text.splitlines()))
         for _ in range(n):
             self.floors["link"].append(round(sum(timed(remap_link(a, tmp, k), c) for k, (a, c) in enumerate(links)), 1))
         self.notes.append("link floor: %d Ld command(s) from round 1's build log rerun unchanged, outputs in a temp dir: %s"
@@ -891,6 +1131,11 @@ def main():
         doc["summary_p50_ms"]["reload_uncovered_by_process"] = dict(sorted(
             ((k, p50([r["detail"].get("reload_uncovered_by_process_ms", {}).get(k, 0.0) for r in doc["rounds"]])) for k in names),
             key=lambda kv: -kv[1]))
+        owners = set(k for r in doc["rounds"] for k in r["detail"].get("compile_by_owner_ms", {}))
+        doc["summary_p50_ms"]["compile_by_owner"] = dict(sorted(
+            ((k, p50([r["detail"].get("compile_by_owner_ms", {}).get(k, 0.0) for r in doc["rounds"]])) for k in owners),
+            key=lambda kv: -kv[1])[:12])
+        doc["summary_p50_ms"]["build_log_census_last_round"] = doc["rounds"][-1]["detail"].get("build_log_census")
     with open(os.path.join(args.out, "startup_loop.json"), "w") as f:
         json.dump(doc, f, indent=1)
     print(json.dumps(doc.get("summary_p50_ms", {})))
@@ -917,7 +1162,8 @@ def notes(n):
         "terminal_echo, both from launch-ready's LR-RUN. LaunchServices' open request to process start, xcodebuild's "
         "own planning, reload.sh's script work (bundle clone, plist, xattr, bundle checks, mv) are unattributed; each "
         "round's detail keeps reload_sh_ms, reload_end_to_open_request_ms and open_request_to_process_start_ms.",
-        "Floors: compile = round 1's swift-frontend command for AppDelegate.swift from the xcodebuild log, its one "
+        "Floors: compile = round 1's swift-frontend command for AppDelegate.swift from the xcodebuild log (Xcode 26.6 "
+        "logs none: its module's builtin-SwiftDriver line rerun with -driver-print-jobs, one file per job), its one "
         "primary file kept, outputs in a temp dir, rerun %d times against the built module; link = the round's Ld "
         "command(s) rerun with no change, outputs in a temp dir; sign = codesign of an APFS clone of the unchanged "
         "tagged bundle with reload.sh's flags; quit = SIGTERM to an idle instance (%d s after launch) to its exit; "
@@ -935,6 +1181,39 @@ def self_test():
     spans = [("compile", 0, 100), ("link", 90, 150), ("sign", 140, 160), ("quit", 170, 200)]
     got = sweep(spans, 0, 210)
     assert got == {"compile": 100, "link": 50, "sign": 10, "quit": 30}, got
+    linked = classify([
+        {"pid": 1, "ppid": 0, "path": "/X/swiftc", "name": "swiftc", "start": 0, "end": 50},
+        {"pid": 2, "ppid": 1, "path": "/X/ld", "name": "ld", "start": 5, "end": 45},
+        {"pid": 3, "ppid": 0, "path": "/X/swiftc", "name": "swiftc", "start": 60, "end": 90},
+        {"pid": 4, "ppid": 3, "path": "/X/swift-frontend", "name": "swift-frontend", "start": 61, "end": 89},
+    ])
+    assert linked == [("link", 0, 50), ("link", 5, 45), ("compile", 60, 90), ("compile", 61, 89)], linked
+    procs = [
+        {"pid": 1, "ppid": 0, "path": "/X/SWBBuildService", "name": "SWBBuildService", "start": 0, "end": 300},
+        {"pid": 2, "ppid": 1, "path": "/X/swift-frontend", "name": "swift-frontend", "start": 10, "end": 60},
+        {"pid": 3, "ppid": 1, "path": "/bin/bash", "name": "bash", "start": 50, "end": 200,
+         "script": "cmux-next/bundle-server-helper.sh"},
+        {"pid": 4, "ppid": 3, "path": "/X/swiftc", "name": "swiftc", "start": 70, "end": 150},
+        {"pid": 5, "ppid": 4, "path": "/X/swift-frontend", "name": "swift-frontend", "start": 80, "end": 140},
+        {"pid": 6, "ppid": 1, "path": "/X/clang", "name": "clang", "start": 200, "end": 250},
+        {"pid": 7, "ppid": 6, "path": "/X/ld", "name": "ld", "start": 210, "end": 240},
+    ]
+    got = compile_by_owner(procs, 0, 300)
+    assert got == {"swiftc @ bash:cmux-next/bundle-server-helper.sh<SWBBuildService (x1)": 20.0,
+                   "swift-frontend @ bash:cmux-next/bundle-server-helper.sh<SWBBuildService (x1)": 60.0,
+                   "swift-frontend @ SWBBuildService (x1)": 50.0}, got
+    assert script_of(["/bin/bash", "-e", "/r/scripts/cmux-next/bundle-server-helper.sh"]) == "cmux-next/bundle-server-helper.sh"
+    assert script_of(["/bin/sh", "-c", "/d/Script-1.sh"]) == "-c d/Script-1.sh"
+    census = build_log_census("\n".join([
+        "SwiftCompile normal arm64 Compiling\\ AppDelegate.swift /r/A.swift (in target 'CmuxNextApp' from project 'CmuxNext')",
+        "SwiftCompile normal arm64 Compiling\\ B.swift /r/B.swift (in target 'CmuxNextApp' from project 'CmuxNext')",
+        "SwiftEmitModule normal arm64 Emitting\\ module\\ for\\ CmuxNextApp (in target 'CmuxNextApp' from project 'CmuxNext')",
+        "PhaseScriptExecution Bundle\\ server\\ helper /d/Script-1.sh (in target 'cmux' from project 'cmux')",
+        "    cd /r",
+    ]))
+    assert census["tasks"] == {"SwiftCompile CmuxNextApp": 2, "SwiftEmitModule CmuxNextApp": 1,
+                               "PhaseScriptExecution cmux": 1}, census
+    assert census["script_phases"] == {"Bundle server helper": 1} and census["task_total"] == 4, census
     log_text = "\n".join([
         "SwiftCompile normal arm64 /r/Sources/CmuxNextApp/AppDelegate.swift (in target 'CmuxNextApp')",
         "    cd /r/Packages",
@@ -955,6 +1234,47 @@ def self_test():
     cmd = remap_frontend(argv, "/CmuxNextApp/AppDelegate.swift", "/t")
     assert cmd.count("-primary-file") == 1 and cmd[cmd.index("-o") + 1] == "/t/floor.o" and cmd.count("-o") == 1, cmd
     assert cmd[cmd.index("-index-store-path") + 1] == "/t/Index", cmd
+    with tempfile.TemporaryDirectory() as d:
+        fl = os.path.join(d, "CmuxNextApp.SwiftFileList")
+        open(fl, "w").write("/r/Sources/CmuxNextApp/A.swift\n/r/Sources/CmuxNextApp/AppDelegate.swift\n")
+        swb = "\n".join([
+            "SwiftDriver CmuxNextCore normal arm64 com.apple.xcode.tools.swift.compiler (in target 'CmuxNextCore')",
+            "    cd /r/Packages",
+            "    builtin-SwiftDriver -- /X/swiftc -module-name CmuxNextCore @/nowhere/CmuxNextCore.SwiftFileList",
+            "SwiftDriver CmuxNextApp normal arm64 com.apple.xcode.tools.swift.compiler (in target 'CmuxNextApp')",
+            "    cd /r/Packages/macOS/CmuxNext",
+            "    builtin-SwiftDriver -- /X/swiftc -module-name CmuxNextApp -incremental -enable-batch-mode "
+            "-parseable-output -Onone @%s -output-file-map /d/ofm.json" % fl,
+            "    builtin-Swift-Compilation -- /X/swiftc -module-name CmuxNextApp @%s" % fl,
+            "SwiftCompile normal arm64 Compiling\\ AppDelegate.swift /r/Sources/CmuxNextApp/AppDelegate.swift (in target 'CmuxNextApp')",
+        ])
+        assert frontend_command(swb, "/CmuxNextApp/AppDelegate.swift") == (None, None)
+        dargv, dcwd = driver_command(swb, "/CmuxNextApp/AppDelegate.swift")
+        assert dcwd == "/r/Packages/macOS/CmuxNext" and dargv[:3] == ["/X/swiftc", "-module-name", "CmuxNextApp"], dargv
+        assert driver_command(swb.replace(fl, "/gone/CmuxNextApp.SwiftFileList"), "/CmuxNextApp/AppDelegate.swift")[0]
+        assert driver_command(swb, "/CmuxNextApp/Nope.swift") == (None, None)
+        seen = {}
+
+        class P:
+            returncode = 0
+            stderr = ""
+            stdout = ("/X/swift-frontend -frontend -c -primary-file /r/Sources/CmuxNextApp/A.swift /r/Sources/CmuxNextApp/AppDelegate.swift -o /d/A.o\n"
+                      "/X/swift-frontend -frontend -c /r/Sources/CmuxNextApp/A.swift -primary-file /r/Sources/CmuxNextApp/AppDelegate.swift -o /d/AppDelegate.o\n")
+
+        def fake(cmd, **kw):
+            seen["cmd"], seen["kw"] = cmd, kw
+            return P()
+        jobs, jcwd = driver_replay(dargv, dcwd, "/CmuxNextApp/AppDelegate.swift", "/t", run=fake)
+        assert jobs[-1] == "/d/AppDelegate.o" and jcwd == dcwd, jobs
+        c = seen["cmd"]
+        assert c[0] == "/X/swiftc" and "-incremental" not in c and "-enable-batch-mode" not in c and "-parseable-output" not in c \
+            and c[-1] == "-driver-print-jobs" and "-disable-batch-mode" in c and "-save-temps" in c and "-Onone" in c, c
+        P.stdout = ""
+        try:
+            driver_replay(dargv, dcwd, "/CmuxNextApp/AppDelegate.swift", "/t", run=fake)
+            raise AssertionError("no job must raise")
+        except RuntimeError as e:
+            assert "printed no swift-frontend job" in str(e), e
     links = link_commands(log_text)
     assert len(links) == 1 and links[0][1] == "/r", links
     l = remap_link(links[0][0], "/t", 0)
@@ -968,6 +1288,15 @@ def self_test():
     assert classify(procs) == [("sign", 31, 45)]
     got = uncovered_by_process(procs, [("sign", 31, 45)], 0, 100, 10)
     assert got == {"python3": 55.0, "(none)": 31.0}, got
+    procs[1]["argv"] = ["/usr/bin/python3", "-I", "/r/scripts/ci/nightly_version.py", "next-base"]
+    procs[2]["argv"] = ["/usr/bin/python3", "-c", "import json"]
+    got = uncovered_by_process(procs, [("sign", 31, 45)], 0, 100, 10)
+    assert got == {"python3 nightly_version.py": 25.0, "python3 -c": 30.0, "(none)": 31.0}, got
+    assert process_label({"path": "/usr/bin/git", "argv": ["git", "-C", "/r", "status"]}) == "git status"
+    assert process_label({"path": "/opt/homebrew/bin/bash", "argv": ["bash", "/r/scripts/ensure-ghosttykit.sh"]}) \
+        == "bash ensure-ghosttykit.sh"
+    raw = (2).to_bytes(4, "little") + b"/bin/bash\0\0\0bash\0/r/x.sh\0HOME=/h\0"
+    assert parse_procargs(raw) == ["bash", "/r/x.sh"], parse_procargs(raw)
     excerpt = ("/r/Sources/A.swift:35:10: error: cannot find 'x' in scope\n"
                "35 |     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {\n"
                "   |          `- error: cannot find 'x' in scope\n"

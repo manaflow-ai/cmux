@@ -3,6 +3,7 @@ import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextRemote
 import CmuxNextWorkspaceRepair
 import Foundation
@@ -33,6 +34,7 @@ final class MachineRegistry {
     private static let nonCloudIDPrefixes = [SSHHost.machineIDPrefix, ServerReach.machineIDPrefix]
 
     let local: DaemonService
+    @ObservationIgnored let reopenCoordinator = ReopenCoordinator()
     /// Cloud machines in sidebar order (newest last).
     private(set) var cloud = KeyedList<CloudMachineSession>() // by machine id: a lookup is O(1), not a walk (176 machines)
     /// The account's Cloud machine cap from the last `/api/vm` list (nil
@@ -136,10 +138,7 @@ final class MachineRegistry {
     /// from the app's own tree still read as limited).
     func compatibility(of daemon: DaemonService) -> DaemonCompatibility? {
         guard !daemon.isLocal else { return daemon.compatibility }
-        var notNeeded = Set(DaemonCapability.homeOnly)
-        notNeeded.insert(DaemonCapability.terminalReaperActive.rawValue)
-        if local.supports(DaemonCapability.profiles.rawValue) { notNeeded.formUnion(DaemonCapability.personalOnHome) }
-        return daemon.compatibility(notNeeded: notNeeded)
+        return daemon.compatibility(notNeeded: DaemonService.remoteNotNeeded(personalOnHome: local.supports(DaemonCapability.profiles.rawValue))) // memoized per handshake
     }
 
     /// The daemon serving session `sessionID` (its `registry_id` UUID), on

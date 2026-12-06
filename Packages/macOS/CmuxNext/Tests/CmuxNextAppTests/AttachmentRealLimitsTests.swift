@@ -4,7 +4,7 @@ import CmuxNextAgentPane
 import Foundation
 import Testing
 
-/// Leo, 2026-10-26: "why the FUCK SHOULD THERE BE A FUCKING SIZE CAP ANYWAYS ... I ALREADY SAID WE
+/// Leo, 2026-10-26: "why should there be a size cap anyways ... I already said we
 /// NEED ARBITARRILY LARGE FILES OF ANY TYPE". The huge-files web test drives a stand-in host, so it
 /// never met the app's own limits: the bridge decoder refused a begin over 1 GiB and a batch of more
 /// than 64 files, and the local stager refused over 1 GiB. These go through the production path a

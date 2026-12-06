@@ -57,7 +57,7 @@ fn hub() -> Arc<Hub> {
 }
 
 fn to(harness: &str) -> Retarget {
-    Retarget { harness: harness.into(), model: None, remote: false }
+    Retarget { harness: harness.into(), model: None, remote: false, person: false }
 }
 
 /// The text the agent answered in `session`'s turns.
@@ -178,7 +178,7 @@ async fn a_fork_onto_an_unknown_harness_is_refused() {
 }
 
 fn to_model(harness: &str, model: &str) -> Retarget {
-    Retarget { harness: harness.into(), model: Some(model.into()), remote: false }
+    Retarget { harness: harness.into(), model: Some(model.into()), remote: false, person: false }
 }
 
 /// `${model}` in the target's defaults' env makes the model a spawn parameter, as `session/new`
@@ -897,5 +897,37 @@ async fn a_fork_in_plan_onto_a_harness_without_plan_keeps_its_start_mode() {
         .await
         .unwrap();
     assert_eq!(option_of(&fork, "collaboration_mode").as_deref(), Some("default"));
+    hub.shutdown_all().await;
+}
+
+/// Every `turn_result` records the harness that ran that turn, so after a cross-harness fork the
+/// copied parent turns still name the parent's harness while the fork's own turns name the new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_onto_another_harness_keeps_each_turns_harness_on_turn_result() {
+    let hub = hub();
+    let parent = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
+        .await
+        .unwrap();
+    hub.prompt(&parent, vec![json!({"type":"text", "text":"PARENT-TURN"})], "test", false)
+        .await
+        .unwrap();
+
+    let fork = hub
+        .fork_to(&parent, to("other"), None, None, Default::default(), None, true)
+        .await
+        .unwrap();
+    hub.prompt(&fork, vec![json!({"type":"text", "text":"FORK-TURN"})], "test", false)
+        .await
+        .unwrap();
+
+    let harnesses: Vec<Option<String>> = hub
+        .events(&fork.id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "turn_result")
+        .map(|e| e.msg.get("harness").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    assert_eq!(harnesses, vec![Some("fake".to_owned()), Some("other".to_owned())]);
     hub.shutdown_all().await;
 }

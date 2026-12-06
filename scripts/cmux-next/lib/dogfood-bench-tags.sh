@@ -10,7 +10,7 @@ dogfood_bench_glob() {
   local -a globs=()
   [[ -n "$tag" && -f "$conf" ]] || return 1
   value="$(sed -n 's/^release_bench_tags=//p' "$conf" | tail -1)"
-  read -r -a globs <<<"$value"
+  read -r -a globs < <(printf '%s\n' "$value")
   for glob in ${globs[@]+"${globs[@]}"}; do
     # shellcheck disable=SC2053 # the conf's value is a glob
     if [[ "$tag" == $glob ]]; then

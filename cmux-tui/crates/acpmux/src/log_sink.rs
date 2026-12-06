@@ -35,6 +35,9 @@ struct Shared {
     /// Lines queued, and lines written: [`flush`] waits for the second to reach the first.
     queued: AtomicU64,
     written: AtomicU64,
+    /// Bytes written, and lines dropped all told, for `daemon status` (`gauges.log`).
+    written_bytes: AtomicU64,
+    dropped_total: AtomicU64,
     /// Taken by the writer thread to wake [`flush`] after each write, and by [`flush`] to wait.
     wake: Mutex<()>,
     woken: Condvar,
@@ -111,12 +114,21 @@ impl Sink {
         let _ = INSTALLED.set(self.shared.clone());
     }
 
+    /// Queues one whole line the sink did not format (a summary `log_repeats` says): dropped
+    /// and counted like any line when the queue is full.
+    pub fn write_line(&self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            self.queue(bytes);
+        }
+    }
+
     fn queue(&self, bytes: Vec<u8>) {
         let len = bytes.len();
         let before = self.shared.queued_bytes.fetch_add(len, Ordering::AcqRel);
         if before.saturating_add(len) > QUEUE_BYTES {
             self.shared.queued_bytes.fetch_sub(len, Ordering::AcqRel);
             self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            self.shared.dropped_total.fetch_add(1, Ordering::Relaxed);
             return;
         }
         let dropped = self.shared.dropped.swap(0, Ordering::AcqRel);
@@ -127,6 +139,7 @@ impl Sink {
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
                 self.shared.queued_bytes.fetch_sub(len, Ordering::AcqRel);
                 self.shared.dropped.fetch_add(dropped + 1, Ordering::AcqRel);
+                self.shared.dropped_total.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
@@ -163,6 +176,7 @@ fn write_lines<W: Write>(rx: Receiver<Queued>, mut out: W, shared: &Shared) {
         }
         shared.queued_bytes.fetch_sub(bytes, Ordering::AcqRel);
         shared.written.fetch_add(lines, Ordering::AcqRel);
+        shared.written_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
         // Taken after the count: a `flush` that read the old count is waiting by now.
         drop(shared.wake_lock());
         shared.woken.notify_all();
@@ -181,6 +195,17 @@ fn dropped_line(dropped: u64) -> Vec<u8> {
 }
 
 static INSTALLED: OnceLock<Arc<Shared>> = OnceLock::new();
+
+/// The installed sink's lines and bytes written and lines dropped since the daemon started, or
+/// `None` when no sink is installed.
+pub fn written() -> Option<(u64, u64, u64)> {
+    let shared = INSTALLED.get()?;
+    Some((
+        shared.written.load(Ordering::Acquire),
+        shared.written_bytes.load(Ordering::Relaxed),
+        shared.dropped_total.load(Ordering::Relaxed),
+    ))
+}
 
 /// Waits, at most `budget`, until every line queued before the call is written. True when they
 /// are (or no sink is installed). A line queued while it waits may or may not be waited for.
