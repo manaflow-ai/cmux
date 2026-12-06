@@ -37,6 +37,18 @@
 //! datagrams; a datagram rebuilt from parity is a loss, so a lossy link that
 //! ultra mode repairs keeps it on.
 //!
+//! A link that was just seen to reorder gets no second turn at that: for
+//! [`REORDER_HOLD`] after a gap was filled late, a gap alone turns nothing
+//! on, and only a confirmed loss does (a counter that never came, a datagram
+//! rebuilt from parity, a segment sent again). Every turn on or off is told
+//! to the peer in a hello with a new challenge, which the peer answers, and
+//! those datagrams travel beside the data: where small datagrams overtake a
+//! queue of large ones (a carrier's send classes, a copy sprayed on a second
+//! route) each of them opened another gap, each gap turned repair on and its
+//! late fill turned it off, and the hellos of the two sides grew to about
+//! 14 000 a second each way on a 20 Mbit/s relayed path, which they filled
+//! (an upload there fell from 17 to 5 Mbit/s and its pings from 0.1 to 1.7 s).
+//!
 //! On a metered network (the iPhone on cellular) Auto still turns on, but
 //! each group's repair bytes stay within its data bytes ([`METERED_OVERHEAD`]),
 //! and the hello asks the peer to keep to that too, since the phone pays for
@@ -63,6 +75,11 @@ pub(crate) const HOLD: Duration = Duration::from_secs(30);
 /// And how many datagrams must have arrived since the last loss, so a lossy
 /// link that went quiet is still protected when it wakes.
 pub(crate) const CLEAN_DATAGRAMS: u64 = 1000;
+/// How long after a gap was filled late (the link reorders) a gap alone
+/// turns no repair on. Each late fill inside it starts it over, so a link
+/// that keeps reordering waits for a confirmed loss, and one that stopped is
+/// read as before.
+pub(crate) const REORDER_HOLD: Duration = HOLD;
 /// On a metered network: bytes sent per data byte, repair included, at most.
 pub(crate) const METERED_OVERHEAD: u32 = 2;
 /// Counters behind the newest one whose arrival [`LossMeter`] remembers.
@@ -227,10 +244,8 @@ impl LossMeter {
             self.sample.lost += u64::from(leaving.count_ones());
             let kept = if shift >= WINDOW { 0 } else { self.missing << shift };
             let mut fresh = if gap >= WINDOW { u64::MAX } else { (1u64 << gap) - 1 };
-            let mut skipped = 0;
             for &(_, sent) in self.off_path.iter().filter(|(at, _)| *at == current) {
                 if sent > newest && sent < counter {
-                    skipped += 1;
                     let behind = counter - 1 - sent;
                     if behind < WINDOW {
                         fresh &= !(1u64 << behind);
@@ -238,7 +253,12 @@ impl LossMeter {
                 }
             }
             self.missing = kept | fresh;
-            self.sample.gaps += gap - skipped.min(gap);
+            // Only the counters the window follows, less the ones sent off
+            // the data path: a counter skipped further back can be neither
+            // filled late nor found lost here, so counting it left a jump
+            // past the window (a datagram that overtook a long queue) open
+            // for good, and Auto on with it.
+            self.sample.gaps += u64::from(fresh.count_ones());
             self.current = Some((current, counter));
             self.forget_passed();
             return;
@@ -366,6 +386,10 @@ pub(crate) struct AutoUltra {
     predicted: bool,
     /// The last onset was only gaps so far: reordering may yet explain it.
     onset_unconfirmed: bool,
+    /// When a gap was last filled late on a link known to reorder (an onset
+    /// that late datagrams explained, and each late fill within
+    /// [`REORDER_HOLD`] of the one before).
+    reordered_at: Option<Instant>,
 }
 
 impl AutoUltra {
@@ -381,6 +405,7 @@ impl AutoUltra {
             period: LossPeriod::default(),
             predicted: false,
             onset_unconfirmed: false,
+            reordered_at: None,
         }
     }
 
@@ -405,7 +430,14 @@ impl AutoUltra {
     /// Returns true when [`AutoUltra::wanted`] changed since the last call
     /// (repair turned on or off, or the network became metered or not).
     pub(crate) fn observe(&mut self, now: Instant, sample: LossSample, resent: u64) -> bool {
-        let loss = sample.gaps > 0 || sample.lost > 0 || resent > 0;
+        // On a link that reorders, a gap is most likely the next datagram
+        // that overtook its neighbours: it waits to be confirmed.
+        let reorders =
+            self.reordered_at.is_some_and(|at| now.saturating_duration_since(at) < REORDER_HOLD);
+        if reorders && sample.late > 0 {
+            self.reordered_at = Some(now);
+        }
+        let loss = (sample.gaps > 0 && !reorders) || sample.lost > 0 || resent > 0;
         if loss {
             if self.period.loss(now) {
                 self.onset_unconfirmed = true;
@@ -431,6 +463,9 @@ impl AutoUltra {
             }
             if reordered && std::mem::take(&mut self.onset_unconfirmed) {
                 self.period.retract();
+            }
+            if reordered {
+                self.reordered_at = Some(now);
             }
             if reordered || quiet {
                 self.on = false;
