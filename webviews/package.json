@@ -50,7 +50,7 @@
     "check:refresh-exports": "node scripts/check-refresh-exports.mjs",
     "check:fixed-waits": "bun scripts/check-fixed-waits.ts",
     "check:whole-list-rows": "bun scripts/check-whole-list-rows.ts",
-    "check:unbounded-list-maps": "bun scripts/check-unbounded-list-maps.ts",
+    "check:unbounded-list-maps": "bun scripts/check-unregistered-lists.ts",
     "check:design-tokens": "bun scripts/check-design-tokens.ts",
     "check:menu-gutters": "bun scripts/check-menu-gutters.ts",
     "check:cursor-loops": "bun scripts/check-cursor-loops.ts",
