@@ -72,6 +72,8 @@ declare global {
       applyReadAloud?(state: unknown): void;
       /// The tabs agents marked as needing the person, for Needs you (needsYou/attentionTabs.ts).
       applyAttentionTabs?(tabs: unknown): void;
+      /// The dev build cards' state, `{tag: state | null}` (conversation/devBuilds.ts).
+      applyDevBuilds?(builds: unknown): void;
       /// The workspaces, panes and tabs a pasted cmux link names (chips/cmuxLinkPlaces.ts).
       applyLinkPlaces?(places: unknown): void;
       applyLinkPlacesChanged?(places: unknown): void;

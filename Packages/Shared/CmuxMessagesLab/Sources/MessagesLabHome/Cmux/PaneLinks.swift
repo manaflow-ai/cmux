@@ -59,6 +59,10 @@ extension ChatController {
                 } else {
                     noteLink(Self.linkLine(url, "taken by no app link handler: opened nothing"))
                 }
+            } else if !other, let onDevBuildLink, let tag = HomeActionCards.devBuildTag(url.absoluteString) {
+                // A dev build link opens the build (download, then launch), never a browser tab; Shift-Command: the other browser.
+                noteLink(Self.linkLine(url, "handed to the dev build opener"))
+                onDevBuildLink(tag, url)
             } else {
                 if url.scheme?.lowercased().hasPrefix("cmux") == true {
                     noteLink(Self.linkLine(url, "is no app link: handed to the system"))
@@ -66,7 +70,10 @@ extension ChatController {
                 onOpenLink(url, other)
             }
         case let .card(raw, url)?:
-            if let url { intents?.linkTapped(ref, url: raw); onOpenLink(url, other) }
+            if let url, !other, let tag = HomeActionCards.devBuildTag(raw), let onDevBuildLink {
+                noteLink(Self.linkLine(url, "handed to the dev build opener"))
+                onDevBuildLink(tag, url)
+            } else if let url { intents?.linkTapped(ref, url: raw); onOpenLink(url, other) }
             else { noteLink(Self.linkLine(nil, "on a card refused by the link policy: opened nothing")) }
         case nil:
             return false

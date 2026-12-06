@@ -126,6 +126,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .offerOpen: "offerOpen"
         case .asksOpen: "asksOpen"
         case .attentionOpen: "attentionOpen"
+        case .devBuildWatch: "devBuildWatch"
         case .asksAnswer: "asksAnswer"
         case .subagentPane: "subagentPane"
         case .subagentShown: "subagentShown"

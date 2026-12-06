@@ -208,6 +208,7 @@ import { setSuggestedTasks } from "../offer/offersShown";
 import { offerPicks } from "../offer/offerChoice";
 import { offerWorktree } from "../offer/offerWorktree";
 import { setLinkPlaces, updateLinkPlaces } from "../chips/cmuxLinkPlaces";
+import { setDevBuilds } from "../conversation/devBuilds";
 import { setExperimentSwitches } from "../../../experiments/switches";
 import { pageEditHold, pageReleaseHold } from "../../../pages/shared/webSwap";
 import type { SandboxTab } from "../sandboxRun";
@@ -870,6 +871,9 @@ export function paneSnapshotEffect({
     },
     applyAttentionTabs(tabs) {
       setAttentionTabs(tabs);
+    },
+    applyDevBuilds(builds) {
+      setDevBuilds(builds);
     },
     applyLinkPlaces(places) {
       setLinkPlaces(places);

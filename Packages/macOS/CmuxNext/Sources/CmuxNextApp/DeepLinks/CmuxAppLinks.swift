@@ -2,6 +2,7 @@ import CmuxNextActions
 import CmuxNextLayout
 import CmuxNextPages
 import Foundation
+import MessagesLabHome
 import CmuxNextWakeups
 import CmuxNextCompat
 import CmuxNextDesign
@@ -20,6 +21,8 @@ enum CmuxAppLinks {
     @discardableResult
     static func open(_ url: URL, services: AppServices, click: LinkRouter.Click = .init()) -> Bool {
         if url.isFileURL { return openPath(url, services: services) }
+        // A dev build link: the dev build opener opens the build, never a browser tab; an older or absent opener: the link as before.
+        if HomeDevBuildLink().openClicked(url, otherTarget: click.otherTarget, explicit: click.explicit, fallback: { LinkRouter.shared.open(url, in: LinkRouter.shared.target(for: url, explicit: click.explicit), background: click.background, source: click.source) }) { return DeepLink.noteLink(url, "asked the dev build opener", true) }
         if let route = DeepLink.settingsRoute(for: url, linkScheme: services.linkScheme) { return DeepLink.noteLink(url, "showed a settings route", (try? services.settingsWindow.show(section: nil, route: route)) != nil) }
         if let action = DeepLink.linkAction(for: url, linkScheme: services.linkScheme) { // settings, Fork and customize
             return action.ran(from: url, done: services.registry.perform(action.id, invocation: ActionInvocation(arguments: action.arguments, origin: .user)))
@@ -70,11 +73,7 @@ enum CmuxAppLinks {
             // Beside the pane the link was clicked from (LinkOpener): the pinned Home column, which
             // takes no tabs, gets the pane on its right or a new split.
             let source = services.windows.active?.focusedPane
-            if isDirectory {
-                services.linkOpener.openFolder(path, from: source)
-            } else {
-                services.linkOpener.openFile(URL(fileURLWithPath: path), from: source)
-            }
+            if isDirectory { services.linkOpener.openFolder(path, from: source) } else { services.linkOpener.openFile(URL(fileURLWithPath: path), from: source) }
         }
         return true
     }

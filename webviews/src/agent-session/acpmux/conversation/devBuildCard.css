@@ -1,0 +1,130 @@
+/* The dev build card (DevBuildCard.tsx): Home's card in the chat (MessagesLabHome HomeActionCardRowProvider), on
+   the page's own scale: at most 360 wide, corner 16, a 32 icon tile and a 28 button nested inside it. The material
+   is the pane's own glass (.ui-glass), so it follows the Glass setting and Reduce Transparency; the tile, the button
+   and its fill are the page's surface roles (desktop.css), so they follow the theme. */
+.cv-devbuild {
+  display: block;
+  width: min(360px, 100%);
+  margin-block: var(--ds-space-2);
+  border-radius: var(--ds-radius-2xl);
+  color: var(--agent-text);
+  text-decoration: none;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.cv-devbuild:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--ds-color-focus);
+  outline-offset: 2px;
+}
+.cv-devbuild__body {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3);
+  border-radius: inherit;
+}
+.cv-devbuild__tile {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface-inset);
+  color: var(--agent-text);
+}
+.cv-devbuild.is-failed .cv-devbuild__tile {
+  color: var(--agent-muted);
+}
+.cv-devbuild__text {
+  display: grid;
+  flex: 1;
+  gap: var(--grid-half-step);
+  min-width: 0;
+}
+.cv-devbuild__title {
+  overflow: hidden;
+  font-size: var(--text-body);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-devbuild__detail {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  min-width: 0;
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  /* The percent and byte counts climb without moving the line. */
+  font-variant-numeric: tabular-nums;
+}
+.cv-devbuild__status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Status colour only on the dot, as Home's card; the dot is a glyph of the caption line, sized by it. */
+.cv-devbuild__dot {
+  flex: none;
+  width: 0.5em;
+  aspect-ratio: 1;
+  border-radius: var(--ds-radius-full);
+}
+.cv-devbuild__dot.is-ready {
+  background: var(--ds-color-success);
+}
+.cv-devbuild__dot.is-failed {
+  background: var(--ds-color-danger);
+}
+.cv-devbuild__button {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 28px;
+  overflow: hidden;
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-inset);
+  box-shadow: inset 0 0 0 var(--cmux-hairline) var(--ds-surface-control-line);
+  font-size: var(--text-detail);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition:
+    transform var(--cmux-motion-quick) var(--cmux-ease-out),
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .cv-devbuild:hover .cv-devbuild__button {
+    background-image: var(--ds-surface-hover-layer);
+  }
+}
+/* The whole card is the button: a press answers on it. */
+.cv-devbuild:active .cv-devbuild__button {
+  background-image: var(--ds-surface-pressed-layer);
+  transform: scale(0.97);
+}
+/* The download's progress, from the leading edge. */
+.cv-devbuild__fill {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  background: var(--ds-color-selection);
+  transition: width var(--cmux-motion-standard) var(--cmux-ease-out);
+}
+.cv-devbuild__word {
+  position: relative;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-devbuild__button,
+  .cv-devbuild__fill {
+    transition: none;
+  }
+  .cv-devbuild:active .cv-devbuild__button {
+    transform: none;
+  }
+}

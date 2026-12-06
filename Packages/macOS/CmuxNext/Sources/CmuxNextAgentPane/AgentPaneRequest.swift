@@ -343,6 +343,8 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case asksOpen(String, AgentPaneAskPlace, AgentPaneAskThere)
     /// `chat.attention.open {tabId}`: Needs you went to a marked tab.
     case attentionOpen(String)
+    /// `devBuild.watch {tags}`: the dev build cards the page shows (``AgentPaneDevBuilds``).
+    case devBuildWatch([String])
     /// `chat.asks.answer {sessionId, permissionId, optionId}`: the home's inbox answered another
     /// chat's ask in place, with that ask's allow once or deny once (``AgentPaneAskAnswer``).
     case asksAnswer(AgentPaneAskAnswer)

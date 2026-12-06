@@ -48,6 +48,8 @@ public final class MessagesLabHomeView: NSView {
         HomeTableRowProvider.install()
         // Agent-message folds as muted caption lines, not bubbles (user 2026-10-31).
         HomeAgentFoldRowProvider.install()
+        // A dev build link alone on a line as a glass card with a live Open button (ActionCards/).
+        HomeActionCardRowProvider.install()
         controller = ChatController(wake: wake)
         // Link cards fetch their preview (title, image) for links the user or an agent sent (README).
         projection = HomeProjection(store: store, conversation: conversation, me: me, controller: controller,
