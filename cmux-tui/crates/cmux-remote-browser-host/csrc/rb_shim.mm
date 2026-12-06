@@ -42,9 +42,11 @@
 #include "include/wrapper/cef_library_loader.h"
 
 #include "rb_shim.h"
-// The app's switch filter (Packages/macOS/CmuxNext/CEFShim/src, on the include
-// path through build.rs): every sandbox-weakening switch is dropped, cmux's and
-// the process's own.
+// Self-contained copy of the app's switch filter (kept byte-identical to
+// Packages/macOS/CmuxNext/CEFShim/src/command_line_{apply,switches}.h by
+// scripts/cmux-next/test-shim-switches-cpp.sh so sparse-checkout publish
+// builds and crate_tree hashes include every input): every sandbox-weakening
+// switch is dropped, cmux's and the process's own.
 #include "command_line_apply.h"
 
 @interface RbShimApplication : NSApplication <CefAppProtocol> {
