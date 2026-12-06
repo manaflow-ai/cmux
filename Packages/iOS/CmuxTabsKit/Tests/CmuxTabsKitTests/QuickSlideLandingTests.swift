@@ -189,7 +189,7 @@ struct QuickSlideLandingTests {
         #expect(up.value(time: 0) == 0.95)
         #expect(abs(up.value(time: 0.15) - 1) < 0.002)
         #expect(abs(up.value(time: up.duration) - 1) < 0.0005)
-        let back = KeyframeTimeline(initialValue: 1) { DockPagePopCurve.keyframes(up: false) }
+        let back = KeyframeTimeline(initialValue: CGFloat(1)) { DockPagePopCurve.keyframes(up: false) }
         #expect(back.value(time: 0) == 1)
         #expect(abs(back.value(time: 0.15) - 0.95) < 0.003)
         #expect(abs(back.value(time: back.duration) - 0.95) < 0.0005)
