@@ -1926,6 +1926,16 @@ jobs:
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
 
+      # Measurement only: is this fresh build byte-identical to the golden compile of the same commit? Changes nothing.
+      - name: "Shadow: compare with the golden Release compile"
+        id: golden-shadow
+        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next'
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/nightly-steps/shadow-compare-golden.sh
+
       - &x34
         name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle

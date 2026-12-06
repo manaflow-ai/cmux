@@ -83,6 +83,21 @@ jobs:
       - name: Release compile (the nightly's Xcode, defines and settings)
         id: compile
         run: bash scripts/ci/nightly-golden-compile.sh "$RUNNER_TEMP/golden-compile.log"
+      # Measurement for reuse: per-file digests of this unsigned product, which the nightly's own fresh Release
+      # build of the same commit compares with its own (scripts/ci/nightly-steps/shadow-compare-golden.sh).
+      - name: Digest the unsigned product (shadow comparison input)
+        if: steps.compile.outcome == 'success'
+        continue-on-error: true
+        run: python3 -I scripts/ci/release_product_manifest.py write "${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}/Build/Products/Release/cmux.app" "$RUNNER_TEMP/golden-release-manifest.json" --sha "$BUILD_SHA" --recipe nightly-golden-compile
+      - name: Upload the product digests
+        if: steps.compile.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: golden-release-manifest
+          path: ${{ runner.temp }}/golden-release-manifest.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Record the verdict and alert on a failure
         # Only a run from feat-cmux-next records: a dispatch from a PR branch (proof of a fix to this workflow before
         # it merges) must not create refs/golden/compile at a commit feat-cmux-next never descends from.
