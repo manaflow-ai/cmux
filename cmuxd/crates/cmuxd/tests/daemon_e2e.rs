@@ -623,6 +623,40 @@ async fn v12_compat_control_and_binary_attach_frames_e2e() {
     assert_eq!(rsz["ok"], true);
     assert_eq!(rsz["data"]["cols"], 120);
 
+    // Frontend projections (required by WindowManager.restore at launch)
+    let gp0 = send_cmd(
+        &mut ctrl_w,
+        &mut ctrl_br,
+        json!({"id": 61, "cmd": "get-frontend-projection", "frontend": "cmux-next", "scope": "personal", "subject_key": "windows"}),
+    )
+    .await;
+    assert_eq!(gp0["ok"], true);
+    assert_eq!(gp0["data"]["projection_revision"], 0);
+    assert!(gp0["data"]["projection"].is_null());
+
+    let pp1 = send_cmd(
+        &mut ctrl_w,
+        &mut ctrl_br,
+        json!({"id": 62, "cmd": "put-frontend-projection", "frontend": "cmux-next", "scope": "personal", "subject_key": "windows", "schema_version": 2, "expected_projection_revision": 0, "projection": {"windows": []}}),
+    )
+    .await;
+    assert_eq!(pp1["ok"], true);
+    assert_eq!(pp1["data"]["projection_revision"], 1);
+
+    let pp_bad = send_cmd(
+        &mut ctrl_w,
+        &mut ctrl_br,
+        json!({"id": 63, "cmd": "put-frontend-projection", "frontend": "cmux-next", "scope": "personal", "subject_key": "windows", "schema_version": 2, "expected_projection_revision": 0, "projection": {"windows": []}}),
+    )
+    .await;
+    assert_eq!(pp_bad["ok"], false);
+    assert!(
+        pp_bad["error"]
+            .as_str()
+            .unwrap()
+            .contains("revision conflict")
+    );
+
     let shut = send_cmd(
         &mut ctrl_w,
         &mut ctrl_br,

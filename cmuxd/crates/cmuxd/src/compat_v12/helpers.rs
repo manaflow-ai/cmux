@@ -26,6 +26,7 @@ pub struct V12CommandOutcome {
     pub reply: Option<Value>,
     pub before_reply_events: Vec<Value>,
     pub initial_events: Vec<Value>,
+    pub tree_changed: bool,
     pub shutdown_requested: bool,
 }
 
@@ -35,12 +36,19 @@ impl V12CommandOutcome {
             reply: Some(json!({ "ok": true, "data": data })),
             before_reply_events: Vec::new(),
             initial_events: Vec::new(),
+            tree_changed: false,
             shutdown_requested: false,
         }
     }
 
     pub fn ok_mutating(data: Value) -> Self {
-        Self::ok(data)
+        Self {
+            reply: Some(json!({ "ok": true, "data": data })),
+            before_reply_events: Vec::new(),
+            initial_events: Vec::new(),
+            tree_changed: true,
+            shutdown_requested: false,
+        }
     }
 
     pub fn silent() -> Self {
@@ -48,6 +56,7 @@ impl V12CommandOutcome {
             reply: None,
             before_reply_events: Vec::new(),
             initial_events: Vec::new(),
+            tree_changed: false,
             shutdown_requested: false,
         }
     }
@@ -61,6 +70,7 @@ impl V12CommandOutcome {
             })),
             before_reply_events: Vec::new(),
             initial_events: Vec::new(),
+            tree_changed: false,
             shutdown_requested: false,
         }
     }

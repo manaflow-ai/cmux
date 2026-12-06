@@ -3,6 +3,7 @@
 
 pub mod commands;
 pub mod helpers;
+pub mod projections;
 pub mod surface_cmds;
 pub mod tree;
 
@@ -50,7 +51,11 @@ where
     let mut conn = V12ConnState::default();
     let mut out_rx = rt.terminals.subscribe();
     let mut meta_rx = rt.terminals.subscribe_meta();
-    let mut kernel_rx = rt.event_tx.subscribe();
+    let mut tree_rx = meta
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .tree_notify
+        .subscribe();
     let mut raw = Vec::new();
 
     loop {
@@ -84,7 +89,7 @@ where
                     write_meta_event(&rt, &conn, &ev, &mut write_half).await?;
                 }
             }
-            kev_res = kernel_rx.recv(), if conn.subscribed => {
+            kev_res = tree_rx.recv(), if conn.subscribed => {
                 if kev_res.is_ok() {
                     let tree = build_daemon_tree(&rt, &meta);
                     let line = json!({ "event": "tree-changed", "tree": tree });
@@ -138,6 +143,11 @@ async fn handle_incoming_line<W: AsyncWrite + Unpin>(
         }
         for ev in outcome.initial_events {
             write_json_line(write_half, &ev).await?;
+        }
+        if outcome.tree_changed {
+            meta.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .notify_tree_changed();
         }
         if outcome.shutdown_requested {
             let _ = shutdown_tx.send(true);

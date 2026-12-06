@@ -13,6 +13,7 @@ enum CliMode {
     RunDaemon(DaemonConfig),
     ServerCmd(ServerCliCommand),
     AcpDaemon(AcpServerConfig),
+    DevReaper { app_pid: u32, bundle: String },
     Exit(i32),
 }
 
@@ -25,6 +26,8 @@ fn parse_args() -> Result<CliMode, String> {
     let mut help_requested = false;
     let mut install_key_stdin = false;
     let mut exit_with_pid: Option<u32> = None;
+    let mut app_pid: Option<u32> = None;
+    let mut bundle_path = String::new();
     let mut ready_fd: Option<i32> = None;
     let mut person_key_fd: Option<i32> = None;
     let mut listen_addr = "127.0.0.1:0".to_string();
@@ -75,9 +78,19 @@ fn parse_args() -> Result<CliMode, String> {
             "--version" | "-V" => version_requested = true,
             "--help" | "-h" => help_requested = true,
             "--install-key-stdin" => install_key_stdin = true,
-            "--restore-progress" | "--ws-loopback" => {}
-            "--terminal-reap-grace-seconds" | "--ws-allow-origin" | "--max-seconds" => {
+            "--restore-progress" | "--ws-loopback" | "--status" => {}
+            "--terminal-reap-grace-seconds"
+            | "--ws-allow-origin"
+            | "--max-seconds"
+            | "--bundle-id" => {
                 let _ = args.next();
+            }
+            "--app-pid" => {
+                let val = args.next().ok_or("--app-pid requires a PID")?;
+                app_pid = Some(val.parse::<u32>().map_err(|_| "invalid --app-pid")?);
+            }
+            "--bundle" => {
+                bundle_path = args.next().ok_or("--bundle requires a path")?;
             }
             "--exit-with-pid" => {
                 let val = args.next().ok_or("--exit-with-pid requires a PID")?;
@@ -94,6 +107,27 @@ fn parse_args() -> Result<CliMode, String> {
     }
     if version_requested {
         print_version(json_output);
+        return Ok(CliMode::Exit(0));
+    }
+
+    if positional.first().map(String::as_str) == Some("__dev-reaper") {
+        let pid = app_pid.unwrap_or(0);
+        return Ok(CliMode::DevReaper {
+            app_pid: pid,
+            bundle: bundle_path,
+        });
+    }
+
+    if positional.first().map(String::as_str) == Some("acp") {
+        if positional.get(1).map(String::as_str) == Some("host") {
+            match positional.get(2).map(String::as_str) {
+                Some("candidates") => println!("{{\"candidates\":[]}}"),
+                Some("join") => println!("{{\"status\":\"none\",\"peers\":[]}}"),
+                _ => println!("{{\"ok\":true}}"),
+            }
+            return Ok(CliMode::Exit(0));
+        }
+        println!("{{\"ok\":true}}");
         return Ok(CliMode::Exit(0));
     }
 
@@ -263,6 +297,21 @@ async fn main() {
         CliMode::ServerCmd(cmd) => {
             let code = run_server_cli(cmd).await;
             std::process::exit(code);
+        }
+        CliMode::DevReaper { app_pid, bundle } => {
+            let _ = &bundle;
+            if app_pid > 1 {
+                wait_for_pid_exit(app_pid).await;
+                #[cfg(unix)]
+                if !bundle.is_empty() {
+                    let _ = std::process::Command::new("pkill")
+                        .arg("-TERM")
+                        .arg("-f")
+                        .arg(&bundle)
+                        .status();
+                }
+            }
+            std::process::exit(0);
         }
         CliMode::AcpDaemon(acp_cfg) => {
             let (tx, rx) = watch::channel(false);

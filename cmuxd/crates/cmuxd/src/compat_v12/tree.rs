@@ -1,16 +1,19 @@
 //! Projections from `cmuxd-kernel` + `cmuxd-term` + `cmuxd-agent` into `CmuxNextDaemon` v12 wire JSON.
 
+use crate::compat_v12::projections::{ProjectionKey, StoredProjection, load_projections};
 use crate::runtime::DaemonRuntime;
 use cmuxd_kernel::{KernelState, SplitNode, Tab};
 use cmuxd_proto::{SplitDirection, TabKind, TerminalId};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
+use tokio::sync::broadcast;
 
-/// Metadata for v12 conversation/page tabs and client-minted IDs kept alongside kernel state.
-#[derive(Debug, Default)]
+/// Metadata for v12 conversation/page tabs, projections, and client-minted IDs alongside kernel state.
+#[derive(Debug)]
 pub struct V12Meta {
-    /// Tab numeric handle -> extra conversation ref (`agent_session` or `page`).
+    /// Tab numeric handle -> extra conversation ref (`agent_session`, `page`, or `conversation`).
     pub conversation_refs: HashMap<u64, Value>,
     /// Tab numeric handle -> optional client-requested 32-hex terminal id override.
     pub terminal_wire_ids: HashMap<TerminalId, String>,
@@ -18,9 +21,38 @@ pub struct V12Meta {
     pub wire_to_terminal: HashMap<String, TerminalId>,
     /// Client-requested workspace key overrides (`ws-1` -> lowercase UUID).
     pub workspace_keys: HashMap<String, String>,
+    /// Durable frontend projections (`get-frontend-projection` / `put-frontend-projection`).
+    pub projections: HashMap<ProjectionKey, StoredProjection>,
+    /// Optional state directory for persisting projections across restarts.
+    pub state_dir: Option<PathBuf>,
+    /// Broadcast signal emitted AFTER both kernel state AND `V12Meta` are updated.
+    pub tree_notify: broadcast::Sender<()>,
+}
+
+impl Default for V12Meta {
+    fn default() -> Self {
+        Self::new(None)
+    }
 }
 
 impl V12Meta {
+    pub fn new(state_dir: Option<PathBuf>) -> Self {
+        let projections = load_projections(state_dir.as_deref());
+        let (tree_notify, _) = broadcast::channel(256);
+        Self {
+            conversation_refs: HashMap::new(),
+            terminal_wire_ids: HashMap::new(),
+            wire_to_terminal: HashMap::new(),
+            workspace_keys: HashMap::new(),
+            projections,
+            state_dir,
+            tree_notify,
+        }
+    }
+
+    pub fn notify_tree_changed(&self) {
+        let _ = self.tree_notify.send(());
+    }
     pub fn resolve_terminal(&self, raw: &str) -> Option<TerminalId> {
         if let Some(tid) = self.wire_to_terminal.get(raw) {
             return Some(tid.clone());

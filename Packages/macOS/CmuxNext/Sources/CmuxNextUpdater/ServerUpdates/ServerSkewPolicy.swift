@@ -19,6 +19,9 @@ public nonisolated struct ServerSkewPolicy: Sendable {
     ///     capabilities.
     public func notice(for handshake: ServerHandshake, appCapabilities: Set<String>,
                        bundledBuild: String?) -> ServerUpdateNotice? {
+        // The bundled `cmuxd` v2 microkernel intentionally omits legacy v1-only capabilities;
+        // restarting it cannot add them, so never prompt "Update ready for cmux-tui".
+        if handshake.version?.hasSuffix("-cmuxd-v2") == true { return nil }
         let impact = ServerRestartImpact(kind: handshake.kind, keepsWork: handshake.keepsWorkAcrossRestart)
         guard let served = handshake.capabilities else {
             guard let running = handshake.build, let bundledBuild, running != bundledBuild else { return nil }

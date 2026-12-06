@@ -5,6 +5,9 @@ use crate::compat_v12::helpers::{
     find_workspace_by_param, pane_ancestors, resolve_or_create_target_pane,
     spawn_terminal_tab_in_pane,
 };
+use crate::compat_v12::projections::{
+    handle_get_frontend_projection, handle_put_frontend_projection,
+};
 use crate::compat_v12::surface_cmds::{
     handle_attach_surface, handle_close_tabs, handle_close_terminal, handle_focus_tab,
     handle_last_command, handle_list_notifications, handle_read_screen, handle_read_scrollback,
@@ -62,6 +65,8 @@ pub fn dispatch_v12_command(
         "list-clients" => V12CommandOutcome::ok(json!({ "clients": [] })),
         "relaunch-kept-tabs" => V12CommandOutcome::ok(json!({ "relaunched": 0 })),
         "list-notifications" => handle_list_notifications(rt),
+        "get-frontend-projection" => handle_get_frontend_projection(meta, msg),
+        "put-frontend-projection" => handle_put_frontend_projection(meta, msg),
         "ack-tab-notifications"
         | "set-default-colors"
         | "set-client-sizing"
@@ -75,6 +80,8 @@ pub fn dispatch_v12_command(
         | "set-tab-pinned"
         | "swap-pane"
         | "resize-split"
+        | "apps-provider-register"
+        | "apps-link-changed"
         | "flush-launch-snapshot"
         | "clear-history" => {
             if cmd == "set-attach-visibility" {
@@ -398,11 +405,10 @@ fn handle_new_conversation_tab(
     };
     let surf_h = numeric_handle(tab_id.as_str());
     let mut conv_ref = serde_json::Map::new();
-    if let Some(a) = msg.get("agent_session") {
-        conv_ref.insert("agent_session".into(), a.clone());
-    }
-    if let Some(p) = msg.get("page") {
-        conv_ref.insert("page".into(), p.clone());
+    for field in ["agent_session", "page", "route", "conversation", "owner"] {
+        if let Some(v) = msg.get(field) {
+            conv_ref.insert(field.into(), v.clone());
+        }
     }
     if !conv_ref.is_empty() {
         meta.lock()
@@ -455,7 +461,9 @@ fn handle_bind_conversation_tab(
             obj.insert("harness".into(), json!(harness));
         }
     }
-    V12CommandOutcome::ok_mutating(json!({ "surface": surf_h, "session": session }))
+    V12CommandOutcome::ok_mutating(
+        json!({ "surface": surf_h, "session": session, "replayed": false }),
+    )
 }
 
 fn handle_set_workspace_metadata(

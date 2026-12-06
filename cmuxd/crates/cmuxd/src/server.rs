@@ -60,7 +60,7 @@ impl DaemonServer {
             server,
             runtime,
             router,
-            v12_meta: Arc::new(Mutex::new(V12Meta::default())),
+            v12_meta: Arc::new(Mutex::new(V12Meta::new(config.state_dir))),
             noise_cfg: config.noise,
             next_client: AtomicU64::new(1),
         })
