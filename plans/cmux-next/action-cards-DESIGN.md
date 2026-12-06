@@ -20,10 +20,12 @@ In Home's transcript that line is now a glass card:
 
 A dev build link inside a sentence stays a link. Its click opens the build the same way (no browser tab).
 
-Outside Home (an agent chat, a terminal, a Markdown page) a dev build link goes through the app's one link path
-(`CmuxAppLinks.openDevBuild`): the opener's open route opens the build, and no browser tab opens. Shift-Command
-still opens the link in the other browser. When the opener lacks the route or is not running, the link opens where
-it went before.
+In an agent chat or a terminal, a dev build link goes through the app's one link path (`CmuxAppLinks.open`, then
+`HomeDevBuildLink.openClicked`): the opener's open route opens the build, and no browser tab opens. Shift-Command
+(in Home too) still opens the link in the other browser, and a terminal's Option-click in the cmux browser. When the
+opener lacks the route or is not running, the link opens where it went before; when it answers an error, the error
+is logged (opening its page would start the same failed restore again). A Markdown file page still opens the link
+as a web page.
 
 ## The one renderer
 

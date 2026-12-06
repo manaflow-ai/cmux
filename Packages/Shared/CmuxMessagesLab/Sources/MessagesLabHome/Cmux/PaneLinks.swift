@@ -59,8 +59,8 @@ extension ChatController {
                 } else {
                     noteLink(Self.linkLine(url, "taken by no app link handler: opened nothing"))
                 }
-            } else if let onDevBuildLink, let tag = HomeActionCards.devBuildTag(url.absoluteString) {
-                // A dev build link opens the build (download, then launch), never a browser tab.
+            } else if !other, let onDevBuildLink, let tag = HomeActionCards.devBuildTag(url.absoluteString) {
+                // A dev build link opens the build (download, then launch), never a browser tab; Shift-Command: the other browser.
                 noteLink(Self.linkLine(url, "handed to the dev build opener"))
                 onDevBuildLink(tag, url)
             } else {
