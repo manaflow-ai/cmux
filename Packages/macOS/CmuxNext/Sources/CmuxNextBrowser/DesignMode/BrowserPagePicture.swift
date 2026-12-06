@@ -24,9 +24,10 @@ public nonisolated enum BrowserPagePicture {
         return Request(rect: CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]), viewportWidth: numbers[4])
     }
 
-    /// The backdrop's two colors, top left to bottom right (sRGB).
-    static let backdrop: (CGColor, CGColor) = (CGColor(srgbRed: 0.33, green: 0.45, blue: 0.95, alpha: 1),
-                                                CGColor(srgbRed: 0.62, green: 0.38, blue: 0.93, alpha: 1))
+    /// The backdrop's two colors, top left to bottom right (sRGB). The picture leaves cmux, so its
+    /// colors are its own, not the theme's.
+    static let backdrop: (CGColor, CGColor) = (CGColor(srgbRed: 0.33, green: 0.45, blue: 0.95, alpha: 1), // colour-allow: exported picture
+                                                CGColor(srgbRed: 0.62, green: 0.38, blue: 0.93, alpha: 1)) // colour-allow: as above
 
     /// `request`'s part of `image` (the page as shown), framed: a margin of 6% of its longer side (32 to
     /// 128 points), corners of 10 points and a soft shadow, on the backdrop. Nil when the part is empty.
@@ -47,9 +48,9 @@ public nonisolated enum BrowserPagePicture {
         let frame = CGRect(x: margin, y: margin, width: cut.width, height: cut.height)
         let corners = CGPath(roundedRect: frame, cornerWidth: 10 * scale, cornerHeight: 10 * scale, transform: nil)
         context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: -6 * scale), blur: 28 * scale, color: CGColor(gray: 0, alpha: 0.35))
+        context.setShadow(offset: CGSize(width: 0, height: -6 * scale), blur: 28 * scale, color: CGColor(gray: 0, alpha: 0.35)) // colour-allow: the exported picture's shadow
         context.addPath(corners)
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.setFillColor(CGColor(gray: 1, alpha: 1)) // colour-allow: fills under a transparent page, in the exported picture
         context.fillPath()
         context.restoreGState()
         context.addPath(corners)

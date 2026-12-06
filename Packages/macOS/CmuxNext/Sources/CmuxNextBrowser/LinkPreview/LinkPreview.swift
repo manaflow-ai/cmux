@@ -1,11 +1,12 @@
 import AppKit
+import CmuxNextWakeups
 
 /// The Shift-hover link preview (CMUX-2260) of one chrome (its ``PageFloatingOverlays``). The chrome
 /// reports its tab's hovered link (``BrowserTab/linkStatus``, Chromium's) through ``hover(_:in:)``;
 /// Shift is read from the flags-changed events a local monitor gets only while a link is hovered. The
 /// card shows near the pointer on the chrome's page (``LinkPreviewModel`` says when); its page
 /// (``LinkPreviewPage``) is made for a read and let go with the card, so no preview costs a web
-/// process while none shows. Event driven: one wake at the model's next change, cancelled by any newer event.
+/// process while none shows. Event driven: one wake at the model's next change, replaced by any newer event.
 @MainActor
 final class LinkPreview {
     private var model = LinkPreviewModel()
@@ -15,7 +16,8 @@ final class LinkPreview {
     /// The card shown now, if any (tests, diagnostics).
     private(set) var card: LinkPreviewCardView?
     private var shiftMonitor: Any?
-    private var wake: Task<Void, Never>?
+    /// The one wake at the model's next change.
+    private let wake = DemandTimer(owner: "LinkPreview.next")
     /// The time now and whether Shift is down: a test sets its own.
     var now: () -> ContinuousClock.Instant = { .now }
     var shiftHeld: () -> Bool = { NSEvent.modifierFlags.contains(.shift) }
@@ -50,14 +52,10 @@ final class LinkPreview {
 
     private func render() {
         let now = now()
-        wake?.cancel()
-        wake = model.nextChange(at: now).map { deadline in
-            // task-owner: one wake per hover state, cancelled by the next event or render
-            Task { [weak self] in
-                try? await ContinuousClock().sleep(until: deadline)
-                guard !Task.isCancelled else { return }
-                self?.render()
-            }
+        if let deadline = model.nextChange(at: now) {
+            wake.schedule(after: now.duration(to: deadline), reason: "link preview step") { @MainActor [weak self] in self?.render() }
+        } else {
+            wake.cancel()
         }
         switch model.phase(at: now) {
         case .none: hide()
@@ -91,7 +89,7 @@ final class LinkPreview {
 
     /// Its pane closed: no wake and no Shift monitor outlive it (``PageFloatingOverlays``' deinit).
     func end() {
-        wake?.cancel()
+        wake.cancel()
         if let shiftMonitor { NSEvent.removeMonitor(shiftMonitor) }
         shiftMonitor = nil
     }
@@ -122,4 +120,9 @@ final class LinkPreview {
         shiftChanged(address != nil)
     }
     #endif
+}
+
+extension PageFloatingOverlays {
+    /// The chrome's Shift-hover link preview, made on the first hovered link.
+    var linkPreview: LinkPreview { linkPreviewIfMade ?? { let made = LinkPreview(); linkPreviewIfMade = made; return made }() }
 }

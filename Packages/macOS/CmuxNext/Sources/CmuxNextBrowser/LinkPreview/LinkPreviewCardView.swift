@@ -11,6 +11,8 @@ final class LinkPreviewCardView: NSView {
 
     private let address = NSTextField(labelWithString: "")
     private let pageSlot = NSView()
+    /// The page shown under the address, if any.
+    private weak var shownPage: NSView?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -52,14 +54,15 @@ final class LinkPreviewCardView: NSView {
     var text: String { address.stringValue }
 
     /// Whether the page shows under the address (tests, diagnostics).
-    var showsPage: Bool { !pageSlot.subviews.isEmpty }
+    var showsPage: Bool { shownPage != nil }
 
     /// Shows `url`'s address, and `page` under it (nil: the outline, no page yet).
     func show(_ url: URL, page: NSView?) {
         let line = (url.host() ?? "") + (url.path() == "/" ? "" : url.path())
         if address.stringValue != line { address.stringValue = line }
-        guard page?.superview !== pageSlot else { return }
-        pageSlot.subviews.forEach { $0.removeFromSuperview() }
+        guard page !== shownPage else { return }
+        shownPage?.removeFromSuperview()
+        shownPage = page
         guard let page else { return }
         page.translatesAutoresizingMaskIntoConstraints = false
         pageSlot.addSubview(page)
