@@ -49,7 +49,7 @@ type Call = { method: string; params: Record<string, unknown> };
 
 async function render(
   markdown: string,
-  options: { sources?: string[]; declineAuto?: string; failClick?: boolean } = {},
+  options: { sources?: string[]; declineAuto?: string; failClick?: boolean; prompt?: boolean } = {},
 ) {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
@@ -79,7 +79,16 @@ async function render(
   const container = dom.window.document.createElement("div");
   dom.window.document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<Markdown>{markdown}</Markdown>));
+  // A sent prompt draws with the props PromptText.tsx gives it: no image thumbnails (the images a prompt
+  // sent show above its bubble).
+  const markdownElement = options.prompt ? (
+    <Markdown className="cv-user__markdown" thumbnails={false} tools commonmark>
+      {markdown}
+    </Markdown>
+  ) : (
+    <Markdown>{markdown}</Markdown>
+  );
+  await act(async () => root.render(markdownElement));
   const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   await settle();
   await settle();
@@ -130,6 +139,33 @@ describe("a web video from a click-free source plays inline with no click", () =
     expect(page.loads().map((params) => params.auto)).toEqual([true]);
     expect(page.container.querySelector("video")?.getAttribute("src")).toBe(MEDIA);
     expect(page.container.querySelector(".cv-image-placeholder__load")).toBeNull();
+    await page.unmount();
+  });
+});
+
+describe("a sent prompt (the user's own message) plays its web video too", () => {
+  test("a PR clip linked in a prompt's sentence draws its player under the paragraph", async () => {
+    const page = await render(`Look at this [clip](${PR_CLIP}) from the PR and tell me what broke.`, { prompt: true });
+    expect(page.loads()).toEqual([{ src: PR_CLIP, auto: true }]);
+    const video = page.container.querySelector("video");
+    expect(video?.getAttribute("src")).toBe(MEDIA);
+    const paragraph = page.container.querySelector("p.cv-p")!;
+    expect(paragraph.textContent).toContain("Look at this clip from the PR and tell me what broke.");
+    expect(paragraph.contains(video)).toBe(false);
+    await page.unmount();
+  });
+
+  test("a prompt's image paths still draw no thumbnail (the sent images show above the bubble)", async () => {
+    const page = await render("Compare /tmp/before.png with the [clip](" + PR_CLIP + ").", { prompt: true });
+    expect(page.container.querySelectorAll("video").length).toBe(1);
+    expect(page.container.querySelector("img")).toBeNull();
+    await page.unmount();
+  });
+
+  test("another site in a prompt keeps the click", async () => {
+    const page = await render(`See the [walkthrough](${ELSEWHERE}).`, { prompt: true });
+    expect(page.loads()).toEqual([]);
+    expect(page.container.querySelector(".cv-image-placeholder__load")).not.toBeNull();
     await page.unmount();
   });
 });
