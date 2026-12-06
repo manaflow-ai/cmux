@@ -4,7 +4,7 @@ import XCTest
 final class InActionChatCaptureUITests: InActionCaptureCase {
     /// Every scene starts with no kept composer drafts (a draft one scene typed would show in the next).
     /// Set by `test_11_retry`: only these scenes run.
-    private static var retryOnly: Set<String>?
+    @MainActor private static var retryOnly: Set<String>?
 
     @MainActor
     private func scenes(_ list: [Scene]) {
