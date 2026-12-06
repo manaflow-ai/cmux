@@ -189,12 +189,16 @@ impl Daemon {
         .unwrap();
         // The machine join the carrier serves on (`meshRelay.credential: "join"`): its record,
         // as `acpmux machine join` writes it, naming this platform.
+        let key = acpmux::cli::mesh_node_key::load_or_create_at(&home).unwrap();
+        // The record names the node key its hub knows (`wgPublicKey`, required since the
+        // join records it).
         let record = home.join("machine-credential.json");
         std::fs::write(
             &record,
             json!({"credential": "cmm_handoff_gap_path5", "machine_id": "machine_hg5",
                    "team_id": "team_hg5", "name": "hg5", "hub_origin": platform,
-                   "last_heartbeat": null, "revoked": false})
+                   "last_heartbeat": null, "revoked": false,
+                   "wgPublicKey": key.public_key_base64()})
             .to_string(),
         )
         .unwrap();
@@ -202,7 +206,6 @@ impl Daemon {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
-        let key = acpmux::cli::mesh_node_key::load_or_create_at(&home).unwrap();
         let socket = home.join("s.sock");
         let mut daemon = Self { child: None, home, socket };
         daemon.start_with(&[]);
