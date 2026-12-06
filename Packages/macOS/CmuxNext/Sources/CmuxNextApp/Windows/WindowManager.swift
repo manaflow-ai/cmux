@@ -313,18 +313,15 @@ final class WindowManager {
         let onboarding = AppOnboardingServices(owner: services.onboarding)
         let isFirstRun = firstWorkspace != nil && document.windows.isEmpty // Meet Chief decides before Home's welcome:
         services.onboarding.chief.begin(freshInstall: isFirstRun && ChiefIntroStore(defaults: .standard).welcomePending)
-        if services.environment.immersiveOnboarding {
-            if services.onboarding.immersiveController == nil { services.onboarding.showImmersiveOnboarding(showDevBar: services.environment.immersiveOnboardingDevBar) }
-        } else {
-            Task {
-                let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
-                await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
-                await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
-                // A new person's first launch: a new agent chat, ready to type (cmux#48416).
-                await services.onboarding.openFirstChat(isFirstRun: isFirstRun)
-                // Then, once per channel: `cmux` in Terminal that would not run this app.
-                await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
-            }
+        Task {
+            let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
+            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+            // The launch's one onboarding (a first run's immersive onboarding, or `--immersive-onboarding`'s) until it ends.
+            await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
+            // A new person's first launch: a new agent chat, ready to type (cmux#48416).
+            await services.onboarding.openFirstChat(isFirstRun: isFirstRun)
+            // Then, once per channel: `cmux` in Terminal that would not run this app.
+            await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
         }
         transitionRestore(.restored(recordsInstalled: true))
         recordSaver.scheduleSave()

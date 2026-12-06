@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { LASTING_MS, setLastingGrace } from "../../ui/lasting";
 import { createStrings } from "../shared/i18n";
 import type { AgentsLook } from "./AgentsStep";
-import { agentsState, computerUseState, importState, makeItYoursState } from "./fixtures";
+import { agentsState, computerUseState, importState } from "./fixtures";
 import table from "./generated/strings.json";
 import { OnboardingPage } from "./Onboarding";
 import { OPS, type OnboardingState } from "./ops";
@@ -77,7 +77,7 @@ describe("offline", () => {
     // (offline.test.tsx checks the bound itself).
     setLastingGrace(0);
     try {
-      for (const state of [agentsState("mixed"), importState("ready"), makeItYoursState("fresh")]) {
+      for (const state of [agentsState("mixed"), importState("ready")]) {
         const html = render(state, undefined, false);
         expect(html.split('class="onb-offline"').length - 1).toBe(1);
         expect(text(html)).toContain(line);

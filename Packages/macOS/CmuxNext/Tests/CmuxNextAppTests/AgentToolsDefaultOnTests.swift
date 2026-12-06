@@ -60,7 +60,7 @@ import Testing
                                                       activeLook: nil, present: { shown.append($0.model.step) })
             let defaults = try #require(UserDefaults(testSuiteName: "cmux-launch-steps-\(UUID().uuidString)"))
             let firstRun = await presenter.showLaunchSteps(Steps(environment: environment, arguments: arguments, showcase: showcase),
-                                                           defaults: defaults)
+                                                           defaults: defaults) {}
             return (shown, firstRun)
         }
         let plain = try await launch([:], ["/Applications/cmux NIGHTLY.app/Contents/MacOS/cmux"])

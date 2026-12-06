@@ -914,8 +914,6 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `experiments.chatWidgets` | boolean | `false` |  | Extension Chat Widgets. Installed extensions can show a card under a finished tool call in agent chat. |
 | `experiments.cloudToggle` | boolean | `false` |  | Cloud Toggle. A cloud button in the chat's composer picks where the chat runs: this Mac, Cloud or Auto. It lights up in rainbow colors when on. |
 | `experiments.expandedEditsEstimate` | boolean | `false` |  | Expanded Edits Estimate. Agent chat places the rows under an expanded Edited files group at its real height, so no gap opens under it. |
-| `experiments.introWalk` | boolean | `false` |  | Intro Walk. Make cmux Yours becomes four short screens: a whole look, how you work, trust and notifications, then density and background. |
-| `experiments.setupShelf` | boolean | `false` |  | Setups in Make cmux Yours. Make cmux Yours offers four setups, such as Calm or Dense. Try one, then keep it or put your settings back. |
 | `experiments.appsTier` | boolean | `false` |  | Publish Previews as Apps. A Cloud preview can be published as an app with its own versions and a stable address, listed under Apps in the sidebar. |
 | `experiments.chatInstantUnderLoad` | boolean | `false` |  | Prioritize Chat Input. While you type or a reply streams, wait for a pause before saving the chat list new tabs show. |
 | `experiments.eventsAsToolCalls` | boolean | `false` |  | Harness Events Read by Origin. A rule cmux pushes into a chat shows as cmux's line, never as your own message. |

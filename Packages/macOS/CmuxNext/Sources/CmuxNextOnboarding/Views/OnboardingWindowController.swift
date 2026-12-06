@@ -43,10 +43,9 @@ public final class OnboardingWindowController: NSWindowController, NSWindowDeleg
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.title = switch model.step {
-        case .agents: OnboardingStrings.agentsTitle
+        case .agents, .makeItYours: OnboardingStrings.agentsTitle // `.makeItYours` never opens a window
         case .importData: OnboardingStrings.importTitle
         case .computerUse: OnboardingStrings.computerUseTitle
-        case .makeItYours: OnboardingStrings.makeItYoursTitle
         }
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false

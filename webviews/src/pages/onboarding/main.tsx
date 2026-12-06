@@ -12,7 +12,6 @@ import { ImmersiveOnboardingRoot, type ImmersivePayload } from "./immersive/Imme
 import "../../ui/ui.css";
 import "../shared/pageBase.css";
 import "./styles.css";
-import "./walkArms.css";
 
 // The page's strings. As shipped (build-pages-web.sh SPLIT_STRINGS), the head's locales/<locale>.js
 // scripts have already put English and the app's language in `__cmuxStrings`, so the 21-locale

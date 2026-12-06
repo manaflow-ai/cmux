@@ -267,83 +267,11 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
         private enum Keys: String, CodingKey { case helperIcon, rows, allGranted, note, showsRestart, comebacks, finished, confirmsCapture }
     }
 
-    /// One background of Make cmux Yours (ops.ts `MakeItYoursBackground`).
-    struct Background: Encodable, Equatable {
-        let id: String
-        /// The work's name; empty for Shuffle Paintings (the page names it).
-        let name: String
-        let preview: Image?
-
-        func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: Keys.self)
-            try c.encode(id, forKey: .id)
-            try c.encode(name, forKey: .name)
-            try c.encodeNullable(preview, forKey: .preview)
-        }
-
-        private enum Keys: String, CodingKey { case id, name, preview }
-    }
-
-    /// One density of Make cmux Yours (ops.ts `MakeItYoursDensity`).
-    struct Density: Encodable, Equatable {
-        let id: String
-        let name: String
-    }
-
-    /// The Make cmux Yours step (ops.ts `MakeItYoursState`).
-    struct MakeItYours: Encodable, Equatable {
-        let workStyle: String
-        let density: String
-        let densities: [Density]
-        /// The background's id; null: none.
-        let background: String?
-        let backgrounds: [Background]
-        /// The Opacity slider's value (the one set, else what the window shows); null: unknown.
-        let opacity: Double?
-        /// Whether the person's settings set the Opacity (else it is the theme's).
-        let opacitySet: Bool
-        /// `appearance.backgroundBlur`; null: unset (the theme's).
-        let material: String?
-        let materials: [String]
-        /// Where a new chat runs: `local` or `cloud`.
-        let chatsRunIn: String
-        /// The intro walk's other settings now, by dotted path (absent: unset).
-        let walk: [String: JSONValue]
-        /// `experiments.introWalk`: the four screens; false: today's one screen.
-        let introWalk: Bool
-        /// `experiments.setupShelf`: the setups shelf (Try, Keep, Revert); false: no shelf.
-        var setupShelf = false
-        let loaded: Bool
-
-        func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: Keys.self)
-            try c.encode(workStyle, forKey: .workStyle)
-            try c.encode(density, forKey: .density)
-            try c.encode(densities, forKey: .densities)
-            try c.encodeNullable(background, forKey: .background)
-            try c.encode(backgrounds, forKey: .backgrounds)
-            try c.encodeNullable(opacity, forKey: .opacity)
-            try c.encode(opacitySet, forKey: .opacitySet)
-            try c.encodeNullable(material, forKey: .material)
-            try c.encode(materials, forKey: .materials)
-            try c.encode(chatsRunIn, forKey: .chatsRunIn)
-            try c.encode(walk, forKey: .walk)
-            try c.encode(introWalk, forKey: .introWalk)
-            try c.encode(setupShelf, forKey: .setupShelf)
-            try c.encode(loaded, forKey: .loaded)
-        }
-
-        private enum Keys: String, CodingKey {
-            case workStyle, density, densities, background, backgrounds, opacity, opacitySet, material, materials, chatsRunIn, walk, introWalk, setupShelf, loaded
-        }
-    }
-
     let step: String
     let footer: Footer
     let agents: Agents?
     let importer: Importer?
     let computerUse: ComputerUse?
-    let makeItYours: MakeItYours?
     /// The Agents step's sign-in rows and providers' readiness (``OnboardingSignIn``); left out when
     /// null (a daemon without `_acpmux/account/readiness`, or another step), so the page is as before.
     var signInAccounts: JSONValue = .null
@@ -358,7 +286,6 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
         try container.encodeNullable(agents, forKey: .agents)
         try container.encodeNullable(importer, forKey: .importer)
         try container.encodeNullable(computerUse, forKey: .computerUse)
-        try container.encodeNullable(makeItYours, forKey: .makeItYours)
         if signInReadiness != .null {
             try container.encode(signInAccounts, forKey: .signInAccounts)
             try container.encode(signInReadiness, forKey: .signInReadiness)
@@ -366,7 +293,7 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
     }
 
     private enum Keys: String, CodingKey {
-        case step, footer, agents, importer, computerUse, makeItYours, signInAccounts, signInReadiness
+        case step, footer, agents, importer, computerUse, signInAccounts, signInReadiness
     }
 }
 
@@ -380,21 +307,7 @@ extension OnboardingPageState {
         agents = model.step == .agents ? Self.agents(model.agents, images) : nil
         importer = model.step == .importData ? Self.importer(model.importer, images) : nil
         computerUse = model.step == .computerUse ? Self.computerUse(model.computerUse, images) : nil
-        makeItYours = model.step == .makeItYours ? Self.makeItYours(model.makeItYours) : nil
         if let signIn { (signInAccounts, signInReadiness) = signIn }
-    }
-
-    @MainActor
-    static func makeItYours(_ model: MakeItYoursStepModel) -> MakeItYours {
-        let choices = model.choices
-        return MakeItYours(workStyle: choices.workStyle.rawValue, density: choices.density,
-                           densities: model.densities.map { Density(id: $0.id, name: $0.name) },
-                           background: choices.background,
-                           backgrounds: model.backgrounds.map { Background(id: $0.id, name: $0.name, preview: $0.preview.map { Image(src: $0, template: false) }) },
-                           opacity: model.shownOpacity.map { ($0 * 100).rounded() / 100 }, opacitySet: choices.opacity != nil,
-                           material: choices.material?.rawValue, materials: FirstRunMaterial.allCases.map(\.rawValue),
-                           chatsRunIn: choices.chatsRunIn.rawValue,
-                           walk: model.walk, introWalk: model.introWalk, setupShelf: model.setupShelf, loaded: model.loaded)
     }
 
     /// The footer's quiet button: Skip Importing over the Keychain explainer.

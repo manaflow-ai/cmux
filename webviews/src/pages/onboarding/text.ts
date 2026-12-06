@@ -275,7 +275,6 @@ export function computerUseCaptureNote(
 export function windowTitle(strings: Strings, state: OnboardingState | null): string {
   if (state?.step === "importData") return strings.t("onboarding.import.title2");
   if (state?.step === "computerUse") return strings.t("onboarding.computerUse.title");
-  if (state?.step === "makeItYours") return strings.t("onboarding.makeItYours.title");
   return strings.t("onboarding.agents.title");
 }
 

@@ -1,7 +1,7 @@
-// Settings > General, right under Text Size: Replay the Intro reopens the Make cmux Yours step (how you work,
-// density, background) on the current settings, the palette's home.makeItYours run through cmux.app.action.run.
-// The first-run flag is untouched, and the step's Skip puts back what was set when it opened (decision
-// d-eedbe6969c; Leo, 2026-11-22: "and i guess they can maybe replay it to return to the walk of the settings").
+// Settings > General, right under Text Size: Replay the Intro replays the onboarding at its personalize stage (how
+// you work, density, text size, background) on the current settings, the palette's home.makeItYours run through
+// cmux.app.action.run. The first-run flag is untouched (decision d-eedbe6969c; Leo, 2026-11-22: "and i guess they
+// can maybe replay it to return to the walk of the settings").
 import { Button } from "../../../ui/Button";
 import { useStore } from "../context";
 import { t } from "../strings";

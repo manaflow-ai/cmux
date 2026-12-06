@@ -37,6 +37,8 @@ final class OnboardingService {
     let opticalScalerRegistry = OpticalScalerRegistry()
     weak var immersivePinnedController: WindowController?
     var immersiveCursorDemo = AgentCursorDemo()
+    /// ``untilImmersiveOnboardingEnded()`` callers, resumed when the immersive onboarding finished.
+    private var immersiveEndWaiters: [CheckedContinuation<Void, Never>] = []
     /// The browser-data import offer on the first browser tab of a launch.
     private(set) lazy var browserImportOffer = BrowserImportOfferService(services: services)
     /// Background-discovered local folders offered by new agent tabs.
@@ -78,7 +80,7 @@ final class OnboardingService {
         openTerminal: { [weak self] line in await self?.openSignIn(line) ?? false }, openSignInPage: { [weak self] url, hosts in self?.openSignInPage(url, hosts) })
     /// Settings > Agents' cmux Tools card: `agents.cmuxMcp` and `cmux setup mcp`'s report.
     private(set) lazy var agentTools = AgentToolsCLISource(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settings: { [weak services] in services?.settings })
-    /// Make cmux Yours' choices over the settings owner (each pick one publish; the reload applies density's tokens); unset Opacity reads the window's.
+    /// The onboarding's personalize choices over the settings owner (each pick one publish; the reload applies density's tokens); unset Opacity reads the window's.
     private(set) lazy var firstRunChoices = FirstRunChoicesSettingsSource(settings: { [weak services] in services?.settings },
         windowOpacity: { [weak services] in (services?.windows.active?.themeScope ?? ThemeScope.app).shownWindowOpacity })
     /// The top page a Sign In left; it shows again once the tool window closes.
@@ -206,16 +208,22 @@ final class OnboardingService {
         let route = setup.route(isFirstRun: isFirstRun, replacedKeys: [CLIInstallHandlers.offeredAtLaunchKey], screenReader: NSWorkspace.shared.isVoiceOverEnabled)
         if route == .startCard { DebugTimings.markLaunch("first_run.setup_card_shown") }; self.services.daemon.logger.notice("first run: isFirstRun=\(isFirstRun, privacy: .public) route=\(String(describing: route), privacy: .public) meetChief=\(self.chief.shows, privacy: .public)"); return route // why a launch drew no card (goal next-first-run-setup, walk 46246494182)
     }
-    /// After it (``AppEnvironment/launchSteps``): for `.windows` the first-run windows, then this Mac's first launch is finished.
+    /// After it (``AppEnvironment/launchSteps``): the launch's one onboarding (a first run's immersive onboarding, until it
+    /// ends), then for `.windows` the first-run windows, then this Mac's first launch is finished.
     func showFirstRunSteps(_ route: FirstRunSetup.Route?, isFirstRun: Bool) async {
-        guard await presenter.showLaunchSteps(services.environment.launchSteps, isFirstRun: isFirstRun), route == .windows else { return }
+        let environment = services.environment
+        guard await presenter.showLaunchSteps(environment.launchSteps, isFirstRun: isFirstRun, forced: environment.immersiveOnboarding, onboarding: { [weak self] in
+            guard let self else { return }
+            if immersiveController?.isPresented != true { showImmersiveOnboarding(showDevBar: environment.immersiveOnboardingDevBar) } // `--immersive-onboarding`'s curtain may have shown it already
+            await untilImmersiveOnboardingEnded()
+        }), route == .windows else { return }
         await presenter.showFirstRunSteps(isFirstRun: isFirstRun, source: signInHarnesses) {
             UserDefaults.standard.set(true, forKey: OnboardingWindowPresenter.historyShownKey)
         }
     }
 
     /// A new person's first launch opens a new agent chat, composer ready, in a workspace of its own (cmux#48416): after
-    /// the launch's tool window closes (Make cmux Yours), none over a top page or for terminal-first.
+    /// the launch's onboarding ended and its tool window closed, none over a top page or for terminal-first.
     @discardableResult
     func openFirstChat(isFirstRun: Bool, defaults: UserDefaults = .standard) async -> String? {
         await presenter.untilClosed(); await chief.untilEnded() // Home and Meet Chief stay in front until Meet Chief ended
@@ -242,8 +250,23 @@ final class OnboardingService {
         controller.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha, savedPresentationOptions: savedPresentationOptions)
     }
 
+    /// A replay of the onboarding (the palette's Make cmux Yours, Settings' Replay the Intro) at `stage`.
+    func replayOnboarding(at stage: ImmersiveStage) {
+        if let replayPresenter { replayPresenter(stage) } else { showImmersiveOnboarding(startingAt: stage) }
+    }
+    /// Shows a replay instead of the immersive onboarding; nil shows it. Tests record the stage without opening its windows.
+    var replayPresenter: (@MainActor (ImmersiveStage) -> Void)?
+
     func closeImmersiveOnboarding(completed: Bool = false) { immersiveController?.dismiss(completed: completed) }
-    func immersiveOnboardingDidFinish(completed: Bool) { immersiveController = nil; immersiveHost = nil; _ = completed }
+    func immersiveOnboardingDidFinish(completed: Bool) {
+        immersiveController = nil; immersiveHost = nil; _ = completed
+        let waiters = immersiveEndWaiters; immersiveEndWaiters = []; waiters.forEach { $0.resume() }
+    }
+    /// Returns once no immersive onboarding shows: at once when none does, else when it finished (completed or skipped).
+    func untilImmersiveOnboardingEnded() async {
+        guard immersiveController?.isPresented == true else { return }
+        await withCheckedContinuation { immersiveEndWaiters.append($0) }
+    }
 }
 
 extension SavingImportDestination {

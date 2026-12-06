@@ -80,22 +80,24 @@ struct BoundActionCatalogTests {
         #expect(routes == ["home", "chief"])
     }
 
-    /// The palette's Make cmux Yours opens the tool window on its Make cmux Yours step at any time,
-    /// not only on a first run, and leaves the first-run flag alone.
-    @Test func makeCmuxYoursOpensTheWalkAgain() {
+    /// The palette's Make cmux Yours (and Settings' Replay the Intro) replays the immersive onboarding at its
+    /// personalize stage: no tool window opens, and the first-run flag is left alone.
+    @Test func makeCmuxYoursReplaysTheOnboardingNotAToolWindow() {
         _ = NSApplication.shared
         let defaults = UserDefaults.standard
-        let key = OnboardingWindowPresenter.makeItYoursShownKey
+        let key = FirstRunOnboarding.shownKey
         let saved = defaults.object(forKey: key)
         defer { if let saved { defaults.set(saved, forKey: key) } else { defaults.removeObject(forKey: key) } }
         let services = AppServices(environment: AppEnvironment.current([:]))
         let registry = services.registry
         registry.seed([ActionDescriptor(id: "home.makeItYours", title: "Make cmux Yours", category: .window)])
+        var replayed: [ImmersiveStage] = []
+        services.onboarding.replayPresenter = { replayed.append($0) }
         OnboardingHandlers.bind(into: registry, context: AppActionContext(services: services))
         #expect(registry.perform("home.makeItYours", invocation: .init(origin: .user)))
-        #expect(services.onboarding.controller?.model.step == .makeItYours)
+        #expect(replayed == [.personalize])
+        #expect(services.onboarding.controller == nil, "the old Make cmux Yours window never opens")
         #expect(defaults.object(forKey: key) as? Bool == saved as? Bool, "a replay is not the first run")
-        services.onboarding.controller?.closeWithCloseButton()
     }
 
     /// The Team section's actions (#40159) are bound once the pin carries their rows
