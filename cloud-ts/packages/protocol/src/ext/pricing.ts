@@ -9,15 +9,45 @@ import type { MachineSize } from "../index.ts";
 // vCPU-minutes, the unit the real plans already use: a minute of a machine counts its vCPUs. One credit is one US
 // cent of either kind's price, so a pack is the same thing whichever kind it tops up.
 //
-// Machines are NOT cut by this proposal (2026-12-05: "no cut"): machines at once and machine time are the real NEXT
-// plans' numbers as the billing map read them (8 / 32 / 64 at once; 90,000 / 225,000 / 900,000 vCPU-minutes a
-// month). Only model usage and credits are new.
+// Scope: the cmux NEXT plans only (Plus, Pro, Max, and the per-seat Team proposal below). Zero-data-retention model
+// usage is derived from a plan's monthly price (USD at list per plan dollar, per person a month); shared-data mode is
+// RETAINED_MULTIPLIER times it; machine time is a number per plan. A backend is set to one profile (PRICING_PROFILES;
+// `matched` unless set),
+// and a page reads the numbers a backend answers, never these constants.
+//
+// THE MACHINE TIME IS A THIRD OF WHAT THE LIVE PLANS GIVE TODAY (90,000 / 225,000 / 900,000 vCPU-minutes):
+// shipping it needs a decision on existing subscribers and new plan descriptions. Machines at once, kept machines and
+// sizes are the live plans' (8 / 32 / 64 at once).
 
-export const PRICING_VERSION = "2026-12-05.2";
+export const PRICING_VERSION = "2026-12-05.11";
 
 /** The plans people buy. Others (free, legacy) include no Cloud machines and no model usage. */
 export type PricedPlanId = "next_plus" | "next_pro" | "next_max";
 export const PRICED_PLANS: readonly PricedPlanId[] = ["next_plus", "next_pro", "next_max"];
+
+/**
+ * The offers a backend can be set to (the platform's INFERENCE_PRICING_PROFILE; unset is the default). Machine
+ * time is vCPU-minutes a UTC month, a number per plan (and per plan dollar for a seat of NEXT Team). Zero-data-
+ * retention model usage is USD at list per person a month for each dollar of the plan's monthly price; shared-data
+ * mode is `retained_multiplier` times it. `zdr_service_tier` is how a zero-data-retention call is asked of Particle (`flex` is slower to
+ * start and half the price to cmux; the person's quota counts list either way).
+ */
+export type PricingProfile = "matched" | "safe3x" | "factor7" | "generous";
+export type PricingProfileNumbers = {
+  machine_minutes: Readonly<Record<PricedPlanId, number>>;
+  team_machine_minutes_per_dollar: number;
+  zdr_usage_per_dollar: number;
+  retained_multiplier: number;
+  zdr_service_tier: "standard" | "flex";
+};
+export const PRICING_PROFILES: Readonly<Record<PricingProfile, PricingProfileNumbers>> = {
+  matched: { machine_minutes: { next_plus: 30_000, next_pro: 75_000, next_max: 300_000 }, team_machine_minutes_per_dollar: 1_500, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
+  safe3x: { machine_minutes: { next_plus: 18_000, next_pro: 48_000, next_max: 200_000 }, team_machine_minutes_per_dollar: 900, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
+  factor7: { machine_minutes: { next_plus: 30_000, next_pro: 90_000, next_max: 500_000 }, team_machine_minutes_per_dollar: 1_800, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
+  generous: { machine_minutes: { next_plus: 45_000, next_pro: 112_500, next_max: 450_000 }, team_machine_minutes_per_dollar: 2_250, zdr_usage_per_dollar: 0.5, retained_multiplier: 3, zdr_service_tier: "standard" },
+};
+export const DEFAULT_PRICING_PROFILE: PricingProfile = "matched";
+export const ZDR_USAGE_PER_DOLLAR = PRICING_PROFILES[DEFAULT_PRICING_PROFILE].zdr_usage_per_dollar;
 
 /**
  * A quota of model usage. Every quota is PER PERSON, and both tiers count the same way: USD at list price over a
@@ -26,17 +56,24 @@ export const PRICED_PLANS: readonly PricedPlanId[] = ["next_plus", "next_pro", "
 export type InferenceQuotaUsd = { five_hour_usd: number; week_usd: number; monthly_usd: number };
 
 /**
- * How many times the zero-data-retention quota a person gets in shared-data mode (the retained tier). People are told
- * this number ("5x more included usage"), read from the backend's answer (`retained_multiplier`), never from a page.
- * The platform's INFERENCE_RETAINED_MULTIPLIER; raising it needs the provider's agreement on volume.
+ * How many times the zero-data-retention quota a person gets in shared-data mode (the retained tier): the one number
+ * the shared-data amount is derived from. People are told it ("3x more included usage"), read from the backend's
+ * answer (`retained_multiplier`), never from a page.
  */
-export const RETAINED_MULTIPLIER = 5;
+export const RETAINED_MULTIPLIER = PRICING_PROFILES[DEFAULT_PRICING_PROFILE].retained_multiplier;
 /**
  * What one agent prompt costs at list price, for "about N prompts a month": about 11 model calls of ~30k prompt and
  * ~1.5k output tokens on Particle-1. An estimate; the platform's INFERENCE_PROMPT_COST_USD.
  */
 export const PROMPT_COST_USD = 0.1;
-const times = (q: InferenceQuotaUsd, by: number): InferenceQuotaUsd => ({ five_hour_usd: q.five_hour_usd * by, week_usd: q.week_usd * by, monthly_usd: q.monthly_usd * by });
+/** A quota of `monthly` USD: a rolling week of three eighths of it and five rolling hours of an eighth. */
+const quotaAt = (monthly: number): InferenceQuotaUsd => ({ five_hour_usd: monthly / 8, week_usd: (monthly * 3) / 8, monthly_usd: monthly });
+/** What a plan of `price_usd` a month includes: machine time, and each tier's model usage per person. */
+const of = (profile: PricingProfile) => PRICING_PROFILES[profile];
+export const retainedQuotaFor = (price_usd: number, profile: PricingProfile = DEFAULT_PRICING_PROFILE): InferenceQuotaUsd => quotaAt(price_usd * of(profile).zdr_usage_per_dollar * of(profile).retained_multiplier);
+export const zdrQuotaFor = (price_usd: number, profile: PricingProfile = DEFAULT_PRICING_PROFILE): InferenceQuotaUsd => quotaAt(price_usd * of(profile).zdr_usage_per_dollar);
+/** The "Nx more included usage" of a profile. */
+export const retainedMultiplierFor = (profile: PricingProfile): number => of(profile).retained_multiplier;
 
 export type PlanPricing = {
   id: PricedPlanId;
@@ -64,70 +101,73 @@ export type PlanPricing = {
 };
 
 /**
- * The proposal. Machines: today's limits, except that machine time becomes a number (today `hoursIncluded: null`).
- * Model usage: one Particle-1 call of a coding agent costs about $0.009 at list with no cache discount (30k input,
- * 1.5k output), and an agent prompt about $0.10 (PROMPT_COST_USD), so $8 is about 80 prompts and $80 about 800. The
- * zero-data-retention amount is the most cmux can pay the provider for one person a month (40% of the price); the
- * retained amount costs cmux nothing and is RETAINED_MULTIPLIER times it.
+ * The proposal (the default profile). One Particle-1 call of a coding agent is about $0.009 at list with no cache
+ * discount (30k input, 1.5k output), and an agent prompt about $0.10 (PROMPT_COST_USD), so Plus's $8 of zero data
+ * retention is about 80 prompts and its $24 of shared data about 240.
+ *
+ * | Plan        | Machine time (vCPU-min) | Zero data retention | Shared data |
+ * | ----------- | ----------------------- | ------------------- | ----------- |
+ * | Plus  $20   | 30,000                  | $8                  | $24         |
+ * | Pro   $50   | 75,000                  | $20                 | $60         |
+ * | Max   $200  | 300,000                 | $80                 | $240        |
  */
-export const PLAN_PRICING: Readonly<Record<PricedPlanId, PlanPricing>> = {
-  next_plus: {
-    id: "next_plus",
-    label: "Plus",
-    price_usd: 20,
-    upgrade_to: "next_pro",
-    machines: { max_active: 8, max_saved: 20, sizes: ["sm", "md"], minutes_included: 90_000 },
-    inference: {
-      zdr: { five_hour_usd: 1, week_usd: 3, monthly_usd: 8 },
-      retained: times({ five_hour_usd: 1, week_usd: 3, monthly_usd: 8 }, RETAINED_MULTIPLIER),
-      auto_top_up: { default_cap_usd: 10, max_cap_usd: 100 },
-    },
-  },
-  next_pro: {
-    id: "next_pro",
-    label: "Pro",
-    price_usd: 50,
-    upgrade_to: "next_max",
-    machines: { max_active: 32, max_saved: 20, sizes: ["sm", "md", "lg"], minutes_included: 225_000 },
-    inference: {
-      zdr: { five_hour_usd: 2.5, week_usd: 7.5, monthly_usd: 20 },
-      retained: times({ five_hour_usd: 2.5, week_usd: 7.5, monthly_usd: 20 }, RETAINED_MULTIPLIER),
-      auto_top_up: { default_cap_usd: 25, max_cap_usd: 250 },
-    },
-  },
-  next_max: {
-    id: "next_max",
-    label: "Max",
-    price_usd: 200,
-    upgrade_to: null,
-    machines: { max_active: 64, max_saved: 50, sizes: ["sm", "md", "lg", "xl", "2xl"], minutes_included: 900_000 },
-    inference: {
-      zdr: { five_hour_usd: 10, week_usd: 30, monthly_usd: 80 },
-      retained: times({ five_hour_usd: 10, week_usd: 30, monthly_usd: 80 }, RETAINED_MULTIPLIER),
-      auto_top_up: { default_cap_usd: 100, max_cap_usd: 1_000 },
-    },
-  },
+const plan = (profile: PricingProfile, id: PricedPlanId, label: string, price_usd: number, upgrade_to: PricedPlanId | null, machines: Omit<PlanPricing["machines"], "minutes_included">, auto_top_up: PlanPricing["inference"]["auto_top_up"]): PlanPricing => ({
+  id,
+  label,
+  price_usd,
+  upgrade_to,
+  machines: { ...machines, minutes_included: of(profile).machine_minutes[id] },
+  inference: { zdr: zdrQuotaFor(price_usd, profile), retained: retainedQuotaFor(price_usd, profile), auto_top_up },
+});
+/** The table of one profile. */
+export const planPricingFor = (profile: PricingProfile): Readonly<Record<PricedPlanId, PlanPricing>> => ({
+  next_plus: plan(profile, "next_plus", "Plus", 20, "next_pro", { max_active: 8, max_saved: 20, sizes: ["sm", "md"] }, { default_cap_usd: 10, max_cap_usd: 100 }),
+  next_pro: plan(profile, "next_pro", "Pro", 50, "next_max", { max_active: 32, max_saved: 20, sizes: ["sm", "md", "lg"] }, { default_cap_usd: 25, max_cap_usd: 250 }),
+  next_max: plan(profile, "next_max", "Max", 200, null, { max_active: 64, max_saved: 50, sizes: ["sm", "md", "lg", "xl", "2xl"] }, { default_cap_usd: 100, max_cap_usd: 1_000 }),
+});
+export const PLAN_PRICING = planPricingFor(DEFAULT_PRICING_PROFILE);
+
+/**
+ * cmux NEXT Team, a PROPOSAL with no price decided: one price per seat a month (`NEXT_TEAM_SEAT_USD`, a placeholder
+ * until someone names it), at least `NEXT_TEAM_MIN_SEATS` seats. Machine time is one pool for the team, the per-seat
+ * amount times its seats. Model usage is each person's own meter, never pooled: a removed member's unused quota does
+ * not move to anyone, and a member added mid-period gets the rest of the period's share. Shared-data mode needs the
+ * team's admin to turn it on and each person's own agreement. Machines at once and kept are Pro's per seat, up to
+ * Max's; sizes are Pro's. Not enforced by any backend yet: the platform's plan table knows no `next_team`.
+ */
+export const NEXT_TEAM_SEAT_USD = 40;
+export const NEXT_TEAM_MIN_SEATS = 2;
+export type TeamPricing = { id: "next_team"; label: string; per_seat: true; seat_price_usd: number; seats: number; price_usd: number; machines: PlanPricing["machines"]; inference_per_person: { zdr: InferenceQuotaUsd; retained: InferenceQuotaUsd } };
+export const nextTeamPricing = (seats: number, seat_price_usd: number = NEXT_TEAM_SEAT_USD, profile: PricingProfile = DEFAULT_PRICING_PROFILE): TeamPricing => {
+  const n = Math.max(NEXT_TEAM_MIN_SEATS, Math.floor(seats));
+  const pro = planPricingFor(profile).next_pro.machines;
+  const max = planPricingFor(profile).next_max.machines;
+  return {
+    id: "next_team",
+    label: "Team",
+    per_seat: true,
+    seat_price_usd,
+    seats: n,
+    price_usd: n * seat_price_usd,
+    machines: { max_active: Math.min(max.max_active, pro.max_active * n), max_saved: Math.min(max.max_saved, pro.max_saved * n), sizes: [...pro.sizes], minutes_included: n * seat_price_usd * of(profile).team_machine_minutes_per_dollar },
+    inference_per_person: { zdr: zdrQuotaFor(seat_price_usd, profile), retained: retainedQuotaFor(seat_price_usd, profile) },
+  };
+};
+/** The share of a person's monthly quota a member added `elapsed` (0 to 1) of the way through the period gets. */
+export const proratedQuota = (q: InferenceQuotaUsd, elapsed: number): InferenceQuotaUsd => {
+  const left = Math.min(1, Math.max(0, 1 - elapsed));
+  return { five_hour_usd: Math.min(q.five_hour_usd, q.monthly_usd * left), week_usd: Math.min(q.week_usd, q.monthly_usd * left), monthly_usd: q.monthly_usd * left };
 };
 
 /**
- * Model usage for every other plan id, so no plan is a missing row (a missing row would read as "not available" by
- * accident, or worse as "no limit"). The same per-person windows; `null` is an explicit "includes none". A classic
- * plan takes its NEXT equivalent's quota by price; Team ($60 a seat) sits between Pro and Max by price; a free
- * account and a pass include none until someone decides a taste amount. The platform enforces only the three NEXT
- * plans today (its plan table knows no other id): these rows are the proposal for the rest.
+ * This pricing is the cmux NEXT plans' alone (Plus, Pro, Max). Every other plan id has an explicit row, so none is a
+ * missing one (which would read as "not available" by accident, or worse as "no limit"): `null` is "included models:
+ * not available", a finite zero, and what lifts it is OTHER_PLAN_UPGRADE_TO. Their machine limits are not this
+ * file's: they stay exactly what each plan has today.
  */
-const zdrAt = (monthly: number): InferenceQuotaUsd => ({ five_hour_usd: monthly / 8, week_usd: (monthly * 3) / 8, monthly_usd: monthly });
-export const OTHER_PLAN_INFERENCE: Readonly<Record<string, { zdr: InferenceQuotaUsd; retained: InferenceQuotaUsd } | null>> = {
-  team: { zdr: zdrAt(24), retained: times(zdrAt(24), RETAINED_MULTIPLIER) },
-  go: { zdr: zdrAt(6), retained: times(zdrAt(6), RETAINED_MULTIPLIER) },
-  plus: { zdr: zdrAt(6), retained: times(zdrAt(6), RETAINED_MULTIPLIER) },
-  pro: { zdr: zdrAt(20), retained: times(zdrAt(20), RETAINED_MULTIPLIER) },
-  founders: { zdr: zdrAt(20), retained: times(zdrAt(20), RETAINED_MULTIPLIER) },
-  max: { zdr: zdrAt(80), retained: times(zdrAt(80), RETAINED_MULTIPLIER) },
-  free: null,
-  intro: null,
-  pass: null,
-};
+export const OTHER_PLAN_INFERENCE: Readonly<Record<string, { zdr: InferenceQuotaUsd; retained: InferenceQuotaUsd } | null>> = { team: null, go: null, plus: null, pro: null, founders: null, max: null, free: null, intro: null, pass: null };
+/** The plan a person on any other plan is offered for included models. */
+export const OTHER_PLAN_UPGRADE_TO: PricedPlanId = "next_plus";
 
 /**
  * Model list prices, USD per million tokens (docs.particle.ai/usage-billing, read 2026-12-05: peak default tier;
@@ -145,26 +185,31 @@ export type CreditKind = "inference" | "machine_minutes";
 export const CREDIT_KINDS: readonly CreditKind[] = ["inference", "machine_minutes"];
 
 /**
- * What one credit (one US cent paid) buys. Model usage: list price plus 20% (the card fee is about 3.5% of a $10
- * pack; the rest is margin). Machine time: see `machine_minutes` below.
+ * What one credit buys. Model usage: one cent at list price, no markup, and a pack carries `inference_pack_bonus`
+ * more credits than the cents paid (a $10 pack is 1,050 credits). Machine time: see `machine_minutes` below.
  */
 export const CREDIT_VALUE = {
   /** USD of list-price model usage one credit buys. */
-  inference_list_usd: 0.01 / 1.2,
-  /**
-   * vCPU-minutes one credit buys. A PLACEHOLDER ($0.001 a vCPU-minute, $0.06 a vCPU-hour): the real number is the
-   * existing metered compute overage product's rate, which the billing work reads.
-   */
-  machine_minutes: 10,
+  inference_list_usd: 0.01,
+  /** The one number of the offer: the share more model-usage credits a pack carries than the cents paid. */
+  inference_pack_bonus: 0.05,
+  /** vCPU-minutes one credit buys: machine time bought with credits is $0.05 a vCPU-hour, so 12. */
+  machine_minutes: 12,
 } as const;
 
-/** The packs sold, each for either kind. Credits bought are used after the plan's own amount, and end 12 months on. */
-export type CreditPack = { id: string; price_usd: number; credits: number };
+/**
+ * The packs sold, each for either kind: `credits` is the cents paid, and what a pack grants is `packCredits` (model
+ * usage carries a bonus; `inference_credits` says it where a backend answers packs). Credits bought are used after
+ * the plan's own amount, and end 12 months on.
+ */
+export type CreditPack = { id: string; price_usd: number; credits: number; inference_credits?: number };
 export const CREDIT_PACKS: readonly CreditPack[] = [
   { id: "pack_10", price_usd: 10, credits: 1_000 },
   { id: "pack_25", price_usd: 25, credits: 2_500 },
   { id: "pack_100", price_usd: 100, credits: 10_000 },
 ];
+/** The credits a pack of `kind` grants: the cents paid, and for model usage the bonus on top. */
+export const packCredits = (kind: CreditKind, pack: CreditPack): number => (kind === "inference" ? Math.round(pack.credits * (1 + CREDIT_VALUE.inference_pack_bonus)) : pack.credits);
 export const CREDIT_LIFE_DAYS = 365;
 
 /** One grant: `key` makes it happen once (a Stripe event id, a development grant's own key). */
@@ -243,6 +288,8 @@ export type AccountUsage = {
   estimated_prompts: { zdr: number | null; retained: number | null };
   auto_top_up: { available: boolean; enabled: boolean; cap_usd: number; default_cap_usd: number; max_cap_usd: number; used_usd: number };
   packs: CreditPack[];
+  /** Whether a pack can be bought here (`POST /v1/model-route/credits/checkout`); false where no payment is taken. */
+  can_buy?: boolean;
   /** Whether a person may grant themselves credits here (development only). */
   can_grant: boolean;
 };

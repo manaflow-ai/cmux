@@ -10,6 +10,24 @@ export const MODEL_ROUTE_ENV_KEYS = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN
 /** Sent on a route request made for one thread, so its usage is counted on exactly that thread. */
 export const MODEL_ROUTE_THREAD_HEADER = "x-cloud-ts-thread";
 
+/** In a session's env beside the route's values: the thread, for a harness that sends headers from env names (Codex). */
+export const MODEL_ROUTE_THREAD_ENV = "CLOUD_TS_MODEL_ROUTE_THREAD";
+
+/**
+ * In a session's env from the control plane, in place of the route's values: this session's model calls go from the
+ * machine itself to the provider, with the login held in the machine agent's memory (never its disk, never the
+ * harness's env or command line). For a login the provider takes only from where the agent runs: a ChatGPT plan's
+ * backend answers a hosted control plane's address with a block page. The value is the family. The machine's
+ * agent replaces it with the address and key of its own loopback relay (apps/machine/src/model-direct.ts).
+ */
+export const MODEL_DIRECT_ENV = "CLOUD_TS_MODEL_DIRECT";
+/** control -> machine, type "direct": the login one thread's direct calls are made with. Replaces the one held. */
+export type MachineDirectLogin = { threadId: string; family: ModelFamily; upstream: string; headers: Record<string, string>; expiresAt?: number };
+/** control -> machine, type "direct.clear": the thread's login is forgotten. */
+export type MachineDirectClear = { threadId: string };
+/** machine -> control, type "direct.needed": a direct call has no usable login (see ModelLoginNeeded for `reason`). */
+export type MachineDirectNeeded = { threadId: string; reason: "missing" | "expired" | "rejected" };
+
 export type ModelFamily = "anthropic" | "openai";
 
 /**
@@ -85,6 +103,8 @@ export type IncludedModels =
       used_credits: number;
       used_today_credits: number;
       resets_at: number | null;
+      /** The model a chat with no model login starts on, where the router says one (Particle-1 on its zero data retention key). */
+      default_model?: string;
     }
   | { state: "unavailable"; reason: "not_configured" | "signed_out" | "upstream" };
 
@@ -153,11 +173,17 @@ export const MODEL_ROUTE_ACCOUNT_HEADER = "x-cmux-account-token";
  * The `code` of a thread's `error` event when the cmux model router refused an included call (features/model-route/
  * tiers.ts): a quota is used (`details.tier`, `resets_at`), the person's spend cap is reached, or the model needs the
  * person's agreement first (`details.reason`: `consent` or `team`). The turn is ended.
+ *
+ * `cloud_inference_unavailable` is none of the person's limits: no provider could take the call now (a provider is
+ * down or full, or cmux's own balance with it ran out). `details.retryable` is true; the same message sent again in a
+ * few minutes passes, and a chat on the person's own login is not affected.
  */
 export const INFERENCE_LIMIT_CODE = "cloud_inference_limit";
 export const INFERENCE_SPEND_CAP_CODE = "cloud_spend_cap";
 export const INFERENCE_CONSENT_CODE = "cloud_inference_consent_needed";
-export const INFERENCE_REFUSAL_CODES = [INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_CONSENT_CODE] as const;
+export const INFERENCE_UNAVAILABLE_CODE = "cloud_inference_unavailable";
+export const INFERENCE_UNAVAILABLE_MESSAGE = "Included models are briefly unavailable — use your own login or try again later.";
+export const INFERENCE_REFUSAL_CODES = [INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_CONSENT_CODE, INFERENCE_UNAVAILABLE_CODE] as const;
 
 /** control -> machine, type "env": new values for future harness starts (after a token rotation). */
 export type MachineEnvUpdate = { set: Record<string, string> };

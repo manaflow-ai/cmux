@@ -4,13 +4,14 @@ import type { StoredEvent, ThreadInfo } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import type { AccountUsage } from "@cloud-ts/protocol/ext/pricing";
 import type { IncludedModels, InferenceRetention, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
-import { INFERENCE_CONSENT_CODE, INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, MODEL_ROUTE_ACCOUNT_HEADER, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import { INFERENCE_CONSENT_CODE, INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE, MODEL_ROUTE_ACCOUNT_HEADER, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import { CLOUD_OPS, cloudContext } from "../apps/cmux-bridge/src/cli-cloud.ts";
 import { gateRefusal } from "../apps/cmux-bridge/src/refusals.ts";
 import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { resolve } from "node:path";
 import { tierRefusal } from "../server/control/src/features/model-route/tiers.ts";
 import { jwtExpiry } from "../server/control/src/features/model-route/upstream.ts";
+import { FEATURES } from "../server/control/src/features/index.ts";
 import { start } from "../server/control/src/main.ts";
 
 // The data tiers of included models on Cloud v2, against a fake cmux model router that keeps what the real one keeps
@@ -36,7 +37,7 @@ async function jwt(sub: string) {
 const RESET = Date.UTC(2027, 0, 1);
 const credits = { inference: 0, machine_minutes: 0, grants: new Set<string>() };
 const balances = () => (["inference", "machine_minutes"] as const).map((kind) => ({ kind, balance: credits[kind], granted: 0, spent: 0, expires_at: null }));
-const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr", puts: [] as unknown[], calls: [] as string[] };
+const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[], spends: [] as { credits: number; apply?: boolean }[], pool: true, shop: true, checkouts: [] as unknown[] };
 const retention = (): InferenceRetention => ({
   available: true,
   providers: ["Particle"],
@@ -93,7 +94,12 @@ const router = Bun.serve({
       if (b.overage_cap_usd !== undefined) state.cap = b.overage_cap_usd ?? 25;
       return Response.json(retention());
     }
-    if (url.pathname === "/v1/inference/credits") return Response.json({ enabled: true, can_grant: true, balances: balances() });
+    if (url.pathname === "/v1/inference/credits") return Response.json({ enabled: true, can_grant: true, can_buy: state.shop, balances: balances() });
+    if (url.pathname === "/v1/inference/credits/checkout") {
+      const b = (await req.json()) as { pack: string };
+      state.checkouts.push(b);
+      return state.shop ? Response.json({ id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" }) : refuse(403, "credits.purchases_unavailable", "purchases are not available here");
+    }
     if (url.pathname === "/v1/inference/credits/grant") {
       const b = (await req.json()) as { kind: "inference" | "machine_minutes"; credits: number; key: string };
       const granted = !credits.grants.has(b.key);
@@ -102,10 +108,13 @@ const router = Bun.serve({
       return Response.json({ granted, balance: balances().find((x) => x.kind === b.kind) });
     }
     if (url.pathname === "/v1/inference/credits/spend") {
-      const b = (await req.json()) as { credits: number };
+      const b = (await req.json()) as { credits: number; apply?: boolean };
+      state.spends.push(b);
+      // A platform with no pool of machine minutes takes nothing when asked to add them itself.
+      if (b.apply && !state.pool) return refuse(403, "credits.machine_time_not_metered", "machine time is not metered here; nothing was taken");
       const spent = Math.min(b.credits, credits.machine_minutes);
       credits.machine_minutes -= spent;
-      return Response.json({ spent, minutes: spent * 5, balance: balances()[1] });
+      return Response.json({ spent, minutes: spent * 12, balance: balances()[1], ...(b.apply ? { applied: true } : {}) });
     }
     if (url.pathname === "/v1/inference/v1/messages") {
       const body = (await req.json()) as { model: string };
@@ -114,6 +123,8 @@ const router = Bun.serve({
       if (state.refuse === "quota")
         return refuse(402, "inference.retained.window", "you used the Particle usage included with Pro for these 5 hours", { limit_usd: 4, window_hours: 5, resets_at: RESET });
       if (state.refuse === "zdr") return refuse(402, "inference.included.window", "you used your included model usage for the last 5 hours", { limit_usd: 2.5, window_hours: 5, resets_at: RESET });
+      // No provider can take it now (the router's words; cmux's own balance with a provider, or its queue).
+      if (state.refuse === "down") return refuse(503, "inference.included.unavailable", "included models are briefly unavailable; use your own login, or try again later");
       if (state.refuse === "cap") return refuse(402, "inference.overage.cap_reached", "you reached your $25 spend cap for this month", { cap_usd: 25, resets_at: RESET });
       return Response.json({ type: "message", model: body.model, content: [{ type: "text", text: "ok" }], usage: { input_tokens: 30, output_tokens: 2 } });
     }
@@ -267,7 +278,23 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
   state.refuse = "cap";
   expect((await fromMachine(ready)).stdout.trim().endsWith("402")).toBe(true);
   expect((await errorsOf(token, thread.id)).at(-1)).toMatchObject({ code: INFERENCE_SPEND_CAP_CODE, details: { cap_usd: 25, resets_at: RESET, limit: { kind: "spend_cap", limit: 25 } } });
+  // No provider can take the call now: a code of its own that is none of the person's limits, with no `limit` to act
+  // on, said once in fixed words; the same message passes later.
+  state.refuse = "down";
+  expect((await fromMachine(ready)).stdout.trim().endsWith("503")).toBe(true);
+  const down = (await errorsOf(token, thread.id)).at(-1)!;
+  expect(down).toMatchObject({ code: INFERENCE_UNAVAILABLE_CODE, message: "Included models are briefly unavailable — use your own login or try again later.", details: { retryable: true } });
+  expect(down.details).not.toHaveProperty("limit");
+  expect(tierRefusal(503, JSON.stringify({ error: { code: "provider.unavailable" } }))).toBeNull();
   state.refuse = "";
+  expect((await fromMachine(ready)).stdout.trim().endsWith("200")).toBe(true);
+  // Machine-minute credits where the control plane meters machine time itself: the minutes are its own to add, so
+  // the router is not asked to.
+  credits.machine_minutes = 25;
+  const redeemed = await fetch(`${app.url}/v1/model-route/credits/redeem`, { method: "POST", headers: { ...as(token), "content-type": "application/json" }, body: JSON.stringify({ credits: 10 }) });
+  expect(await redeemed.json()).toMatchObject({ spent: 10, minutes: 120 });
+  expect(state.spends.at(-1)).not.toHaveProperty("apply");
+  credits.machine_minutes = 0;
   // A cap past the plan's maximum is the router's 400, passed on.
   expect((await put({ overage_cap_usd: 1_000 })).status).toBe(400);
   // Another person reads nothing of this one: no token of theirs was handed on.
@@ -326,6 +353,20 @@ test("the commands: status, agreeing only with --yes, taking it back, the cap", 
     expect(usage.credits.find((b) => b.kind === "inference")?.balance).toBe(1000);
     expect(usage.packs.map((p) => p.id)).toEqual(["pack_10", "pack_25", "pack_100"]);
     expect(usage.can_grant).toBe(true);
+    // Auto top-up is not built: never offered, whatever the router's overage says.
+    expect(usage.auto_top_up.available).toBe(false);
+    expect(usage.auto_top_up.enabled).toBe(false);
+    // Buying a pack: the payment page's URL where the router sells them; where it takes no payment, its own words.
+    expect(usage.can_buy).toBe(true);
+    expect(await run("cloud_inference_credits_buy", { kind: "inference", pack: "pack_25" })).toMatchObject({ ok: true, id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" });
+    expect(state.checkouts.at(-1)).toEqual({ kind: "inference", pack: "pack_25", success_url: "https://cmux.com/", cancel_url: "https://cmux.com/" });
+    state.shop = false;
+    try {
+      await expect(run("cloud_inference_credits_buy", { kind: "inference", pack: "pack_25" })).rejects.toMatchObject({ message: expect.stringContaining("purchases are not available here") });
+      expect(((await run("cloud_account_usage")) as unknown as AccountUsage).can_buy).toBe(false);
+    } finally {
+      state.shop = true;
+    }
     expect(usage.retained).toMatchObject({ available: true, providers: ["Particle"], active: false });
   } finally {
     c.auth.close();
@@ -375,5 +416,28 @@ test("the page's way: the bridge reads the tiers and records the person's agreem
     expect(state.puts).toHaveLength(2);
   } finally {
     proc.kill();
+  }
+});
+
+test("machine-minute credits with no meter of its own (the hosted Cloud): the platform adds the minutes to the team's pool", async () => {
+  // The hosted Worker runs without the `plans` feature: the platform's pool of machine minutes is the meter.
+  const hosted = await start({ port: 0, dataDir: `${dir}/hosted`, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false, apiToken: "operator-token", env, features: FEATURES.filter((f) => f.name !== "plans") });
+  try {
+    const token = await jwt("tiers-hosted");
+    const redeem = async () => {
+      const res = await fetch(`${hosted.url}/v1/model-route/credits/redeem`, { method: "POST", headers: { ...as(token), [MODEL_ROUTE_ACCOUNT_HEADER]: token, "content-type": "application/json" }, body: JSON.stringify({ credits: 10 }) });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    credits.machine_minutes = 25;
+    expect(await redeem()).toMatchObject({ status: 200, body: { spent: 10, minutes: 120, applied: true } });
+    expect(state.spends.at(-1)).toMatchObject({ credits: 10, apply: true });
+    // A platform with no pool takes nothing, and the person is told machine time is not metered here.
+    state.pool = false;
+    expect(await redeem()).toEqual({ status: 409, body: { error: "machine time is not metered here" } });
+    expect(credits.machine_minutes).toBe(15);
+  } finally {
+    state.pool = true;
+    credits.machine_minutes = 0;
+    hosted.stop();
   }
 });

@@ -51,6 +51,20 @@ const trim = (u: string) => u.replace(/\/+$/, "");
  * cmux plan's included models, or null where this control plane has none (`CLOUD_TS_INCLUDED_UPSTREAM`; `off` or
  * unset is none).
  */
+let includedVia: typeof fetch | undefined;
+/**
+ * How the included upstream is called where it is not reached over the network: a control plane served inside the
+ * platform (the hosted Cloud) hands the platform's own handler here, and names any https origin in
+ * CLOUD_TS_INCLUDED_UPSTREAM. Unset: the global `fetch`.
+ */
+export const setIncludedFetch = (via: typeof fetch | undefined): void => {
+  includedVia = via;
+};
+/** `fetch` for a call to the included upstream. */
+export const includedFetch: typeof fetch = ((input: RequestInfo | URL, init?: RequestInit) => (includedVia ?? fetch)(input as never, init)) as typeof fetch;
+/** Whether the included upstream is called in process (no connection to open ahead of a call). */
+export const includedInProcess = (): boolean => includedVia !== undefined;
+
 export function includedUpstream(env: Env): string | null {
   const v = env.CLOUD_TS_INCLUDED_UPSTREAM?.trim();
   if (!v || v === "off") return null;
@@ -129,18 +143,21 @@ export function downstreamHeaders(from: Headers): Headers {
 /**
  * The router's catalog id for the model a Claude harness asks for (cmux-platform inference/Catalog.ts names models
  * `vendor/model` and knows no Claude Code alias): a catalog id is kept; an Opus name is Claude Opus; a Haiku name (Claude
- * Code's quick background calls) is the fast model; any other is the default model.
+ * Code's quick background calls) is the fast model; any other is the default model: CLOUD_TS_INCLUDED_MODEL, else what
+ * the router said a chat with no model login starts on (`byDefault`, its `/included` read), else DeepSeek V4 Pro.
  */
-export function includedModel(env: Env, model: string): string {
+export function includedModel(env: Env, model: string, byDefault?: string): string {
   if (model.includes("/")) return model;
   const m = model.toLowerCase();
   if (m.includes("opus")) return env.CLOUD_TS_INCLUDED_OPUS_MODEL ?? "anthropic/claude-opus-5.5";
-  if (m.includes("haiku")) return env.CLOUD_TS_INCLUDED_FAST_MODEL ?? "deepseek/deepseek-v4-flash";
-  return env.CLOUD_TS_INCLUDED_MODEL ?? "deepseek/deepseek-v4-pro";
+  // Where the router names a default (Particle-1 on its zero data retention key), the quick calls use it too: it is
+  // the model known to be served there, and it is priced as a fast model.
+  if (m.includes("haiku")) return env.CLOUD_TS_INCLUDED_FAST_MODEL ?? byDefault ?? "deepseek/deepseek-v4-flash";
+  return env.CLOUD_TS_INCLUDED_MODEL ?? byDefault ?? "deepseek/deepseek-v4-pro";
 }
 
 /** A Messages body with its `model` named the router's way (`includedModel`); any other body is left as it is. */
-export function includedBody(env: Env, body: ArrayBuffer | undefined): ArrayBuffer | undefined {
+export function includedBody(env: Env, body: ArrayBuffer | undefined, byDefault?: string): ArrayBuffer | undefined {
   if (!body?.byteLength) return body;
   let json: unknown;
   try {
@@ -151,7 +168,7 @@ export function includedBody(env: Env, body: ArrayBuffer | undefined): ArrayBuff
   if (!json || typeof json !== "object" || Array.isArray(json)) return body;
   const o = json as Record<string, unknown>;
   if (typeof o.model !== "string") return body;
-  const model = includedModel(env, o.model);
+  const model = includedModel(env, o.model, byDefault);
   if (model === o.model) return body;
   return new TextEncoder().encode(JSON.stringify({ ...o, model })).buffer as ArrayBuffer;
 }

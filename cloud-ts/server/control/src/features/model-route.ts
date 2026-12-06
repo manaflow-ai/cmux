@@ -8,6 +8,9 @@ import type {
   CredentialsUpdate,
   CredentialsUpdateResult,
   IncludedModels,
+  MachineDirectClear,
+  MachineDirectLogin,
+  MachineDirectNeeded,
   MachineEnvUpdate,
   ModelCredentials,
   ModelFamily,
@@ -27,10 +30,10 @@ import {
 } from "@cloud-ts/protocol/ext/model-route";
 import { MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetention, InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
-import { PLAN_PRICING } from "@cloud-ts/protocol/ext/pricing";
+import { OTHER_PLAN_UPGRADE_TO, PLAN_PRICING } from "@cloud-ts/protocol/ext/pricing";
 import type { AccountUsage, CreditBalance, LimitDetails, PricedPlanId, UsageBar } from "@cloud-ts/protocol/ext/pricing";
-import { CREDIT_PACKS, PRICING_VERSION } from "@cloud-ts/protocol/ext/pricing";
-import { INFERENCE_CONSENT_CODE, INFERENCE_SPEND_CAP_CODE } from "@cloud-ts/protocol/ext/model-route";
+import { CREDIT_PACKS, PRICING_VERSION, packCredits } from "@cloud-ts/protocol/ext/pricing";
+import { INFERENCE_CONSENT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE } from "@cloud-ts/protocol/ext/model-route";
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
 import { type TierRefusal, tierRefusal } from "./model-route/tiers.ts";
 
@@ -42,7 +45,8 @@ const providerOf = (model: string) => {
 };
 
 /** The cmux model router's `GET /v1/inference/credits`. */
-type RouterCredits = { enabled: boolean; can_grant: boolean; balances: CreditBalance[] };
+type RouterCredits = { enabled: boolean; can_grant: boolean; can_buy?: boolean; balances: CreditBalance[] };
+import { MODEL_DIRECT_ENV, MODEL_ROUTE_THREAD_ENV } from "@cloud-ts/protocol/ext/model-route";
 import { visibleTo } from "../control.ts";
 import { plansFor } from "./plans.ts";
 import type { SqlValue } from "../sql.ts";
@@ -51,6 +55,8 @@ import {
   type Credential,
   downstreamHeaders,
   includedBody,
+  includedFetch,
+  includedInProcess,
   includedModel,
   includedUpstream,
   jwtExpiry,
@@ -85,6 +91,9 @@ import type { Feature, FeatureCtx, RouteHandler, Routes } from "./types.ts";
 //   CLOUD_TS_ANTHROPIC_UPSTREAM, CLOUD_TS_OPENAI_UPSTREAM, CLOUD_TS_CHATGPT_UPSTREAM       upstream bases (tests, gateways)
 //   CLOUD_TS_INCLUDED_UPSTREAM    the cmux platform's model router, https://<platform>/v1/inference (unset or off: none)
 //   CLOUD_TS_INCLUDED_MODEL, CLOUD_TS_INCLUDED_OPUS_MODEL, CLOUD_TS_INCLUDED_FAST_MODEL     router ids for Claude's slots
+//   CLOUD_TS_CHATGPT_VIA          route (default): a ChatGPT plan login is used here, like every other; machine: it is
+//                                 sent to the thread's machine, whose agent holds it in memory and calls the plan's
+//                                 backend itself. For a control plane that backend does not answer (a hosted one).
 
 const PREFIX = "/v1/model";
 const FAMILIES: ModelFamily[] = ["anthropic", "openai"];
@@ -102,6 +111,11 @@ const APIS: Api[] = [
   { family: "openai", method: "GET", path: "/models", api: "models", metered: false },
 ];
 
+/** Said when the provider refused the person's own login on a model call. */
+const REFUSED: Record<ModelFamily, string> = {
+  anthropic: "Anthropic refused the login this chat runs on (a Claude sign-in or an API key). Connect it again in Settings > Cloud, then send again.",
+  openai: "OpenAI refused the login this chat runs on (an API key or a ChatGPT sign-in). Connect it again in Settings > Cloud, then send again.",
+};
 const familyOf = (agent: AgentKind): ModelFamily | null => (agent === "claude" ? "anthropic" : agent === "codex" ? "openai" : null);
 const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -186,6 +200,52 @@ export function modelRoute(): ModelRouteFeature {
     return env;
   };
 
+  /** The route for one thread's session on the person's own login: the route's values and the thread's name. */
+  const ownEnv = (token: string, family: ModelFamily, threadId: string) => {
+    const env = routeEnv(token, [family]);
+    if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${threadId}`;
+    // Codex sends headers from env names (its provider's `env_http_headers`): the machine's agent names this one.
+    else env[MODEL_ROUTE_THREAD_ENV] = threadId;
+    return env;
+  };
+
+  // ---------- a login used from the machine itself ----------
+
+  /** The credential of `threadId` that goes to its machine instead of staying behind the route, when there is one. */
+  const directOf = (threadId: string, family: ModelFamily): Extract<Credential, { kind: "plan" }> | null => {
+    if (ctx.env.CLOUD_TS_CHATGPT_VIA !== "machine" || family !== "openai" || !pinned.has(`${threadId}:${family}`)) return null;
+    const c = own.get(threadId)?.creds[family];
+    return c?.kind === "plan" ? c : null;
+  };
+  /** Whether the thread's calls are the machine's own: also true while its login is not held (it was, and is asked for). */
+  const direct = new Set<string>(); // threadIds (mirrors the table): its session's env stays the relay's when the login is not held
+  const markDirect = (threadId: string) => {
+    if (direct.has(threadId)) return;
+    direct.add(threadId);
+    ctx.sql.run("INSERT OR IGNORE INTO model_route_direct (thread_id) VALUES (?)", threadId);
+  };
+  const unmarkDirect = (threadId: string) => {
+    if (!direct.delete(threadId)) return false;
+    ctx.sql.run("DELETE FROM model_route_direct WHERE thread_id = ?", threadId);
+    return true;
+  };
+  const directEnv = (threadId: string) => ({ [MODEL_DIRECT_ENV]: "openai", [MODEL_ROUTE_THREAD_ENV]: threadId });
+  /** Sends the thread's login to its machine's agent (memory there). False when the machine is not connected. */
+  const pushDirect = (threadId: string, machineId: string): boolean => {
+    const c = directOf(threadId, "openai");
+    const o = own.get(threadId);
+    if (!c || !o) return false;
+    const body: MachineDirectLogin = {
+      threadId,
+      family: "openai",
+      upstream: upstreamUrl(ctx.env, c, "", ""),
+      headers: { authorization: `Bearer ${c.secret}`, ...(c.accountId ? { "chatgpt-account-id": c.accountId } : {}) },
+      ...(o.expiresAt !== null ? { expiresAt: o.expiresAt } : {}),
+    };
+    o.usedAt = Date.now();
+    return ctx.sendToMachine(machineId, { op: "ext", ns: MODEL_ROUTE_NS, type: "direct", body });
+  };
+
   // ---------- route tokens: stored only as hashes, leased, bound to one machine ----------
 
   const mint = (machineId: string) => {
@@ -246,6 +306,7 @@ export function modelRoute(): ModelRouteFeature {
       if (!m || m.state === "deleted") revoke(r.machine_id);
     }
     ctx.sql.run("DELETE FROM model_route_tokens WHERE expires_at < ?", now - 24 * 3600_000);
+    for (const id of [...direct]) if (!ctx.control.getThread(id)) unmarkDirect(id);
     for (const [id, c] of own)
       if (!ctx.control.getThread(id) || now - c.usedAt > 7 * 24 * 3600_000) {
         own.delete(id);
@@ -269,11 +330,22 @@ export function modelRoute(): ModelRouteFeature {
       pinned.add(`${threadId}:${f}`);
       ctx.sql.run("INSERT OR IGNORE INTO model_route_own (thread_id, family) VALUES (?, ?)", threadId, f);
     }
+    // A fresh login for a thread whose calls are its machine's own goes there at once: a running harness uses it.
+    const machineId = ctx.control.getThread(threadId)?.machineId;
+    if (directOf(threadId, "openai")) {
+      markDirect(threadId);
+      if (machineId) pushDirect(threadId, machineId);
+    }
     return families;
   };
   const clearCredentials = (threadId: string) => {
     own.delete(threadId);
     ownStore?.del(threadId);
+    const machineId = ctx.control.getThread(threadId)?.machineId;
+    if (unmarkDirect(threadId) && machineId) {
+      const body: MachineDirectClear = { threadId };
+      ctx.sendToMachine(machineId, { op: "ext", ns: MODEL_ROUTE_NS, type: "direct.clear", body });
+    }
     for (const f of FAMILIES) pinned.delete(`${threadId}:${f}`);
     ctx.sql.run("DELETE FROM model_route_own WHERE thread_id = ?", threadId);
   };
@@ -358,6 +430,21 @@ export function modelRoute(): ModelRouteFeature {
    * One call to the cmux model router as the person: with the token their bridge handed on, or the one this
    * request carries (MODEL_ROUTE_ACCOUNT_HEADER, kept like `account.token`). The router's answer is passed on.
    */
+  /**
+   * The model the router said a person's chat with no model login starts on (its `/included` read's `default_model`:
+   * Particle-1 where its zero data retention key is set), kept five minutes; nothing where it said none.
+   */
+  const defaults = new Map<string, { model: string | undefined; at: number }>();
+  const defaultOf = async (userId: string | null | undefined): Promise<string | undefined> => {
+    if (ctx.env.CLOUD_TS_INCLUDED_MODEL || !userId) return undefined;
+    const known = defaults.get(userId);
+    if (known && Date.now() - known.at < 300_000) return known.model;
+    // One read at most per five minutes, whatever it answers: a router that is down must not slow every call.
+    defaults.set(userId, { model: known?.model, at: Date.now() });
+    await router(null, userId, "/included");
+    return defaults.get(userId)?.model;
+  };
+
   const router = async (
     req: Request | null,
     userId: string | null | undefined,
@@ -372,7 +459,7 @@ export function modelRoute(): ModelRouteFeature {
     const token = accountToken(userId);
     if (!token) return { reason: "signed_out" };
     try {
-      const res = await fetch(`${base}${path}`, {
+      const res = await includedFetch(`${base}${path}`, {
         method: put === undefined ? "GET" : (method ?? "PUT"),
         headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(put === undefined ? {} : { "content-type": "application/json" }) },
         ...(put === undefined ? {} : { body: JSON.stringify(put) }),
@@ -380,6 +467,10 @@ export function modelRoute(): ModelRouteFeature {
       });
       const body = (await res.json().catch(() => null)) as unknown;
       if (res.status >= 500 || body === null) return { reason: "upstream" };
+      if (path === "/included" && res.status === 200 && userId) {
+        const said = (body as { default_model?: unknown }).default_model;
+        defaults.set(userId, { model: typeof said === "string" ? said : undefined, at: Date.now() });
+      }
       return { status: res.status, body };
     } catch {
       return { reason: "upstream" };
@@ -391,10 +482,11 @@ export function modelRoute(): ModelRouteFeature {
     const r = await router(req, userId, path);
     return "reason" in r || r.status !== 200 ? null : (r.body as T);
   };
-  const upgradeOf = (plan: string | null | undefined) => (plan && Object.hasOwn(PLAN_PRICING, plan) ? PLAN_PRICING[plan as PricedPlanId].upgrade_to : null);
+  // A plan this pricing does not cover (Team, a classic plan, a pass, none) is offered NEXT Plus.
+  const upgradeOf = (plan: string | null | undefined) => (plan && Object.hasOwn(PLAN_PRICING, plan) ? PLAN_PRICING[plan as PricedPlanId].upgrade_to : OTHER_PLAN_UPGRADE_TO);
   /** `details.limit` of a model-usage refusal (pricing.ts LimitDetails): the plan, what lifts it, and the credits there are. */
   const limitOf = async (userId: string | null | undefined, refusal: TierRefusal): Promise<LimitDetails | null> => {
-    if (refusal.code === INFERENCE_CONSENT_CODE) return null;
+    if (refusal.code === INFERENCE_CONSENT_CODE || refusal.code === INFERENCE_UNAVAILABLE_CODE) return null;
     const [inc, credits, ret] = await Promise.all([
       routerRead<IncludedModels>(null, userId, "/included"),
       routerRead<RouterCredits>(null, userId, "/credits"),
@@ -419,7 +511,7 @@ export function modelRoute(): ModelRouteFeature {
       ...(typeof d.resets_at === "number" ? { resets_at: d.resets_at } : {}),
       ...(up ? { upgrade_to: up } : {}),
       // The retained tier is never sold: its way on is zero data retention, an upgrade, or the reset.
-      ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { kind: "inference" as const, balance, can_buy: true } } : {}),
+      ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { kind: "inference" as const, balance, can_buy: credits.can_buy === true } } : {}),
       ...(more ? { switch_to: "retained" as const, retained_multiplier: more } : {}),
     };
   };
@@ -451,6 +543,9 @@ export function modelRoute(): ModelRouteFeature {
     const r = resolve(family, thread);
     if ("error" in r) return;
     const origin = new URL(upstreamUrl(ctx.env, r.cred, "", "")).origin;
+    // An included upstream called in process has no connection to open.
+    const inc = included();
+    if (inc && includedInProcess() && origin === new URL(inc).origin) return;
     const now = Date.now();
     if (now - (warmedAt.get(origin) ?? 0) < 20_000) return;
     warmedAt.set(origin, now);
@@ -536,7 +631,7 @@ export function modelRoute(): ModelRouteFeature {
       const read = req.method === "GET" ? undefined : await req.arrayBuffer().catch(() => null);
       if (read === null) return routeError(family, 400, "invalid_request_error", "The request body could not be read.");
       // The router names models `vendor/model`: a Claude harness's model is named its way.
-      const body = r.source === "included" ? includedBody(ctx.env, read) : read;
+      const body = r.source === "included" ? includedBody(ctx.env, read, await defaultOf(thread?.createdBy)) : read;
       const abort = new AbortController();
       const onAbort = () => abort.abort();
       req.signal.addEventListener("abort", onAbort);
@@ -547,7 +642,7 @@ export function modelRoute(): ModelRouteFeature {
 
       let up: Response;
       try {
-        up = await fetch(upstreamUrl(ctx.env, cred, api.path, rc.url.search), {
+        up = await (source === "included" ? includedFetch : fetch)(upstreamUrl(ctx.env, cred, api.path, rc.url.search), {
           method: req.method,
           headers: upstreamHeaders(req.headers, cred),
           body,
@@ -563,10 +658,15 @@ export function modelRoute(): ModelRouteFeature {
       const ttfbMs = performance.now() - t0;
       const headers = downstreamHeaders(up.headers);
       // The provider refused the person's own login: said on the thread, so a client can send a fresh one.
-      if (up.status === 401 && source === "own" && thread) askLogin(thread, family, "rejected");
-      // The router's own refusal of an included call (a quota, a spend cap, an agreement still needed) is small JSON:
-      // read whole, said on the thread, and handed to the harness as it came.
-      if (source === "included" && (up.status === 402 || up.status === 403 || up.status === 429)) {
+      if (up.status === 401 && source === "own" && thread) {
+        askLogin(thread, family, "rejected");
+        // A model call (not a listing some logins may not make): the turn ends saying whose login was refused,
+        // with the code a client shows its sign-in for, in place of the agent's own "authentication required".
+        if (api.metered) failLogin(thread, family, "rejected", REFUSED[family]);
+      }
+      // The router's own refusal of an included call (a quota, a spend cap, an agreement still needed, or no provider
+      // able to take it now) is small JSON: read whole, said on the thread, and handed to the harness as it came.
+      if (source === "included" && (up.status === 402 || up.status === 403 || up.status === 429 || up.status === 503)) {
         const text = await up.text().catch(() => "");
         done(up.status, "error", null, ttfbMs);
         if (thread) await failIncluded(thread, up.status, text);
@@ -684,6 +784,7 @@ export function modelRoute(): ModelRouteFeature {
           expires_at INTEGER NOT NULL, rotated_at INTEGER);
         CREATE INDEX IF NOT EXISTS model_route_tokens_machine ON model_route_tokens (machine_id);
         CREATE TABLE IF NOT EXISTS model_route_own (thread_id TEXT NOT NULL, family TEXT NOT NULL, PRIMARY KEY (thread_id, family)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS model_route_direct (thread_id TEXT PRIMARY KEY) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS model_route_usage (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, thread_id TEXT, machine_id TEXT NOT NULL,
           user_id TEXT, team_id TEXT, family TEXT NOT NULL, api TEXT NOT NULL, model TEXT, credential TEXT NOT NULL, status INTEGER NOT NULL,
           outcome TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL,
@@ -692,6 +793,7 @@ export function modelRoute(): ModelRouteFeature {
         CREATE INDEX IF NOT EXISTS model_route_usage_team ON model_route_usage (team_id, ts);
       `);
       for (const r of c.sql.all<{ thread_id: string; family: string }>("SELECT thread_id, family FROM model_route_own")) pinned.add(`${r.thread_id}:${r.family}`);
+      for (const r of c.sql.all<{ thread_id: string }>("SELECT thread_id FROM model_route_direct")) direct.add(r.thread_id);
       sweeper?.();
       const store = (ownStore = sealed(c, "model-route.own"));
       // Only while there is something to clear: an idle team arms no wake-up for this.
@@ -726,31 +828,56 @@ export function modelRoute(): ModelRouteFeature {
       active.set(machine.id, thread.id);
       renew(machine.id, true);
       if (!family) return;
+      // A login the provider takes only from the machine: the machine's agent holds it, and the session is its relay's.
+      if (directOf(thread.id, family)) {
+        markDirect(thread.id);
+        pushDirect(thread.id, machine.id);
+        return { env: directEnv(thread.id) };
+      }
       // Open the upstream connection now, so the first model call does not pay for the handshake.
       if (mode() !== "off") warm(family, thread);
       // Own login on a machine that was not booted with the route for this family: this session gets it.
       if (mode() === "off" || routed().includes(family) || !pinned.has(`${thread.id}:${family}`)) return;
-      const env = routeEnv(mint(machine.id), [family]);
-      if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}`;
-      return { env };
+      return { env: ownEnv(mint(machine.id), family, thread.id) };
     },
 
     // Own login on a machine not booted with the route: a session the machine lost needs the route again. One
     // token per machine for this control plane's life, so a prompt mints nothing.
     sessionEnv(thread) {
       const family = familyOf(thread.agent);
+      if (family === "openai" && direct.has(thread.id)) return directEnv(thread.id);
       if (!family || !thread.machineId || mode() === "off" || routed().includes(family) || !pinned.has(`${thread.id}:${family}`)) return undefined;
       let token = resumeTokens.get(thread.machineId);
       if (!token) resumeTokens.set(thread.machineId, (token = mint(thread.machineId)));
-      const env = routeEnv(token, [family]);
-      if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}`;
-      return env;
+      return ownEnv(token, family, thread.id);
     },
 
     onThreadEvent(thread, e) {
       if (!thread.machineId) return;
       if (e.ev.t === "user") active.set(thread.machineId, thread.id);
       renew(thread.machineId);
+    },
+
+    // A direct call on a machine has no usable login: one held here is sent again (the machine's agent restarted);
+    // otherwise the thread's client is asked, as for a call through the route, and the turn ends when none comes.
+    onMachineExt(machineId, msg: Ext) {
+      if (msg.ns !== MODEL_ROUTE_NS || msg.type !== "direct.needed") return;
+      const b = (msg.body ?? {}) as MachineDirectNeeded;
+      const thread = typeof b.threadId === "string" ? ctx.control.getThread(b.threadId) : undefined;
+      if (!thread || thread.machineId !== machineId || !direct.has(thread.id)) return;
+      const r = resolve("openai", thread);
+      if (b.reason === "rejected") {
+        askLogin(thread, "openai", "rejected");
+        failLogin(thread, "openai", "rejected", "ChatGPT refused the sign-in this chat runs on. Sign in to ChatGPT again in Settings > Cloud, then send again.");
+        return;
+      }
+      if (!("error" in r)) return void pushDirect(thread.id, machineId);
+      const need = r.need ?? "missing";
+      const waiting = awaitLogin(thread, "openai", need, new AbortController().signal).then((got) => {
+        // A login that came was sent to the machine by `setCredentials`.
+        if (!got) failLogin(thread, "openai", need, r.error);
+      });
+      ctx.waitUntil(waiting);
     },
 
     onClientExt(client, msg: Ext) {
@@ -788,7 +915,7 @@ export function modelRoute(): ModelRouteFeature {
           const token = accountToken(rc.principal?.userId);
           if (!token) return json(unavailable("signed_out"));
           try {
-            const res = await fetch(`${base}/included`, {
+            const res = await includedFetch(`${base}/included`, {
               headers: { authorization: `Bearer ${token}`, accept: "application/json" },
               signal: AbortSignal.timeout(10_000),
             });
@@ -828,6 +955,19 @@ export function modelRoute(): ModelRouteFeature {
           const r = await router(req, rc.principal?.userId, "/credits/grant", grant, "POST");
           return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
         },
+        // The payment page of one pack (the router's `credits/checkout`): its URL, or the router's refusal as it is
+        // ("purchases are not available here" wherever no payment is taken). The credits come from the paid event.
+        "POST /v1/model-route/credits/checkout": async (req, rc) => {
+          const b = (await req.json().catch(() => null)) as { kind?: unknown; pack?: unknown; success_url?: unknown; cancel_url?: unknown } | null;
+          if (!b || (b.kind !== "inference" && b.kind !== "machine_minutes") || typeof b.pack !== "string" || typeof b.success_url !== "string" || typeof b.cancel_url !== "string")
+            return json({ error: "name kind (inference or machine_minutes), pack, success_url and cancel_url" }, 400);
+          const r = await router(req, rc.principal?.userId, "/credits/checkout", { kind: b.kind, pack: b.pack, success_url: b.success_url, cancel_url: b.cancel_url }, "POST");
+          if ("reason" in r) return json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409);
+          if (r.status === 200) return json(r.body);
+          // The router's refusal in this API's shape: its words as `error`, its code beside them.
+          const e = ((r.body as { error?: unknown }).error ?? {}) as { code?: unknown; message?: unknown };
+          return json({ error: typeof e.message === "string" ? e.message : "the pack could not be bought", ...(typeof e.code === "string" ? { code: e.code } : {}) }, r.status);
+        },
         // Machine-minute credits become machine time of the team's month: taken from the router's ledger once (the key
         // is made here), then added to the plan's meter. What the ledger did not have is not added.
         "POST /v1/model-route/credits/redeem": async (req, rc) => {
@@ -835,12 +975,16 @@ export function modelRoute(): ModelRouteFeature {
           if (!b || typeof b.credits !== "number" || !Number.isInteger(b.credits) || b.credits <= 0) return json({ error: "name credits, a whole number above 0" }, 400);
           const plans = ctx.control.features.some((f) => f.name === "plans") ? plansFor(ctx) : null;
           const teamId = rc.principal?.teamId;
-          if (!plans || !teamId) return json({ error: "machine time is not metered here" }, 409);
-          const r = await router(req, rc.principal?.userId, "/credits/spend", { credits: b.credits, key: crypto.randomUUID() }, "POST");
+          if (!teamId) return json({ error: "machine time is not metered here" }, 409);
+          // With no meter of its own (the hosted Cloud: the platform's pool of machine minutes is the meter), the
+          // platform is asked to add the minutes to the team's pool itself (`apply`); where it holds none either, it
+          // takes nothing and says so.
+          const r = await router(req, rc.principal?.userId, "/credits/spend", { credits: b.credits, key: crypto.randomUUID(), ...(plans ? {} : { apply: true }) }, "POST");
           if ("reason" in r) return json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409);
+          if (!plans && r.status === 403 && (r.body as { error?: { code?: unknown } }).error?.code === "credits.machine_time_not_metered") return json({ error: "machine time is not metered here" }, 409);
           if (r.status !== 200) return json(r.body, r.status);
-          const done = r.body as { spent: number; minutes: number; balance: CreditBalance };
-          plans.addMinutes(teamId, done.minutes);
+          const done = r.body as { spent: number; minutes: number; balance: CreditBalance; applied?: boolean };
+          plans?.addMinutes(teamId, done.minutes);
           return json(done);
         },
         // Everything the account's billing area shows, in one answer (pricing.ts AccountUsage).
@@ -897,9 +1041,12 @@ export function modelRoute(): ModelRouteFeature {
             },
             retained_multiplier: ret?.retained_multiplier ?? null,
             estimated_prompts: ret?.estimated_prompts ?? { zdr: null, retained: null },
-            auto_top_up: { available: !!o?.available, enabled: false, cap_usd: o?.cap_usd ?? 0, default_cap_usd: o?.default_cap_usd ?? 0, max_cap_usd: o?.max_cap_usd ?? 0, used_usd: o?.used_usd ?? 0 },
+            // Not built: nothing tops a balance up by itself, so it is never offered (the caps are the plan's, kept for
+            // the day it is).
+            auto_top_up: { available: false, enabled: false, cap_usd: o?.cap_usd ?? 0, default_cap_usd: o?.default_cap_usd ?? 0, max_cap_usd: o?.max_cap_usd ?? 0, used_usd: o?.used_usd ?? 0 },
             // Buying is the billing area's: packs are offered where credits are spent.
-            packs: credits?.enabled ? [...CREDIT_PACKS] : [],
+            packs: credits?.enabled ? CREDIT_PACKS.map((p) => ({ ...p, inference_credits: packCredits("inference", p) })) : [],
+            can_buy: credits?.can_buy === true,
             can_grant: !!credits?.can_grant,
           } satisfies AccountUsage);
         },
@@ -912,7 +1059,7 @@ export function modelRoute(): ModelRouteFeature {
           const retention = !("reason" in ret) && ret.status === 200 ? (ret.body as InferenceRetention) : null;
           // A chat with no model login of its own: Claude Code on this model (CLOUD_TS_INCLUDED_MODEL, else the router's
           // default). When only the retained provider serves it, the person agrees once before the first chat.
-          const model = includedModel(ctx.env, "");
+          const model = includedModel(ctx.env, "", included.default_model);
           const kept = !!retention?.available && retention.models.some((m) => m.id === model);
           return json({
             state: included.state,
