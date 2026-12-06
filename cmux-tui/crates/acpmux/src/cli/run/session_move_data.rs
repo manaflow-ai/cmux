@@ -393,7 +393,17 @@ fn endpoint(ssh: Option<&str>, path: &str, sender: bool) -> Result<Endpoint> {
         let bridge_path = bridge.as_deref().context("lane-data receiver bridge is absent")?;
         // Sender EOF must end the remote shell: rsync waits for this child before
         // closing its input, so waiting for client EOF instead creates a cycle.
-        let relay = r#"sh -c 'exec 5<&0; cat <&5 > "$ACPMUX_MOVE_RSYNC_BRIDGE/to-source" & pump=$!; exec 5<&-; cat < "$ACPMUX_MOVE_RSYNC_BRIDGE/from-source"; rc=$?; kill "$pump" 2>/dev/null || :; wait "$pump" 2>/dev/null || :; exit "$rc"' sh"#;
+        // Apple rsync gives its remote shell a nonblocking socket even with
+        // --blocking-io. Restore blocking mode on the child's socket endpoint
+        // before BSD cat reads it; the rsync parent's socket is independent.
+        let relay_body = r#"exec 5<&0; cat <&5 > "$ACPMUX_MOVE_RSYNC_BRIDGE/to-source" & pump=$!; exec 5<&-; cat < "$ACPMUX_MOVE_RSYNC_BRIDGE/from-source"; rc=$?; kill "$pump" 2>/dev/null || :; wait "$pump" 2>/dev/null || :; exit "$rc""#;
+        let relay = format!(
+            "python3 -c {} {}",
+            quote(
+                "import os,sys; os.set_blocking(0,True); os.set_blocking(1,True); os.execvp('sh',['sh','-c',sys.argv[1],'sh'])"
+            ),
+            quote(relay_body)
+        );
         format!(
             r#"set -eu
 umask 077
@@ -419,7 +429,7 @@ cat < "$bridge/to-source" >&6 & right=$!
 exec 5<&- 6>&-
 rsync --protocol=29 -rlptc --delete --blocking-io -e {relay} -- relay:/ {path}/ >/dev/null
 "#,
-            relay = quote(relay),
+            relay = quote(&relay),
             path = quote(path),
             bridge = quote(bridge_path.to_str().context("lane-data bridge is not UTF-8")?),
             create_bridge = if local_bridge.is_some() { ":" } else { "mkdir -- \"$bridge\"" },

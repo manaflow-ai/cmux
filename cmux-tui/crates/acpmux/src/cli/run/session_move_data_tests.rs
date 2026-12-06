@@ -278,10 +278,13 @@ async fn destination_local_copy_disconnect_reaps_rsync_and_its_descendants() {
     line.clear();
     use tokio::io::AsyncReadExt as _;
     let mut tail = Vec::new();
-    tokio::time::timeout(Duration::from_secs(3), stdout.read_to_end(&mut tail))
-        .await
-        .expect("no descendant may retain the output pipe")
-        .unwrap();
+    let eof = tokio::time::timeout(Duration::from_secs(3), stdout.read_to_end(&mut tail)).await;
+    assert!(
+        eof.is_ok(),
+        "no descendant may retain the output pipe: supervisor {status}, stderr {}",
+        String::from_utf8_lossy(&tail)
+    );
+    eof.unwrap().unwrap();
 }
 
 #[cfg(unix)]
