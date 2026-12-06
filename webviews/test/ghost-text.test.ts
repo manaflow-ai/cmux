@@ -5,12 +5,18 @@ import { describe, expect, test } from "bun:test";
 import { Schema } from "@milkdown/kit/prose/model";
 import { EditorState, TextSelection } from "@milkdown/kit/prose/state";
 import type { DecorationSet } from "@milkdown/kit/prose/view";
-import { ghostDecorations, ghostKey, ghostSource, ghostTextPlugin } from "../src/agent-session/acpmux/composer/ghostText";
+import {
+  ghostDecorations,
+  ghostKey,
+  ghostSource,
+  ghostTextPlugin,
+} from "../src/agent-session/acpmux/composer/ghostText";
 
 const schema = new Schema({
   nodes: { doc: { content: "paragraph+" }, paragraph: { content: "text*" }, text: {} },
 });
-const doc = (text: string) => schema.node("doc", null, [schema.node("paragraph", null, text ? [schema.text(text)] : [])]);
+const doc = (text: string) =>
+  schema.node("doc", null, [schema.node("paragraph", null, text ? [schema.text(text)] : [])]);
 const stateOf = (text: string, caret = text.length) => {
   const state = EditorState.create({ doc: doc(text) });
   return state.apply(state.tr.setSelection(TextSelection.create(state.doc, 1 + caret)));
@@ -31,7 +37,9 @@ describe("ghostTextPlugin", () => {
     const source = ghostSource();
     const plugin = ghostTextPlugin(source);
     let state = EditorState.create({ doc: doc("gm"), plugins: [plugin] });
-    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 3)).setMeta(ghostKey, { suffix: "ail.com", text: "gm" }));
+    state = state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, 3)).setMeta(ghostKey, { suffix: "ail.com", text: "gm" }),
+    );
     const count = (s: EditorState) =>
       (plugin.props.decorations?.call(plugin, s) as DecorationSet | null | undefined)?.find().length ?? 0;
     expect(count(state)).toBe(1);

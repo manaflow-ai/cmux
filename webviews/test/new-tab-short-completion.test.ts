@@ -77,7 +77,12 @@ describe("siteCompletion: which site short text completes to", () => {
 
   test("the host's list is read with its bounds", () => {
     const read = omnibarContext({
-      sites: [{ host: "WWW.Gmail.com", typed: 2, visits: 3, last: 5 }, { host: "a b" }, 7, { host: "localhost:3000", http: true }],
+      sites: [
+        { host: "WWW.Gmail.com", typed: 2, visits: 3, last: 5 },
+        { host: "a b" },
+        7,
+        { host: "localhost:3000", http: true },
+      ],
     });
     expect(read?.sites).toEqual([
       { host: "gmail.com", typed: 2, visits: 3, last: 5 },
@@ -151,7 +156,9 @@ describe("typed sites: what the person typed, not where it redirected", () => {
     const typed = withTypedSite([], "localhost:3000", NOW, true);
     expect(typed).toEqual([{ host: "localhost:3000", typed: 1, visits: 1, last: NOW, http: true }]);
     expect(mergedSites([site("localhost:3000", 0, 5, 3)], typed)[0]?.http).toBe(true);
-    expect(mergedSites([site("localhost:3000", 0, 5, 0)], [{ ...typed[0]!, last: NOW - 2 * DAY }])[0]?.http).toBe(undefined);
+    expect(mergedSites([site("localhost:3000", 0, 5, 0)], [{ ...typed[0]!, last: NOW - 2 * DAY }])[0]?.http).toBe(
+      undefined,
+    );
   });
 
   test("counts add per host and the later visit stands", () => {
@@ -161,7 +168,10 @@ describe("typed sites: what the person typed, not where it redirected", () => {
 
   test("the store keeps at most 200 hosts, newest first, and survives a bad value", () => {
     const items = new Map<string, string>();
-    const store = { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) };
+    const store = {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+    };
     let sites: OmnibarSite[] = [];
     for (let index = 0; index < 250; index += 1) sites = withTypedSite(sites, `site${index}.example`, NOW + index);
     writeTypedSites(sites, store);

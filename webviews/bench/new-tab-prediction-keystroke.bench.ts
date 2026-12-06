@@ -42,8 +42,15 @@ const omnibar: OmnibarContext & { sites?: unknown[] } = {
     detail: i % 3 === 0 ? `https://${pick(i)}.example.com/page/${i}` : `~/fun/${pick(i)}`,
     workspace: `ws-${pick(i + 1)}`,
   })),
-  workspaces: Array.from({ length: 40 }, (_, i) => ({ id: `w${i}`, name: `${pick(i)}-${i}`, detail: `~/fun/${pick(i)}` })),
-  history: Array.from({ length: 40 }, (_, i) => ({ url: `https://www.${pick(i)}${i}.com/a/b`, title: `${pick(i)} page ${i}` })),
+  workspaces: Array.from({ length: 40 }, (_, i) => ({
+    id: `w${i}`,
+    name: `${pick(i)}-${i}`,
+    detail: `~/fun/${pick(i)}`,
+  })),
+  history: Array.from({ length: 40 }, (_, i) => ({
+    url: `https://www.${pick(i)}${i}.com/a/b`,
+    title: `${pick(i)} page ${i}`,
+  })),
   actions: Array.from({ length: 2000 }, (_, i) => ({
     id: `a${i}`,
     title: `${pick(i)} action ${i}`,
@@ -53,7 +60,12 @@ const omnibar: OmnibarContext & { sites?: unknown[] } = {
   sites: [
     { host: "gmail.com", typed: 40, visits: 60, last: now - 86_400_000 },
     { host: "google.com", typed: 25, visits: 300, last: now - 86_400_000 },
-    ...Array.from({ length: 198 }, (_, i) => ({ host: `${pick(i)}${i}.com`, typed: i % 5, visits: i, last: now - i * 3_600_000 })),
+    ...Array.from({ length: 198 }, (_, i) => ({
+      host: `${pick(i)}${i}.com`,
+      typed: i % 5,
+      visits: i,
+      last: now - i * 3_600_000,
+    })),
   ],
 };
 const context = {
@@ -67,17 +79,31 @@ const agents = ["claude", "codex", "opencode"];
 let trained: Model | undefined = routing?.EMPTY_ROUTING;
 if (routing && trained)
   for (let i = 0; i < 400; i += 1)
-    trained = routing.learnHarness(trained, `${pick(i)} ${pick(i + 1)} the ${pick(i + 2)} ${i}`, agents[i % 3]!, agents, {
-      cwd: `/Users/me/fun/${pick(i)}`,
-      last: agents[(i + 1) % 3],
-      now,
-    });
-const queries = ["gm", "go", "gmail", "fix the swift build on the fleet", "write release notes for the new tab", "cmux.com"];
+    trained = routing.learnHarness(
+      trained,
+      `${pick(i)} ${pick(i + 1)} the ${pick(i + 2)} ${i}`,
+      agents[i % 3]!,
+      agents,
+      {
+        cwd: `/Users/me/fun/${pick(i)}`,
+        last: agents[(i + 1) % 3],
+        now,
+      },
+    );
+const queries = [
+  "gm",
+  "go",
+  "gmail",
+  "fix the swift build on the fleet",
+  "write release notes for the new tab",
+  "cmux.com",
+];
 
 const key = (text: string) => {
   const rows = screenRows(text, context);
   model.ghostSuffix?.(text, rows);
-  if (routing && trained) routing.predictHarness(trained, text, agents, { cwd: "/Users/me/fun/cmux", last: "claude", now });
+  if (routing && trained)
+    routing.predictHarness(trained, text, agents, { cwd: "/Users/me/fun/cmux", last: "claude", now });
   return rows.length;
 };
 for (let round = 0; round < 20; round += 1)
@@ -97,7 +123,12 @@ const report = {
   bench: "new-tab-prediction-keystroke",
   prediction: Boolean(routing),
   keys: samples.length,
-  us: { p50: +at(0.5).toFixed(1), p95: +at(0.95).toFixed(1), p99: +at(0.99).toFixed(1), max: +samples.at(-1)!.toFixed(1) },
+  us: {
+    p50: +at(0.5).toFixed(1),
+    p95: +at(0.95).toFixed(1),
+    p99: +at(0.99).toFixed(1),
+    max: +samples.at(-1)!.toFixed(1),
+  },
 };
 console.log(JSON.stringify(report));
 if (JSON_OUT) fs.writeFileSync(JSON_OUT, `${JSON.stringify(report, null, 2)}\n`);

@@ -1264,7 +1264,6 @@ export function NewTabScreen(props: Props) {
     setTypedSites(next);
     writeTypedSites(next);
   };
-  const basePick = useChipPick(chatFolder, startAsLocal);
   const routable = useMemo(
     () => snapshot.catalog.filter((entry) => !entry.folder && !entry.unavailable).map((entry) => entry.id),
     [snapshot.catalog],
@@ -1277,13 +1276,19 @@ export function NewTabScreen(props: Props) {
     () =>
       splitStart || shell || !/\S\s+\S/.test(text)
         ? undefined
-        : predictHarness(routing, text, routable, { ...(chatFolder ? { cwd: chatFolder } : {}), ...(routingLast ? { last: routingLast } : {}), now: clock }),
+        : predictHarness(routing, text, routable, {
+            ...(chatFolder ? { cwd: chatFolder } : {}),
+            ...(routingLast ? { last: routingLast } : {}),
+            now: clock,
+          }),
     [splitStart, shell, text, routing, routable, chatFolder, routingLast, clock],
   );
   const modelFor = useLastModelLookup();
   const predictedPick = useMemo(
     () =>
-      predicted ? { harness: predicted.harness, model: modelFor(predicted.harness, chatFolder) ?? DEFAULT_PICK_MODEL } : undefined,
+      predicted
+        ? { harness: predicted.harness, model: modelFor(predicted.harness, chatFolder) ?? DEFAULT_PICK_MODEL }
+        : undefined,
     [predicted, modelFor, chatFolder],
   );
   const remembered = useChipPick(chatFolder, startAsLocal ?? predictedPick);
@@ -1316,7 +1321,11 @@ export function NewTabScreen(props: Props) {
   // Why the agent chip names the agent the page predicted (hover on the chips): the feature that led.
   const predictedReason =
     predicted && harness === predicted.harness
-      ? routingReasonText(predicted.reason, agentName(predicted.harness, agents.find((agent) => agent.id === predicted.harness)?.name), nt)
+      ? routingReasonText(
+          predicted.reason,
+          agentName(predicted.harness, agents.find((agent) => agent.id === predicted.harness)?.name),
+          nt,
+        )
       : undefined;
   const inline = useInlineAttachments({
     field,
@@ -3330,7 +3339,12 @@ export function NewTabScreen(props: Props) {
               order they read and tab. */}
             {split && attachmentPicker}
             {split && Chips && (
-              <div className="nt-foot" onPointerDownCapture={touch} title={predictedReason} data-tooltip-anchor={predictedReason ? ".acpmux-model" : undefined}>
+              <div
+                className="nt-foot"
+                onPointerDownCapture={touch}
+                title={predictedReason}
+                data-tooltip-anchor={predictedReason ? ".acpmux-model" : undefined}
+              >
                 <ComposerFoot ref={foot} plain={plainFooter}>
                   <ChipsSlot
                     chips={Chips}

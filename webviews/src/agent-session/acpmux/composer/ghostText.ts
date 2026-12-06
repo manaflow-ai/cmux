@@ -83,7 +83,8 @@ export function ghostTextPlugin(source: GhostSource): Plugin {
     },
     view: (view) => {
       const stop = source.subscribe(() => {
-        if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(ghostKey, source.get()).setMeta("addToHistory", false));
+        if (!view.isDestroyed)
+          view.dispatch(view.state.tr.setMeta(ghostKey, source.get()).setMeta("addToHistory", false));
       });
       return { destroy: stop };
     },

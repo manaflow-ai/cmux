@@ -34,7 +34,11 @@ const L2 = 1e-4;
 /// The features a prompt has: up to three first words by place and as a set, a length band, link,
 /// pull request, folder name, a 4-hour band and the last pick. Pure.
 export function routingFeatures(text: string, context: RoutingContext): string[] {
-  const words = text.toLowerCase().match(/[\p{L}\p{N}_./:-]+/gu)?.slice(0, 3) ?? [];
+  const words =
+    text
+      .toLowerCase()
+      .match(/[\p{L}\p{N}_./:-]+/gu)
+      ?.slice(0, 3) ?? [];
   const features = ["bias"];
   words.forEach((word, index) => features.push(`w${index}:${word}`, `w:${word}`));
   const length = text.length;
@@ -132,7 +136,9 @@ function reasonOf(feature: string | undefined, first: string | undefined): Routi
   if (!feature) return { kind: "habit" };
   if (feature.startsWith("w")) {
     const word = feature.slice(feature.indexOf(":") + 1);
-    return feature.startsWith("w0:") || (feature.startsWith("w:") && word === first) ? { kind: "word", word } : { kind: "habit" };
+    return feature.startsWith("w0:") || (feature.startsWith("w:") && word === first)
+      ? { kind: "word", word }
+      : { kind: "habit" };
   }
   if (feature.startsWith("cwd:")) return { kind: "folder", folder: feature.slice(4) };
   if (feature === "url" || feature === "pr") return { kind: "link" };
@@ -157,7 +163,7 @@ export function learnHarness(
   const weights: RoutingModel["weights"] = { ...model.weights };
   for (const agent of known) {
     const gradient = (agent === harness ? 1 : 0) - (p.get(agent) ?? 0);
-    const row = { ...(weights[agent] ?? {}) };
+    const row = { ...weights[agent] };
     for (const feature of features) {
       const w = row[feature] ?? 0;
       row[feature] = w + LEARNING_RATE * (gradient - L2 * w);
@@ -169,7 +175,8 @@ export function learnHarness(
 
 function pruned(weights: RoutingModel["weights"]): RoutingModel["weights"] {
   const all: [string, string, number][] = [];
-  for (const [agent, row] of Object.entries(weights)) for (const [feature, w] of Object.entries(row)) all.push([agent, feature, w]);
+  for (const [agent, row] of Object.entries(weights))
+    for (const [feature, w] of Object.entries(row)) all.push([agent, feature, w]);
   if (all.length <= MAX_WEIGHTS) return weights;
   all.sort((a, b) => Math.abs(b[2]) - Math.abs(a[2]));
   const kept: RoutingModel["weights"] = {};
@@ -199,7 +206,8 @@ export function readRouting(store: Store | undefined = pageStore()): RoutingMode
     for (const [agent, row] of Object.entries(value.weights ?? {})) {
       if (!row || typeof row !== "object") continue;
       const clean: Record<string, number> = {};
-      for (const [feature, w] of Object.entries(row)) if (typeof w === "number" && Number.isFinite(w)) clean[feature] = w;
+      for (const [feature, w] of Object.entries(row))
+        if (typeof w === "number" && Number.isFinite(w)) clean[feature] = w;
       weights[agent] = clean;
     }
     return { version: 1, picks: value.picks, weights: pruned(weights) };

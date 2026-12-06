@@ -539,8 +539,14 @@ function completions(query: string, omnibar: OmnibarContext, short: ShortComplet
     const site = leadingSite(query, omnibar.sites, short.now ?? Date.now());
     if (!site) return [];
     // The visited page of that site, with its title and icon, when the recent pages hold it.
-    const page = omnibar.history.find((entry) => /^https?:/i.test(entry.url) && canonicalAddress(entry.url) === site.host);
-    return [page ? historyRow(page) : { type: "open", url: `${site.http ? "http" : "https"}://${site.host}`, text: site.host }];
+    const page = omnibar.history.find(
+      (entry) => /^https?:/i.test(entry.url) && canonicalAddress(entry.url) === site.host,
+    );
+    return [
+      page
+        ? historyRow(page)
+        : { type: "open", url: `${site.http ? "http" : "https"}://${site.host}`, text: site.host },
+    ];
   }
   const needle = bareAddress(query.toLowerCase());
   const visited = omnibar.history

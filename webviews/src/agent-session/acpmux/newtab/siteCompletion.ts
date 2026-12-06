@@ -72,7 +72,13 @@ export function omnibarSites(value: unknown): OmnibarSite[] {
   for (const item of value) {
     if (typeof item !== "object" || item === null) continue;
     const entry = item as Record<string, unknown>;
-    const host = typeof entry.host === "string" ? entry.host.trim().toLowerCase().replace(/^www\./, "") : "";
+    const host =
+      typeof entry.host === "string"
+        ? entry.host
+            .trim()
+            .toLowerCase()
+            .replace(/^www\./, "")
+        : "";
     if (!host || /\s/.test(host)) continue;
     sites.push({
       host,
@@ -113,7 +119,10 @@ export function readTypedSites(store: Store | undefined = pageStore()): OmnibarS
 /// `sites` after the person opened `host` at `now` (over http when `http`): one more typed visit, newest
 /// first, bounded.
 export function withTypedSite(sites: readonly OmnibarSite[], host: string, now: number, http = false): OmnibarSite[] {
-  const key = host.trim().toLowerCase().replace(/^www\./, "");
+  const key = host
+    .trim()
+    .toLowerCase()
+    .replace(/^www\./, "");
   if (!key || /\s/.test(key)) return [...sites];
   const known = sites.find((site) => site.host === key);
   const next: OmnibarSite = {

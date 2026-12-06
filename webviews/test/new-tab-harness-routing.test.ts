@@ -35,7 +35,8 @@ function trained(rounds = 3, last = (index: number) => (index % 2 ? "claude" : "
   let model = EMPTY_ROUTING;
   let step = 0;
   for (let round = 0; round < rounds; round += 1)
-    for (const [prompt, harness] of HABIT) model = learnHarness(model, prompt, harness, AGENTS, at(undefined, last(step++)));
+    for (const [prompt, harness] of HABIT)
+      model = learnHarness(model, prompt, harness, AGENTS, at(undefined, last(step++)));
   return model;
 }
 
@@ -75,7 +76,10 @@ describe("predictHarness: the agent the page preselects", () => {
   }
 
   test("the reason names the word that led", () => {
-    expect(predictHarness(model, "fix the swift compile error", AGENTS, at())?.reason).toEqual({ kind: "word", word: "fix" });
+    expect(predictHarness(model, "fix the swift compile error", AGENTS, at())?.reason).toEqual({
+      kind: "word",
+      word: "fix",
+    });
   });
 
   test("a word that is not the first reads as prompts like this, never as how the prompt starts", () => {
@@ -92,8 +96,20 @@ describe("predictHarness: the agent the page preselects", () => {
   test("a folder's habit: prompts in one folder go to one agent", () => {
     let folders = EMPTY_ROUTING;
     for (let index = 0; index < 30; index += 1) {
-      folders = learnHarness(folders, `update the thing ${index}`, "codex", AGENTS, at("/Users/me/fun/cmux-tui", "claude"));
-      folders = learnHarness(folders, `update the thing ${index}`, "claude", AGENTS, at("/Users/me/fun/site", "claude"));
+      folders = learnHarness(
+        folders,
+        `update the thing ${index}`,
+        "codex",
+        AGENTS,
+        at("/Users/me/fun/cmux-tui", "claude"),
+      );
+      folders = learnHarness(
+        folders,
+        `update the thing ${index}`,
+        "claude",
+        AGENTS,
+        at("/Users/me/fun/site", "claude"),
+      );
     }
     const predicted = predictHarness(folders, "update the readme", AGENTS, at("/Users/me/fun/cmux-tui", "claude"));
     expect(predicted?.harness).toBe("codex");
@@ -102,14 +118,17 @@ describe("predictHarness: the agent the page preselects", () => {
 
   test("no prediction before MIN_PICKS picks, or with one agent installed", () => {
     let early = EMPTY_ROUTING;
-    for (const [prompt, harness] of HABIT.slice(0, MIN_PICKS - 5)) early = learnHarness(early, prompt, harness, AGENTS, at());
+    for (const [prompt, harness] of HABIT.slice(0, MIN_PICKS - 5))
+      early = learnHarness(early, prompt, harness, AGENTS, at());
     expect(predictHarness(early, "fix the swift build", AGENTS, at())).toBe(undefined);
     expect(predictHarness(model, "fix the swift build", ["claude"], at())).toBe(undefined);
   });
 
   test("an agent no longer installed, or never picked, is never predicted", () => {
     expect(predictHarness(model, "fix the swift compile error", ["claude", "gemini"], at())).toBe(undefined);
-    expect(predictHarness(model, "fix the swift compile error", ["claude", "codex", "gemini"], at())?.harness).toBe("codex");
+    expect(predictHarness(model, "fix the swift compile error", ["claude", "codex", "gemini"], at())?.harness).toBe(
+      "codex",
+    );
   });
 });
 
@@ -124,14 +143,23 @@ describe("learnHarness and the store", () => {
   test("weights stay bounded", () => {
     let model = EMPTY_ROUTING;
     for (let index = 0; index < 900; index += 1)
-      model = learnHarness(model, `word${index} other${index} third${index}`, index % 2 ? "claude" : "codex", AGENTS, at(`/f/${index}`));
+      model = learnHarness(
+        model,
+        `word${index} other${index} third${index}`,
+        index % 2 ? "claude" : "codex",
+        AGENTS,
+        at(`/f/${index}`),
+      );
     const count = Object.values(model.weights).reduce((sum, row) => sum + Object.keys(row).length, 0);
     expect(count).toBeLessThanOrEqual(MAX_WEIGHTS);
   });
 
   test("round trip through localStorage; another build's value reads as empty", () => {
     const items = new Map<string, string>();
-    const store = { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) };
+    const store = {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+    };
     const model = trained(1);
     writeRouting(model, store);
     expect(readRouting(store)).toEqual(model);
