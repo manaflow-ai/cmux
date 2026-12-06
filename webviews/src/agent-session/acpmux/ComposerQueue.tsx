@@ -262,15 +262,15 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   /// was sent meanwhile waits here, and the note says until when instead of leaving it unsaid.
   heldUntil?: number;
   /// Whether a turn is currently running in this chat. While idle (e.g. queue paused after an
-  /// error or stop), the row action sends immediately with no running turn to interrupt or steer,
-  /// so it labels itself "Send now" with no stop-turn tooltip.
+  /// error or stop), there is no running turn to interrupt, so the row action omits the stop-turn
+  /// tooltip.
   running?: boolean;
   /// Whether the running harness takes a mid-turn steer (`summary.steering !== false`). When false
   /// (Antigravity, Gemini) while a turn runs, clicking the row action cancels the running turn and
-  /// sends next, so the button labels itself "Stop & send" instead of "Steer".
+  /// sends next; the button keeps the "Steer" label and warns via its stop-turn tooltip.
   canSteer?: boolean;
   /// Whether subagents are actively running in this chat: on a non-steering harness, stopping the
-  /// turn cancels them too, so the Stop & send tooltip warns about running subagents.
+  /// turn cancels them too, so the stop-turn tooltip warns about running subagents.
   hasRunningSubagents?: boolean;
   t: Translate;
   /// Withdraws a waiting prompt; false when it already started.
@@ -989,7 +989,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         ]
       : [];
   const willStopTurn = running && !canSteer;
-  const sendNowLabel = t(!running ? "steer.sendNow" : canSteer ? "composer.queueSteer" : "composer.queueStopAndSend");
+  const sendNowLabel = t("composer.queueSteer");
   const sendNowTitle = willStopTurn
     ? t(hasRunningSubagents ? "composer.queueStopAndSendSubagentsTooltip" : "composer.queueStopAndSendTooltip")
     : undefined;
@@ -1038,7 +1038,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               ]
             : []),
         ]);
-  // Row actions: Steer (or Stop & send when the harness cannot steer mid-turn), the pencil (take
+  // Row actions: Steer (with a stop-turn tooltip when the harness cannot steer mid-turn), the pencil (take
   // back into the composer), and the trash, each icon named by tooltip. Plain glyphs, soft pill on
   // hover. The rest (Edit in place, side chat, Turn off queueing, moves) is in the right-click menu.
   const actions = (entry: QueuedEntry) => {

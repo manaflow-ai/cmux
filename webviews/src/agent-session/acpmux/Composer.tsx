@@ -415,7 +415,7 @@ type Props = {
   /// moves rows anyway, so no extra move.
   stackAbove?: boolean;
   /// Whether this chat has subagents actively running right now; passed to the queue so a
-  /// non-steering harness's "Stop & send" tooltip warns that stopping the turn cancels them too.
+  /// non-steering harness's Steer tooltip warns that stopping the turn cancels them too.
   hasRunningSubagents?: boolean;
   /// The bar's left button, e.g. attach; default + opens the agent's commands. `null` leaves it empty.
   leading?: React.ReactNode;
