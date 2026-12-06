@@ -683,10 +683,8 @@
 {"file":"pages/editor/styles.css","kind":"spacing","property":"right","values":{"var(--find-pill-inset, 10px)":1}}
 {"file":"pages/editor/styles.css","kind":"spacing","property":"top","values":{"var(--find-pill-inset, 10px)":1}}
 {"file":"pages/editor/styles.css","kind":"token-copy","property":"padding","values":{"2px":1}}
-{"file":"pages/files/styles.css","kind":"easing","property":"transition","values":{"transform var(--cmux-motion-micro) ease-out":1}}
 {"file":"pages/files/styles.css","kind":"height","property":"height","values":{"26px":2,"16px":1}}
 {"file":"pages/files/styles.css","kind":"spacing","property":"gap","values":{"6px":1}}
-{"file":"pages/files/styles.css","kind":"spacing","property":"padding","values":{"10px 12px 6px":1,"0 6px 12px":1}}
 {"file":"pages/history/styles.css","kind":"font-weight","property":"font-weight","values":{"500":1}}
 {"file":"pages/history/styles.css","kind":"radius","property":"border-radius","values":{"7px":1}}
 {"file":"pages/history/styles.css","kind":"spacing","property":"gap","values":{"2px 14px":1,"9px":1}}
