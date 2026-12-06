@@ -75,7 +75,7 @@ extension MacScreenPages {
             .async(Self.releaseMethods[1]) { [weak self] call in
                 guard let self else { return .null }
                 return await replayAnswer(call.params)
-            },
+            }.withDeadline(.fixed(.seconds(55))), // Movie loading has a 60 s CLI read timeout.
         ])
     }
 
