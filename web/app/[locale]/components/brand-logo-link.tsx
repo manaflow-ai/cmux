@@ -9,16 +9,19 @@ import { Link } from "../../../i18n/navigation";
 export function BrandLogoLink({
   children,
   className,
+  href = "/",
 }: {
   children: ReactNode;
   className?: string;
+  /** Where the logo goes: the cmux NEXT copy of the site passes /next. */
+  href?: string;
 }) {
   const t = useTranslations("brandLogoMenu");
 
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger render={<div className="inline-flex" />}>
-        <Link href="/" className={className}>
+        <Link href={href} className={className}>
           {children}
         </Link>
       </ContextMenu.Trigger>
