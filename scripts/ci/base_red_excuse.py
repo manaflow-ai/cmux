@@ -6961,7 +6961,7 @@ PACKAGE_JOBS = {
                   "cmux-tui/crates/cmux-cloud-phone-acp/",
                   # files those crates include_str! and paths the kit's Swift names as literals (same date)
                   "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/BackdropArt/van-gogh-starry-night.avif",
-                  "cmux-tui/crates/acpmux/src/share_approval_vectors.json", "design/icons/source/agent-composer.json",
+                  "cmux-tui/crates/acpmux/src/share_approval_vectors.json", "cmux-tui/crates/acpmux/data/protected-folders.json", "design/icons/source/agent-composer.json",
                   "schemas/notice-timing/notice-timing.json", "schemas/settings/source/browser.json",
                   "schemas/terminal-sizing/fixtures.json",
                   # cmux-mobile-link-ffi reaches cmux-local-url, cmux-mobile-host reaches cmux-phone-page; the

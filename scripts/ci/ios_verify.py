@@ -255,7 +255,7 @@ DETACHED_EXIT = 76  # main(): every unfinished step was left in the fleet queue 
 # bound still spent ~14k runner-min/day verifying nothing. With IOS_VERIFY_DETACH=1 a step goes `cmux-ci run
 # --report-check NAME --detach`: the client exits once the controller has it, and the controller posts check run
 # NAME (REPORT_CHECK_PREFIX) on the head when the step ends. That check_run completed event dispatches this verify
-# again (cmux-next-ios-verify-resume.yml, on main: check_run runs only the default branch's workflows), which finds
+# again (cmux-next-ios-verify-auto.yml#resume, on main: check_run runs only the default branch's workflows), which finds
 # the finished step by its key and posts the record. A queued step with a report check survives the orphan sweep
 # (cmuxterm-hq build-fleet/cmd/controller/orphan_drop.go), so nothing waits on a runner meanwhile.
 REPORT_CHECK_PREFIX = "cmux ios verify step"
