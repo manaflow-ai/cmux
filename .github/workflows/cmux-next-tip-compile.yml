@@ -134,7 +134,7 @@ jobs:
         run: |
           s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
           [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
-          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
+          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-16}" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
       # Cargo fingerprints a registry crate by its absolute source path, so the seed's units are fresh only under
