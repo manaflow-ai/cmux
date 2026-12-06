@@ -1,11 +1,34 @@
 # cmux next: pane keys (Ctrl-Shift-HJKL), one model
 
 Status: landed 2026-11-08 (resize rule); splits and rows changed 2026-11-11 (see "Splits follow the arrow"); every
-resize key replaced by one rule 2026-12-04 (see "One edge"; the sections after it are history). Owner: Chief subagent
+resize key replaced by one rule 2026-12-04 (see "One edge"; the sections after it are history); at the window's edge the other edge follows the arrow since
+2026-12-06 (see "The divider follows the arrow"). Owner: Chief subagent
 "Pane move model redesign".
 User (2026-11-07): "behavior of ctrl shift hjkl is still unintuitive to me, with regards to splits and
 columns, from first principles what is the most sensible way to do this? maybe there's a better
 abstraction than splits and columns".
+
+## The divider follows the arrow (2026-12-06)
+
+User (2026-12-05, mega-1205 with "One edge" below): "ctrl shift hjkl behavior in this build feels weird".
+
+Cause: the **Wall** rule below. At the window's edge the pane grew across its other edge, so that edge moved against the
+arrow. On a split screen H on the left pane moved the divider right, the same as L; L on the right pane moved it left,
+the same as H. The opposite key on the same pane was never the press back. This is the 2026-11-11 complaint ("ctrl shift
+hl ... sizes things the wrong way") again, at every window edge.
+
+**Rule now.** Every press moves an edge in the arrow's direction, one step (tmux `resize-pane`, Ghostty `resize_split`,
+kitty and WezTerm): the focused pane's edge on the arrow's side, outward, as in "One edge"; when that side is the
+window's edge, the pane's **other** edge, inward. So on two panes H always moves the divider between them left and L
+right, whichever pane has the focus, and the opposite key is the press back. Lawrence's 2026-12-04 case keeps its fix:
+L on the right pane of a split in a column with a column after it widens the column.
+
+Changes against the table below: a **wall** row now makes the pane smaller (the divider on its other side follows the
+arrow); a docked side dock's outer key narrows it; the first row's K and the last row's J move the row edge up / down;
+L on a full-width lone column beside a left docked dock grows the dock, H on one beside a right docked dock grows that
+dock. Rows without a wall do not change. Tests: `KeyboardResizeSplitDividerTests` (including H and L move the divider
+opposite ways from either pane), `KeyboardResizeGrowShrinkTests`, `KeyboardResizeArrowDirectionTests`,
+`KeyboardResizeLoneColumnBesideDockTests`, `KeyboardResizeRowsTests`.
 
 ## One edge (2026-12-04)
 

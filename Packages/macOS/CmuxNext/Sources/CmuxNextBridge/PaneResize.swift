@@ -9,9 +9,12 @@ public import CmuxNextLayout
 /// So the rightmost pane of a split inside a column widens the column, and the split's divider stays where it is
 /// (Lawrence 2026-12-04: "perhaps if you are on the right most one or left most one, we should make it resize the split
 /// and the column at the same time, with same logic extrapolated to rows").
-/// - The window's own edge on the arrow's side: the pane still grows, across its other edge (Lawrence 2026-12-04, at
-///   the window's edge: "maybe make it bigger"). Its own key never makes the focused pane smaller; to shrink it, grow
-///   its neighbor.
+/// - The window's own edge on the arrow's side: the pane's other edge moves, in the arrow's direction (the pane gets
+///   smaller), as a divider does in tmux and Ghostty's `resize_split`. So every press moves an edge the way its arrow
+///   points, and on two panes the opposite key is the press back, on either pane. (2026-12-04 to 2026-12-05, #74432 in
+///   mega-1205, the pane grew across its other edge there, so that edge moved against the arrow: H on the left pane of a
+///   split moved its divider right, the same as L; Lawrence 2026-12-05: "ctrl shift hjkl behavior in this build feels
+///   weird".)
 /// - A free edge, with no pane across it (a lone strip column's open end, an overlay dock's inner edge), moves out on
 ///   its own key and follows the arrow from the window's edge: Ctrl-Shift-H narrows a lone column, as before.
 /// - A docked side dock is the pane across a lone column's end, and a top or bottom dock across the strip's top or
@@ -60,23 +63,24 @@ public nonisolated enum PaneResize {
         case .free(let column):
             if let change = width(of: column, by: step, parts: parts, shown: shown) { return change }
             // A free end already as wide as the screen shows it is the window's edge.
-            return growAcrossTheOtherEdge(of: pane, from: direction, in: layout, parts: parts, shown: shown, step: step)
+            return otherEdgeFollowingTheArrow(of: pane, from: direction, in: layout, parts: parts, shown: shown, step: step)
         case .wall:
-            return growAcrossTheOtherEdge(of: pane, from: direction, in: layout, parts: parts, shown: shown, step: step)
+            return otherEdgeFollowingTheArrow(of: pane, from: direction, in: layout, parts: parts, shown: shown, step: step)
         }
     }
 
-    /// The press toward the window's edge: the pane grows across its other edge, or a free other edge follows the arrow.
-    private static func growAcrossTheOtherEdge(of pane: LayoutPaneID, from direction: LayoutDirection, in layout: ScreenLayout,
-                                               parts: DockStripGeometry.Parts, shown: ShownResizeRange?, step: Double) -> Change? {
-        switch edge(of: pane, on: direction.opposite, in: layout, parts: parts, shown: shown, step: step) {
+    /// The press toward the window's edge: the pane's other edge moves in the arrow's direction, inward (the edge's
+    /// outward step made negative), and the pane gets smaller. A free other edge follows the arrow the same way.
+    private static func otherEdgeFollowingTheArrow(of pane: LayoutPaneID, from direction: LayoutDirection, in layout: ScreenLayout,
+                                                   parts: DockStripGeometry.Parts, shown: ShownResizeRange?, step: Double) -> Change? {
+        switch edge(of: pane, on: direction.opposite, in: layout, parts: parts, shown: shown, step: -step) {
         case .moves(let change): change
         case .free(let column): width(of: column, by: -step, parts: parts, shown: shown)
         case .stops, .wall: nil
         }
     }
 
-    /// The pane's edge on `side` and what moves it outward by `step`.
+    /// The pane's edge on `side` and what moves it outward by `step` (inward for a negative `step`).
     static func edge(of pane: LayoutPaneID, on side: LayoutDirection, in layout: ScreenLayout, parts: DockStripGeometry.Parts,
                      shown: ShownResizeRange?, step: Double) -> Edge {
         let axis = side.axis
@@ -123,8 +127,9 @@ public nonisolated enum PaneResize {
             return trade(left, right, by: out, in: layout, strip: strip, shown: shown).map(Edge.moves) ?? .stops
         }
         guard strip.count == 1 else { return .wall }
-        // A lone column narrower than the strip has nothing across its right end: it widens into the empty area.
-        if side == .right, width(of: column, by: step, parts: parts, shown: shown) != nil { return .free(column) }
+        // A lone column narrower than the strip has nothing across its right end: it widens into the empty area. (Narrower
+        // whatever the step's sign: a full-width column's end beside a docked dock is the dock's edge, below.)
+        if side == .right, width(of: column, by: abs(step), parts: parts, shown: shown) != nil { return .free(column) }
         // A lone column's end at a docked side dock: the dock shrinks. (Beside more columns, the dock's width would
         // rescale every column, as strip widths are shares of the strip: there the strip's end is a wall.)
         if let dock = side == .right ? parts.right : parts.left, dock.dock?.mode == .docked {
