@@ -68,6 +68,9 @@ pub const TARGET_KEY: &str = "execRouter.target";
 pub const PLACE: &str = "exec-host";
 /// The session variable the shims read: set on sessions of a source host.
 pub const SESSION_ENV: &str = "CMUX_EXEC_HOST";
+/// Settings: the acpmux the target runs the job with (default `acpmux` on its `PATH`), for a
+/// staged rollout of a newer build there.
+pub const REMOTE_BIN_KEY: &str = "execRouter.remoteAcpmux";
 /// The hidden subcommand the target runs.
 pub const JOB: &str = "exec-host-job";
 /// The folder under the target's home that holds the stores and working copies.
@@ -530,7 +533,8 @@ impl ForkLink for HostLink {
         job.env_held = held;
         let mut ssh = cmux_process::Command::new("ssh");
         ssh.args(ssh_opts()).arg(target);
-        ssh.arg(format!("cd {} && exec acpmux {JOB} --at {}", sh_word(&m.dir), sh_word(&m.sha)));
+        let bin = remote_bin();
+        ssh.arg(format!("cd {} && exec {bin} {JOB} --at {}", sh_word(&m.dir), sh_word(&m.sha)));
         ssh.stdin(cmux_process::Stdio::piped())
             .stdout(cmux_process::Stdio::piped())
             .stderr(cmux_process::Stdio::null());
@@ -601,6 +605,17 @@ pub async fn host_or_here(
 ) -> anyhow::Result<Option<i32>> {
     let _ = (class, command, via);
     Ok(None)
+}
+
+/// The target's acpmux, shell-quoted: [`REMOTE_BIN_KEY`] or `acpmux`.
+fn remote_bin() -> String {
+    let doc = match crate::user_settings::read() {
+        crate::user_settings::Settings::Parsed(doc) => Some(doc),
+        _ => None,
+    };
+    doc.and_then(|d| crate::user_settings::value(&d, REMOTE_BIN_KEY))
+        .and_then(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(sh_word))
+        .unwrap_or_else(|| "acpmux".to_owned())
 }
 
 /// `acpmux exec-host-job --at COMMIT`, on the target: lock the working copy, set it to `COMMIT`,
