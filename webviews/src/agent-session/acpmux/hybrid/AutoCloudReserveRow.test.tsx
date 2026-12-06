@@ -69,15 +69,17 @@ test("the app's place.reserve parses as Rust wrote it, and a malformed one is dr
 });
 
 test("labs.autoCloud off: no AutoCloud row, Remote Control stands as on base; on: AutoCloud shows and Remote Control stays", () => {
+  const row = '[data-testid="session-info-autocloud"]';
+  const remote = translate("sessionInfo.environment.remoteControl");
   setChatDisplay({ "labs.autoCloud": false });
   try {
-    const off = environment("auto", OVER).body.textContent ?? "";
-    expect(off).not.toContain(translate("sessionInfo.autoCloud.name"));
-    expect(off).toContain(translate("sessionInfo.environment.remoteControl"));
+    const off = environment("auto", OVER);
+    expect(off.querySelector(row)).toBeNull();
+    expect(off.body.textContent ?? "").toContain(remote);
   } finally {
     setChatDisplay({ "labs.autoCloud": true });
   }
-  const on = environment("auto", OVER).body.textContent ?? "";
-  expect(on).toContain(translate("sessionInfo.autoCloud.name"));
-  expect(on).toContain(translate("sessionInfo.environment.remoteControl"));
+  const on = environment("auto", OVER);
+  expect(on.querySelector(row)).not.toBeNull();
+  expect(on.body.textContent ?? "").toContain(remote);
 });
