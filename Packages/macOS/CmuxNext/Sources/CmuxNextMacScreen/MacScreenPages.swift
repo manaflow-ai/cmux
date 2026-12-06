@@ -48,7 +48,7 @@ public struct MacScreenTabEvents {
     /// just send commands to the remote machine by default").
     public var openTerminal: (_ target: MacScreenTerminalTarget, _ command: String?) -> Void = { _, _ in }
     /// A person clicked Allow Screen Sharing for the daemon that reported a missing macOS grant.
-    public var openGrant: ((String, HubScreenShare.Grant) -> Void)?
+    public var openGrant: ((_ daemonId: String, _ deviceId: String, _ grant: HubScreenShare.Grant) -> Void)?
 
     public init() {}
 }

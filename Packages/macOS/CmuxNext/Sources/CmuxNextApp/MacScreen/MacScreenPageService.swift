@@ -65,8 +65,8 @@ final class MacScreenPageService: InternalPageProvider {
             guard let services = self?.services else { return }; let machines = services.machines
             Task { await ViewedMachineTerminal(app: (machines.cloud.map(\.machineID) + machines.ssh.map(\.machineID) + machines.servers.map(\.machineID)).map { (id: $0, name: machines.machineName($0)) }, joined: services.joinedMachines.machines, joinedByMachine: services.serverReach.signedIn.joinedByMachine, window: services.windows.active?.window, registry: services.registry) { MachineRowActions.signedInDial(services, newWorkspace: $0) }.open(name: target.name, machineID: target.machineID, command: command) } // task-owner: one open (More › Open Terminal), ends with its answer
         }
-        events.openGrant = { [weak self] daemonId, grant in
-            Task { await self?.openGrant(daemonId: daemonId, grant: grant) } // task-owner: one permission-pane request
+        events.openGrant = { [weak self] daemonId, deviceId, grant in
+            Task { await self?.openGrant(daemonId: daemonId, deviceId: deviceId, grant: grant) } // task-owner: one permission-pane request
         }
         events.storeTabID = { [weak self] key in
             guard let self, let services = self.services, let pane = services.paneController(showingTab: key),
@@ -76,7 +76,7 @@ final class MacScreenPageService: InternalPageProvider {
         pages.events = events
     }
 
-    private func openGrant(daemonId: String, grant: HubScreenShare.Grant) async {
+    private func openGrant(daemonId: String, deviceId: String, grant: HubScreenShare.Grant) async {
         guard let services else { return }
         let failure = L.t("macScreen.home.openGrantFailed", "Couldn’t open the screen sharing permissions on this device.")
         guard let environment = QuitAgents.environment(services),
@@ -89,7 +89,8 @@ final class MacScreenPageService: InternalPageProvider {
             services.registry.refuse(failure)
             return
         }
-        let result = await line.call("_acpmux/screen_share_open_grant", ["daemonId": daemonId, "grant": grant.rawValue])
+        let result = await line.call("_acpmux/screen_share_open_grant",
+                                     ["daemonId": daemonId, "deviceId": deviceId, "grant": grant.rawValue])
         if result?["ok"] as? Bool != true {
             services.registry.refuse(result?["error"] as? String ?? line.lastError ?? failure)
         }
