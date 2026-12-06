@@ -567,6 +567,28 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
     await painted(page, 2);
     await rest(page);
     const results: Record<string, unknown> = {};
+    // Why the follow motion moves or not: the gates followChase's `shift` reads (motionMode, tokens, arm).
+    results.motion = await page.evaluate(() => {
+      const root = document.documentElement;
+      const style = getComputedStyle(root);
+      const thread = document.querySelector<HTMLElement>(".acpmux-thread");
+      const w = window as unknown as { __translates: number };
+      w.__translates = 0;
+      if (thread)
+        new MutationObserver(() => {
+          if (thread.style.translate) w.__translates += 1;
+        }).observe(thread, { attributes: true, attributeFilter: ["style"] });
+      return {
+        agentMotion: root.dataset.agentMotion ?? null,
+        cmuxMotion: root.dataset.cmuxMotion ?? null,
+        motionIn: style.getPropertyValue("--agent-motion-in"),
+        motionMove: style.getPropertyValue("--agent-motion-move"),
+        reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
+        hidden: document.visibilityState,
+        webdriver: navigator.webdriver,
+        experiments: localStorage.getItem("cmux.experiments"),
+      };
+    });
     for (const scenario of ["plain", "markdown", "received", "tools"] as const) {
       const turn = events.length;
       const marker = `Probe ${scenario} ${turn}`;
@@ -591,7 +613,10 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
       await rest(page);
       await Promise.allSettled(shots);
       const frames = await probeStop(page);
-      results[scenario] = summarize(frames);
+      results[scenario] = {
+        ...summarize(frames),
+        translates: await page.evaluate(() => (window as unknown as { __translates: number }).__translates),
+      };
       await writeFile(path.join(PROBE_OUT, `${name}-${scenario}-frames.json`), JSON.stringify(frames));
     }
     console.log(`PROBE ${name} ${JSON.stringify(results)}`);
