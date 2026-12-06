@@ -4,9 +4,11 @@ verifies and whose contents match (RFD 0100 step 6). Needs qemu-img; skipped on 
 from __future__ import annotations
 import hashlib
 import io
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -108,6 +110,49 @@ class PresignTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
 
+class RootfsExportTest(unittest.TestCase):
+    """vm-image-rootfs-export.yml with rootfs_only exports just rootfs.tar.zst: a host needs no qcow2."""
+
+    def setUp(self) -> None:
+        import yaml
+
+        self.job = yaml.safe_load((ROOT / ".github/workflows/vm-image-rootfs-export.yml").read_text())["jobs"]["export"]
+
+    def run_mask_step(self, rootfs_only: bool, names: list[str]) -> tuple[subprocess.CompletedProcess, str]:
+        step = next(s for s in self.job["steps"] if s["name"].startswith("Mask the staged URLs"))
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            urls = {n: f"https://example.invalid/{i}" for i, n in enumerate(names)}
+            event = {"inputs": {"snapshot": "sh-ab12", "tag": "ci-1-1", "urls": json.dumps(urls),
+                                "rootfs_only": "true" if rootfs_only else "false"}}
+            (t / "event.json").write_text(json.dumps(event))
+            env = dict(os.environ, GITHUB_EVENT_PATH=str(t / "event.json"), RUNNER_TEMP=tmp, GITHUB_ENV=str(t / "env"))
+            run = subprocess.run([sys.executable, "-c", step["run"]], env=env, capture_output=True, text=True)
+            return run, (t / "env").read_text() if (t / "env").exists() else ""
+
+    def test_rootfs_only_takes_three_urls_and_skips_the_qcow2(self) -> None:
+        run, env = self.run_mask_step(True, ["probe PUT", "rootfs.tar.zst PUT", "rootfs.tar.zst GET"])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("QCOW2_SKIP=1", env)
+        run, _ = self.run_mask_step(True, ["probe PUT", "rootfs.tar.zst PUT"])
+        self.assertNotEqual(run.returncode, 0)
+
+    def test_full_export_still_wants_the_qcow2_urls(self) -> None:
+        three = ["probe PUT", "rootfs.tar.zst PUT", "rootfs.tar.zst GET"]
+        run, env = self.run_mask_step(False, three + ["cmux-vm-ci-1-1.qcow2 PUT", "cmux-vm-ci-1-1.qcow2.sha256 PUT"])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("QCOW2_SKIP=0", env)
+        run, _ = self.run_mask_step(False, three)
+        self.assertNotEqual(run.returncode, 0)
+
+    def test_publish_script_stops_before_the_qcow2_build_when_skipped(self) -> None:
+        text = (ROOT / "scripts/ci/vm-image-qcow2-publish.sh").read_text()
+        skip = text.index('if [ "${QCOW2_SKIP:-0}" = 1 ]; then')
+        self.assertLess(text.index("qcow2-export.ts"), skip)
+        self.assertLess(skip, text.index("vm-image-qcow2.sh\" --rootfs-tar"))
+        self.assertGreaterEqual(self.job["timeout-minutes"], 120)
+
+
 class RollWiringTest(unittest.TestCase):
     """cloud-vm-image-roll.yml publishes every rolled image as a qcow2 without ever turning the roll red."""
 
@@ -119,17 +164,40 @@ class RollWiringTest(unittest.TestCase):
 
     def test_qcow2_job_runs_beside_promote_and_never_reds_the_roll(self) -> None:
         job = self.roll["qcow2"]
-        self.assertEqual(job["needs"], ["plan", "bake"])
+        self.assertEqual(job["needs"], ["plan", "bake", "qcow2-grant"])
         self.assertIs(job["continue-on-error"], True)
+        self.assertIs(self.roll["qcow2-grant"]["continue-on-error"], True)
         self.assertIn("needs.bake.outputs.candidate != ''", job["if"])
         for name, other in self.roll.items():
             needs = other.get("needs", [])
             needs = [needs] if isinstance(needs, str) else needs
+            if name == "qcow2-revoke":  # only deletes the export's token
+                continue
             self.assertNotIn("qcow2", needs, f"{name} must not wait on the qcow2 export")
+            self.assertNotIn("qcow2-grant", needs if name != "qcow2" else [], f"{name} must not wait on the grant")
+
+    def test_qcow2_gets_presigned_urls_not_a_key(self) -> None:
+        # No key in the bake's environment can write cmux-fleet-artifacts: billing-e2e mints an expiring token,
+        # presigns the five objects, and revokes the token after the export.
+        grant, revoke = self.roll["qcow2-grant"], self.roll["qcow2-revoke"]
+        self.assertEqual(grant["environment"], "billing-e2e")
+        self.assertEqual(revoke["environment"], "billing-e2e")
+        self.assertIn("always()", revoke["if"])
+        grant_runs = "\n".join(step.get("run", "") for step in grant["steps"])
+        self.assertIn("r2-ephemeral-token.py mint --bucket cmux-fleet-artifacts", grant_runs)
+        self.assertIn("r2-ephemeral-token.py revoke", "\n".join(s.get("run", "") for s in revoke["steps"]))
+        export = next(s for s in self.roll["qcow2"]["steps"] if "vm-image-qcow2-publish.sh" in s.get("run", ""))
+        self.assertIn("R2_PRESIGNED_URLS", export["env"])
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", export["env"])
+        for pair in ("probe PUT", "rootfs.tar.zst PUT", "rootfs.tar.zst GET", "$name PUT", "$name.sha256 PUT"):
+            self.assertIn(f'"{pair}"', grant_runs)
 
     def test_qcow2_job_uses_the_bakes_environment_and_the_shared_script(self) -> None:
         job = self.roll["qcow2"]
-        self.assertIn(job["environment"], self.bake["bake"]["environment"])
+        # A secrets-only environment is a mapping that records no deployment (#67951: deployment: false).
+        environment = job["environment"]
+        name = environment["name"] if isinstance(environment, dict) else environment
+        self.assertIn(name, self.bake["bake"]["environment"])
         runs = [step.get("run", "") for step in job["steps"]]
         self.assertTrue(any("scripts/ci/vm-image-qcow2-publish.sh" in r for r in runs))
         bake_runs = [step.get("run", "") for step in self.bake["bake"]["steps"]]

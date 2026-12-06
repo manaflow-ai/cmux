@@ -4,7 +4,7 @@ import CmuxNextWakeups
 /// What a chat that already drew shows while its page gets a new document: its last frame, until the new
 /// document reports its first paint (`pane.painted`).
 ///
-/// Leo, 2026-11-22 06:44Z: "also holy fuck idk why there was some sort of situation just now that compLETELY
+/// Leo, 2026-11-22 06:44Z: "also wow idk why there was some sort of situation just now that compLETELY
 /// blanked out this agent chat + the update notes", then 06:47Z: "i just saw the entire thing flash and then
 /// re-render and then shift as it loaded in and expanded then collapsed tool calls". A web override reloaded
 /// every chat at once, app health reloaded pages and ended their renderer, and under load each new document
@@ -26,6 +26,9 @@ public final class AgentPaneDocumentCover {
         case contentEnded = "content-ended"
         case rendererRestart = "renderer-restart"
         case newDocument = "new-document"
+        /// The page's error boundary caught a render error (`pane.renderFailed`): its document draws nothing
+        /// until the boundary's own retry reloads it.
+        case renderFailed = "render-failed"
     }
 
     /// One recovery: from the cover going up to the new document's first paint report.
@@ -144,7 +147,9 @@ public final class AgentPaneDocumentCover {
     func pictureShown() { if isShown { showsPicture = true } }
 
     /// Whether the shown cover is a reload's whose new document has not committed (the old one still draws).
-    var waitsOnUncommittedReload: Bool { cause == .reload && documentsSince == 0 }
+    /// A render failure's cover waits on the boundary's reload the same way: a reload that never comes (a page whose
+    /// retries back off past ``uncommittedLimit``) shows the page again, with its "Still loading" line.
+    var waitsOnUncommittedReload: Bool { (cause == .reload || cause == .renderFailed) && documentsSince == 0 }
 
     func uncommittedEnded() { uncommittedEnds += 1 }
 

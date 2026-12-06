@@ -60,6 +60,11 @@ final class SidebarListDrag {
     var docItems: [String]?
     var docAcceptance: [String: SidebarDocAcceptance] = [:]
     var docGeometry: (SidebarDragGeometry, [String: SidebarRow])?
+    /// A lone chat's row: the machines its Move to… reaches (`SidebarModel.chatMoveTargets`), read once at the
+    /// drag's begin, and the slot on one of them the pointer is over, which the document refuses (another machine)
+    /// and the drop sends as a `.reorder` the chat move takes.
+    var chatMoveTargets: [MachineID] = []
+    var chatMove: DropPosition?
     /// The list structure (`SidebarModel.sectionsRevision`) `docGeometry` was built for.
     var geometryRevision: UInt64 = 0
     var docTarget: SidebarDocTarget? {
@@ -104,6 +109,9 @@ final class SidebarListDrag {
     var landingThen: (@MainActor () -> Void)?
     /// Where the landing card was when its flight began (or a retarget's began), so its whole path counts as under it.
     var flightStart: NSRect?
+    /// A Pin or Unpin flight (`SidebarListView+PinFlight`): the workspace it carries, whether it goes into Pinned, and
+    /// the card's pictures.
+    var pinFlight: SidebarPinFlight?
     init(payload: DragPayload, grabbedKey: SidebarRowKey, hiddenKeys: Set<SidebarRowKey>, grabOffsetY: CGFloat, gapHeight: CGFloat, lift: DragLiftView, head: CGFloat? = nil,
          target: DropTarget?) {
         self.payload = payload

@@ -84,11 +84,13 @@ pub(super) fn admit(
 
 /// The origin and proof a paired machine's connection is served with:
 /// `client` as a peer daemon, `read-only` as Web with the read-only gate,
-/// `phone` as Web with its own id (what its Full-access setting reads).
+/// `phone` as the Mac app's own pane (`LocalApp`) with its own id: a paired phone is the person's
+/// own device, approved on the Mac at pairing, and gets what the app gets there (Aziz with
+/// Lawrence and Leo, 2026-12-05: pairing is the only gate), no Web folder roots or asking modes.
 pub(super) fn origin_of(device: &DeviceAuth) -> (Origin, ConnAuth) {
     match device.role {
         Role::ReadOnly => (Origin::Web, ConnAuth::ReadOnlyDevice),
-        Role::Phone => (Origin::Web, ConnAuth::Device),
+        Role::Phone => (Origin::LocalApp, ConnAuth::Device),
         _ => (Origin::Peer, ConnAuth::Device),
     }
 }
@@ -122,13 +124,23 @@ pub async fn serve_connection_device(
     .await
 }
 
-/// The read-only gate, before any dispatcher: a refusal, or the params the
-/// request runs with.
-pub(super) fn gate(conn: &Conn, m: &str, params: Value) -> Result<Value, RpcError> {
+/// The paired-device gate, before any dispatcher: a refusal, or the params the
+/// request runs with. A phone served as the app's pane (`origin_of`) that was removed since it
+/// connected runs nothing more: removing a phone ends its access at once (T45), and the listener
+/// closes its connection as it closes any paired machine's (`server/mod.rs`). A read-only
+/// machine reads, nothing else.
+pub(super) fn gate(hub: &Hub, conn: &Conn, m: &str, params: Value) -> Result<Value, RpcError> {
+    if conn.origin == Origin::LocalApp
+        && conn.auth == ConnAuth::Device
+        && !conn.device.as_deref().is_some_and(|d| hub.pairing.paired_phone(d))
+    {
+        return Err(RpcError::new(-32003, "this phone was removed from this Mac: pair it again")
+            .with_data(json!({"reason": "device.revoked"})));
+    }
     if conn.auth != ConnAuth::ReadOnlyDevice {
         return Ok(params);
     }
-    if !crate::pairing::read_only_allows(m) {
+    if !crate::pairing::read_only_allows(m, &params) {
         return Err(RpcError::new(
             -32003,
             format!("{m}: this machine is paired read-only here; it can list and watch sessions, not change them"),
@@ -255,6 +267,7 @@ pub(super) async fn dispatch(
             | method::MUX_MACHINE_ENROLL
             | method::MUX_MACHINE_LEAVE_IF_AUTO
             | method::MUX_MACHINE_SIGNED_IN
+            | method::MUX_MACHINE_JOIN_APPLY
     ) {
         return None;
     }
@@ -278,12 +291,22 @@ pub(super) async fn dispatch(
                     .map_err(|_| RpcError::internal("consent refusal could not be recorded"))
             }
         }
-        method::MUX_MACHINE_CONSENT_GET => Ok(crate::cli::cloud_join::consent_status_for(params)),
+        method::MUX_MACHINE_CONSENT_GET => {
+            let own = crate::cli::consent_grant::OwnGrantor::of(&hub.person.macs.view(&json!({})));
+            let params = params.clone();
+            // The store's reads (and its lock) stay off the async thread.
+            tokio::task::spawn_blocking(move || {
+                crate::cli::cloud_join::consent_status_with_grants(&params, own.as_ref())
+            })
+            .await
+            .map_err(|_| RpcError::internal("consent store unavailable"))
+        }
         method::MUX_MACHINE_ENROLL => super::machine_enroll::enroll(hub, conn, params).await,
         method::MUX_MACHINE_LEAVE_IF_AUTO => {
             super::machine_enroll::leave_if_auto(hub, conn, params).await
         }
         method::MUX_MACHINE_SIGNED_IN => super::sign_in_follow::signed_in(hub, conn, params).await,
+        method::MUX_MACHINE_JOIN_APPLY => super::machine_enroll::join_apply(hub, conn).await,
         _ => issue(hub, conn, params).await,
     })
 }
@@ -303,12 +326,22 @@ fn machine_consent(conn: &Conn, params: &Value) -> Result<Value, RpcError> {
             "changing this machine's consent; use the local cmux app",
         ));
     }
-    let granted = params
-        .get("granted")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| RpcError::invalid_params("granted must be true or false"))?;
-    let consent = crate::cli::cloud_join::set_consent_for_person(surface, granted)
-        .map_err(|_| RpcError::internal("local consent store unavailable"))?;
+    // `granted: null` clears this machine's own setting of screen or control: the grants signed
+    // elsewhere decide again (`consent_grant.rs`).
+    let consent = match params.get("granted") {
+        Some(Value::Null) if matches!(surface, "screen" | "control") => {
+            crate::cli::cloud_join::clear_consent_for_person(surface)
+        }
+        Some(Value::Bool(granted)) => {
+            crate::cli::cloud_join::set_consent_for_person(surface, *granted)
+        }
+        _ => {
+            return Err(RpcError::invalid_params(
+                "granted must be true or false (or null for screen or control)",
+            ));
+        }
+    }
+    .map_err(|_| RpcError::internal("local consent store unavailable"))?;
     // As the account this machine is joined as now reads it (`for_account`), like the get.
     Ok(crate::cli::cloud_join::for_this_account(json!({"consent":consent})))
 }

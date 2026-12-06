@@ -139,7 +139,7 @@ enum SidebarStyle {
     /// The house's ink width over the extent the optical fit holds to the glyph size, measured once: the house's drawing
     /// does not change while the app runs (the icon pack's overlay is fixed at launch, `IconPack.overlaid`).
     @MainActor private static let homeGlyphWidthRatio: CGFloat = {
-        let probe = NSImage.icon(SidebarBuiltIn.home.icon, size: 32)
+        let probe = NSImage.icon(IconName.home, size: 32)  // Home's house (SidebarBuiltIn.home.icon)
         guard let ink = SidebarGlyphInk.shared.box(of: probe, glyph: "sidebar.homeProbe"),
               SidebarOpticalGlyph.fittedExtent(ink.size) > 0 else { return 1 }
         return ink.width / SidebarOpticalGlyph.fittedExtent(ink.size)
@@ -282,7 +282,7 @@ enum SidebarStyle {
     /// The header's name: its rows' own face, size and regular weight (`titleFont`, which follows `sidebar.textSize`);
     /// the bar's color sets the group apart, not a heavier face (Lawrence 2026-11-05: "group fonts should not be bold").
     /// It was 11 pt medium in the bare system face on the compact bar, smaller than the rows under it (Leo 2026-11-05:
-    /// "this strange f***ing font of the group on the side ... it just looks sad").
+    /// "this strange font of the group on the side ... it just looks sad").
     /// `barHeight` is kept for callers; the name no longer scales with the bar.
     static func groupHeaderFont(barHeight _: CGFloat) -> NSFont {
         Typography.system(.default, size: titleFont.pointSize, weight: TypeScale.regular)
@@ -307,8 +307,8 @@ enum SidebarStyle {
             }
         }
     }
-    /// A name's ink: an archived one drops to the tertiary step instead of a dimmed copy of its own ink.
-    static func nameInk(_ ink: TextInk, archived: Bool) -> NSColor { (archived ? TextInk.tertiary : ink).color }
+    /// A name's ink: an archived one drops to the tertiary step, or its own ink dimmed (``archivedNameInk(own:tertiary:)``).
+    static func nameInk(_ ink: TextInk, archived: Bool) -> NSColor { archived ? archivedNameInk(own: ink.color, tertiary: TextInk.tertiary.color) : ink.color }
     /// An archived row's icon and group bar (its text takes ``TextInk/tertiary``) (plans/cmux-next/archiving-DESIGN.md): dimmed, still legible.
     static let archivedAlpha: CGFloat = 0.45
     /// The connected-shape prototype applies only to band headers; quiet looks keep their geometry.

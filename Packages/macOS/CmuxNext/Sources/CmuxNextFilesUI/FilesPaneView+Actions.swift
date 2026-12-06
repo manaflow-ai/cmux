@@ -108,9 +108,9 @@ extension FilesPaneView {
     // MARK: Keys
 
     /// Finder keys for the focused layout. Arrows and Shift-arrows stay with
-    /// the table, grid or browser; these are the rest. Cmd+D, Cmd+1...3 and
-    /// Cmd+[ ] keep their cmux meanings (split, workspaces, page history:
-    /// the pane plugs Back and Forward into page history).
+    /// the table, grid or browser; these are the rest. Cmd+D and Cmd+1...3 keep
+    /// their cmux meanings (split, workspaces). Back and Forward are cmux's Go
+    /// Back / Go Forward (Opt+Cmd+, / .): the pane plugs them into page history.
     func handleKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let chars = event.charactersIgnoringModifiers ?? ""

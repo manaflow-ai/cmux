@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 public import Foundation
 import os
 
@@ -68,8 +69,11 @@ public actor CloudCarrierServe {
     private let socket: String
     /// How long one token read may take before it is answered as failed.
     private let readDeadline: Duration
-    private var supervisor: ChildProcess?
+    /// How long the supervisor may leave a connect without a terminal answer.
+    private let connectDeadline: Duration
+    private var supervisor: (any CloudCarrierSupervisor)?
     private var waiters: [UInt64: CheckedContinuation<String, any Error>] = [:]
+    private var waiterDeadlines: [UInt64: DemandTimer] = [:]
     private var lastWaiter: UInt64 = 0
     private var stopped = false
     /// The supervisor's hold in its connector's ``CloudCarrierStreams``: an account end tells it at once.
@@ -94,9 +98,12 @@ public actor CloudCarrierServe {
         self.init(connector: connector, socket: paths.linkSocket(machineID: connector.dial.machine))
     }
 
-    /// `tokenReadDeadline`: tests shorten ``CloudCarrierServe/tokenReadDeadline``.
-    init(connector: CloudCarrierDial.Connector, socket: String, tokenReadDeadline: Duration = CloudCarrierServe.tokenReadDeadline) {
-        (self.connector, self.socket, self.readDeadline) = (connector, socket, tokenReadDeadline)
+    /// `tokenReadDeadline` and `connectDeadline`: tests shorten the carrier's bounded waits.
+    init(connector: CloudCarrierDial.Connector, socket: String,
+         tokenReadDeadline: Duration = CloudCarrierServe.tokenReadDeadline,
+         connectDeadline: Duration = CloudCarrierServe.connectDeadline) {
+        (self.connector, self.socket, self.readDeadline, self.connectDeadline) =
+            (connector, socket, tokenReadDeadline, connectDeadline)
     }
 
     func observeOwnership(_ update: @escaping @Sendable (CloudCallerOwnership) async -> Void) { ownershipObserver = update }
@@ -110,9 +117,14 @@ public actor CloudCarrierServe {
         let waiter = lastWaiter
         return try await withCheckedThrowingContinuation { continuation in
             waiters[waiter] = continuation
+            let timer = DemandTimer(owner: "cloud.carrier.connect")
+            waiterDeadlines[waiter] = timer
+            timer.schedule(after: connectDeadline) { [weak self] in
+                await self?.connectTimedOut(waiter)
+            }
             guard let supervisor = running() else { return }
             if !supervisor.writeInput(line: #"{"connect":\#(waiter),"keep_refusal":\#(keepingRefusal)}"#) {
-                waiters.removeValue(forKey: waiter)?.resume(throwing: Self.exited)
+                resume(waiter, with: .failure(Self.exited))
             }
         }
     }
@@ -160,20 +172,34 @@ public actor CloudCarrierServe {
         supervisor?.closeInput()
     }
 
-    /// Ends the child while the machine is paused; the next connect starts a fresh one.
+    /// Ends the child and its supervisor while the machine is paused; the next connect starts a fresh supervisor.
+    /// A paused machine keeps no process on this Mac (#68465: one parked supervisor per paused team machine came
+    /// to hundreds of processes). The supervisor gets the park, then the end of its input, so it ends its child
+    /// on the same bounded path as a stop and exits; this actor lets go of it at once, so a connect after the park
+    /// starts the next supervisor (which waits on the socket's lease for the old one's child) instead of writing
+    /// to one that is going away. Connects still waiting resume `closed`, as the supervisor's park answers them.
     public func park() {
         answerDials(false)
-        if supervisor?.writeInput(line: #"{"park":true}"#) == false {
+        guard let process = supervisor else { return }
+        if !process.writeInput(line: #"{"park":true}"#) {
             Self.log.error("carrier supervise \(self.connector.dial.machine, privacy: .public): the park did not reach the supervisor")
         }
+        process.closeInput()
+        Self.log.notice("carrier supervise \(self.connector.dial.machine, privacy: .public): parked; the supervisor exits")
+        supervisor = nil
+        if let held { connector.streams?.release(held) }
+        held = nil
+        answer = nil
+        refusal = Self.closed
+        finish(.failure(Self.closed))
     }
 
     /// The running supervisor, started when none runs; nil (each waiter resumed) when it cannot start.
-    private func running() -> ChildProcess? {
+    private func running() -> (any CloudCarrierSupervisor)? {
         if let supervisor { return supervisor }
-        let process = ChildProcess(executable: connector.cli, arguments: connector.dial.superviseArguments(socket: socket))
+        let process: any CloudCarrierSupervisor
         do {
-            try process.startHoldingInput()
+            process = try connector.startSupervisor(socket: socket)
         } catch {
             Self.log.error("carrier supervise \(self.connector.dial.machine, privacy: .public): did not start: \(error.localizedDescription, privacy: .public)")
             finish(Result.failure(CloudLinkError.helperNotRunning(reason: "cmux carrier supervise did not start: \(error.localizedDescription)")))
@@ -199,7 +225,7 @@ public actor CloudCarrierServe {
         return process
     }
 
-    private func received(_ text: String, from process: ChildProcess) {
+    private func received(_ text: String, from process: any CloudCarrierSupervisor) {
         guard process === supervisor,
               let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return }
         if let step = object["log"] as? String {
@@ -213,7 +239,7 @@ public actor CloudCarrierServe {
             }
             // A ready line that came after an account end hands the old account's socket to no one.
             if case .success = result, connector.isFenced { result = .failure(Self.closed) }
-            for id in ids { waiters.removeValue(forKey: id)?.resume(with: result.mapError { $0 as any Error }) }
+            for id in ids { resume(id, with: result) }
         } else if let state = object["state"] as? [String: Any] {
             refusal = stopped ? Self.closed : (state["refusal"] as? [String: Any]).flatMap(CloudLinkError.init(wire:))
             answer = (state["answer"] as? String).flatMap(CloudCallerOwnership.init(rawValue:))
@@ -242,9 +268,14 @@ public actor CloudCarrierServe {
     /// wedges the machine's link for good (2026-11-15).
     static let tokenReadDeadline: Duration = .seconds(75)
 
+    /// The app bounds every connect so a helper that starts and then stops speaking cannot leave the Cloud
+    /// link in `connecting` forever. This covers the supervisor's 10-second lease wait, 90-second token
+    /// read and 15-second ready wait, with a small margin for handoff.
+    static let connectDeadline: Duration = .seconds(120)
+
     /// Answers the supervisor's token read `read` with the connector's environment, always: within
     /// ``tokenReadDeadline`` an access token, `fenced` or why there is none.
-    private func readToken(_ read: UInt64, for process: ChildProcess) {
+    private func readToken(_ read: UInt64, for process: any CloudCarrierSupervisor) {
         let (connector, machine, deadline) = (connector, connector.dial.machine, readDeadline)
         Self.log.notice("carrier supervise \(machine, privacy: .public): token read \(read) asked")
         // task-owner: one token read, ended by its answer or its deadline; the supervisor drops an answer whose launch moved on
@@ -310,7 +341,7 @@ public actor CloudCarrierServe {
     /// nightly's link failure; an info or debug line is not kept (tests/test_cloud_carrier_os_log.py).
     static let log = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.carrier")
 
-    private func exited(_ process: ChildProcess, status: Int32) {
+    private func exited(_ process: any CloudCarrierSupervisor, status: Int32) {
         guard process === supervisor else { return }
         supervisor = nil
         if let held { connector.streams?.release(held) }
@@ -339,7 +370,22 @@ public actor CloudCarrierServe {
     private func finish(_ result: Result<String, CloudLinkError>) {
         let waiting = waiters
         waiters = [:]
+        for timer in waiterDeadlines.values { timer.cancel() }
+        waiterDeadlines = [:]
         for continuation in waiting.values { continuation.resume(with: result.mapError { $0 as any Error }) }
+    }
+
+    /// Fails one silent connect. A later supervisor answer finds no waiter and is ignored, so a late line
+    /// cannot resume a continuation twice or revive a link that already reported its failure.
+    private func connectTimedOut(_ waiter: UInt64) {
+        guard waiters[waiter] != nil else { return }
+        Self.log.error("carrier supervise \(self.connector.dial.machine, privacy: .public): connect \(waiter) did not answer after \(self.connectDeadline, privacy: .public)")
+        resume(waiter, with: .failure(.helperNotRunning(reason: "cmux carrier supervise did not answer connect within \(connectDeadline)")))
+    }
+
+    private func resume(_ waiter: UInt64, with result: Result<String, CloudLinkError>) {
+        waiterDeadlines.removeValue(forKey: waiter)?.cancel()
+        waiters.removeValue(forKey: waiter)?.resume(with: result.mapError { $0 as any Error })
     }
 
     /// `object` as one JSON line; nil when it does not encode (never a `{}` the supervisor skips).

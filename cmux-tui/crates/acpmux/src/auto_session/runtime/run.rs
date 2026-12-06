@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use cmux_auto_session::AutoCloud;
 use cmux_auto_session::consts::STREAM_COPY_MS;
-use cmux_auto_session::holder::{self, Change, Chat, CopyState, Effect, Event, Side, State};
+use cmux_auto_session::holder::{self, Change, Chat, Effect, Event, Side, State};
 use cmux_auto_session::wire::{Assignment, Holder, SessionView};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, watch};
@@ -31,6 +31,8 @@ pub(super) struct Loop<C> {
     pub projections: Arc<super::projection::Projections>,
     network: Option<watch::Receiver<u64>>,
     new_chats: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// The machine each chat's folder is synced with now, as last told to `ctx.live`.
+    live: HashMap<String, super::live::LiveTo>,
 }
 
 /// Ends when the network changed. Never, for a machine that is not told.
@@ -56,7 +58,15 @@ impl<C: AutoCloud + 'static> Loop<C> {
         commands: Commands,
     ) -> Loop<C> {
         let side = if me.is_vm() { Side::Machine } else { Side::Laptop };
-        let ctx = Ctx { hub: hub.clone(), cloud, me, commands, clock: options.clock, importer };
+        let ctx = Ctx {
+            hub: hub.clone(),
+            cloud,
+            me,
+            commands,
+            clock: options.clock,
+            importer,
+            live: options.live,
+        };
         Loop {
             hub,
             ctx,
@@ -66,6 +76,7 @@ impl<C: AutoCloud + 'static> Loop<C> {
             projections: Arc::default(),
             network: options.network,
             new_chats: options.new_chats,
+            live: HashMap::new(),
         }
     }
 
@@ -103,6 +114,7 @@ impl<C: AutoCloud + 'static> Loop<C> {
                 () = timer => self.ticks().await,
                 () = network_changed(&mut network) => self.network_changed().await,
             }
+            self.sync_live();
         }
     }
 
@@ -148,10 +160,15 @@ impl<C: AutoCloud + 'static> Loop<C> {
     async fn command(&mut self, command: Command) {
         match command {
             Command::Step { id, event, view } => {
+                let told = view.is_some();
                 if let (Some(tracked), Some(view)) = (self.chats.get_mut(&id), view) {
                     tracked.note_view(*view);
                 }
                 self.step(&id, event).await;
+                // The store's view may say that this machine has taken the chat's inbox.
+                if told {
+                    self.leave_when_home(&id).await;
+                }
             }
             Command::Work { id, change, needs_run, settles } => {
                 self.watch_settle(&id, settles);
@@ -168,7 +185,10 @@ impl<C: AutoCloud + 'static> Loop<C> {
             Command::Listed { result } => self.listed(result).await,
             Command::Assigned(assignment) => self.assigned(*assignment).await,
             Command::Away { id, post, reply } => self.away(&id, post, reply),
-            Command::Copied { id, copy, result } => self.copied(&id, copy, result).await,
+            Command::Copied { id, copy, result } => {
+                self.copied(&id, copy, result).await;
+                self.leave_when_home(&id).await;
+            }
             Command::Imported { id, epoch, result } => self.imported(&id, epoch, result).await,
             Command::Leftover { id, result } => self.leftover_written(&id, result),
             Command::Registered { id, request, result } => {
@@ -176,7 +196,18 @@ impl<C: AutoCloud + 'static> Loop<C> {
             }
             Command::Closed { id, result } => self.closed(&id, result).await,
             Command::Kept { id, result, reply } => self.kept(&id, result, reply),
-            Command::LaneDone { id, drained } => self.lane_done(&id, drained),
+            Command::LaneDone { id, drained } => {
+                self.lane_done(&id, drained);
+                self.leave_when_home(&id).await;
+            }
+            Command::TurnStopped { id, stop, needs_run } => {
+                self.turn_stopped(&id, stop, needs_run).await;
+            }
+            Command::Move { id, to, reply } => self.move_chat(&id, to, false, reply),
+            Command::Local { id, reply } => self.go_local(&id, reply).await,
+            Command::Moved { id, to, leave, result, reply } => {
+                self.moved(&id, (to, leave), result, reply).await;
+            }
         }
     }
 
@@ -209,6 +240,8 @@ impl<C: AutoCloud + 'static> Loop<C> {
             self.effect(id, session.as_ref(), effect).await;
         }
         self.sync(id);
+        // The turn a give stopped goes on here when the chat stayed, ahead of the inbox.
+        self.carried_settles(id);
         self.project(id);
         // A chat that may run here again takes what the Cloud holds for it and what an
         // earlier drain still owes it. The drain's end reads its work, which copies it.
@@ -247,8 +280,8 @@ impl<C: AutoCloud + 'static> Loop<C> {
             } else if let Some(chat) = self.chats.get(&id).map(|tracked| tracked.chat)
                 && chat.may_run()
             {
-                // A copy that did not get there is sent again with the renewal.
-                let again = chat.copy == CopyState::Failed && !chat.too_large;
+                // A copy that did not get there is sent again with the renewal (`copy_again`).
+                let again = super::chats::copy_again(&chat, self.closed_here(&id));
                 self.read_work(&id, again.then_some(Change::QueueChanged));
             }
         }
@@ -370,6 +403,14 @@ impl<C: AutoCloud + 'static> Loop<C> {
         self.switch(id, true, None, None).await;
     }
 
+    /// Whether the person closed the chat's session on this machine.
+    pub(super) fn closed_here(&self, id: &str) -> bool {
+        use crate::store::SessionStatus;
+        self.hub.auto_session(id).is_some_and(|session| {
+            session.read_meta(|m| m.close.is_some() || m.status == SessionStatus::Closed)
+        })
+    }
+
     /// Asks for the chat's `needsRun` to be read; `change` is what it is read for. One read
     /// runs at a time, and a second request waits for it with the stronger reason.
     pub(super) fn read_work(&mut self, id: &str, change: Option<Change>) {
@@ -412,12 +453,56 @@ impl<C: AutoCloud + 'static> Loop<C> {
     }
 }
 
+impl<C: AutoCloud + 'static> Loop<C> {
+    /// Tells `ctx.live` each chat whose live sync should change: started when a Cloud machine
+    /// holds it, stopped when it is home, Auto is off or the loop no longer follows it.
+    fn sync_live(&mut self) {
+        let Some(live) = self.ctx.live.clone() else { return };
+        let side = self.side;
+        for (id, tracked) in &self.chats {
+            let want = super::live::wanted(side, tracked.view.as_ref());
+            let now = self.live.get(id);
+            let same = match (&want, now) {
+                (Some((machine, _)), Some(now)) => *machine == now.machine,
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                continue;
+            }
+            let to = want.and_then(|(machine, team)| {
+                let session = self.hub.auto_session(id)?;
+                let folder = session.read_meta(|meta| meta.cwd.clone());
+                Some(super::live::LiveTo { machine, team, folder })
+            });
+            live.set(id, to.clone());
+            match to {
+                Some(to) => self.live.insert(id.clone(), to),
+                None => self.live.remove(id),
+            };
+        }
+        let gone: Vec<String> =
+            self.live.keys().filter(|id| !self.chats.contains_key(*id)).cloned().collect();
+        for id in gone {
+            live.set(&id, None);
+            self.live.remove(&id);
+        }
+    }
+}
+
 impl Tracked {
     /// The store's newest view of the chat. Its last event is where the next copy resumes,
     /// unless a copy is on its way and knows better.
     pub(super) fn note_view(&mut self, view: SessionView) {
         if self.copying.is_none() {
             self.sent = view.last_seq;
+        }
+        // A daemon that started with the chat its own has stored no copy yet. While it holds
+        // the chat at the store's epoch, nobody else wrote to the store's log: its last record
+        // is one of this machine's.
+        let holds = matches!(self.chat.state, State::Holding { epoch } if epoch == view.epoch);
+        if self.own.is_none() && self.copying.is_none() && holds && !view.holder.is_parked() {
+            self.own = Some(view.last_seq);
         }
         self.view = Some(view);
     }

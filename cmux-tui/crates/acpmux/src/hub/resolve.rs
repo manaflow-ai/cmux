@@ -196,7 +196,7 @@ fn remote_launch_shape_refused() -> RpcError {
     .with_data(json!({"reason": "remote.executable_refused"}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod remote_refusal_tests {
     /// Door A timing run: the VM refused a remote Claude start with the asking-mode text while
     /// the reason was its program. A program refusal names the program in its own words.
@@ -233,10 +233,12 @@ pub(super) fn admit_remote_profile(
     refuse_remote_launch_shape(
         profile.argv.iter().chain(profile.env.values()).chain(defaults_env.values()),
     )?;
-    let effective_codex = crate::codex_app_server::is_profile_launch(&profile.argv)
-        .then(|| profile.env.get("CODEX_PATH").or_else(|| defaults_env.get("CODEX_PATH")))
-        .flatten()
-        .filter(|program| !program.is_empty());
+    // A gateway launcher (`sr2 codex app-server`) runs as itself: its `CODEX_PATH` is unused.
+    let effective_codex = (crate::codex_app_server::is_profile_launch(&profile.argv)
+        && !crate::codex_app_server::is_profile_launcher(&profile.argv))
+    .then(|| profile.env.get("CODEX_PATH").or_else(|| defaults_env.get("CODEX_PATH")))
+    .flatten()
+    .filter(|program| !program.is_empty());
     if let Some(program) = effective_codex {
         remote_executable(program)?;
     } else {
@@ -351,6 +353,11 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         harness: d.agent.into(),
         harness_argv: d.profile.argv.clone(),
         spawn_argv: None,
+        credential_connection: None,
+        credential_withdrawn: false,
+        credential_model: None,
+        claude_token_recovery: None,
+        claude_login_restart_pending: None,
         launch_digest: None,
         family: Some(d.family.to_owned()),
         preset: d.preset,
@@ -362,6 +369,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         stop_condition: None,
         stop_condition_sent: false,
         restricted: false,
+        opened_for_person: false,
         agent_session_id: d.agent_session_id,
         previous_agent_session_ids: Vec::new(),
         retired_agent_session_ids: Vec::new(),
@@ -386,6 +394,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         html_previews: false,
         modes: None,
         mode_set_by_cmux: None,
+        mode_held: None,
         config_options: None,
         models: None,
         permission_policy: d.policy.map(|p| p.to_string()),
@@ -396,21 +405,24 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         title_asking: false,
         title_failures: 0,
         title_thin: false,
+        start_pool: None,
+        start_pool_why: None,
         last_prompt: None,
         preview: None,
         event_count: 0,
         turn_count: 0,
         usage: None,
+        cold_batch_due: None,
         context_breakdown: None,
         cmux_context: None,
         cmux_preset_prompt: None,
         cmux_context_delivered: false,
         cmux_rules_in_transcript: false,
         cmux_rules_seq: None,
+        cmux_rules_session: None,
         usage_limits: None,
         available_commands: None,
         goal: None,
-        task_list: None,
         permission_rules: None,
         tags: Default::default(),
         unread: false,
@@ -426,8 +438,10 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         wait_start: false,
         throwaway: false,
         create_key: None,
+        placed_by: None,
         agent_behind_seq: None,
         hibernated_ms: 0,
+        idle_gaps_ms: Vec::new(),
         close: None,
         idle_launch: None,
         start_level: None,
@@ -438,6 +452,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         harness_failures: Default::default(),
         harness_sandbox: Default::default(),
         remote_origin: d.remote,
+        owner_credential: false,
         vm_boundary: false,
         session_env: Default::default(),
         workspace_id: None,
@@ -454,10 +469,12 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         totals: None,
         harness_cost_usd: None,
         task_cost_usd: None,
+        cache_rebuild: Default::default(),
         pull_requests: vec![],
         pull_request_times: Default::default(),
         closed_pull_requests: vec![],
         touched_files: vec![],
+        taint: Default::default(),
         git_branch: None,
         git_head: None,
         worktree: None,
@@ -474,10 +491,13 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         cold: None,
         auto_session: None,
         fork_of_subagent: None,
+        // A new chat starts on Auto; a pick is the chat's own and never a default.
+        place_mode: None,
+        manifest: None,
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 mod tests {
     use super::*;
     use crate::config::HarnessKind;
@@ -501,5 +521,29 @@ mod tests {
         };
         assert_eq!(class(&claude), DEFAULT);
         assert_eq!(class(&launcher), CpuClass::Normal);
+    }
+
+    /// A remote start of a gateway launcher's Codex (`sr2 codex app-server`) checks the launcher it
+    /// runs, never a `CODEX_PATH` it does not.
+    #[test]
+    fn a_remote_gateway_launcher_is_checked_not_its_codex_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let sr2 = dir.path().join("sr2");
+        std::fs::write(&sr2, "").unwrap();
+        let mut profile = HarnessProfile {
+            kind: HarnessKind::Acp,
+            argv: vec![sr2.to_string_lossy().into_owned(), "codex".into(), "app-server".into()],
+            env: [("CODEX_PATH".to_owned(), "/no/such/codex".to_owned())].into(),
+            description: None,
+            fallback: None,
+            family: Some("codex".into()),
+            models: vec![],
+            model: None,
+            effort: None,
+            policy: None,
+        };
+        let cfg = crate::config::Config::default();
+        admit_remote_profile(&cfg, "codex-sr2", &mut profile, &Default::default()).unwrap();
+        assert_eq!(profile.argv[0], std::fs::canonicalize(&sr2).unwrap().to_string_lossy());
     }
 }

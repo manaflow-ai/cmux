@@ -53,6 +53,8 @@ public struct FirstRunChoices: Sendable, Equatable {
     public var workStyle: WorkStyle
     /// The `appearance.density` preset id (`cozy` is Settings' Default).
     public var density: String
+    /// Interface font size (`appearance.metrics.chromeFontSize`) in points (`10...20`); nil follows Density.
+    public var textSize: Double?
     /// The background's id (`appearance.background`); nil: none.
     public var background: String?
     /// `appearance.backgroundOpacity`, 0...1; nil: unset (the theme's).
@@ -69,9 +71,10 @@ public struct FirstRunChoices: Sendable, Equatable {
     public static let defaultDensity = "cozy"
 
     public init(workStyle: WorkStyle, density: String, background: String?, opacity: Double? = nil, material: FirstRunMaterial? = nil,
-                chatsRunIn: ChatsRunIn = .local) {
+                chatsRunIn: ChatsRunIn = .local, textSize: Double? = nil) {
         self.workStyle = workStyle
         self.density = density
+        self.textSize = textSize
         self.background = background
         self.opacity = opacity.map { min(max($0, 0), 1) }
         self.material = material
@@ -123,6 +126,8 @@ public protocol FirstRunChoicesSource: AnyObject {
     func settled() async
     /// `experiments.introWalk`: the step shows the intro walk's four screens (off: today's one screen).
     func introWalk() -> Bool
+    /// `experiments.setupShelf`: the step offers the setups shelf (off: no shelf).
+    func setupShelf() -> Bool
 }
 
 public extension FirstRunChoicesSource {
@@ -134,6 +139,7 @@ public extension FirstRunChoicesSource {
     func applyWalk(_ writes: [FirstRunWalkWrite]) -> Bool { false }
     func settled() async {}
     func introWalk() -> Bool { false }
+    func setupShelf() -> Bool { false }
 }
 
 /// The first run's one setup screen (cmux#48416): how the person wants to work, the density, and a
@@ -158,6 +164,8 @@ public final class MakeItYoursStepModel {
     public private(set) var walk: [String: JSONValue] = [:]
     /// `experiments.introWalk`, read once when the step opens so the walk does not change shape under the person.
     public private(set) var introWalk = false
+    /// `experiments.setupShelf`, read once when the step opens, like `introWalk`.
+    public private(set) var setupShelf = false
 
     @ObservationIgnored public let source: (any FirstRunChoicesSource)?
     @ObservationIgnored private var read: Task<Void, Never>?
@@ -178,6 +186,7 @@ public final class MakeItYoursStepModel {
             choices = source.currentChoices()
             opened = choices
             introWalk = source.introWalk()
+            setupShelf = source.setupShelf()
             source.markOpened()
             source.observeWriteFailures { [weak self] reason in
                 guard let self, let source = self.source else { return }
@@ -216,6 +225,16 @@ public final class MakeItYoursStepModel {
     public func setDensity(_ id: String) -> Bool {
         guard densities.contains(where: { $0.id == id }) else { return false }
         update { $0.density = id }
+        return true
+    }
+
+    /// `points` nil: Default (follows Density, removing `appearance.metrics.chromeFontSize`).
+    @discardableResult
+    public func setTextSize(_ points: Double?) -> Bool {
+        if let points {
+            guard InterfaceSizeSetting.range.contains(points), points == points.rounded() else { return false }
+        }
+        update { $0.textSize = points }
         return true
     }
 

@@ -52,9 +52,12 @@ public enum DeveloperOptions {
         slowApprovalKey, retiredSlowFaceIDKey, CloudBackendOverride.storedKey,
     ]
 
-    /// Removes every stored developer setting (Production launch).
+    /// Removes every stored developer setting (Production launch), every developer switch
+    /// (`devswitch.*`, ``DevSwitches``) among them, catalog or not.
     public static func removeStoredValues(from defaults: UserDefaults = .standard) {
         for key in storedKeys { defaults.removeObject(forKey: key) }
+        for key in DevSwitches.storedKeys(in: defaults) { defaults.removeObject(forKey: key) }
+        for (old, _) in DevSwitches.legacyKeys { defaults.removeObject(forKey: old) }
     }
 
     /// Whether mock sign-in with sample data is on (takes effect at launch).
@@ -134,28 +137,6 @@ public enum DeveloperOptions {
         #else
         false
         #endif
-    }
-
-    /// Keys a launch argument starts, never holds: the app writes them itself
-    /// (setup's last page sets `cmuxMobile.setupComplete`).
-    public static let launchSeededKeys = ["cmuxMobile.setupComplete"]
-
-    /// Moves `launchSeededKeys` out of the argument domain into the app's own
-    /// defaults. A launch argument (`-cmuxMobile.setupComplete NO`, how UI
-    /// tests open first-run setup) sits in the argument domain, which every
-    /// read sees ahead of the app's writes, so setup's Continue saved
-    /// "complete" and kept reading NO: the space choice never left the
-    /// screen (App Review gate, 2026-11-11). Called once at launch, before
-    /// anything reads the keys.
-    public static func seedLaunchArguments(into defaults: UserDefaults = .standard, keys seeded: [String] = launchSeededKeys) {
-        var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        let keys = seeded.filter { arguments[$0] != nil }
-        guard !keys.isEmpty else { return }
-        // `bool(forKey:)` reads the argument's "YES"/"NO" string as a Bool.
-        let values = keys.map { (key: $0, value: defaults.bool(forKey: $0)) }
-        for key in keys { arguments.removeValue(forKey: key) }
-        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
-        for (key, value) in values { defaults.set(value, forKey: key) }
     }
 
     #if DEBUG

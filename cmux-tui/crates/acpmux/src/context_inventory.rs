@@ -206,7 +206,7 @@ pub fn redact_for_remote(inventory: &mut ContextInventory) {
 /// Build an inventory from the latest harness report and cmux-owned state.
 pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
     let mut parts = Vec::new();
-    let breakdown = meta.context_breakdown.as_ref();
+    let breakdown = meta.context_breakdown.as_deref();
     if let Some(breakdown) = breakdown {
         push_breakdown(&mut parts, breakdown);
     }
@@ -288,12 +288,15 @@ pub fn override_block(text: &str, scope: &str) -> Value {
 /// Capture preset bytes as well as the injected addition so later config edits do not
 /// change the effective text reported for an existing chat.
 pub fn snapshot_session(meta: &SessionMeta, cfg: &Config) -> Vec<ContextPart> {
-    let mut parts = snapshot_for(cfg, &meta.cwd, &meta.harness, meta.remote_origin);
+    let auto = meta.auto_session.as_ref().is_some_and(|a| a.auto);
+    let mut parts = snapshot_with(cfg, &meta.cwd, &meta.harness, meta.remote_origin, auto);
     // A folder set up for another harness: its instructions, which this one does not read itself.
     let family = family_for_folder(cfg, &meta.harness);
     parts.extend(crate::folder_instructions::part(&family, &meta.cwd));
     // A partial copy of a Mac folder (a Cloud chat's first pass): what stayed on the Mac.
     parts.extend(crate::left_on_mac::part(&meta.cwd));
+    // A Cloud machine whose create found GitHub not usable here: why, and how to connect it.
+    parts.extend(crate::github_arrival::part());
     if let Some(default) = verified_prompt_text(meta, cfg) {
         let text = meta.cmux_preset_prompt.clone().unwrap_or(default);
         parts.push(ContextPart {
@@ -355,6 +358,12 @@ pub const APPEND_SYSTEM_PROMPT: &str = "append-system-prompt";
 /// Codex's `developer_instructions` (`codex app-server -c developer_instructions=...`): the
 /// developer message Codex puts ahead of the first user message of each thread it starts.
 pub const DEVELOPER_INSTRUCTIONS: &str = "developer-instructions";
+/// Antigravity's system prompt addition, given once with `session/new`
+/// (`_meta.antigravity.systemPrompt.append`): `agy` keeps it with the conversation, so a later
+/// `session/load` and a resume in a terminal have it again, and it is never in the transcript.
+/// In the first message it was part of the person's prompt as `agy` draws it, so a chat handed
+/// to a terminal showed all of it there (checked on Antigravity 1.5.23).
+pub const SESSION_SYSTEM_PROMPT: &str = "session-system-prompt";
 
 /// The channel cmux's rules (the default rule or its override, and the chat guidance) take
 /// for a new chat of profile `harness` in `cwd`: the harness's own system-level instructions
@@ -375,7 +384,67 @@ pub fn rules_channel(cfg: &Config, cwd: &Path, harness: &str) -> &'static str {
     {
         return DEVELOPER_INSTRUCTIONS;
     }
+    if takes_session_rules(harness, profile) {
+        return SESSION_SYSTEM_PROMPT;
+    }
     USER_CONTEXT
+}
+
+/// Whether profile `harness` takes cmux's rules with its `session/new`
+/// ([`SESSION_SYSTEM_PROMPT`]): Antigravity.
+fn takes_session_rules(harness: &str, profile: &crate::config::HarnessProfile) -> bool {
+    profile.kind == crate::config::HarnessKind::Acp
+        && crate::config::store_family(harness, profile) == "antigravity"
+}
+
+/// The rules a `session/new` of profile `harness` carries for a chat that captured `parts`
+/// ([`SESSION_SYSTEM_PROMPT`]): one text, which has no length bound as a launch argument has.
+pub fn session_rules(
+    parts: Option<&[ContextPart]>,
+    harness: &str,
+    profile: &crate::config::HarnessProfile,
+) -> Option<String> {
+    takes_session_rules(harness, profile)
+        .then(|| rules_text(parts.unwrap_or_default(), SESSION_SYSTEM_PROMPT))
+        .flatten()
+}
+
+/// The rules the `session/new` of `meta`'s chat carries ([`session_rules`]), once and never in a
+/// message. A remote-origin chat captures none, and one whose transcript has them keeps them
+/// there, as a launch does (`spawn_profile_with`).
+pub fn new_session_rules(
+    meta: &SessionMeta,
+    profile: &crate::config::HarnessProfile,
+) -> Option<String> {
+    (!meta.remote_origin && !meta.cmux_rules_in_transcript)
+        .then(|| session_rules(meta.cmux_context.as_deref(), &meta.harness, profile))
+        .flatten()
+}
+
+/// Puts `rules` into the params of a `session/new` ([`session_rules`]).
+pub fn send_session_rules(params: &mut Value, rules: String) {
+    /// The object at `key` in `parent`, made when it is missing or null; None when it holds another value.
+    fn object_at<'a>(parent: &'a mut Value, key: &str) -> Option<&'a mut Value> {
+        if parent.is_null() {
+            *parent = json!({});
+        }
+        let child = parent.as_object_mut()?.entry(key).or_insert(Value::Null);
+        if child.is_null() {
+            *child = json!({});
+        }
+        child.is_object().then_some(child)
+    }
+    if let Some(antigravity) =
+        object_at(params, "_meta").and_then(|meta| object_at(meta, "antigravity"))
+        && let Some(fields) = antigravity.as_object_mut()
+    {
+        fields.insert("systemPrompt".into(), json!({"append": rules}));
+    }
+}
+
+/// Whether the params of a `session/new` carry the rules ([`send_session_rules`]).
+pub fn sends_session_rules(params: &Value) -> bool {
+    params.pointer("/_meta/antigravity/systemPrompt/append").is_some()
 }
 
 /// Whether a Codex `profile` started in `cwd` may set `developer_instructions` itself: on its
@@ -422,8 +491,16 @@ fn rules_text(parts: &[ContextPart], channel: &str) -> Option<String> {
 /// Whether `part` is one of cmux's rules: the default rule or the person's override of it,
 /// or the chat guidance.
 fn is_rule(part: &ContextPart) -> bool {
-    matches!(part.source.as_str(), "cmux-default" | "cmux-user" | "cmux-project" | GUIDANCE_SOURCE)
+    RULE_SOURCES.contains(&part.source.as_str())
 }
+
+/// Every `contextSource` of a hidden cmux block: each goes out as `<SOURCE-context>` and the
+/// transcript hides it. The acpmux test fakes strip exactly these, from each fake's own
+/// `GUIDANCE_SOURCES` line; `context_inventory_tests` fails when one differs, so a new
+/// block cannot reach the fakes unstripped (cmux#56653 added `cmux-card` and the session-move
+/// matrix went red after merge).
+pub const RULE_SOURCES: [&str; 5] =
+    ["cmux-default", "cmux-user", "cmux-project", GUIDANCE_SOURCE, crate::agent_card::SOURCE];
 
 /// The words a spawn of `profile` (as resolved for this start: its presets, route and
 /// expanded env) in `cwd` adds for the captured rules on a system-level channel
@@ -466,31 +543,38 @@ fn codex_args(text: String) -> Vec<String> {
 }
 
 /// Whether the agent started with `argv` (the chat's `spawn_argv`) carries `parts`' rules on
-/// their system-level channel, as [`launch_args`] gives them.
-fn carried(parts: &[ContextPart], argv: &[String]) -> bool {
+/// their system-level channel, as [`launch_args`] gives them. `in_session`: the agent's session
+/// has them from its `session/new` (`SessionMeta::rules_in_session`).
+fn carried(parts: &[ContextPart], argv: &[String], in_session: bool) -> bool {
     let has = |words: Vec<String>| argv.windows(2).any(|w| w == words.as_slice());
     let claude = rules_text(parts, APPEND_SYSTEM_PROMPT).is_none_or(|t| has(claude_args(t)));
     let codex = rules_text(parts, DEVELOPER_INSTRUCTIONS).is_none_or(|t| has(codex_args(t)));
-    claude && codex
+    let session = in_session || rules_text(parts, SESSION_SYSTEM_PROMPT).is_none();
+    claude && codex && session
 }
 
 /// The rules captured on a system-level channel that the running agent's start (`spawn_argv`)
 /// did not carry, appended as hidden blocks like the first message's: a start with its own
 /// value, rules too long for one argument, a chat moved under a guard (`transfer_guard.rs`,
-/// which starts with no cmux words). True when it appended any; the caller records that they
-/// are in the transcript (`cmux_rules_in_transcript`), so they go once.
+/// which starts with no cmux words), an agent session no `session/new` of this chat made
+/// (`in_session` false: a conversation taken from a terminal). True when it appended any; the
+/// caller records that they are in the transcript (`cmux_rules_in_transcript`), so they go once.
 pub fn append_owed_rules(
     parts: Option<&[ContextPart]>,
     spawn_argv: Option<&[String]>,
+    in_session: bool,
     blocks: &mut Vec<Value>,
 ) -> bool {
     let parts = parts.unwrap_or_default();
-    if carried(parts, spawn_argv.unwrap_or_default()) {
+    if carried(parts, spawn_argv.unwrap_or_default(), in_session) {
         return false;
     }
     let before = blocks.len();
     let system = |p: &&ContextPart| {
-        matches!(p.channel.as_deref(), Some(APPEND_SYSTEM_PROMPT | DEVELOPER_INSTRUCTIONS))
+        matches!(
+            p.channel.as_deref(),
+            Some(APPEND_SYSTEM_PROMPT | DEVELOPER_INSTRUCTIONS | SESSION_SYSTEM_PROMPT)
+        )
     };
     push_blocks(parts.iter().filter(|p| p.included && is_rule(p)).filter(system), blocks);
     blocks.len() > before
@@ -522,7 +606,8 @@ pub fn append_snapshot(parts: Option<&[ContextPart]>, blocks: &mut Vec<Value>) {
             p.included
                 && (is_rule(p)
                     || p.source == crate::folder_instructions::SOURCE
-                    || p.source == crate::left_on_mac::SOURCE)
+                    || p.source == crate::left_on_mac::SOURCE
+                    || p.source == crate::github_arrival::SOURCE)
                 && p.channel.as_deref().is_none_or(|channel| channel == USER_CONTEXT)
         }),
         blocks,
@@ -553,23 +638,39 @@ pub const GUIDANCE_SOURCE: &str = "cmux-guidance";
 /// its own part, so a person's guidance override (which replaces the default rule) keeps it;
 /// the `agents.guidance.*` settings turn it off.
 /// Both take the channel [`rules_channel`] picks for the harness, or the first message when
-/// they are longer than one launch argument may carry ([`MAX_LAUNCH_RULES_BYTES`]).
+/// that channel is a launch argument and they are longer than one may carry
+/// ([`MAX_LAUNCH_RULES_BYTES`]).
+/// The "where you are" card ([`crate::agent_card`]) comes last, so its numbers end the text.
 pub fn snapshot_for(
     cfg: &Config,
     cwd: &Path,
     harness: &str,
     remote_origin: bool,
 ) -> Vec<ContextPart> {
+    snapshot_with(cfg, cwd, harness, remote_origin, false)
+}
+
+/// [`snapshot_for`] for a chat whose Auto is `auto` (an AutoCloud chat's card says so).
+pub fn snapshot_with(
+    cfg: &Config,
+    cwd: &Path,
+    harness: &str,
+    remote_origin: bool,
+    auto: bool,
+) -> Vec<ContextPart> {
     let guidance = crate::agent_guidance::for_session(cfg, harness, remote_origin);
+    let card = crate::agent_card::for_session(cfg, harness, cwd, remote_origin, auto);
     let on = |channel: &str| {
         let mut parts = snapshot_on(cfg, cwd, channel);
         parts.extend(guidance.clone().map(|t| guidance_part_on(t, channel)));
+        parts.extend(card.clone().map(|t| crate::agent_card::part_on(t, channel)));
         parts
     };
     let channel = rules_channel(cfg, cwd, harness);
     let parts = on(channel);
     let too_long = rules_text(&parts, channel).is_some_and(|t| t.len() > MAX_LAUNCH_RULES_BYTES);
-    if channel != USER_CONTEXT && too_long { on(USER_CONTEXT) } else { parts }
+    let argument = matches!(channel, APPEND_SYSTEM_PROMPT | DEVELOPER_INSTRUCTIONS);
+    if argument && too_long { on(USER_CONTEXT) } else { parts }
 }
 
 /// The guidance part on the first-message channel.
@@ -580,7 +681,7 @@ pub fn guidance_part(text: String) -> ContextPart {
 /// Where the Context viewer says a part goes.
 fn channel_label(channel: &str) -> &'static str {
     match channel {
-        APPEND_SYSTEM_PROMPT => "system prompt",
+        APPEND_SYSTEM_PROMPT | SESSION_SYSTEM_PROMPT => "system prompt",
         DEVELOPER_INSTRUCTIONS => "developer instructions",
         _ => "first-turn context",
     }
@@ -640,6 +741,14 @@ fn snapshot_on(cfg: &Config, cwd: &Path, channel: &str) -> Vec<ContextPart> {
     }]
 }
 
-#[cfg(test)]
+impl SessionMeta {
+    /// Whether the agent session this chat runs has cmux's rules from its `session/new`
+    /// (`cmux_rules_session`).
+    pub fn rules_in_session(&self) -> bool {
+        self.cmux_rules_session.is_some() && self.cmux_rules_session == self.agent_session_id
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "context_inventory_tests.rs"]
 mod tests;

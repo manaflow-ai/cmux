@@ -74,7 +74,29 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long an established session tries to resume before it gives up.
 /// After that its streams end, and the next stream (`held`) or the
 /// caller's next dial opens a fresh session instead of resuming forever.
+/// A session with an ssh route behind its carrier has the longer
+/// [`SSH_FAILOVER_WINDOW`] ([`resume_window`]).
 pub(super) const RESUME_DEADLINE: Duration = Duration::from_secs(10);
+/// The resume window of a session with an ssh route: one whole failover
+/// onto ssh fits in it, its carrier key's authorization
+/// (`ssh::AUTHORIZE_TIMEOUT`) and then the Noise handshake over the new
+/// `ssh` run ([`HANDSHAKE_TIMEOUT`]). A window of [`RESUME_DEADLINE`] alone
+/// was shorter than the authorization's own bound, so a failover whose key
+/// was not authorized yet was cut before ssh answered, and the session
+/// closed under the chat (`carrier_fault.resume_failed: ... connection is
+/// closed`, cloud-carrier-ssh-failover, 2026-11-26 run 45892981109).
+pub(super) const SSH_FAILOVER_WINDOW: Duration =
+    Duration::from_secs(super::ssh::AUTHORIZE_TIMEOUT.as_secs() + HANDSHAKE_TIMEOUT.as_secs());
+
+/// How long a session over `dialers` resumes before it gives up: long
+/// enough for one whole try on each of its routes.
+pub(super) fn resume_window(dialers: &[super::source::RouteDialer]) -> Duration {
+    if dialers.iter().any(super::source::RouteDialer::is_ssh) {
+        SSH_FAILOVER_WINDOW.max(RESUME_DEADLINE)
+    } else {
+        RESUME_DEADLINE
+    }
+}
 
 /// A connected carrier session.
 pub(super) struct Dialed {
@@ -184,6 +206,9 @@ pub(super) struct Progress {
     marks: std::sync::Mutex<Marks>,
     /// Woken once the relay allocated the attempt's first link ([`Marks::first_allocated`]).
     allocated: tokio::sync::Notify,
+    /// The relay host the attempt's answer named (the phases line's `region`, RFD 0223) and
+    /// the platform's split of its ticket ([`super::answer::ticket_split`]).
+    relay_host: std::sync::Mutex<(Option<String>, Option<String>)>,
 }
 
 /// When one attempt reached each of its steps (see [`PhaseTimes`]).
@@ -237,6 +262,16 @@ impl Progress {
 
     fn mark(&self, write: impl FnOnce(&mut Marks)) {
         write(&mut self.marks.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    }
+
+    fn set_relay_host(&self, host: Option<&str>, split: Option<&str>) {
+        *self.relay_host.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            (host.map(str::to_owned), split.map(str::to_owned));
+    }
+
+    /// The relay host the attempt's answer named and its ticket split, once it has them.
+    pub(super) fn relay_host(&self) -> (Option<String>, Option<String>) {
+        self.relay_host.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// The marks so far.
@@ -352,14 +387,11 @@ pub(super) fn join_stalled(failure: &Failure) -> bool {
 }
 
 /// How long a first connect waits for the daemon to finish the handshake on its allocated
-/// links (`handshake_stalls` 0) before the attempt is given up for a new one. On a machine just
-/// created or claimed the relay sometimes pairs the first lane with a daemon that never answers
-/// its Noise handshake: production app-chat probes, 2026-11-20 to 11-23, 8 of 206 first dials
-/// waited out the whole 15 s [`HANDSHAKE_TIMEOUT`] (`outcome=handshake`, `handshake_ms` 9.8 to
-/// 16.5 s, first dial 13.2 to 19.4 s), and the next attempt connected in about 2 s every time. A
-/// daemon that answers finishes all three lanes in 0.9 s at the median and 2.75 s at p99 (444
-/// connected dials since 11-15; 3 above 4 s).
-pub(super) const HANDSHAKE_REDIAL: Duration = Duration::from_secs(4);
+/// links (`handshake_stalls` 0) before redialing. On a newly created/claimed machine the first
+/// lane sometimes stalls silently (2 of 5 starts on 2026-12-04 paid 4.4 s at 4 s, then connected
+/// in 0.75 s; cmux#73990), while connected dials answer in 0.9 s median / 2.75 s p99. 2 s gives
+/// up a stalled first dial in half the time; slower daemons still connect on the doubled retry.
+pub(super) const HANDSHAKE_REDIAL: Duration = Duration::from_secs(2);
 
 /// The handshake wait of an attempt after `handshake_stalls` attempts of this dial whose daemon
 /// never answered: [`HANDSHAKE_REDIAL`], doubled per stall, at most [`HANDSHAKE_TIMEOUT`]. A
@@ -440,6 +472,7 @@ async fn attempt(
         None => plan.source.fetch(&plan.machine, Some(&key)).await.map_err(source_failure)?,
     };
     step.mark(|marks| marks.answered = Some(Instant::now()));
+    step.set_relay_host(answer.relay.host_str(), answer.server_timing.as_deref());
     let grant = answer
         .grant
         .clone()
@@ -654,7 +687,7 @@ impl RouteAttempt<'_> {
             limits: SessionLimits::default(),
             reconnect: ReconnectPolicy {
                 attempt_timeout: HANDSHAKE_TIMEOUT.min(remaining.max(Duration::from_millis(1))),
-                maximum_duration: Some(RESUME_DEADLINE),
+                maximum_duration: Some(resume_window(&self.set.dialers)),
                 ..ReconnectPolicy::default()
             },
         };
@@ -700,6 +733,12 @@ impl RouteAttempt<'_> {
         };
         step.mark(|marks| marks.connected = Some(Instant::now()));
         connection.set_resume_hooks(self.resume.clone());
+        // A paused machine is woken by any byte: an idle session sends none
+        // while it reads asleep (cmux-platform#1849).
+        connection.set_sleep_gate(Arc::new(super::sleep_gate::MachineSleep::new(
+            plan.source.clone(),
+            plan.machine.clone(),
+        )));
         let multiplexer = ServiceMultiplexer::new(connection.clone(), EndpointRole::Client);
         // A grant that does not admit mux control is refused here, before the
         // reply line says ok.
@@ -713,12 +752,7 @@ impl RouteAttempt<'_> {
                 let gone = connection.session_unavailable();
                 multiplexer.shutdown().await;
                 let _ = connection.close().await;
-                let detail = format!("the daemon did not open its mux control stream: {error}");
-                return Err(if gone {
-                    Failure::session_gone(Step::Handshake, detail)
-                } else {
-                    Failure::fatal(Step::Handshake, detail)
-                });
+                return Err(super::contract::mux_open_failure(&error, gone));
             }
         };
         step.mark(|marks| {
@@ -801,7 +835,17 @@ where
     let mut asking = std::pin::pin!(next(Duration::ZERO));
     let mut daemon = None;
     loop {
+        // Biased, the answer first: with both ready, an answer in hand is used before the link
+        // asks again. Unbiased, tokio picks at random, so one call asked once or twice.
         tokio::select! {
+            biased;
+            answer = &mut asking, if daemon.is_none() => {
+                match answer {
+                    Ok(answer) if answer.daemon_key.is_some() => daemon = answer.daemon_key,
+                    Err(failure) if !failure.retryable => return Err(failure),
+                    Ok(_) | Err(_) => asking.set(next(every)),
+                }
+            }
             opened = &mut open => {
                 let link = opened?;
                 let daemon = match daemon {
@@ -809,13 +853,6 @@ where
                     None => pinned_daemon(&ask().await?)?,
                 };
                 return Ok((link, daemon));
-            }
-            answer = &mut asking, if daemon.is_none() => {
-                match answer {
-                    Ok(answer) if answer.daemon_key.is_some() => daemon = answer.daemon_key,
-                    Err(failure) if !failure.retryable => return Err(failure),
-                    Ok(_) | Err(_) => asking.set(next(every)),
-                }
             }
         }
     }
@@ -978,13 +1015,16 @@ fn log_attempt(
     let outcome = failure.map(|f| f.step);
     let detail = failure.map(|f| f.detail.as_str());
     (plan.log)(route_line(&plan.machine, phase, outcome, detail, elapsed));
-    (plan.phases)(phases_line(
+    let (host, split) = step.relay_host();
+    let line = phases_line(
         &plan.machine,
         PhasesOf::Attempt(phase),
         outcome,
         step.times(),
         elapsed,
-    ));
+        host.as_deref(),
+    );
+    (plan.phases)(super::contract::with_ticket_split(line, split.as_deref()));
     // Only an attempt that got its answer built routes to name.
     let marks = step.marks();
     if let Some(ssh) = marks.ssh {

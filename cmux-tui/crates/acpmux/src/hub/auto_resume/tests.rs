@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 use super::*;
 
 struct FailingPromptStopStore {
@@ -91,6 +92,280 @@ fn retry_chat() -> (Arc<Hub>, Arc<Session>) {
     let hub = Hub::new(config, store);
     let session = hub.resolve("retry-child").unwrap();
     (hub, session)
+}
+
+async fn live_retry_chat() -> (Arc<Hub>, Arc<Session>) {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let mut config: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    config.store.mode = crate::config::StoreMode::Memory;
+    config.profile_sources = crate::config::ProfileSources::none();
+    let store = crate::store::open(&config.store, std::path::Path::new("/unused")).unwrap();
+    let hub = Hub::new(config, store);
+    let session = hub
+        .new_session(crate::hub::NewRequest {
+            cwd: Some(std::env::temp_dir()),
+            ..crate::hub::NewRequest::default()
+        })
+        .await
+        .unwrap();
+    hub.prompt(&session, vec![json!({"type": "text", "text": "hello"})], "test", false)
+        .await
+        .unwrap();
+    (hub, session)
+}
+
+#[tokio::test]
+async fn a_continuation_overtaken_during_admission_never_joins_the_queue() {
+    for during_probe in [true, false] {
+        let (hub, session) = live_retry_chat().await;
+        session.meta.lock().unwrap().last_turn = Some(json!({
+            "turnId": "cut", "promptId": "original", "status": "failed",
+        }));
+        hub.set_waiting_for_test(&session, "cut", RetryReason::Transport);
+        let fired = hub.fire_pending(&session, "cut").unwrap();
+        let turn_lock = session.turn_lock.lock().await;
+        let child_lock = if during_probe { Some(session.child.lock().await) } else { None };
+        let (accepted, mut receipt) = tokio::sync::oneshot::channel();
+        let mut continuation = Box::pin(hub.run_prompt(
+            &session,
+            vec![json!({"type": "text", "text": "continue"})],
+            "test",
+            false,
+            crate::hub::PromptOptions {
+                after_turn: Some("cut".into()),
+                fired: Some(fired),
+                prompt_id: Some("late-continuation".into()),
+                on_accepted: Some(Box::new(move |v| {
+                    let _ = accepted.send(v);
+                })),
+                ..Default::default()
+            },
+        ));
+        let config_lock = if during_probe {
+            assert!(futures::poll!(&mut continuation).is_pending());
+            assert_eq!(session.queued(), 0);
+            // Admission must recheck the cut before it enters queue_slot, whose first step
+            // needs a config read. Keep that read blocked until the continuation refuses.
+            Some(hub.config.write().await)
+        } else {
+            // timeout: a test's hang bound; it fails the case instead of hanging the suite.
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    assert!(futures::poll!(&mut continuation).is_pending());
+                    if session.queued() == 1 {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the continuation never reserved its queue slot");
+            None
+        };
+
+        let newer = TurnInfo::prompted("test", "person", "newer", "newer-prompt", Control::Local);
+        hub.start_turn(&session, None, None, false, false, newer).unwrap();
+        drop(child_lock);
+        drop(turn_lock);
+
+        // timeout: a test's hang bound; it fails the case instead of hanging the suite.
+        let error = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::select! {
+                biased;
+                receipt = &mut receipt => {
+                    match receipt {
+                        Ok(receipt) => panic!("the stale continuation was accepted: {receipt}"),
+                        Err(_) => continuation.await.unwrap_err(),
+                    }
+                },
+                result = &mut continuation => {
+                    assert!(receipt.try_recv().is_err(), "the stale continuation was accepted");
+                    result.unwrap_err()
+                },
+            }
+        })
+        .await
+        .expect("the stale continuation waited behind the newer turn");
+        drop(config_lock);
+        assert_eq!(error.data.as_ref().unwrap()["reason"], "auto_resume.superseded");
+        assert_eq!(session.queued(), 0);
+        assert!(
+            hub.events(&session.id, 0, 10_000)
+                .unwrap()
+                .iter()
+                .all(|r| r.kind != "queued" || r.msg["promptId"] != "late-continuation")
+        );
+        hub.take_turn(&session, "newer", None);
+        hub.clear_fired(&session, "cut", fired);
+        hub.shutdown_all().await;
+    }
+}
+
+#[tokio::test]
+async fn automatic_restart_retry_waits_for_background_work_before_hibernating_the_old_route() {
+    let (hub, session) = live_retry_chat().await;
+    let old = session.child.lock().await.clone().expect("live fake child");
+    hub.respawn_when_quiet_required(&session);
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId": "retry-turn",
+        "promptId": "retry-root",
+        "status": "failed",
+        "errorText": "HTTP 503",
+    }));
+    *session.work_below_since.lock().unwrap() = 1;
+    let waiting_hub = hub.clone();
+    let waiting_session = session.clone();
+    let fired_gen = session.auto_resume.next_generation();
+    session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), fired_gen));
+    let waiting = tokio::spawn(async move {
+        waiting_hub.prepare_retry_handoff(&waiting_session, "retry-turn", false, fired_gen).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(
+        std::sync::Arc::ptr_eq(&old, session.child.lock().await.as_ref().unwrap()),
+        "marked retry ended the old route while background work was still recorded"
+    );
+    *session.work_below_since.lock().unwrap() = 0;
+    assert!(
+        // timeout: a test's hang bound; it fails the case instead of hanging the suite.
+        tokio::time::timeout(Duration::from_secs(10), waiting).await.unwrap().unwrap(),
+        "handoff did not complete after background work ended"
+    );
+    assert!(session.child.lock().await.is_none(), "old route was not hibernated before retry");
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn automatic_restart_retry_does_not_wait_for_opportunistic_stale_work() {
+    let (hub, session) = live_retry_chat().await;
+    let old = session.child.lock().await.clone().expect("live fake child");
+    // A stale binary/profile refresh is safe to defer: a transport continuation can still use
+    // the current child, while the quiet reaper preserves the eventual replacement.
+    hub.respawn_when_quiet(&session);
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId": "retry-turn", "promptId": "retry-root", "status": "failed",
+        "errorText": "HTTP 503",
+    }));
+    *session.work_below_since.lock().unwrap() = 1;
+    let generation = session.auto_resume.next_generation();
+    session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
+    assert!(hub.prepare_retry_handoff(&session, "retry-turn", false, generation).await);
+    assert!(Arc::ptr_eq(&old, session.child.lock().await.as_ref().unwrap()));
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn automatic_restart_retry_stop_retains_the_old_child() {
+    for stop_before_wait in [true, false] {
+        let (hub, session) = live_retry_chat().await;
+        let old = session.child.lock().await.clone().unwrap();
+        hub.respawn_when_quiet_required(&session);
+        session.meta.lock().unwrap().last_turn = Some(json!({
+            "turnId":"retry-turn", "promptId":"retry-root", "status":"failed",
+            "errorText":"HTTP 503"
+        }));
+        *session.work_below_since.lock().unwrap() = 1;
+        let generation = session.auto_resume.next_generation();
+        session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
+        if stop_before_wait {
+            hub.stop_auto_resume(&session);
+        }
+        let waiting_hub = hub.clone();
+        let waiting_session = session.clone();
+        let waiting = tokio::spawn(async move {
+            waiting_hub
+                .prepare_retry_handoff(&waiting_session, "retry-turn", false, generation)
+                .await
+        });
+        if !stop_before_wait {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            hub.stop_auto_resume(&session);
+        }
+        // timeout: a test's hang bound; it fails the case instead of hanging the suite.
+        assert!(!tokio::time::timeout(Duration::from_secs(2), waiting).await.unwrap().unwrap());
+        *session.work_below_since.lock().unwrap() = 0;
+        assert!(
+            !hub.end_marked_restart_before_retry(&session, generation).await,
+            "a cancelled generation must not tear down even after work finishes"
+        );
+        assert!(Arc::ptr_eq(&old, session.child.lock().await.as_ref().unwrap()));
+        hub.shutdown_all().await;
+    }
+}
+
+#[tokio::test]
+async fn automatic_restart_retry_shutdown_preserves_the_durable_schedule() {
+    let (hub, session) = live_retry_chat().await;
+    let old = session.child.lock().await.clone().unwrap();
+    hub.respawn_when_quiet_required(&session);
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId":"retry-turn", "promptId":"retry-root", "status":"failed",
+        "errorText":"HTTP 503"
+    }));
+    *session.work_below_since.lock().unwrap() = 1;
+    session.auto_resume.lock().replace(Mark::Waiting {
+        turn: "retry-turn".into(),
+        retry: Some(retry("retry-turn")),
+        _wake: Wake(Arc::new(Notify::new())),
+    });
+    hub.append(
+        &session,
+        "mux",
+        "auto_resume_scheduled",
+        json!({
+            "turnId":"retry-turn", "promptId":"retry-root", "attempt":1,
+            "at":crate::store::now_ms(), "reason":"transport"
+        }),
+    );
+    let waiting_hub = hub.clone();
+    let waiting_session = session.clone();
+    let waiting = tokio::spawn(async move {
+        waiting_hub
+            .auto_resume(
+                &waiting_session,
+                CutTurn {
+                    from: None,
+                    prompt_id: "retry-root",
+                    turn_id: "retry-turn",
+                    control: Control::Local,
+                    trust_gate: false,
+                    error: "HTTP 503",
+                    not_before: None,
+                    slash: None,
+                },
+                1,
+                None,
+            )
+            .await;
+    });
+    // timeout: a test's hang bound; it fails the case instead of hanging the suite.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if matches!(session.auto_resume.lock().as_ref(), Some(Mark::Firing(..))) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+    hub.begin_shutdown();
+    // timeout: a test's hang bound; it fails the case instead of hanging the suite.
+    tokio::time::timeout(Duration::from_secs(6), waiting).await.unwrap().unwrap();
+    assert!(Arc::ptr_eq(&old, session.child.lock().await.as_ref().unwrap()));
+    assert!(matches!(session.auto_resume.lock().as_ref(), Some(Mark::Firing(..))));
+    let events = hub.events(&session.id, 0, 1000).unwrap();
+    assert!(events.iter().any(|event| event.kind == "auto_resume_scheduled"));
+    assert!(
+        !events.iter().any(|event| event.kind == "auto_resume_skipped"),
+        "shutdown replaced the durable retry with a terminal skip"
+    );
+    hub.shutdown_all().await;
 }
 
 #[tokio::test]
@@ -302,6 +577,14 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
         &delays
     ));
     assert!(!super::waits_it_out(RetryReason::Transport, dropped, &delays));
+    // A joined machine's route refusing its credential is waited out until it answers
+    // (`turn_errors::is_route_refused`, lane VMs 2026-11-29 02:08Z).
+    let route = crate::turn_errors::route_refused_text();
+    assert!(super::waits_it_out(RetryReason::Transport, &route, &delays));
+    // A route whose upstream account needs reauth is waited out the same way, never as capacity
+    // (`turn_errors::is_route_account_signed_out`, scw-1 2026-12-01).
+    let signed_out = "unexpected status 503 Service Unavailable: refresh selected account: token refresh previously failed (401): refresh_token_expired: reauth required";
+    assert!(super::waits_it_out(RetryReason::Transport, signed_out, &delays));
     assert!(!super::waits_it_out(RetryReason::Transport, "API Error: Connection error.", &delays));
     assert!(!super::waits_it_out(RetryReason::AgentExited, refused, &delays));
     assert!(!super::waits_it_out(RetryReason::RateLimit, "", &[]));
@@ -453,4 +736,117 @@ fn a_stopped_continuation_whose_task_never_returns_frees_retry_at_its_bound() {
     hub.start_turn(&session, Some("cut"), Some(new), false, false, turn()).unwrap();
     assert!(session.auto_resume.lock().is_none());
     STOPPING_BOUND_FOR_TEST.with(|b| b.set(None));
+}
+
+#[test]
+fn refused_restart_is_bounded_to_attempt_two_then_every_third() {
+    let refused = "API Error: Unable to connect to API (ECONNREFUSED)";
+    let due: Vec<usize> = (1..=12)
+        .filter(|&a| super::super::stale_host_respawn::refused_restart_due(refused, a))
+        .collect();
+    assert_eq!(due, vec![2, 5, 8, 11]);
+    assert!(!super::super::stale_host_respawn::refused_restart_due("HTTP 503", 2));
+}
+
+#[tokio::test]
+async fn a_refused_retry_ends_the_agent_before_resending_and_logs_it() {
+    let (hub, session) = live_retry_chat().await;
+    let refused = "API Error: Unable to connect to API (ECONNREFUSED)";
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId": "retry-turn", "promptId": "retry-root", "status": "failed",
+        "errorText": refused,
+    }));
+    let generation = session.auto_resume.next_generation();
+    session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
+    // Attempt 3 is off the schedule: the live agent stays.
+    assert!(!hub.end_refused_before_retry(&session, "retry-turn", refused, 3, generation).await);
+    assert!(session.child.lock().await.is_some());
+    // Attempt 2: the agent ends, so the retry's prompt starts a fresh one.
+    assert!(hub.end_refused_before_retry(&session, "retry-turn", refused, 2, generation).await);
+    assert!(session.child.lock().await.is_none(), "refused retry kept the old agent");
+    assert!(hub.prepare_retry_handoff(&session, "retry-turn", false, generation).await);
+    let logged: Vec<_> = hub
+        .events(&session.id, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.kind == "auto_resume_refused_restart")
+        .map(|r| r.msg)
+        .collect();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(logged[0]["attempt"], 2);
+    assert_eq!(logged[0]["ended"], true);
+    hub.shutdown_all().await;
+}
+
+/// A chat this machine started (no `remote_origin`) on Claude, as a lane VM's chat is.
+fn local_claude_chat() -> (Arc<Hub>, Arc<Session>) {
+    let mut config = crate::config::Config::default();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let meta = serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":"lane-claude",
+            "name":"Lane claude","harness":"claude","cwd":"/tmp","status":"closed","createdAt":1,"updatedAt":1})).unwrap();
+    store.save(&meta).unwrap();
+    let hub = Hub::new(config, store);
+    let session = hub.resolve("lane-claude").unwrap();
+    (hub, session)
+}
+
+async fn dispatch_as(
+    hub: &Arc<Hub>,
+    session: &Arc<Session>,
+    provenance: Option<&Value>,
+) -> Result<(), RpcError> {
+    hub.check_dispatch(session, Control::Web, false, true, None, "p", "t", "acpmux", provenance)
+        .await
+}
+
+/// A Web turn the daemon resumes itself (a paired phone's steer raised it, or its record is gone
+/// and reads as Web) is not a device prompting a Claude chat of this machine: D13 does not refuse
+/// the continuation (one lane VM: 429 `auto resume refused: Only the cmux app on this Mac`,
+/// the chats left `stranded: agent exited`). A person's retry and a plain Web prompt still are.
+#[tokio::test]
+async fn the_daemons_own_resume_of_a_web_turn_is_not_refused_by_d13() {
+    let (hub, session) = local_claude_chat();
+    let resume = json!({"kind": "auto_resume", "promptId": "p", "attempt": 1, "turnId": "t0"});
+    let manual = json!({"kind": "auto_resume", "promptId": "p", "attempt": 1, "turnId": "t0", "manual": true});
+    let refused = |e: Result<(), RpcError>| {
+        e.err().and_then(|e| e.data).is_some_and(|d| d["reason"] == "remote.local_claude_session")
+    };
+    assert!(refused(dispatch_as(&hub, &session, None).await), "a Web prompt is still D13's");
+    assert!(refused(dispatch_as(&hub, &session, Some(&manual)).await), "a retry is a person's");
+    let own = dispatch_as(&hub, &session, Some(&resume)).await;
+    assert!(own.is_ok(), "the daemon's own resume is not held to D13: {own:?}");
+}
+
+#[tokio::test]
+async fn the_persons_retry_of_a_refused_turn_ends_the_agent_every_time() {
+    let (hub, session) = live_retry_chat().await;
+    let refused = "API Error: Unable to connect to API (ECONNREFUSED)";
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId": "retry-turn", "promptId": "retry-root", "status": "failed",
+        "errorText": refused,
+    }));
+    let generation = session.auto_resume.next_generation();
+    session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
+    // Another error keeps the agent: only a refused connection points at a dead process.
+    assert!(
+        !hub.end_refused_before_manual_retry(&session, "retry-turn", "HTTP 503", generation).await
+    );
+    assert!(session.child.lock().await.is_some());
+    // A refused one ends it whatever the attempt, so the resend starts a fresh agent.
+    assert!(hub.end_refused_before_manual_retry(&session, "retry-turn", refused, generation).await);
+    assert!(session.child.lock().await.is_none(), "manual refused retry kept the old agent");
+    assert!(hub.prepare_retry_handoff(&session, "retry-turn", false, generation).await);
+    let logged: Vec<_> = hub
+        .events(&session.id, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.kind == "auto_resume_refused_restart")
+        .map(|r| r.msg)
+        .collect();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(logged[0]["manual"], true);
+    assert_eq!(logged[0]["ended"], true);
+    assert!(logged[0].get("attempt").is_none(), "{logged:?}");
+    hub.shutdown_all().await;
 }

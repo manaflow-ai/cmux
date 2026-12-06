@@ -99,6 +99,7 @@
     "CmuxNextBrowser/UI/PageUnresponsiveView.swift": "native-overlay",
     "CmuxNextBrowser/UI/PromptBarView.swift": "native-overlay",
     "CmuxNextBrowser/UI/VerificationSuggestionPanel.swift": "native-overlay",
+    "CmuxNextComputerUsePreview/ComputerUseFloatingPreview.swift": "native-overlay",
     "CmuxNextCookieImport/CookieImportConsentPanel.swift": "native-overlay",
     "CmuxNextDesign/Dialog/CmuxDialogCardSurface.swift": "native-overlay",
     "CmuxNextDesign/FindPill/FindPillView.swift": "material-source",
@@ -116,6 +117,7 @@
     "CmuxNextDesign/Toast/CmuxToastView.swift": "native-overlay",
     "CmuxNextDesign/Tooltip/TooltipPanel.swift": "material-source",
     "CmuxNextDesign/WindowMaterialView.swift": "window-chrome",
+    "CmuxNextFeedback/SendFeedbackView.swift": "native-overlay",
     "CmuxNextFloating/ChiefPet/ChiefPetBubble.swift": "native-overlay",
     "CmuxNextFloating/ChiefPet/ChiefPetRail.swift": "native-overlay",
     "CmuxNextFloating/ChiefPet/ChiefPetReplyPanel.swift": "native-overlay",
@@ -137,6 +139,7 @@
     "CmuxNextMacScreen/MacScreenViewerLook+A.swift": "native-overlay",
     "CmuxNextMacScreen/MacScreenViewerLook+C.swift": "native-overlay",
     "CmuxNextNotifications/Share/AgentShareInviteCard.swift": "native-overlay",
+    "CmuxNextOnboarding/FirstRunImport/FirstRunImportCardView.swift": "native-overlay",
     "CmuxNextOnboarding/Steps/HelperDragPanel.swift": "native-overlay",
     "CmuxNextPages/CustomizeExperimentsMarkView.swift": "sidebar-card",
     "CmuxNextPages/GlassParity/GlassParityPlayground.swift": "debug",
@@ -164,8 +167,10 @@
     "CmuxNextTabs/Groups/Editor/TabGroupEditorPanel.swift": "native-overlay",
     "CmuxNextTabs/PaneZoomIndicatorView.swift": "native-overlay",
     "CmuxNextTabs/TabStripView.swift": "window-chrome",
+    "CmuxNextTerminal/TerminalConnectedDevicesPopover.swift": "native-overlay",
     "CmuxNextTerminal/TerminalDictationPreview.swift": "native-overlay",
     "CmuxNextTerminal/TerminalFindBarView.swift": "native-overlay",
+    "CmuxNextTerminal/TerminalSizedForChip.swift": "native-overlay",
     "CmuxNextTerminalComments/TerminalCommentsPopup.swift": "native-overlay",
     "CmuxNextUpdater/Share/ShareCmuxView.swift": "native-overlay",
     "CmuxNextUpdater/UpdateSheetController.swift": "native-overlay"
@@ -174,7 +179,6 @@
     "ui/FeatureTip.tsx": "the feature tip: page glass in the agent pane, a flat-reading box beside host-glass menus",
     "agent-session/acpmux/EmojiMenu.tsx": "the emoji list: page glass",
     "agent-session/acpmux/PaletteMenu.tsx": "the in-pane palette menu: page glass",
-    "agent-session/acpmux/steerQueue/SteerQueue.tsx": "the steer queue: page glass",
-    "agent-session/acpmux/subagents/AgentsPill.tsx": "the agents list: page glass"
+    "agent-session/acpmux/steerQueue/SteerQueue.tsx": "the steer queue: page glass"
   }
 }

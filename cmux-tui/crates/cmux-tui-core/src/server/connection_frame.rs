@@ -2,9 +2,11 @@
 //! dispatch with its cancellation, and the VT-state command reply. Moved out of
 //! server.rs unchanged (cx-6so.3).
 
+use crate::server::remote_relay::MuxRemoteRelayExt;
 mod command_names;
 #[cfg(test)]
 mod command_stats_tests;
+mod creation_refusals;
 #[cfg(unix)]
 mod machine_catalog;
 
@@ -64,7 +66,7 @@ fn handle_frame(
     // The slow request log's record of this line, from here to its reply written
     // (diagnostics/request_log.rs). It ends on this thread, or travels with the queued request.
     let _slow_log = mux.connection_stats().request_log().map(|log| {
-        let (name, declared) = mux.control_clients.log_labels(client);
+        let (name, declared) = mux.control_clients().log_labels(client);
         // The connection of the session's journal plugin has the kind word `plugin`, also when
         // it declared nothing: one load of the connection's kind for each line.
         let plugin = writer.kind.get() == ClientKind::Plugin;
@@ -80,6 +82,12 @@ fn handle_frame(
     // byte (carrier_role.rs).
     #[cfg(unix)]
     if let Some(keep_open) = carrier_role::try_handle(mux, client, &line, writer) {
+        return keep_open;
+    }
+    // The phone the Cloud link's owner check admitted, stamped before the stream declares the
+    // phone's capability (owner_phone.rs).
+    #[cfg(unix)]
+    if let Some(keep_open) = owner_phone::try_handle(mux, client, &line, writer) {
         return keep_open;
     }
     // A phone's channel reaches only what hostd's Cloud ACP adapter sends (phone_carrier.rs).
@@ -363,6 +371,8 @@ fn handle_request_uncounted(
         _ => None,
     };
     let shutdown_daemon = matches!(&cmd, Command::ShutdownDaemon { .. });
+    // Its wire name, for the log line of a refused creation (creation_refusals.rs).
+    let wire_name = cmd.wire_name();
     let (mut reason, mut retryable, mut details) = (None, None, None);
     let result = if matches!(
         cmd,
@@ -398,7 +408,9 @@ fn handle_request_uncounted(
             details = renderer_grant::error_details(&error)
                 .or_else(|| conversations::error_details(&error))
                 .or_else(|| stop_if_idle::error_details(&error));
-            let error_code = response_error_code(&error);
+            let error_code = response_error_code(&error)
+                .or_else(|| creation_refusals::code(wire_name, &error).map(str::to_owned));
+            creation_refusals::log(wire_name, client, error_code.as_deref(), &error.to_string());
             let error_delivery =
                 error.downcast_ref::<DeliveryClassifiedError>().map(|error| error.delivery);
             Response {

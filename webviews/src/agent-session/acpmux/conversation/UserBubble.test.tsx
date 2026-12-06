@@ -112,24 +112,21 @@ test("an image-only prompt keeps slow delivery feedback without an empty bubble"
   expect(container.querySelector(`button[aria-label="${translate("turn.retry")}"]`)).toBeNull();
 });
 
-test("a delivered image-only prompt keeps fork and version actions with resend in the menu", async () => {
+test("a delivered image-only prompt keeps copy and fork actions with resend in the menu", async () => {
   const row = baseRow();
   const actions: TurnActions = {
     retry: () => {},
     fork: () => {},
     forkSeq: 7,
     promptTurns: new Map([[row.id, 7]]),
-    branches: {
-      of: new Map([[row.id, { index: 0, sessions: ["session-1", "session-2"] }]]),
-      open: () => {},
-    },
   };
   const container = await render(row, actions);
 
   expect(container.querySelector(".cv-user__bubble")).toBeNull();
   expect(container.querySelector(".cv-user__actions")).not.toBeNull();
-  for (const label of ["turn.copy", "turn.fork", "message.previousVersion", "message.nextVersion"] as const)
+  for (const label of ["turn.copy", "turn.fork"] as const)
     expect(container.querySelector(`button[aria-label="${translate(label)}"]`)).not.toBeNull();
+  expect(container.querySelector(".cv-user__versions")).toBeNull();
   expect(container.querySelector(".cv-message-retry")).toBeNull();
   expect(resendsAttachments(row)).toBe(true);
 });
@@ -230,6 +227,18 @@ test("an image-only prompt still hides retry while its send is pending", async (
 
   expect(container.querySelector(".cv-user__pending-state")).not.toBeNull();
   expect(container.querySelector(`button[aria-label="${translate("turn.retry")}"]`)).toBeNull();
+});
+
+// Leo, 2026-11-24: "yeah we prev had it for both my sent messages and the agent". A sent prompt's
+// footer keeps its time, shown on hover, its full date in its title.
+test("a sent prompt's footer keeps its hover time with the full date in its title", async () => {
+  const at = Date.UTC(2026, 10, 24, 6, 15);
+  const container = await render({ ...baseRow(), images: undefined, text: "ship it", at }, {}, "transcript");
+  const time = container.querySelector<HTMLTimeElement>(".cv-user__actions time.cv-user__time");
+  expect(time).not.toBeNull();
+  expect(time!.dateTime).toBe(new Date(at).toISOString());
+  expect(time!.title).toContain("2026");
+  expect(time!.title).toMatch(/Nov 24, 2026/);
 });
 
 for (const kind of ["image", "document", "audio", "text", "pasted", "link"] as const) {
@@ -375,51 +384,21 @@ for (const presentation of ["messages", "transcript"] as const)
     expect(container.querySelector('[aria-haspopup="menu"]')).toBeNull();
   });
 
-// The < n/m > between a prompt's versions (VersionSwitcher.tsx): one control in two slots, the look
-// (conversation.css `data-fork-switcher-look`) shows one; a step opens the neighbouring chat.
-test("a prompt with versions steps to the neighbouring chat from its switcher", async () => {
+// Prompt version switcher (< n/m > pill and spinner) was removed: prompts never render
+// .cv-user__versions or pin the footer permanently visible via .cv-user__actions--versions.
+test("a prompt does not render a version switcher pill, spinner, or pinned footer", async () => {
   const row: AcpmuxRow = { ...baseRow(), text: "Now cover it with two tests", images: undefined };
-  const opened: string[] = [];
-  const container = await render(row, {
+  const actions: TurnActions = Object.assign({} as TurnActions, {
     branches: {
       of: new Map([[row.id, { index: 1, sessions: ["parent", "fork-1", "fork-2"] }]]),
       running: new Set(["fork-1"]),
-      open: (sessionId) => void opened.push(sessionId),
+      open: () => {},
     },
   });
-  const slots = [...container.querySelectorAll<HTMLElement>(".cv-user__versions")].map((el) => el.dataset.versionSlot);
-  expect(slots).toEqual(["head", "footer"]);
-  const footer = container.querySelector<HTMLElement>('.cv-user__versions[data-version-slot="footer"]')!;
-  expect(footer.querySelector(".cv-user__version-count")?.textContent).toBe("2/3");
-  // The open chat is the working one: its count carries the spinner.
-  expect(footer.querySelector(".cv-user__version-count svg")).not.toBeNull();
-  const [previous, next] = footer.querySelectorAll<HTMLButtonElement>("button");
-  await act(async () => previous!.click());
-  await act(async () => next!.click());
-  expect(opened).toEqual(["parent", "fork-2"]);
-});
-
-const arrowsAt = async (index: number) => {
-  const row: AcpmuxRow = { ...baseRow(), text: "Now cover it with two tests", images: undefined };
-  const container = await render(row, {
-    branches: { of: new Map([[row.id, { index, sessions: ["a", "b", "c"] }]]), open: () => {} },
-  });
-  const [previous, next] = container.querySelectorAll<HTMLButtonElement>(
-    '.cv-user__versions[data-version-slot="footer"] button',
-  );
-  return [previous!.disabled, next!.disabled];
-};
-
-test("the first version turns off the arrow that goes before it", async () => {
-  expect(await arrowsAt(0)).toEqual([true, false]);
-});
-
-test("the last version turns off the arrow that goes past it", async () => {
-  expect(await arrowsAt(2)).toEqual([false, true]);
-});
-
-test("a prompt with one version has no switcher", async () => {
-  const row: AcpmuxRow = { ...baseRow(), text: "Now cover it with two tests", images: undefined };
-  const container = await render(row, {});
-  expect(container.querySelector(".cv-user__versions")).toBeNull();
+  const container = await render(row, actions);
+  expect({
+    switchers: container.querySelectorAll(".cv-user__versions").length,
+    counts: container.querySelectorAll(".cv-user__version-count").length,
+    pinnedFooters: container.querySelectorAll(".cv-user__actions--versions").length,
+  }).toEqual({ switchers: 0, counts: 0, pinnedFooters: 0 });
 });

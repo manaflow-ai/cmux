@@ -73,6 +73,32 @@ lane_push source.txt "moved before parity"
 STUB_ACTION_PARITY_LOG="$tmp/parity-heads" run > "$tmp/out" 2>&1 || fail "a parity-checked repair failed: $(cat "$tmp/out")"
 [[ "$(tail -1 "$tmp/parity-heads")" == "$(remote_tip)" ]] || fail "parity checked an older head than the pushed candidate"
 
+# A candidate failing only tests the tip already fails is no worse than the tip: it lands
+# (the CI target graph was refused for hours behind the tip's own stale action exports, job 137598172367).
+setup
+lane_push source.txt "tip already fails parity"
+tip_red="$(remote_tip)"
+printf '%s action_list_export_matches\n* english_catalog_equals_the_swift_dump\n' "$tip_red" > "$tmp/parity-fails"
+rm -f "$tmp/parity-targets"
+STUB_ACTION_PARITY_TARGETS="$tmp/parity-targets" STUB_ACTION_PARITY_FAILS="$tmp/parity-fails" run > "$tmp/out" 2>&1 || fail "a repair failing only the tip's own parity tests was refused: $(cat "$tmp/out")"
+[[ "$(remote_show "$gen")" == repaired ]] || fail "the repair did not land on a tip that already fails parity"
+# The tip's checkout builds into its own target dir: the tests bake their checkout's path in, and a
+# shared one left the candidate's next run reading the deleted tip tree (run 46102037292).
+grep -q '^tip ' "$tmp/parity-targets" || fail "the tip was not checked in its own checkout: $(cat "$tmp/parity-targets")"
+shared="$(LC_ALL=C comm -12 <(sed -n 's/^main //p' "$tmp/parity-targets" | LC_ALL=C sort -u) <(sed -n 's/^tip //p' "$tmp/parity-targets" | LC_ALL=C sort -u))"
+[[ -z "$shared" ]] || fail "the tip's parity check built into the candidate's target dir: $shared"
+grep -q 'adds no failure' "$tmp/out" || fail "the landing does not say the tip fails parity too"
+[[ -z "$(git -C "$tmp/bot" worktree list --porcelain | grep -c '^worktree ' | grep -vx 1)" ]] || fail "the tip's parity checkout was left behind"
+# A test that passes at the tip and fails on the candidate still refuses.
+setup
+lane_push source.txt "tip passes one parity test"
+tip_red="$(remote_tip)"
+printf '!%s english_catalog_equals_the_swift_dump\n* action_list_export_matches\n' "$tip_red" > "$tmp/parity-fails"
+before="$(remote_tip)"
+if STUB_ACTION_PARITY_FAILS="$tmp/parity-fails" run > "$tmp/out" 2>&1; then fail "a repair breaking a parity test the tip passes was pushed"; fi
+[[ "$(remote_tip)" == "$before" ]] || fail "a repair breaking a parity test the tip passes moved the remote"
+grep -q 'passing at the tip.*english_catalog_equals_the_swift_dump' "$tmp/out" || fail "the refusal does not name the newly failing test: $(cat "$tmp/out")"
+
 setup
 lane_push source.txt "moved before failed parity"
 before="$(remote_tip)"
@@ -456,7 +482,7 @@ made="$(remote_tip)"
 lane_commit "lane edits it again" Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Settings.swift "setting v3"
 moved="$(remote_tip)"
 # Fails on any range without marker.txt, i.e. on SETTINGS_MADE_AT..tip but not on BASE..tip.
-printf '#!/usr/bin/env bash\nin="$(cat)"\ngrep -qx marker.txt <<<"$in" || exit 3\nexec "%s" <<<"$in"\n' \
+printf '#!/usr/bin/env bash\nin="$(cat)"\ngrep -qx marker.txt < <(printf "%%s\\n" "$in") || exit 3\nexec "%s" < <(printf "%%s\\n" "$in")\n' \
   "$here/../autofix-areas.sh" > "$tmp/flaky-areas.sh"
 chmod +x "$tmp/flaky-areas.sh"
 if (cd "$tmp/bot" && CMUX_BASE_AUTOFIX_AREAS="$tmp/flaky-areas.sh" bash "$script" "$tmp/remote.git" feat "$base" "$made") > "$tmp/out" 2>&1; then
@@ -625,6 +651,103 @@ for baseline in scripts/lint-namespace-types-baseline.txt scripts/lint-ios-packa
   lane_commit "lane exempts A" "$baseline" "Packages/a/A.swift:A"
   if run > "$tmp/out" 2>&1; then fail "a namespace rewrite passed past a $baseline move"; fi
   [[ "$(remote_show Packages/a/A.swift)" == "public enum A {}" ]] || fail "a namespace rewrite landed past a $baseline move"
+done
+
+# A daemon ABI surface follows SDK inputs, not unrelated Rust formatting inputs.
+setup_daemon_surface() {
+  setup
+  surface=cmux-tui/spec/api-compat.surface.json
+  lane_push "$surface" old
+  (cd "$tmp/bot" && git reset -q --hard origin/feat && git fetch --no-recurse-submodules -q origin feat && git reset -q --hard FETCH_HEAD)
+  base="$(git -C "$tmp/bot" rev-parse HEAD)"
+  (cd "$tmp/bot" && echo repaired > "$surface" && git commit -q -am "chore(next): base autofix")
+}
+setup_daemon_surface
+lane_push cmux-tui/crates/unrelated/src/lib.rs '// unrelated formatting input'
+run > "$tmp/out" 2>&1 || fail "daemon surface must land past unrelated Rust changes: $(cat "$tmp/out")"
+[[ "$(remote_show "$surface")" == repaired ]] || fail "daemon surface repair did not land"
+for input in cmux-tui/spec/sdk-schema.json cmux-tui/spec/api-compat.json \
+  cmux-tui/spec/api-compat-fixtures.json cmux-tui/crates/cmux-api-compat/src/coverage.rs; do
+  setup_daemon_surface
+  lane_push "$input" changed
+  if run > "$tmp/out" 2>&1; then fail "daemon surface landed after input $input changed"; fi
+  [[ "$(remote_show "$surface")" == old ]] || fail "daemon surface was written from stale $input"
+done
+
+# The phone API contract lands past acpmux source moves that leave its real inputs (the acpmux IR, the SDK
+# schema, hostd's lists) as the repair made them, and waits when one of those moved. 2026-11-30: run
+# 46484315465 regenerated it, ~25 acpmux merges held it, and the base stayed red (cmux#70325).
+setup_phone_api() {
+  setup
+  phone=cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json
+  ir=cmux-tui/crates/acpmux/spec/acpmux-protocol.json
+  (cd "$tmp/lane" && git pull -q --ff-only origin feat && mkdir -p "$(dirname "$phone")" "$(dirname "$ir")" \
+    && echo stale > "$phone" && echo ir-v2 > "$ir" && git add -A && git commit -q -m "lane: acpmux IR v2" \
+    && git push -q origin feat)
+  (cd "$tmp/bot" && git fetch --no-recurse-submodules -q origin feat && git reset -q --hard FETCH_HEAD)
+  base="$(git -C "$tmp/bot" rev-parse HEAD)"
+  (cd "$tmp/bot" && echo "made from ir-v2" > "$phone" && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+}
+setup_phone_api
+lane_push cmux-tui/crates/acpmux/src/server/requests.rs '// an acpmux change the IR does not see'
+run > "$tmp/out" 2>&1 || fail "the phone contract did not land past an acpmux source move: $(cat "$tmp/out")"
+[[ "$(remote_show "$phone")" == "made from ir-v2" ]] || fail "the phone contract was held by an acpmux move outside its inputs"
+grep -q "phone API contract's inputs are the same" "$tmp/out" || fail "the run does not say why the contract landed"
+for input in "$ir" cmux-tui/spec/sdk-schema.json cmux-next-ios/rust/crates/cmux-mobile-host/src/policy.rs; do
+  setup_phone_api
+  lane_push "$input" changed
+  if run > "$tmp/out" 2>&1; then fail "the phone contract landed after its input $input changed"; fi
+  [[ "$(remote_show "$phone")" == stale ]] || fail "the phone contract was written from a stale $input"
+done
+
+# A held Cargo lock is made again on the moved tip, never left stale there: #67155 moved cmux-rd-host and left
+# cmux-tui/Cargo.lock stale; run 46267761313 fixed it, every base push in the next half hour moved a manifest,
+# the lock was held, and swift_parity --locked on the tip's stale lock refused the whole repair. The fake
+# cargo-locks.py derives each lock from its manifest, as `cargo update --workspace` does.
+setup_locks() {
+  setup
+  (cd "$tmp/lane" && git pull -q --ff-only origin feat && mkdir -p scripts/cmux-next cmux-tui \
+    && cat > scripts/cmux-next/cargo-locks.py <<'LOCKS' &&
+import os, pathlib, sys
+lock = pathlib.Path("cmux-tui/Cargo.lock")
+want = "lock of " + pathlib.Path("cmux-tui/Cargo.toml").read_text()
+if os.environ.get("FAKE_LOCKS_LEFT"):
+    print("left: cmux-tui/Cargo.lock"); sys.exit(0)
+if os.environ.get("FAKE_LOCKS_STRAY"):
+    pathlib.Path("cmux-tui/stray.rs").write_text("x\n")
+if lock.read_text() != want:
+    lock.write_text(want); print("fixed: cmux-tui/Cargo.lock")
+LOCKS
+    echo 'rd-host = "0.2.10"' > cmux-tui/Cargo.toml && echo stale > cmux-tui/Cargo.lock \
+    && git add -A && git commit -q -m "lane: manifests" && git push -q origin feat)
+  (cd "$tmp/bot" && git fetch --no-recurse-submodules -q origin feat && git reset -q --hard FETCH_HEAD)
+  base="$(git -C "$tmp/bot" rev-parse HEAD)"
+  (cd "$tmp/bot" && printf 'lock of rd-host = "0.2.10"\n' > cmux-tui/Cargo.lock \
+    && git commit -q -am "chore(next): base autofix")
+}
+setup_locks
+lane_push cmux-tui/Cargo.toml 'rd-host = "0.2.11"'
+run > "$tmp/out" 2>&1 || fail "a held Cargo lock refused the repair on a moved tip: $(cat "$tmp/out")"
+[[ "$(remote_show cmux-tui/Cargo.lock)" == 'lock of rd-host = "0.2.11"' ]] \
+  || fail "the lock landed is not the tip manifest's resolve: $(remote_show cmux-tui/Cargo.lock)"
+grep -q 'Made the Cargo locks again' "$tmp/out" || fail "the run does not say it made the locks again"
+# The tip's lock is already its manifest's resolve: nothing to land and the run passes.
+setup_locks
+lane_push cmux-tui/Cargo.toml 'rd-host = "0.2.12"'
+(cd "$tmp/lane" && printf 'lock of rd-host = "0.2.12"\n' > cmux-tui/Cargo.lock && git commit -q -am "lane: lock" \
+  && git push -q origin feat)
+tip="$(remote_tip)"
+run > "$tmp/out" 2>&1 || fail "an already-fresh tip lock failed the run: $(cat "$tmp/out")"
+[[ "$(remote_tip)" == "$tip" ]] || fail "a no-op lock remake pushed a commit"
+# A lock the fixer cannot make, or a fixer that writes anything but a lock, keeps the lock held as before.
+for mode in FAKE_LOCKS_LEFT FAKE_LOCKS_STRAY; do
+  setup_locks
+  lane_push cmux-tui/Cargo.toml 'rd-host = "0.2.11"'
+  if env "$mode=1" bash -c "cd '$tmp/bot' && bash '$script' '$tmp/remote.git' feat '$base'" > "$tmp/out" 2>&1; then
+    fail "$mode: a lock the fixer could not make landed as passed"
+  fi
+  [[ "$(remote_show cmux-tui/Cargo.lock)" == stale ]] || fail "$mode: a held lock was overwritten"
+  if git -C "$tmp/remote.git" cat-file -e feat:cmux-tui/stray.rs 2>/dev/null; then fail "$mode: a stray fixer write landed"; fi
 done
 
 echo "PASS: base autofix lands its repair on a moved feat-cmux-next; files whose inputs moved or that a newer commit wrote wait; the settings exports are regenerated on the newest tip, or land as progress"

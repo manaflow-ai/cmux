@@ -22,6 +22,23 @@
 //! connection instead of waiting out a dead one; the abandoned request ends
 //! by its own bound.
 //!
+//! A pause: Freestyle resumes a paused VM on any packet that reaches it, so a
+//! reply or a far-end close on a connection this socket left open wakes a
+//! machine a person paused. The `assignments` wait is one: the store answers
+//! it at its 25 s deadline, mid-pause, and the machine came back each time
+//! (`person_pause_rewoken`, hq#41228). Just before the pause the daemon sends
+//! a [`PAUSING_KEY`] line (`_acpmux/watchdog_hold`, the platform's pre-pause
+//! step). Then the held waits are answered [`PAUSING_CODE`], their requests
+//! and every other one in flight are failed at once ([`Hooks::pausing`]), so
+//! their connections close before the pause; the idle clients and their
+//! connections are dropped; and an `assignments` call made until the resume
+//! (or [`PAUSE_QUIET_BOUND`], a pause that never came) is answered
+//! [`PAUSING_CODE`] with nothing sent. Other calls still go (a chat's renewal
+//! must not lapse on a pause that never lands), and their clients are not kept.
+//!
+//! Leo: "a paused machine comes back exactly as it was, with the agent, dev
+//! server and shell all intact."
+//!
 //! Dropping the [`AutoSessions`] (the worker ending) stops the accepting
 //! thread and joins it. A call in flight ends by its request's bound (at most
 //! 35 s); its reply is written only while the role's stop is unset.
@@ -38,7 +55,8 @@ use cmux_server::cloud_http::{Payload, RawRequest};
 use serde_json::Value;
 
 use super::auto_session::{
-    Call, Kind, MAX_LINE, REQUEST_KEY, SOCKET, machine_reply, note_for, refusal, reply_for,
+    Call, Kind, MAX_LINE, PAUSING_CODE, PAUSING_KEY, REQUEST_KEY, SOCKET, machine_reply, note_for,
+    refusal, reply_for,
 };
 use super::carrier_server::Resumes;
 use super::client::{CloudClient, Http};
@@ -63,6 +81,11 @@ const LINE_WAIT: Duration = Duration::from_secs(10);
 const REPLY_WRITE_TIMEOUT: Duration = Duration::from_secs(20);
 /// A `busy` reply never holds the accepting thread longer than this.
 const BUSY_WRITE_TIMEOUT: Duration = Duration::from_millis(200);
+/// How long after a [`PAUSING_KEY`] line no `assignments` wait goes out when
+/// no resume is noted: the platform's pause lands within a few seconds of its
+/// pre-pause step, and a pause that never landed delays an assignment by at
+/// most this. The guest's clock stands still while it is paused.
+pub const PAUSE_QUIET_BOUND: Duration = Duration::from_secs(30);
 
 /// Where the threads' clock and journal come from.
 #[derive(Clone, Copy)]
@@ -71,6 +94,9 @@ pub struct Hooks {
     pub now: fn() -> u64,
     /// Journal lines: a call and its outcome, never a chat's content.
     pub log: fn(&str),
+    /// The machine is about to pause: fail every request in flight now, so
+    /// its connection closes before the pause and no late answer wakes it.
+    pub pausing: fn(),
 }
 
 /// Makes one more client for the bound machine.
@@ -93,6 +119,8 @@ struct State<H: Http> {
     held: Vec<(u64, Wake)>,
     next_held: u64,
     stopping: bool,
+    /// Since when the machine is about to pause; `None` once it resumed.
+    pausing: Option<Instant>,
 }
 
 struct Shared<H: Http> {
@@ -110,12 +138,42 @@ impl<H: Http> Shared<H> {
     fn resumed(&self) {
         let mut state = self.lock();
         state.resumes += 1;
+        state.pausing = None;
         for client in &state.idle {
             client.reset_transport();
         }
         for (_, wake) in state.held.drain(..) {
             let _ = wake.send(None);
         }
+    }
+
+    /// The machine is about to pause: see the module's note. How many held
+    /// waits were answered and idle clients dropped.
+    fn pausing(&self) -> (usize, usize) {
+        let (held, idle) = {
+            let mut state = self.lock();
+            state.pausing = Some(Instant::now());
+            // Each held wait's thread answers `PAUSING_CODE`: it reads the mark first.
+            let held = state.held.len();
+            for (_, wake) in state.held.drain(..) {
+                let _ = wake.send(None);
+            }
+            let idle = std::mem::take(&mut state.idle);
+            (held, idle)
+        };
+        let dropped = idle.len();
+        for client in &idle {
+            client.reset_transport();
+        }
+        drop(idle);
+        (self.hooks.pausing)();
+        (held, dropped)
+    }
+
+    /// The machine is about to pause and has not resumed since, within
+    /// [`PAUSE_QUIET_BOUND`].
+    fn quiet(state: &State<H>) -> bool {
+        state.pausing.is_some_and(|since| since.elapsed() < PAUSE_QUIET_BOUND)
     }
 }
 
@@ -165,6 +223,7 @@ impl<H: Http + Send + 'static> AutoSessions<H> {
                 held: Vec::new(),
                 next_held: 0,
                 stopping: false,
+                pausing: None,
             }),
             stop,
             hooks,
@@ -198,6 +257,11 @@ impl<H: Http + Send + 'static> AutoSessions<H> {
     /// The machine resumed. The role's [`Resumes`] note does the same.
     pub fn resumed(&self) {
         self.shared.resumed();
+    }
+
+    /// The machine is about to pause; a [`PAUSING_KEY`] line does the same.
+    pub fn pausing(&self) -> (usize, usize) {
+        self.shared.pausing()
     }
 }
 
@@ -267,7 +331,19 @@ fn busy(mut stream: UnixStream) {
 /// One asker: its line, the call, the reply.
 fn answer<H: Http + Send + 'static>(stream: UnixStream, shared: &Arc<Shared<H>>) {
     let stopping = || refusal("vm.agent_stopping", "the Cloud agent is stopping; retry");
-    let call = read_call(&stream);
+    let call = match read_line(&stream) {
+        Ok(Line::Pausing) => {
+            let (held, idle) = shared.pausing();
+            (shared.hooks.log)(&format!(
+                "auto-session: pausing: {held} held wait(s) answered, {idle} idle client(s) dropped"
+            ));
+            let reply = serde_json::json!({ "ok": true, "held": held, "idle": idle });
+            let _ = write_reply(stream, &reply);
+            return;
+        }
+        Ok(Line::Call(call)) => Ok(call),
+        Err(why) => Err(why),
+    };
     let mut reply = if shared.stop.is_set() {
         stopping()
     } else {
@@ -298,6 +374,10 @@ fn held<H: Http + Send + 'static>(shared: &Arc<Shared<H>>, call: &Call) -> Value
     let (tx, rx) = mpsc::channel();
     let id = {
         let mut state = shared.lock();
+        // About to pause: the store's answer would come mid-pause and wake the machine.
+        if Shared::quiet(&state) {
+            return pausing_refusal();
+        }
         if state.held.len() >= MAX_HELD {
             return refusal("busy", "too many assignment waits are in flight; retry");
         }
@@ -315,10 +395,21 @@ fn held<H: Http + Send + 'static>(shared: &Arc<Shared<H>>, call: &Call) -> Value
         Ok(_) => rx.recv().ok().flatten(),
         Err(_) => Some(refusal("busy", "the agent could not start the wait; retry")),
     };
-    shared.lock().held.retain(|(held, _)| *held != id);
+    let pausing = {
+        let mut state = shared.lock();
+        state.held.retain(|(held, _)| *held != id);
+        Shared::quiet(&state)
+    };
     reply.unwrap_or_else(|| {
+        if pausing {
+            return pausing_refusal();
+        }
         refusal("auto.resumed", "the machine resumed or the agent is stopping; ask again")
     })
+}
+
+fn pausing_refusal() -> Value {
+    refusal(PAUSING_CODE, "the machine is about to pause; ask again after it resumed")
 }
 
 /// The reply to `call`, sent as a client of the current bind.
@@ -345,7 +436,10 @@ fn perform<H: Http>(shared: &Shared<H>, call: &Call) -> Value {
     };
     let reply = send(&mut client, call, (shared.hooks.now)());
     let mut state = shared.lock();
-    if state.binds == binds && !state.stopping && state.idle.len() < MAX_IDLE {
+    // A client kept over a pause keeps its connection open, and the far end's close of it
+    // would wake the machine.
+    let keep = !Shared::quiet(&state);
+    if keep && state.binds == binds && !state.stopping && state.idle.len() < MAX_IDLE {
         if state.resumes != resumes {
             client.reset_transport();
         }
@@ -411,9 +505,16 @@ fn drained_to_end(woken: &UnixStream) -> bool {
     }
 }
 
+/// One line on the socket.
+enum Line {
+    Call(Call),
+    /// The machine is about to pause ([`PAUSING_KEY`]).
+    Pausing,
+}
+
 /// The asker's line as a checked call: all of it within [`LINE_WAIT`] and
 /// [`MAX_LINE`].
-fn read_call(stream: &UnixStream) -> Result<Call, String> {
+fn read_line(stream: &UnixStream) -> Result<Line, String> {
     let late = || "the call's line did not come in time".to_owned();
     let deadline = Instant::now() + LINE_WAIT;
     stream.set_nonblocking(false).map_err(|e| e.to_string())?;
@@ -445,8 +546,11 @@ fn read_call(stream: &UnixStream) -> Result<Call, String> {
     let end = end.unwrap_or(line.len());
     let value: Value = serde_json::from_slice(line.get(..end).unwrap_or_default())
         .map_err(|_| "the call is not one JSON line".to_owned())?;
+    if value.get(PAUSING_KEY) == Some(&Value::Bool(true)) {
+        return Ok(Line::Pausing);
+    }
     match value.get(REQUEST_KEY) {
-        Some(call) => Call::from_json(call),
+        Some(call) => Call::from_json(call).map(Line::Call),
         None => Err("this socket answers only auto_session".to_owned()),
     }
 }

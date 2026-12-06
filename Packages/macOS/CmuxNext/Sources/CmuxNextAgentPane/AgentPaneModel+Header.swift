@@ -32,6 +32,18 @@ public struct AgentPaneMoveTarget: Equatable, Sendable {
         return shown == requested
     }
 
+    /// Move to… while Cloud v1 is off (``AgentPaneHandOff/cloudV1Off``): a chat can no longer move to one of the
+    /// first Cloud's machines, so those rows are not offered. This Mac (a chat a move took from here comes back)
+    /// and SSH machines stay. A move to Cloud is the chat's own (Session Info, on the `cloud-v2` harness).
+    public nonisolated static func withoutV1Machines(_ targets: [AgentPaneMoveTarget]) -> [AgentPaneMoveTarget] {
+        withoutV1Machines(targets, off: AgentPaneHandOff.cloudV1Off)
+    }
+
+    /// ``withoutV1Machines(_:)`` for a given `off` (tests name it; the guard is off in a test process).
+    nonisolated static func withoutV1Machines(_ targets: [AgentPaneMoveTarget], off: Bool) -> [AgentPaneMoveTarget] {
+        off ? targets.filter { $0.kind != "cloud" } : targets
+    }
+
     /// Whether the title menu may list Cloud move targets: signed in, with the machine list loaded
     /// for the account signed in now (the App's `CloudService.hasLoadedCurrentMachines`).
     public nonisolated static func offered(signedIn: Bool, loadedCurrent: Bool) -> Bool {
@@ -73,6 +85,9 @@ public struct AgentPaneHeaderHooks {
     /// the name bound at open; returning to the chat clears both name and tone.
     /// `mark`: the harness whose mark the subagent's row draws, nil for the subagent mark.
     public var showsSubagent: @MainActor (_ title: String?, _ tone: Int?, _ keepingTitle: Bool, _ mark: String?) -> Void
+    /// A subagent pane goes back to the chat that opened it: that chat's tab takes focus and this tab
+    /// closes; false when no opening chat tab is open (the page then shows the chat in place).
+    public var backToChat: @MainActor () -> Bool
     /// The subagent this pane shows is in state `facts` (nil: it shows its chat again), for its tab's
     /// hover card and spinner (``SubagentTabTitles/showFacts(_:inTab:)``).
     public var showsSubagentFacts: @MainActor (_ facts: SubagentTabFacts?) -> Void
@@ -134,6 +149,10 @@ public struct AgentPaneHeaderHooks {
     /// Whether the chat is half of a terminal and chat pair, so its "..." offers Switch to Terminal
     /// (`pane.tabState {terminalSwitch: true}`'s `terminalSwitch`, read as the menu opens). None by default.
     public var switchesToTerminal: @MainActor () -> Bool
+    /// Whether a terminal of this app runs the chat's conversation now (`pane.tabState {terminalSwitch: true}`'s
+    /// `terminalRuns`): the chat that follows it takes over through the app, which ends that terminal's agent
+    /// (webviews direct.ts `takeOver`). None by default.
+    public var runsInTerminal: @MainActor () -> Bool = { false }
 
     public init(run: @escaping @MainActor (String, String?) -> Void,
                 toggle: (@MainActor (String, String?) -> Void)? = nil,
@@ -143,6 +162,7 @@ public struct AgentPaneHeaderHooks {
                 openTab: @escaping @MainActor (String, AgentForkDestination) -> Bool = { _, _ in false },
                 openSubagent: @escaping @MainActor (String, String, Bool) -> Bool = { _, _, _ in false },
                 showsSubagent: @escaping @MainActor (String?, Int?, Bool, String?) -> Void = { _, _, _, _ in },
+                backToChat: @escaping @MainActor () -> Bool = { false },
                 showsSubagentFacts: @escaping @MainActor (SubagentTabFacts?) -> Void = { _ in },
                 openProcess: @escaping @MainActor (AgentPaneProcessViewer) -> Bool = { _ in false },
                 newChat: @escaping @MainActor (String) -> Bool = { _ in false },
@@ -167,6 +187,7 @@ public struct AgentPaneHeaderHooks {
         self.openTab = openTab
         self.openSubagent = openSubagent
         self.showsSubagent = showsSubagent
+        self.backToChat = backToChat
         self.showsSubagentFacts = showsSubagentFacts
         self.openProcess = openProcess
         self.newChat = newChat
@@ -322,6 +343,13 @@ extension AgentPaneModel {
                 return AgentPaneReply.failure(code: "unavailable", message: "No customizations menu")
             }
             return AgentPaneReply.success()
+        case .newTabToolbarMenu(let button, let x, let y, let width, let height):
+            guard newTab != nil else { return Self.unsupported("newTab.toolbarMenu") }
+            guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+            guard onNewTabToolbarMenuRect?(button, CGRect(x: x, y: y, width: width, height: height)) == true else {
+                return AgentPaneReply.failure(code: "unavailable", message: "No toolbar menu")
+            }
+            return AgentPaneReply.success()
         case .tabRowToolsOpenMenu(let id, let menuItemID):
             guard tabRow.nativeToolsEnabled else { return AgentPaneReply.success() }
             onTabRowToolMenuRequested?(id, menuItemID)
@@ -335,7 +363,7 @@ extension AgentPaneModel {
             state["moves"] = moves.ids
             state["moveReasons"] = moves.reasons
             state["moveTargets"] = header.moveTargets().map(\.reply)
-            if terminalSwitch { state["terminalSwitch"] = header.switchesToTerminal() }
+            if terminalSwitch { (state["terminalSwitch"], state["terminalRuns"]) = (header.switchesToTerminal(), header.runsInTerminal()) }
             return AgentPaneReply.success(state)
         case .sideChat(let fork, let splitRight):
             return await AgentPaneSideChat.open(fork, splitRight: splitRight, in: self)
@@ -350,13 +378,24 @@ extension AgentPaneModel {
             return AgentPaneReply.success(["opened": header.openSubagent(sessionId, agent, focus)])
         case .subagentShown(let agent, let title, let tone, let facts, let mark):
             // A subagent pane's own page: its tab's name follows what it shows. Not from a New Tab page.
-            guard newTab == nil, let header else {
+            guard newTab == nil else {
+                return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.subagentShown")
+            }
+            // A page built again opens on what this one shows (``shownSubagent``), or on the chat.
+            shownSubagent = agent.flatMap { AgentPaneShownSubagent(subagent: $0, session: sessionId) }
+            guard let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.subagentShown")
             }
             header.showsSubagent(agent == nil ? nil : title, agent == nil ? nil : tone, agent != nil && title == nil, agent == nil ? nil : mark)
             // Its hover card and spinner say the subagent's own state, not its chat's.
             header.showsSubagentFacts(agent == nil ? nil : facts)
             return AgentPaneReply.success()
+        case .subagentBack:
+            // A subagent pane's own page: back to the chat tab that opened it. Not from a New Tab page.
+            guard newTab == nil, let header else {
+                return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.subagentBack")
+            }
+            return AgentPaneReply.success(["back": header.backToChat()])
         case .processTerminal(let call):
             return AgentPaneProcessViewer.open(call, in: self)
         case .chatTab(let chat, let destination):

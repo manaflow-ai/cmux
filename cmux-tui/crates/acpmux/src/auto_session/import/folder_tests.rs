@@ -158,7 +158,129 @@ fn a_plain_folder_handback_never_resurrects_or_overwrites() {
     let Folder::Plain(copy) = folder::read(&cloud, u64::MAX).unwrap() else { panic!("a tar") };
     let cwd = Cwd::Folder { tar: vec![] };
     let placed = place(&laptop, false, &cwd, &copy.tar, &[], "chat-2");
-    // A snapshot of a plain folder cannot say what to delete, so it is not laid over a folder.
-    assert!(placed.is_err(), "a plain folder is blocked, not overlaid");
+    // A snapshot of a plain folder cannot say what to delete, so it is not laid over a folder:
+    // the folder here stays as it is, and the import still succeeds so the chat comes home.
+    assert_eq!(placed, Ok(()), "a plain folder's handback comes home");
     assert_eq!(std::fs::read(laptop.join("keep.txt")).unwrap(), b"keep, edited on the laptop\n");
+    assert_eq!(std::fs::read(laptop.join("gone.txt")).unwrap(), b"gone\n");
+    // The Cloud's copy is beside it, whole: nothing the Cloud did is lost.
+    let aside = root.path().join("laptop.cloud-chat-2");
+    assert_eq!(std::fs::read(aside.join("keep.txt")).unwrap(), b"keep\n");
+    assert!(!aside.join("gone.txt").exists(), "the Cloud deleted gone.txt");
+    let mut names = siblings(&laptop);
+    names.sort();
+    assert_eq!(names, vec!["cloud".to_owned(), "laptop.cloud-chat-2".to_owned()]);
+}
+
+/// A chat stuck "coming back" retries its import with backoff: the retry of the same import
+/// finds the copy it set aside and is done, and leaves no half-made folder behind.
+#[test]
+fn a_plain_folder_handback_retried_is_done_once() {
+    let root = tempfile::tempdir().unwrap();
+    let cloud = root.path().join("cloud");
+    let laptop = root.path().join("laptop");
+    write(&cloud.join("a.txt"), b"a by the cloud\n", 0o644);
+    write(&laptop.join("a.txt"), b"a by the laptop\n", 0o644);
+    let Folder::Plain(copy) = folder::read(&cloud, u64::MAX).unwrap() else { panic!("a tar") };
+    let cwd = Cwd::Folder { tar: vec![] };
+    for _ in 0..3 {
+        assert_eq!(place(&laptop, false, &cwd, &copy.tar, &[], "chat-7-4"), Ok(()));
+    }
+    assert_eq!(std::fs::read(laptop.join("a.txt")).unwrap(), b"a by the laptop\n");
+    let aside = root.path().join("laptop.cloud-chat-7-4");
+    assert_eq!(std::fs::read(aside.join("a.txt")).unwrap(), b"a by the cloud\n");
+    let mut names = siblings(&laptop);
+    names.sort();
+    assert_eq!(names, vec!["cloud".to_owned(), "laptop.cloud-chat-7-4".to_owned()]);
+}
+
+/// A label that would put the Cloud's copy somewhere else than beside the folder is refused,
+/// and nothing is made.
+#[test]
+fn a_label_that_is_no_file_name_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let laptop = root.path().join("laptop");
+    write(&laptop.join("a.txt"), b"a\n", 0o644);
+    let cwd = Cwd::Folder { tar: vec![] };
+    for label in ["../x", "a/b", "-x", ""] {
+        assert!(place(&laptop, false, &cwd, &[], &[], label).is_err(), "{label:?}");
+    }
+    assert!(siblings(&laptop).is_empty());
+}
+
+/// What is beside `dir` in its parent, but `dir` itself.
+fn siblings(dir: &Path) -> Vec<String> {
+    let name = dir.file_name().unwrap();
+    std::fs::read_dir(dir.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|entry| entry != name)
+        .map(|entry| entry.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// The laptop's copy (a local commit and uncommitted work) placed in a new folder at `into`.
+fn arrive_new(from: &Path, into: &Path) -> Result<(), String> {
+    let Folder::Git(copy) = folder::read(from, u64::MAX).unwrap() else { panic!("a git folder") };
+    let cwd = Cwd::Git {
+        remote: copy.remote,
+        branch: copy.branch,
+        base: copy.base,
+        bundle: vec![],
+        patch: vec![],
+    };
+    place(into, true, &cwd, &copy.bundle, &copy.patch, "chat-1")
+}
+
+#[test]
+fn a_new_folder_arrives_whole_with_the_commit_and_the_uncommitted_work() {
+    let rig = rig();
+    write(&rig.laptop.join("local.txt"), b"a local commit\n", 0o644);
+    git(&rig.laptop, &["add", "local.txt"]);
+    git(&rig.laptop, &["commit", "-q", "-m", "local"]);
+    write(&rig.laptop.join("uncommitted.txt"), b"uncommitted\n", 0o644);
+    let head = git(&rig.laptop, &["rev-parse", "HEAD"]);
+    let auto = rig.cloud.parent().unwrap().join("auto");
+    std::fs::create_dir(&auto).unwrap();
+    let into = auto.join("chat-1");
+    arrive_new(&rig.laptop, &into).unwrap();
+    assert_eq!(git(&into, &["rev-parse", "HEAD"]), head);
+    assert_eq!(std::fs::read(into.join("local.txt")).unwrap(), b"a local commit\n");
+    assert_eq!(std::fs::read(into.join("uncommitted.txt")).unwrap(), b"uncommitted\n");
+    // It was laid out under another name and moved here whole: nothing of it is left beside.
+    let left: Vec<_> =
+        siblings(&into).into_iter().filter(|n| n.starts_with(".arriving-")).collect();
+    assert!(left.is_empty(), "a partial folder was left beside the chat's: {left:?}");
+}
+
+#[test]
+fn a_new_folder_that_cannot_be_finished_is_never_there() {
+    let rig = rig();
+    let auto = rig.cloud.parent().unwrap().join("auto");
+    std::fs::create_dir(&auto).unwrap();
+    let into = auto.join("chat-1");
+    // A base no remote has and no bundle: the folder cannot be finished.
+    let cwd = Cwd::Git {
+        remote: rig.cloud.join("no-such-remote").to_string_lossy().into_owned(),
+        branch: "main".into(),
+        base: "0123456789012345678901234567890123456789".into(),
+        bundle: vec![],
+        patch: vec![],
+    };
+    assert!(place(&into, true, &cwd, &[], &[], "chat-1").is_err());
+    assert!(!into.exists(), "a folder that failed is not the chat's");
+    let left: Vec<_> =
+        siblings(&into).into_iter().filter(|n| n.starts_with(".arriving-")).collect();
+    assert!(left.is_empty(), "the partial folder was not removed: {left:?}");
+}
+
+#[test]
+fn a_new_folder_is_never_laid_over_one_with_files() {
+    let root = tempfile::tempdir().unwrap();
+    let into = root.path().join("chat-1");
+    write(&into.join("someone.txt"), b"theirs\n", 0o644);
+    let cwd = Cwd::Folder { tar: vec![] };
+    assert!(place(&into, true, &cwd, &[], &[], "chat-1").is_err());
+    assert_eq!(std::fs::read(into.join("someone.txt")).unwrap(), b"theirs\n");
+    assert_eq!(siblings(&into), Vec::<String>::new());
 }

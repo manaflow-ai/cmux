@@ -2,7 +2,7 @@
 //! (cmuxterm-hq docs/design/remote-spin-up.md, section 2.1).
 //!
 //! Leo, 2026-11-16: "keep improving the usability and experience of the remote product. it should
-//! not take much at all to simply spin shit up".
+//! not take much at all to simply spin stuff up".
 //!
 //! One join underneath: the hub join (`cmux-tui/scripts/machine-join.sh`, served by the hub at
 //! `/v1/machines/join.sh`). The script downloads the build for the far machine's own OS and
@@ -279,6 +279,28 @@ fn shell_safe_origin(origin: &str) -> bool {
         && origin
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'/' | b'.' | b'-' | b'_'))
+}
+
+/// The host name ssh would connect to for `host` (`HOST` or `USER@HOST`): its config's
+/// `HostName` (`ssh -G`, which connects nowhere), so an alias resolves to the real address.
+pub fn ssh_hostname(program: &str, host: &str) -> Option<String> {
+    if !valid_host(host) {
+        return None;
+    }
+    let out = cmux_process::Command::new(program)
+        .args(["-G", "--", host])
+        .stdin(cmux_process::Stdio::null())
+        .output()
+        .ok()?;
+    hostname_of(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `hostname` in `ssh -G` output.
+pub(crate) fn hostname_of(config: &str) -> Option<String> {
+    config
+        .lines()
+        .find_map(|line| line.strip_prefix("hostname ").map(str::trim).map(str::to_owned))
+        .filter(|name| !name.is_empty() && valid_host(name))
 }
 
 /// The login ssh would use for `host` (`ssh -G`, which reads the config and connects nowhere).
@@ -1139,6 +1161,6 @@ pub async fn join_as(
 #[path = "ssh_join_ledger.rs"]
 pub mod ledger;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "ssh_join_tests.rs"]
 mod tests;

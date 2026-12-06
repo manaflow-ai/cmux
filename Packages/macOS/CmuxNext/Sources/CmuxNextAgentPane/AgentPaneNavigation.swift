@@ -55,6 +55,7 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
         AgentPaneLaunchTimings.shared.mark("agent_pane.page_loaded")
+        view?.model.pageStamps.mark("page_loaded")
         AgentPaneView.finishWarmup()
         let pid = PageTermination.webContentPid(of: webView)
         if pid != 0 { view?.knownWebContentPid = pid }
@@ -68,7 +69,6 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
         view?.applyShortcuts()
         view?.applyPreviewFeatures()
         view?.applyLiveTree()
-        if let view { AgentPaneSessionStatus.push(to: view) }
         if let view { AgentPaneSuggestedTasks.shared.push(to: view) }
         view?.replayExperiments()
         view?.applyEditedFiles()

@@ -232,6 +232,42 @@ async fn a_full_access_claude_start_spawns_in_its_mode_and_sends_no_set_mode() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A Claude Code profile that passes `--dangerously-skip-permissions` (`claude-sr2`) pins its mode,
+/// so acpmux sets no start mode over it; its chat was still spawned with `--permission-mode auto`
+/// and ran in Auto, though the composer named Bypass permissions. It starts in Bypass permissions,
+/// under every start level, and the person can still pick another mode in it.
+#[tokio::test]
+async fn a_skip_flag_profile_chat_starts_in_bypass_permissions() {
+    for level in ["fullAccess", "standard"] {
+        let dir = home(&format!("skip-flag-{level}"), json!({"defaultPermissionMode": level}));
+        let mut config: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("config.json")).unwrap()).unwrap();
+        config["harnesses"]["sr2"] = json!({"argv": ["python3", FAKE_CLAUDE,
+            "--dangerously-skip-permissions"], "kind": "claude-stdio"});
+        std::fs::write(dir.join("config.json"), serde_json::to_vec_pretty(&config).unwrap())
+            .unwrap();
+        let daemon = hub(&dir);
+        let mut app = Client::app(&daemon).await;
+        // acpmux sets none over the pin (the composer names the profile's own mode).
+        let answer = start_mode(&mut app, &dir, "sr2").await;
+        assert_eq!(answer["modeId"], Value::Null, "{level}: {answer}");
+        let (id, mode) = app.chat(&dir, "sr2").await;
+        assert_eq!(mode, "bypassPermissions", "{level}");
+        let r = app
+            .call(
+                "session/prompt",
+                json!({"sessionId": id, "prompt": [{"type": "text", "text": "hi"}]}),
+            )
+            .await;
+        assert!(r.get("error").is_none(), "{level}: {r}");
+        assert_eq!(app.mode(&id).await, "bypassPermissions", "{level}");
+        let r = app.call("session/set_mode", json!({"sessionId": id, "modeId": "auto"})).await;
+        assert!(r.get("error").is_none(), "{level}: {r}");
+        assert_eq!(app.mode(&id).await, "auto", "{level}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// A mode picked in a chat holds for that chat only: new chats, on every
 /// harness and after a restart, start in the default (Leo 2026-10-21: "the
 /// default for new chats != whatever u just temp set in an existing running
@@ -1485,6 +1521,11 @@ async fn a_repeated_read_and_command_are_stubbed_and_counted_on_the_turn_result(
     if std::env::var("ACPMUX_HM_DEDUPE").is_ok_and(|v| v == "0") {
         return;
     }
+    // Off by default (Leo, 2026-11-26: "only do it for our personal fleet situation"): this test
+    // turns it on the way a daemon's environment does. Another test that sees it on meanwhile
+    // allows a dedupe callback.
+    // SAFETY: only this test writes the variable; the others read it through `enabled`.
+    unsafe { std::env::set_var("ACPMUX_HM_DEDUPE", "1") };
     let dir = home("hm-dedupe", json!({"defaultPermissionMode": "fullAccess"}));
     let log = dir.join("auto.log");
     let daemon = hub_with(&dir, |cfg| {
@@ -1879,6 +1920,8 @@ async fn harnesses_report_the_startup_probes_choices_before_any_chat() {
         .filter_map(|m| m["id"].as_str())
         .collect();
     assert_eq!(ids, ["normal", "strict"], "the probe's answer, with no chat yet: {reported}");
+    // The mode the agent starts a chat in when acpmux sets none: the probe's `currentModeId`.
+    assert_eq!(reported["startModeId"], "normal", "{reported}");
     let model = reported["configOptions"]
         .as_array()
         .unwrap()

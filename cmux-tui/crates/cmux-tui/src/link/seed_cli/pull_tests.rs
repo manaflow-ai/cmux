@@ -1,4 +1,7 @@
-use super::{Kept, Record, Route, SeedBase, SeedError, base_of, route};
+use super::{
+    Base, Kept, PARTIAL_FOLDER, Record, Route, SeedBase, SeedError, base_of, deferred,
+    partial_refusal, route,
+};
 
 #[test]
 fn only_a_folder_with_no_seed_falls_back_to_the_copy() {
@@ -39,6 +42,7 @@ fn seed(machine: Option<&str>) -> Record {
         stash_known: true,
         filling: None,
         hop: None,
+        snapshot: None,
     }
 }
 
@@ -56,4 +60,28 @@ fn the_record_is_the_base_only_for_a_seed_to_the_same_machine() {
         let error = base_of(kept.as_ref(), Some("m")).unwrap_err();
         assert_eq!(error.code, "seed.no_previous", "{why}");
     }
+}
+
+/// Bring Back's first pass leaves a projected folder to the frozen pass, which frees the
+/// projection only once its edits landed here: a Retry finds it again.
+#[test]
+fn the_first_pass_leaves_a_projected_folder_to_the_frozen_pass() {
+    let line = deferred(&Base::RecordOrCopy, || true).expect("a projected folder waits");
+    assert_eq!(line["ok"], true);
+    assert_eq!(line["deferred"], true);
+    assert_eq!(line["mode"], "projection");
+    assert!(
+        deferred(&Base::RecordOrCopy, || false).is_none(),
+        "a seeded or copied folder pulls now"
+    );
+    assert!(deferred(&Base::Record, || panic!("only --or-copy asks")).is_none());
+}
+
+/// RFD 0206: Bring Back Local refuses a partial folder, naming the next step and why.
+#[test]
+fn a_partial_folder_is_refused_with_its_next_step() {
+    let error = partial_refusal("source_missing");
+    assert_eq!(error.code, PARTIAL_FOLDER);
+    assert!(error.message.contains("source_missing"), "{}", error.message);
+    assert!(error.message.contains("Start a chat there again"), "{}", error.message);
 }

@@ -51,15 +51,25 @@ struct SidebarActions: OptionSet {
 
 /// v1.1: a context-menu item that runs a closure (for `menuItemsFor`).
 final class SidebarMenuItem: NSMenuItem {
-    private let handler: () -> Void
-    init(title: String, image: NSImage? = nil, handler: @escaping () -> Void) {
+    private var handler: (() -> Void)?
+    /// cmux: Convenience, so the item keeps NSMenuItem's designated initializers: AppKit's copy of the item (or of its
+    /// menu) sends -init to this class, and with an own designated init that traps (manaflow-ai/cmux#72444).
+    convenience init(title: String, image: NSImage? = nil, handler: @escaping () -> Void) {
+        self.init(title: title, action: #selector(SidebarMenuItem.run), keyEquivalent: "")
         self.handler = handler
-        super.init(title: title, action: #selector(run), keyEquivalent: "")
         self.image = image
         target = self
     }
-    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-    @objc private func run() { handler() }
+    /// cmux: a copy runs the same handler, targeting itself.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = super.copy(with: zone)
+        if let item = copy as? SidebarMenuItem {
+            item.handler = handler
+            if target === self { item.target = item }
+        }
+        return copy
+    }
+    @objc private func run() { handler?() }
 }
 
 /// v1.1: one row of a host's extra search section.
@@ -377,13 +387,25 @@ struct SidebarMetrics: Equatable {
     /// cmux: the width a tile's name is fitted to (`SidebarDraw.tileNameKeyWidth`): the selection's, so a selected
     /// name stays 2 pt inside it.
     var tileNameWidth: CGFloat { compact ? tileWidth : tileSelection.width + 4 }
-    func tileRect(_ i: Int) -> CGRect {
+    /// cmux: tile `i` of a grid of `count`. A last row with fewer tiles than columns is centred in the list (Messages'
+    /// pinned grid; the user, 2026-11-25: one pinned Chief sat in the left column), so a resize keeps it centred.
+    func tileRect(_ i: Int, count: Int) -> CGRect {
         let cols = columns
         let r = i / cols, c = i % cols
         let tw = tileWidth
-        let used = tw * CGFloat(cols)
-        let x0 = ((width - used) / 2).rounded()
+        let inRow = max(1, min(cols, count - r * cols))
+        let x0 = ((width - tw * CGFloat(inRow)) / 2).rounded()
         return CGRect(x: x0 + CGFloat(c) * tw, y: CGFloat(r) * tileHeight, width: tw, height: tileHeight)
+    }
+    /// cmux: the slot under `p` in a grid of `count` (`tileRect(_:count:)`'s layout), clamped to the grid.
+    func tileSlot(at p: CGPoint, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        let cols = columns, rows = (count + cols - 1) / cols
+        // no trap on NaN (a zero tile size) or a huge position
+        let r = min(rows - 1, max(0, CrashGuard.int(p.y / tileHeight, in: CrashGuard.rowRange)))
+        let inRow = min(cols, count - r * cols)
+        let c = min(inRow - 1, max(0, CrashGuard.int((p.x - tileRect(r * cols, count: count).minX) / tileWidth, in: CrashGuard.rowRange)))
+        return r * cols + c
     }
 }
 

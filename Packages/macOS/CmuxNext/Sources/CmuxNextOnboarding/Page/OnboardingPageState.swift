@@ -311,6 +311,8 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
         let walk: [String: JSONValue]
         /// `experiments.introWalk`: the four screens; false: today's one screen.
         let introWalk: Bool
+        /// `experiments.setupShelf`: the setups shelf (Try, Keep, Revert); false: no shelf.
+        var setupShelf = false
         let loaded: Bool
 
         func encode(to encoder: any Encoder) throws {
@@ -327,11 +329,12 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
             try c.encode(chatsRunIn, forKey: .chatsRunIn)
             try c.encode(walk, forKey: .walk)
             try c.encode(introWalk, forKey: .introWalk)
+            try c.encode(setupShelf, forKey: .setupShelf)
             try c.encode(loaded, forKey: .loaded)
         }
 
         private enum Keys: String, CodingKey {
-            case workStyle, density, densities, background, backgrounds, opacity, opacitySet, material, materials, chatsRunIn, walk, introWalk, loaded
+            case workStyle, density, densities, background, backgrounds, opacity, opacitySet, material, materials, chatsRunIn, walk, introWalk, setupShelf, loaded
         }
     }
 
@@ -391,7 +394,7 @@ extension OnboardingPageState {
                            opacity: model.shownOpacity.map { ($0 * 100).rounded() / 100 }, opacitySet: choices.opacity != nil,
                            material: choices.material?.rawValue, materials: FirstRunMaterial.allCases.map(\.rawValue),
                            chatsRunIn: choices.chatsRunIn.rawValue,
-                           walk: model.walk, introWalk: model.introWalk, loaded: model.loaded)
+                           walk: model.walk, introWalk: model.introWalk, setupShelf: model.setupShelf, loaded: model.loaded)
     }
 
     /// The footer's quiet button: Skip Importing over the Keychain explainer.
@@ -441,22 +444,29 @@ extension OnboardingPageState {
     }
 
     @MainActor
-    private static func importer(_ model: ImportStepModel, _ images: OnboardingPageImages) -> Importer {
+    static func importer(_ model: ImportStepModel, _ images: OnboardingPageImages, installedBrowsersOnly: Bool = false) -> Importer {
         let apps = Dictionary(model.sources.map { ($0.browser, $0.appURL) }, uniquingKeysWith: { first, _ in first })
         let blocked = Set(model.sources.filter(\.needsFullDiskAccess).map(\.browser))
-        var rows: [ImportRow] = model.profiles.map { profile in
+        let resolvedAppURL: (ImportBrowser) -> URL? = { browser in
+            images.installedBrowserURL(browser, appURL: apps[browser] ?? nil)
+        }
+        let includeBrowser: (ImportBrowser) -> Bool = { browser in
+            guard installedBrowsersOnly else { return true }
+            return browser.listsForBookmarks && !browser.isFoundOnDisk && resolvedAppURL(browser) != nil
+        }
+        var rows: [ImportRow] = model.profiles.filter { includeBrowser($0.browser) }.map { profile in
             let showsProfile = !(profile.directoryName.isEmpty || profile.browser.family == .safari || profile.browser.family.isPrivateStore)
             return ImportRow(kind: "profile", id: profile.id, browserName: profile.browser.displayName,
                              profileName: showsProfile ? profile.displayName : nil,
-                             icon: images.browser(profile.browser, appURL: apps[profile.browser] ?? nil),
+                             icon: images.browser(profile.browser, appURL: resolvedAppURL(profile.browser)),
                              avatar: profile.avatar.flatMap(images.avatar),
                              needsFullDiskAccess: blocked.contains(profile.browser) || profile.needsFullDiskAccess,
                              checked: model.isSelected(profile), state: rowState(model.rowState(profile)),
                              target: model.target(profile))
         }
-        rows += model.awaitingAccess.map { browser in
+        rows += model.awaitingAccess.filter(includeBrowser).map { browser in
             ImportRow(kind: "awaiting", browser: browser.rawValue, browserName: browser.displayName,
-                      icon: images.browser(browser, appURL: nil))
+                      icon: images.browser(browser, appURL: resolvedAppURL(browser)))
         }
         return Importer(phase: phase(model.phase), failure: failure(model.phase), rows: rows, editable: model.canEditSelection,
                         targetChoices: model.targetChoices.map { Target(id: $0.id, name: $0.name) },

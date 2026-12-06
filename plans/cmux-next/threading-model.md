@@ -154,6 +154,18 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
 
 - Disk writes: `com.cmuxterm.app.next.coalescing-file-writer` (CoalescingFileWriter: one utility queue per writer, newest bytes per path, pending bytes bounded, flushed at quit)
 - Main and frame: `cmux-next main-thread watchdog`, `cmux-next quit deadline`, `cmux-next crash deadline`
+- Hang reports: `com.cmuxterm.app.next.hang-resolve` (HangReportCollector's stack resolution, utility, serial:
+  started by a user-data-or source the main thread signals at a sampled stall's end, no allocation on main; it
+  blocks on nothing but dyld reads; at most 16 samples wait, more are dropped)
+- Flight recorder (DEBUG and bench builds): `com.cmuxterm.app.next.perf-recorder` (PerfStore, utility, serial: takes
+  the recorder's ring a second after its first record or at half full and appends jsonl to the launch's file under
+  ~/Library/Logs/<bundle id>/perf; it blocks only on those file writes, never the main thread, which only queues a
+  take once per batch; the ring is fixed (16,384 records), so a slow disk loses the oldest records, never memory;
+  `debug.perf` waits on this queue off the main thread)
+- Live-resize step log (only while a `log stream` client reads it): `com.cmuxterm.next.live-resize-log`
+  (ResizeStepLines, utility, serial: writes the step log's debug lines in order; it blocks only on the logging
+  daemon's writes, never the main thread, which only queues a line's fields under a lock held for an append or the
+  writer's O(1) batch swap; at most 8,192 lines wait to be taken, more are dropped and counted in a `log_dropped` line)
 - Daemon: `cmux-tui reader <path>`, `com.cmuxterm.next.daemon.write`, `com.cmuxterm.next.daemon.slow-log`, `com.cmuxterm.next.daemon.path.<machine>`,
   `com.cmuxterm.next.daemon.exit.<pid>`, `com.cmuxterm.next.retry-wake`, `com.cmuxterm.next.process-progress`
 - Control: `com.cmuxterm.next.control.accept`, `com.cmuxterm.next.control.<id>`
@@ -161,6 +173,8 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   the bundled `cmux cloud hands` child's stdin, user-initiated, serial: its pipe writes block only it and keep
   their order; a few small lines per answer, level change or token ask, so no back-pressure; a write to an
   engine that exited fails with EPIPE (no SIGPIPE) and the engine is started again; HandsEngine)
+- Cloud event socket: `com.cmuxterm.next.cloud.wire.path` (CloudMachineWire's `NWPathMonitor` updates, utility,
+  serial: it blocks on nothing and hops each usable path change to the main actor; one per started wire)
 - Terminal: `com.cmuxterm.next.terminal.output`, `com.cmuxterm.next.localpty.read`, `com.cmuxterm.next.localpty.write`
 - Settings and files: `com.cmuxterm.next.settings.watcher`, `cmux.files.fsevents`, `cmux.files.tree-fsevents`,
   `com.cmuxterm.home.cache` (the `HomeCache` actor's executor, user-initiated: its file writes block this queue,
@@ -241,7 +255,8 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   each process that posts key and mouse events, read once per process with `sysctl(KERN_PROC_PID)`/`proc_pidpath`, user-initiated,
   serial; it also runs that process's exit watch, which removes the entry. The key path only reads the table, never
   a system call; one item per new posting process, so no back-pressure)
-- Diagnostics: `cmux-next.hang-episodes`, `cmux-next.hang-episodes.symbols`, `com.cmuxterm.app.next.run-marker`,
+- Diagnostics: `cmux-next.starvation-reports` (MainThreadWatchdog, serial utility queue for starvation-probe bookkeeping;
+  the timer skips new probes until the outstanding answer has been recorded), `cmux-next.hang-episodes`, `cmux-next.hang-episodes.symbols`, `com.cmuxterm.app.next.run-marker`,
   `com.cmuxterm.app.next.crash-forwarder`, `com.cmuxterm.app.next.owner-panic-forwarder`,
   `com.cmuxterm.next.typing-probe`, `com.cmuxterm.app.next.blocking-drain`, `com.cmux.host-pressure`,
   `debug.window_record`, `debug.motion.trace` (a `debug.motion` `trace_stop`/`trace_read` with `path`: the report's JSON serialization and file
@@ -259,7 +274,9 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   is read on `com.cmuxterm.app.next.run-marker` when the run marker is written). v229 (2026-10-30): the busy watchdog's
   window end on main stalled it 1,261 ms in `proc_pidinfo`.
 - Launch and misc: `cmux-next resource bundle warm-up`, `cmux-next launch warm-up`, `cmux.updates.network`,
-  `cmux.home.fixture.video`
+  `cmux.home.fixture.video`, `com.cmux.onboarding.audio` (`OnboardingSoundEngine`, user-initiated, serial: brings up
+  and tears down `AVAudioEngine` and adjusts mixer volume off the main thread while immersive onboarding is open;
+  one engine lifecycle at a time, so no back-pressure)
 - Unnamed today (base debt; name and list them when you touch them): the URLSession delegate
   `OperationQueue`s in AcpmuxPaneSocket.swift, AgentChatPullRequestReader.swift,
   URLSessionChromiumRuntimeDownloader.swift and HomePromisedFiles.swift, and WebKitSetupGate.swift's

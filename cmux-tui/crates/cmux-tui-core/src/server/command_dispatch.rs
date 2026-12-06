@@ -31,7 +31,7 @@ pub(super) fn handle_command_with_cancellation(
     // `terminal-public-ids-v1` (W5-P): only a client that declared it gets the
     // public ids; a released SDK rejects the unknown fields.
     let public_ids = cmd.names_a_terminal_view()
-        && mux.control_clients.supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
+        && mux.control_clients().supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
     let pruned = cmd.prunes_its_own_reply();
     let mut result = dispatch_command(mux, client, cmd, writer, cancellation);
     if public_ids && let Ok(reply) = &mut result {
@@ -66,6 +66,9 @@ fn dispatch_command(
         cmd @ (Command::UrlOpenSubscribe { .. }
         | Command::UrlOpenClaim { .. }
         | Command::UrlOpenResult { .. }) => url_open::handle(mux, client, cmd, writer),
+        Command::OfferLinkToPhone { terminal_id, url } => {
+            phone_link::offer(mux, client, &terminal_id, &url)
+        }
         cmd @ (Command::TerminalClipboardSubscribe { .. }
         | Command::TerminalClipboardReply { .. }) => {
             clipboard_read::handle(mux, client, cmd, writer)
@@ -113,8 +116,14 @@ fn dispatch_command(
         command @ (Command::SetTerminalCommandHistory(_)
         | Command::ListTerminalCommands(_)
         | Command::DeleteTerminalCommands(_)) => command_history::handle(mux, client, command),
-        Command::ServerStats { include } => cmd_server::server_stats(mux, client, include),
+        Command::ServerStats { include, .. } => cmd_server::server_stats(mux, client, include),
         Command::ProcessCensus => cmd_server::process_census(mux, client),
+        Command::LiveAuto(crate::live_auto::Params { op, worktree }) => {
+            if !mux.control_clients().is_unix(client) {
+                anyhow::bail!("live-auto requires a trusted local connection");
+            }
+            crate::live_auto::command(&op, worktree.as_deref())
+        }
         Command::BrowserHostProvider => cmd_browser::browser_host_provider(mux, client),
         Command::RemoteHostStatus => remote_host_command::status(mux, client),
         Command::RemoteHostCall { method, params } => {
@@ -137,8 +146,8 @@ fn dispatch_command(
         Command::DeviceSetup { device, verb, allow_agents, dry_run } => {
             device_setup_command::handle(mux, client, writer, device, &verb, allow_agents, dry_run)
         }
-        Command::Identify { machine_metadata, revisions } => {
-            cmd_server::identify(mux, machine_metadata, revisions)
+        Command::Identify { machine_metadata, revisions, .. } => {
+            identify_reply::identify(mux, machine_metadata, revisions)
         }
         Command::ShutdownDaemon {
             pid,
@@ -399,6 +408,9 @@ fn dispatch_command(
         Command::TerminalCommandContext { surface, intent } => {
             cmd_terminals::terminal_command_context(mux, surface, intent)
         }
+        Command::ProgramResumeRecords { terminal_id } => {
+            cmd_terminals::program_resume_records(mux, terminal_id)
+        }
         Command::TerminalResumeCommand { surface, terminal_id, command } => {
             cmd_terminals::terminal_resume_command(mux, surface, terminal_id, command)
         }
@@ -542,17 +554,19 @@ fn dispatch_command(
         Command::SetRatio { pane, dir, ratio } => {
             cmd_panes::set_ratio(mux, actor, pane, dir, ratio)
         }
-        Command::SetSplitRatio { split, ratio, transaction } => {
-            cmd_panes::set_split_ratio(mux, client, actor, split, ratio, transaction)
+        cmd @ (Command::SetSplitRatio { .. }
+        | Command::SetViewportPaneWidth { .. }
+        | Command::SetLayoutSizes { .. }
+        | Command::MoveTabToSplit { .. }
+        | Command::MoveTabGroupToSplit { .. }
+        | Command::CloseTabGroup { .. }
+        | Command::CloseSurface { .. }
+        | Command::CloseTabs { .. }
+        | Command::ClosePane { .. }) => {
+            command_dispatch_layout::dispatch(mux, client, actor, writer, cmd)
         }
         Command::SetDividerVisible { split, visible, transaction } => {
             cmd_panes::set_divider_visible(mux, actor, split, visible, transaction)
-        }
-        Command::SetViewportPaneWidth { pane, width, transaction } => {
-            cmd_panes::set_viewport_pane_width(mux, client, actor, pane, width, transaction)
-        }
-        Command::SetLayoutSizes { values, transaction } => {
-            cmd_panes::set_layout_sizes(mux, client, actor, values, transaction)
         }
         Command::SetColumnDock { pane, dock, edge, mode, role, permanent, pinned, transaction } => {
             cmd_panes::set_column_dock(
@@ -594,25 +608,6 @@ fn dispatch_command(
         Command::MoveTabToWorkspace { surface, workspace, transaction } => {
             cmd_tabs::move_tab_to_workspace(mux, actor, surface, workspace, transaction)
         }
-        Command::MoveTabToSplit {
-            surface,
-            pane,
-            edge,
-            ratio,
-            respawn,
-            keep_focus,
-            transaction,
-        } => cmd_tabs::move_tab_to_split(
-            mux,
-            client,
-            surface,
-            pane,
-            edge,
-            ratio,
-            respawn,
-            keep_focus,
-            transaction,
-        ),
         Command::MoveTabToColumn(params) => cmd_tabs::move_tab_to_column(mux, client, params),
         Command::NewRow(params) => cmd_panes::new_row(mux, client, params),
         Command::SetRowHeights(params) => cmd_panes::set_row_heights(mux, client, params),
@@ -651,9 +646,6 @@ fn dispatch_command(
         Command::MoveTabGroup { group, pane, index, transaction } => {
             cmd_tabs::move_tab_group(mux, actor, group, pane, index, transaction)
         }
-        Command::MoveTabGroupToSplit { group, pane, edge, ratio, transaction } => {
-            cmd_tabs::move_tab_group_to_split(mux, actor, group, pane, edge, ratio, transaction)
-        }
         Command::MoveTabGroupToColumn { group, pane, screen, after_column, width, transaction } => {
             cmd_tabs::move_tab_group_to_column(
                 mux,
@@ -677,9 +669,6 @@ fn dispatch_command(
             )
         }
         Command::UngroupTabGroup { group } => cmd_tabs::ungroup_tab_group(mux, actor, group),
-        Command::CloseTabGroup { group, end_terminals } => {
-            cmd_tabs::close_tab_group(mux, actor, group, end_terminals)
-        }
         Command::ListSavedTabGroups => cmd_tabs::list_saved_tab_groups(mux),
         Command::SaveTabGroup { group } => cmd_tabs::save_tab_group(mux, actor, group),
         Command::UnsaveTabGroup { group } => cmd_tabs::unsave_tab_group(mux, actor, group),
@@ -692,6 +681,9 @@ fn dispatch_command(
         Command::AckTabNotifications { surface } => cmd_tabs::ack_tab_notifications(mux, surface),
         Command::ListNotifications { limit, stats } => {
             cmd_frontend::list_notifications(mux, limit, stats)
+        }
+        Command::RecordNotificationDelivery { notification, desktop, reason } => {
+            cmd_frontend::record_notification_delivery(mux, notification, desktop, reason)
         }
         Command::SetTabPinned { surface, pinned } => {
             cmd_tabs::set_tab_pinned(mux, actor, surface, pinned)
@@ -707,6 +699,7 @@ fn dispatch_command(
             title,
             pinned,
             marked_unread,
+            keep_awake,
             mutation,
         } => cmd_workspaces::set_workspace_metadata(
             mux,
@@ -718,6 +711,7 @@ fn dispatch_command(
             title,
             pinned,
             marked_unread,
+            keep_awake,
             mutation,
         ),
         Command::ListPersonal => cmd_profiles::list_personal(mux),
@@ -771,6 +765,7 @@ fn dispatch_command(
         Command::CloudRequestsList(_) => cloud_conversations::requests_list(mux, client),
         Command::CloudSelfhostInfo(_) => cloud_conversations::selfhost_info(mux, client),
         Command::CloudEnvironment(params) => cloud_conversations::environment(mux, client, params),
+        Command::VaultEnv(params) => cloud_conversations::vault_env(mux, client, params),
         Command::CloudConversationSnapshot(params) => {
             cloud_conversations::snapshot(mux, client, params)
         }
@@ -955,21 +950,6 @@ fn dispatch_command(
             palette,
             complete,
         ),
-        Command::CloseSurface { surface } => cmd_tabs::close_surface(mux, actor, surface),
-        Command::CloseTabs { surfaces, end_terminals, transaction, reason, mutation } => {
-            cmd_tabs::close_tabs(
-                mux,
-                client,
-                surfaces,
-                end_terminals,
-                transaction,
-                reason,
-                mutation,
-            )
-        }
-        Command::ClosePane { pane, end_terminals } => {
-            cmd_panes::close_pane(mux, actor, pane, end_terminals)
-        }
         Command::CloseScreen { screen, end_terminals } => {
             cmd_screens::close_screen(mux, actor, screen, end_terminals)
         }
@@ -1016,6 +996,7 @@ fn dispatch_command(
             cmd_sizing::resize_surface(mux, client, surface, cols, rows)
         }
         Command::ResizeAttachedView { surface, lease, view, identity, cols, rows } => {
+            input_qos::note_view_resize();
             cmd_sizing::resize_attached_view(
                 mux, client, surface, lease, view, identity, cols, rows,
             )

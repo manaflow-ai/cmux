@@ -8,10 +8,11 @@
 #                  and the DMG's digest. One still running when those checks end is stopped (one-job.sh
 #                  deltas-join): no process outlives its step into the secrets.
 #   (no argument)  "Generate Sparkle appcasts (nightly)", BEFORE the feed is written. With
-#                  NIGHTLY_NEXT_DELTAS_AFTER_FEED=true (nightly-next-one) it writes the item full-only and ends;
+#                  NIGHTLY_NEXT_DELTAS_AFTER_FEED=true (nightly-next-one) it signs a finished prebuild's deltas
+#                  into the item (the release push fires on this first write), or else writes it full-only;
 #                  without it (the split jobs) it builds the deltas here, as before.
 #   after-feed     "Build the nightly-next deltas after the feed" (nightly-next-one), AFTER the feed is live: the
-#                  deltas and an item that carries them go to nightly-deltas/, which
+#                  deltas (none when the feed's item already lists one) and an item that carries them go to nightly-deltas/, which
 #                  republish-deltas-upload-next-appcasts.sh uploads and merges into the live item, only while
 #                  this build is still the feed's newest (write-feed --same-build is the compare-and-swap).
 # Both keyed modes take the prebuild's bases and deltas when `done` names this build and DMG, so only the signing
@@ -45,7 +46,7 @@
 # as every nightly signing step does (tests/test_nightly_sparkle_key.sh), never from a SPARKLE_PRIVATE_KEY handed in.
 set -euo pipefail
 mode="${1:-publication}"
-case "$mode" in publication|prebuild|after-feed) ;; *) echo "usage: appcast-with-nearest-deltas.sh [prebuild|after-feed]" >&2; exit 2 ;; esac
+case "$mode" in publication|prebuild|bases|after-feed) ;; *) echo "usage: appcast-with-nearest-deltas.sh [prebuild|bases|after-feed]" >&2; exit 2 ;; esac
 delta_dir=.
 : "${NIGHTLY_DMG_IMMUTABLE:?}" "${NIGHTLY_APPCAST:?}" "${CHANNEL_RELEASE_TAG:?}" "${CHANNEL_DMG_PREFIX:?}"
 : "${NIGHTLY_VARIANT:?}" "${NIGHTLY_BUILD:?}" "${NIGHTLY_NEXT_FEED_BASE:?}"
@@ -61,15 +62,40 @@ cache_dir="${NIGHTLY_NEXT_DMG_CACHE:-${HOME:-/nonexistent}/.cmux-nightly-next-dm
 dmg_cache_keep="${NIGHTLY_NEXT_DMG_CACHE_KEEP:-4}"
 this_build() { echo "$NIGHTLY_BUILD $(shasum -a 256 "$NIGHTLY_DMG_IMMUTABLE" | awk '{print $1}')"; }
 
+# The earlier builds' DMGs do not depend on this build's notarization, so `bases` fetches them while the
+# notary works (nightly-next-one's "Start the nearest bases and the notes fetch"); `prebuild` then takes them
+# and only builds the deltas from the finished DMG.
+early_bases="${prebuilt}.bases"
+fetch_bases() {
+  python3 "$here/nightly_next_previous_dmgs.py" --feed-url "${NIGHTLY_NEXT_FEED_BASE%/}/${NIGHTLY_APPCAST}" \
+    --base "$NIGHTLY_NEXT_FEED_BASE" --prefix "$CHANNEL_DMG_PREFIX" --variant "$NIGHTLY_VARIANT" \
+    --build "$NIGHTLY_BUILD" --count "$NEAREST_BASES" --cache-dir "$cache_dir" --out "$1"
+  if [ -n "${NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY:-}" ]; then
+    bash "$here/drop-previous-nightlies-with-other-sparkle-key.sh" "$1" "$NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY"
+  fi
+}
+
+if [ "${1:-}" = bases ]; then
+  [ -z "${SPARKLE_PRIVATE_KEY:-}" ] || { echo "error: the bases fetch runs with no Sparkle key" >&2; exit 1; }
+  rm -rf "$early_bases"
+  mkdir -p "$early_bases/bases"
+  fetch_bases "$early_bases/bases"
+  : > "$early_bases/ready"
+  echo "bases: $(find "$early_bases/bases" -maxdepth 1 -name '*.dmg' | wc -l | tr -d ' ') base(s) fetched in $((SECONDS - started)) s"
+  exit 0
+fi
+
 if [ "${1:-}" = prebuild ]; then
   [ -z "${SPARKLE_PRIVATE_KEY:-}" ] || { echo "error: the prebuild runs with no Sparkle key" >&2; exit 1; }
   rm -rf "$prebuilt"
-  mkdir -p "$prebuilt/bases" "$prebuilt/deltas"
-  python3 "$here/nightly_next_previous_dmgs.py" --feed-url "${NIGHTLY_NEXT_FEED_BASE%/}/${NIGHTLY_APPCAST}" \
-    --base "$NIGHTLY_NEXT_FEED_BASE" --prefix "$CHANNEL_DMG_PREFIX" --variant "$NIGHTLY_VARIANT" \
-    --build "$NIGHTLY_BUILD" --count "$NEAREST_BASES" --cache-dir "$cache_dir" --out "$prebuilt/bases"
-  if [ -n "${NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY:-}" ]; then
-    bash "$here/drop-previous-nightlies-with-other-sparkle-key.sh" "$prebuilt/bases" "$NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY"
+  mkdir -p "$prebuilt/deltas"
+  if [ -f "$early_bases/ready" ]; then
+    mv "$early_bases/bases" "$prebuilt/bases"
+    rm -rf "$early_bases"
+  else
+    rm -rf "$early_bases"
+    mkdir -p "$prebuilt/bases"
+    fetch_bases "$prebuilt/bases"
   fi
   bases="$(find "$prebuilt/bases" -maxdepth 1 -name '*.dmg' | wc -l | tr -d ' ')"
   echo "prebuild: $bases base(s) fetched in $((SECONDS - started)) s"
@@ -96,7 +122,11 @@ full_only() {
   fi
 }
 
-if [ "$mode" = publication ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ]; then
+# With a finished prebuild the item goes out with its deltas (only the signing is left, ~26 s): the release
+# push fires on the feed's first write, so a delta added after the feed never reaches a pushed Mac
+# (ask-1f1e9b8ec5). Without one, full-only, and the deltas follow the feed.
+if [ "$mode" = publication ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ] \
+    && ! { [ -f "$prebuilt/done" ] && [ "$(cat "$prebuilt/done")" = "$(this_build)" ]; }; then
   echo "Publishing $NIGHTLY_BUILD full-only; its deltas follow the feed (after-feed mode)"
   full_only
   echo "nightly-next deltas: after the feed; item written full-only in ${SECONDS}s" >> "$summary"
@@ -113,6 +143,13 @@ if [ "$mode" = after-feed ]; then
       --build "$NIGHTLY_BUILD"; then
     echo "::notice::a newer build is on the feed (or it is unreadable); build $NIGHTLY_BUILD gets no nearest deltas"
     echo "nightly-next deltas: skipped, build $NIGHTLY_BUILD is no longer the feed's newest" >> "$summary"
+    exit 0
+  fi
+  # The feed's first write already carried the prebuild's deltas: nothing to add.
+  if python3 "$here/nightly_next_delta_check.py" check --feed-url "${NIGHTLY_NEXT_FEED_BASE%/}/${feed_name}" \
+      --build "$NIGHTLY_BUILD" >/dev/null 2>&1; then
+    echo "build $NIGHTLY_BUILD went out with its deltas; nothing to add after the feed"
+    echo "nightly-next deltas: shipped with the feed" >> "$summary"
     exit 0
   fi
   mkdir -p nightly-deltas

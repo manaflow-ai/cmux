@@ -341,9 +341,15 @@ async fn chat(mut args: ChatArgs) -> Result<()> {
     }
     let spec = args.spec();
     let token = if spec.needs_sign_in() {
-        match login::load() {
-            Some(s) => Some(s.access_token),
-            None => bail!("not signed in: run `cmux-autocloud login` first"),
+        // A saved sign-in wins; a token already in the environment (CI, a
+        // scripted run) is the fallback `cmux carrier dial` reads anyway.
+        let saved = login::load().map(|s| s.access_token);
+        let env = std::env::var("CMUX_CLOUD_ACCESS_TOKEN").ok().filter(|t| !t.trim().is_empty());
+        match saved.or(env) {
+            Some(token) => Some(token),
+            None => bail!(
+                "not signed in: run `cmux autocloud login` first (or set CMUX_CLOUD_ACCESS_TOKEN)"
+            ),
         }
     } else {
         None
@@ -558,6 +564,13 @@ async fn run_loop(
             break;
         }
     }
+    // `--until-idle` is how scripts and the Cloud journey run one turn: a failed turn exits
+    // non-zero with the daemon's reason instead of looking like a reply.
+    if ctx.args.until_idle
+        && let Some(why) = &app.transcript.turn_error
+    {
+        bail!("the agent's turn failed: {why}");
+    }
     Ok(())
 }
 
@@ -572,6 +585,10 @@ fn lost(app: &mut App, ctx: &Ctx, why: String) {
         Duration::from_millis(250u64.checked_shl(app.failures.min(5)).unwrap_or(5_000).min(5_000));
     app.link_note = if why.is_empty() { "link lost".to_owned() } else { why };
     app.link_note.push_str(&format!(", redialing in {:.1}s", wait.as_secs_f32()));
+    // Plain mode prints nothing until the chat is live, so a link that never comes up says why here.
+    if ctx.args.plain || !std::io::stdout().is_terminal() {
+        eprintln!("[{} · {}]", app.spec.describe(), app.link_note);
+    }
     app.generation = app.generation.wrapping_add(1);
     let g = app.generation;
     let tx = ctx.tx.clone();
@@ -616,6 +633,21 @@ fn dial(app: &mut App, ctx: &Ctx) {
             }
         }
     });
+}
+
+/// The folder a new chat names. A remote one (`--machine`, `--host`) names none unless
+/// `--cwd` says so: the remote daemon refuses a relative path like `~` from a peer and
+/// gives a chat with no `cwd` its own folder (`~/chats/<name>`) instead.
+fn new_chat_cwd(args: &ChatArgs) -> Option<String> {
+    if let Some(cwd) = &args.cwd {
+        return Some(cwd.clone());
+    }
+    if args.machine.is_some() || args.host.is_some() {
+        return None;
+    }
+    Some(
+        std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_else(|_| "/".to_owned()),
+    )
 }
 
 async fn open(
@@ -675,21 +707,14 @@ async fn new_session(link: &Link, args: &ChatArgs, name: &str) -> Result<String>
         meta.insert("harness".to_owned(), json!(m));
     }
     let meta = Value::Object(meta);
-    let cwd =
-        args.cwd.clone().unwrap_or_else(|| match &args.machine.as_ref().or(args.host.as_ref()) {
-            Some(_) => "~".to_owned(),
-            None => std::env::current_dir()
-                .map(|d| d.display().to_string())
-                .unwrap_or_else(|_| "/".to_owned()),
-        });
-    let r = tokio::time::timeout(
-        deadline,
-        link.request(
-            "session/new",
-            json!({"cwd": cwd, "mcpServers": [], "_meta": {"acpmux": meta}}),
-        ),
-    )
-    .await??;
+    let mut params = serde_json::Map::new();
+    params.insert("mcpServers".to_owned(), json!([]));
+    params.insert("_meta".to_owned(), json!({"acpmux": meta}));
+    if let Some(cwd) = new_chat_cwd(args) {
+        params.insert("cwd".to_owned(), json!(cwd));
+    }
+    let params = Value::Object(params);
+    let r = tokio::time::timeout(deadline, link.request("session/new", params)).await??;
     match r.get("sessionId").and_then(Value::as_str) {
         Some(s) => Ok(s.to_owned()),
         None => bail!("session/new answered without a sessionId"),
@@ -711,62 +736,5 @@ async fn attach(link: &Link, session: &str) -> Result<Vec<Value>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn app() -> App {
-        App {
-            spec: Spec::Local,
-            sides: Vec::new(),
-            focus: 0,
-            beside: Vec::new(),
-            readiness: Readiness::default(),
-            transcript: Transcript::default(),
-            session: Some("first".to_owned()),
-            link_note: String::new(),
-            reconnects: 0,
-            input: String::new(),
-            scroll: 0,
-            ticks: 0,
-            generation: 0,
-            link: None,
-            early: Vec::new(),
-            first_prompt: None,
-            sent_any: false,
-            turns_at_send: 0,
-            failures: 0,
-            next_prompt: 0,
-        }
-    }
-
-    #[test]
-    fn a_side_opens_once_takes_the_focus_and_tab_cycles() {
-        let mut a = app();
-        a.side_opened("s2".to_owned(), &[]);
-        a.side_opened("s3".to_owned(), &[]);
-        // A re-attach after a drop adds nothing.
-        a.side_opened("s2".to_owned(), &[]);
-        assert_eq!(a.sides.iter().map(|s| s.session.as_str()).collect::<Vec<_>>(), ["s2", "s3"]);
-        assert_eq!(a.focus, 2);
-        a.focus_next();
-        assert_eq!(a.focus, 0);
-        a.focus_next();
-        assert_eq!(a.focus, 1);
-    }
-
-    #[test]
-    fn a_prompt_goes_to_the_focused_chat_and_close_keeps_the_first() {
-        let mut a = app();
-        a.side_opened("s2".to_owned(), &[]);
-        a.prompt_focused("to the side".to_owned());
-        assert_eq!(a.sides.first().map(|s| s.transcript.unconfirmed().len()), Some(1));
-        assert!(a.transcript.unconfirmed().is_empty());
-        a.close_focused();
-        assert!(a.sides.is_empty());
-        assert_eq!(a.focus, 0);
-        // The first chat is never closed.
-        a.close_focused();
-        a.prompt_focused("to the first".to_owned());
-        assert_eq!(a.transcript.unconfirmed().len(), 1);
-    }
-}
+#[path = "tests.rs"]
+mod tests;

@@ -29,6 +29,9 @@ public struct CloudMachineRequest: Equatable, Sendable {
     /// server's size ladder picks the vCPUs from it.
     public var size: String?
     public var memoryMb: Int?
+    /// The vCPUs the size names (`6` for `--size 6x12`, `4` for `medium`), sent with ``memoryMb`` so the server
+    /// makes that exact shape (cmux-platform#2729). Nil: the default machine's.
+    public var cpu: Int?
     /// The machine's idle auto-pause is Off from its create (`idlePauseMinutes` 0).
     public var persistent = false
     /// `--bootstrap-script FILE` (absolute: the CLI resolved it against its working directory).
@@ -61,6 +64,12 @@ public struct CloudMachineRequest: Equatable, Sendable {
     /// a Retry after that attempt was cancelled mid-answer may find the request running, its feed item
     /// closed, and waits for it like an answered one.
     public var answeringRequest: String?
+    /// The same create as a new one: a new key, with no team, route or approval (Rust `create_flow::change_key`'s `renew`), for a
+    /// create the server refused outright whose contract asks again with a new key (``CloudStartCore/createMachineGoneRetries(_:attempt:)``).
+    public var renewed: CloudMachineRequest {
+        var next = self; next.idempotencyKey = UUID().uuidString
+        (next.wasSent, next.team, next.approvedRequest, next.answeringRequest) = (false, nil, nil, nil); return next
+    }
     /// The loaded bootstrap (``loadScript(work:)``), started by the create itself once the machine
     /// exists, so the creation's Retry starts it too.
     public var script: CloudMachineBootstrap?
@@ -81,6 +90,16 @@ public struct CloudMachineRequest: Equatable, Sendable {
     public var chatPlanMax: CloudChatSize?
     /// The bytes of the chat's folder, as its start counted them; nil: not counted.
     public var chatFolderBytes: Int64?
+    /// The size a projected folder's footprint wants (the start's ``CloudChatSize`` from its preflight's `footprint_size`),
+    /// already within the plan: the create asks at least its vCPUs, memory and disk whatever ``chatPlanMax`` says. Nil: none.
+    public var chatFootprint: CloudChatSize?
+    /// The size the person picked for this chat (the composer's Cloud options, ``CloudChatSize``): the machine is that
+    /// size's whole row, whatever the create's default machine (`cloud.defaultMachineSize`) or the plan as known (a pick
+    /// past the plan is refused before any create). `sm` keeps the warm spare's 20 GB disk so it still claims one.
+    /// Nil: no pick, the default machine and ``chatSize`` decide.
+    public var chatPick: CloudChatSize?
+    /// The warm spare's disk in MiB (the `sm` row of `cloud.defaultMachineSize`): a create of `sm` asks it to claim a spare.
+    static let spareDiskMb = 20_480
 
     /// The create's `size` axes for a chat's folder, never below the default machine's `cpu`, `memoryMb` and `diskMb`.
     /// The disk is at least ``chatSize``'s and ``chatDiskMb``. ``chatSize`` is picked for its disk, so its vCPUs and
@@ -88,6 +107,16 @@ public struct CloudMachineRequest: Equatable, Sendable {
     /// that needs a large disk never asks more vCPUs than the plan gives, which the server refuses. One case keeps the
     /// size's whole row: a folder the disk asked does not hold, whose create the server is to refuse with its upgrade.
     public func atLeast(cpu: Int, memoryMb: Int, diskMb: Int) -> (cpu: Int, memoryMb: Int, diskMb: Int) {
+        // A pick is the machine: its row replaces the default it would only raise (a setting of `lg` under a pick of `sm`),
+        // and its vCPUs and memory stand when the plan is not known.
+        let base = chatPick.map { ($0.cpu, $0.memoryMb, $0 == .sm ? Self.spareDiskMb : $0.diskMb) } ?? (cpu, memoryMb, diskMb)
+        let sized = atLeastForFolder(cpu: base.0, memoryMb: base.1, diskMb: base.2)
+        guard let chatFootprint else { return sized }
+        return (max(sized.cpu, chatFootprint.cpu), max(sized.memoryMb, chatFootprint.memoryMb), max(sized.diskMb, chatFootprint.diskMb))
+    }
+
+    /// ``atLeast(cpu:memoryMb:diskMb:)`` for the folder's disk alone (``chatSize``), before its footprint.
+    private func atLeastForFolder(cpu: Int, memoryMb: Int, diskMb: Int) -> (cpu: Int, memoryMb: Int, diskMb: Int) {
         guard let chatSize else { return (cpu, memoryMb, diskMb) }
         let disk = max(diskMb, chatSize.diskMb, chatDiskMb ?? 0)
         let floor = chatFolderBytes.map { CloudChatSize.floorDiskBytes($0) ?? .max } ?? 0
@@ -95,19 +124,12 @@ public struct CloudMachineRequest: Equatable, Sendable {
         return (max(cpu, min(chatSize.cpu, chatPlanMax?.cpu ?? cpu)), max(memoryMb, min(chatSize.memoryMb, chatPlanMax?.memoryMb ?? memoryMb)), disk)
     }
 
-    /// A machine name `cloud new-machine` takes: 1-64 of letters, digits, `.`, `_` and `-`, not
-    /// starting with `-`, so it is also a host name and a shell word in the commands it prints.
-    /// `true` is what a bare `--name` with no value becomes on its way to the app.
-    public static func isPlainName(_ name: String) -> Bool {
-        name != "true" && (1...64).contains(name.count) && !name.hasPrefix("-")
-            && name.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
-    }
-
-    public init(name: String? = nil, size: String? = nil, memoryMb: Int? = nil, persistent: Bool = false,
+    public init(name: String? = nil, size: String? = nil, memoryMb: Int? = nil, cpu: Int? = nil, persistent: Bool = false,
                 bootstrapPath: String? = nil, bootstrapKind: CloudMachineBootstrap.Kind = .plain, repo: CloudMachineRepo? = nil) {
         self.name = name
         self.size = size
         self.memoryMb = memoryMb
+        self.cpu = cpu
         self.persistent = persistent
         self.bootstrapPath = bootstrapPath
         self.bootstrapKind = bootstrapKind
@@ -156,11 +178,6 @@ public struct CloudMachineRequest: Equatable, Sendable {
         guard environment != nil, let name else { return .free }
         if !listCurrent() { await refresh() }
         return Self.namedCreate(name, listCurrent: listCurrent(), machines: machines(), creating: creating(name))
-    }
-
-    /// A quoted `~/boot.sh` reaches the app unexpanded (`--bootstrap-script`, `--machine-config`).
-    public static func expandingHome(_ path: String) -> String {
-        path == "~" || path.hasPrefix("~/") ? NSHomeDirectory() + String(path.dropFirst()) : path
     }
 
     /// A file this request names (``bootstrapPath``, ``machineConfigPath``) could not be read, is

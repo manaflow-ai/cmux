@@ -61,7 +61,7 @@ add_intermediate() {
     fi
     # Captured first: grep -q on a pipe would end security early under pipefail.
     hashes="$(security find-certificate -a -Z "$KEYCHAIN")"
-    if ! grep -qixF "SHA-1 hash: $fingerprint" <<<"$hashes"; then
+    if ! grep -qixF "SHA-1 hash: $fingerprint" < <(printf '%s\n' "$hashes"); then
       echo "$output" >&2
       echo "$name: add-certificates reported a duplicate, but $KEYCHAIN has no certificate with SHA-1 $fingerprint" >&2
       exit 1

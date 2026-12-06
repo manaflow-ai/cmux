@@ -1,9 +1,10 @@
 import { type AcpmuxRow } from "./model";
 import { type ReferenceScope } from "./conversation/bareReferences";
 import { isEditRow } from "./turnChanges/sessionRows";
-import { ACTIVITY_LINE, LIVE_THINKING, THINKING, WORKING } from "./conversation/turns";
+import { LIVE_THINKING, THINKING, WORKING } from "./conversation/turns";
 import { PULSE_FIELDS } from "./conversation/liveLinePulse";
 import { workEnds } from "./conversation/waterfallSpans";
+import { sameLiveWait, type LiveWait } from "./conversation/liveWait";
 
 export const NO_ROWS: readonly AcpmuxRow[] = [];
 
@@ -37,6 +38,15 @@ export function sameReferenceScope(previous: ReferenceScope | undefined, next: R
   );
 }
 
+/// The fields turns.ts shapes as a new object on every snapshot, compared by what they say. The live
+/// line's `liveWait` was a fresh `{ kind, step }` on each streamed event, so under a stream the line's
+/// frame drew again on every one (277 of 277 events in bench/composer-typing.bench.ts stream mode,
+/// while a key was typed in each) though its words had not changed; its content's memo
+/// (ThinkingRow.tsx) already compared it by `sameLiveWait`.
+const SAME_FIELD: Readonly<Record<string, (before: unknown, after: unknown) => boolean>> = {
+  liveWait: (before, after) => sameLiveWait(before as LiveWait | undefined, after as LiveWait | undefined),
+};
+
 /// Whether two rows hold the same value in every own field (one level deep), past `heard`'s.
 function sameFields(previous: AcpmuxRow, next: AcpmuxRow, heard?: ReadonlySet<string>): boolean {
   if (previous === next) return true;
@@ -45,9 +55,16 @@ function sameFields(previous: AcpmuxRow, next: AcpmuxRow, heard?: ReadonlySet<st
   const keys = Object.keys(after);
   return (
     keys.length === Object.keys(before).length &&
-    keys.every((key) => heard?.has(key) || Object.is(before[key], after[key]))
+    keys.every(
+      (key) =>
+        heard?.has(key) || Object.is(before[key], after[key]) || (SAME_FIELD[key]?.(before[key], after[key]) ?? false),
+    )
   );
 }
+
+/// Whether `next` is a clone of `previous`: every field the same value (the copy snapshot rebuilding
+/// makes of an unchanged row when a prompt is sent). Content handed either draws the same.
+export const isRowClone = (previous: AcpmuxRow, next: AcpmuxRow): boolean => sameFields(previous, next);
 
 /// The live line's fields that move with every event: the transcript notes them in its pulse, which
 /// the line hears without its frame drawing (conversation/liveLinePulse.ts).
@@ -64,7 +81,6 @@ function sameRowDraw(before: AcpmuxRow, after: AcpmuxRow): boolean {
   if (
     after.kind === THINKING ||
     after.kind === WORKING ||
-    after.kind === ACTIVITY_LINE ||
     after.turnPhase === "running" ||
     before.turnPhase !== after.turnPhase
   )
@@ -93,7 +109,7 @@ export function sameRowFrame(previous: Record<string, unknown>, next: Record<str
   return keys.every((key) => {
     if (key === "children") return true;
     // Read by the frame's first mount only (VirtualTranscript `RowFrame`, conversation/offscreenRows.ts).
-    if (key === "offscreen" || key === "placedHeight") return true;
+    if (key === "offscreen" || key === "placedHeight" || key === "enterUnseen") return true;
     // Snapshot rebuilding can clone unchanged rows when a prompt is sent; comparing the object here
     // made every mounted frame repaint on that send even though its content had not changed.
     if (key === "row") return sameRowDraw(previous.row as AcpmuxRow, next.row as AcpmuxRow);

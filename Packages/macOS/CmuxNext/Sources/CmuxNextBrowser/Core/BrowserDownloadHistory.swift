@@ -20,6 +20,15 @@ package final class BrowserDownloadHistory {
         self.storage = storage
     }
 
+    /// This build's own list: `<Application Support>/<bundle id>/downloads.json`.
+    package static func forApplication(bundleIdentifier: String?) -> BrowserDownloadHistory {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(filePath: NSTemporaryDirectory())
+        let bundle = bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "com.cmuxterm.app.next"
+        return BrowserDownloadHistory(url: support.appending(path: bundle, directoryHint: .isDirectory)
+            .appending(path: "downloads.json", directoryHint: .notDirectory))
+    }
+
     /// One ended download.
     package nonisolated struct Row: Codable, Equatable, Sendable {
         package var filename: String
@@ -53,10 +62,11 @@ package final class BrowserDownloadHistory {
         guard rows != written else { return }
         written = rows
         let storage = storage, logger = logger
-        let data = try? JSONEncoder().encode(Document(downloads: rows))
         let previous = lastWrite
         lastWrite = Task.detached(priority: .utility) {
             await previous?.value
+            // concurrency-allow: runs in a detached task, off the main actor
+            let data = try? JSONEncoder().encode(Document(downloads: rows))
             do {
                 if let data, !rows.isEmpty {
                     try storage.write(data)

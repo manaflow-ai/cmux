@@ -94,6 +94,11 @@ pub fn auth_methods(init: &Value) -> Vec<AuthMethod> {
         .collect()
 }
 
+/// `methods` as profile `id` offers them on this machine ([`super::harness_login_cloud`]).
+fn offered(cfg: &Config, id: &str, methods: Vec<AuthMethod>) -> Vec<AuthMethod> {
+    super::harness_login_cloud::offered(methods, super::harness_login_cloud::key_only_here(cfg, id))
+}
+
 /// Whether a harness is signed in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -150,7 +155,8 @@ fn resolved(profile: &HarnessProfile) -> Result<HarnessProfile> {
 async fn start(id: &str, profile: &HarnessProfile, timeout: Duration) -> Result<Started> {
     let folder = TempFolder::new(id)?;
     let spawn = resolved(profile)?;
-    let mut cmd = crate::agent::harness_command_ready(id, &spawn, &folder.path, None, None).await?;
+    let (mut cmd, _scratch) =
+        crate::agent::harness_command_ready(id, &spawn, &folder.path, None, None).await?;
     // The sign-in may print to stderr (a URL); show it.
     cmd.stderr(std::process::Stdio::inherit());
     let mut child = cmd.spawn().map_err(|e| anyhow!("start {}: {e}", spawn.argv[0]))?;
@@ -266,20 +272,54 @@ fn codex_cli_at(
     let layered = resolved(&layered)?;
     let (command, args) =
         layered.argv.split_first().ok_or_else(|| anyhow!("{id} has an empty argv"))?;
+    // A gateway launcher (`sr2 codex app-server`) runs its own codex: `CODEX_PATH` never replaces it.
     let program = layered
         .env
         .get("CODEX_PATH")
-        .filter(|p| !p.is_empty())
+        .filter(|p| !p.is_empty() && !crate::codex_app_server::is_profile_launcher(&layered.argv))
         .cloned()
         .unwrap_or_else(|| command.clone());
-    Ok(CodexCli { program, globals: codex_globals(args).to_vec(), env: layered.env })
+    Ok(CodexCli { program, globals: codex_config_args(args), env: layered.env })
+}
+
+/// Codex also accepts config overrides after app-server. Carry them into a
+/// catalog or login command without copying transport or startup actions.
+fn codex_config_args(args: &[String]) -> Vec<String> {
+    let before = codex_globals(args);
+    let mut globals = before.to_vec();
+    if args.get(before.len()).is_some_and(|arg| arg == "app-server") {
+        let mut tail = args.iter().skip(before.len().saturating_add(1));
+        while let Some(arg) = tail.next() {
+            let (name, attached) =
+                arg.split_once('=').map_or((arg.as_str(), false), |(name, _)| (name, true));
+            if matches!(name, "-c" | "--config" | "--enable" | "--disable") {
+                globals.push(arg.clone());
+                if !attached && let Some(value) = tail.next() {
+                    globals.push(value.clone());
+                }
+            }
+        }
+    }
+    globals
+}
+
+/// The account and configuration the native bridge uses, for its model catalog probe.
+pub(crate) fn catalog_launch(
+    cfg: &Config,
+    id: &str,
+    profile: &HarnessProfile,
+) -> Result<(Vec<String>, BTreeMap<String, String>)> {
+    let cli = codex_cli(cfg, id, profile)?;
+    Ok((cli.argv(&[]), cli.env))
 }
 
 /// The global options before `app-server` in a bridge launch's args, read
 /// the way `codex_app_server::is_launch` reads them: `--flag=value` is one
-/// word, `-c value` and `--flag value` are two.
+/// word, `-c value` and `--flag value` are two. A gateway launcher's `codex`
+/// word (`sr2 codex -c x app-server`) comes first, kept: its program runs
+/// codex only with it. A bridge launch's args start with `codex` only then.
 pub(crate) fn codex_globals(args: &[String]) -> &[String] {
-    let mut i = 0;
+    let mut i = usize::from(args.first().is_some_and(|a| a == "codex"));
     while let Some(a) = args.get(i) {
         if a == "app-server" || !a.starts_with('-') {
             return &args[..i];
@@ -316,7 +356,7 @@ pub async fn auth_state(cfg: &Config, id: &str, timeout: Duration) -> Result<Aut
         };
     }
     let mut started = start(id, profile, timeout).await?;
-    let methods = auth_methods(&started.init);
+    let methods = offered(cfg, id, auth_methods(&started.init));
     Ok(match session_new(&mut started, timeout).await? {
         Ok(()) => AuthState::SignedIn { methods },
         Err(message) => AuthState::Required { methods, message },
@@ -404,13 +444,25 @@ pub async fn login(
             Err(anyhow!("`codex login` exited {code}"))
         };
     }
+    let key_only = super::harness_login_cloud::key_only_here(cfg, id);
     let mut started = start(id, profile, timeout).await?;
-    let methods = auth_methods(&started.init);
+    let methods = offered(cfg, id, auth_methods(&started.init));
     let chosen = match method {
         Some(m) => methods.iter().find(|x| x.id == m).ok_or_else(|| {
             let ids: Vec<&str> = methods.iter().map(|x| x.id.as_str()).collect();
-            anyhow!("{id} has no sign-in method {m:?}; it offers: {}", ids.join(", "))
+            let line = if key_only {
+                format!("{}; ", super::harness_login_cloud::CLOUD_LINE)
+            } else {
+                String::new()
+            };
+            anyhow!("{line}{id} has no sign-in method {m:?}; it offers: {}", ids.join(", "))
         })?,
+        // A key-only Cloud machine starts no sign-in by itself: the person picks the key.
+        None if key_only => bail!(
+            "{}: `cmux harness login {id} --method gemini-api-key` (it reads GEMINI_API_KEY); \
+             see `cmux harness login {id} --list`",
+            super::harness_login_cloud::CLOUD_LINE
+        ),
         None => methods
             .iter()
             .find(|x| x.kind == "agent")
@@ -448,7 +500,7 @@ pub async fn login(
             drop(started);
             let code = terminal(&argv, &env)?;
             if code != 0 {
-                bail!("{} exited {code}", chosen.name);
+                bail!("{} stopped before it finished (exit {code})", chosen.name);
             }
             Ok(format!("{id}: signed in with {}", chosen.name))
         }
@@ -491,6 +543,9 @@ pub async fn run_cmd(
                 for m in methods {
                     println!("  {:<24} {:<9} {}", m.id, m.kind, m.name);
                 }
+                if super::harness_login_cloud::key_only_here(&cfg, id) {
+                    println!("{}", super::harness_login_cloud::CLOUD_LINE);
+                }
             }
         }
         return Ok(());
@@ -507,6 +562,6 @@ pub async fn run_cmd(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "harness_login_tests.rs"]
 mod tests;

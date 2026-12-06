@@ -86,25 +86,28 @@ pub(crate) fn refusal(host: &str, harness: &str) -> String {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_provider_other_than_openai_is_a_way_in() {
-        assert!(names_openai("model_provider=\"openai\""));
-        assert!(names_openai("model_provider = 'openai'"));
-        assert!(!names_openai("model_provider=\"subrouter\""));
-        let dir =
-            std::env::temp_dir().join(format!("acpmux-codex-signed-out-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("config.toml");
-        std::fs::write(&path, "model_provider = \"subrouter\"\n").unwrap();
-        assert!(config_names_provider(&path));
-        std::fs::write(&path, "model_provider = \"openai\"\n").unwrap();
-        assert!(!config_names_provider(&path));
-        std::fs::write(&path, "[profiles.x]\nmodel_provider = \"subrouter\"\n").unwrap();
-        assert!(!config_names_provider(&path), "only the top level counts");
-        let _ = std::fs::remove_dir_all(&dir);
+/// [`refusal`] as the start's error. On a machine of the person's own it is typed as a sign-in
+/// the chat's card can start (`codex_device_sign_in.rs`: `errorKind`, `reason`, `signIn`); on a
+/// team machine, where no own sign-in is taken, it stays the plain refusal.
+pub(crate) fn refused(
+    host: &str,
+    meta: &crate::store::SessionMeta,
+    (root, home): (&Path, &Path),
+) -> crate::rpc::RpcError {
+    let (harness, session) = (meta.harness.as_str(), meta.id.as_str());
+    let machine = crate::agent_login::Machine { root: root.to_owned(), home: home.to_owned() };
+    let e = crate::rpc::RpcError::invalid_params(refusal(host, harness));
+    if machine.shared() {
+        return e;
     }
+    e.with_data(crate::codex_device_sign_in::data(
+        harness,
+        Some(session),
+        "Sign in to Codex on this machine (its sign-in card shows a device code, or `codex \
+         login` there), then start the chat again.",
+    ))
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "codex_signed_out_tests.rs"]
+mod tests;

@@ -56,6 +56,7 @@ import Testing
         await hub.bind(try await Self.mac().openChannel(service: "acpmux", args: [:]))
         let store = FeedStore(items: [])
         let feed = LiveFeed(store: store, hub: hub, place: { _ in nil })
+        feed.cardsOverride = true // turn cards are this test's subject; FeedGate hides them by default (#73886)
         store.actions = feed
 
         await store.refresh()
@@ -98,6 +99,7 @@ import Testing
         await hub.bind(try await mac.openChannel(service: "acpmux", args: [:]))
         let store = FeedStore(items: [])
         let feed = LiveFeed(store: store, hub: hub, place: { _ in nil })
+        feed.cardsOverride = true // turn cards are this test's subject; FeedGate hides them by default (#73886)
         store.actions = feed
 
         await store.refresh()

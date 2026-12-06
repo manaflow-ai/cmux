@@ -208,7 +208,7 @@ impl Hub {
                 "source_busy",
                 format!(
                     "session {} has a turn running, prompts queued or a permission waiting",
-                    source.meta().name
+                    source.read_meta(|m| m.name.clone())
                 ),
                 None,
             ));
@@ -267,7 +267,7 @@ impl Hub {
                         "key_conflict",
                         format!(
                             "handoffKey {key:?} names session {} with policy {current}, narrower than {policy}",
-                            t.meta().name
+                            t.read_meta(|m| m.name.clone())
                         ),
                         None,
                     ));
@@ -630,7 +630,6 @@ impl Hub {
             }),
             human_authenticated: false,
             unproven_owner: false,
-            coach: None,
             agent: None,
             class: None,
             after_turn: None,

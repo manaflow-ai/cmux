@@ -30,7 +30,11 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Invocation {
     Help,
-    Token { team: Option<String> },
+    Token {
+        team: Option<String>,
+    },
+    /// `--machine-routes`: a token for the team the app's Cloud machines are in (acpmux's Auto mode).
+    MachineRoutesToken,
 }
 
 /// One `auth.token` answer for a process of this cmux (the link's Cloud tunnel,
@@ -125,10 +129,16 @@ pub(super) fn account_alias_help_note(args: &[String]) -> Option<String> {
         .take_while(|word| *word != "--")
         .any(|word| matches!(word.as_str(), "-h" | "--help"))
         .then(|| {
-            if crate::localization::catalog().is_japanese() {
-                format!("`cmux {first}` は `cmux vm {verb}` と同じです。\n\n")
+            let japanese = crate::localization::catalog().is_japanese();
+            let device = match (first.as_str(), japanese) {
+                ("login", true) => "cmux アプリが応答しない時（または `--device`）は、リンクでサインインして CMUX_TOKEN を出力します（`cmux login --device --help`）。\n",
+                ("login", false) => "With no cmux app answering (or with `--device`), it signs in by link and prints a CMUX_TOKEN (`cmux login --device --help`).\n",
+                _ => "",
+            };
+            if japanese {
+                format!("`cmux {first}` は `cmux vm {verb}` と同じです。\n{device}\n")
             } else {
-                format!("`cmux {first}` is `cmux vm {verb}`.\n\n")
+                format!("`cmux {first}` is `cmux vm {verb}`.\n{device}\n")
             }
         })
 }
@@ -246,8 +256,13 @@ pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
         }
     };
     let mut team = None;
+    let mut machine_routes = false;
     let mut args = tail.iter();
     while let Some(arg) = args.next() {
+        if arg == "--machine-routes" {
+            machine_routes = true;
+            continue;
+        }
         let value = if let Some(value) = arg.strip_prefix("--team=") {
             value.to_owned()
         } else if arg == "--team" {
@@ -259,7 +274,23 @@ pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
         };
         team = Some(value.trim().to_owned()).filter(|team| !team.is_empty());
     }
-    Ok(Invocation::Token { team })
+    match (machine_routes, team) {
+        (true, Some(_)) => {
+            Err(UsageError::new(app.unexpected_argument.replace("{value}", "--team")))
+        }
+        (true, None) => Ok(Invocation::MachineRoutesToken),
+        (false, team) => Ok(Invocation::Token { team }),
+    }
+}
+
+/// The app method's params for `--machine-routes`: a token for the team the app makes and lists
+/// this Mac's Cloud machines in, not the active one (`CloudAccessToken.machineRoutesTeam`). Auto
+/// mode's store finds the person's Cloud machine in the token's team (chat-move readback, run
+/// 46827880157: the active team had none, the personal team 18). An app before this ignores it.
+pub(super) fn machine_routes_request() -> Map<String, Value> {
+    let mut params = Map::new();
+    params.insert("purpose".into(), json!("machine-routes"));
+    params
 }
 
 /// The app method's params.
@@ -289,20 +320,21 @@ pub(super) fn token_line(value: &Value) -> Option<String> {
 
 pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
     let messages = &crate::localization::catalog().auth_token;
-    let team = match invocation {
+    let params = match invocation {
         Invocation::Help => {
             let mut stdout = std::io::stdout().lock();
             let _ = stdout.write_all(messages.usage.as_bytes());
             let _ = stdout.flush();
             return 0;
         }
-        Invocation::Token { team } => team,
+        Invocation::Token { team } => request(team.as_deref()),
+        Invocation::MachineRoutesToken => machine_routes_request(),
     };
     let mut stream = match super::app::connect_command(global) {
         Ok(stream) => stream,
         Err(error) => return super::wire::print_local_error(&error, global.output, 3),
     };
-    let params = Value::Object(request(team.as_deref()));
+    let params = Value::Object(params);
     match super::app::request(&mut stream, "auth.token", params, AUTH_TOKEN_TIMEOUT) {
         Ok(Ok(value)) => match global.output {
             OutputMode::Quiet => 0,

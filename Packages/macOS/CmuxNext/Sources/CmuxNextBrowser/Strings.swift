@@ -6,6 +6,7 @@ nonisolated enum Strings {
     // Toolbar
     static var back: String { String(localized: "browser.toolbar.back", defaultValue: "Back", bundle: .localizedModule) }
     static var forward: String { String(localized: "browser.toolbar.forward", defaultValue: "Forward", bundle: .localizedModule) }
+    // retry-prompt-ok: the toolbar's Reload command, not a retry prompt
     static var reload: String { String(localized: "browser.toolbar.reload", defaultValue: "Reload This Page", bundle: .localizedModule) }
     /// The Reload button's right-click menu (cx-2lm4).
     static var menuReload: String { String(localized: "browser.toolbar.menu.reload", defaultValue: "Reload Page", bundle: .localizedModule) }
@@ -26,6 +27,7 @@ nonisolated enum Strings {
         case .options: String(localized: "browser.extensions.options", defaultValue: "Options", bundle: .localizedModule)
         case .enable: String(localized: "browser.extensions.enable", defaultValue: "Enable", bundle: .localizedModule)
         case .disable: String(localized: "browser.extensions.disable", defaultValue: "Disable", bundle: .localizedModule)
+        // retry-prompt-ok: the extensions menu's Reload command (an unpacked extension), not a retry prompt
         case .reload: String(localized: "browser.extensions.reload", defaultValue: "Reload", bundle: .localizedModule)
         case .remove: String(localized: "browser.extensions.remove", defaultValue: "Remove…", bundle: .localizedModule)
         case .siteAccess: String(localized: "browser.extensions.siteAccess", defaultValue: "Site Access and More…", bundle: .localizedModule)
@@ -96,7 +98,7 @@ nonisolated enum Strings {
     }
     /// Chromium's `IDS_OMNIBOX_EMPTY_HINT`.
     static var omnibarPlaceholder: String {
-        String(localized: "browser.omnibar.placeholder", defaultValue: "Search or enter address", bundle: .localizedModule)
+        String(localized: "browser.omnibar.placeholder", defaultValue: "Search or type a URL", bundle: .localizedModule)
     }
     /// Chromium `IDS_CONTEXT_MENU_SHOW_FULL_URLS`.
     static var alwaysShowFullURLs: String {
@@ -145,6 +147,9 @@ nonisolated enum Strings {
     static var screenShareDontAllow: String {
         String(localized: "browser.permission.screenShare.dontAllow", defaultValue: "Don't Allow", bundle: .localizedModule)
     }
+    static func permissionClipboard(_ origin: String) -> String {
+        String(localized: "browser.permission.clipboard", defaultValue: "\(origin) wants to see text and images on your clipboard.", bundle: .localizedModule)
+    }
     static func permissionLocation(_ origin: String) -> String {
         String(localized: "browser.permission.location", defaultValue: "\(origin) wants to know your location.", bundle: .localizedModule)
     }
@@ -180,11 +185,13 @@ nonisolated enum Strings {
     static var cancel: String { String(localized: "browser.prompt.cancel", defaultValue: "Cancel", bundle: .localizedModule) }
     // beforeunload (Chrome's wording)
     static var beforeUnloadLeaveTitle: String { String(localized: "browser.beforeUnload.leaveTitle", defaultValue: "Leave site?", bundle: .localizedModule) }
+    // retry-prompt-ok: the page's beforeunload question: reloading drops its unsaved changes
     static var beforeUnloadReloadTitle: String { String(localized: "browser.beforeUnload.reloadTitle", defaultValue: "Reload site?", bundle: .localizedModule) }
     static var beforeUnloadMessage: String {
         String(localized: "browser.beforeUnload.message", defaultValue: "Changes that you made may not be saved.", bundle: .localizedModule)
     }
     static var beforeUnloadLeave: String { String(localized: "browser.beforeUnload.leave", defaultValue: "Leave", bundle: .localizedModule) }
+    // retry-prompt-ok: the page's beforeunload answer: reloading drops its unsaved changes
     static var beforeUnloadReload: String { String(localized: "browser.beforeUnload.reload", defaultValue: "Reload", bundle: .localizedModule) }
 
     // Context menu
@@ -195,9 +202,27 @@ nonisolated enum Strings {
     static var cefUnavailable: String {
         String(localized: "browser.engine.cefUnavailable", defaultValue: "The Chromium engine is not available in this build.", bundle: .localizedModule)
     }
+    /// A Chromium tab that waits because Chromium failed to start in this process (`CEFUnavailableReason.startFailed`).
+    static var cefWaitsStartFailed: String {
+        String(localized: "browser.engine.unavailable.startFailed",
+               defaultValue: "This tab isn’t loaded because the browser couldn’t start. Quit and reopen cmux to load it.", bundle: .localizedModule)
+    }
+    /// A Chromium tab that waits because another copy of this build holds its profile (`CEFUnavailableReason.profileInUse`).
+    static var cefWaitsProfileInUse: String {
+        String(localized: "browser.engine.unavailable.profileInUse",
+               defaultValue: "Another copy of cmux is using this tab’s browser profile. Quit that copy, then quit and reopen this one.",
+               bundle: .localizedModule)
+    }
+    /// Why a Chromium tab can't open, and a new tab's notice when it opened in the other engine, while another copy holds
+    /// the browser profile (`CEFUnavailableReason.profileInUse`).
+    static var cefProfileInUse: String {
+        String(localized: "browser.engine.profileInUse",
+               defaultValue: "Another copy of cmux is using the browser profile. Quit that copy, then quit and reopen this one.", bundle: .localizedModule)
+    }
     static var loadFailedTitle: String {
         String(localized: "browser.error.loadFailed", defaultValue: "Can’t open this page", bundle: .localizedModule)
     }
+    // retry-prompt-ok: shown only when loading again would send a form (BrowserLoadError.sentForm, BR-R1)
     static var tryAgain: String { String(localized: "browser.error.tryAgain", defaultValue: "Try Again", bundle: .localizedModule) }
 }
 

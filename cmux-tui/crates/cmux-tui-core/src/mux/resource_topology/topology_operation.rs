@@ -290,7 +290,7 @@ impl Mux {
         // (`emit_committed_workspace_delta` in the legacy create path), so
         // `subscribe` clients see the empty workspace now instead of when
         // the next real change flushes an event.
-        let entity = crate::server::tree_entity_json(
+        let entity = crate::tree_wire::tree_entity_json(
             &state,
             &notifications,
             TreeDeltaKind::WorkspaceAdded,
@@ -553,6 +553,7 @@ impl Mux {
                     LayoutMutationContext {
                         coalesce: None,
                         expected_revision,
+                        expected_layout_revision: None,
                         mutation,
                         fingerprint: &fingerprint,
                     },
@@ -565,6 +566,9 @@ impl Mux {
                 LayoutMutationContext {
                     coalesce: layout_resize_coalesce(&fields)?,
                     expected_revision,
+                    expected_layout_revision: fields
+                        .get(crate::state::layout_sizing::EXPECTED_LAYOUT_REVISION_FIELD)
+                        .and_then(Value::as_u64),
                     mutation,
                     fingerprint: &fingerprint,
                 },
@@ -576,6 +580,9 @@ impl Mux {
                 LayoutMutationContext {
                     coalesce: layout_resize_coalesce(&fields)?,
                     expected_revision,
+                    expected_layout_revision: fields
+                        .get(crate::state::layout_sizing::EXPECTED_LAYOUT_REVISION_FIELD)
+                        .and_then(Value::as_u64),
                     mutation,
                     fingerprint: &fingerprint,
                 },

@@ -67,6 +67,27 @@ class CefTraceTasks(unittest.TestCase):
                          ("Chrome_IOThread", "OnIpc (a/b.cc)", 0.5))
         self.assertNotIn("Startup (a/b.cc)", [r["posted_from"] for r in rows], "startup tasks are skipped")
 
+    def test_the_browser_process_tasks_have_their_own_rows(self):
+        # The GPU process's display-link tasks (46/s under the trace) filled all 40 rows, so the browser's own delayed
+        # tasks that wake the app's main thread (~0.8/s at idle) were never named. The browser process is the one with
+        # a CrBrowserMain thread, whatever its process name (Chromium names it by pid).
+        gpu = [{"ph": "M", "name": "process_name", "pid": 20, "args": {"name": "GPU Process"}},
+               {"ph": "M", "name": "thread_name", "pid": 20, "tid": 5, "args": {"name": "CrGpuMain"}},
+               {"ph": "M", "name": "thread_name", "pid": 10, "tid": 3, "args": {"name": "ThreadPoolForegroundWorker"}}]
+        events = [e for e in META if e["name"] != "process_name"] + gpu + [task(0, "Startup")] \
+            + [task(t / 10, "VSync", pid=20, tid=5) for t in range(300, 1300)] \
+            + [task(t, "OnPoll", tid=1) for t in range(30, 130, 5)] \
+            + [task(t, "OnSweep", tid=3) for t in range(30, 130, 10)] + [task(130, "End")]
+        got = idle_cpu.cef_trace_tasks({"traceEvents": events}, skip_s=30, top=1)
+        self.assertEqual([r["posted_from"] for r in got["tasks"]], ["VSync (a/b.cc)"])
+        self.assertEqual([(r["thread"], r["posted_from"], r["per_s"]) for r in got["browser_tasks"]],
+                         [("CrBrowserMain", "OnPoll (a/b.cc)", 0.2)],
+                         "the browser's rows are cut at `top` on their own")
+        got = idle_cpu.cef_trace_tasks({"traceEvents": events}, skip_s=30)
+        self.assertEqual([(r["thread"], r["posted_from"], r["per_s"]) for r in got["browser_tasks"]][:2],
+                         [("CrBrowserMain", "OnPoll (a/b.cc)", 0.2), ("ThreadPoolForegroundWorker", "OnSweep (a/b.cc)", 0.1)])
+        self.assertNotIn("VSync (a/b.cc)", [r["posted_from"] for r in got["browser_tasks"]])
+
     def test_ipc_messages_on_the_browser_threads_by_name(self):
         # The main thread's wakes from Chrome_IOThread (task 21, ~0.9/s) are IPC messages the I/O thread forwards; the
         # mojom category names each one. RunTask rows say only "Accept (ipc_mojo_bootstrap.cc)".
@@ -147,6 +168,33 @@ class CefTraceTasks(unittest.TestCase):
         folder = tempfile.mkdtemp(prefix="cef-trace-test-")
         self.assertIn("error", idle_cpu.read_cef_trace(folder, skip_s=0))
         self.assertFalse(os.path.exists(folder))
+
+
+class CefTraceRenderers(unittest.TestCase):
+    """A renderer that animates at idle (a GPU-process burst of about 100 wakes a second in 4 of 12 cmux20-bench runs,
+    2026-12-05) is named by its pid, its page (Chromium's process label) and the URLs the whole trace saw for it: the
+    shared "Renderer" rows merge every renderer and the idle window holds no navigation."""
+
+    def test_each_renderer_with_its_label_urls_and_task_rate_busiest_first(self):
+        meta = META + [{"ph": "M", "name": "process_name", "pid": 20, "args": {"name": "Renderer"}},
+                       {"ph": "M", "name": "process_labels", "pid": 20, "args": {"labels": "cmux home"}},
+                       {"ph": "M", "name": "thread_name", "pid": 20, "tid": 5, "args": {"name": "Compositor"}},
+                       {"ph": "M", "name": "process_name", "pid": 21, "args": {"name": "Renderer"}},
+                       {"ph": "M", "name": "thread_name", "pid": 21, "tid": 6, "args": {"name": "CrRendererMain"}}]
+        # Startup: each renderer's page loads (before the measured window).
+        loads = [{"ph": "X", "name": "ResourceLoad", "ts": 1 * S, "pid": 20, "tid": 5, "args": {"url": "https://a.test/x?q=1"}},
+                 {"ph": "X", "name": "ResourceLoad", "ts": 1 * S, "pid": 21, "tid": 6, "args": {"url": "https://b.test/"}}]
+        busy = [task(40 + i * 0.1, "TaskSetFinished", "cc/tiles/tile_manager.cc", tid=5, pid=20) for i in range(40)]
+        calm = [task(41, "DOMTimer", "dom_timer.cc", tid=6, pid=21), task(50, "Idle", tid=1, pid=10)]
+        got = idle_cpu.cef_trace_tasks(meta + loads + busy + calm, window=(40, 50))
+        renderers = got["renderers"]
+        self.assertEqual([r["pid"] for r in renderers], [20, 21])
+        self.assertEqual(renderers[0]["labels"], ["cmux home"])
+        self.assertEqual(renderers[0]["urls"], ["https://a.test/x"])
+        self.assertEqual(renderers[1]["urls"], ["https://b.test/"])
+        self.assertEqual(renderers[0]["per_s"], 4.0)
+        self.assertEqual(renderers[0]["top"][0]["posted_from"], "TaskSetFinished (cc/tiles/tile_manager.cc)")
+        self.assertEqual(renderers[0]["top"][0]["thread"], "Compositor")
 
 
 if __name__ == "__main__":

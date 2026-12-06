@@ -9,9 +9,16 @@ fn report() -> Value {
         pid: Some(4242),
         session: Some("s-busy".to_owned()),
         proven: false,
+        host: None,
     };
-    let pane =
-        Caller { client: String::new(), origin: "app", pid: None, session: None, proven: false };
+    let pane = Caller {
+        client: String::new(),
+        origin: "app",
+        pid: None,
+        session: None,
+        proven: false,
+        host: None,
+    };
     for _ in 0..650 {
         stats.observe_request_at(&busy, "_acpmux/sessions", 80, 30);
         stats.observe_reply_at(&busy, "_acpmux/sessions", 2 << 20, 30);

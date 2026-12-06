@@ -213,6 +213,72 @@ class RuleTests(Fixture):
                 hits = [h for r, hs in self.check()[0] if r.id == "phone-width" for h in hs]
                 self.assertEqual(len(hits), refused, [h.text for h in hits])
 
+    def test_still_renderer_reads_the_iphone_app_only(self):
+        # Aziz, 2026-12-04: `ImageRenderer` drew a chat's More button as a yellow prohibited sign in every
+        # dock still and grid card picture; `TabsKitStill` draws them as the page does.
+        path = "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Stills.swift"
+        bad = ("import SwiftUI\n@MainActor func still(_ v: some View) -> UIImage? {\n"
+               "    let renderer = ImageRenderer(content: v)\n    return renderer.uiImage\n}\n")
+        good = ("import SwiftUI\n@MainActor func still(_ v: some View) -> UIImage? {\n"
+                "    TabsKitStill.image(v, layout: CGSize(width: 10, height: 10), scale: 2)\n}\n")
+        escaped = ("import SwiftUI\n@MainActor func still(_ v: Text) -> UIImage? {\n"
+                   "    // still-renderer-allow: a glyph of plain Text, drawn the same anywhere\n"
+                   "    ImageRenderer(content: v).uiImage\n}\n")
+        for where, text, refused in ((path, bad, 1), (path, good, 0), (path, escaped, 0),
+                                     ("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/Stills.swift", bad, 1),
+                                     ("cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/Stills.swift", bad, 0),
+                                     (f"{KIT}/Stills.swift", bad, 0)):
+            with self.subTest(path=where, refused=refused):
+                self.git("reset", "--quiet", "--hard", self.base)
+                self.write(where, text)
+                self.commit("stills")
+                hits = [h for r, hs in self.check()[0] if r.id == "still-renderer" for h in hs]
+                self.assertEqual(len(hits), refused, [h.text for h in hits])
+
+    def test_still_spinner_reads_an_indeterminate_progress_view_in_the_iphone_app(self):
+        # Aziz, 2026-12-04: the zoomed-out tab grid drew every running spinner as a prohibited sign;
+        # `CmuxSpinner` draws its frame at rest in a still.
+        path = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/Loading.swift"
+        bad = "import SwiftUI\nstruct Loading: View {\n    var body: some View { ProgressView() }\n}\n"
+        good = "import SwiftUI\nstruct Loading: View {\n    var body: some View { CmuxSpinner(role: .page) }\n}\n"
+        determinate = "import SwiftUI\nstruct Loading: View {\n    var body: some View { ProgressView(value: 0.5) }\n}\n"
+        escaped = ("import SwiftUI\nstruct Loading: View {\n"
+                   "    // still-spinner-allow: a sheet's button, never in a tab's preview\n"
+                   "    var body: some View { ProgressView() }\n}\n")
+        for where, text, refused in ((path, bad, 1), (path, good, 0), (path, determinate, 0), (path, escaped, 0),
+                                     ("Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Loading.swift", bad, 1),
+                                     ("cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/Loading.swift", bad, 0),
+                                     (f"{KIT}/Loading.swift", bad, 0)):
+            with self.subTest(path=where, refused=refused):
+                self.git("reset", "--quiet", "--hard", self.base)
+                self.write(where, text)
+                self.commit("loading")
+                hits = [h for r, hs in self.check()[0] if r.id == "still-spinner" for h in hs]
+                self.assertEqual(len(hits), refused, [h.text for h in hits])
+
+    def test_expect_keypath_call_reads_tests_and_only_an_expanded_call(self):
+        # Xcode 26.6 fails the expansion of `#expect(xs.allSatisfy(\\.a))` (HoverCardBodyHandOffTests, 2026-11-26).
+        path = f"{PKG}/Tests/CmuxNextDesignTests/AddedTests.swift"
+        cases = (
+            ('#expect(f.fresh.edgeConstraints.allSatisfy(\\.isActive), "pins")', 1),
+            ("let x = try #require(rows.first(where: \\.isSelected))", 1),
+            ('#expect(f.fresh.edgeConstraints.allSatisfy { $0.isActive }, "pins")', 0),
+            ("#expect(rows.map(\\.id) == [1, 2])", 0),
+            ("#expect(rows.count == 2 && rows.allSatisfy(\\.dead))", 0),
+            ("let ids = try #require(start.first?.workspaces.map(\\.id))", 0),
+        )
+        for line, refused in cases:
+            with self.subTest(line=line):
+                self.git("reset", "--quiet", "--hard", self.base)
+                self.write(path, f"import Testing\n@Test func added() throws {{\n    {line}\n}}\n")
+                self.commit("a test")
+                hits = [h for r, hs in self.check()[0] if r.id == "expect-keypath-call" for h in hs]
+                self.assertEqual(len(hits), refused, [h.text for h in hits])
+        self.git("reset", "--quiet", "--hard", self.base)
+        self.write(f"{KIT}/Added.swift", "func f(_ xs: [Bool]) {\n    precondition(xs.allSatisfy(\\.self))\n}\n")
+        self.commit("not a test")
+        self.assertNotIn("expect-keypath-call", [r.id for r, _ in self.check()[0]])
+
     def test_raw_observation_is_allowed_in_the_tracked_wrappers_only(self):
         wrapper = "Packages/macOS/CmuxNext/Sources/CmuxNextCompat/SingleArmedTracking.swift"
         self.git("reset", "--quiet", "--hard", self.base)
@@ -2193,6 +2259,8 @@ class WarningTests(Fixture):
         self.write("plans/cmux-next/OWNERS.md", (SOURCE / "plans/cmux-next/OWNERS.md").read_text())
         self.commit("the shipped owner map")
         self.base = self.git("rev-parse", "HEAD").stdout.strip()
+        # As it ships: merged upstream, which is the table owner warnings read (guardrails.owners_text).
+        self.git("update-ref", guardrails.UPSTREAM, self.base)
         expected = {
             # The typing row names this file; the terminal row only its folder: the most specific row owns it.
             f"{PKG}/Sources/CmuxNextTerminal/TerminalSurfaceView+Keyboard.swift": ["PL-typing"],
@@ -2205,8 +2273,8 @@ class WarningTests(Fixture):
             "cmux-tui/crates/cmux-flow-trace/src/lib.rs": ["PL-trace"],
             # Not listed: a crate no row names has no owner (no catch-all row).
             "cmux-tui/crates/cmux-git/src/lib.rs": [],
-            "cmux-tui/crates/cmux-tui-core/src/holder_runtime/sink.rs": ["PL-daemon holder"],
-            "cmux-tui/crates/cmux-holder-v3/src/holder.rs": ["PL-daemon holder"],
+            "cmux-tui/crates/cmux-tui-core/src/holder_runtime/sink.rs": ["PL-daemon"],
+            "cmux-tui/crates/cmux-holder-v3/src/holder.rs": ["PL-daemon"],
             "cmux-tui/crates/acpmux/src/lib.rs": ["PL-acpmux"],
             "cmux-tui/crates/acpmux/src/main.rs": ["PL-acpmux"],
             "scripts/cmux-next/build-acpmux.sh": ["PL-acpmux"],
@@ -2474,6 +2542,7 @@ class HookTests(Fixture):
                          "scripts/ci/deadline_http.py", "scripts/web-lint.sh",
                          "scripts/merge-xcstrings.py",
                          "scripts/merge-pbxproj.py", "scripts/merge-baseline.py", "scripts/merge-daemon-capabilities.py", "scripts/merge-insertions.py",
+                         "scripts/merge-cargo-lock.py",
                          "scripts/ci/merge_main_resolver.py", "scripts/ci/validate_test_execution_registry.py",
                          "scripts/ci/test_execution_registry.py", "scripts/ci/workload_entrypoints.py",
                          "scripts/normalize-pbxproj.py", "scripts/webviews_bun_version.py", *checks):

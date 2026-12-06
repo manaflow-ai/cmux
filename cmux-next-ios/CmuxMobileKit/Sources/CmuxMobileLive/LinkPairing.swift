@@ -29,13 +29,12 @@ public struct LinkPairing: Sendable {
     /// (SECURITY.md "Dev auto-approve"). Every other Mac ignores it. Nil sends none.
     public var bundleID: String? = Bundle.main.bundleIdentifier
 
-    /// This app's build number (CFBundleVersion), sent with `auth` as `appBuild` so the Mac's log
-    /// says which build connected. Nil sends none.
-    public var appBuild: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-
     // Network exchange and the Mac's Allow prompt have different budgets.
     static let defaultHandshakeTimeout: Duration = .seconds(15)
-    static let defaultApprovalTimeout: Duration = .seconds(180)
+    /// The Mac holds a pairing ask for 30 minutes (hostd `APPROVAL_WAIT`), and its prompt does not
+    /// expire: the phone waits a little longer, so an Allow given any time in that window lets it in
+    /// at once with nothing more to do on the phone, and the phone never asks again by itself.
+    static let defaultApprovalTimeout: Duration = .seconds(30 * 60 + 30)
     /// Channels opened behind auth may wait for both the proof and the Allow prompt.
     public static let authorizationTimeout = defaultHandshakeTimeout + defaultApprovalTimeout
     var handshakeTimeout: Duration = defaultHandshakeTimeout
@@ -118,6 +117,10 @@ public struct LinkPairing: Sendable {
         case "mac_identity_changed", "bad_mac_proof", "wrong_mac", "bad_request", "unpaired": return nil
         // The Mac asks about one phone a few times per 10 minutes; asking sooner is refused again.
         case "rate_limited": return .seconds(60)
+        // Nobody answered the Mac's prompt in its whole wait (30 minutes): the request still waits
+        // in the Mac's Settings > Mobile. The phone asks again when the person opens that Mac
+        // (`LiveCoordinator.showing(macIDs:)`) or on a new link, never on a timer.
+        case "timeout": return nil
         default:
             let backoff = [1, 2, 4, 8, 15]
             return .seconds(attempt < backoff.count ? backoff[max(attempt, 0)] : 30)
@@ -140,9 +143,6 @@ public struct LinkPairing: Sendable {
         let approval: String
         /// This phone's nonce for the Mac's identity proof.
         let macNonce: String
-        /// The keys of the tunnel this `auth` runs on (nil: not a tunnel): this
-        /// `auth` asked for v2 proofs over them.
-        var tunnel: TunnelKeys?
         /// Whether this `auth` sent the push key (the Mac then proves its box key).
         var sentPushKey = false
 
@@ -164,10 +164,6 @@ public struct LinkPairing: Sendable {
             let pushArgs = macID.flatMap { pushKeyArgs(mac: $0) }
             if let pushArgs { args.merge(pushArgs) { a, _ in a } }
             if let bundleID, !bundleID.isEmpty { args["bundleId"] = bundleID }
-            if let appBuild, !appBuild.isEmpty { args["appBuild"] = appBuild }
-            // On a tunnel, both identity proofs cover the keys it handshook with.
-            let tunnel = link.tunnelKeys
-            if tunnel != nil { args["proofVersion"] = Self.proofV2 }
             let channelArgs = args
             let channel = try await LinkDeadline.run(
                 timeout: handshakeTimeout,
@@ -176,7 +172,6 @@ public struct LinkPairing: Sendable {
             )
             var opened = Opened(channel: channel, identity: identity, approval: approval, macNonce: macNonce)
             opened.sentPushKey = pushArgs != nil
-            opened.tunnel = tunnel
             return .success(opened)
         } catch let error as LinkError {
             return .failure(error)
@@ -230,8 +225,6 @@ public struct LinkPairing: Sendable {
         let pinned = pins.key(for: macID)
         /// The key this Mac proved in this `auth`, pinned once the Mac lets this phone in.
         var proven: String?
-        /// The tunnel keys both proofs of this `auth` covered (a v2 challenge).
-        var bound: TunnelKeys?
         /// The box key that key vouched for (sealed replies go to it), and its signature.
         var boxKey: String?
         var boxSignature: String?
@@ -250,7 +243,6 @@ public struct LinkPairing: Sendable {
                 if value["ok"] == .bool(true) {
                     if pinned != nil, proven == nil { return .refused(Self.changed) }
                     if pinned == nil, let proven { pins.pin(proven, for: macID) }
-                    if bound != nil, proven != nil { pins.pinTunnelBinding(for: macID) }
                     // The service extension opens this Mac's sealed pushes with the push key
                     // this `auth` sent, checked against the pinned identity key.
                     if let push, let user = keys.userID, let identity = proven ?? pinned {
@@ -275,17 +267,8 @@ public struct LinkPairing: Sendable {
                 guard mac == macID else {
                     return .refused(LinkError(code: "wrong_mac", message: "The Mac answered with another device id"))
                 }
-                // v2: both proofs cover this phone's own tunnel keys. A Mac that proved them
-                // once never gets a v1 tunnel `auth` again, and a v2 challenge needs a tunnel here.
-                switch (value["proofVersion"]?.stringValue == Self.proofV2, opened.tunnel) {
-                case (true, let tunnel?): bound = tunnel
-                case (true, nil): return .refused(Self.changed)
-                case (false, _?) where pins.bindsTunnel(macID): return .refused(Self.changed)
-                case (false, _): bound = nil
-                }
                 // The Mac's identity key: its proof must hold, and match the pin.
-                switch Self.check(value, mac: mac, phone: phoneID, macNonce: opened.macNonce, challenge: nonce, pinned: pinned,
-                                  tunnel: bound) {
+                switch Self.check(value, mac: mac, phone: phoneID, macNonce: opened.macNonce, challenge: nonce, pinned: pinned) {
                 case .proven(let key):
                     proven = key
                 case .unproven: break
@@ -294,7 +277,7 @@ public struct LinkPairing: Sendable {
                 boxKey = Self.boxKey(value, mac: mac, identityKey: proven)
                 boxSignature = boxKey == nil ? nil : value["macBoxSignature"]?.stringValue?.lowercased()
                 let payload = LinkAuthPayload(mac: mac, phone: phoneID, nonce: nonce, identityKey: identity,
-                                              approvalKey: approval, action: "pair", tunnel: bound)
+                                              approvalKey: approval, action: "pair")
                 let signature = try keys.signIdentity(payload.message)
                 let reply: [String: JSONValue] = ["signature": .string(ApprovalPayload.hex(signature))]
                 let bytes = try JSONEncoder().encode(JSONValue.object(reply))
@@ -309,8 +292,6 @@ public struct LinkPairing: Sendable {
     }
 
     static let changed = LinkError(code: "mac_identity_changed", message: identityChanged)
-    /// `proofVersion` of an `auth` whose identity proofs cover the tunnel keys.
-    static let proofV2 = "2"
 
     /// What a challenge says about the Mac's identity.
     enum MacProof: Equatable {
@@ -323,11 +304,11 @@ public struct LinkPairing: Sendable {
 
     /// Checks the challenge's `macKey` / `macSignature` against this phone's nonce and the pin.
     static func check(_ value: JSONValue, mac: String, phone: String, macNonce: String, challenge: String,
-                      pinned: String?, tunnel: TunnelKeys? = nil) -> MacProof {
+                      pinned: String?) -> MacProof {
         guard let key = value["macKey"]?.stringValue, let signature = value["macSignature"]?.stringValue else {
             return pinned == nil ? .unproven : .refused(changed)
         }
-        let message = MacPins.proofMessage(mac: mac, phone: phone, phoneNonce: macNonce, challenge: challenge, tunnel: tunnel)
+        let message = MacPins.proofMessage(mac: mac, phone: phone, phoneNonce: macNonce, challenge: challenge)
         guard MacPins.verify(key: key, signature: signature, message: message) else {
             return .refused(pinned == nil ? LinkError(code: "bad_mac_proof", message: "The Mac's identity proof is invalid") : changed)
         }

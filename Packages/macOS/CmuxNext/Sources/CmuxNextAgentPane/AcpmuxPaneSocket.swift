@@ -18,7 +18,7 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
         var task: URLSessionWebSocketTask?
         var opening: CheckedContinuation<Void, any Error>?
         var opened = false
-        var inbox: [String] = []
+        var inbox = AcpmuxPageInbox()
         var inboxBytes = 0
         /// Replies kept from the page while this Mac enrolls on a peer and answers again, by page
         /// id (``AcpmuxDecisionContexts/Answer/enrollThenRetry(peer:pageID:frame:)``).
@@ -53,7 +53,6 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
         var questionNotificationQueued = false
         var signaled = false
         var outstanding = 0
-        var outstandingBytes = 0
         var closed: AgentPaneTransportClose?
         var closeDelivered = false
         /// Told the queue's length after each enqueue (tests wait on it instead of a clock).
@@ -92,7 +91,10 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
         /// Caught up enough to end a shed episode: a quarter of the queue or less waits. A held
         /// page is never caught up: its episode ends once it drains again, so it reads what it missed once.
         func caughtUp(_ limits: AgentPaneTransport.Limits) -> Bool {
-            limits.queueBounds.caughtUp(frames: heldFrames, bytes: heldBytes, held: pageHeld)
+            // The kept records the episode holds for its marker are not a backlog: counted, a few of them
+            // would keep the page from ever being caught up.
+            limits.queueBounds.caughtUp(frames: heldFrames - episode.deferred.count,
+                                        bytes: heldBytes - episode.deferredBytes, held: pageHeld)
         }
     }
 
@@ -525,8 +527,11 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
         }
         // A pass's transcript records kept in a shed episode wait for its marker (``PageShedEpisode/deferred``).
         // Passes and the episode's end run on the inbound queue, so it cannot end before this lock.
+        // Only a record the episode keeps waits (a prompt, a permission ask): one it would shed that was
+        // checked after the episode began came in before it, so its seq is below the hole and it goes now.
+        // Held back, every such record counted against ``State/caughtUp(_:)`` and the episode never ended.
         let records: [Int: Int] = endsPass && state.withLock({ $0.episode.running })
-            ? Dictionary(uniqueKeysWithValues: frames.indices.filter { AcpmuxPaneShedding.transcriptRecord(frames[$0]) }
+            ? Dictionary(uniqueKeysWithValues: frames.indices.filter { AcpmuxPaneShedding.transcriptRecord(frames[$0]) && !AcpmuxPaneShedding.sheddable(frames[$0]) }
                 .map { ($0, frames[$0].utf8.count) })
             : [:]
         let bytes = frames.reduce(0) { $0 + $1.utf8.count }
@@ -608,8 +613,7 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
                 bytes += size
                 count += 1
             }
-            let frames = Array(state.inbox.prefix(count))
-            state.inbox.removeFirst(count)
+            let frames = state.inbox.removeFirst(count)
             state.awaitedThrough = max(0, state.awaitedThrough - count)
             state.answeredThrough = max(0, state.answeredThrough - count)
             state.inboxBytes -= bytes
@@ -631,13 +635,10 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
     /// Nil when the frame was handed to the socket.
     func send(_ text: String) -> AgentPaneTransportError? {
         if let wire { return send(text, on: wire) }
-        let bytes = text.utf8.count
         let outcome = state.withLock { state -> Result<URLSessionWebSocketTask, AgentPaneTransportError> in
             guard state.closed == nil, let task = state.task, state.opened else { return .failure(.closed) }
-            guard state.outstanding < limits.maximumOutstandingSends,
-                  state.outstandingBytes + bytes <= limits.maximumOutstandingBytes else { return .failure(.outboundOverflow) }
+            guard state.outstanding < limits.maximumOutstandingSends else { return .failure(.outboundOverflow) }
             state.outstanding += 1
-            state.outstandingBytes += bytes
             return .success(task)
         }
         switch outcome {
@@ -645,34 +646,31 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
         case .success(let task):
             task.send(.string(text)) { [weak self] error in
                 guard let self else { return }
-                self.state.withLock { state in
-                    state.outstanding -= 1
-                    state.outstandingBytes -= bytes
-                }
+                self.state.withLock { $0.outstanding -= 1 }
                 if error != nil { self.daemonClosed(code: 1006, reason: "") }
             }
             return nil
         }
     }
 
+    /// Tests: fills the outbound bound, so the next send is refused with
+    /// ``AgentPaneTransportError/outboundOverflow`` whatever sends are still in flight.
+    func fillOutboundForTests() {
+        state.withLock { $0.outstanding += limits.maximumOutstandingSends }
+    }
+
     /// The wire's send, under the same outstanding bounds as the WebSocket's.
     private func send(_ text: String, on wire: any AcpmuxPaneWire) -> AgentPaneTransportError? {
-        let bytes = text.utf8.count
         let refusal = state.withLock { state -> AgentPaneTransportError? in
             guard state.closed == nil, state.opened else { return .closed }
-            guard state.outstanding < limits.maximumOutstandingSends,
-                  state.outstandingBytes + bytes <= limits.maximumOutstandingBytes else { return .outboundOverflow }
+            guard state.outstanding < limits.maximumOutstandingSends else { return .outboundOverflow }
             state.outstanding += 1
-            state.outstandingBytes += bytes
             return nil
         }
         if let refusal { return refusal }
         wire.send(text) { [weak self] sent in
             guard let self else { return }
-            self.state.withLock { state in
-                state.outstanding -= 1
-                state.outstandingBytes -= bytes
-            }
+            self.state.withLock { $0.outstanding -= 1 }
             if !sent { self.daemonClosed(code: 1006, reason: "") }
         }
         return nil
@@ -699,6 +697,8 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
         session?.finishTasksAndInvalidate()
         if first, let wire { wire.cancel(code: code, reason: reason) }
         resolveChallenge(nil)
+        // No frame is taken in once closed: after the pass already queued, this connection's starts can't be answered.
+        if first { inbound.async { [self] in replacements.ended(connection: connection) } }
         if wake { signal() }
     }
 
@@ -721,6 +721,9 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
             return (opening, state.session, true, closeWaiters)
         }
         opening?.resume(throwing: AgentPaneTransportError.connectFailed)
+        // On the inbound queue, after every frame that came before the close was read: a start this
+        // connection never answered no longer holds the tab (``AcpmuxPaneReplacements/ended(connection:)``).
+        replacements.ended(connection: connection)
         for waiter in closeWaiters { waiter.resume() }
         session?.finishTasksAndInvalidate()
         resolveChallenge(nil)

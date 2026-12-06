@@ -13,6 +13,11 @@ pub const HEADER: &str = "# cmux git cache (managed, do not edit): written while
 /// `git config` text: fetches of github.com (https and both ssh spellings) go to the proxy;
 /// pushes stay on their own URL (`pushInsteadOf` wins over `insteadOf` for a push); the
 /// proxy's credential prompt maps back to github.com's helpers through `helper`.
+///
+/// The empty `helper =` first clears every helper configured earlier (system, global), so
+/// only ours answers for the proxy URL: Homebrew git's system `credential.helper osxkeychain`
+/// otherwise runs first and, with a keychain item for 127.0.0.1, blocks every git call on a
+/// macOS keychain access dialog.
 pub fn include_text(port: u16, helper: &str) -> String {
     let proxy = format!("http://127.0.0.1:{port}");
     let mut text = format!("{HEADER}\n[url \"{proxy}/github.com/\"]\n");
@@ -23,7 +28,7 @@ pub fn include_text(port: u16, helper: &str) -> String {
         text.push_str(&format!("[url \"{from}\"]\n\tpushInsteadOf = {from}\n"));
     }
     text.push_str(&format!(
-        "[credential \"{proxy}\"]\n\thelper = {helper}\n\tuseHttpPath = true\n"
+        "[credential \"{proxy}\"]\n\thelper =\n\thelper = {helper}\n\tuseHttpPath = true\n"
     ));
     text
 }
@@ -47,39 +52,30 @@ pub fn write_include(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(&part, path)
 }
 
-/// Removes the include if it is ours (its header), so git goes direct again.
+/// Removes the include if it is ours (its header), so git goes direct again, and the base
+/// file beside it, so release and archive downloads go direct too.
 pub fn remove_include(path: &Path) {
     if std::fs::read_to_string(path).is_ok_and(|t| t.starts_with(HEADER)) {
         let _ = std::fs::remove_file(path);
     }
+    let base = base_path(path);
+    if std::fs::read_to_string(&base).is_ok_and(|t| t.starts_with("http://127.0.0.1:")) {
+        let _ = std::fs::remove_file(base);
+    }
+}
+
+/// The file beside the include that names the proxy's base URL while it listens
+/// (`cmux_transport_rewrite::BASE_FILE` beside [`RUN_INCLUDE`]): release asset and archive
+/// downloads read it to try the cache first.
+pub fn base_path(include: &Path) -> std::path::PathBuf {
+    include.with_file_name("base")
+}
+
+/// `http://127.0.0.1:PORT`, the base file's text.
+pub fn base_text(port: u16) -> String {
+    format!("http://127.0.0.1:{port}\n")
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn text_rewrites_fetch_not_push() {
-        let t = include_text(1234, "!/opt/cmux/current/bin/cmux host git-cache credential");
-        assert!(t.starts_with(HEADER));
-        assert!(t.contains(
-            "[url \"http://127.0.0.1:1234/github.com/\"]\n\tinsteadOf = https://github.com/\n"
-        ));
-        assert!(t.contains("\tinsteadOf = git@github.com:\n"));
-        assert!(t.contains("[url \"git@github.com:\"]\n\tpushInsteadOf = git@github.com:\n"));
-        assert!(t.contains("[credential \"http://127.0.0.1:1234\"]\n\thelper = !/opt/cmux"));
-    }
-
-    #[test]
-    fn remove_only_ours() {
-        let dir = tempfile::tempdir().unwrap();
-        let ours = dir.path().join("a");
-        write_include(&ours, &include_text(1, "x")).unwrap();
-        remove_include(&ours);
-        assert!(!ours.exists());
-        let theirs = dir.path().join("b");
-        std::fs::write(&theirs, "[user]\n").unwrap();
-        remove_include(&theirs);
-        assert!(theirs.exists());
-    }
-}
+#[path = "gitconfig_tests.rs"]
+mod tests;

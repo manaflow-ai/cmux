@@ -9,9 +9,12 @@ use acpmux::auto_session::import::Importer;
 use acpmux::auto_session::machine::attach_with;
 use acpmux::auto_session::record::AutoRecord;
 use acpmux::auto_session::runtime::ManualClock;
+use acpmux::auto_session::runtime::live::LiveSync;
 use acpmux::auto_session::{HolderHandle, HolderOptions, SessionImporter, spawn_holder_with};
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
+use acpmux::rpc::Message;
+use acpmux::server::{Origin, serve_connection_with};
 use cmux_auto_session::AutoCloud;
 use cmux_auto_session::fake::FakeAutoCloud;
 use cmux_auto_session::wire::{Holder, MachineSetting, Manifest, SessionView};
@@ -130,6 +133,54 @@ impl Daemon {
     pub fn folder(&self, id: &str) -> PathBuf {
         self.hub.resolve(id).expect("the chat is here").meta().cwd
     }
+
+    /// One request to this daemon over a local connection of the person's own, as the app
+    /// sends it: its result, or its error.
+    pub async fn request(&self, method: &str, params: Value) -> Result<Value, Value> {
+        self.request_from(None, method, params).await
+    }
+
+    /// One request over a local connection that first says, at `initialize`, who it is (`hello`:
+    /// an agent's shell, with its proven chat or none): its result, or its error.
+    pub async fn request_from(
+        &self,
+        hello: Option<Value>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, Value> {
+        let (tx, in_rx) = tokio::sync::mpsc::channel(8);
+        let (out_tx, mut rx) = tokio::sync::mpsc::channel(4096);
+        tokio::spawn(serve_connection_with(self.hub.clone(), in_rx, out_tx, Origin::Local));
+        if let Some(hello) = hello {
+            tx.send(Message::request(0, "initialize", hello).to_line()).await.expect("listens");
+            let greeted = async {
+                loop {
+                    let line = rx.recv().await.expect("the connection stays open");
+                    let message: Value = serde_json::from_str(&line).expect("a JSON line");
+                    if message.get("id") == Some(&json!(0)) && message.get("method").is_none() {
+                        assert!(message.get("error").is_none(), "initialize: {message}");
+                        return;
+                    }
+                }
+            };
+            tokio::time::timeout(super::logs::DEADLINE, greeted).await.expect("initialized");
+        }
+        tx.send(Message::request(1, method, params).to_line()).await.expect("the daemon listens");
+        let reply = async {
+            loop {
+                let line = rx.recv().await.expect("the connection stays open");
+                let message: Value = serde_json::from_str(&line).expect("a JSON line");
+                if message.get("id") == Some(&json!(1)) && message.get("method").is_none() {
+                    return match message.get("error") {
+                        Some(error) => Err(error.clone()),
+                        None => Ok(message["result"].clone()),
+                    };
+                }
+            }
+        };
+        let in_time = tokio::time::timeout(super::logs::DEADLINE, reply).await;
+        in_time.unwrap_or_else(|_| panic!("no reply to {method}"))
+    }
 }
 
 pub struct World {
@@ -157,12 +208,23 @@ impl World {
 
     /// [`World::new`] with both daemons on the stand-in agent `agent`.
     pub async fn with_agent(agent: Agent) -> World {
+        World::build(agent, true).await
+    }
+
+    /// A store whose owner has no Auto machine: nothing can run a chat in the Cloud.
+    pub async fn with_no_auto_machine() -> World {
+        World::build(Agent::default(), false).await
+    }
+
+    async fn build(agent: Agent, auto_machine: bool) -> World {
         let dir = tempfile::tempdir().unwrap();
         let (origin, work) = checkout(dir.path());
         let phone = FakeAutoCloud::new();
         phone.set_now(T0);
-        let setting = MachineSetting { team: TEAM.into(), machine: VM.into() };
-        phone.set_machine(&setting).await.expect("the Auto machine");
+        if auto_machine {
+            let setting = MachineSetting { team: TEAM.into(), machine: VM.into() };
+            phone.set_machine(&setting).await.expect("the Auto machine");
+        }
 
         let machine_clock = ManualClock::new(T0);
         // Both daemons run on this one host and name the chat alike, and a daemon finds a
@@ -171,8 +233,12 @@ impl World {
         // another id, so the laptop's kill of its own tree does not reach them.
         let machine_hub = hub(agent, json!({"ACPMUX_SESSION_ID": "on-the-cloud-machine"}));
         let root = dir.path().join("machine");
-        let options =
-            HolderOptions { clock: machine_clock.clone(), network: None, new_chats: None };
+        let options = HolderOptions {
+            clock: machine_clock.clone(),
+            network: None,
+            new_chats: None,
+            live: None,
+        };
         let cloud = Arc::new(phone.as_machine(VM));
         let (reader, holder) = attach_with(machine_hub.clone(), cloud, vm(), root.clone(), options);
         // The reader ends with the test's runtime.
@@ -187,13 +253,22 @@ impl World {
     /// Starts the laptop's daemon: its holder loop as `device:<id>` over the owner's
     /// transport, with the real importer over the same transport.
     pub fn start_laptop(&self) -> Daemon {
+        self.start_laptop_with(None)
+    }
+
+    /// [`World::start_laptop`] with `live` for the chats' live folder sync.
+    pub fn start_laptop_with(&self, live: Option<Arc<dyn LiveSync>>) -> Daemon {
         let hub = hub(self.agent, json!({}));
         let root = self.dir.path().join("laptop-chats");
         let cloud = Arc::new(self.laptop_net.clone());
         let importer: Arc<dyn SessionImporter> =
             Importer::new(hub.clone(), cloud.clone(), root.clone());
-        let options =
-            HolderOptions { clock: self.laptop_clock.clone(), network: None, new_chats: None };
+        let options = HolderOptions {
+            clock: self.laptop_clock.clone(),
+            network: None,
+            new_chats: None,
+            live,
+        };
         let holder = spawn_holder_with(hub.clone(), cloud, device(), importer, options);
         Daemon { hub, holder, root }
     }

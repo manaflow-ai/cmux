@@ -17,6 +17,7 @@ import { resolveDiffViewerAppearance } from "./appearance";
 import { sidebarCommentEntries, type CommentAnnotation, type SidebarCommentEntry } from "./comments/annotations";
 import { diffCommentsBridgeAvailable } from "./comments/bridge";
 import { CommentComposer } from "./comments/CommentComposer";
+import { labelGutterUtilityButton } from "./comments/gutterUtilityLabel";
 import { resolveCommentLabels } from "./comments/labels";
 import { SavedComment } from "./comments/SavedComment";
 import { useCommentsBootstrap } from "./comments/useCommentsBootstrap";
@@ -90,6 +91,7 @@ import {
   HunkHoverActions,
   hunkHoverCallbacks,
   useDiffRevert,
+  type HoveredLine,
   type HunkHoverHandle,
 } from "./diff-viewer/RevertControls";
 import {
@@ -110,6 +112,8 @@ import { DiffPill, Toolbar } from "./diff-viewer/Toolbar";
 import { WorkerRenderOptionsSync } from "./diff-viewer/WorkerRenderOptionsSync";
 import { useKindOrder, type KindOrderHandlers } from "./diff-viewer/useKindOrder";
 import { useSyncedRef } from "./diff-viewer/useSyncedRef";
+import { DiffChatAnnotations, type DiffAnnotationHost } from "./diff-viewer/DiffChatAnnotations";
+import { diffAnnotate } from "./diff-viewer/diffAnnotationStore";
 import { useViewedFilesBootstrap, useViewerPrefsBootstrap } from "./diff-viewer/bootstrap";
 import {
   closeFileSearch,
@@ -221,6 +225,7 @@ export function App({ config, initialStatus }: ConfigProps) {
   }, [activeSessionSource, payload.repoOptions, payload.title, payloadRepoRoot, resolvedSessionSource]);
   const bridgeAvailable = diffCommentsBridgeAvailable() && commentRepoRoot != null;
   const commentLabels = resolveCommentLabels(payload);
+  const addCommentLabel = commentLabels.addComment;
   const comments = useDiffComments({
     bridgeAvailable,
     canSend: payload.commentsSend === true,
@@ -264,7 +269,13 @@ export function App({ config, initialStatus }: ConfigProps) {
     const options = codeViewOptions(drawnOptions, appearance, codeLineHeight, headerHeight);
     options.onGutterUtilityClick = ((range: SelectedLineRange, context: { item: DiffItem }) =>
       gutterClick.current(range, context)) as any;
-    Object.assign(options, hunkHoverCallbacks(hunkHover));
+    const hover = hunkHoverCallbacks(hunkHover);
+    Object.assign(options, hover);
+    // Pierre moves its gutter "+" onto the line before calling onLineEnter; name it for VoiceOver.
+    options.onLineEnter = ((line: HoveredLine & { numberElement?: Element }, record: { item: DiffItem }) => {
+      hover.onLineEnter(line, record);
+      labelGutterUtilityButton(line.numberElement, addCommentLabel);
+    }) as any;
     options.onLineClick = ((click: DiffLineClick, context: { item: DiffItem }) =>
       lineClick.current(click, context.item)) as any;
     if (bulkBarRoom) options.layout = { paddingTop: 0, gap: 1, ...options.layout, paddingBottom: DIFF_BULK_BAR_ROOM };
@@ -274,7 +285,17 @@ export function App({ config, initialStatus }: ConfigProps) {
         reportFirstHunk(diffPageClient(), latestState.current.items.length);
     }) as any;
     return options;
-  }, [appearance, gutterClick, lineClick, drawnOptions, bulkBarRoom, latestState, codeLineHeight, headerHeight]);
+  }, [
+    addCommentLabel,
+    appearance,
+    gutterClick,
+    lineClick,
+    drawnOptions,
+    bulkBarRoom,
+    latestState,
+    codeLineHeight,
+    headerHeight,
+  ]);
   const closeActiveSession = useCallback(() => {
     const activeSession = activeSessionRef.current;
     if (!transport) {
@@ -366,6 +387,29 @@ export function App({ config, initialStatus }: ConfigProps) {
     [canPreview, state.options.richPreview, visibleItems],
   );
   const itemsById = useMemo(() => new Map(visibleItems.map((item) => [item.id, item])), [visibleItems]);
+  // Selected code annotates the chat that owns the tab (DiffChatAnnotations.tsx); the review
+  // comments in the gutter stay as they are.
+  const annotationRoot = useSyncedRef(payload.commentsSend === true ? commentRepoRoot : null);
+  const annotationItems = useSyncedRef(itemsById);
+  const annotationHost = useMemo<DiffAnnotationHost>(
+    () => ({
+      root: () => annotationRoot.current ?? null,
+      files: () =>
+        (codeViewRef.current?.getInstance()?.getRenderedItems() ?? []).flatMap((rendered) =>
+          rendered.type === "diff"
+            ? [
+                {
+                  element: rendered.element,
+                  item: annotationItems.current.get(rendered.id) ?? (rendered.item as DiffItem),
+                },
+              ]
+            : [],
+        ),
+      scroller: () => codeViewRef.current?.getInstance()?.getContainerElement() ?? null,
+      annotate: diffAnnotate(diffPageClient()),
+    }),
+    [annotationItems, annotationRoot],
+  );
   const filteredTreeSource = useMemo(
     () => filteredFileTreeSource(state.treeSource, state.fileFilter, treeItems),
     [state.fileFilter, state.treeSource, treeItems],
@@ -1210,6 +1254,14 @@ export function App({ config, initialStatus }: ConfigProps) {
                       renderCommentAnnotation(annotation as CommentAnnotation, item as DiffItem)
                     )
                   }
+                />
+              ) : null}
+              {state.items.length > 0 ? (
+                <DiffChatAnnotations
+                  page={diffPageClient()}
+                  root={payload.commentsSend === true ? (commentRepoRoot ?? null) : null}
+                  host={annotationHost}
+                  label={label}
                 />
               ) : null}
               {/* Over the code view, which stays as it was beneath: Open in diff lands on its hunk. */}

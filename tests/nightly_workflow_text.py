@@ -9,8 +9,13 @@ unsigned resume of an older tree, with a further `.publish-tooling/` fallback wh
 reuses the step) instead of an inline `run: |` block. Tests that read the
 workflow's text or YAML read this expansion, so they keep checking those
 steps' commands in place.
+
+A github-script step can move the same way: its `script:` becomes
+`return await require('./scripts/ci/nightly-steps/<step>.cjs')({...})`, and the module
+holds the inline script verbatim inside `module.exports = async ({...}) => {` ... `};`.
 """
 from __future__ import annotations
+# guard-inputs: scripts/ci/nightly-steps/ .github/workflows/nightly.yml
 
 from pathlib import Path
 import re
@@ -24,6 +29,21 @@ STEP_CALL = re.compile(
     r'(?:\[ -f "\$s" \] \|\| s="\.publish-tooling/\$\{s#\*/\}"; )?bash (?:-e )?"\$s")[ \t]*$',
     re.MULTILINE,
 )
+
+
+SCRIPT_CALL = re.compile(
+    r"^(?P<indent> *)script: return await require\('\./(?P<path>scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.cjs)'\)\(\{[^}]*\}\)[ \t]*$",
+    re.MULTILINE,
+)
+
+
+def script_body(path: str) -> str:
+    """A moved github-script module's inline script: without its `//` header and its module.exports wrapper."""
+    lines = (ROOT / path).read_text().splitlines()
+    while lines and lines[0].startswith("//"):
+        lines.pop(0)
+    assert lines[0].startswith("module.exports = async (") and lines[-1] == "};", path
+    return "\n".join(lines[1:-1])
 
 
 def step_body(path: str) -> str:
@@ -40,11 +60,26 @@ def expand(text: str) -> str:
         body = "\n".join(f"{indent}  {line}" if line else "" for line in step_body(match.group("path") or match.group("signing_path")).split("\n"))
         return f"{indent}run: |\n{body}"
 
-    return STEP_CALL.sub(inline, text)
+    return inline_scripts(STEP_CALL.sub(inline, text))
+
+
+def inline_scripts(text: str) -> str:
+    """TEXT with only its moved github-script modules put back inline (moved `run:` steps stay calls)."""
+    def inline_script(match: re.Match[str]) -> str:
+        indent = match.group("indent")
+        body = "\n".join(f"{indent}  {line}" if line else "" for line in script_body(match.group("path")).split("\n"))
+        return f"{indent}script: |\n{body}"
+
+    return SCRIPT_CALL.sub(inline_script, text)
 
 
 def nightly_text() -> str:
     return expand(NIGHTLY_YML.read_text(encoding="utf-8"))
+
+
+def workflow_text(name: str) -> str:
+    """Another workflow (one nightly.yml calls, such as nightly-compilation-cache.yml) with its moved steps inline."""
+    return expand((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
 
 STEP_ANCHOR = re.compile(r"^( *)- &([A-Za-z0-9_-]+)\n((?:\1  .*\n|\n(?=\1  ))+)", re.MULTILINE)
@@ -75,4 +110,6 @@ def write_out_step_aliases(text: str) -> str:
 
 if __name__ == "__main__":
     # tests/test_nightly_universal_build.sh reads this: moved scripts inline, every step written out.
-    print(write_out_step_aliases(nightly_text()), end="")
+    # An argument names a workflow nightly.yml calls (nightly-compilation-cache.yml) to print instead.
+    import sys
+    print(write_out_step_aliases(workflow_text(sys.argv[1]) if len(sys.argv) > 1 else nightly_text()), end="")

@@ -79,10 +79,19 @@ export function systemKindOf(msg: { _meta?: { provenance?: unknown } } | undefin
   return typeof kind === "string" && ACPMUX_KINDS.has(kind) ? kind : undefined;
 }
 
-/// `entry` as acpmux's own prompt of `kind` (model.ts `system`), or as it is without one.
+/// `entry` as acpmux's own prompt of `kind` (model.ts `system`), or as it is without one. acpmux's
+/// own words for the agent read as its tooling line (incomingMessage.ts `tooling`, #66461: a surge
+/// digest folds as a call in the transcript); queued, that line is still acpmux's prompt, never an
+/// agent's message, so it leaves the steer rows as every acpmux prompt does (#54401).
 export function withSystem(entry: QueuedPrompt, kind: string | undefined): QueuedPrompt {
-  if (!kind || entry.message || entry.inbox || entry.author) return entry;
-  return { ...entry, system: kind };
+  if (!kind || entry.inbox || entry.author) return entry;
+  if (entry.message && !acpmuxToolingLine(entry.message)) return entry;
+  const { message: _ownLine, ...prompt } = entry;
+  return { ...prompt, system: kind };
+}
+
+function acpmuxToolingLine(message: NonNullable<QueuedPrompt["message"]>): boolean {
+  return message.tooling === true && message.name === "acpmux" && !message.sessionId;
 }
 
 /// `entry` with `from`'s Stop hold (`heldByStop`): an entry rebuilt from a record or a list keeps it
@@ -147,7 +156,10 @@ function listedHold(entry: any, had: QueuedPrompt | undefined): Hold {
 export function queuedMessage(msg: any, context?: IncomingContext, preview = false): IncomingMessage | undefined {
   const text = String(msg?.text ?? "");
   const incoming = incomingPrompt(text, msg, context, preview);
-  if (incoming?.kind === "message") return incoming.message;
+  // acpmux's own prompt (a surge digest, a turn cap: `tooling`) draws as acpmux's line once it runs,
+  // but queued it is no other agent's message: it stays acpmux's own row (`system`, withSystem),
+  // out of the person's steer rows and the received cards.
+  if (incoming?.kind === "message") return incoming.message.tooling ? undefined : incoming.message;
   // The list's `fromAgent` is the name acpmux shows the agent, an unverified one with its suffix
   // (conversation/senderIdentity.ts): the line names it bare and marks it.
   const sender = bareSender(typeof msg?.fromAgent === "string" ? msg.fromAgent : "");
@@ -367,7 +379,13 @@ export function mergeQueue(
       // field is absent. Preserve that parsed agent message; only an explicit null says that the
       // prompt is the person's own. Without this, a queued agent_message was rendered as a plain
       // user prompt until it left the queue, so its received card (and reply actions) disappeared.
-      const message = listed === null ? (listedProvenance ? listedMessage : undefined) : (kept ?? listedMessage);
+      const readMessage = listed === null ? (listedProvenance ? listedMessage : undefined) : (kept ?? listedMessage);
+      // acpmux's own prompt (a surge digest, a resume) is read from its provenance as a "from acpmux"
+      // message; it is a system row (`system`, below), not an agent's message card.
+      const message =
+        readMessage === listedMessage && !edited?.has(id) && systemKindOf({ _meta: { provenance: listedProvenance } })
+          ? undefined
+          : readMessage;
       // acpmux's inbox notice: the threads acpmux lists (`inboxNotice`, its provenance), else those its
       // `queued` record named while the text is the same. An edit makes it the person's (hub/queue.rs
       // drops the provenance), so it keeps none. A notice whose record the pane never read (a chat
@@ -503,6 +521,26 @@ export function sentPromptShape(
       )
     : shownPrompt(promptText(input, carried, options), carried);
   return { blocks, inline, fileDisplay, text, pasted };
+}
+
+/// What the bubble of a prompt this pane sent draws before acpmux's echo: its text, its pastes'
+/// ranges, its placed parts, its images and the chips a Retry sends again. Every row drawn for a
+/// prompt on its way (the client's own send, a new chat's held prompt while its agent starts, a
+/// prompt queued offline or behind a starting chat) is this, so its first frame is the bubble the
+/// echo then draws: nothing in it pops in or lays out again (#66280: a held row of the text alone
+/// drew a paste only seconds later).
+export function sentRowContent(
+  input: string,
+  attachments: ComposerAttachment[],
+  options: Parameters<typeof promptBlocks>[2] = { dropped: () => false },
+): Pick<AcpmuxRow, "text" | "pasted" | "inlineParts" | "images" | "retryAttachments"> {
+  const { inline, text, pasted } = sentPromptShape(input, attachments, options);
+  return {
+    text,
+    ...(pasted.length ? { pasted } : {}),
+    ...(inline ? { inlineParts: inline.parts } : {}),
+    ...(attachments.length ? { images: attachedImages(attachments), retryAttachments: attachments } : {}),
+  };
 }
 
 export function settleOptimisticPrompt(

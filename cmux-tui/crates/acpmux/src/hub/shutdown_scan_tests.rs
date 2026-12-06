@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! An explicit shutdown stops provider retries chat by chat, and each stop reads the chat's log
 //! back to its last turn boundary, synchronously (`shutdown.rs` `shutdown_sessions`). On a large
 //! store that pass took minutes, nothing yielded, and the daemon's own shutdown deadline could not

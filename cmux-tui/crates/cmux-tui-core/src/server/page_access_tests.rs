@@ -25,7 +25,7 @@ fn mux(label: &str) -> Arc<Mux> {
 fn connect(mux: &Arc<Mux>) -> Conn {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     Conn { client, writer, outbound, scheduler }
@@ -138,29 +138,37 @@ const FILE_SYSTEM: &[&str] = &[
     "diff.comments.thread",
     "git.review.start",
     "git.review.comment",
-    "git.review.post",
     "diff.comments.send",
     "session.journal.hook.put",
 ];
 
-/// `language_packs.ensure` is of the file system class too, but needs origin user: a plain local
-/// connection is refused as well (request_origin_tests, gate A2), so it is not in
-/// [`FILE_SYSTEM`], whose plain connection is not refused by origin. A page is refused.
+/// Operations of the file system class that also need origin user (`USER_ONLY_OPERATIONS`, gate A2):
+/// a plain local connection is refused as well, so they are not in [`FILE_SYSTEM`], whose plain
+/// connection is not refused by origin. `language_packs.ensure` reads and writes the app's folders
+/// by path; `git.review.post` posts a review with the person's own gh (#38494). A page is refused
+/// as a page; the plain connection as not the verified app.
+const USER_ONLY_FILE_SYSTEM: &[&str] = &["language_packs.ensure", "git.review.post"];
+
 #[test]
-fn a_page_cannot_ensure_a_language_pack() {
-    let mux = mux("language-packs");
+fn a_page_cannot_reach_a_user_only_file_system_operation() {
+    let mux = mux("user-only-file-system");
     let relay = relay(&mux, "token:10.1");
     let narrowed = connect(&mux);
-    let operation = "language_packs.ensure";
-    let page = Some(json!({"claim": "page"}));
-    for reply in [
-        send(&mux, &relay, &v2(operation, params(), None)),
-        send(&mux, &relay, &v2(operation, params(), page.clone())),
-        send(&mux, &narrowed, &v2(operation, params(), page)),
-    ] {
-        assert_eq!(reply["ok"], false, "{reply}");
-        assert_eq!(reply["error"]["code"], "origin.forbidden", "{reply}");
-        assert_eq!(reply["error"]["details"]["derived"], "page", "{reply}");
+    let plain = connect(&mux);
+    for operation in USER_ONLY_FILE_SYSTEM {
+        let page = Some(json!({"claim": "page"}));
+        for reply in [
+            send(&mux, &relay, &v2(operation, params(), None)),
+            send(&mux, &relay, &v2(operation, params(), page.clone())),
+            send(&mux, &narrowed, &v2(operation, params(), page)),
+        ] {
+            assert_eq!(reply["ok"], false, "{operation}: {reply}");
+            assert_eq!(reply["error"]["code"], "origin.forbidden", "{operation}: {reply}");
+            assert_eq!(reply["error"]["details"]["derived"], "page", "{operation}: {reply}");
+        }
+        let reply = send(&mux, &plain, &v2(operation, json!({}), None));
+        assert_eq!(reply["error"]["code"], "origin.forbidden", "{operation}: {reply}");
+        assert_eq!(reply["error"]["details"]["required"], "user", "{operation}: {reply}");
     }
 }
 

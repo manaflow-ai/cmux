@@ -604,7 +604,7 @@ struct CmuxRemoteSharingSetupTests {
     }
 
     /// Leo: "who's gonna walk over and click allow on a headless mac mini, or a remote macbook??? stop
-    /// having that shit." A Mac joined to the signed-in person's own account shares with no sheet.
+    /// having that stuff." A Mac joined to the signed-in person's own account shares with no sheet.
     @Test func aMacJoinedToTheSameAccountSharesWithNoSheet() async throws {
         try await withDefaults { defaults in
             let result = try await ownerRequestShares(join: try Self.join(Self.ownJoin), defaults: defaults)
@@ -702,5 +702,23 @@ struct CmuxRemoteSharingSetupTests {
             #expect(spec.cancelButton?.id == "cancel")
             #expect(!spec.title.isEmpty && !spec.lines.isEmpty)
         }
+    }
+
+    /// Leo: "the whole "allow blah blah" is so annoying too". `cmux remote-host share on --device` from a
+    /// Mac whose own yes holds (joined to the person's own account, Z4) asks nothing; without it the
+    /// dialog still asks, and its Cancel still declines.
+    @Test func sharingAnotherOwnMacAsksOnlyWithoutThisMacsYes() async {
+        typealias Env = CmuxRemoteActionEnvironment
+        var asks = 0
+        let ask: @MainActor () async -> Bool = { asks += 1; return true }
+        let yes = CmuxRemoteShareConsent(given: { true }, remember: {})
+        let no = CmuxRemoteShareConsent(given: { false }, remember: {})
+        #expect(await Env.shareOtherAnswer(agent: false, consent: yes, ask: ask) == .consented)
+        #expect(await Env.shareOtherAnswer(agent: true, consent: no, ask: ask) == .agent)
+        #expect(asks == 0)
+        #expect(await Env.shareOtherAnswer(agent: false, consent: no, ask: ask) == .asked)
+        #expect(await Env.shareOtherAnswer(agent: false, consent: nil, ask: ask) == .asked)
+        #expect(asks == 2)
+        #expect(await Env.shareOtherAnswer(agent: false, consent: no, ask: { false }) == .declined)
     }
 }

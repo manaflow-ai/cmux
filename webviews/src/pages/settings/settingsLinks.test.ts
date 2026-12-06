@@ -98,7 +98,10 @@ test("an unknown id is named, never a silent General", () => {
 });
 
 test("existing links keep landing where they did", () => {
-  expect(resolveSettingsLink("cloud", "cloud.claude")).toMatchObject({ section: "cloud", focus: "cloud.claude" });
+  expect(resolveSettingsLink("cloud", "cloud.claude")).toMatchObject({
+    section: "cloud",
+    focus: "cloudModels.add.claude",
+  });
   expect(resolveSettingsLink("machines", undefined)).toMatchObject({ section: "accounts", card: "machines" });
   expect(resolveSettingsLink("models", "models.add")).toMatchObject({
     section: "models",
@@ -122,4 +125,18 @@ test("duress: every id resolves, 20 passes, in bounded time", () => {
   const ms = performance.now() - started;
   console.log(`Duress: ${resolved} links resolved in ${ms.toFixed(1)} ms (${ids.length} ids)`);
   expect(ms).toBeLessThan(5_000);
+});
+
+test("the composer's Environment variables link opens Projects & Setup; an old link follows the card there", () => {
+  // CloudOptionsMenu opens `<scheme>://settings/projects`; the app passes it through as `#/settings/projects`
+  // (DeepLink+AppLink.swift settingsPassThrough), with no route of its own.
+  expect(resolveSettingsLink("projects", undefined)).toMatchObject({ section: "projects", missing: null });
+  // The card's old home: `cloud/cloudEnvironments` now lands on the card on its own page.
+  const { section, focus } = splitSettingsPath("cloud/cloudEnvironments");
+  expect(resolveSettingsLink(section, focus)).toMatchObject({
+    section: "projects",
+    card: "cloudEnvironments",
+    target: '[data-card-slot="cloudEnvironments"]',
+    missing: null,
+  });
 });

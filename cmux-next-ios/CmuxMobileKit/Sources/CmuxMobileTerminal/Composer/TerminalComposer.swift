@@ -2,53 +2,48 @@
 import AVFoundation
 import CmuxMobileDesign
 import CmuxMobileRealtime
+import CmuxMobileSupport
 import CmuxMobileTransport
-import CmuxSpinner
 import PhotosUI
 import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The composer row: a + menu (Photo Library, Choose Files, Paste, Camera)
-/// in a 40 pt glass circle, then the growing field in a rounded glass
-/// container with the send circle inside it, riding the last line. Picked
-/// attachments sit inside the field, above the text and starting where it
-/// starts (Messages, ChatGPT, Claude). Voice mode has no button unless the
-/// user turns one on (Settings → Composer; Leo, 2026-11-22: "im hiding
-/// this by default"); then it is the send circle while the draft is empty, or
-/// a circle left of the field. Why each control is here, with sources:
-/// cmuxterm-hq docs/design/ios-composer-controls.md. Send delivers the draft as one
+/// The composer row (classic cmux iOS's terminal composer): a paperclip
+/// menu (Photo Library, Choose Files, Paste, Camera) and voice mode in 40 pt
+/// glass circles, then the growing field in a rounded glass container with the send
+/// circle inside it, riding the last line. Send delivers the draft as one
 /// paste plus Return (`ComposerSubmit`); Return in the field starts a new line.
 /// It sits below the key row, nearest the keyboard, and is open by default.
-/// Jump to bottom floats above the key row and takes no space (`TerminalJumpToBottomRow`).
+/// Jump to bottom is its own row above the key row (`TerminalJumpToBottomRow`).
 struct TerminalComposer: View {
     @Bindable var model: TerminalModel
     @State private var photoItems: [PhotosPickerItem] = []
-    @State private var showCamera = false
     private let voice = AgentVoiceLauncher.shared
-    /// The + menu's Autocorrect toggle, remembered across launches (off by
-    /// default; Settings → Terminal shows the same key).
-    @AppStorage(CmuxMobilePreferences.Key.terminalComposerAutocorrect)
-    private var autocorrect = CmuxMobilePreferences.defaultTerminalComposerAutocorrect
 
     var body: some View {
-        #if DEBUG
-        let _ = InputLatencyTrace.shared?.count("composer_body")
-        // The before rows: the body read the draft (onChange, the send button), as on base.
-        let _ = ComposerReturnTextView.measuresWholeDraft ? model.composerText.isEmpty : false
-        #endif
-        // The notice, the held-keys row and the attachment error float over the terminal just above the row and take
-        // no height: a card that grew for them moved `bottomStack`, and with it the terminal's bottom inset, the
-        // prompt and the grid (Leo 2026-11-24: "this thing's shifting affects the composer at the bottom ... we need
-        // to have more things decoupled from possible shifts"; same rule as the connection chip, #49316).
-        // No connection line here: a reattach takes no row (Leo, 2026-11-17: "The reconnect takes an extra line").
-        // The state is the title pill's subtitle and Reconnect is in the page menu, both only past the quiet bound
-        // (`TerminalModel.connectionLine`).
         VStack(alignment: .leading, spacing: 6) {
-            card
+            // Nothing is said in the dock: a send that did not go, a failed attachment and the
+            // connection's line are the page's top toast (``TerminalModel/pageNotice``), so the
+            // key row and this composer keep their height (Aziz, 2026-12-04).
+            if !model.attachments.isEmpty, !model.findActive {
+                AttachmentStrip(model: model)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if model.findActive {
+                // Find is on: its bar takes the composer's place until it is closed.
+                TerminalFindRow(model: model)
+            } else {
+                GlassEffectContainer(spacing: 0) {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        if model.attachmentsAvailable { attachMenu }
+                        if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
+                        fieldContainer
+                    }
+                }
+            }
         }
-        .overlay(alignment: .topLeading) { floatingNotes }
-        .padding(.horizontal, ComposerCardMetrics.horizontalInset)
+        .padding(.horizontal, TerminalDockMetrics.horizontalInset)
         // Always its own height, never the hosting view's current one (kept
         // from #41900): the hosting view takes a taller row's height a pass
         // after SwiftUI measures it, and a min-height frame offered less
@@ -72,14 +67,15 @@ struct TerminalComposer: View {
         // intrinsic size) the frame is the card's own height.
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .animation(.smooth(duration: 0.3).unlessReduceMotion, value: model.attachments.count)
-        .photosPicker(isPresented: $model.showPhotoPicker, selection: $photoItems, maxSelectionCount: 6,
-                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
+        .onChange(of: model.composerText) { _, _ in model.composerEdited() }
+        .lazyPhotosPicker(isPresented: $model.showPhotoPicker, selection: $photoItems, maxSelectionCount: 6,
+                          matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
             Task { await loadPhotos(items) }
         }
-        .fullScreenCover(isPresented: $showCamera) {
+        .fullScreenCover(isPresented: $model.showCamera) {
             TerminalCameraPicker { image in
                 guard let data = image.jpegData(compressionQuality: 0.85) else { return }
                 model.addAttachment(ComposerAttachment(kind: .image, name: "Camera \(Self.stamp()).jpg",
@@ -93,105 +89,54 @@ struct TerminalComposer: View {
         }
     }
 
-    /// The not-sent notice and the attachment error, drawn over the terminal above the card (its top edge is their
-    /// bottom edge), never in the card's stack: they take no height and move nothing.
-    @ViewBuilder private var floatingNotes: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let notice = model.composerNotice {
-                Label(notice, systemImage: "exclamationmark.arrow.circlepath")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-                    .allowsHitTesting(false)
-                    .accessibilityIdentifier("terminal.composer.notSent")
-            } else if model.heldKeyBytes > 0 {
-                // Keys typed before the attach go into whatever the terminal shows after it: this row says they are
-                // pending, with Discard (the one tappable note). Gone at the attach, or when they are dropped.
-                HStack(spacing: 8) {
-                    Label(TerminalConnectionState.inputHeldNotice, systemImage: "clock.arrow.circlepath")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .allowsHitTesting(false)
-                    Button("Discard") { model.discardHeldKeys() }
-                        .font(.footnote.weight(.semibold))
-                        .accessibilityIdentifier("terminal.composer.heldKeys.discard")
-                }
-                .accessibilityIdentifier("terminal.composer.heldKeys")
-            }
-            if let error = model.attachmentError {
-                Label(error, systemImage: "exclamationmark.circle")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .allowsHitTesting(false)
-                    .accessibilityIdentifier("terminal.composer.attachmentError")
-            }
-        }
-        .padding(.leading, ComposerCardMetrics.rowInset + 8)
-        .padding(.bottom, 4)
-        .fixedSize(horizontal: false, vertical: true)
-        .alignmentGuide(.top) { $0[.bottom] }
-    }
-
-    /// The terminal's agent, when voice mode can run on it.
-    private var voiceSource: (any AgentVoiceSource)? {
-        guard let source = model.voiceSource, source.voiceAvailable else { return nil }
-        return source
-    }
-
-    /// + as in Messages, Slack, ChatGPT, Claude and Discord: the menu adds
-    /// photos, files, a paste and the camera, not only files (a paperclip
-    /// reads as "attach a file", Mail's meaning). Classic's order: Photo
-    /// Library, Choose Files, Paste; then Camera. Last, the Autocorrect
-    /// toggle (Leo, 2026-11-24: "an autocorect toggle in the terminal
-    /// composer would be good"), so the menu shows even with no Mac to take
-    /// attachments.
+    /// Classic's order: Photo Library, Choose Files, Paste; then Camera,
+    /// which cmux NEXT offers as well.
     private var attachMenu: some View {
         Menu {
-            if model.attachmentsAvailable {
-                Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
-                Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
-                Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
-                Section {
-                    if TerminalCameraPicker.isAvailable {
-                        Button("Camera", systemImage: "camera") { showCamera = true }
-                    } else {
-                        Button {} label: {
-                            Label("Camera", systemImage: "camera")
-                            Text("No camera on this device")
-                        }
-                        .disabled(true)
-                    }
-                }
-            }
+            Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
+            Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
+            Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
             Section {
-                Toggle(isOn: $autocorrect) {
-                    Label("Autocorrect", systemImage: "textformat.abc")
+                if TerminalCameraPicker.isAvailable {
+                    Button("Camera", systemImage: "camera") { model.showCamera = true }
+                } else {
+                    Button {} label: {
+                        Label("Camera", systemImage: "camera")
+                        Text("No camera on this device")
+                    }
+                    .disabled(true)
                 }
-                .accessibilityIdentifier("terminal.composer.autocorrect")
             }
         } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 17))
-                .composerControlCircle(Color.cmuxMobileFill)
+            ComposerCircleLabel(systemImage: "paperclip")
         }
+        .buttonStyle(.cmuxPressFill)
         .accessibilityLabel("Add Attachment")
         .accessibilityIdentifier("terminal.composer.attach")
     }
 
-    /// The agent chat's card (``ComposerCard``): `+` (and voice when it sits left), the draft,
-    /// Send, on one row while the draft fits; attachments over them inside the card. On the
-    /// terminal theme's colors over the same Liquid Glass, so it reads as part of the pane.
-    private var card: some View {
-        ComposerCard(look: look.card, lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight) {
-            if !model.attachments.isEmpty {
-                AttachmentStrip(model: model)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        } leading: {
-            HStack(spacing: 0) {
-                attachMenu
-                if voice.placement == .leading, let source = model.voiceSource { TerminalComposerVoiceSlot(source: source, ink: look.ink) }
-            }
-        } field: {
+    /// Voice mode on this terminal's agent (replaces classic's dictation
+    /// mic): its replies read aloud, the user's speech typed in as prompts.
+    /// Filled and moving while it runs here; a tap ends it.
+    private func voiceButton(_ source: any AgentVoiceSource) -> some View {
+        let active = voice.isActive(source.voiceSourceID)
+        return Button {
+            voice.toggle(source)
+        } label: {
+            ComposerCircleLabel(systemImage: "waveform",
+                                foreground: active ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.78)),
+                                tint: active ? Color.cmuxMobileAccent : nil)
+                .symbolEffect(.variableColor.iterative, isActive: active)
+        }
+        .buttonStyle(.cmuxPressFill)
+        .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
+        .accessibilityIdentifier("terminal.composer.voice")
+    }
+
+    /// The field and its send circle share one rounded glass container; the
+    /// circle rides the last line as the field grows (classic, iMessage).
+    private var fieldContainer: some View {
+        HStack(alignment: .bottom, spacing: 8) {
             ComposerTextView(
                 text: $model.composerText,
                 placeholder: model.composerPlaceholder,
@@ -206,71 +151,59 @@ struct TerminalComposer: View {
                 },
                 onReturn: { send() },
                 shouldInsert: { model.composerShouldInsert($0) },
-                onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil,
-                autocorrect: autocorrect,
-                reservedTop: model.attachments.isEmpty ? 0 : ComposerCardMetrics.attachmentStripHeight
+                onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil
             )
-        } trailing: {
-            primaryButton
-        }
-        .foregroundStyle(look.ink)
-    }
-
-    /// The pane's colors: the Mac's terminal theme, else the app default.
-    private var look: TerminalPillLook { TerminalPillLook(theme: model.hostTheme) }
-
-    /// Send, or with "In Send Button" and nothing to send, voice mode (the
-    /// ChatGPT composer): one circle, never a disabled send beside a mic.
-    @ViewBuilder private var primaryButton: some View {
-        let empty = !model.composerHasText && model.attachments.isEmpty
-        if voice.placement == .sendButton, let source = voiceSource,
-           (empty && !model.isUploading) || voice.isActive(source.voiceSourceID) {
-            sendCircleVoiceButton(source)
-        } else {
             sendButton
+                .padding(.vertical, TerminalDockMetrics.fieldPadding)
         }
-    }
-
-    private func sendCircleVoiceButton(_ source: any AgentVoiceSource) -> some View {
-        let active = voice.isActive(source.voiceSourceID)
-        return Button {
-            voice.toggle(source)
-        } label: {
-            Image(systemName: "waveform")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Color.cmuxMobileOnAccent)
-                .symbolEffect(.variableColor.iterative, isActive: active)
-                .composerControlCircle(Color.cmuxMobileAccent)
-        }
-        .buttonStyle(.cmuxPressFillInLabel)
-        .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
-        .accessibilityIdentifier("terminal.composer.voice")
+        .padding(.leading, 14)
+        .padding(.trailing, TerminalDockMetrics.fieldPadding)
+        // No vertical padding around the text: the text view runs from the
+        // field's top edge to its bottom edge (`textVerticalInset` keeps the
+        // text off them), so a scrolled draft is cut exactly at the edge. The
+        // rounded shape clips the cut lines at the corners too.
+        .frame(minHeight: TerminalDockMetrics.control, alignment: .top)
+        .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        .glassSurface(in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
     }
 
     private var sendButton: some View {
-        let canSend = model.composerHasText || !model.attachments.isEmpty
+        // SPEC 10.2: with nothing typed over a full-screen app the circle is Return (a bare
+        // Return: a coding agent's permission menu, Press Enter); off at a shell prompt.
+        let action = ComposerSendAction(draft: model.composerText, attachments: model.attachments.count, fullScreenApp: model.isTUI)
+        let canSend = action.isEnabled
         let failed = model.attachmentError != nil
         return Button {
             send()
         } label: {
             ZStack {
                 if model.isUploading {
-                    CmuxSpinner(tint: Color.cmuxMobileOnSend).controlSize(.small)
+                    // The system's activity indicator, in the ink that reads on the fill; the circle
+                    // keeps its size, so nothing moves while it sends.
+                    // system-spinner-ok: Aziz 2026-12-04 (#74353), "the send button's loading state should also use a native spinner".
+                    // placeholder-ok: a send in flight, which nothing cached can stand in for.
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(Color.cmuxMobileOnAccent)
+                        .accessibilityHidden(true)
                 } else {
-                    Image(systemName: failed ? "exclamationmark" : "arrow.up")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(failed ? AnyShapeStyle(Color.white) : canSend ? AnyShapeStyle(Color.cmuxMobileOnSend) : AnyShapeStyle(Color(uiColor: .tertiaryLabel)))
+                    Image(systemName: failed ? "exclamationmark" : action == .bareReturn ? "arrow.turn.down.left" : "arrow.up")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(failed ? AnyShapeStyle(Color.white) : canSend ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.35)))
                         .contentTransition(.symbolEffect(.replace))
                 }
             }
-            // The agent chat's Send: a solid disc of the theme's Send color
-            // (`Color.cmuxMobileSend`, never a white disk). Tinted glass washed
-            // it out to a pale disc (Leo, 2026-11-22: "the send button is
-            // themed/coloured slightly oddly"). Empty (disabled): the faint fill.
-            .composerControlCircle(failed ? AnyShapeStyle(Color.red)
-                                   : canSend || model.isUploading ? AnyShapeStyle(Color.cmuxMobileSend)
-                                   : AnyShapeStyle(Color.cmuxMobileFill))
-            .animation(.smooth(duration: 0.2).unlessReduceMotion, value: canSend)
+            .frame(width: TerminalDockMetrics.sendDiameter, height: TerminalDockMetrics.sendDiameter)
+            // ↑ (send) is the primary action: a plain filled circle in the monochrome accent, never
+            // blue (design/ios.md) and never Liquid Glass of its own (Aziz 2026-12-03: "The white
+            // send button should not be liquid glass, just a normal material"); the field's glass
+            // around it stays. Empty at a shell prompt (disabled): the plain fill of a control with nothing to do.
+            .cmuxMobilePressBackground(failed ? Color.red
+                                       : canSend || model.isUploading ? Color.cmuxMobileAccent
+                                       : Color.cmuxMobileFill, in: .circle)
+            // The send circle stays (it rides the field's last line); a draft turns it on with
+            // the motion every composer's send has (`ComposerSendMotion`, T18), a fade with Reduce Motion.
+            .composerSendAnimation(value: canSend)
         }
         .buttonStyle(.cmuxPressFillInLabel)
         .disabled(model.isUploading || !canSend)
@@ -279,7 +212,7 @@ struct TerminalComposer: View {
                 model.sendWithoutReturn()
             }
         }
-        .accessibilityLabel(model.isUploading ? "Sending" : failed ? "Send failed" : "Send")
+        .accessibilityLabel(model.isUploading ? "Sending" : failed ? "Send failed" : action == .bareReturn ? "Return" : "Send")
         .accessibilityIdentifier("terminal.composer.send")
     }
 
@@ -387,10 +320,21 @@ struct TerminalComposer: View {
     }
 }
 
-/// The composer's quiet chrome on the terminal theme's background.
-enum ComposerChrome {
-    /// The field's and the + circle's hairline: it alone marks them.
-    static let border = Color.primary.opacity(0.16)
+/// A 40 pt glass circle with an icon: the composer's paperclip and mic (classic).
+struct ComposerCircleLabel: View {
+    let systemImage: String
+    var foreground = AnyShapeStyle(Color.primary.opacity(0.78))
+    /// On (voice mode running): glass tinted like the send circle.
+    var tint: Color?
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(foreground)
+            .frame(width: TerminalDockMetrics.control, height: TerminalDockMetrics.control)
+            .glassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .circle)
+            .contentShape(.circle)
+    }
 }
 
 extension View {
@@ -422,8 +366,6 @@ struct MovieFile: Transferable {
 /// chips for files, each with a 20 pt remove badge.
 struct AttachmentStrip: View {
     let model: TerminalModel
-    /// The strip's own inset around its tiles (room for the remove badges).
-    static let edgeInset: CGFloat = 8
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -456,8 +398,8 @@ struct AttachmentStrip: View {
                         }
                 }
             }
-            .padding(.top, Self.edgeInset + 4)
-            .padding(.horizontal, Self.edgeInset)
+            .padding(.top, 8)
+            .padding(.horizontal, 8)
         }
         .scrollIndicators(.hidden)
     }
@@ -538,36 +480,6 @@ struct TerminalCameraPicker: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.dismiss() }
-    }
-}
-
-/// The voice circle, when the tab's agent offers voice (`AgentVoiceSource.voiceAvailable`).
-/// Its own view so what that reads (the store's workspaces, moved by every Mac push)
-/// re-renders this circle alone, never the composer's field (ask-4a87599079).
-private struct TerminalComposerVoiceSlot: View {
-    let source: any AgentVoiceSource
-    /// The terminal theme's ink, as on the card's other controls.
-    let ink: Color
-    private let voice = AgentVoiceLauncher.shared
-
-    var body: some View {
-        if source.voiceAvailable, voice.isAvailable {
-            let active = voice.isActive(source.voiceSourceID)
-            // The card's control circle (`composerControlCircle`), as the chat's composer draws it:
-            // filled and moving while voice runs here; a tap ends it.
-            Button {
-                voice.toggle(source)
-            } label: {
-                Image(systemName: "waveform")
-                    .font(.system(size: 17))
-                    .foregroundStyle(active ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(ink))
-                    .symbolEffect(.variableColor.iterative, isActive: active)
-                    .composerControlCircle(active ? Color.cmuxMobileAccent : Color.clear)
-            }
-            .buttonStyle(.cmuxPressFillInLabel)
-            .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
-            .accessibilityIdentifier("terminal.composer.voice")
-        }
     }
 }
 #endif

@@ -63,17 +63,76 @@ pub(super) async fn enroll(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Resul
     Ok(json!({"outcome": outcome, "relay": relay}))
 }
 
+/// `_acpmux/machine_join_apply {}` -> `{applied, relay, carrier}`: the join `acpmux host join`
+/// wrote to config.json while this daemon ran, taken live (`acpmux host join --apply`). The
+/// Cloud's mesh enroll (cmux-platform `MeshEnroll.ts`) joins a machine seconds after its claim,
+/// while a person's chat starts there; it restarted the daemon for the join, which cut that
+/// start's link and agent ("didn't connect", cmuxterm-hq 2026-12-03). Now it asks this first.
+///
+/// The local socket only, any local client: it starts nothing config.json's join does not
+/// already name, which the daemon's next start would start the same way (`at_start`). It never
+/// stops a join: with no join on disk, or a sign-out's leave pending, it answers `applied: false`
+/// and the caller's restart path decides.
+pub(super) async fn join_apply(hub: &Arc<Hub>, conn: &Conn) -> Result<Value, RpcError> {
+    if conn.origin != Origin::Local || conn.origin.web_class() {
+        return Err(RpcError::method_not_found(&format!(
+            "{} (local socket only)",
+            crate::rpc::method::MUX_MACHINE_JOIN_APPLY
+        )));
+    }
+    let (applied, relay) = apply_join_on_disk(hub, || relay_on_disk(hub)).await;
+    #[cfg(feature = "hub-carrier")]
+    let carrier = hub.hub_carrier_serve.lock_or_recover().is_some();
+    #[cfg(not(feature = "hub-carrier"))]
+    let carrier = false;
+    tracing::info!(applied, relay, carrier, "join taken live, with no restart");
+    Ok(json!({"applied": applied, "relay": relay, "carrier": carrier}))
+}
+
+/// [`join_apply`]'s change, with the join transition held: the relay config.json names now
+/// (`on_disk`), started or replaced when it is not the one running, then the hub carrier on it.
+/// Answers whether the machine runs a join now, and the relay's state.
+async fn apply_join_on_disk<D: Future<Output = Option<MeshRelayConfig>>>(
+    hub: &Arc<Hub>,
+    on_disk: impl FnOnce() -> D,
+) -> (bool, &'static str) {
+    let _join = hub.join_transition.lock().await;
+    if crate::cli::cloud_join::leave_pending() {
+        return (false, "leave_pending");
+    }
+    let Some(relay) = on_disk().await else { return (false, "off") };
+    let replaced = hub.config.read().await.mesh_relay.as_ref() != Some(&relay);
+    // A new join's carrier never keeps the last join's registration (`enroll_transition_with`).
+    if replaced {
+        stop_carrier(hub);
+    }
+    let state = reconcile_relay(hub, Some(relay), replaced).await;
+    start_carrier(hub, carrier_websocket(hub)).await;
+    (state != "off", state)
+}
+
 /// A sign-in's enroll (`enroll`) with the join transition held, then the relay as config.json
-/// says once it is done (`on_disk`), and the hub carrier on that join.
+/// says once it is done (`on_disk`), and the hub carrier on that join. A sign-in that joins or
+/// keeps the join (`machine_enroll`, `machine_signed_in`: person steps from the app here) opens
+/// the consent enrollment window, which pins this Mac's own app key with no ask and turns its
+/// peers' reported keys into asks (`consent_grant_service::enrolled`). A machine joined before
+/// this shipped pins its own key at the app's next sign-in.
 pub(super) async fn enroll_transition<D: Future<Output = Option<MeshRelayConfig>>>(
     hub: &Arc<Hub>,
     enroll: impl Future<Output = EnrollOutcome>,
     on_disk: impl FnOnce() -> D,
 ) -> (EnrollOutcome, Option<&'static str>) {
-    enroll_transition_with(hub, enroll, on_disk, |hub: Arc<Hub>| -> BoxFuture<'static, ()> {
-        Box::pin(async move { start_carrier(&hub, carrier_websocket(&hub)).await })
-    })
-    .await
+    let done =
+        enroll_transition_with(hub, enroll, on_disk, |hub: Arc<Hub>| -> BoxFuture<'static, ()> {
+            Box::pin(async move { start_carrier(&hub, carrier_websocket(&hub)).await })
+        })
+        .await;
+    // Unit tests' hubs share the OS account's consent store; they never open its window.
+    #[cfg(all(feature = "hub-carrier", not(test)))]
+    if matches!(done.0, EnrollOutcome::Joined | EnrollOutcome::AlreadyJoined) {
+        crate::consent_grant_service::enrolled(hub);
+    }
+    done
 }
 
 /// [`enroll_transition`] with the carrier's start (`carrier`; tests put their own).
@@ -265,10 +324,25 @@ async fn start_carrier(hub: &Arc<Hub>, carrier: Option<std::net::SocketAddr>) {
             tracing::info!("hub carrier: already serving; this join keeps it");
         } else if carrier.is_some() {
             crate::hub_carrier::start_kept(hub, carrier).await;
+            // A join line that just ran opened the consent enrollment window: collect now.
+            #[cfg(not(test))]
+            crate::consent_grant_service::collect_if_open(hub);
         } else if joined(hub).await {
             tracing::warn!("hub carrier off: this home is a copy, or the daemon has no listener");
         } else {
             tracing::info!("hub carrier off: this machine is not joined");
+        }
+        // RFD 0060 Weft move 3, off unless `laneGhCarrier` names owners: lane-gh's socket over the
+        // carrier this join keeps (`cli/host_broker_forward.rs`, `hold`), once per daemon.
+        #[cfg(unix)]
+        if hub.hub_carrier_serve.lock_or_recover().is_some()
+            && let Some(owners) = hub.config.read().await.lane_gh_carrier.clone()
+        {
+            crate::cli::host_broker_forward::hold(
+                &hub.scope,
+                &owners,
+                crate::cli::host_broker_forward::held_socket_path(),
+            );
         }
     }
     // A joined machine whose build left the carrier out says so: the app's and the packages'
@@ -412,6 +486,6 @@ pub(crate) async fn stop_at_shutdown(hub: &Arc<Hub>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "machine_enroll_tests.rs"]
 mod tests;

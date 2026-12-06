@@ -66,7 +66,10 @@ fn verdict_json(verdict: &Verdict) -> Value {
         Verdict::Accept => json!({"verdict": "accept"}),
         Verdict::WrongApp(app) => json!({"verdict": "wrong_app", "app": app}),
         Verdict::UnsupportedProtocol(protocol) => {
-            json!({"verdict": "unsupported_protocol", "protocol": protocol})
+            json!({"verdict": "unsupported_protocol", "protocol": protocol, "update": "daemon"})
+        }
+        Verdict::AppTooOld { min } => {
+            json!({"verdict": "app_too_old", "min_protocol": min, "update": "app"})
         }
         Verdict::MissingCapabilities(names) => {
             json!({"verdict": "missing_capabilities", "names": names})
@@ -160,6 +163,12 @@ pub fn call(op: &str, request: &Value) -> OpResult {
                         .and_then(Value::as_i64)
                         .ok_or_else(|| invalid("protocol"))?,
                 ),
+                "appTooOld" => Refusal::AppTooOld {
+                    min: request
+                        .get("min_protocol")
+                        .and_then(Value::as_i64)
+                        .ok_or_else(|| invalid("min_protocol"))?,
+                },
                 "wrongApp" => Refusal::WrongApp(text(request, "app")?.to_string()),
                 _ => return Ok(json!({"compatibility": null})),
             };

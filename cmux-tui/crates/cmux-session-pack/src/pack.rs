@@ -29,6 +29,10 @@ pub struct PackStats {
     pub new_bytes: u64,
     /// Segments kept from the last pack.
     pub kept_segments: u64,
+    /// Blob tables of kept segments this pack read from the store to number its blobs: every
+    /// one on a session's first pack in a process, then only the ones sealed since the index
+    /// was kept ([`kept_index`]).
+    pub tables_read: u64,
 }
 
 /// A written chunk: its id, its file's size, and whether this pack wrote it.
@@ -147,6 +151,39 @@ pub fn pack_after(
     encode_after(store, name, kept, &data, params).map(Some)
 }
 
+/// Packs session `name`'s log after its pack's first `keep` sealed segments into `store`: `files`
+/// back to back are the log's lines after them, and those segments are kept as they are,
+/// unchecked (the caller checked them against the log, or trusts that nothing rewrote it since a
+/// pack that did). Unlike [`pack_after`] the pack may hold more sealed segments than `keep`: the
+/// ones after are packed again from `files`, so a pack through an earlier line than the pack
+/// reaches cuts it back there, as [`pack`] does. A writer that holds the log as records, not as a
+/// file, calls it so that a pack costs the lines after the kept segments, not the whole log.
+/// `Ok(None)` when the pack has fewer than `keep` sealed segments, none at all, other params or
+/// marks of an older turn rule: the caller packs with [`pack`].
+pub fn pack_kept(
+    store: &Store,
+    name: &str,
+    keep: usize,
+    files: &[PathBuf],
+    params: &Params,
+) -> Result<Option<(Manifest, PackStats)>> {
+    check_name(name)?;
+    let Some(old) = Manifest::load(store, name)? else { return Ok(None) };
+    if old.params != *params || old.turn_rule < TURN_RULE || keep == 0 {
+        return Ok(None);
+    }
+    let kept: Vec<Segment> = old.segments.into_iter().take_while(|s| s.sealed).take(keep).collect();
+    if kept.len() != keep {
+        return Ok(None);
+    }
+    let mut data = Vec::new();
+    for path in files {
+        let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        f.read_to_end(&mut data)?;
+    }
+    encode_after(store, name, kept, &data, params).map(Some)
+}
+
 /// Encodes `data`, the log after the segments `kept`, into `store` and saves the manifest.
 fn encode_after(
     store: &Store,
@@ -157,15 +194,21 @@ fn encode_after(
 ) -> Result<(Manifest, PackStats)> {
     let offset: u64 = kept.iter().map(|s| s.raw).sum();
     let total = offset + data.len() as u64;
-    let mut index = BlobIndex::default();
     let with_blobs: Vec<&Segment> = kept.iter().filter(|s| s.blob_chunks.is_some()).collect();
-    let tables = par_map(&with_blobs, |s| match &s.blob_chunks {
+    // The index a pack of this session left, when the kept segments start with the ones it was
+    // made from: only the tables sealed since are read (`kept_index`).
+    let (mut index, have) = kept_index::take(store.root(), name, &kept_index::tables(&with_blobs));
+    let unread = with_blobs.get(have..).unwrap_or_default();
+    let tables = par_map(unread, |s| match &s.blob_chunks {
         Some((_, table)) => store.get(&unhex(table)?),
         None => Ok(Vec::new()),
     })?;
-    for (s, table) in with_blobs.iter().zip(&tables) {
+    index.reserve(unread.iter().map(|s| usize::try_from(s.blobs).unwrap_or(0)).sum());
+    for (s, table) in unread.iter().zip(&tables) {
         index.add_table(s.blob, table)?;
     }
+    let tables_read = tables.len() as u64;
+    drop(tables);
 
     // Cut into segments and encode, in order (a blob's number depends on what came before).
     let mut line_no = kept.last().map_or(0, |s| s.line + s.lines);
@@ -258,6 +301,7 @@ fn encode_after(
         raw_bytes: total,
         encoded_bytes: data.len() as u64,
         kept_segments: kept.len() as u64,
+        tables_read,
         ..Default::default()
     };
     let done = done.into_inner().map_err(|_| "a pack worker panicked")?;
@@ -287,8 +331,181 @@ fn encode_after(
         turn_rule: TURN_RULE,
         segments,
     };
-    manifest.save(store)?;
+    let manifest_bytes = manifest.save(store)?;
+    // Kept as the sealed segments made it: the open tail's blobs are numbered again by the next
+    // pack, which encodes the tail again.
+    let sealed: Vec<&Segment> = manifest
+        .segments
+        .iter()
+        .take_while(|s| s.sealed)
+        .filter(|s| s.blob_chunks.is_some())
+        .collect();
+    let sealed = kept_index::tables(&sealed);
+    index.cut_at(sealed.last().map_or(0, |t| t.first + t.count));
+    kept_index::put(store.root(), name, sealed, index);
     stats.stored_bytes = manifest.stored_bytes();
-    stats.manifest_bytes = manifest.to_json()?.len() as u64;
+    stats.manifest_bytes = manifest_bytes;
     Ok((manifest, stats))
+}
+
+/// The blob index of each session packed lately in this process, kept from one pack to the next.
+///
+/// Leo, 2026-12-06: "i have too much cpu too many threads right now we're starved again let's
+/// downsize". A pack numbers a segment's blobs from the index of every blob the kept segments
+/// hold, and it built that index again on every pack: each kept segment's blob table read from
+/// the store, decompressed and put in a map. A daemon packs a growing chat each time its log
+/// passes another 4 MiB, so the chat's 4 MiB seal read the whole history's tables: on a heavy
+/// daemon host a 9.6 GB chat's 2,230 tables and 518,699 blobs, the `acpmux-pack-grow` thread
+/// busy for the whole of a 30 s sample in `HashMap::insert`. Its cost was the chat's length; with
+/// the index kept it is the 4 MiB that filled.
+///
+/// An entry is the index as the session's sealed segments made it, with the tables it was made
+/// from (each one's first blob, count and chunk id: a table's id is its content's hash, so the
+/// same ids are the same blobs). A pack takes it when its kept segments' tables start with those
+/// and reads only the rest; when the kept ones are fewer (a pack cut back to an earlier line) it
+/// drops the blobs numbered after them; anything else (other ids: a log rewritten, a pack made by
+/// another process) reads every table, as before. The pack that took it puts it back, so two
+/// packs of one session never share one. At most [`MAX_SESSIONS`] sessions and [`MAX_BLOBS`]
+/// blobs are kept (about 40 bytes a blob), the least recently packed going first.
+pub(crate) mod kept_index {
+    use super::{BlobIndex, Segment};
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    const MAX_SESSIONS: usize = 8;
+    const MAX_BLOBS: usize = 2_000_000;
+
+    /// One kept segment's blob table.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Table {
+        pub first: u64,
+        pub count: u64,
+        id: String,
+    }
+
+    /// The blob tables of `segments` (those that have one), in order.
+    pub fn tables(segments: &[&Segment]) -> Vec<Table> {
+        segments
+            .iter()
+            .filter_map(|s| {
+                let (_, id) = s.blob_chunks.as_ref()?;
+                Some(Table { first: s.blob, count: s.blobs, id: id.clone() })
+            })
+            .collect()
+    }
+
+    struct Entry {
+        root: PathBuf,
+        name: String,
+        tables: Vec<Table>,
+        index: BlobIndex,
+    }
+
+    static KEPT: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+
+    /// The kept index of session `name` in the store at `root` and how many of `tables` (the
+    /// kept segments', in order) it holds; an empty index and 0 when none fits.
+    pub fn take(root: &Path, name: &str, tables: &[Table]) -> (BlobIndex, usize) {
+        let entry = {
+            let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+            match kept.iter().position(|e| e.name == name && e.root == root) {
+                Some(at) => kept.remove(at),
+                None => return (BlobIndex::default(), 0),
+            }
+        };
+        let Entry { tables: made_from, mut index, .. } = entry;
+        if tables.starts_with(&made_from) {
+            return (index, made_from.len());
+        }
+        if made_from.starts_with(tables) {
+            index.cut_at(tables.last().map_or(0, |t| t.first + t.count));
+            return (index, tables.len());
+        }
+        (BlobIndex::default(), 0)
+    }
+
+    /// Keeps `index`, made from `tables`, for the next pack of session `name` at `root`.
+    pub fn put(root: &Path, name: &str, tables: Vec<Table>, index: BlobIndex) {
+        if index.is_empty() || index.len() > MAX_BLOBS {
+            return;
+        }
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|e| !(e.name == name && e.root == root));
+        kept.push(Entry { root: root.to_path_buf(), name: name.to_owned(), tables, index });
+        while kept.len() > MAX_SESSIONS
+            || kept.iter().map(|e| e.index.len()).sum::<usize>() > MAX_BLOBS
+        {
+            kept.remove(0);
+        }
+    }
+}
+
+/// Checks a pack's sealed segments against the log's lines as they are made: each segment's
+/// BLAKE3 of its `raw` bytes against its `raw_hash`, in order, nothing written anywhere. The
+/// first that differs stops the lines ([`std::io::Write`] fails, `diverged` set).
+pub struct SegmentCheck {
+    want: Vec<(u64, String)>,
+    at: usize,
+    filled: u64,
+    hasher: blake3::Hasher,
+    diverged: bool,
+}
+
+impl SegmentCheck {
+    /// A check of `segments`, the first of a pack and in order, against lines from the log's start.
+    pub fn new(segments: &[&Segment]) -> Self {
+        Self {
+            want: segments.iter().map(|s| (s.raw, s.raw_hash.clone())).collect(),
+            at: 0,
+            filled: 0,
+            hasher: blake3::Hasher::new(),
+            diverged: false,
+        }
+    }
+
+    /// How many segments, from the first, the lines held byte for byte.
+    pub fn matched(&self) -> usize {
+        self.at
+    }
+
+    /// Whether a segment differed (the write that failed was this check, not the lines).
+    pub fn diverged(&self) -> bool {
+        self.diverged
+    }
+
+    fn diverge(&mut self) -> std::io::Error {
+        self.diverged = true;
+        std::io::Error::other("the log no longer holds the pack's segment")
+    }
+}
+
+impl std::io::Write for SegmentCheck {
+    fn write(&mut self, mut buf: &[u8]) -> std::io::Result<usize> {
+        if self.diverged {
+            return Err(std::io::Error::other("the log no longer holds the pack's segment"));
+        }
+        let len = buf.len();
+        while !buf.is_empty() {
+            let Some(&(raw, _)) = self.want.get(self.at) else { return Err(self.diverge()) };
+            let room = usize::try_from(raw.saturating_sub(self.filled)).unwrap_or(usize::MAX);
+            let (now, rest) = buf.split_at(room.min(buf.len()));
+            self.hasher.update(now);
+            self.filled += now.len() as u64;
+            buf = rest;
+            if self.filled >= raw {
+                let hash = self.hasher.finalize();
+                if self.want.get(self.at).is_none_or(|(_, want)| hash.to_hex().as_str() != want) {
+                    return Err(self.diverge());
+                }
+                self.at += 1;
+                self.filled = 0;
+                self.hasher.reset();
+            }
+        }
+        Ok(len)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }

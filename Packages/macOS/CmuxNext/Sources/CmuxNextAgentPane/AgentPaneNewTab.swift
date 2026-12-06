@@ -73,14 +73,14 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     /// The project of the chat the person last picked and started (`newTab.remember` `started`):
     /// where a page with no folder of its own starts. nil on another machine or before any start.
     public var startedProject: String?
+    /// The folder or GitHub repository the person last started a Cloud chat in (`newTab.remember` `cloudStarted`):
+    /// where a page with Cloud picked starts (cmux#53226). nil on another machine or before any Cloud start.
+    public var cloudStartedProject: String?
     /// Identifies the opening whose focused field must acknowledge readiness.
     public var inputToken: String?
     /// false: the page leaves its field unfocused (Cmd-L opened it for the omnibar, cx-e2aa);
     /// nil focuses it.
     public var focusesField: Bool?
-    /// The workspace's tabs to move into this page's pane (`tab.jump` `here`): set when a split
-    /// opened the page (cx-jfo7); nil shows no Open Tabs list.
-    public var openTabs: [AgentPaneOmnibar.Tab]?
     /// true: the page is agent history (Show Agent History, `agentHistory.show`, cx-zlnl), every chat on this
     /// device with nothing to type; nil is the New Tab page.
     public var history: Bool?
@@ -103,6 +103,12 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     /// answer from the store replaces it only when it differs. Set on the context the page gets
     /// (``AgentPaneModel/newTabForPage``), never on the tab's own, so it draws no other screen.
     public var start: AgentPaneNewTabStart?
+    /// The chat a person's Split Right or Split Down left (``AgentChatStartPick``).
+    public var startAs: AgentChatStartPick?
+    /// true: parked New Tab spare (`NewTabSparePool`); `#nt-boot` stays hidden until adopted.
+    public var parked: Bool?
+    /// true: opened in a split pane (`NewTabPage.split`), which shows quick surface pills under the composer.
+    public var isSplit: Bool?
 
     public init(kind: AgentPaneTabKind, hotkeys: [AgentPaneTabKind: String] = [:], cwd: String? = nil,
                 location: String? = nil, omnibar: AgentPaneOmnibar = AgentPaneOmnibar(), projects: [String] = [],
@@ -128,18 +134,11 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
 
 extension AgentPaneNewTab {
     /// The page with `app`'s `cmux.newtab/1` over its composer (`tabs.newTabApp`); nil draws none.
-    public func showingApp(_ app: String?) -> AgentPaneNewTab {
-        var page = self
-        page.app = app
-        return page
-    }
-
+    public func showingApp(_ app: String?) -> AgentPaneNewTab { var page = self; page.app = app; return page }
     /// The page with the New Tab clock over its composer (`tabs.newTabClock.*`); nil draws none.
-    public func showingClock(_ clock: AgentPaneNewTabClock?) -> AgentPaneNewTab {
-        var page = self
-        page.clock = clock
-        return page
-    }
+    public func showingClock(_ clock: AgentPaneNewTabClock?) -> AgentPaneNewTab { var page = self; page.clock = clock; return page }
+    /// Marks this context as a parked `NewTabSparePool` spare so `#nt-boot` stays hidden while parked.
+    public func parkedSpare() -> AgentPaneNewTab { var page = self; page.parked = true; return page }
 
     /// The page with the clock `setting` asks for (`tabs.newTabClock.*`); nil (off, the default) draws none.
     public func showingClock(_ setting: NewTabClockSetting?) -> AgentPaneNewTab {
@@ -156,9 +155,10 @@ extension AgentPaneNewTab {
     }
 
     /// The page with the project of the chat the person last picked and started, if any.
-    public func startingIn(_ startedProject: String?) -> AgentPaneNewTab {
+    public func startingIn(_ startedProject: String?, cloud cloudStartedProject: String? = nil) -> AgentPaneNewTab {
         var page = self
         page.startedProject = startedProject
+        page.cloudStartedProject = cloudStartedProject
         return page
     }
 

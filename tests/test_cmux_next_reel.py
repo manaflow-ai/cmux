@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import html
+import io
 import json
 import os
 import shutil
@@ -120,8 +121,85 @@ class FfmpegEnvTests(unittest.TestCase):
         self.assertFalse({"PR_MEDIA_PRIVATE_TERMS", "GH_TOKEN"} & set(seen))
 
 
+class PrivateTitleTests(unittest.TestCase):
+    """A title naming a fleet host or a listed private term is withheld before it reaches the
+    log, reel.json or the page, so it cannot refuse the whole reel (nightly run 46309573249)."""
+
+    def test_a_private_name_in_a_title_or_author_is_withheld_from_the_report(self):
+        notes = {"build": "100", "items": [
+            {"title": "Tabs keep their order", "author": "Ada", "pr": 11},
+            {"title": "fix the cmux12 runner's cache", "author": "Bob", "pr": 22},
+            {"title": "Sidebar: quieter", "author": "glow-box", "pr": 33},
+        ]}
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            env = dict(os.environ, GITHUB_ACTIONS="true", PR_MEDIA_PRIVATE_TERMS='["glow-box"]')
+            done = subprocess.run([sys.executable, str(SCRIPT), "--build", "100",
+                                   "--notes", str(write(tmp / "notes.json", notes)), "--allow-unsigned",
+                                   "--tree", str(write(tmp / "tree.json", {"tree": []})),
+                                   "--out", str(tmp / "out"), "--dry-run"],
+                                  capture_output=True, text=True, timeout=240, env=env)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            text = (tmp / "out/reel.json").read_text(encoding="utf-8")
+        for private in ("cmux12", "glow-box"):
+            self.assertNotIn(private, text)
+            self.assertNotIn(private, done.stdout + done.stderr)
+        prs = {p["pr"]: p for p in json.loads(text)["prs"]}
+        self.assertEqual(prs[11]["title"], "Tabs keep their order")
+        self.assertEqual(prs[22]["title"], "(withheld: shows a fleet host name)")
+        self.assertEqual(prs[22]["author"], "Bob")
+        self.assertEqual(prs[33]["author"], "(withheld: shows a personal machine or account name)")
+        self.assertIn("#22, #33", done.stderr)
+
+    def test_screened_entries_pass_the_gate(self):
+        spec = importlib.util.spec_from_file_location("media_reel_screen", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        env = {"GITHUB_ACTIONS": "true", "PR_MEDIA_PRIVATE_TERMS": '["glow-box"]'}
+        entries = [{"pr": 5, "title": "ssh cmux@build-host for logs", "author": "A", "clip": "no clip"},
+                   {"pr": 6, "title": "ok", "author": "B", "clip": "x", "error": "open /Users/cmux/x.mp4 failed"}]
+        self.assertEqual(module.screen_entries(entries, env), [5, 6])
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "index.html"
+            page.write_text(module.render_html("100", "manaflow-ai/cmux", entries, False), encoding="utf-8")
+            report = module.pr_media.privacy_module().check_upload(
+                [("nightly-next/100/index.html", page)], env=env, ocr=None, out=io.StringIO())
+        self.assertFalse(report["refused"])
+
+
 @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
 class BuildTests(unittest.TestCase):
+    def test_a_build_over_the_clip_cap_keeps_the_reel_short_and_lists_the_rest(self):
+        # Run 46309573249: 68 clips made a reel the publish gate could not read within its OCR limit.
+        spec = importlib.util.spec_from_file_location("media_reel_cap", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        cap = module.MAX_REEL_CLIPS
+        entries = [{"pr": n, "title": f"Change {n}", "author": "Ada", "clip": f"{RAW}{n}/a/next-core-after/tour.mp4"}
+                   for n in range(1, cap + 6)]
+        entries.insert(1, {"pr": 900, "title": "No media", "author": "Bo", "clip": module.NO_CLIP})
+        made, joined = [], []
+
+        def segment(pr, clip, work):
+            made.append(pr)
+            return work / f"clip-{pr}.mp4"
+
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(module, "local_clip", side_effect=lambda pr, where, work, repo: work / "in.mp4"), \
+                mock.patch.object(module, "make_segment", side_effect=segment), \
+                mock.patch.object(module, "make_card", side_effect=lambda pr, title, work: work / f"card-{pr}.mp4"), \
+                mock.patch.object(module, "concat", side_effect=lambda segments, out, work: joined.extend(segments)), \
+                mock.patch("sys.stderr", new=io.StringIO()) as err:
+            self.assertTrue(module.build_reel(entries, Path(out), "manaflow-ai/cmux"))
+        self.assertEqual(made, list(range(1, cap + 1)))
+        self.assertEqual(len(joined), 2 * cap)
+        self.assertEqual([e["pr"] for e in entries if e.get("omitted")], list(range(cap + 1, cap + 6)))
+        self.assertIn("5 more clips are not in the reel", err.getvalue())
+        page = module.render_html("100", "manaflow-ai/cmux", entries, True)
+        self.assertIn("5 more clips are not in the reel; each is linked below.", page)
+        self.assertEqual(page.count("not in the reel: it shows the first"), 5)
+        self.assertIn(f"{RAW}{cap + 5}/a/next-core-after/tour.mp4", page)
+
     def test_two_clips_an_odd_title_and_a_pr_without_a_clip(self):
         notes = {"build": "100", "items": [{"title": ODD_TITLE, "author": "Ada", "pr": 11},
                                            {"title": "Sidebar <b>quieter</b>", "author": "Cy", "pr": 22},
@@ -341,6 +419,44 @@ class RefusalTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertTrue(json.loads((tmp / "out/reel.json").read_text())["treeTruncated"])
 
+
+class ListingTests(unittest.TestCase):
+    def test_the_listing_reads_only_the_wanted_folders_never_the_whole_branch(self):
+        # Runs 47165552366, 47179796371, 47184506219: the branch's recursive listing passed GitHub's
+        # 10 s limit (HTTP 500, "unexpected end of JSON input"), so every reel failed.
+        spec = importlib.util.spec_from_file_location("media_reel_listing", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        top = {"truncated": False, "tree": [
+            {"path": ".cmux-pr-media-retention.json", "type": "blob", "sha": "r"},
+            {"path": "11", "type": "tree", "sha": "s11"},
+            {"path": "22", "type": "tree", "sha": "s22"},
+            {"path": "99", "type": "tree", "sha": "s99"},
+            {"path": "nightly-next", "type": "tree", "sha": "snn"},
+        ]}
+        subtrees = {
+            "s11": {"truncated": False, "tree": [{"path": "aaaaaaaa", "type": "tree"},
+                                                 {"path": "aaaaaaaa/next-core-after/tour.mp4", "type": "blob"}]},
+            "s22": {"truncated": True, "tree": [{"path": "cccccccc/next-core-after/tour.mp4", "type": "blob"}]},
+        }
+        calls = []
+
+        def gh(args):
+            calls.append(args[1])
+            self.assertNotIn("pr-media?recursive", args[1])
+            if args[1] == "repos/manaflow-ai/cmux/git/trees/pr-media":
+                return json.dumps(top)
+            return json.dumps(subtrees[args[1].split("/")[-1].split("?")[0]])
+
+        args = module.argparse.Namespace(tree=None, repo="manaflow-ai/cmux")
+        with mock.patch.object(module, "gh", side_effect=gh):
+            tree = module.load_tree(args, {11, 22, 33})
+        self.assertEqual(calls, ["repos/manaflow-ai/cmux/git/trees/pr-media",
+                                 "repos/manaflow-ai/cmux/git/trees/s11?recursive=1",
+                                 "repos/manaflow-ai/cmux/git/trees/s22?recursive=1"])
+        self.assertTrue(tree["truncated"])
+        self.assertEqual([n["path"] for n in tree["tree"] if n["type"] == "blob"],
+                         ["11/aaaaaaaa/next-core-after/tour.mp4", "22/cccccccc/next-core-after/tour.mp4"])
 
 if __name__ == "__main__":
     unittest.main()

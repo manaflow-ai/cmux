@@ -15,6 +15,12 @@
 //! and puts [`ENV`] into the profile's env; the launch turns it into the
 //! header line in `ANTHROPIC_CUSTOM_HEADERS` ([`custom_headers`]), after any
 //! lines already there. A value a profile or login set itself wins.
+//!
+//! Only a request that goes through a gateway carries the header ([`via_gateway`]): a base
+//! URL that is not Anthropic's own API, or the sr/sr2 launcher. A plain Claude Code chat on
+//! a person's own login sends nothing; until 2026-11-26 every Claude chat of every user sent
+//! it (Leo, 2026-11-26: "identify all the weird opinoinated fleet things we shipped into the
+//! app and remove them").
 
 use crate::subrouter_session::HEADERS_ENV;
 
@@ -30,6 +36,25 @@ pub const BACKGROUND: &str = "background";
 /// Whether `value` (lowercase) is a priority [`ENV`] may carry.
 pub fn is_known(value: &str) -> bool {
     matches!(value, INTERACTIVE | BACKGROUND | "coordinator" | "batch")
+}
+
+/// Whether `value` (any case) names the background class (`background`, or the gateway's own
+/// name for it, `lane`). acpmux never exports it in an agent's env nor sends it as a header,
+/// whoever set it (the hub's class, a profile, a login, this daemon's own env): a child the
+/// agent starts (`claude -p` in its shell, a helper) inherited it and was a background request
+/// too. A session of the background class sends no priority at all, which every gateway reads
+/// as the same lane class (subrouter-internal `admission_class.go`: empty is lane), and a
+/// gateway that knows the caller is a person raises it (Lawrence, 2026-12-04: "every request
+/// we make goes to sr2 at interactive priority ... never send background").
+pub fn is_background(value: &str) -> bool {
+    let value = value.trim();
+    value.eq_ignore_ascii_case(BACKGROUND) || value.eq_ignore_ascii_case("lane")
+}
+
+/// Whether the header line `line` is a background priority line.
+fn is_background_line(line: &str) -> bool {
+    let (name, value) = line.split_once(':').unwrap_or((line, ""));
+    name.trim().eq_ignore_ascii_case(HEADER) && is_background(value)
 }
 
 /// Whether `name` is a coordinator session's name.
@@ -57,6 +82,22 @@ pub fn classify(name: &str, for_person: bool) -> &'static str {
 
 /// The session tag that sets a session's priority by hand: `interactive` or `background`.
 pub const TAG: &str = "priority";
+
+/// The [`TAG`] a `session/new` asks for in `_meta.acpmux.tags` (`interactive` or `background`),
+/// which the hub keeps on the chat before its agent first spawns (`NewRequest::priority`).
+///
+/// The tags the create carries were applied only after `new_session_with_id` had spawned the
+/// agent, whose priority is fixed at spawn (`lifecycle_cold_start.rs`), so a create's own tag
+/// never reached its first process. On a Cloud machine every chat the person starts (the app,
+/// `cmux cloud start-chat`, the phone) arrives from the cmux daemon over the unix socket, which
+/// proves no person: it was created by a script, ran `background`, and the gateway refused it
+/// from the interactive reserve (cloud-chat-replies-production, 2026-11-28 02:49Z: "Request
+/// rejected (429) · background requests are held out of the interactive reserve"). The tag is
+/// already writable by any local client (`_acpmux/tag`), so taking it at create grants nothing new.
+pub fn asked_tag(acpmux_meta: Option<&serde_json::Value>) -> Option<String> {
+    let value = acpmux_meta?.get("tags")?.get(TAG)?.as_str()?.trim().to_ascii_lowercase();
+    matches!(value.as_str(), INTERACTIVE | BACKGROUND).then_some(value)
+}
 
 /// Whether a session's role makes it a coordinator, whatever its name.
 ///
@@ -89,32 +130,71 @@ pub fn classify_role(
     classify(&own, for_person)
 }
 
-/// `profile` with [`ENV`] set to this session's priority, unless the profile
-/// names one itself.
+/// `profile` with [`ENV`] set to this session's priority, unless the profile names a priority
+/// itself. A background value is never set: the hub's background class leaves [`ENV`] unset,
+/// and a profile's own background value is removed, so `priority` takes its place when it is
+/// not background ([`is_background`]).
 pub fn profile_with(
     profile: &crate::config::HarnessProfile,
     priority: &'static str,
 ) -> crate::config::HarnessProfile {
     let mut profile = profile.clone();
-    profile.env.entry(ENV.to_owned()).or_insert_with(|| priority.to_owned());
+    set_value(&mut profile.env, priority);
     profile
 }
 
-/// [`ENV`] in a profile's `env`, unless it names one already.
+/// [`ENV`] in a profile's `env`, unless it names one already; never a background one
+/// ([`is_background`]).
 pub fn set(env: &mut std::collections::BTreeMap<String, String>, name: &str, for_person: bool) {
-    env.entry(ENV.to_owned()).or_insert_with(|| classify(name, for_person).to_owned());
+    set_value(env, classify(name, for_person));
+}
+
+fn set_value(env: &mut std::collections::BTreeMap<String, String>, priority: &str) {
+    if env.get(ENV).is_some_and(|v| is_background(v)) {
+        env.remove(ENV);
+    }
+    if !is_background(priority) {
+        env.entry(ENV.to_owned()).or_insert_with(|| priority.to_owned());
+    }
+}
+
+/// Whether a launch whose final env is `get` reaches a gateway that reads the header: its
+/// `ANTHROPIC_BASE_URL` names a host other than Anthropic's API, or `launcher` (the program
+/// is the sr or sr2 launcher, which adds its own gateway). A direct Anthropic request, the
+/// default for anyone not on our gateways, is not one.
+pub fn via_gateway(get: impl Fn(&str) -> Option<String>, launcher: bool) -> bool {
+    if launcher {
+        return true;
+    }
+    let Some(url) = get("ANTHROPIC_BASE_URL") else { return false };
+    let rest = url.trim().split_once("://").map_or(url.trim(), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let name = host.rsplit_once(':').map_or(host, |(n, _)| n).to_ascii_lowercase();
+    !name.is_empty() && name != "api.anthropic.com"
 }
 
 /// The `ANTHROPIC_CUSTOM_HEADERS` value for a process whose final env is
 /// `get`: the existing lines (an older priority line dropped) plus this
-/// one, or `None` when [`ENV`] is unset or not a known priority.
-pub fn custom_headers(get: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let priority = get(ENV)?.trim().to_ascii_lowercase();
-    if !is_known(&priority) {
-        return None;
-    }
-    let mut lines: Vec<String> = get(HEADERS_ENV)
-        .unwrap_or_default()
+/// one, or `None` when [`ENV`] is unset or not a known priority, or the
+/// request goes to no gateway ([`via_gateway`]; `launcher` as there).
+/// A background priority ([`is_background`]) is never sent: a background line already
+/// there (a login's) is dropped, and none is added.
+pub fn custom_headers(get: impl Fn(&str) -> Option<String>, launcher: bool) -> Option<String> {
+    let existing = get(HEADERS_ENV).unwrap_or_default();
+    let priority = get(ENV)
+        .map(|p| p.trim().to_ascii_lowercase())
+        .filter(|p| is_known(p) && !is_background(p) && via_gateway(&get, launcher));
+    let Some(priority) = priority else {
+        // No line of ours: only a background line goes.
+        if !existing.lines().any(is_background_line) {
+            return None;
+        }
+        let kept: Vec<&str> =
+            existing.lines().filter(|l| !l.trim().is_empty() && !is_background_line(l)).collect();
+        return Some(kept.join("\n"));
+    };
+    let mut lines: Vec<String> = existing
         .lines()
         .filter(|l| {
             let name = l.split(':').next().unwrap_or("").trim();
@@ -126,95 +206,6 @@ pub fn custom_headers(get: impl Fn(&str) -> Option<String>) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    fn run(pairs: &[(&str, &str)]) -> Option<String> {
-        let env: BTreeMap<String, String> =
-            pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
-        custom_headers(|k| env.get(k).cloned())
-    }
-
-    #[test]
-    fn person_chats_and_coordinators_are_interactive() {
-        assert_eq!(classify("claude-17", true), INTERACTIVE);
-        for coord in ["claude-sr2-coord", "claude-sr2-coord-old", "interim-coord", "web-coord"] {
-            assert_eq!(classify(coord, false), INTERACTIVE, "{coord}");
-        }
-        for lane in ["ci-217x-dictator", "merge-dictator-2", "ask-efe8c0bf62", "ASK-gui-chats"] {
-            assert_eq!(classify(lane, false), INTERACTIVE, "{lane}");
-        }
-        for lane in [
-            "lane-gateway",
-            "helper-3",
-            "optchat-a-sub",
-            "coordinator-relay",
-            "coord",
-            "task-ask-x",
-        ] {
-            assert_eq!(classify(lane, false), BACKGROUND, "{lane}");
-        }
-    }
-
-    #[test]
-    fn leaders_interim_coordinators_and_chief_are_interactive_by_role() {
-        // The live coordinators of 2026-11-24, which the names alone left background.
-        for (name, leads) in [
-            ("interim-coord-2", 0),
-            ("coord-successor", 3),
-            ("coord-deputy-r2", 1),
-            ("coord-dispatcher", 2),
-            ("chief", 0),
-        ] {
-            assert_eq!(classify_role(name, false, leads, None), INTERACTIVE, "{name}");
-        }
-        // A coordinator's own lanes stay background: they lead nobody.
-        for name in ["coord-successor/ws-disk", "coord-overload-inbox", "helper-3", "chief/sub"] {
-            assert_eq!(classify_role(name, false, 0, None), BACKGROUND, "{name}");
-        }
-        // The names classify() knew still count, under a parent's prefix too.
-        assert_eq!(classify_role("x/claude-sr2-coord", false, 0, None), INTERACTIVE);
-        assert_eq!(classify_role("lane-3", true, 0, None), INTERACTIVE);
-    }
-
-    #[test]
-    fn the_priority_tag_wins_over_the_role() {
-        assert_eq!(classify_role("helper-3", false, 0, Some("Interactive")), INTERACTIVE);
-        assert_eq!(classify_role("coord-successor", false, 4, Some("background")), BACKGROUND);
-        assert_eq!(classify_role("helper-3", false, 0, Some("urgent")), BACKGROUND);
-    }
-
-    #[test]
-    fn appends_after_existing_lines_and_replaces_an_older_priority() {
-        let got = run(&[
-            (ENV, "interactive"),
-            (HEADERS_ENV, "X-Subrouter-Session: s1\nx-subrouter-priority: background"),
-        ]);
-        assert_eq!(
-            got.as_deref(),
-            Some("X-Subrouter-Session: s1\nX-Subrouter-Priority: interactive")
-        );
-        assert_eq!(
-            run(&[(ENV, "background")]).as_deref(),
-            Some("X-Subrouter-Priority: background")
-        );
-    }
-
-    #[test]
-    fn unset_or_unknown_changes_nothing() {
-        assert_eq!(run(&[(HEADERS_ENV, "A: b")]), None);
-        assert_eq!(run(&[(ENV, "urgent\nX-Evil: 1")]), None);
-    }
-
-    #[test]
-    fn a_profile_value_wins() {
-        let mut env = BTreeMap::new();
-        set(&mut env, "lane-1", true);
-        assert_eq!(env.get(ENV).map(String::as_str), Some(INTERACTIVE));
-        let mut env = BTreeMap::from([(ENV.to_owned(), BACKGROUND.to_owned())]);
-        set(&mut env, "x-coord", true);
-        assert_eq!(env.get(ENV).map(String::as_str), Some(BACKGROUND));
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "subrouter_priority_tests.rs"]
+mod tests;

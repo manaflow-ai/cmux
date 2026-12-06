@@ -1,5 +1,6 @@
 import CmuxMobileTransport
 import enum CmuxMobileModel.UserFacingError
+import CoreGraphics
 import Foundation
 import Observation
 import os
@@ -95,25 +96,25 @@ public final class StreamedBrowserModel: BrowserTabState {
     public private(set) var canGoForward = false
     public private(set) var isLoading = false
     public var progress: Double { isLoading ? 0.5 : 1 }
-    public private(set) var phase: Phase = .connecting {
-        didSet {
-            if case .waiting = phase { waitingSince = waitingSince ?? Date() }
-            else if phase == .live || phase == .unavailable { waitingSince = nil }
-        }
-    }
-    /// When the page last lost its link (the first `.waiting` since it was live): the link
-    /// chip's quiet wait counts from here, not from when the chip appeared.
-    public private(set) var waitingSince: Date?
+    public private(set) var phase: Phase = .connecting
     /// Why the Mac did not load an address (the address bar's, or a link's inside the
     /// page): shown over the page until the next navigation or a tap.
     public private(set) var notice: String?
     /// The page's focused text field (`rb.text_input`): the keyboard rises for it.
     public private(set) var field: StreamedBrowserField?
+    /// The page's software keyboard shows (or is asked for). A Keyboard button sets it: the
+    /// page's own, or the one in the browser's bottom row with the horizontal tabs. The page
+    /// itself, its key bar's Hide Keyboard and a swipe down clear it.
+    public var keyboard = false
     /// The newest numbers for the overlay: frames per second, kbit/s,
     /// capture-to-decoded latency (median of the last second), decode time.
     public private(set) var meter = Meter()
     /// The last shown picture for the grid card.
     public private(set) var snapshot: CGImageBox?
+    /// The page's color at its top edge, from the frames it shows (`BrowserVideoDecoder.topEdge`
+    /// fills the screen above the page with it, frame by frame); here only when it changes, for
+    /// the toolbar's own light or dark. Nil before the first picture.
+    public private(set) var topColor: CGColor?
     /// The page drew a picture of its own (not held by a freeze). Until it does,
     /// a tab opening with a frozen frame keeps that frame over the page
     /// (`coversWithSnapshot`), as Safari keeps a tab's last frame while it loads.
@@ -121,8 +122,6 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// The page holds the picture it showed (`freeze`).
     @ObservationIgnored public private(set) var isFrozen = false
     @ObservationIgnored private var closedForGood = false
-    /// A snapshot was taken (the tab's last-known picture is kept from it).
-    @ObservationIgnored public var onSnapshot: (@MainActor (CGImage) -> Void)?
     /// The page's open `<select>` popup (`rb.menu.show` of kind `select`): the page shows
     /// its options until the person picks or cancels, or the page closes it.
     public private(set) var selectMenu: OpenMenu?
@@ -214,8 +213,6 @@ public final class StreamedBrowserModel: BrowserTabState {
     @ObservationIgnored private var stallReconnects = 0
     static let maxStallReconnects = 3
     static var reconnectingText: String { String(localized: "Reconnecting browser…") }
-    /// The page waits for the Mac's link to come back (drawn as a chip, ``linkChip(for:)``).
-    static var linkReconnectingText: String { String(localized: "Reconnecting to the Mac…") }
     /// A Back or Forward sent and not yet committed on the Mac (finding 5 of
     /// verify/parity-mac.md): the browser reports the old history while the page loads, so
     /// until the history moved the buttons follow the step, and a second step waits for it.
@@ -272,6 +269,10 @@ public final class StreamedBrowserModel: BrowserTabState {
         let decoder = decoder
         decoder.shown = { [weak self] shown in
             Task { @MainActor in self?.note(shown) }
+        }
+        decoder.topColorChanged = { [weak self] color in
+            let color = UncheckedColor(color)
+            Task { @MainActor in self?.topColor = color.value }
         }
     }
 
@@ -518,7 +519,7 @@ public final class StreamedBrowserModel: BrowserTabState {
                 ? String(localized: "This page is open on another device.")
                 : String(localized: "Your Mac stopped this page."))
         case .waitForLink:
-            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : Self.linkReconnectingText)
+            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : LinkError.reconnectingLine())
         }
     }
 
@@ -655,8 +656,8 @@ public final class StreamedBrowserModel: BrowserTabState {
     }
 
     /// The Mac did not load an address: the page stays where it is (the address bar
-    /// goes back to it) and the person reads why, in this phone's words when the Mac
-    /// named the reason.
+    /// goes back to it) and the person reads why: the Mac's own words, as they come (T45: the
+    /// phone adds no rule of its own, such as "can't open from your iPhone").
     func refused(code: String?, reason: String?) {
         // The refusal of the phone's own navigation: nothing loads. A link's inside the
         // page: the Mac is taking the page back, and its reports say when it is done.
@@ -665,16 +666,13 @@ public final class StreamedBrowserModel: BrowserTabState {
             url = from
             isLoading = false
         }
-        notice = Self.refusalText(code: code) ?? reason ?? String(localized: "Your Mac can't open this address.")
+        notice = reason.flatMap { $0.isEmpty ? nil : $0 } ?? Self.refusalText(code: code) ?? String(localized: "Your Mac can't open this address.")
     }
 
+    /// Words for a refusal the Mac sent with no reason of its own.
     static func refusalText(code: String?) -> String? {
         switch code {
-        case "file_not_shared": String(localized: "This file isn't in a folder this Mac shares with your iPhone.")
-        case "file_missing": String(localized: "There's no such file in the folders this Mac shares.")
-        case "script": String(localized: "Scripts can't run from your iPhone's address bar.")
-        case "browser_page": String(localized: "Browser settings and internal pages can't open from your iPhone.")
-        case "app_scheme": String(localized: "Links that open other apps on your Mac can't open from your iPhone.")
+        case "file_missing": String(localized: "There's no such file on this Mac.")
         case "malformed": String(localized: "This address can't be opened.")
         default: nil
         }
@@ -735,11 +733,7 @@ public final class StreamedBrowserModel: BrowserTabState {
     public func takeSnapshot() {
         decoder.lastPicture { [weak self] pixels in
             guard let pixels, let image = CGImageBox(pixels) else { return }
-            Task { @MainActor in
-                guard let self else { return }
-                self.snapshot = image
-                self.onSnapshot?(image.image)
-            }
+            Task { @MainActor in self?.snapshot = image }
         }
     }
 
@@ -1103,3 +1097,9 @@ enum LinkErrorText {
 }
 
 import VideoToolbox
+
+/// A `CGColor` handed from the decode queue to the main actor (it is immutable).
+private struct UncheckedColor: @unchecked Sendable {
+    let value: CGColor
+    init(_ value: CGColor) { self.value = value }
+}

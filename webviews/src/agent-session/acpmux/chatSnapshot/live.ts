@@ -1,7 +1,10 @@
 // The live page's side of a chat's snapshot (shared.ts): it tells the host the chat is on screen as
 // soon as the bundle runs, takes over from the copy in one frame once it drew the chat itself, and
 // writes the copy the next launch draws (capture.ts), from the visible window only.
+import { SWAP_PREPARE_EVENT } from "../../../pages/shared/swapHandoff";
+import { slackTimersFor } from "../../../pages/shared/slackTimers";
 import { captureMiss, captureSnapshot } from "./capture";
+import { liveComposerTakes, watchLiveComposer } from "./liveComposer";
 import { liveMatchesCopy, noteSwap, swapDiff } from "./swapDiff";
 import {
   SNAPSHOT_GLOBAL,
@@ -10,14 +13,20 @@ import {
   SNAPSHOT_MISS_GLOBAL,
   SNAPSHOT_SHOWN_GLOBAL,
   type SnapshotLive,
+  TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
+  SNAPSHOT_TYPED_ATTRIBUTE,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
+import { COMPOSER_READY_EVENT } from "../composerFocus";
+import { skeletonField } from "./skeleton";
+import { focusRoute } from "../../../ui/focusRoute";
 import { LIVE_THINKING } from "../conversation/turns";
 
 /// `hold`: how the wait for the chat's draft ran out (draftSettleHold.ts), when, and at a `cap`
 /// what still differed between the copy's composer and the live one (`composerDifference`).
 type Shown = {
   at: number;
+  composerAt?: number;
   swappedAt?: number;
   chromeOnly?: boolean;
   hold?: { by: string; at: number; differs?: string };
@@ -44,6 +53,27 @@ export function showsChatSnapshot(): boolean {
   return !!shown() && typeof document !== "undefined" && !!document.querySelector(SNAPSHOT_HOST_TAG);
 }
 
+/// How far the drawn copy's bottom stack (`.acpmux-dock`) reaches over its transcript's view, in px:
+/// 0 when no copy shows. The copy draws the stack as the chat last showed it (a queued prompt with
+/// it); the live page's first frame may draw it shorter, its queue waiting for acpmux's list
+/// (direct.ts `drawTailWhileConnecting`), so the transcript keeps this room under its last row until
+/// that state comes (VirtualTranscript `copyHold`). `notices` selects, under the stack, the notices
+/// that lie over the transcript's foot (noticeSlotModel.ts `DOCK_NOTICE`): their height is returned
+/// apart, as the transcript takes it apart. One layout read, at the transcript's mount.
+export function chatSnapshotDock(notices: string): { space: number; notice: number } {
+  const none = { space: 0, notice: 0 };
+  if (!showsChatSnapshot()) return none;
+  const root = document.querySelector(SNAPSHOT_HOST_TAG)?.shadowRoot;
+  const dock = root?.querySelector(".acpmux-dock");
+  const box = dock?.getBoundingClientRect();
+  const view = root?.querySelector(".acpmux-scroll")?.getBoundingClientRect();
+  if (!dock || !box || !view || box.height <= 0) return none;
+  const space = Math.max(0, Math.min(box.height, view.bottom - box.top));
+  let notice = 0;
+  if (space > 0) for (const line of dock.querySelectorAll(notices)) notice += line.getBoundingClientRect().height;
+  return { space, notice };
+}
+
 /// What the composer in an element shows, or undefined when it has no prompt (its editor's root; the
 /// placeholder lies beside it). It holds the prompt, surrounding text, tile count, and height.
 function composerShows(scope: ParentNode | null | undefined): string[] | undefined {
@@ -61,6 +91,7 @@ const COMPOSER_PARTS = ["prompt", "text", "tiles", "height"] as const;
 export function composerDifference(): string | undefined {
   const copy = composerShows(document.querySelector(SNAPSHOT_HOST_TAG)?.shadowRoot);
   const live = composerShows(document.getElementById("root"));
+  // l10n-allow: a snapshot diagnostic, not shown
   if (!copy || !live) return "no composer";
   const told = (part: (typeof COMPOSER_PARTS)[number], a: string, b: string) => {
     if (part === "tiles" || part === "height") return `${part} ${a}/${b}`;
@@ -93,11 +124,15 @@ export function copyShowsRunningTurn(): boolean {
 }
 
 /// When the snapshot drew and when the live page took over, in `performance.now()` time (layoutWatch.ts).
-export function chatSnapshotTimes(): { painted_ms: number; swapped_ms: number | null; chrome_only?: true } | undefined {
+export function chatSnapshotTimes():
+  | { painted_ms: number; composer_live_ms: number | null; swapped_ms: number | null; chrome_only?: true }
+  | undefined {
   const value = shown();
   if (!value) return undefined;
   return {
     painted_ms: Math.round(value.at),
+    // When the live composer showed through the copy (liveComposer.ts): typing and clicks from then.
+    composer_live_ms: value.composerAt === undefined ? null : Math.round(value.composerAt),
     swapped_ms: value.swappedAt === undefined ? null : Math.round(value.swappedAt),
     // Written at another size: the pane's chrome drew, the transcript's rows did not (shared.ts `fitsChromeOnly`).
     ...(value.chromeOnly ? { chrome_only: true as const } : {}),
@@ -106,8 +141,9 @@ export function chatSnapshotTimes(): { painted_ms: number; swapped_ms: number | 
 
 /// This page's writes: how many, and what the host said to the last (`{kept}`), for the report.
 /// `sizes`: the last few writes' viewport, page visibility and cause ("868x712 visible quiet"), newest
-/// last, so a copy refused on size at the next launch names which write left it.
-const writes = { count: 0, last: "none" as string, sizes: [] as string[] };
+/// last, so a copy refused on size at the next launch names which write left it. `skipped`: hides whose
+/// copy was already kept (no capture).
+const writes = { count: 0, skipped: 0, last: "none" as string, sizes: [] as string[] };
 const WRITE_SIZES_KEPT = 6;
 
 /// The chat's copy as this document saw it, for `debug.agent_pane layout_watch` and the chat-open
@@ -142,10 +178,234 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   if (!host) return false;
   if (host.shadowRoot && root && doc.defaultView) noteSwap(host.shadowRoot, root, doc.defaultView, held);
   host.remove();
+  handOverSkeleton(doc);
   const value = shown();
   if (value) value.swappedAt = performance.now();
   performance.mark?.("cmux-chat:snapshot-swap");
   return true;
+}
+
+/// The live prompt's editable, once its editor is up (MarkdownField.tsx).
+const LIVE_PROMPT = '.acpmux-composer-prompt [contenteditable="true"]';
+/// How long the copy's prompt field (skeleton.ts) waits for the live prompt after the swap. Past it the
+/// field goes: a chat whose page drew no prompt (a question card in its place) has none to fill.
+const SKELETON_WAIT_MS = 10_000;
+/// The copy's prompt fields whose handover waits on the live prompt (`handOverSkeleton`).
+const handingOver = new WeakSet<HTMLElement>();
+
+type SkeletonSelection = {
+  start: number;
+  end: number;
+  direction: "forward" | "backward" | "none";
+};
+
+type MarkdownFieldWriter = {
+  writeText(
+    value: string,
+    selectionStart: number,
+    selectionEnd: number,
+    selectionDirection?: "forward" | "backward" | "none",
+  ): void;
+};
+
+type MarkdownFieldHost = HTMLElement & {
+  acpmuxMarkdownField?: MarkdownFieldWriter;
+};
+
+const BLOCK_TAGS = new Set(["DIV", "P", "LI", "BLOCKQUOTE", "PRE", "H1", "H2", "H3", "H4", "H5", "H6"]);
+
+function isTrailingPlaceholderBr(node: Node): boolean {
+  if (node.nodeType !== 1 || (node as Element).tagName !== "BR") return false;
+  if (node.nextSibling !== null) return false;
+  const parent = node.parentNode;
+  if (!parent || parent.nodeType !== 1) return false;
+  const prev = node.previousSibling;
+  return prev !== null && !(prev.nodeType === 1 && (prev as Element).tagName === "BR");
+}
+
+function walkFieldText(root: HTMLElement, stop?: { node: Node; offset: number }): { text: string; reached: boolean } {
+  let text = "";
+  let reached = false;
+  let needBlockBreak = false;
+
+  const visit = (node: Node): void => {
+    if (reached) return;
+    if (stop && node === stop.node) {
+      if (node.nodeType === 3) {
+        const data = (node as Text).data;
+        if (needBlockBreak && stop.offset > 0) {
+          text += "\n";
+          needBlockBreak = false;
+        }
+        text += data.slice(0, Math.max(0, Math.min(stop.offset, data.length)));
+        reached = true;
+        return;
+      }
+      const children = node.childNodes;
+      const limit = Math.max(0, Math.min(stop.offset, children.length));
+      for (let i = 0; i < limit; i += 1) visit(children[i]!);
+      reached = true;
+      return;
+    }
+    if (node.nodeType === 3) {
+      const data = (node as Text).data;
+      if (data.length > 0 && needBlockBreak) {
+        text += "\n";
+        needBlockBreak = false;
+      }
+      text += data;
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const tag = (node as Element).tagName;
+    if (tag === "BR") {
+      if (!isTrailingPlaceholderBr(node)) {
+        if (needBlockBreak) {
+          text += "\n";
+          needBlockBreak = false;
+        }
+        text += "\n";
+      }
+      return;
+    }
+    const isBlock = node !== root && BLOCK_TAGS.has(tag);
+    if (isBlock && text.length > 0 && !text.endsWith("\n")) {
+      needBlockBreak = true;
+    }
+    for (let child = node.firstChild; child && !reached; child = child.nextSibling) {
+      visit(child);
+    }
+    if (isBlock && text.length > 0 && !text.endsWith("\n")) {
+      needBlockBreak = true;
+    }
+  };
+
+  visit(root);
+  return { text, reached };
+}
+
+function offsetInField(_doc: Document, root: HTMLElement, node: Node, offset: number): number | null {
+  if (!root.contains(node)) return null;
+  const walked = walkFieldText(root, { node, offset });
+  return walked.reached ? walked.text.length : null;
+}
+
+function readSkeletonText(field: HTMLElement): string {
+  if (typeof field.innerText === "string") return field.innerText;
+  return walkFieldText(field).text;
+}
+
+function captureSkeletonSelection(doc: Document, field: HTMLElement): SkeletonSelection | null {
+  const sel = doc.getSelection();
+  if (!sel || sel.rangeCount === 0 || !sel.anchorNode || !sel.focusNode) return null;
+  const anchor = offsetInField(doc, field, sel.anchorNode, sel.anchorOffset);
+  const focus = offsetInField(doc, field, sel.focusNode, sel.focusOffset);
+  if (anchor === null || focus === null) return null;
+  if (anchor <= focus) {
+    return { start: anchor, end: focus, direction: anchor === focus ? "none" : "forward" };
+  }
+  return { start: focus, end: anchor, direction: "backward" };
+}
+
+function textPositionAt(root: HTMLElement, target: number): { node: Node; offset: number } {
+  const showText = root.ownerDocument.defaultView?.NodeFilter?.SHOW_TEXT ?? 4;
+  const walker = root.ownerDocument.createTreeWalker(root, showText);
+  let remaining = Math.max(0, target);
+  let lastText: Text | null = null;
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    lastText = node;
+    const len = node.data.length;
+    if (remaining <= len) return { node, offset: remaining };
+    remaining -= len;
+  }
+  if (lastText) return { node: lastText, offset: lastText.data.length };
+  return { node: root, offset: root.childNodes.length };
+}
+
+function restoreDomSelection(doc: Document, live: HTMLElement, selection: SkeletonSelection): void {
+  const sel = doc.getSelection();
+  if (!sel) return;
+  const start = textPositionAt(live, selection.start);
+  const end = textPositionAt(live, selection.end);
+  if (selection.direction === "backward" && typeof sel.setBaseAndExtent === "function") {
+    sel.setBaseAndExtent(end.node, end.offset, start.node, start.offset);
+    return;
+  }
+  const range = doc.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+/// Moves what the person typed in the copy's prompt field into the live prompt, preserving IME
+/// composition, caret position, and selection direction. The field stays over the live prompt until
+/// that editor is up (and until any active IME composition ends), so nothing typed meanwhile is lost.
+/// A second call while one waits on the same field does nothing, so both the copy's removal and the
+/// live composer's hole (#50067's `fitLiveComposer`, after it cuts the hole) may call it.
+export function handOverSkeleton(doc: Document = document): void {
+  const field = skeletonField(doc);
+  const view = doc.defaultView;
+  if (!field || !view || handingOver.has(field)) return;
+  handingOver.add(field);
+  let timer: number | undefined;
+  let waitingComposition = false;
+
+  const onCompositionEnd = () => {
+    waitingComposition = false;
+    field.removeEventListener("compositionend", onCompositionEnd);
+    // Wait one microtask so the browser commits composed text into `field` before we read it.
+    queueMicrotask(finish);
+  };
+
+  const finish = () => {
+    // IME Gate: never unmount the skeleton field mid-composition.
+    if (field.dataset.cmuxComposing === "1") {
+      if (!waitingComposition) {
+        waitingComposition = true;
+        view.removeEventListener(COMPOSER_READY_EVENT, finish);
+        view.clearTimeout(timer);
+        field.addEventListener("compositionend", onCompositionEnd, { once: true });
+      }
+      return;
+    }
+    view.removeEventListener(COMPOSER_READY_EVENT, finish);
+    field.removeEventListener("compositionend", onCompositionEnd);
+    view.clearTimeout(timer);
+    // The live placeholder shows again with the field gone; the live editor's own draft hides it.
+    doc.documentElement.removeAttribute(SNAPSHOT_TYPED_ATTRIBUTE);
+    const text = readSkeletonText(field);
+    const focused = doc.activeElement === field;
+    const selection = captureSkeletonSelection(doc, field);
+    const live = doc.querySelector<HTMLElement>(LIVE_PROMPT);
+    field.remove();
+    if (!live || !(focused || text.length > 0)) return;
+    // The person's own typing goes on in the live prompt: theirs, so a `system` move's typing guard
+    // (which sees them typing in the field) does not refuse it.
+    focusRoute(live, "person", "the copy's prompt field hands over to the live prompt", { preventScroll: true });
+    if (text.length > 0) {
+      const start = selection ? Math.min(selection.start, text.length) : text.length;
+      const end = selection ? Math.min(selection.end, text.length) : text.length;
+      const direction = selection?.direction ?? "none";
+      const mdField = live.closest<MarkdownFieldHost>(".acpmux-md-field")?.acpmuxMarkdownField;
+      if (mdField) {
+        mdField.writeText(text, start, end, direction);
+      } else {
+        doc.execCommand("insertText", false, text);
+        if (selection) restoreDomSelection(doc, live, { start, end, direction });
+      }
+    }
+  };
+  if (doc.querySelector(LIVE_PROMPT)) {
+    finish();
+    return;
+  }
+  // The live placeholder under the field would show through its typed text until the handover: hidden
+  // while the field holds text (markdownField.css), the attribute kept by the field's own input
+  // (skeleton.ts), so a word typed while this waits hides it too, and a live composer mounted later.
+  doc.documentElement.toggleAttribute(SNAPSHOT_TYPED_ATTRIBUTE, (field.textContent ?? "").length > 0);
+  view.addEventListener(COMPOSER_READY_EVENT, finish);
+  timer = view.setTimeout(finish, SKELETON_WAIT_MS);
 }
 
 /// The longest the swap waits for the live page to lay out what the copy shows (``swapChatSnapshot``).
@@ -194,6 +454,40 @@ export function liveStepsBack(doc: Document = document): boolean {
 /// Ends a takeover waiting for the live rows to fill the view (``swapChatSnapshot``).
 let stopCoverWait: (() => void) | undefined;
 
+/// Reads `step` again at the frame after the live page next changes, once: a page drawn from what it
+/// kept waits so for acpmux's answer (``swapChatSnapshot``), whose rows land as markup.
+function waitForFinal(doc: Document, root: HTMLElement, step: () => void): void {
+  const view = doc.defaultView ?? window;
+  stopCoverWait?.();
+  let frame: number | undefined;
+  const again = () => {
+    if (frame !== undefined) return;
+    frame = view.requestAnimationFrame(() => {
+      frame = undefined;
+      stopCoverWait?.();
+      stopCoverWait = undefined;
+      step();
+    });
+  };
+  const observer = new view.MutationObserver(again);
+  observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
+  answerLanded = again;
+  stopCoverWait = () => {
+    observer.disconnect();
+    if (answerLanded === again) answerLanded = undefined;
+    if (frame !== undefined) view.cancelAnimationFrame(frame);
+  };
+}
+
+/// The read a takeover waiting for acpmux's answer runs when it lands (``chatSnapshotAnswered``).
+let answerLanded: (() => void) | undefined;
+
+/// The chat under the copy now shows acpmux's answer (App.tsx): a takeover waiting for it reads the page
+/// again at the next frame, though the answer changed no markup.
+export function chatSnapshotAnswered(): void {
+  answerLanded?.();
+}
+
 /// Takes over from the copy once the live page lays out what the copy shows (swapDiff.ts
 /// `liveMatchesCopy`), at most ``SWAP_MATCH_MS`` after the page drew the chat: the live page renders
 /// under the copy, and removing the copy before a frame paints shows it in one step. Swapped at the
@@ -201,26 +495,42 @@ let stopCoverWait: (() => void) | undefined;
 /// composer) came in 50 ms later and drew every row up by its height, after each relaunch (relaunch-shift
 /// bench; Leo, 2026-11-14: "too much render shift when the thing restarts to update").
 ///
+/// The cap holds only for a page that drew the chat from acpmux's answer (`final`, App.tsx: the attach
+/// landed on this selection). A page that drew only what it kept (a kept tail, a restored tail) and does
+/// not lay out what the copy shows keeps the copy past the cap, until it does or the answer lands, then
+/// takes the cap once more: swapped at the cap, the kept rows took over with another bottom row, and the
+/// answer drew the chat again under the reader (Leo, 2026-12-01, after a restart to update: "it shows
+/// me the cached thing and then it busts it by re-rendering it ... just preserve the thing that was there
+/// before"). Read at each change of the live page, never every frame.
+///
 /// Then, a live page
 /// whose rows do not yet reach as high as the copy's (``liveStepsBack``) keeps the copy up until they
 /// do: each change of the live page is read at its next frame, and the copy goes in the frame its
 /// rows fill the view (an older page landed). Input on the copy and live.ts ``SNAPSHOT_HOLD_MS`` still
 /// end it, so the wait has the copy's own bound.
-export function swapChatSnapshot(doc: Document = document): void {
+export function swapChatSnapshot(doc: Document = document, final: () => boolean = () => true): void {
   // A copy the host answers after this draws nothing (boot.ts): the page shows the chat itself.
   if (typeof window !== "undefined") liveSide().drawn = true;
   if (!showsChatSnapshot()) return;
   const view = doc.defaultView ?? window;
   const start = performance.now();
+  // When the cap's wait began: at the call, or when a page drawn from what it kept got acpmux's answer.
+  let capFrom = final() ? start : undefined;
   // Hold until the live page lays out what the copy shows (``SWAP_MATCH_MS`` at most), one read per frame.
   const step = () => {
     const host = doc.querySelector(SNAPSHOT_HOST_TAG);
     // Gone already: a press ended it (``reportChatSnapshot``).
     if (!host) return;
     const root = doc.getElementById("root");
-    const waited = performance.now() - start;
+    const now = performance.now();
+    const waited = now - start;
     const matched = !host.shadowRoot || !root || liveMatchesCopy(host.shadowRoot, root);
-    if (!matched && waited < SWAP_MATCH_MS) {
+    if (!matched && capFrom === undefined && final()) capFrom = now;
+    if (!matched && capFrom === undefined && root) {
+      waitForFinal(doc, root, step);
+      return;
+    }
+    if (!matched && now - (capFrom ?? start) < SWAP_MATCH_MS) {
       view.requestAnimationFrame(step);
       return;
     }
@@ -331,6 +641,17 @@ export function reportChatSnapshot(
     // card's Allow, a shortcut). The press is consumed, with the rest of its gesture (its pointerup
     // and click). A wheel ends the copy and scrolls. Stops with the copy.
     const end = (event?: Event) => {
+      // The live composer showing through the copy (liveComposer.ts) takes its own typing and
+      // clicks, and the copy stays; a press on another of its controls ends the copy and acts.
+      const composer = event ? liveComposerTakes(event) : undefined;
+      if (composer === "keep") return;
+      if (composer === "reveal") {
+        removeChatSnapshot();
+        return stop();
+      }
+      // A press or key in the copy's prompt field (skeleton.ts) is the person typing: it keeps the copy.
+      const field = skeletonField(document);
+      if (event && field && event.target instanceof Node && field.contains(event.target)) return;
       // Only a press on the copy is consumed: once it is gone, input reaches the page as usual.
       if (event && event.type !== "wheel" && showsChatSnapshot()) {
         event.preventDefault();
@@ -343,9 +664,11 @@ export function reportChatSnapshot(
     };
     const timer = window.setTimeout(end, SNAPSHOT_HOLD_MS);
     const events = ["pointerdown", "keydown", "wheel"] as const;
+    const stopComposer = watchLiveComposer();
     const stop = () => {
       window.clearTimeout(timer);
       for (const name of events) window.removeEventListener(name, end, true);
+      stopComposer();
     };
     for (const name of events) window.addEventListener(name, end, { capture: true, passive: name === "wheel" });
     stopCopyInput = stop;
@@ -365,6 +688,7 @@ export function noteChatTheme(key: unknown): void {
 /// streaming reply writes at most once per ``WRITE_GAP_MS``, never per frame or per delta.
 const QUIET_MS = 1_500;
 const WRITE_GAP_MS = 10_000;
+const IDLE_WRITES_PER_GAP = 3;
 /// How long a resize rests before the copy is written at the new size (``watchChatSnapshot``).
 const RESIZE_QUIET_MS = 400;
 /// The host event that asks for a write now (the tab was hidden; AgentPaneView+PageHost).
@@ -381,10 +705,17 @@ export function watchChatSnapshot(
   const root = doc.getElementById("root");
   const view = doc.defaultView;
   if (!root || !view) return () => {};
+  const slackTimers = slackTimersFor(view);
   let timer: number | undefined;
   let changedAt = 0;
   let wroteAt = 0;
   let stopped = false;
+  // What the copy the host last kept was drawn from (its theme and size), until the markup changes after it.
+  // Unset while nothing is kept, a write is in flight, or the page changed since.
+  let keptFrom: string | undefined;
+  let changes = 0;
+  let writeGeneration = 0;
+  const drawnAs = () => `${chatTheme} ${Math.round(view.innerWidth)}x${Math.round(view.innerHeight)}`;
   const write = (cause: string) => {
     timer = undefined;
     // No theme heard yet: nothing to key a copy by, and the one kept stays.
@@ -394,8 +725,15 @@ export function watchChatSnapshot(
     // half drawn under it. The copy's going clears the root's opacity, a change the observer below
     // hears, so the write comes once the page is quiet after it.
     if (showsChatSnapshot()) return;
+    // A hidden page's transcript that let go of its rows draws none: the copy written as it hid, from
+    // the rows it drew then, stays the one kept until it shows again and draws them.
+    if (doc.querySelector(`[${TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE}]`)) return;
     const snapshot = captureSnapshot(doc, chatTheme);
     wroteAt = performance.now();
+    const from = drawnAs();
+    const changesAtWrite = changes;
+    keptFrom = undefined;
+    const generation = ++writeGeneration;
     // Too large to keep (or no chat drawn): the host forgets the older one, which no longer shows
     // what this chat is, and keeps why, which the next document's record reads.
     writes.count += 1;
@@ -411,32 +749,65 @@ export function watchChatSnapshot(
       (reply) => {
         const kept = (reply as { kept?: unknown } | null)?.kept;
         writes.last = !snapshot ? `forgot: ${miss}` : kept === true ? "kept" : "refused";
+        // Kept, and nothing changed or wrote since it was taken: the host's copy is this markup.
+        if (snapshot && kept === true && generation === writeGeneration && changes === changesAtWrite) keptFrom = from;
       },
       (error) => {
         writes.last = `error: ${String(error)}`;
       },
     );
   };
+  // A change on a page that already rests (the switched-to chat's rows landing after the beat that
+  // rested it) has no beat coming to ride: the write goes at the page's next idle moment, inside the wake
+  // the change already is, rather than on its own timer QUIET_MS + RIDE_SLACK_MS later (3.46 s into the
+  // rest, bench/chat-switch.bench.ts idle_wakeups). A switch settles in a few batches (its minimap list
+  // followed the first idle write by 20 ms), so up to IDLE_WRITES_PER_GAP such writes per WRITE_GAP_MS;
+  // a turn streaming into a resting page then writes on the timer as before.
+  let idleWrite = false;
+  const idleWrites: number[] = [];
+  const idle = (view as { requestIdleCallback?: (run: () => void) => number }).requestIdleCallback;
   const schedule = () => {
-    if (timer !== undefined || stopped) return;
+    if (timer !== undefined || idleWrite || stopped) return;
     const now = performance.now();
+    while (idleWrites.length > 0 && now - idleWrites[0]! >= WRITE_GAP_MS) idleWrites.shift();
+    if (idle && slackTimers.resting && idleWrites.length < IDLE_WRITES_PER_GAP) {
+      idleWrite = true;
+      idle.call(view, () => {
+        if (!idleWrite) return;
+        idleWrite = false;
+        idleWrites.push(performance.now());
+        write("rest-change");
+      });
+      return;
+    }
     const due = Math.max(changedAt + QUIET_MS, wroteAt + WRITE_GAP_MS) - now;
-    timer = view.setTimeout(
-      () => {
+    // On the page's shared timer, up to a heartbeat late: the quiet write rides a beat instead of
+    // waking a chat at rest by itself (slackTimers.ts).
+    // On the beat that rests the page (`atRest`) the write goes now, ahead of QUIET_MS and WRITE_GAP_MS:
+    // the page rests because nothing happened in it for a beat, so the markup is what it will stay, and a
+    // timer kept for either wait would only wake it alone (the read_ahead arm's write at 3.46 s in
+    // bench/chat-switch.bench.ts). A change after the rest arms the next write as before.
+    timer = slackTimers.later(
+      (atRest) => {
         timer = undefined;
-        const late = Math.max(changedAt + QUIET_MS, wroteAt + WRITE_GAP_MS) - performance.now();
+        const late = atRest ? 0 : Math.max(changedAt + QUIET_MS, wroteAt + WRITE_GAP_MS) - performance.now();
         if (late > 1) schedule();
-        else write("quiet");
+        else write(atRest ? "rest" : "quiet");
       },
       Math.max(0, due),
+      undefined,
+      { atRest: true },
     );
   };
   // A change moves the armed timer to its new due time, so the page wakes once when it has been quiet, never to
   // find it changed and arm again (that re-arm woke a chat at rest after a switch, bench/chat-switch.bench.ts
   // idle_wakeups). One MutationObserver callback per batch of changes: a clear and a set, no wakeup.
   const changed = () => {
+    changes += 1;
+    keptFrom = undefined;
     changedAt = performance.now();
-    if (timer !== undefined) view.clearTimeout(timer);
+    if (idleWrite) return;
+    slackTimers.cancel(timer);
     timer = undefined;
     schedule();
   };
@@ -454,21 +825,37 @@ export function watchChatSnapshot(
     view.clearTimeout(resizeTimer);
     resizeTimer = view.setTimeout(() => {
       resizeTimer = undefined;
-      if (timer !== undefined) view.clearTimeout(timer);
+      slackTimers.cancel(timer);
       write("resize");
     }, RESIZE_QUIET_MS);
   };
   view.addEventListener("resize", resized);
   const now = (cause: string) => {
-    if (timer !== undefined) view.clearTimeout(timer);
+    idleWrite = false;
+    slackTimers.cancel(timer);
     write(cause);
   };
-  const hidden = () => {
-    if (doc.visibilityState === "hidden") now("hidden");
+  // A hide (or the host's ask) whose copy is already kept writes nothing: the capture lays out and clones the
+  // whole transcript, and a switch storm hides each chat page it passes (CEF also flaps `visibilityState`, see
+  // hiddenRebuild.ts), so a long chat paid that per click with nothing new to keep. Changes the observer has
+  // not delivered yet count (`takeRecords`), as does a theme or size the kept copy was not drawn at.
+  const nowUnlessKept = (cause: string) => {
+    if (observer.takeRecords().length > 0) changed();
+    if (keptFrom !== undefined && keptFrom === drawnAs()) {
+      writes.skipped += 1;
+      return;
+    }
+    now(cause);
   };
-  const asked = () => now("asked");
+  const hidden = () => {
+    if (doc.visibilityState === "hidden") nowUnlessKept("hidden");
+  };
+  const asked = () => nowUnlessKept("asked");
   doc.addEventListener("visibilitychange", hidden);
   view.addEventListener(SNAPSHOT_WRITE_EVENT, asked);
+  // A web swap reloads the page next (pages/shared/swapHandoff.ts): the copy the reload paints first is this one.
+  const swapping = () => now("swap");
+  view.addEventListener(SWAP_PREPARE_EVENT, swapping);
   changedAt = performance.now();
   wroteAt = -WRITE_GAP_MS;
   schedule();
@@ -477,8 +864,9 @@ export function watchChatSnapshot(
     observer.disconnect();
     view.removeEventListener("resize", resized);
     view.clearTimeout(resizeTimer);
-    if (timer !== undefined) view.clearTimeout(timer);
+    slackTimers.cancel(timer);
     doc.removeEventListener("visibilitychange", hidden);
     view.removeEventListener(SNAPSHOT_WRITE_EVENT, asked);
+    view.removeEventListener(SWAP_PREPARE_EVENT, swapping);
   };
 }

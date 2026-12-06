@@ -16,6 +16,8 @@ import { splitTimeTokens } from "./timeHoverModel";
 import type { InlineOptions } from "./inlineMarkdown";
 import { ClaimMark } from "./ClaimMark";
 import { splitClaims } from "./claimMarks";
+import { AnnotationRef } from "../annotations/AnnotationRef";
+import { DIRECTIVE_RE } from "../annotations/annotationModel";
 
 function linkedGithubText(
   text: string,
@@ -24,7 +26,10 @@ function linkedGithubText(
   enabled = true,
   quietCommits = false,
   bare = true,
+  links = true,
 ): ReactNode[] {
+  // A link's label: its paths and URLs are its text, inside the link's one chip.
+  if (!links) return [text];
   if (!enabled) return linkedText(text, key);
   // Every id the prose names, in reading order (proseIds.ts): a pull request or issue, a commit,
   // a nightly build or an Actions run. An id inside a URL or a path is part of it.
@@ -52,8 +57,9 @@ function linkedGithubText(
         <BareReferenceChip
           key={`${key}-${index}`}
           number={reference.bare}
-          href={repository ? reference.href : undefined}
+          href={repository ? `https://github.com/${repository}/pull/${reference.bare}` : undefined}
           text={reference.text}
+          {...(reference.named !== undefined ? { repositoryName: reference.named } : {})}
         />,
       );
     else
@@ -75,6 +81,21 @@ function linkedGithubText(
 
 /// Plain prose: a started chat's name is its chip; the rest links GitHub references and URLs.
 export function proseText(text: string, key: string, opts: InlineOptions): ReactNode[] {
+  // A reply's `:cmux-annotation{index="N" id="ID"}` draws as "Annotation N" (annotations/AnnotationRef.tsx).
+  if (text.includes(":cmux-annotation{")) {
+    const out: ReactNode[] = [];
+    let at = 0;
+    let index = 0;
+    for (const match of text.matchAll(DIRECTIVE_RE)) {
+      if (match.index > at) out.push(...proseText(text.slice(at, match.index), `${key}-an${index}`, opts));
+      out.push(<AnnotationRef key={`${key}-ar${index++}`} index={Number(match[1])} id={match[2] || undefined} />);
+      at = match.index + match[0].length;
+    }
+    if (index) {
+      if (at < text.length) out.push(...proseText(text.slice(at), `${key}-ant`, opts));
+      return out;
+    }
+  }
   // A sent prompt's `@computer-use` / `@browser-use` draws as its badge (chips/ToolBadge.tsx).
   if (opts.tools) {
     const tools = toolWords(text);
@@ -131,6 +152,7 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
                       opts.linkGithubReferences !== false,
                       opts.commits === "quiet",
                       opts.linkBareReferences !== false,
+                      !opts.insideLink,
                     ),
                     `${current}-${at}`,
                   )
@@ -146,6 +168,7 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
                 opts.linkGithubReferences !== false,
                 opts.commits === "quiet",
                 opts.linkBareReferences !== false,
+                !opts.insideLink,
               ),
               current,
             )

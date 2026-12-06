@@ -367,6 +367,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
             "CMUX_FRESH_SMOKE_CRASH_EVIDENCE_WAIT_SECONDS": "0",
             "CMUX_FRESH_SMOKE_SEEDED_SCAN_WAIT_SECONDS": "4",
             "CMUX_FRESH_SMOKE_DAEMON_REREAD_SECONDS": "0.2",
+            "CMUX_FRESH_SMOKE_LAUNCH_TIMES_WAIT": "0",
             "FAKE_DEFAULTS_DIR": str(self.defaults_dir),
             "FRESH_SMOKE_SECRET": "must-not-reach-the-app",
             "GH_TOKEN": "must-not-reach-the-app",
@@ -410,6 +411,41 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         if report.get("pid"):
             self.assertFalse(smoke.alive(report["pid"]), "the app outlived the run")
 
+    def test_home_docked_at_a_visible_windows_edge_is_shown(self):
+        # Fresh install, startup-matrix rerun at dc3cf1be: Home is the store's home workspace docked at the window's
+        # left edge, the stage holds a terminal tab, and a stage-only check missed Home for 150 s.
+        topology = {"windows": [{"id": "win_1", "key": "W", "visible": True, "workspace": "ws_stage"}],
+                    "workspaces": [{"id": "ws_stage", "key": "S", "screens": [{"panes": [
+                                       {"selected_tab": "tab_t", "tabs": [{"id": "tab_t", "kind": "terminal", "page": None}]}]}]},
+                                   {"id": "ws_home", "key": "H", "screens": [{"panes": [
+                                       {"selected_tab": "tab_h", "tabs": [{"id": "tab_h", "kind": "page", "page": "home-dock"}]}]}]}]}
+        docked = {"topology": topology, "window_docks": [{"window": "W", "edge": "left", "workspace": "H", "hidden": False}]}
+        self.assertEqual(smoke.home_tab(docked)["id"], "tab_h")
+        self.assertIsNone(smoke.home_tab({"topology": topology}))
+        hidden = {"topology": topology, "window_docks": [{"window": "W", "edge": "left", "workspace": "H", "hidden": True}]}
+        self.assertIsNone(smoke.home_tab(hidden))
+        elsewhere = {"topology": topology, "window_docks": [{"window": "other", "edge": "left", "workspace": "H", "hidden": False}]}
+        self.assertIsNone(smoke.home_tab(elsewhere))
+
+    def test_app_launch_reading_uses_the_newest_persisted_reveal_mark(self):
+        home = self.dir / "h"
+        path = home / "Library" / "Application Support" / BUNDLE / "launch-times.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"build": "old", "reveal_home_ms": 11, "home_revealed_by": "mark"}) + "\n"
+                        + json.dumps({"build": "new", "reveal_home_ms": 3210.44, "home_revealed_by": "mark"}) + "\n")
+        self.assertEqual(smoke.app_launch_reading(home, BUNDLE, 4.5),
+                         {"ms": 3210.4, "source": "launch-times.jsonl", "revealed_by": "mark",
+                          "harness_ms": 4500, "record": {"build": "new", "reveal_home_ms": 3210.44,
+                                                          "home_revealed_by": "mark"}})
+
+    def test_app_launch_reading_keeps_a_deadline_reveal_and_wall_clock(self):
+        home = self.dir / "h"
+        path = home / "Library" / "Application Support" / BUNDLE / "launch-times.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"reveal_home_ms": 3209, "home_revealed_by": "deadline"}) + "\n")
+        reading = smoke.app_launch_reading(home, BUNDLE, 4.478)
+        self.assertEqual((reading["ms"], reading["revealed_by"], reading["harness_ms"]), (3209.0, "deadline", 4478))
+
     def test_a_stub_that_aborts_at_launch_fails(self):
         status, output, report = self.run_smoke("crash", "--seconds", "3", "--startup-timeout", "5")
         self.assertEqual(status, smoke.FAIL, output)
@@ -438,7 +474,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
     def test_defaults_a_killed_run_left_aside_are_put_back_first(self):
         domain = self.defaults_dir / f"{BUNDLE}.plist"
         domain.write_bytes(b"what the killed run's app wrote")
-        aside = self.dir / f"cmux-fresh-smoke-{BUNDLE}.aside.plist"
+        aside = self.dir / f"{smoke.lock_stem(BUNDLE)}.aside.plist"
         aside.write_bytes(plistlib.dumps({"stored": b"account defaults"}))
         status, output, report = self.run_smoke("healthy", "--seconds", "0", "--startup-timeout", "10")
         self.assertEqual(status, smoke.PASS, output)
@@ -450,7 +486,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         status, output, report = self.run_smoke("healthy", "--seconds", "0", "--startup-timeout", "10")
         self.assertEqual(status, smoke.PASS, output)
         self.assertFalse(domain.exists())
-        self.assertFalse((self.dir / f"cmux-fresh-smoke-{BUNDLE}.aside.plist").exists())
+        self.assertFalse((self.dir / f"{smoke.lock_stem(BUNDLE)}.aside.plist").exists())
 
     def test_an_export_that_fails_is_cannot_run_and_touches_nothing(self):
         domain = self.defaults_dir / f"{BUNDLE}.plist"
@@ -468,7 +504,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
                                                 env={**self.env, "FAKE_DEFAULTS_FAIL": "delete"})
         self.assertEqual(status, smoke.CANNOT_RUN, output)
         self.assertNotIn("pid", report)
-        aside = self.dir / f"cmux-fresh-smoke-{BUNDLE}.aside.plist"
+        aside = self.dir / f"{smoke.lock_stem(BUNDLE)}.aside.plist"
         self.assertEqual(plistlib.loads(aside.read_bytes()), {"stored": b"account defaults"})
 
     def test_defaults_that_cannot_be_put_back_fail_closed_and_stay_aside(self):
@@ -477,7 +513,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         status, output, report = self.run_smoke("healthy", "--seconds", "0", "--startup-timeout", "10",
                                                 env={**self.env, "FAKE_DEFAULTS_FAIL": "import"})
         self.assertEqual(status, smoke.CANNOT_RUN, output)
-        aside = self.dir / f"cmux-fresh-smoke-{BUNDLE}.aside.plist"
+        aside = self.dir / f"{smoke.lock_stem(BUNDLE)}.aside.plist"
         self.assertEqual(plistlib.loads(aside.read_bytes()), {"stored": b"account defaults"})
         self.assert_cleaned_up(report)
 
@@ -490,6 +526,35 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
             self.assertEqual(smoke.UPDATER_OFF_VARIABLE, "CMUX_DISABLE_AUTO_UPDATE")
             self.assertEqual(smoke.fresh_env(root, root / "s.sock", 3)["CMUX_DISABLE_AUTO_UPDATE"], "1")
             self.assertNotIn("CMUX_DISABLE_AUTO_UPDATE", smoke.fresh_env(root, root / "s.sock", 3, updater=True))
+        finally:
+            subprocess.run(["rm", "-rf", str(root)], check=False)
+
+    def test_a_bench_arm_sets_only_allowlisted_app_variables(self):
+        """A bench arm (beachball-long-chat.sh arm-env=) names app variables in CMUX_FRESH_HOME_ARM_ENV: an
+        allowlisted one reaches the app, any other name is refused rather than passed or dropped."""
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        try:
+            with mock.patch.dict(os.environ, {smoke.ARM_ENV_VARIABLE: "CMUX_NEXT_LARGE_CHAT_RENDERERS=0"}):
+                self.assertEqual(smoke.fresh_env(root, root / "s.sock", 3)["CMUX_NEXT_LARGE_CHAT_RENDERERS"], "0")
+            with mock.patch.dict(os.environ, {smoke.ARM_ENV_VARIABLE: ""}):
+                self.assertNotIn("CMUX_NEXT_LARGE_CHAT_RENDERERS", smoke.fresh_env(root, root / "s.sock", 3))
+            for bad in ("GITHUB_TOKEN=x", "CMUX_NEXT_LARGE_CHAT_RENDERERS", "CMUX_NEXT_LARGE_CHAT_RENDERERS=1+PATH=/x"):
+                with self.subTest(bad), self.assertRaises(ValueError):
+                    smoke.arm_env(bad)
+        finally:
+            subprocess.run(["rm", "-rf", str(root)], check=False)
+
+    def test_only_a_warm_launch_asks_for_stage_zero(self):
+        """Stage 0 (the saved image of the last window) runs in a no-activate launch only when the harness asks
+        (CMUX_NEXT_LAUNCH_SHELL, AppEnvironment.launchShellKey): the warm launches do, so the board's saved-image row
+        fills; every other harness's copy keeps the no-activate launch with no stage 0."""
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        try:
+            self.assertEqual(smoke.LAUNCH_SHELL_VARIABLE, "CMUX_NEXT_LAUNCH_SHELL")
+            self.assertNotIn(smoke.LAUNCH_SHELL_VARIABLE, smoke.fresh_env(root, root / "s.sock", 3))
+            asked = smoke.fresh_env(root, root / "s.sock", 3, launch_shell=True)
+            self.assertEqual(asked[smoke.LAUNCH_SHELL_VARIABLE], "1")
+            self.assertEqual(asked["CMUX_NEXT_NO_ACTIVATE"], "1")
         finally:
             subprocess.run(["rm", "-rf", str(root)], check=False)
 
@@ -1820,7 +1885,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
     def test_what_an_earlier_cut_off_smoke_of_the_bundle_left_running_is_stopped(self):
         # cmux#48697: a smoke killed before its cleanup left its app's daemon holding the channel's session socket,
         # and every later fresh launch of the build on that Mac failed to render Home
-        lock = os.path.join(str(self.dir), f"cmux-fresh-smoke-{BUNDLE}.lock")
+        lock = os.path.join(str(self.dir), f"{smoke.lock_stem(BUNDLE)}.lock")
         stale, stale_daemon, stale_host = self.earlier_root(BUNDLE, lock)
         _, other_lock_daemon, other_lock_host = self.earlier_root(BUNDLE, lock + ".elsewhere")
         _, other_bundle_daemon, other_bundle_host = self.earlier_root("com.example.another-app", lock)
@@ -1958,6 +2023,116 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         snap["topology"]["workspaces"][0]["screens"][0]["panes"][0]["tabs"] = [{"id": "tab_2", "page": "terminal"}]
         self.assertFalse(smoke.home_rendered(snap, shown))
 
+
+
+class LiveCopyTest(unittest.TestCase):
+    """A launch that a running copy of the bundle id stopped is cannot-run, not a crash (live_copies)."""
+
+    def bundle(self, folder: Path, bundle_id: str = BUNDLE, executable: str = "cmux") -> Path:
+        app = folder / "cmux NIGHTLY.app"
+        (app / "Contents" / "MacOS").mkdir(parents=True)
+        with open(app / "Contents" / "Info.plist", "wb") as handle:
+            plistlib.dump({"CFBundleIdentifier": bundle_id, "CFBundleExecutable": executable,
+                           "CFBundleShortVersionString": "0.64.22"}, handle)
+        return app
+
+    def test_a_running_copy_outside_the_smoke_roots_is_found_by_its_main_executable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            live = self.bundle(Path(tmp) / "Applications")
+            other = self.bundle(Path(tmp) / "Other", bundle_id="com.example.other")
+            smoke_copy = self.bundle(Path(tmp) / "cmux-fresh-abc" / "app")
+            processes = [(11, f"{live}/Contents/MacOS/cmux"), (12, f"{live}/Contents/MacOS/cmux -psn_0_1"),
+                         (13, f"{live}/Contents/MacOS/cmux-helper"), (14, f"{other}/Contents/MacOS/cmux"),
+                         (15, f"{smoke_copy}/Contents/MacOS/cmux"), (16, "/bin/zsh")]
+            with mock.patch.object(smoke, "user_processes", return_value=processes):
+                found = smoke.live_copies(BUNDLE)
+        self.assertEqual([copy["pid"] for copy in found], [11, 12])
+        self.assertEqual(found[0]["version"], "0.64.22")
+
+    def test_a_sigterm_with_no_crash_beside_a_live_copy_is_cannot_run(self):
+        copies = [{"pid": 6982, "bundle": "/Applications/cmux NIGHTLY.app", "version": "0.64.22"}]
+        with self.assertRaisesRegex(smoke.CannotRun, "pid 6982 /Applications/cmux NIGHTLY.app 0.64.22"):
+            smoke.stopped_by_live_copy(BUNDLE, -signal.SIGTERM, 1.8, [], [], copies)
+        with self.assertRaises(smoke.CannotRun):
+            smoke.stopped_by_live_copy(BUNDLE, -signal.SIGKILL, 1.8, [], [], copies)
+
+    def test_a_crash_is_a_crash_whatever_else_runs(self):
+        copies = [{"pid": 6982, "bundle": "/Applications/cmux NIGHTLY.app", "version": "0.64.22"}]
+        for status, crashes, exceptions, live in ((-signal.SIGABRT, [], [], copies), (-signal.SIGSEGV, [], [], copies),
+                                                  (-signal.SIGTERM, ["a.ips"], [], copies),
+                                                  (-signal.SIGTERM, [], ["run.exception"], copies),
+                                                  (-signal.SIGTERM, [], [], []), (1, [], [], copies), (None, [], [], copies)):
+            smoke.stopped_by_live_copy(BUNDLE, status, 1.8, crashes, exceptions, live)  # no CannotRun
+
+class ScreenshotTest(unittest.TestCase):
+    """The smoke's diagnostic screenshot never asks on a screen nobody watches. `screencapture` from a CI job is charged
+    to the runner's bash, so macOS shows '"bash" is requesting to bypass the system private window picker' (Allow /
+    Open System Settings only), and on a Mac nobody sits at it stays up for days (2026-11-30, 2026-12-01: two shared
+    Macs, the alert first up during the nightly launch smoke's window). No Mac: screencapture is a stub that records
+    it ran, and the gate reads the env and a managed-preferences file this test writes."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="smoke-shot-test-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.dir)]))
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        self.ran = self.dir / "ran"
+        stub = self.bin / "screencapture"
+        stub.write_text(f"#!/bin/sh\necho \"$@\" >>{self.ran}\nprintf png >\"$2\"\n")
+        stub.chmod(0o755)
+        self.managed = self.dir / "applicationaccess.plist"
+        gate_spec = importlib.util.spec_from_file_location(
+            "unattended_capture", ROOT / "scripts" / "measure" / "unattended_capture.py")
+        self.gate = importlib.util.module_from_spec(gate_spec)
+        gate_spec.loader.exec_module(self.gate)
+
+    def shoot(self, environ, refusal=None):
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin", **environ}
+        refusal = refusal or (lambda: self.gate.capture_refusal(env, self.managed))
+        with mock.patch.dict(os.environ, {"PATH": env["PATH"]}):
+            return smoke.screenshot(self.dir, refusal)
+
+    def test_an_unattended_run_takes_no_shot(self):
+        for name in ("GITHUB_ACTIONS", "CI", "CMUX_CI_JOB_ID"):
+            with self.subTest(name):
+                self.assertIsNone(self.shoot({name: "true" if name != "CMUX_CI_JOB_ID" else "abc"}))
+        self.assertFalse(self.ran.exists(), "screencapture ran on a screen nobody watches")
+
+    def test_a_run_a_person_watches_shoots_as_before(self):
+        self.assertEqual(self.shoot({}), str(self.dir / "fresh-home.png"))
+        self.assertEqual(self.shoot({"GITHUB_ACTIONS": "true", "CMUX_CAPTURE_ATTENDED": "1"}),
+                         str(self.dir / "fresh-home.png"))
+        self.assertEqual(len(self.ran.read_text().splitlines()), 2)
+
+    def test_a_mac_whose_alert_is_bypassed_shoots_unattended(self):
+        with open(self.managed, "wb") as handle:
+            plistlib.dump({"forceBypassScreenCaptureAlert": True}, handle)
+        self.assertEqual(self.shoot({"GITHUB_ACTIONS": "true"}), str(self.dir / "fresh-home.png"))
+
+    def test_the_default_refusal_reads_this_process_env(self):
+        if self.gate.alert_bypassed():
+            self.skipTest("this Mac's MDM bypasses the screen-capture alert, so no run is refused here")
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            os.environ.pop("CMUX_CAPTURE_ATTENDED", None)
+            self.assertIn("unattended", smoke.screenshot_refusal() or "")
+        attended = {name: "" for name in ("GITHUB_ACTIONS", "CI", "CMUX_CI_JOB_ID")}
+        with mock.patch.dict(os.environ, attended):
+            self.assertIsNone(smoke.screenshot_refusal())
+
+    def test_a_broken_gate_refuses_and_never_raises(self):
+        broken = self.dir / "broken.py"
+        for body in ("def capture_refusal(:\n", "def capture_refusal():\n    raise KeyError('x')\n"):
+            with self.subTest(body.splitlines()[-1]):
+                broken.write_text(body)
+                why = smoke.screenshot_refusal(broken)
+                self.assertTrue(why and "not shot" in why, why)
+
+    def test_the_real_gate_is_found_and_a_missing_one_refuses(self):
+        self.assertTrue(smoke.UNATTENDED_CAPTURE.is_file(), smoke.UNATTENDED_CAPTURE)
+        why = smoke.screenshot_refusal(self.dir / "absent.py")
+        self.assertIn("no capture gate", why)
+        self.assertIsNone(self.shoot({}, refusal=lambda: smoke.screenshot_refusal(self.dir / "absent.py")))
+        self.assertFalse(self.ran.exists())
 
 if __name__ == "__main__":
     unittest.main()

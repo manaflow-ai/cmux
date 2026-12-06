@@ -24,8 +24,17 @@ live_code_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # CMUX_LIVE_CODE_SHARED_MODULES, by default MessagesLabHome (the Home transcript, vendored in
 # Packages/Shared/CmuxMessagesLab), named only while Package.swift links it. Set it empty to build
 # them optimized again. live_apply.py LIVE_MODULE sorts their Swift as patchable.
+# The iPhone app (scripts/live-code/ios-sim.sh) sets LIVE_CODE_MODULE_PREFIX=CmuxMobile,
+# LIVE_CODE_PACKAGE_SWIFT to CmuxMobileKit's manifest and LIVE_CODE_EXTRA_TARGETS to the app target,
+# whose sources are in the Xcode project, not a package; the shared modules are the macOS app's only.
+live_code_package_swift() {
+  printf '%s\n' "${LIVE_CODE_PACKAGE_SWIFT:-$live_code_lib_dir/../../../Packages/macOS/CmuxNext/Package.swift}"
+}
+
 live_code_shared_modules() {
-  local package="$live_code_lib_dir/../../../Packages/macOS/CmuxNext/Package.swift" module
+  [[ "${LIVE_CODE_MODULE_PREFIX:-CmuxNext}" == CmuxNext ]] || return 0
+  local package module
+  package="$(live_code_package_swift)"
   for module in ${CMUX_LIVE_CODE_SHARED_MODULES-MessagesLabHome}; do
     grep -q "product(name: \"$module\"" "$package" && printf '%s\n' "$module"
   done
@@ -33,8 +42,10 @@ live_code_shared_modules() {
 }
 
 live_code_targets() {
-  { grep -oE 'name: "CmuxNext[A-Za-z0-9_]*"' "$live_code_lib_dir/../../../Packages/macOS/CmuxNext/Package.swift" \
+  local prefix="${LIVE_CODE_MODULE_PREFIX:-CmuxNext}" target
+  { grep -oE "name: \"${prefix}[A-Za-z0-9_]*\"" "$(live_code_package_swift)" \
       | sed -E 's/.*"(.*)"/\1/'
+    for target in ${LIVE_CODE_EXTRA_TARGETS:-}; do echo "$target"; done
     live_code_shared_modules; } | sort -u
 }
 
@@ -42,7 +53,7 @@ live_code_targets() {
 live_code_module_pattern() {
   local shared
   shared="$(live_code_shared_modules | paste -sd '|' -)"
-  printf '%s\n' "[0-9](CmuxNext${shared:+|$shared})"
+  printf '%s\n' "[0-9](${LIVE_CODE_MODULE_PREFIX:-CmuxNext}${shared:+|$shared})"
 }
 
 live_code_xcodebuild_args() { # CONFIG [LIST]
@@ -53,7 +64,19 @@ live_code_xcodebuild_args() { # CONFIG [LIST]
   # then bind by name through dyld, which finds no such export and stops the launch (a Release live
   # code build bound hundreds: two private classes' deinits at one address). Live code also needs
   # every function at its own address, or a patch to one repoints all the code folded with it.
-  local ldflags='$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate'
+  # -export_dynamic: a link that takes bitcode objects runs LTO, and LTO may internalize every global
+  # of a main executable that nothing outside it names, which is all of CmuxNextApp linked in statically.
+  # The NIGHTLY live code variant on Xcode 27.2 exported none of them, not even _main or
+  # _cmux_next_app_main (only __mh_execute_header and the C++ weak-defs of the prebuilt libraries), and
+  # its symbol table held no CmuxNext Swift symbol at all, with no export flag on the link (cmux#66281's
+  # report). With this flag ld keeps them global; without LTO it changes nothing.
+  local ldflags='$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate -Xlinker -export_dynamic'
+  # STRIP_INSTALLED_PRODUCT, STRIP_SWIFT_SYMBOLS, COPY_PHASE_STRIP: Xcode's Strip step after the link
+  # (`strip -D -S -T` once the dSYM is written) removes every global Swift symbol, the exported ones
+  # included, so the export trie kept no CmuxNext name even with -export_dynamic: NIGHTLY run
+  # 46306227313 (8c7a42b9) linked 7 CmuxNextApp objects, then "Strip .../cmux-next-exe" left 14 exports
+  # (nextdefsym 14), 0 CmuxNext. A live code binary binds patches to those names; the shipped app is
+  # stripped later by strip-release-bundle.sh, which keeps globals (-S -x) for a live code build.
   # Quoted: Xcode splits OTHER_LDFLAGS on spaces, and a fleet checkout sits under
   # "/Library/Application Support".
   [[ -n "$list" ]] && ldflags+=" -Xlinker -interposable_list -Xlinker \"$list\""
@@ -72,6 +95,9 @@ live_code_xcodebuild_args() { # CONFIG [LIST]
     "SWIFT_COMPILATION_MODE=\$(CMUX_LIVE_CODE_MODE_\$(TARGET_NAME):default=$mode)" \
     LD_EXPORT_SYMBOLS=YES \
     DEAD_CODE_STRIPPING=NO \
+    STRIP_INSTALLED_PRODUCT=NO \
+    STRIP_SWIFT_SYMBOLS=NO \
+    COPY_PHASE_STRIP=NO \
     "OTHER_LDFLAGS=$ldflags"
   while IFS= read -r target; do
     printf '%s\n' "CMUX_LIVE_CODE_OPT_$target=-Onone" "CMUX_LIVE_CODE_TESTABLE_$target=YES" "CMUX_LIVE_CODE_MODE_$target=singlefile"

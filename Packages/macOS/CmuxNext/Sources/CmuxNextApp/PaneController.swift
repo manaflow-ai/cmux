@@ -1,3 +1,4 @@
+import CmuxNextAgentLanes
 import Foundation
 import AppKit
 import CmuxNextActions
@@ -5,6 +6,7 @@ import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCompat
+import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextIcons
@@ -103,7 +105,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         let toolbarView = PaneToolbarView() // its toolbar's buttons: 15 of 102 samples of Cmd-,'s key turn (2026-11-17)
         init(services: AppServices) {
             view = PaneContentView(stripModel: stripModel)
-            (view.stripView.previewProvider, view.stripView.resourceSource) = (services.previews, services.resources)
+            (view.stripView.previewProvider, view.stripView.resourceSource, view.wallpaperBadge) = (services.previews, services.resources, services.wallpaperBadge)
             (view.stripView.opensNewTabMenuOnPress, view.stripView.showsNewTabMenuButton) = (false, true) // the + stays a plain default-tab action (hold/right-click: the type menu); its chevron opens that menu
         }
     }
@@ -127,7 +129,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         view.stripView.hoverCards = services.hoverCards
         view.stripView.onHoverTab = { [weak self] id in self?.noteHover(id) }
 
-        view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0) ?? false }
+        view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map { pane in NewTabOmnibarRow.paneField(key: "pane-field-\(pane.paneKey)", cardClip: pane.view, suggestions: { pane.services.cache.suggestionEngine(forPage: $0) }, history: pane.services.cache.history(for: .default), open: { [weak pane] in _ = pane?.newBrowserTab(url: $0) }, focusPage: { [weak pane] in pane?.focusContent() }) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)
         view.onResize = { [weak services, weak paneView = view] in
             services?.surfaceInvariant.noteChange()
             services?.newTabSpares.paneLayoutDidChange(in: paneView?.window) // the parked New Tab spare draws the context Cmd-T gives
@@ -146,7 +148,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         observation?.cancel()
         hoverLoad.cancel()
         tabItems.cancelAll()
-        services.presentation.cancel(self)
+        services.presentation.cancel(self); view.paintHold.cancel()
         launchFrames.withdrawAhead(in: view.contentHost)
         // No-op for a tab that moved to another pane: its new pane owns it.
         services.cache.removePresenter(self)
@@ -159,8 +161,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
         services.closeGoneLocalTabs(in: daemon.store)
         currentTabKey = nil
         DebugTabSwitch.forget(self)
-        view.dropParked()
-        view.detachContent()
+        view.dropParked(keepsClosed: true)
+        view.detachContent(keepsClosed: true)
         view.browserChrome.drop()
         services.surfaceInvariant.noteChange()
     }
@@ -262,20 +264,16 @@ final class PaneController: SurfacePresenter, PresentablePane {
         // The Home Chief pane (a pinned dock) shows no tab bar while it holds only Home (Lawrence
         // 2026-10-23: "home chief should have no tabbar"); a tab dragged in brings it back while it
         // is there (plans/cmux-next/home-chief-pane.md H1).
-        let homeChief = (dock.map { LayoutMapping.dock($0).hidesTabBar(shownTabs: tabs.count + local.count) } ?? false)
-            // A window dock in the same no-tab-bar mode (Show/Hide Dock Tab Bar, user 2026-11-05).
-            || (LayoutTunables.dockedWorkspaces.value && ownWorkspace.map { state?.docks.hidesTabBar(of: $0.id, shownTabs: tabs.count + local.count) ?? false } ?? false)
-        return Snapshot(tabs: tabs, items: local, groups: groups,
-                         defaultIndex: pane.defaultTabIndex, generation: store.generation?.rawValue,
-                         // An app workspace's one pane shows its app without a strip (`app-screens-v1`).
-                         hidesStrip: hidesTabBar || ownWorkspace?.app != nil || homeChief,
-                         fullWidthTab: services.paneFullWidthTabs.contains(paneKey),
-                         zoomed: ownWorkspace?.screens.contains { $0.zoomedPane == pane.handle } ?? false,
-                         verticalTabs: .shown(in: ownWorkspace?.id, unless: hidesTabBar || ownWorkspace?.app != nil || homeChief || pinned, store: services.workspaceVerticalTabs),
-                         keepsFirstTab: pinned && tabs.first?.id == pane.tabs.first?.id,
-                         // What Home's pinned dock opens goes beside it (ChatColumnPlacement, and
-                         // LinkOpener for links), so its strip has no +.
-                         takesNewTabs: !pinned)
+        // A window dock in the same no-tab-bar mode (Show/Hide Dock Tab Bar, user 2026-11-05). An app workspace's one pane shows its app without a strip
+        // (`app-screens-v1`); what Home's pinned dock opens goes beside it (ChatColumnPlacement, LinkOpener), so its strip has no + (`pane_intents_strip_chrome`).
+        let dockHides = dock.map { LayoutMapping.dock($0).hidesTabBar(shownTabs: tabs.count + local.count) } ?? false, docked = LayoutTunables.dockedWorkspaces.value
+        let chrome = PaneIntentRules.stripChrome(hidesTabBar: hidesTabBar, appWorkspace: ownWorkspace?.app != nil, pinnedDock: pinned, dockHidesTabBar: dockHides, dockedWorkspaces: docked,
+                                                 windowDockHidesTabBar: !dockHides && docked && (ownWorkspace.map { state?.docks.hidesTabBar(of: $0.id, shownTabs: tabs.count + local.count) ?? false } ?? false),
+                                                 firstShownTab: tabs.first?.id, firstRecordTab: pane.tabs.first?.id)
+        return Snapshot(tabs: tabs, items: local, groups: groups, defaultIndex: pane.defaultTabIndex, generation: store.generation?.rawValue, hidesStrip: chrome.hidesStrip,
+                         fullWidthTab: services.paneFullWidthTabs.contains(paneKey), zoomed: ownWorkspace?.screens.contains { $0.zoomedPane == pane.handle } ?? false,
+                         verticalTabs: .shown(unless: chrome.verticalTabsRefused, store: services.workspaceVerticalTabs),
+                         keepsFirstTab: chrome.keepsFirstTab, takesNewTabs: chrome.takesNewTabs)
     }
 
     /// Daemon tab `tab`'s strip item; observed one tab at a time (`tabItems`).
@@ -301,24 +299,24 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if let page = titles.page(tab) {
             item.title = page.title
             item.icon = page.icon
-        }
+        } else if let mark = titles.chatMark(tab) { item.icon = mark }
         // A Home tab dots while any Home conversation is unread, as the sidebar's Home item counts them.
         if HomeService.isHomeTab(page: tab.page, app: tab.appTab?.app), !services.home.unreadConversations.isEmpty { item.isUnread = true }
         item.groupID = tab.tabGroup.map { TabGroupID($0.rawValue) }
         if !DesignSettings.shared.attention.showsOnTab { item.isUnread = false }
+        if services.agentTabs.terminalChat.freezes(tab, machine: daemon.machineID) { item = TerminalChatTabs.unmarked(item) } // a terminal its chat takes over changes nothing until it closes
         item.isDormant = services.cache.dormantTabs.contains(tab.id)
         if tab.kind == .remoteTerminal {
-            // Its terminal runs on another machine: that machine's name.
-            (item.machineBadge, item.machineName) = services.remoteTerminals.badge(for: tab)
+            let (badge, name) = services.remoteTerminals.badge(for: tab)
+            item.setMachineBadge(badge, name: name, cloud: tab.remote.flatMap { services.machines.daemon(session: $0.sessionID) }.map { services.machines.session($0.machineID) != nil } ?? false)
             item.icon = .terminal
         } else if tab.kind != .browser {
-            item.setMachineBadge(machine, name: machine.flatMap { _ in services.machines.machineName(daemon.machineID) }, cloudChat: tab.agentSession != nil && services.machines.session(daemon.machineID) != nil); if daemon.isLocal, let cloud = CloudChatTabMark.mark(agent: tab.agentSession != nil, frontedMachine: services.agentTabs.frontedChats.front(of: AgentTabKey(machine: daemon.machineID, key: tab.id))?.machine, sentToCloud: services.cloudStartTitles.marksCloud(tab, workspace: ownWorkspace?.id), localSession: tab.agentSession?.session != nil) { item.setCloudChatBadge(name: cloud.machine.flatMap { services.machines.machineName($0) }) } // a Cloud chat this Mac's tab sends, starts or shows in place: the cloud from the Send (cmux#51000)
+            item.setMachineBadge(machine, name: machine.flatMap { _ in services.machines.machineName(daemon.machineID) }, cloud: services.machines.session(daemon.machineID) != nil); if daemon.isLocal, CloudChatTabMark.isCloudV2(harness: tab.agentSession?.harness) || services.agentTabs.cloudTerminals.isMarked(tab.surface) { item.setCloudChatBadge(name: nil); item.machineBadgeHelp = item.machineBadge } else if daemon.isLocal, let cloud = CloudChatTabMark.mark(agent: tab.agentSession != nil, frontedMachine: services.agentTabs.frontedChats.front(of: AgentTabKey(machine: daemon.machineID, key: tab.id))?.machine, sentToCloud: services.cloudStartTitles.marksCloud(tab, workspace: ownWorkspace?.id), localSession: tab.agentSession?.session != nil) { item.setCloudChatBadge(name: cloud.machine.flatMap { services.machines.machineName($0) }) } // a Cloud chat this Mac's tab sends, starts or shows in place: the cloud from the Send (cmux#51000)
             item.themeBadge = services.themes.badge(forTerminal: TerminalThemeKey(machine: daemon.machineID, tab: tab))
         } else {
-            // A browser tab names the machine whose localhost it sees.
+            // A browser tab names the machine whose localhost it sees; a Cloud browser tab wears the cloud icon.
             let engine: BrowserEngineKind = tab.browserEngine == BrowserEngineTag.cef.rawValue ? .cef : .webkit
-            let badge = services.remoteLocalhost.badge(for: tab, url: tab.url.flatMap(URL.init(string:)), engine: engine, known: (daemon, ownWorkspace?.id))
-            (item.machineBadge, item.machineBadgeHelp, item.machineName) = (badge?.text, badge?.help, services.machines.tabColorName(daemon.machineID, badge: badge?.text))
+            CloudFrontedChats.applyBrowserBadge(for: tab, daemon: daemon, workspace: ownWorkspace?.id, engine: engine, to: &item, services: services)
             if BrowserTabIconState.pageIcon(tab.url.flatMap(URL.init(string:))) == .remoteDisplay { item.setCloudBadgeIfUnbadged() } // a Cloud desktop
             // Incognito tabs have only a placeholder record in the daemon; its own workspace answers (a lookup by key walks every store).
             let incognito = ownWorkspace.map { services.windows.isIncognito(workspace: $0) } ?? services.cache.browserTabs.isIncognitoTab(tab.id)
@@ -329,7 +327,9 @@ final class PaneController: SurfacePresenter, PresentablePane {
                 // The room's browser profile, not the room: a room switch wakes no tab item (space-switch-fast).
                 item.profileBadge = state.map { services.browserProfiles.tabBadge(for: tab, workspaceID: ownWorkspace?.id, roomBrowserProfile: $0.roomBrowserProfileID) }
                     ?? services.browserProfiles.tabBadge(for: tab, workspaceID: ownWorkspace?.id, room: nil)
-                if services.cache.pageRequests.titleAttention.marks(tab, selected: stripSelection == tab.id, in: services.cache) { item.isUnread = true }
+                let cache = services.cache, requests = cache.pageRequests, loading = { cache.existingBrowser(tab.id)?.tab.state.isLoading == true }
+                if requests.titleAttention.marks(tab.id, url: tab.url, title: tab.titleText, selected: stripSelection == tab.id, loading: loading) { item.isUnread = true }
+                if let link = requests.linkTitles.title(for: tab.url, showing: item.title, untitled: Strings.untitledBrowser), loading() { item.title = link }
             }
             browserIcon(key: tab.id, recordFavicon: incognito ? nil : tab.faviconURL, recordURL: tab.url, known: (tab, incognito)).apply(to: &item)
             item.audio = BrowserTabAudio.badge(services.cache.existingBrowser(tab.id)?.tab.state)
@@ -373,14 +373,13 @@ final class PaneController: SurfacePresenter, PresentablePane {
         setStripSelection(selected.map { StripTabID($0) })
         let selectedID = stripModel.selectedID
         sendTopologyIfChanged() // focus learns the selection before the show: the keyboard leaves the old tab first (showSelected)
-        if selectNew != nil {
-            // A tab this window created: show it now (focus is the coordinator's expectation, not decided here). A New Tab page with no view yet goes by the frame rule (decision 2026-11-16): its view is made at the next frame, for the tab selected then, so a run of New Tab keys makes no page for a tab that no frame shows.
-            if let selectedID, services.agentTabs.isNewTabPage(selectedID.rawValue), !selectedContentIsAlive { presentSelection() } else { showSelected() }
-        } else if let selectedID, selectedID.rawValue != currentTabKey {
-            presentSelection() // a close selected the neighbor
-        } else {
-            // Model-driven: show on the next frame, coalescing transient selections.
-            services.presentation.setNeedsShowSelected(self)
+        // A tab this window created shows now; a New Tab page with no view yet goes by the frame rule (decision 2026-11-16: no page for a tab no frame shows);
+        // a close's neighbour presents; else the next frame shows it, coalescing transient selections (`pane_intents_after_apply`).
+        let newPage = selectNew != nil && selectedID.map { services.agentTabs.isNewTabPage($0.rawValue) } == true
+        switch PaneIntentRules.afterApply(selectedNew: selectNew != nil, selected: selectedID?.rawValue, current: currentTabKey, selectedIsNewTabPage: newPage, selectedContentAlive: newPage && selectedContentIsAlive) {
+        case .present: presentSelection()
+        case .showNow: services.presentation.showNow(self)
+        case .nextFrame: services.presentation.setNeedsShowSelected(self)
         }
         view.dropClosedParked { snapshot.items.compactMap { existingContent(for: $0.id.rawValue) } }
         remapViewedTab()
@@ -457,7 +456,15 @@ final class PaneController: SurfacePresenter, PresentablePane {
         guard !isSuspended else { return } // `resume`'s apply shows the selection then
         // A stale strip takes its record first, as `select` does: its selection can name a tab the record dropped (a new chat's provisional tab, just replaced), and showing that hid the chat until the strip's apply a turn later (SPLIT OPEN CHAT).
         if stripIsStale, workspace?.isApplying != true { syncStripFromStore(); services.presentation.cancel(self); if stripIsStale { return } } // this call shows it: a show that apply queued would stay in a draining scheduler; still stale: the layout removed this pane
-        let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey
+        let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey, rowBefore = AgentPaneView.omnibarRow(of: view.content) // the omnibar row that shows now, for the morph to the next one
+        // Before withdrawing this pane or rebinding Chromium's window: the source may still need
+        // the moving view while its cold replacement waits for the shared presentation budget.
+        if let key, key != takesHere, !(isGuestView && pane.tabs.first(where: { $0.id == key })?.kind == .pty),
+           paneShowingElsewhere(key) == nil,
+           !canTakeContent(key) {
+            services.presentation.setNeedsShowSelected(self)
+            return
+        }
         if key != currentTabKey {
             InputJournal.shared.append(window: state?.id, .content(tab: key ?? "-", event: "show pane=\(paneKey) from=\(currentTabKey ?? "-")"))
             // Another tab's last page from the launch must not stay under this one.
@@ -476,28 +483,37 @@ final class PaneController: SurfacePresenter, PresentablePane {
         }
         if !elsewhere { elsewhereNotice = nil }
         let ownsView = guestTerminal?.key == key || elsewhere // not the cache's surface: the ledger never hears of it
-        if case .browser(let entry) = content {
-            (entry.tab as? CEFTab)?.willShow(inPane: BrowserPaneID(rawValue: "pane-\(state.map { String(describing: $0.id) } ?? "-")-\(paneKey)")) // its pane's Chromium window
-            _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(entry.tab, state: entry.state) }
-        }
-        DebugTabSwitch.mark(self, "content")
-        if let content { DebugTabSwitch.kind(self, content.kind.rawValue) }
         currentTabKey = key
         services.themes.applyPaneBackground(self, waitsForTerminal: content == nil && showsLiveTerminal) // a tab's own tint (no work while nothing is set)
+        // Reveal and thaw before `bindChrome` so `CEFPaneHost.present` sees `isContentHidden == false` and thaws before `tabActivate`.
         if let key, content != nil, !ownsView { BenchSpans.measure("switch.present") { services.cache.present(key, by: self, presence: presence) } }
         DebugTabSwitch.mark(self, "reveal")
-        if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } } // strip + content: one transaction (L4)
+        var presented = content
+        CATransaction.begin(); CATransaction.setDisableActions(true) // strip pill + omnibar + content mount atomically in one transaction
+        if case .browser(let entry) = content {
+            let live = key.flatMap { services.cache.browsers[$0] } ?? entry // re-read if `present` restored a hibernated WebKit tab synchronously
+            presented = .browser(live)
+            (live.tab as? CEFTab)?.willShow(inPane: BrowserPaneID(rawValue: "pane-\(state.map { String(describing: $0.id) } ?? "-")-\(paneKey)"))
+            _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(live.tab, state: live.state) }
+        }
+        let morph = AgentPaneView.showOmnibarRow(presented, key: key, after: rowBefore, machine: daemon.machineID, services: services)
+        DebugTabSwitch.mark(self, "content"); if let presented { DebugTabSwitch.kind(self, presented.kind.rawValue) }
+        if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } }
         DebugTabSwitch.mark(self, "stripSync")
-        BenchSpans.measure("switch.view") { _ = view.show(content?.view) }
-        showTerminalHistoryLink(in: content)
+        // Pending browser stand-in (cold Chromium or WebKit): keep the pane's toolbar row with an empty address instead of going bare.
+        if presented == nil, key.map({ services.cache.pendingBrowsers.contains($0) }) == true, let chrome = view.browserChrome.chrome {
+            chrome.awaitNewTab(); if view.content !== chrome { _ = view.show(chrome) }
+        } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } }
+        CATransaction.commit()
+        morph?.run(in: view); showTerminalHistoryLink(in: presented) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key) // after its view left the pane
         syncGuestTerminal()
         if shownBefore != key { stoppedDrawing(shownBefore) }
         DebugTabSwitch.mark(self, "view")
         // Terminals come in on their first frame (`LaunchSettle`), or at once with their frame from the last quit or kill (`TerminalLaunchFrames`, which takes over one
         // shown ahead and keeps it on disk); other content is ready once shown, and so is a pane with nothing selected: nothing is coming to it (#36274).
-        if case .terminal(let terminal) = content, let key { launchFrames.show(key, on: terminal.session, in: view.contentHost); launchFrames.keep(key, session: terminal.session, work: services.work) } else { launchFrames.withdrawAhead(in: view.contentHost) }
-        if key == nil { services.launchReveal.markReady(.pane) } else if let content, !content.isTerminal {
+        if case .terminal(let terminal) = presented, let key { launchFrames.show(key, on: terminal.session, in: view.contentHost); launchFrames.keep(key, session: terminal.session, work: services.work) } else { launchFrames.withdrawAhead(in: view.contentHost) }
+        if key == nil { services.launchReveal.markReady(.pane) } else if let presented, !presented.isTerminal {
             services.launchReveal.markReady(.pane)
             // The page may have attached while the pane was alpha-held for launch. AppKit's
             // alpha transition does not reach Chromium's separate child window.
@@ -505,7 +521,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         }
         // What shows changed (a frame after selection; a new page under the pane's one browser chrome counts): focus
         // applies again if this pane has it; a re-show of the same content reports nothing.
-        if workspace?.isParked == false, presentedReport.changes(tab: key, views: [content?.view, view.browserChrome.page(shown: content?.view), view.window], replacing: shownBefore) { BenchSpans.measure("switch.focus") { workspace?.focus.send(.contentPresented(pane: paneKey)) } }
+        if workspace?.isParked == false, presentedReport.changes(tab: key, views: [presented?.view, view.browserChrome.page(shown: presented?.view), view.window], replacing: shownBefore) { BenchSpans.measure("switch.focus") { workspace?.focus.send(.contentPresented(pane: paneKey)) } }
         BenchSpans.measure("switch.invariant") { services.surfaceInvariant.noteChange() }
         BenchSpans.measure("switch.neighbors") { noteNeighbors() }
         windowController?.revalidatePagePresentation() // a page that had the screen was switched away
@@ -526,7 +542,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     func showWhileWaiting() { // perf-hot: 1ms launch-first-frame (REOPEN-F1: a visible terminal waiting for its surface shows its last frame)
         guard presence == .visible, !isSuspended, !view.hostsContent, showsLiveTerminal, let key = stripModel.selectedID?.rawValue else { return }
         services.themes.applyPaneBackground(self, waitsForTerminal: true) // its terminal's ground under the frame, or alone (m81)
-        launchFrames.showAhead(key, in: view.contentHost); if let tab = pane.tabs.first(where: { $0.id == key }) { services.cache.attachAhead(tab, daemon: daemon) } // its attach starts now, its surface later (startup-tti)
+        launchFrames.showAhead(key, in: view.contentHost); if let tab = pane.tabs.first(where: { $0.id == key }) { services.cache.attachAhead(tab, daemon: daemon, targetSize: existingTerminalSize) } // its attach starts now, its surface later (startup-tti)
     }
 
     /// Shows stand-in `key` again once its key's frame committed (within the frame's surface budget); false: it shows no more.
@@ -589,6 +605,9 @@ final class PaneController: SurfacePresenter, PresentablePane {
 
     /// True when showing the selection needs no new surface or page.
     var selectedContentIsAlive: Bool {
+        // A stale strip can still name the warm tab that moved away. Reserve the frame's
+        // creation slot before showSelected applies the record and reveals its cold successor.
+        guard !stripIsStale else { return false }
         guard let key = stripModel.selectedID?.rawValue else { return true }
         // A guest view's terminal is its own (`guestTerminal`): the owner window's surface is not this pane's content.
         return (key == currentTabKey && view.hostsContent) || (isGuestView ? guestTerminal?.key == key : services.cache.hasContent(for: key))
@@ -621,10 +640,10 @@ final class PaneController: SurfacePresenter, PresentablePane {
         services.surfaceInvariant.noteChange()
     }
 
-    /// Focuses this pane's selected content through the window's focus
-    /// coordinator (the only writer of focus).
+    /// Focuses this pane's content (the focus coordinator writes focus) and scrolls its column the least into view: the strip follows only a focus change, so a page shown in the already focused pane stayed off screen (goal screen-share-interaction-paths).
     func focusContent(source: FocusEvent.Source = .intent) {
         workspace?.focus.send(.focusPane(paneKey, source: source))
+        workspace?.layoutModel.revealColumn(containing: layoutPaneID)
     }
 
     // MARK: Lookup

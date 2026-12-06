@@ -361,7 +361,9 @@ public actor DaemonConnection {
             releaseHandoffHold()
             wake.watch(file: endpoint.socketPath, companions: [endpoint.socketPath + ".websocket.json"])
             healthy.schedule(after: configuration.healthyAfter) { [weak self] in await self?.stayedHealthy(serial: serial) }
-            if endpoint.bridge != nil || configuration.localHeartbeat { heartbeat.start(transport, every: configuration.heartbeat, misses: configuration.heartbeatMisses) }
+            if endpoint.bridge != nil || configuration.localHeartbeat {
+                heartbeat.start(transport, every: configuration.heartbeat, misses: configuration.heartbeatMisses, idleAsks: endpoint.bridge != nil)
+            }
             let connected = DaemonEventEnvelope(sequence: DaemonEventEnvelope.sequence(serial: serial, index: 0),
                                                 event: .connected(identity, generationChanged: generationChanged), sourceID: eventSourceID)
             gate.open(first: connected) { continuation.yield($0) }
@@ -467,7 +469,7 @@ public actor DaemonConnection {
                 break
             } catch let error as DaemonError {
                 switch error {
-                case .wrongApp, .unsupportedProtocol, .missingCapabilities:
+                case .wrongApp, .unsupportedProtocol, .appTooOld, .missingCapabilities:
                     // Incompatible daemon: retrying cannot help.
                     logger.error("cmux-tui reconnect failed permanently: \(error.description, privacy: .public)")
                     reconnectTask = nil

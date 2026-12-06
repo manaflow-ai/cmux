@@ -4,45 +4,110 @@ use std::collections::BTreeMap;
 
 use super::{HarnessKind, HarnessProfile, which};
 
-/// The profile name of a configured CodeRouter Claude route.
-pub const CODEROUTER_CLAUDE_PROFILE: &str = "claude-cr";
-
-/// Env that names the CodeRouter Claude route; wins over the config key.
-pub const CODEROUTER_CLAUDE_ROUTE_ENV: &str = "ACPMUX_CODEROUTER_CLAUDE_ROUTE";
-
-/// The configured CodeRouter Claude route: `ACPMUX_CODEROUTER_CLAUDE_ROUTE`
-/// (daemon or login env), else `coderouterClaudeRoute`. Only one plain
-/// subcommand word counts (no flag, no space).
-pub fn coderouter_claude_route(configured: Option<&str>) -> Option<String> {
-    let env = std::env::var(CODEROUTER_CLAUDE_ROUTE_ENV)
-        .ok()
-        .or_else(|| crate::login_env::var(CODEROUTER_CLAUDE_ROUTE_ENV));
-    valid_route(env.as_deref().or(configured))
-}
-
-fn valid_route(route: Option<&str>) -> Option<String> {
-    let route = route?.trim();
-    (!route.is_empty()
-        && !route.starts_with('-')
-        && route.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
-    .then(|| route.to_owned())
-}
-
-/// Look for agent adapters in the acpx config and on PATH. `route`: the
-/// configured CodeRouter Claude route, if any.
-pub fn discover_harnesses(route: Option<&str>) -> BTreeMap<String, HarnessProfile> {
+/// Look for agent adapters in the acpx config and on PATH.
+pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
     let acpx = dirs::home_dir()
         .and_then(|home| std::fs::read_to_string(home.join(".acpx").join("config.json")).ok());
     let mut found = discover_harnesses_from(acpx.as_deref(), &which);
-    add_coderouter_route(&mut found, route, &which);
-    add_cmux_router(&mut found, &which);
     add_uniichat(&mut found, self_argv());
     add_chief(&mut found, self_exe(), &|path| path.is_file());
+    // Cloud is cloud-ts: the bridge is offered whenever it is here. The `cloud.backend` setting and
+    // the `CMUX_CLOUD_V2` switch that chose the Cloud before it are gone (2026-12-04).
+    {
+        let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        let beside =
+            self_exe().and_then(|(exe, _)| exe.parent().map(|d| d.join(CLOUD_V2_BRIDGE_BIN)));
+        let bridge = cloud_v2_bridge(env(CLOUD_V2_BRIDGE_ENV), beside, &which, &|p| p.is_file());
+        let cli = crate::login_env::cmux_cli().to_string_lossy().into_owned();
+        add_cloud_v2(&mut found, bridge, &cli, env(CLOUD_V2_TOKEN_ENV).is_some());
+    }
     found
 }
 
+/// The profile name of the built-in Cloud v2 bridge harness (cloud-ts/apps/cmux-bridge
+/// `HARNESS_ID`). The chat page starts a Cloud pick on it when the catalog lists it
+/// (webviews acpmux `cloudV2.ts`), so listing it is what turns Cloud v2 on.
+pub const CLOUD_V2_PROFILE: &str = "cloud-v2";
+
+/// The bridge to run: a program, or a `.ts`/`.js` entry run with `bun`.
+pub const CLOUD_V2_BRIDGE_ENV: &str = "CMUX_CLOUD_V2_BRIDGE";
+
+/// A token for the control plane, given outright. The bridge inherits it (and
+/// `CMUX_CLOUD_V2_URL`) from this daemon's environment; with none it signs in as the cmux account.
+pub const CLOUD_V2_TOKEN_ENV: &str = "CMUX_CLOUD_V2_TOKEN";
+
+/// The bridge's program name, beside this binary or on PATH.
+pub const CLOUD_V2_BRIDGE_BIN: &str = "cmux-cloud-v2-bridge";
+
+/// The bridge's argv: what [`CLOUD_V2_BRIDGE_ENV`] names (a script runs with `bun`), else
+/// `cmux-cloud-v2-bridge` beside this binary, else that name on PATH. None: no bridge here.
+pub fn cloud_v2_bridge(
+    named: Option<String>,
+    beside: Option<std::path::PathBuf>,
+    which: &dyn Fn(&str) -> Option<String>,
+    is_file: &dyn Fn(&std::path::Path) -> bool,
+) -> Option<Vec<String>> {
+    if let Some(path) = named {
+        let script = [".ts", ".js", ".mjs"].iter().any(|ext| path.ends_with(*ext));
+        return if script { Some(vec![which("bun")?, path]) } else { Some(vec![path]) };
+    }
+    if let Some(beside) = beside.filter(|p| is_file(p)) {
+        return Some(vec![beside.to_string_lossy().into_owned()]);
+    }
+    which(CLOUD_V2_BRIDGE_BIN).map(|bin| vec![bin])
+}
+
+/// Adds `cloud-v2`: the Cloud v2 bridge (cloud-ts/apps/cmux-bridge), an ACP harness whose
+/// chats run on a Cloud v2 machine. With no token given it signs in as the cmux account, by the
+/// path this daemon uses for Cloud v1: `cmux --json auth token` through `cmux_cli`, which the
+/// bridge runs itself so a token is never kept in a profile. A profile file named `cloud-v2`
+/// (`cmux-cloud-v2 enable`) still wins, and no bridge on this computer offers nothing.
+pub fn add_cloud_v2(
+    found: &mut BTreeMap<String, HarnessProfile>,
+    bridge: Option<Vec<String>>,
+    cmux_cli: &str,
+    token_given: bool,
+) {
+    if found.contains_key(CLOUD_V2_PROFILE) {
+        return;
+    }
+    let Some(argv) = bridge else { return };
+    // Bun reads BUN_OPTIONS as arguments: a person's value must not reach the bridge.
+    let mut env = BTreeMap::from([("BUN_OPTIONS".to_owned(), String::new())]);
+    if !token_given {
+        let command = serde_json::json!([cmux_cli, "--json", "auth", "token"]);
+        env.insert("CMUX_CLOUD_V2_TOKEN_COMMAND".to_owned(), command.to_string());
+    }
+    found.insert(
+        CLOUD_V2_PROFILE.to_owned(),
+        HarnessProfile {
+            kind: HarnessKind::Acp,
+            argv,
+            env,
+            description: Some("Chats on cmux Cloud v2 (experimental)".into()),
+            fallback: None,
+            family: Some(CLOUD_V2_PROFILE.into()),
+            models: vec![],
+            model: None,
+            effort: None,
+            policy: None,
+        },
+    );
+}
+
+/// Whether `argv` is the Cloud v2 bridge that ships beside this binary, and nothing else: the one
+/// harness this daemon reads a connection's credential for (`hub/permissions.rs`). A bridge
+/// named by [`CLOUD_V2_BRIDGE_ENV`], found on PATH, or set in a profile file is not it.
+pub fn bundled_cloud_v2(argv: &[String]) -> bool {
+    let beside = self_exe().and_then(|(exe, _)| exe.parent().map(|d| d.join(CLOUD_V2_BRIDGE_BIN)));
+    match (argv, beside) {
+        ([program], Some(beside)) => program.as_str() == beside.to_string_lossy().as_ref(),
+        _ => false,
+    }
+}
+
 /// Whether PATH discovery adds a harness `head` names (a profile or a family) once its program is
-/// installed: `claude`, `codex`, `gemini`, `cmux`... A new session's start reads PATH again only
+/// installed: `claude`, `codex`, `gemini`... A new session's start reads PATH again only
 /// for such a name (`hub/rediscover.rs`); any other name (a typo) keeps its refusal at once.
 pub fn discoverable(head: &str) -> bool {
     static NAMES: std::sync::OnceLock<std::collections::BTreeSet<String>> =
@@ -51,9 +116,7 @@ pub fn discoverable(head: &str) -> bool {
         .get_or_init(|| {
             // Every program found: what discovery adds on a host that has them all.
             let every = |bin: &str| Some(format!("/{bin}"));
-            let mut found = discover_harnesses_from(None, &every);
-            add_coderouter_route(&mut found, Some("route"), &every);
-            add_cmux_router_with(&mut found, &every, None);
+            let found = discover_harnesses_from(None, &every);
             let families: Vec<String> =
                 found.iter().map(|(name, p)| super::derive_family(name, p)).collect();
             families.into_iter().chain(found.into_keys()).collect()
@@ -164,127 +227,6 @@ pub fn add_chief(
     );
 }
 
-/// The profile name of the cmux model router harness.
-pub const CMUX_ROUTER_PROFILE: &str = "cmux";
-
-/// The models the hosted cmux model router serves (backend
-/// apps/api/src/inference/catalog.ts and its deployments' `INFERENCE_MODEL_ALLOWLIST`):
-/// `(id, name)`: the DeepSeek models (user, 2026-10-28) and Gemini 4 Neon on our own Vertex AI
-/// (user, 2026-11-19). This list is the offline fallback; the live list is the model catalog's
-/// `cmux` harness (cloud-api `/v1/models/catalog`). The first is the profile
-/// default and the Claude fallback model: DeepSeek V4.1 Flash 1017, which takes images.
-/// The cmux setting `agents.modelRouter.model` picks another start model from this list
-/// (the app's Settings, palette, `cmux settings set` and MCP `settings.set` write it).
-/// The live list is GET /v1/models through the relay.
-pub const CMUX_ROUTER_MODELS: &[(&str, &str)] = &[
-    ("deepseek/deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017"),
-    ("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash"),
-    ("deepseek/deepseek-v4-flash", "DeepSeek V4 Flash"),
-    ("deepseek/deepseek-v4-pro", "DeepSeek V4 Pro"),
-    ("google/gemini-4-neon", "Gemini 4 Neon"),
-];
-
-/// The cmux setting that picks the cmux router profile's start model.
-pub const CMUX_ROUTER_MODEL_SETTING: &str = "agents.modelRouter.model";
-
-/// The model `agents.modelRouter.model` names in a settings document, if any.
-pub fn cmux_router_model_in(doc: &serde_json::Value) -> Option<String> {
-    crate::user_settings::value(doc, CMUX_ROUTER_MODEL_SETTING)?.as_str().map(str::to_owned)
-}
-
-/// The model `agents.modelRouter.model` names in the settings file now (blocking file IO).
-pub fn cmux_router_model_setting() -> Option<String> {
-    match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => cmux_router_model_in(&doc),
-        _ => None,
-    }
-}
-
-/// Adds `cmux`: Claude Code (acpmux's own adapter) on the built-in `cmux`
-/// route, so it runs the cmux model router's open-source models through the
-/// local relay. Needs `claude` on PATH; a native agent comes later.
-pub fn add_cmux_router(
-    found: &mut BTreeMap<String, HarnessProfile>,
-    which: &dyn Fn(&str) -> Option<String>,
-) {
-    let setting = cmux_router_model_setting();
-    add_cmux_router_with(found, which, setting.as_deref());
-}
-
-/// `add_cmux_router` with the setting's value passed in. A model the router does not
-/// serve keeps the default.
-pub fn add_cmux_router_with(
-    found: &mut BTreeMap<String, HarnessProfile>,
-    which: &dyn Fn(&str) -> Option<String>,
-    setting: Option<&str>,
-) {
-    if found.contains_key(CMUX_ROUTER_PROFILE) {
-        return;
-    }
-    let Some(claude) = which("claude") else { return };
-    let Some(&(default, _)) = setting
-        .and_then(|m| CMUX_ROUTER_MODELS.iter().find(|(id, _)| *id == m))
-        .or_else(|| CMUX_ROUTER_MODELS.first())
-    else {
-        return;
-    };
-    let env = BTreeMap::from([
-        (crate::routes::PROFILE_ROUTE_KEY.to_owned(), crate::routes::CMUX_ROUTE_ID.to_owned()),
-        // Claude Code's background calls name Haiku/Sonnet aliases; the
-        // router serves only its own models.
-        ("ANTHROPIC_DEFAULT_HAIKU_MODEL".to_owned(), default.to_owned()),
-        ("ANTHROPIC_SMALL_FAST_MODEL".to_owned(), default.to_owned()),
-    ]);
-    found.insert(
-        CMUX_ROUTER_PROFILE.to_owned(),
-        HarnessProfile {
-            kind: HarnessKind::ClaudeStdio,
-            argv: vec![claude],
-            env,
-            description: Some("open-source models through the cmux model router".into()),
-            fallback: None,
-            family: Some("claude".into()),
-            models: CMUX_ROUTER_MODELS
-                .iter()
-                .map(|(id, name)| super::DeclaredModel::Full {
-                    id: (*id).into(),
-                    name: Some((*name).into()),
-                })
-                .collect(),
-            model: Some(default.into()),
-            effort: None,
-            policy: None,
-        },
-    );
-}
-
-/// Adds `claude-cr` (`coderouter <route>`, else `cr <route>`, kind
-/// `claude-stdio`) when a route is configured and the CLI is on PATH.
-/// `coderouter` goes first: another tool may be installed as `cr`.
-pub fn add_coderouter_route(
-    found: &mut BTreeMap<String, HarnessProfile>,
-    route: Option<&str>,
-    which: &dyn Fn(&str) -> Option<String>,
-) {
-    let Some(route) = valid_route(route) else { return };
-    let Some(bin) = which("coderouter").or_else(|| which("cr")) else { return };
-    found.insert(
-        CODEROUTER_CLAUDE_PROFILE.to_owned(),
-        HarnessProfile {
-            kind: HarnessKind::ClaudeStdio,
-            argv: vec![bin, route],
-            env: BTreeMap::new(),
-            description: Some("Claude through the configured CodeRouter route".into()),
-            fallback: None,
-            family: Some("claude".into()),
-            models: vec![],
-            model: None,
-            effort: None,
-            policy: None,
-        },
-    );
-}
-
 /// `discover_harnesses` over an `~/.acpx/config.json` text and a PATH lookup.
 pub fn discover_harnesses_from(
     acpx: Option<&str>,
@@ -370,7 +312,7 @@ pub fn discover_harnesses_from(
         // `claude` and `claude-sr` are acpmux's own Claude Code adapter
         // whenever their binary is on PATH (an ~/.acpx `claude` is usually
         // the claude-acp ACP adapter). Only config.json can rebind them.
-        let reserved = matches!(name, "claude" | "claude-sr" | "claude-cr");
+        let reserved = matches!(name, "claude" | "claude-sr");
         if agents.contains_key(name) && !reserved {
             continue;
         }
@@ -418,6 +360,19 @@ pub fn discover_harnesses_from(
                     policy: None,
                 },
             );
+        }
+    }
+    // Each uses OpenCode's ACP transport with a distinct provider and model namespace.
+    if let Some(opencode) = agents.get("opencode").cloned() {
+        for (id, model) in [
+            ("github-copilot", "github-copilot/gpt-5-mini"),
+            ("openrouter", "openrouter/openai/gpt-5.4-mini"),
+        ] {
+            agents.entry(id.to_owned()).or_insert_with(|| HarnessProfile {
+                family: Some(id.to_owned()),
+                model: Some(model.to_owned()),
+                ..opencode.clone()
+            });
         }
     }
     // Cursor's installer links `~/.local/bin/agent` into its install
@@ -539,30 +494,34 @@ fn cursor_agent_launcher(path: &str) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_uniichat_tests.rs"]
 mod uniichat_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_chief_tests.rs"]
 mod chief_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_cloud_v2_tests.rs"]
+mod cloud_v2_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_acpx_codex_tests.rs"]
 mod acpx_codex_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_muse_tests.rs"]
 mod muse_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_hermes_tests.rs"]
 mod hermes_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_antigravity_tests.rs"]
 mod antigravity_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_discoverable_tests.rs"]
 mod discoverable_tests;

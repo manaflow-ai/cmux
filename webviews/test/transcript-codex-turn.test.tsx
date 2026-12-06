@@ -11,7 +11,10 @@ import { CommandRow } from "../src/agent-session/acpmux/conversation/CommandRow"
 import { ToolRow } from "../src/agent-session/acpmux/conversation/ToolRow";
 import { ToolRows } from "../src/agent-session/acpmux/conversation/TurnRows";
 import { callDescription } from "../src/agent-session/acpmux/direct";
-import { resetTranscriptDisclosure } from "../src/agent-session/acpmux/conversation/transcriptDisclosureModel";
+import {
+  resetTranscriptDisclosure,
+  ViewContext,
+} from "../src/agent-session/acpmux/conversation/transcriptDisclosureModel";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const shell = (id: string, extra: Partial<Tool> = {}): AcpmuxActivity => ({
@@ -163,7 +166,7 @@ test("the check and time show only on hover or focus; the failure mark always", 
 
 // A failed call that is not a shell keeps its word for screen readers only (conversation.css clips
 // it away; Lawrence and Lucas, 2026-11-11 standup: Codex marks no command as passed or failed). A running one shows no spinner (Leo,
-// 2026-10-31: "I FUCKING HATE THESE SPINNERS FOR TOOL CALLS AND SHIT").
+// 2026-10-31: "I hate these spinners for tool calls and stuff").
 test("a failed tool call keeps its screen reader word at rest; a running one no spinner", () => {
   const failed = renderToStaticMarkup(
     <ToolRow item={shell("bad", { command: undefined, title: "Fetch docs", kind: "fetch", status: "failed" })} />,

@@ -1,3 +1,5 @@
+/** @jsxImportSource ../../../../kit/closed */
+// A closed file (tsconfig.closed.json): no raw element, `style` or `className` compiles here.
 // Session Info for the App to draw (model.ts): the page's sections as plain rows, sent as
 // `pane.sessionInfo` whenever what they list changes, and none of the page's own panel. It takes
 // what ChatSessionInfo takes and derives the same lists the same way; the per-section mappers turn them
@@ -6,17 +8,16 @@
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePaneLanguage, useT } from "../../i18n";
-import { useConnectionQuiet } from "../../../../ui/lasting";
+import { useConnectionQuietKeys, useConnectionQuiet } from "../../../../ui/lasting";
 import type { AcpmuxRow } from "../../model";
-import { planDone, type SessionInfoPlan } from "../progressSectionModel";
-import { planStepParts } from "../../conversation/planStepText";
 import { postNative } from "../../native";
 import { screenSharingKind, useScreenSharing } from "../screenSharing";
 import { opensProcessTerminal } from "../../processTerminal";
 import type { StartedSession } from "../../started/startedSessions";
 import { useNow } from "../../subagents/subagentGroupModel";
 import type { Subagent } from "../../subagents/subagentFold";
-import { useResumeRuns, type ResumeActions } from "../../subagents/ResumeControl";
+import type { ResumeActions } from "../../subagents/ResumeControl";
+import { useResumeRuns } from "../../subagents/useResume";
 import { resumeVersion } from "../../subagents/resumeState";
 import type { WorkflowAgent, WorkflowSummary } from "../../summary/workflow";
 import type { Artifact } from "../../conversation/artifactPreview";
@@ -42,12 +43,7 @@ import { environmentSection } from "./environment";
 import { setNativeSessionInfoActions, setNativeSessionInfoHost } from "./host";
 import { useNativeOperations } from "./useNativeOperations";
 import { useNativeSourceFiles } from "./useNativeSourceFiles";
-import {
-  NativeInfoActions,
-  type NativeInfoRow,
-  type NativeInfoSection,
-  type NativeSessionInfo as NativeSessionInfoModel,
-} from "./model";
+import { NativeInfoActions, type NativeInfoSection, type NativeSessionInfo as NativeSessionInfoModel } from "./model";
 import { outputsSection } from "./outputs";
 import { useNativeOverlayReport } from "./overlays";
 import { useNativePinchReport } from "./pinch";
@@ -62,12 +58,22 @@ import { tasksSection, useNativeWorkflowPhases } from "./tasks";
 import type { AgentSideRow } from "../agentSide";
 import { CloudRepositoryPicker } from "../CloudRepositoryPicker";
 import { chatMachine, type ChatPlace } from "../../chatMachine";
+import { cloudV2Machine, isCloudV2Chat } from "../../cloudV2";
 import { useCloudRepositories } from "./useCloudRepositories";
 import { cloudEnvironmentRequest, openCloudEnvironment, subscribeCloudEnvironment } from "../../cloudEnvironment";
 import { copyText } from "../../conversation/clipboard";
 import { useSubagentLimitController } from "../subagentLimitStepperModel";
 import { useIMessage } from "../imessage";
 import { orderSections } from "./nativeSessionInfoModel";
+import { useAutoCloudLab, useSessionInfoHiddenSections } from "../../chatDisplay";
+import { useCloudV2Place } from "../../cloudV2Place";
+import { useLiveSummary } from "../../liveSummary";
+import { useMachineCard, useMachineName } from "../../useMachineCard";
+import { useHeaderState } from "../../header/headerState";
+import { offloadReasonsOf } from "../../environments";
+import { machineChipActions } from "../../machine/machineChipActions";
+import { machineWhere } from "../../machine/machineChipModel";
+import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
 
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];
 
@@ -115,8 +121,6 @@ export type NativeSessionInfoProps = {
   artifacts: number;
   documents: readonly OutputArtifact[];
   rows: readonly AcpmuxRow[];
-  /// The agent's current plan, as the page's Progress draws it (ProgressSection.tsx).
-  plan?: SessionInfoPlan;
   agents: readonly Subagent[];
   waiting: ReadonlySet<string>;
   statuses: Readonly<Record<string, SessionInfoPullRequestStatus>>;
@@ -138,6 +142,7 @@ export type NativeSessionInfoProps = {
   onStopProcess?: (id: string) => Promise<unknown>;
   onOpenOutput?: (path: string) => void;
   onOpenSourceFile?: (path: string) => unknown;
+  onRemoveFolder?: (path: string) => Promise<unknown> | unknown;
   onOpenUrl?: (url: string) => void;
   onOpenDocument?: (artifact: Artifact) => void;
   onOpenArtifacts?: () => void;
@@ -201,12 +206,19 @@ function usePostSessionInfo(info: NativeSessionInfoModel, actions: NativeInfoAct
 
 export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const t = useT();
+  // A subagent's retry waits out the shared bound before its line says so (retryState.ts ``retryWords``).
+  const connectionQuiet = useConnectionQuietKeys();
   const language = usePaneLanguage();
   const state = useSessionInfoState();
-  const { shown, summary, onShowUsage } = props;
+  const { shown, onShowUsage } = props;
+  // A usage update reaches the panel without the pane (liveSummary.ts).
+  const summary = useLiveSummary(props.summary);
+  // A Cloud v2 chat's machine has no screen route in the app: no View screen row (cloudV2.ts).
   const screenSharing = useScreenSharing(
     summary?.sessionId,
-    screenSharingKind(chatMachine(summary, props.machineName, props.peerKinds, props.place)),
+    isCloudV2Chat(summary)
+      ? undefined
+      : screenSharingKind(chatMachine(summary, props.machineName, props.peerKinds, props.place)),
   );
   const imessage = useIMessage(shown);
   const imessageStatus = imessage?.data.status;
@@ -218,7 +230,12 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   useEffect(() => {
     if (imessage?.expanded) setSessionInfoSection("connectors", true);
   }, [imessage?.expanded]);
-  const contextUsage = props.usage ?? compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown);
+  // The pane's usage (`props.usage`) is as of its last draw; a usage update since reached `summary`
+  // alone (liveSummary.ts).
+  const contextUsage =
+    summary !== props.summary || !props.usage
+      ? compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown)
+      : props.usage;
   const environmentEditor = useSyncExternalStore(subscribeCloudEnvironment, cloudEnvironmentRequest);
   const cloudSession =
     props.cloudRepositoryAvailable &&
@@ -267,6 +284,8 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const { phases, onPhase } = useNativeWorkflowPhases(shown && state.sections.tasks ? props.workflows : []);
   // Order follows a drag in any pane.
   useSectionOrder();
+  // The sections the person turned off in Settings (shownSections.ts).
+  const hiddenSections = useSessionInfoHiddenSections();
   useEffect(() => {
     if (shown) onShowUsage?.();
   }, [shown, onShowUsage]);
@@ -332,34 +351,69 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
       }),
     [onReconnectMcp],
   );
-  // The plan keeps its identity while tokens stream (liveProgress.ts): its rows are made once per
-  // checklist change, so other activity does not remap every step on every frame.
-  const progressRows = useMemo<NativeInfoRow[] | undefined>(
+  // A Cloud chat's machine card, the composer chip's own (useMachineCard), drawn as native rows (environment.ts).
+  const machineNow = chatMachine(summary, props.machineName, props.peerKinds, props.place);
+  // A Cloud v2 chat's machine is the bridge's word (cloudV2.ts `cloudV2Machine`): its size and whether it is awake.
+  const v2Machine = useMemo(() => cloudV2Machine(summary, t, machineNow.name ?? ""), [summary, t, machineNow.name]);
+  const cardComputer = useMemo(
     () =>
-      props.plan?.entries.map((entry, index) => {
-        const working = entry.status === "in_progress" && !props.plan?.ended;
-        // The web list's marks: a filled check when done, the spinner while working, a plain ring
-        // for a step left in progress when the turn ended, a dashed ring while pending.
-        const symbol = working
-          ? undefined
-          : entry.status === "completed"
-            ? "checkmark.circle.fill"
-            : entry.status === "in_progress"
-              ? "circle"
-              : "circle.dashed";
-        // A multi-line step: its first line the row's title, the rest its second line, the whole its tooltip.
-        const { title, detail } = planStepParts(entry.content);
-        return {
-          id: `progress:${index}`,
-          title,
-          ...(detail ? { subtitle: detail, help: entry.content } : {}),
-          ...(symbol ? { symbol } : {}),
-          tone: entry.status === "completed" ? "muted" : working ? "running" : "waiting",
-          working,
-        } satisfies NativeInfoRow;
-      }),
-    [props.plan],
+      machineNow.kind === "cloud" && machineNow.name
+        ? {
+            id: machineNow.name,
+            label: v2Machine?.name || machineNow.name,
+            kind: "cloud",
+            ...(v2Machine ? { cloudMachine: v2Machine, noReadings: true } : {}),
+          }
+        : undefined,
+    [machineNow.kind, machineNow.name, v2Machine],
   );
+  const machineCard = useMachineCard(cardComputer, cardComputer !== undefined);
+  // The machine row's menu: the composer chip's (MachineChip.tsx), from the same `pane.tabState` state and actions.
+  const header = useHeaderState();
+  // Cloud v2 (cloudV2Place.ts): the row's place and move are the bridge's.
+  const v2Place = useCloudV2Place(
+    header.place,
+    summary?.sessionId,
+    useAutoCloudLab(),
+    isCloudV2Chat(summary) ? { onBridge: true, moved: summary?.cloudV2?.moved } : undefined,
+  );
+  const machineHookName = useMachineName(machineNow.kind, machineNow.name).name;
+  const machineTitle = v2Machine?.name || machineHookName;
+  const sessionForMenu = summary?.sessionId;
+  const machineMenu = useMemo(() => {
+    if (!sessionForMenu) return undefined;
+    const place = v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
+    const offloads = offloadsOf(header.moves);
+    const cloud = props.cloud;
+    // A refused move, Cancel or Retry is said in the pane, as the web row's (MachineRowMenu.tsx), never dropped.
+    const say = cloud?.say ? (text: string) => cloud.say?.(text) : undefined;
+    const moves = sessionMachineMoves(sessionForMenu, say);
+    const where = machineWhere(place, { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) });
+    return machineMenuEntries(
+      {
+        onCloud: where.kind === "cloud",
+        place,
+        offloads,
+        offloadReasons: offloadReasonsOf(offloads, header.moveReasons),
+        actions: machineChipActions(sessionForMenu, moves.move, moves.moveTo, say),
+        ...(props.machineName ? { localName: props.machineName } : {}),
+        ...(cloud?.modes?.length
+          ? { choices: { modes: cloud.modes, pin: cloud.view.pin, blocked: cloud.blocked, setPin: cloud.setPin } }
+          : {}),
+      },
+      t,
+    );
+  }, [
+    sessionForMenu,
+    v2Place,
+    header.moves,
+    header.moveReasons,
+    props.cloud,
+    machineNow.kind,
+    machineNow.name,
+    props.machineName,
+    t,
+  ]);
   const actions = new NativeInfoActions();
   const sections: (NativeInfoSection | undefined)[] = [];
   if (shown) {
@@ -375,6 +429,12 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           grants: props.grants,
           remoteControl: props.remoteControl,
           cloud: props.cloud,
+          ...(machineMenu ? { machineMenu } : {}),
+          ...(machineTitle ? { machineTitle } : {}),
+          ...(v2Machine?.id ? { machineHelp: v2Machine.id } : {}),
+          ...(machineCard.model
+            ? { machineCard: { model: machineCard.model, ...(machineCard.wake ? { wake: machineCard.wake } : {}) } }
+            : {}),
           cloudRepositoryAvailable: props.cloudRepositoryAvailable,
           onAddCloudRepository: cloud.open,
           onOpenCloudEnvironment: () => openCloudEnvironment({ section: "overview" }),
@@ -408,19 +468,6 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
         actions,
         t,
       ),
-      props.plan && props.plan.entries.length > 0
-        ? {
-            id: "progress",
-            group: "running",
-            title: t("sessionInfo.progress"),
-            meta: t("sessionInfo.progress.count", { done: planDone(props.plan), total: props.plan.entries.length }),
-            meter: planDone(props.plan) / props.plan.entries.length,
-            open: state.sections.progress,
-            foldable: true,
-            reorderable: true,
-            rows: progressRows ?? [],
-          }
-        : undefined,
       connectorsSection(
         {
           servers: summary?.mcpServers ?? [],
@@ -452,6 +499,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           ...(summary?.additionalDirectories ? { folders: summary.additionalDirectories } : {}),
           cwd: summary?.cwd,
           onOpenFile: sourceFiles.open,
+          onRemoveFolder: props.onRemoveFolder,
           failures: sourceFiles.failures,
           onOpenBeside: props.onOpenUrl,
           expanded: state.sourcesAll,
@@ -509,6 +557,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           }),
           onOpenSession: props.onOpenSession,
           now,
+          connectionQuiet,
           showAll: subagentsAll,
           onShowAll: setSubagentsAll,
           endedOpen,
@@ -592,7 +641,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     ...(props.title ? { title: props.title } : {}),
     ...(props.onBack ? { back: actions.add("scope.back", props.onBack), backLabel: props.backLabel } : {}),
     ...((props.revealed ?? localReveal) ? { reveal: props.revealed ?? localReveal } : {}),
-    sections: orderSections(sections, t),
+    sections: orderSections(sections, t, hiddenSections),
   };
   // The page's popups over the App's panel: it steps behind them (overlays.ts).
   useNativeOverlayReport(info.open);

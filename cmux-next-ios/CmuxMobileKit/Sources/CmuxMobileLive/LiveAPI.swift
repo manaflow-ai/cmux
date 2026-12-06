@@ -1,6 +1,7 @@
 import CMUXAuthCore
 import CmuxEgress
 import Foundation
+import struct CmuxMobileModel.MacPresenceReading
 import struct CmuxMobileModel.ServiceFailureMessage
 import struct CmuxMobileModel.TeamAppearance
 import enum CmuxMobileModel.UserFacingError
@@ -37,13 +38,17 @@ public struct LiveAPI: Sendable {
         public var removed: Bool?
         /// The computer the Mac runs on (added 2026-10-21): shared by its cmux builds of one account; lists do not group by it.
         public var machineId: String?
-        /// Milliseconds since the service last heard the Mac's heartbeat; only for an online Mac
-        /// (PROTOCOL.md "Mac freshness"). An older Worker sends none.
-        public var quietMs: Int?
+        /// The Mac's standby helper is connected (`mac-standby-v1`): cmux is not open there, but a paired phone can start it.
+        public var standby: Bool?
+        /// Why the Mac is offline, as it said before it let go (PROTOCOL.md "Why a Mac is offline"): `quit`, `sleep`,
+        /// `connections_off`, `signed_out`. Only on an offline Mac, and on an online one with `sleep` (asleep, its socket
+        /// still half open). Read it through ``reading``, never on its own.
+        public var offlineReason: String?
+        /// When the Mac said it (ISO 8601), beside ``offlineReason``.
+        public var offlineAt: String?
 
         public init(deviceId: String, name: String, online: Bool, lastSeenAt: String? = nil, ownerUserId: String? = nil, teamId: String? = nil, removed: Bool? = nil,
-                    machineId: String? = nil, quietMs: Int? = nil) {
-            self.quietMs = quietMs
+                    machineId: String? = nil, offlineReason: String? = nil, offlineAt: String? = nil) {
             self.deviceId = deviceId
             self.name = name
             self.online = online
@@ -52,9 +57,19 @@ public struct LiveAPI: Sendable {
             self.teamId = teamId
             self.removed = removed
             self.machineId = machineId
+            self.offlineReason = offlineReason
+            self.offlineAt = offlineAt
         }
 
         public var lastSeenDate: Date? { lastSeenAt.flatMap(LiveAPI.parseDate) }
+
+        /// Whether the phone treats the Mac as online, and why it is not (``MacPresenceReading``):
+        /// a Mac listed online that said it sleeps is asleep.
+        public var reading: MacPresenceReading { MacPresenceReading(online: online, offlineReason: offlineReason) }
+
+        /// When the Mac was last there: its `lastSeenAt`, else when it said it was going (an asleep
+        /// Mac still listed online carries no `lastSeenAt`).
+        public var lastSeenOrOfflineDate: Date? { lastSeenDate ?? offlineAt.flatMap(LiveAPI.parseDate) }
     }
 
     public struct Prefs: Codable, Hashable, Sendable {
@@ -92,10 +107,16 @@ public struct LiveAPI: Sendable {
         public var push: Bool?
         /// A Mac's machine id (added 2026-10-21); nil for phones and older hosts.
         public var machineId: String?
+        /// Why a Mac is offline, as it said (``Mac/offlineReason``); nil for phones.
+        public var offlineReason: String?
+        /// When the Mac said it (ISO 8601).
+        public var offlineAt: String?
 
         public init(deviceId: String, kind: String, name: String, teamId: String, createdAt: String? = nil, lastSeenAt: String? = nil, online: Bool? = nil, push: Bool? = nil,
-                    machineId: String? = nil) {
+                    machineId: String? = nil, offlineReason: String? = nil, offlineAt: String? = nil) {
             self.machineId = machineId
+            self.offlineReason = offlineReason
+            self.offlineAt = offlineAt
             self.deviceId = deviceId
             self.kind = kind
             self.name = name
@@ -108,6 +129,12 @@ public struct LiveAPI: Sendable {
 
         public var lastSeenDate: Date? { lastSeenAt.flatMap(LiveAPI.parseDate) }
         public var createdDate: Date? { createdAt.flatMap(LiveAPI.parseDate) }
+
+        /// A Mac's presence as the phone treats it (``Mac/reading``).
+        public var reading: MacPresenceReading { MacPresenceReading(online: online ?? false, offlineReason: offlineReason) }
+
+        /// ``Mac/lastSeenOrOfflineDate``.
+        public var lastSeenOrOfflineDate: Date? { lastSeenDate ?? offlineAt.flatMap(LiveAPI.parseDate) }
     }
 
     /// `GET /v1/ice`, for diagnostics: whether a TURN relay was included.
@@ -418,11 +445,11 @@ extension LiveAPI {
             case (429, _):
                 text = "Too many requests. Wait a moment and try again."
             case (500..., _), (0, _):
-                text = "The Cloud service couldn't remove it. Try again in a moment."
+                text = "The cmux service couldn't remove it. Try again in a moment."
             default:
                 text = UserFacingError.isProse(failure.message)
-                    ? "The Cloud service refused: \(failure.message)"
-                    : "The Cloud service couldn't remove it. Try again in a moment."
+                    ? "The cmux service refused: \(failure.message)"
+                    : "The cmux service couldn't remove it. Try again in a moment."
             }
             return ServiceFailureMessage(text: text, requestID: failure.requestID)
         }
@@ -431,9 +458,9 @@ extension LiveAPI {
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
                 return ServiceFailureMessage(text: "You're offline. Connect to the internet and try again.")
             case .timedOut:
-                return ServiceFailureMessage(text: "Can't reach the cmux Cloud service right now. Try again in a moment.")
+                return ServiceFailureMessage(text: "Can't reach the cmux service right now. Try again in a moment.")
             default:
-                return ServiceFailureMessage(text: "Couldn't reach the Cloud service. Try again in a moment.")
+                return ServiceFailureMessage(text: "Couldn't reach the cmux service. Try again in a moment.")
             }
         }
         return ServiceFailureMessage(text: UserFacingError.message(error, fallback: "Couldn't remove it. Try again."))
@@ -447,14 +474,14 @@ extension LiveAPI.Failure: LocalizedError {
         switch status {
         case 401: return "Your session expired. Sign in again."
         case 429: return "Too many requests. Wait a moment and try again."
-        case 500...: return "The Cloud service isn't available right now. Try again in a moment."
+        case 500...: return "The cmux service isn't available right now. Try again in a moment."
         default: break
         }
         if UserFacingError.isProse(message) { return message.trimmingCharacters(in: .whitespacesAndNewlines) }
         switch status {
         case 403: return "You don't have access to that."
         case 404: return "That isn't available anymore."
-        default: return "The Cloud service couldn't do that. Try again in a moment."
+        default: return "The cmux service couldn't do that. Try again in a moment."
         }
     }
 }

@@ -52,9 +52,9 @@ extension DaemonConnection {
     @discardableResult
     public func setWorkspaceMetadata(_ key: WorkspaceKey, color: FieldUpdate<String> = .unchanged, icon: FieldUpdate<String> = .unchanged,
                                      title: FieldUpdate<String> = .unchanged, pinned: Bool? = nil,
-                                     markedUnread: Bool? = nil) async throws -> WorkspaceMetadataResult {
+                                     markedUnread: Bool? = nil, keepAwake: Bool? = nil) async throws -> WorkspaceMetadataResult {
         try await request(SetWorkspaceMetadataRequest(workspace: .key(key), color: color, icon: icon, title: title, pinned: pinned,
-                                                      markedUnread: markedUnread, mutation: mutation()))
+                                                      markedUnread: markedUnread, keepAwake: keepAwake, mutation: mutation()))
     }
 
     /// Closes a workspace. `endTerminals` also ends, in the same daemon
@@ -102,10 +102,10 @@ extension DaemonConnection {
     /// Closes `surfaces` in one daemon commit (`batch-close-v1`). With
     /// `endTerminals`, each terminal whose tabs all close ends too, unless kept.
     @discardableResult
-    public func closeTabs(_ surfaces: [SurfaceID], endTerminals: Bool = true,
-                          transaction: ClientTransactionID? = nil, reason: CloseReason? = nil) async throws -> CloseTabsResult {
-        try await requestNew(CloseTabsRequest(surfaces: surfaces, endTerminals: endTerminals, transaction: transaction,
-                                              mutation: mutation(), reason: reason))
+    public func closeTabs(_ surfaces: [SurfaceID], endTerminals: Bool = true, transaction: ClientTransactionID? = nil,
+                          reason: CloseReason? = nil, closeSizing: CloseSizingPolicy? = nil) async throws -> CloseTabsResult {
+        try await ExtraWire.sendNew(CloseTabsRequest(surfaces: surfaces, endTerminals: endTerminals, transaction: transaction,
+                                                     mutation: mutation(), reason: reason), closeSizing: closeSizing, on: self)
     }
 
     // Terminals, tabs, panes, columns, screens
@@ -175,7 +175,7 @@ extension DaemonConnection {
         if let tab {
             // `before` puts the moved tab's pane on the near edge, as it does a new pane (#38602 review F2).
             let edge: PaneEdge = direction == .right ? (before ? .left : .right) : (before ? .top : .bottom)
-            let moved = try await moveTabToSplit(tab, pane: pane, edge: edge)
+            let moved = try await moveTabToSplit(tab, pane: pane, edge: edge, sizing: options.sizing)
             return SurfaceCreated(surface: moved.surface ?? tab)
         }
         if supportsPlacementEnv {
@@ -223,9 +223,9 @@ extension DaemonConnection {
         try await request(NewScreenRequest(workspace: workspace, size: size))
     }
 
-    public func closeTab(_ surface: SurfaceID) async throws { _ = try await request(CloseTabRequest(surface: surface)) }
-    public func closePane(_ pane: PaneID, endTerminals: Bool = false) async throws {
-        _ = try await request(ClosePaneRequest(pane: pane, endTerminals: endTerminals))
+    public func closeTab(_ surface: SurfaceID, closeSizing: CloseSizingPolicy? = nil) async throws { _ = try await ExtraWire.send(CloseTabRequest(surface: surface), closeSizing: closeSizing, on: self) }
+    public func closePane(_ pane: PaneID, endTerminals: Bool = false, closeSizing: CloseSizingPolicy? = nil) async throws {
+        _ = try await ExtraWire.send(ClosePaneRequest(pane: pane, endTerminals: endTerminals), closeSizing: closeSizing, on: self)
     }
     public func closeScreen(_ screen: ScreenID, endTerminals: Bool = false) async throws {
         _ = try await request(CloseScreenRequest(screen: screen, endTerminals: endTerminals))
@@ -256,7 +256,7 @@ extension DaemonConnection {
             throw DaemonError.missingCapabilities([DaemonCapability.frontendBrowserTabSplit.rawValue])
         }
         return try await NewFrontendBrowserTabRequest(url: url, engine: engine, pane: pane, title: title, profileID: profileID,
-                                                      activate: activate, after: after, split: split).send(on: self)
+                                                      activate: activate, after: after, split: ExtraWire.sanitize(split, on: identity)).send(on: self)
     }
 
     /// App-rendered browser tab in workspace `workspace` itself (`frontend-browser-tab-workspace-v1`): in its pane, or in a
@@ -290,8 +290,8 @@ extension DaemonConnection {
 
     // Layout
 
-    public func setSplitRatio(_ split: SplitID, ratio: Double, transaction: UInt64? = nil) async throws {
-        _ = try await request(SetSplitRatioRequest(split: split, ratio: ratio, transaction: transaction))
+    public func setSplitRatio(_ split: SplitID, ratio: Double, transaction: UInt64? = nil, expectedLayoutRevision: UInt64? = nil) async throws {
+        _ = try await ExtraWire.send(SetSplitRatioRequest(split: split, ratio: ratio, transaction: transaction), expectedLayoutRevision: expectedLayoutRevision, on: self)
     }
 
     /// `set-divider-visible`: needs `split-divider-visibility-v1`; a daemon without it gets
@@ -303,8 +303,8 @@ extension DaemonConnection {
         _ = try await request(SetDividerVisibleRequest(split: split, visible: visible))
     }
 
-    public func setColumnWidth(of pane: PaneID, width: Double, transaction: UInt64? = nil) async throws {
-        _ = try await request(SetColumnWidthRequest(pane: pane, width: width, transaction: transaction))
+    public func setColumnWidth(of pane: PaneID, width: Double, transaction: UInt64? = nil, expectedLayoutRevision: UInt64? = nil) async throws {
+        _ = try await ExtraWire.send(SetColumnWidthRequest(pane: pane, width: width, transaction: transaction), expectedLayoutRevision: expectedLayoutRevision, on: self)
     }
 
     /// `set-column-dock` for the column holding `pane`; nil unpins it.
@@ -426,6 +426,12 @@ extension DaemonConnection {
 
     public func notificationLedger(limit: Int? = nil) async throws -> [ListNotificationsRequest.Entry] {
         try await requestNew(ListNotificationsRequest(limit: limit)).notifications
+    }
+
+    /// Records what the app did with a notice's banner (`shown` or `suppressed`, and why), which
+    /// `list-notifications` returns as the row's `delivery` (`notification-ack-v1`).
+    public func recordNotificationDelivery(_ notification: NotificationID, desktop: String, reason: String?) async throws {
+        _ = try await requestNew(RecordNotificationDeliveryRequest(notification: notification, desktop: desktop, reason: reason))
     }
 
     /// Hands the session off (the daemon exits). With `endTerminals`

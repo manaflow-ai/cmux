@@ -1,140 +1,370 @@
-// The Files page (cx-p4rt): the chat's folder as a keyboard-first tree beside the chat (ui/Tree: Up
-// and Down move, Right opens a folder or steps into it, Left closes it or steps to its parent, Return
-// opens a file or toggles a folder, Home and End jump, typing selects by name). Any folder lists:
-// in a git repository as git sees it (ignored files never show), elsewhere from the disk.
-import { useSyncExternalStore } from "react";
+// Files surface coordinator: clean Home / Monaco / Markdown / Image stage on the left,
+// virtualized collapsible File Tree sidebar on the right.
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FileIcon } from "../../file-icons";
-import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
-import { Tree, type TreeLine } from "../../ui/Tree";
+import { focusRoute } from "../../ui/focusRoute";
 import type { Strings } from "../shared/i18n";
-import { joinPath, type FilesStore, type FolderState, type Row } from "./store";
+import { ZoomInIcon, ZoomOutIcon } from "./FilesIcons";
+import { FilesHome } from "./FilesHome";
+import { FileSidebar, type CreateTarget } from "./FileSidebar";
+import { FilesToolbar } from "./FilesToolbar";
+import { MarkdownFilePane, type ReadingPrefs } from "./MarkdownFilePane";
+import { MonacoFilePane } from "./MonacoFilePane";
+import type { ActiveFileState, FilesStore, SearchHit } from "./store";
+import { formatByteSize, isImagePath, isMarkdownPath } from "./types";
+
+function ImageViewerPane({ file, onOpenTab }: { file: ActiveFileState; onOpenTab(): void }) {
+  const [zoom, setZoom] = useState(1);
+  const src = file.dataUrl;
+
+  if (!src) {
+    return (
+      <div className="fv-binary">
+        <FileIcon path={file.name} />
+        <strong>{file.name}</strong>
+        <span>Image preview · {formatByteSize(file.size)}</span>
+        <button type="button" className="fv-btn" onClick={onOpenTab}>
+          Open in Tab
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fv-image-stage">
+      <div className="fv-image-canvas">
+        <img
+          src={src}
+          alt={file.name}
+          className="fv-image-img"
+          style={{ transform: `scale(${zoom})` }}
+          draggable={false}
+        />
+      </div>
+      <div className="fv-image-pill" role="toolbar" aria-label="Image zoom">
+        <button
+          type="button"
+          className="fv-image-pill-btn"
+          aria-label="Zoom out"
+          onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.25).toFixed(2))))}
+        >
+          <ZoomOutIcon />
+        </button>
+        <button
+          type="button"
+          className="fv-image-pill-btn"
+          aria-label="Zoom in"
+          onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
+        >
+          <ZoomInIcon />
+        </button>
+        <button type="button" className="fv-image-pill-fit" onClick={() => setZoom(1)}>
+          {zoom === 1 ? "Fit (100%)" : `${Math.round(zoom * 100)}%`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function FileStageViewer({
+  file,
+  mdMode,
+  wordWrap,
+  minimap,
+  reading,
+  onChange,
+  onSave,
+  onOpenTab,
+}: {
+  file: ActiveFileState;
+  mdMode: "preview" | "source";
+  wordWrap: boolean;
+  minimap: boolean;
+  reading: ReadingPrefs;
+  onChange(text: string): void;
+  onSave(): void;
+  onOpenTab(): void;
+}) {
+  if (file.loading) return <div className="fv-empty-pane">Loading {file.name}…</div>;
+  if (file.error) return <div className="fv-empty-pane is-error">{file.error}</div>;
+  if (isImagePath(file.path) && (file.dataUrl || file.binary)) {
+    return <ImageViewerPane key={file.path} file={file} onOpenTab={onOpenTab} />;
+  }
+  if (file.binary) {
+    const label = file.readOnlyReason === "too_large" ? "Large file" : "Binary file";
+    return (
+      <div className="fv-binary">
+        <FileIcon path={file.name} />
+        <strong>{file.name}</strong>
+        <span>
+          {label} · {formatByteSize(file.size)}
+        </span>
+        <button type="button" className="fv-btn" onClick={onOpenTab}>
+          Open in Tab
+        </button>
+      </div>
+    );
+  }
+  if (isMarkdownPath(file.path) && mdMode === "preview") {
+    return <MarkdownFilePane file={file} reading={reading} onChange={onChange} onSave={onSave} />;
+  }
+  return <MonacoFilePane file={file} wordWrap={wordWrap} minimap={minimap} onChange={onChange} onSave={onSave} />;
+}
 
 export function FilesPage({ store, strings }: { store: FilesStore; strings: Strings }) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const { rows, selected, root, folders, expanded } = snapshot;
+  const { root, rows, folders, activeFile, mdMode, recents, canGoBack, canGoForward } = snapshot;
+
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(248);
+  const [wordWrap, setWordWrap] = useState(false);
+  const [minimap, setMinimap] = useState(false);
+  const [reading, setReading] = useState<ReadingPrefs>({ font: "sans", size: 15, width: "68ch" });
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchIndex, setSearchIndex] = useState(0);
+  const [creatingIn, setCreatingIn] = useState<CreateTarget | null>(null);
+
+  const homeSearchRef = useRef<HTMLInputElement | null>(null);
+  const hasActiveFile = activeFile !== null;
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        store.prefetchForSearch();
+        if (!hasActiveFile) {
+          focusRoute(homeSearchRef.current, "person", "Cmd+P focuses Files Home search");
+        } else {
+          setQuickOpen((open) => !open);
+          setSearchIndex(0);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hasActiveFile, store]);
+
+  const searchHits = useMemo<readonly SearchHit[]>(() => {
+    void folders;
+    return searchQuery.trim() ? store.searchEntries(searchQuery) : [];
+  }, [searchQuery, folders, store]);
+
+  const handleStartCreate = useCallback(
+    (folder: string, kind: "file" | "folder") => {
+      setSidebarOpen(true);
+      if (folder) store.expand(folder);
+      setCreatingIn({ folder, kind });
+    },
+    [store],
+  );
+
+  const handleCommitCreate = useCallback(
+    (target: CreateTarget, name: string) => {
+      setCreatingIn(null);
+      if (target.kind === "folder") {
+        store.showNotice("New Folder is not available yet.");
+        return;
+      }
+      void store.createFile(target.folder, name);
+    },
+    [store],
+  );
+
+  const handleCancelCreate = useCallback(() => setCreatingIn(null), []);
+  const handleSelectPath = useCallback((path: string) => store.select(path), [store]);
+  const handleExpandDir = useCallback((path: string) => store.expand(path), [store]);
+  const handleCollapseDir = useCallback((path: string) => store.collapse(path), [store]);
+  const handleToggleDir = useCallback((path: string) => store.toggle(path), [store]);
+  const handleOpenFile = useCallback((path: string) => store.openFile(path), [store]);
+  const handleRefresh = useCallback(() => void store.refresh(), [store]);
+  const handleSave = useCallback(() => void store.saveActive(), [store]);
+  const handleDraft = useCallback((text: string) => store.setDraft(text), [store]);
+  const handleGoBack = useCallback(() => store.goBack(), [store]);
+  const handleGoForward = useCallback(() => store.goForward(), [store]);
+  const handleGoHome = useCallback(() => store.goHome(), [store]);
+  const handleSetMdMode = useCallback((mode: "preview" | "source") => store.setMarkdownMode(mode), [store]);
+  const handleToggleSidebar = useCallback(() => setSidebarOpen((open) => !open), []);
+  const handleBrowseFiles = useCallback(() => setSidebarOpen(true), []);
+  const handlePrefetchSearch = useCallback(() => store.prefetchForSearch(), [store]);
+  const handleNewRootFile = useCallback(() => handleStartCreate("", "file"), [handleStartCreate]);
+  const handleToggleWordWrap = useCallback(() => setWordWrap((w) => !w), []);
+  const handleToggleMinimap = useCallback(() => setMinimap((m) => !m), []);
+  const handleCloseQuickOpen = useCallback(() => setQuickOpen(false), []);
+  const handleFocusHomeSearch = useCallback(
+    () => focusRoute(homeSearchRef.current, "person", "search button focuses Files Home search"),
+    [],
+  );
+  const handleToggleQuickOpen = useCallback(() => {
+    store.prefetchForSearch();
+    setQuickOpen((open) => !open);
+    setSearchIndex(0);
+  }, [store]);
+
+  const handleSearchChange = useCallback((value: string) => {
+    setSearchQuery(value);
+    setSearchIndex(0);
+  }, []);
+
+  const handleSearchPick = useCallback(
+    (hit: SearchHit) => {
+      setSearchQuery("");
+      setQuickOpen(false);
+      if (hit.kind === "directory") {
+        setSidebarOpen(true);
+        store.expand(hit.path);
+        store.select(hit.path);
+      } else {
+        store.openFile(hit.path);
+      }
+    },
+    [store],
+  );
+
+  const handleSearchKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === "Escape") {
+        setSearchQuery("");
+        setQuickOpen(false);
+        return;
+      }
+      const visibleCount = quickOpen ? Math.min(searchHits.length, 12) : searchHits.length;
+      if (!visibleCount) return;
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setSearchIndex((i) => Math.min(visibleCount - 1, i + 1));
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setSearchIndex((i) => Math.max(0, i - 1));
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        const clamped = Math.min(searchIndex, visibleCount - 1);
+        const hit = searchHits[clamped] ?? searchHits[0];
+        if (hit) handleSearchPick(hit);
+      }
+    },
+    [quickOpen, searchHits, searchIndex, handleSearchPick],
+  );
+
+  const activePath = activeFile?.path;
+  const handleOpenActiveTab = useCallback(() => {
+    if (activePath) void store.open(activePath);
+  }, [activePath, store]);
+  const handleCopyRelative = useCallback(() => {
+    if (activePath) void store.copy(activePath);
+  }, [activePath, store]);
+  const handleCopyFull = useCallback(() => {
+    if (!activePath) return;
+    const abs = store.absolutePath(activePath);
+    if (abs) void store.copy(abs);
+  }, [activePath, store]);
 
   if (snapshot.unavailable) return <p className="files-message">{strings.t("files.page.unavailable")}</p>;
   if (snapshot.failed) return <p className="files-message">{snapshot.failed}</p>;
   if (!root) return <p className="files-message files-muted">{strings.t("files.page.loading")}</p>;
 
-  const current = rows.find((row) => row.path === selected);
-  const activate = (row: Row) => (row.kind === "directory" ? store.toggle(row.path) : void store.open(row.path));
-
-  const menu = (row: Row | undefined): ContextMenuItem[] => {
-    const path = row?.path ?? "";
-    const absolute = store.absolutePath(path) ?? "";
-    const items: ContextMenuItem[] = [];
-    if (row) {
-      items.push({
-        id: "open",
-        label: strings.t(
-          row.kind === "directory" ? (row.expanded ? "files.menu.collapse" : "files.menu.expand") : "files.menu.open",
-        ),
-        onSelect: () => activate(row),
-      });
-    }
-    items.push(
-      {
-        id: "copyPath",
-        label: strings.t("files.menu.copyPath"),
-        separatorBefore: !!row,
-        onSelect: () => void store.copy(absolute),
-      },
-      ...(row
-        ? [
-            {
-              id: "copyRelative",
-              label: strings.t("files.menu.copyRelativePath"),
-              onSelect: () => void store.copy(path),
-            },
-          ]
-        : []),
-      {
-        id: "refresh",
-        label: strings.t("files.menu.refresh"),
-        separatorBefore: true,
-        onSelect: () => void store.refresh(),
-      },
-    );
-    return items;
-  };
-
-  // A folder's rows, each open folder's rows under it, then the folder's own status line after them.
-  const linesOf = (folder: string, depth: number): TreeLine[] => {
-    const state = folders.get(folder);
-    const lines: TreeLine[] = [];
-    for (const entry of state?.entries ?? []) {
-      const path = joinPath(folder, entry.name);
-      const directory = entry.kind === "directory";
-      const open = directory && expanded.has(path);
-      lines.push({
-        kind: "item",
-        key: path,
-        depth,
-        text: entry.name,
-        expandable: directory,
-        expanded: open,
-        content: (
-          <>
-            <span
-              className={`files-chevron${directory ? "" : " is-leaf"}${open ? " is-open" : ""}`}
-              aria-hidden="true"
-            />
-            {directory ? <span className="files-folder" aria-hidden="true" /> : <FileIcon path={entry.name} />}
-            <span className="files-name">{entry.name}</span>
-          </>
-        ),
-      });
-      if (open) lines.push(...linesOf(path, depth + 1));
-    }
-    const status = statusText(state, strings);
-    if (status) {
-      lines.push({
-        kind: "note",
-        key: `status:${folder}`,
-        content: (
-          <div
-            className={`files-status${state?.failed ? " is-failed" : ""}`}
-            style={{ paddingInlineStart: 30 + depth * 14 }}
-          >
-            {status}
-          </div>
-        ),
-      });
-    }
-    return lines;
-  };
-
   return (
-    <div className="files">
-      <header className="files-header">{root.name}</header>
-      <ContextMenu items={menu(current)} className="files-scroll">
-        <Tree
-          lines={linesOf("", 0)}
-          selected={selected}
-          label={root.name}
-          className="files-tree"
-          rowClassName="files-row"
-          rowStyle={(item) => ({ paddingInlineStart: 8 + item.depth * 14 })}
-          onSelect={(path) => store.select(path)}
-          onExpand={(path, open) => (open ? store.expand(path) : store.collapse(path))}
-          onActivate={(item) => {
-            const row = rows.find((candidate) => candidate.path === item.key);
-            if (row) activate(row);
-          }}
-        />
-      </ContextMenu>
-      {snapshot.notice ? <p className="files-status is-failed files-notice">{snapshot.notice}</p> : null}
+    <div className="fv-root">
+      <FilesToolbar
+        activeFile={activeFile}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        mdMode={mdMode}
+        wordWrap={wordWrap}
+        minimap={minimap}
+        reading={reading}
+        sidebarOpen={sidebarOpen}
+        quickOpen={quickOpen}
+        searchQuery={searchQuery}
+        searchIndex={searchIndex}
+        searchHits={searchHits}
+        recents={recents}
+        onGoBack={handleGoBack}
+        onGoForward={handleGoForward}
+        onGoHome={handleGoHome}
+        onSave={handleSave}
+        onSetMdMode={handleSetMdMode}
+        onToggleWordWrap={handleToggleWordWrap}
+        onToggleMinimap={handleToggleMinimap}
+        onChangeReading={setReading}
+        onOpenInTab={handleOpenActiveTab}
+        onCopyRelative={handleCopyRelative}
+        onCopyFull={handleCopyFull}
+        onNewFile={handleNewRootFile}
+        onRefresh={handleRefresh}
+        onToggleQuickOpen={handleToggleQuickOpen}
+        onCloseQuickOpen={handleCloseQuickOpen}
+        onFocusHomeSearch={handleFocusHomeSearch}
+        onSearchChange={handleSearchChange}
+        onSearchKeyDown={handleSearchKeyDown}
+        onPickHit={handleSearchPick}
+        onOpenRecent={handleOpenFile}
+        onToggleSidebar={handleToggleSidebar}
+      />
+
+      <div className="fv-workspace">
+        <section className="fv-stage" aria-label={activeFile ? activeFile.name : "Files home"}>
+          {activeFile ? (
+            <FileStageViewer
+              file={activeFile}
+              mdMode={mdMode}
+              wordWrap={wordWrap}
+              minimap={minimap}
+              reading={reading}
+              onChange={handleDraft}
+              onSave={handleSave}
+              onOpenTab={handleOpenActiveTab}
+            />
+          ) : (
+            <FilesHome
+              searchInputRef={homeSearchRef}
+              searchQuery={searchQuery}
+              searchIndex={searchIndex}
+              searchHits={searchHits}
+              sidebarOpen={sidebarOpen}
+              recents={recents}
+              onSearchFocus={handlePrefetchSearch}
+              onSearchChange={handleSearchChange}
+              onSearchKeyDown={handleSearchKeyDown}
+              onPickHit={handleSearchPick}
+              onBrowseFiles={handleBrowseFiles}
+              onNewFile={handleNewRootFile}
+              onOpenRecent={handleOpenFile}
+            />
+          )}
+        </section>
+
+        {sidebarOpen ? (
+          <FileSidebar
+            root={root}
+            rows={rows}
+            rootState={folders.get("")}
+            selectedPath={snapshot.selected}
+            activePath={activePath}
+            width={sidebarWidth}
+            creatingIn={creatingIn}
+            onResizeWidth={setSidebarWidth}
+            onRefresh={handleRefresh}
+            onSelectPath={handleSelectPath}
+            onExpandDir={handleExpandDir}
+            onCollapseDir={handleCollapseDir}
+            onToggleDir={handleToggleDir}
+            onOpenFile={handleOpenFile}
+            onStartCreate={handleStartCreate}
+            onCommitCreate={handleCommitCreate}
+            onCancelCreate={handleCancelCreate}
+          />
+        ) : null}
+      </div>
+
+      {snapshot.notice ? (
+        <div className="fv-notice-bar">
+          <span>{snapshot.notice}</span>
+          <button type="button" className="fv-notice-close" onClick={() => store.clearNotice()}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
     </div>
   );
-}
-
-/** The muted line under a folder that is loading, empty, cut short or failed to list. */
-function statusText(state: FolderState | undefined, strings: Strings): string | undefined {
-  const empty = !state?.entries?.length;
-  if (state?.failed) return state.failed;
-  if (state?.loading && empty) return strings.t("files.page.loading");
-  if (state?.truncated) return strings.t("files.page.truncated");
-  if (state?.entries && empty) return strings.t("files.page.empty");
-  return undefined;
 }

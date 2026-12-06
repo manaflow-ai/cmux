@@ -31,15 +31,16 @@ extension AgentPaneView {
     /// its own window over the pane, so the page lies outside the window until it reports its first frame and comes
     /// back in that turn, with the picture's clearing (``AgentPaneModel/whenPainted(_:)``). It never draws over the
     /// picture in pieces (the composer row drawn twice, 2026-10-24) and the picture is what the pane shows meanwhile.
-    public func holdChromiumPageUntilPainted() {
-        guard pageDrawsOverCovers, model.newTab != nil, !model.hasPainted, !holdsPageAway else { return }
-        holdPageAway(moved: { [weak self] in self?.page?.chromiumWindowMoved() })
+    /// `rebuilt`: a shown chat built again over its own picture (`AgentPageRendererPacking`) is held the same way.
+    public func holdChromiumPageUntilPainted(rebuilt: Bool = false) {
+        guard pageDrawsOverCovers, model.newTab != nil || rebuilt, !model.hasPainted, !(model.newTab != nil && !rebuilt && model.hasBootPainted), !holdsPageAway else { return }
+        holdPageAway(moved: { [weak self] in self?.page?.chromiumWindowMoved() }, bootReveals: model.newTab != nil && !rebuilt)
     }
 
     /// Shows a page ``hideMovedPage(until:)`` keeps clear.
     public func revealMovedPage() {
-        ground.isHidden = false
-        guard model.hasPainted else { return }
+        if !ground.standsOverPicture { ground.isHidden = false }
+        guard model.hasPainted || (model.newTab != nil && model.hasBootPainted) else { return }
         pageContent.alphaValue = 1
         PageWebView.syncChromiumVisibility(in: pageContent)
     }
@@ -132,7 +133,7 @@ extension AgentPaneView {
         }
         guard let move = chromiumMove, window != nil, frame.width > 0, frame.height > 0, page?.showsChromium == true else { return }
         chromiumMove = nil
-        let drawn = !move.requiresFrame && Self.near(rest.size, move.parkedSize, within: 0.5)
+        let drawn = !move.requiresFrame && Self.near(rest.size, move.parkedSize, within: 1)
         guard !(drawn && landed) else {
             pageContent.layoutSubtreeIfNeeded()
             move.moved()
@@ -142,8 +143,8 @@ extension AgentPaneView {
         pageContent.frame = Self.awayFrame(of: rest)
         pageContent.layoutSubtreeIfNeeded()
         move.moved()
-        // Out of sight under a paint hold's clear pane: it shows to Chromium there, and draws.
-        if drawsUnseenForHold { page?.setChromiumVisibility(true) }
+        // Keep Chromium visible while it renders at the new resting size so `afterFrame` is not throttled.
+        page?.setChromiumVisibility(true)
         waitForChromiumMove(move, at: rest.size, drawn: drawn)
     }
 
@@ -157,7 +158,7 @@ extension AgentPaneView {
         guard let move = chromiumMove, page?.showsChromium == true, !bounds.isEmpty else { return false }
         let frame = topBar.pageFrame(in: bounds)
         let rest = restingFrame(of: frame)
-        return move.requiresFrame || !Self.near(rest.size, move.parkedSize, within: 0.5) || !Self.near(frame.size, rest.size, within: 0.5)
+        return move.requiresFrame || !Self.near(rest.size, move.parkedSize, within: 1) || !Self.near(frame.size, rest.size, within: 0.5)
     }
 
     /// Runs `body` once the Chromium page moved here shows in place (``placeChromiumMove(at:)``); false when no move

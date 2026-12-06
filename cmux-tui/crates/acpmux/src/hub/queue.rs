@@ -11,6 +11,25 @@ use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 
+#[path = "queue_after_compaction.rs"]
+mod queue_after_compaction;
+#[path = "queue_closing.rs"]
+mod queue_closing;
+use queue_closing::refuses_closing;
+pub(super) use queue_closing::{closed_error, closing, is_lane_report, refuses_closing_run};
+
+/// The speculative queue count while a prompt waits for the turn lock. If its
+/// admission deadline drops that wait, no queue entry exists to retire the count.
+struct TurnLockWait<'a>(Option<&'a std::sync::atomic::AtomicU64>);
+
+impl Drop for TurnLockWait<'_> {
+    fn drop(&mut self) {
+        if let Some(count) = self.0 {
+            count.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
 // A prompt dequeued for a turn that never started goes back at the head (`restore_queue`).
 #[path = "lost_start.rs"]
 mod lost_start;
@@ -72,6 +91,14 @@ pub struct QueuedPrompt {
     /// It steers into that turn once it shows, as it would have had it come a moment later
     /// (Leo, 2026-11-14: "but all my things should be steer by default in the app?").
     pub(super) steer_on_start: bool,
+    /// Another agent's message that asked to steer (a task's end, `bg_notify.rs`) and queued
+    /// only because no turn took it then: none showed, or the person's own or a trigger's turn
+    /// ran, which no agent steers into (`turns.rs`). It steers into the next turn that takes an
+    /// agent's steer once that turn shows, as later messages of the same kind do. Before, it
+    /// waited for that whole turn while later ones steered past it, and reached the agent as news
+    /// once the turn ended: a1362, 2026-12-03, two task ends 21 h late, after a restart's
+    /// resumed turn ran 20 h and took 28 later ends.
+    pub(super) agent_steer: bool,
     /// Waited behind a turn that failed (`pause_queue`): it waits until the queue is resumed.
     pub(super) held: bool,
     /// A person's prompt that waits for the owner (`author.rs` `approval`, `queue_approve.rs`):
@@ -106,13 +133,20 @@ impl QueuedPrompt {
         self.held || self.awaiting_owner
     }
 
-    /// Another agent's message, or acpmux's inbox notice of such messages (`inbox.rs`): no
-    /// prompt of the person's, so a failed turn's hold lets it go by itself (`digest.rs`
-    /// `retry_held_agent_messages`) and never waits for the person's Resume. A notice held
-    /// as the person's prompt sat under "Paused after an error" until Resume (Leo, 2026-11-05:
-    /// "Why is the thing still queued? ... don't show these kinds of things").
+    /// Another agent's message, acpmux's inbox notice of such messages (`inbox.rs`), or a surge
+    /// digest of them (`surge_triage.rs`): no prompt of the person's, so a failed turn's hold lets
+    /// it go by itself (`digest.rs` `retry_held_agent_messages`) and never waits for the person's
+    /// Resume. A notice held as the person's prompt sat under "Paused after an error" until Resume
+    /// (Leo, 2026-11-05: "Why is the thing still queued? ... don't show these kinds of things").
+    /// A surge digest has no agent sender, so it was held as the person's prompt: a coordinator
+    /// whose turns hit "429 no non-exhausted claude accounts" spent its three retries and then
+    /// sat on "queue paused" for 19 hours with the digest undelivered (2026-11-30
+    /// 03:24Z; Leo: the coordinators were "stuck ... doing nothing").
     pub(super) fn goes_in_by_itself(&self) -> bool {
-        self.run.agent.is_some() || super::inbox::is_notice(self.run.provenance.as_ref())
+        let provenance = self.run.provenance.as_ref();
+        self.run.agent.is_some()
+            || super::inbox::is_notice(provenance)
+            || super::surge_triage::is_digest(provenance)
     }
 
     /// Whether a failed turn's hold of it waits for the person's Resume (`queue_paused`). Another
@@ -198,6 +232,8 @@ pub(super) struct Slot<'a> {
     /// [`QueuedPrompt::steer_on_start`]: the person's steer to an agent that steers, sent before
     /// the turn it is for showed.
     pub(super) steer_on_start: bool,
+    /// [`QueuedPrompt::agent_steer`].
+    pub(super) agent_steer: bool,
     /// When its sender must have its answer (`prompt_admission.rs`): a prompt that would still
     /// wait for the turn lock then joins the queue and is accepted as queued. None: it waits.
     pub(super) answer_due: Option<tokio::time::Instant>,
@@ -311,16 +347,17 @@ impl Hub {
         p: Slot<'_>,
         accept: &mut impl FnMut(Value),
     ) -> Result<(String, bool, TurnGuard<'a>, Arc<PromptRun>), Answer> {
-        // Read by the answer's due time (`prompt_admission.rs`); past it, the queue's defaults.
-        let cfg = match p.answer_due {
-            Some(due) => tokio::time::timeout_at(due, self.config.read()).await.ok(),
-            None => Some(self.config.read().await),
-        };
-        let (limits, hold_ms) = match cfg {
-            Some(cfg) => {
-                (QueueLimits::of(&cfg), super::person_hold::hold_ms(&cfg, &session.meta().name))
-            }
-            None => (QueueLimits::defaults(), None),
+        let (limits, hold_ms) = {
+            let cfg = match p.answer_due {
+                Some(due) => tokio::time::timeout_at(due, self.config.read())
+                    .await
+                    .map_err(|_| Err(super::auto_resume::retry_turn::busy()))?,
+                None => self.config.read().await,
+            };
+            (
+                QueueLimits::of(&cfg),
+                super::person_hold::hold_ms(&cfg, &session.read_meta(|m| m.name.clone())),
+            )
         };
         // Claimed under the queue lock, as `restore_queue` takes them: a turn of agent messages
         // joins only a restored prompt its task claimed (`digest.rs` `take_joined`).
@@ -418,9 +455,8 @@ impl Hub {
                         // A cold chat's batch (`cold_wake.rs`): the message waits for it, a burst
                         // window past its deadline, so the inbox's notice at the deadline leads
                         // the turn and takes it (`take_joined`).
-                        let wait = self
-                            .cold_batch_due(session, &session.meta(), now_ms())
-                            .map_or(0, |due| due.saturating_sub(now_ms()));
+                        // A time watch's wake does not wait for it: the chat set that time.
+                        let wait = self.cold_batch_wait(session, p.provenance, now_ms());
                         let until = tokio::time::Instant::now()
                             + std::time::Duration::from_millis(
                                 wait + super::digest::AGENT_GATHER_MS,
@@ -439,6 +475,8 @@ impl Hub {
                     break waiting || gather || hold;
                 };
                 let withdraw = if waiting {
+                    // The admission loop released `admit`; enqueue reacquires it so a restore
+                    // cannot start between its final check and the durable queued record.
                     let (waits, position) = self
                         .enqueue_or_refuse(session, &p, &turn_id, limits)
                         .inspect_err(|_| {
@@ -447,7 +485,7 @@ impl Hub {
                     })?;
                     let mut accepted = json!({"sessionId": session.id, "promptId": p.prompt_id, "turnId": turn_id, "queued": true, "state": "queued", "position": position});
                     if awaiting_owner {
-                        accepted.set("awaitingOwner", json!(true));
+                        crate::author::mark_awaiting(&mut accepted, p.provenance);
                     }
                     accept(accepted);
                     // A small model reads each of the person's prompts that holds or joins a
@@ -509,6 +547,7 @@ impl Hub {
                             tokio::time::Instant::now() + super::prompt_admission::TURN_LOCK_WAIT,
                         )
                     });
+                    let mut pending = TurnLockWait(Some(&session.queued));
                     let guard = loop {
                         let done = session.restore_done.notified();
                         tokio::pin!(done);
@@ -535,6 +574,8 @@ impl Hub {
                             None => done.await,
                         }
                     };
+                    // The synchronous claim or enqueue below now owns this count.
+                    pending.0.take();
                     // `waiting` was read before the lock: a prompt the owner approved (or a
                     // resumed one) since then waits in the queue ahead of this one and keeps its
                     // place (`queue_approve.rs`). This one queues behind it, never claiming the
@@ -544,16 +585,10 @@ impl Hub {
                     let rate_compaction = p.after_turn
                         && (super::auto_resume::rate_compaction_runs(session)
                             || super::cold_wake::goes_ahead_of_batch(session, p.provenance));
-                    let queues = (queue_waits_for(session, p.agent.is_some()) && !rate_compaction)
-                        || Self::rate_holds(session, p.provenance);
-                    match guard {
-                        Some(guard) if !queues => ClaimedTurn::new(session, guard),
-                        guard => {
-                            if guard.is_none() {
-                                tracing::warn!(session = %session.id, prompt = %p.prompt_id, "turn lock not free by the answer's due time: queued");
-                            }
-                            drop(guard);
-                            // Its `queued` reservation is still counted.
+                    let guard = match guard {
+                        Some(guard) => guard,
+                        None => {
+                            tracing::warn!(session = %session.id, prompt = %p.prompt_id, "turn lock not free by the answer's due time: queued");
                             let (waits, position) =
                                 self.enqueue_or_refuse(session, &p, &turn_id, limits)?;
                             accept(
@@ -562,13 +597,27 @@ impl Hub {
                             self.persons_prompt_unparks(session, p.agent, p.provenance);
                             break 'run (waits, None);
                         }
+                    };
+                    if (queue_waits_for(session, p.agent.is_some()) && !rate_compaction)
+                        || Self::rate_holds(session, p.provenance)
+                    {
+                        drop(guard);
+                        // Its `queued` reservation is still counted.
+                        let (waits, position) =
+                            self.enqueue_or_refuse(session, &p, &turn_id, limits)?;
+                        accept(
+                            json!({"sessionId": session.id, "promptId": p.prompt_id, "turnId": turn_id, "queued": true, "state": "queued", "position": position}),
+                        );
+                        self.persons_prompt_unparks(session, p.agent, p.provenance);
+                        break 'run (waits, None);
                     }
+                    ClaimedTurn::new(session, guard)
                 };
                 // Claimed before it leaves the count: a prompt that comes between sees one.
                 session.queued.fetch_sub(1, Ordering::SeqCst);
                 // Its close may have begun while it waited for the turn.
                 if refuses_closing(&p) && closing(session) {
-                    return Err(Err(closing_error()));
+                    return Err(Err(closed_error(session)));
                 }
                 // A move began while it waited for the lock (`transfer_out.rs`): it runs nowhere.
                 if session.moving().is_some() {
@@ -691,12 +740,15 @@ impl Hub {
                 }
                 Wait::Steer => {
                     // The person's steer that came before its turn showed, not a Send now.
-                    let on_start = session
+                    let (on_start, agent_steer) = session
                         .queue
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .iter()
-                        .any(|q| q.turn_id == turn_id && q.steer_on_start && !q.steer);
+                        .find(|q| q.turn_id == turn_id && !q.steer)
+                        .map_or((false, false), |q| {
+                            (q.steer_on_start || q.agent_steer, q.agent_steer)
+                        });
                     let run = match self.take_queued(session, p.prompt_id, &turn_id) {
                         Ok(Some(run)) => run,
                         Ok(None) => continue,
@@ -710,8 +762,9 @@ impl Hub {
                             return Err(answer);
                         }
                     };
-                    let answer =
-                        self.steer_queued(session, run, p.client, p.prompt_id, on_start).await;
+                    let answer = self
+                        .steer_queued(session, run, p.client, p.prompt_id, on_start, agent_steer)
+                        .await;
                     // Refused: logged, so a restart does not queue it again (`lost_start.rs`).
                     if let Err(e) = &answer {
                         let msg = json!({"promptId": p.prompt_id, "turnId": turn_id, "client": p.client, "error": e.message, "data": e.data});
@@ -728,7 +781,9 @@ impl Hub {
     /// id, so its `session/prompt` answers how it ran. A turn that ended meanwhile leaves it next.
     /// `on_start`: the person's steer that queued only because no turn showed yet
     /// ([`QueuedPrompt::steer_on_start`]): it was never asked to stop a turn, so one that ended
-    /// meanwhile leaves it queued again, stopping nothing.
+    /// meanwhile leaves it queued again, stopping nothing. `agent_steer`: another agent's message
+    /// ([`QueuedPrompt::agent_steer`]), admitted as one again: a turn it may not steer into now
+    /// (its cap, a person's prompt waiting) queues it as before, never as the person's Send now.
     pub(super) async fn steer_queued(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -736,6 +791,7 @@ impl Hub {
         client: &str,
         prompt_id: &str,
         on_start: bool,
+        agent_steer: bool,
     ) -> Answer {
         let (control, trust_gate) = (run.control, run.trust_gate);
         let digest = super::digest::inbox_digest::is_digest(run.provenance.as_ref());
@@ -764,7 +820,7 @@ impl Hub {
             full_access_device: run.full_access_device.clone(),
             // Send now is the person's; a digest the drain marked to steer is agents' messages,
             // which a turn past its cap does not take (`turn_cap.rs`): it waits for the next turn.
-            send_now: !digest || persons,
+            send_now: (!digest && !agent_steer) || persons,
             // Taken out of the queue to steer: if it waits again, it waited already.
             admitted: true,
             ..Default::default()
@@ -810,7 +866,13 @@ impl Hub {
         turn_id: &str,
         limits: QueueLimits,
     ) -> Result<(Waits, u64), Answer> {
-        self.enqueue(session, p, turn_id, limits, |_, waits| waits).map_err(Err)
+        // Config, restore and turn-lock waits can overtake the pre-admission cut check.
+        // A continuation that would queue has lost its cut before we write or accept it.
+        if p.after_turn {
+            session.queued.fetch_sub(1, Ordering::SeqCst);
+            return Err(Err(super::auto_resume::superseded()));
+        }
+        self.enqueue(session, p, turn_id, limits, false, |_, waits| waits).map_err(Err)
     }
 
     /// Why the chat takes no new prompt now, if it takes none: [`Self::queue_slot`] and a
@@ -821,7 +883,7 @@ impl Hub {
             return Some(moving_error(session));
         }
         // A watched chat takes no prompt until it is taken over (`watch.rs`).
-        if session.meta().watching.is_some() {
+        if session.read_meta(|m| m.watching.clone()).is_some() {
             return Some(super::watch::read_only());
         }
         // A chat handing its conversation to a terminal takes no new prompt: the terminal
@@ -832,7 +894,7 @@ impl Hub {
         // A lane's report to a parent whose close has begun: refused, never reopening it
         // (`lane_reports.rs`).
         if refuses_closing(p) && closing(session) {
-            return Some(closing_error());
+            return Some(closed_error(session));
         }
         // Nor once a shutdown began: no agent may start from then on (`shutdown.rs`).
         if refuses_closing(p) && self.shutting_down() {
@@ -849,6 +911,24 @@ impl Hub {
         p: &Slot<'_>,
         turn_id: &str,
         limits: QueueLimits,
+        claimed_turn: bool,
+        register: impl FnOnce(&mut QueuedPrompt, Waits) -> T,
+    ) -> Result<(T, u64), RpcError> {
+        let _admit = session.admit.lock().unwrap_or_else(|e| e.into_inner());
+        self.enqueue_admitted(session, p, turn_id, limits, claimed_turn, register)
+    }
+
+    /// Inserts a prompt while the caller already holds `session.admit`.
+    ///
+    /// Keep this separate from [`Self::enqueue`] so admission can make its check and queue
+    /// insertion one atomic step without attempting to lock the non-reentrant mutex twice.
+    pub(super) fn enqueue_admitted<T>(
+        &self,
+        session: &Arc<Session>,
+        p: &Slot<'_>,
+        turn_id: &str,
+        limits: QueueLimits,
+        claimed_turn: bool,
         register: impl FnOnce(&mut QueuedPrompt, Waits) -> T,
     ) -> Result<(T, u64), RpcError> {
         // Measured before the lock: under it only sizes measured already are added up.
@@ -874,6 +954,11 @@ impl Hub {
         // a client keeps its bubble in the transcript, never a queued row it leaves a moment later
         // (Leo, 2026-11-24: "my message passes through the composer hat/composer area and it looks
         // like it goes through the queue and THEN goes properly").
+        // An agent's message that waits only for a turn that takes agent steers
+        // (`QueuedPrompt::agent_steer`): a restart restores it as such (`queue_restore.rs`).
+        if p.agent_steer {
+            queued.set("agentSteer", json!(true));
+        }
         if p.steer_on_start {
             queued.set("steerOnStart", json!(true));
         }
@@ -902,6 +987,17 @@ impl Hub {
         // Its provenance first: `mark_pasted` reads it to leave a daemon-made prompt unnoted.
         let mut queued = crate::prompt_provenance::marked(queued, p.provenance);
         super::session::mark_pasted(&mut queued, p.blocks);
+        // A restore may have started while the prompt waited for the turn lock.
+        // The caller holds admission through the queued record so its receipt always names a
+        // durable entry.
+        if session.restoring.load(Ordering::SeqCst)
+            || session.restore_token.load(Ordering::SeqCst) != 0
+        {
+            session.queued.fetch_sub(1, Ordering::SeqCst);
+            return Err(super::prompt_admission::restore_deadline());
+        }
+        // Read before the queue's lock, as every other reader of the turn takes it.
+        let behind_compact = queue_after_compaction::after_compaction(session, p);
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Check and insert under one lock: simultaneous prompts cannot all reserve the last
         // held slot. Rejection precedes superseding and logging, so it has no queue side effects.
@@ -935,24 +1031,32 @@ impl Hub {
             (gone, session.prompts.lock().unwrap_or_else(|e| e.into_inner()))
         });
         // Ahead of the prompts a failed turn holds: a prompt sent after the failure runs first.
-        // The person's prompt goes ahead of every agent message waiting too (`digest.rs`), behind
-        // the person's own and a prompt sent now.
+        // The person's prompt goes ahead of every prompt the person did not send too: another
+        // agent's message, an inbox notice or digest, a surge digest (`queue_origin::person_place`),
+        // behind the person's own and a prompt sent now.
         // An inbox digest goes behind the person's prompts, held ones too (`inbox_digest.rs`).
         // Another agent's message while a person's Stop holds them waits held, behind them
         // (`cancel.rs` `hold_agent_messages`); a digest then waits held in its place.
         let stop_held = p.agent.is_some() && (session.stop_hold.load(Ordering::SeqCst) != 0);
         let at = match p.agent {
+            _ if claimed_turn && !stop_held => Some(0),
             Some(_) if super::digest::inbox_digest::is_digest(p.provenance) => {
                 Some(super::digest::inbox_digest::place(&queue))
             }
             Some(_) if stop_held => None,
             Some(_) => queue.iter().position(|q| q.held),
+            None if super::queue_origin::of(p.provenance, None)
+                == super::queue_origin::QueueOrigin::Person =>
+            {
+                super::queue_origin::person_place(&queue)
+            }
             None => queue.iter().position(|q| q.held || (q.run.agent.is_some() && !q.sent_now)),
         };
         let at = at.unwrap_or(queue.len());
         let position = at as u64 + 1;
         // Its place is known once it has one: the `queued` record names it.
         queued.set("position", json!(position));
+        queue_after_compaction::mark(&mut queued, behind_compact, position);
         let mut message_opts = PromptOptions::default();
         super::message_events::restore_message_options(&mut message_opts, p.provenance);
         queue.insert(
@@ -983,6 +1087,7 @@ impl Hub {
                 resume: false,
                 steer: false,
                 steer_on_start: p.steer_on_start,
+                agent_steer: p.agent_steer,
                 held: stop_held,
                 awaiting_owner,
                 revision: 0,
@@ -1070,11 +1175,16 @@ impl Hub {
                         .as_ref()
                         .is_none_or(|(unwritten, _)| *unwritten != t.turn_id)
             });
+            // Another agent's message that waited only for a turn that takes agent steers
+            // (`QueuedPrompt::agent_steer`): one that is not the person's or a trigger's.
+            let agents_turn = turn_runs && session.turn().is_some_and(|t| !t.persons);
             let steer =
                 session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(
                     |q| {
                         q.turn_id == turn_id
-                            && (q.steer || (q.steer_on_start && turn_runs && !q.held))
+                            && (q.steer
+                                || (q.steer_on_start && turn_runs && !q.held)
+                                || (q.agent_steer && agents_turn && !q.held))
                             && !q.awaiting_owner
                     },
                 );
@@ -1356,7 +1466,7 @@ impl Hub {
         if session.moving().is_some() {
             return Err(moving_error(session));
         }
-        self.remove_queued_by(session, prompt_id, None, editor, from_agents_only)
+        self.remove_queued_by(session, prompt_id, None, editor, from_agents_only, None)
     }
 
     /// Takes a waiting prompt out of the queue before its turn starts; its `session/prompt` then
@@ -1373,12 +1483,13 @@ impl Hub {
         prompt_id: &str,
         reason: Option<&str>,
     ) -> bool {
-        self.remove_queued_by(session, prompt_id, reason, None, false)
+        self.remove_queued_by(session, prompt_id, reason, None, false, None)
             .is_ok_and(|w| w == Withdrawn::Removed)
     }
 
     /// `remove_queued_because`, only when `editor` sent it (`author.rs`; `None`: the hub's own)
-    /// and, with `from_agents_only`, only another agent's message.
+    /// and, with `from_agents_only`, only another agent's message. A restored run supplies
+    /// `expected_turn_id` so its completion cannot remove a newer copy of the same prompt.
     fn remove_queued_by(
         &self,
         session: &Arc<Session>,
@@ -1386,11 +1497,14 @@ impl Hub {
         reason: Option<&str>,
         editor: crate::author::Editor<'_>,
         from_agents_only: bool,
+        expected_turn_id: Option<&str>,
     ) -> Result<Withdrawn, RpcError> {
         // Taken out and logged under one lock (`QUEUE_KINDS`): a change and its record are one
         // step, so nothing rebuilt from the log between them loses it (`log_load.rs`).
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(i) = queue.iter().position(|q| q.prompt_id == prompt_id) else {
+        let Some(i) = queue.iter().position(|q| {
+            q.prompt_id == prompt_id && expected_turn_id.is_none_or(|turn| q.turn_id == turn)
+        }) else {
             return Ok(Withdrawn::NotWaiting);
         };
         let Some(item) = queue.get(i) else { return Ok(Withdrawn::NotWaiting) };
@@ -1448,14 +1562,14 @@ impl Hub {
     ) {
         let prompt_id = removed.prompt_id.as_str();
         if removed.restored {
-            if removed.resume {
-                // No runner claimed it. A spawned runner needs this ID to observe its withdrawal.
-                session
-                    .restored
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .retain(|(id, turn)| id != prompt_id || turn != &removed.turn_id);
-            }
+            // Remove the exact restored identity even after its runner claimed it. `resume` is
+            // only the startup hand-off marker; a taken/refused restored run can otherwise leave
+            // a stale (prompt_id, turn_id) that poisons a retry with the same prompt id.
+            session
+                .restored
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|(id, turn)| id != prompt_id || turn != &removed.turn_id);
             let answer = if removed.declined.load(Ordering::SeqCst) {
                 Err(queue_approve::declined_error(prompt_id, &removed.turn_id))
             } else {
@@ -1463,6 +1577,7 @@ impl Hub {
             };
             if let Some((_, outcome)) = ledger.iter().find(|(id, _)| id == prompt_id) {
                 prompt_ledger::settle_once(outcome, answer);
+                super::turns::release_acceptance(session, prompt_id, outcome);
             }
             prompt_ledger::prune(ledger);
         }
@@ -1592,6 +1707,23 @@ impl Hub {
         }
     }
 
+    /// [`Self::resume_queues`] for one chat that came or woke here (a move's finish, an auto
+    /// move's activate): its queue goes on, and the agent pairs' drains. Constant in the
+    /// daemon's chats once the queues were resumed: the whole pass inside a move's freeze took
+    /// 174 ms at p95 on the super-highway ring (2026-11-29 08:10Z window), on lane VMs holding
+    /// hundreds of chats. Before that it is the whole pass, as it always was.
+    pub(super) fn resume_queue_of(self: &Arc<Self>, session: &Arc<Session>) {
+        if !self.queues_resumed.load(Ordering::SeqCst) {
+            self.resume_queues();
+            return;
+        }
+        self.resume_agent_pair_drains();
+        let loaded = session.log_load.lock().unwrap_or_else(|e| e.into_inner());
+        if *loaded {
+            self.resume_restored(std::slice::from_ref(session));
+        }
+    }
+
     /// Runs `sessions`' restored prompts not started yet (each once: its `resume` mark). A chat
     /// in a privacy-protected folder that no client shows waits for the person instead
     /// (`protected_hold.rs`).
@@ -1627,6 +1759,8 @@ impl Hub {
             }
             // Agent messages a failed turn held before the restart go in again by themselves.
             self.retry_held_agent_messages(session);
+            // Subagents a restart cut off from their retry wait get their next attempt planned.
+            self.rearm_subagent_retries(session);
             self.start_restored(session);
         }
     }
@@ -1668,56 +1802,56 @@ impl Hub {
                     let mut ledger = session.prompts.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some((_, outcome)) = ledger.iter().find(|(id, _)| *id == q.prompt_id) {
                         prompt_ledger::settle_once(outcome, result.clone());
+                        super::turns::release_acceptance(&session, &q.prompt_id, outcome);
                     }
                     prompt_ledger::prune(&mut ledger);
                     drop(ledger);
-                    // Refused before its turn (its harness is gone, or it may not start under
-                    // the chat's control): it leaves the queue, so the prompts behind it still
-                    // run, and its `prompt_refused` says why, so it never just disappears. Only
-                    // this copy: a turn that ran it and failed may have put it back under a new
-                    // turn id (`digest.rs` `requeue_unread`), and that one waits on.
-                    let waiting = || {
-                        let queue = session.queue.lock().unwrap_or_else(|e| e.into_inner());
-                        queue.iter().any(|w| w.turn_id == q.turn_id)
-                    };
-                    if let Err(e) = result
-                        && waiting()
-                        && hub.remove_queued(&session, &q.prompt_id)
-                    {
-                        tracing::warn!(session = %session.id, prompt = %q.prompt_id, "restored prompt refused: {}", e.message);
-                        let msg = json!({"promptId": q.prompt_id, "turnId": q.turn_id, "client": q.client, "error": e.message, "data": e.data});
-                        hub.append(&session, "mux", "prompt_refused", msg);
-                    }
+                    hub.settle_restored_run(&session, &q, result);
                 });
             }
         }
     }
 }
 
-/// Whether the prompt is one a closing session refuses: a lane's report.
-fn refuses_closing(p: &Slot<'_>) -> bool {
-    is_lane_report(p.provenance)
-}
-
-pub(super) fn is_lane_report(provenance: Option<&Value>) -> bool {
-    provenance.and_then(|v| v.get("kind")).and_then(Value::as_str)
-        == Some(super::lane_reports::KIND)
-}
-
-/// Whether a dequeued prompt with `provenance` is a lane's report to `session`, closing now.
-pub(super) fn refuses_closing_run(session: &Session, provenance: Option<&Value>) -> bool {
-    is_lane_report(provenance) && closing(session)
-}
-
-/// Whether `session`'s close has begun (`kill` marks it before anything else) or it is closed.
-pub(super) fn closing(session: &Session) -> bool {
-    session.closing.load(Ordering::SeqCst) || session.status() == SessionStatus::Closed
-}
-
-/// The refusal of a lane's report to a session whose close has begun.
-pub(super) fn closing_error() -> RpcError {
-    RpcError::invalid_params("the session is closing or closed: it takes no prompt")
-        .with_data(json!({"reason": "session.closing", "closing": true}))
+impl Hub {
+    /// What a restored prompt's run `result` leaves of its queue entry (`start_restored`).
+    ///
+    /// Refused before its turn (its harness is gone, or it may not start under the chat's
+    /// control): it leaves the queue, so the prompts behind it still run, and its
+    /// `prompt_refused` says why, so it never just disappears. Taken without its turn (another
+    /// agent's message the chat's inbox, its surge or a hold took): it leaves the queue too,
+    /// logged, so the next restore does not run it again. Before, only a refusal took it out:
+    /// Mango's 66 background notices went to its inbox again at every daemon start and its queue
+    /// never drained (2026-11-25). Only this copy: a turn that ran it took it out already, and
+    /// one that ran it and failed may have put it back under a new turn id (`digest.rs`
+    /// `requeue_unread`), which waits on.
+    pub(super) fn settle_restored_run(
+        &self,
+        session: &Arc<Session>,
+        q: &QueuedPrompt,
+        result: Result<Value, RpcError>,
+    ) {
+        // Check the restored run's identity under the same lock that removes it: an unread
+        // turn can requeue this prompt with a new turn id while its old run is settling.
+        let remove = |reason| {
+            self.remove_queued_by(session, &q.prompt_id, reason, None, false, Some(&q.turn_id))
+                .is_ok_and(|w| w == Withdrawn::Removed)
+        };
+        match result {
+            Err(e) => {
+                if remove(None) {
+                    tracing::warn!(session = %session.id, prompt = %q.prompt_id, "restored prompt refused: {}", e.message);
+                    let msg = json!({"promptId": q.prompt_id, "turnId": q.turn_id, "client": q.client, "error": e.message, "data": e.data});
+                    self.append(session, "mux", "prompt_refused", msg);
+                }
+            }
+            Ok(_) => {
+                if remove(Some("taken")) {
+                    tracing::info!(session = %session.id, prompt = %q.prompt_id, "restored prompt taken without its turn: it leaves the queue");
+                }
+            }
+        }
+    }
 }
 
 /// What a queue restore that ended quiet carries into the next one (`Hub::restore_queue_after`,

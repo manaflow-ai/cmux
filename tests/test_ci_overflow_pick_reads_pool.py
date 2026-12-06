@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """No new Linux job picks one Blacksmith size where the live Linux pool would pick for it.
 
-Leo, 2026-11-01: "ok. we clearly are not able to use them. so we should have resized a long-ass time ago."
+Leo, 2026-11-01: "ok. we clearly are not able to use them. so we should have resized a long time ago."
 
 Two runs-on shapes keep sending jobs to a Blacksmith size after it stops starting jobs:
 
@@ -48,11 +48,10 @@ PICK = re.compile(
 
 # workflow file -> Linux jobs that still pick one Blacksmith size. Never raise a count.
 PICKS: dict[str, int] = {
-    "actions-artifact-prune.yml": 1,
+    "storage-maintenance.yml": 7,
     "app-ffi-release.yml": 3,
     "backend.yml": 1,
     "chief-evals.yml": 1,
-    "ci-artifact-canary.yml": 1,
     "ci-compile-attribution.yml": 1,
     "ci-health-report.yml": 1,
     "ci-macos.yml": 2,
@@ -106,9 +105,6 @@ PICKS: dict[str, int] = {
     "cmux-vm-clients.yml": 2,
     "cmux-vm-cloud.yml": 1,
     "cmux-vm.yml": 8,
-    "coderouter-ci.yml": 1,
-    "coderouter-release.yml": 3,
-    "coderouter-verify-release.yml": 1,
     "docs-deploy-reusable.yml": 1,
     "feature-flag-review-drift.yml": 1,
     "fleet-artifact-cdn.yml": 2,
@@ -125,16 +121,12 @@ PICKS: dict[str, int] = {
     "ios-testflight.yml": 2,
     "iroh-release-gate.yml": 1,
     "iroh-v2.yml": 2,
-    "machine-join-e2e.yml": 1,
+    "machine-vault-e2e.yml": 1,
     "macos-cross-parity.yml": 1,
     "merge-group-policy-checks.yml": 2,
     "pr-checks.yml": 4,
-    "pr-media-prune.yml": 1,
     "pr-red-checks-comment.yml": 1,
     "presence.yml": 2,
-    "r2-binaries-prune.yml": 1,
-    "r2-cache-prune.yml": 1,
-    "r2-storage-census.yml": 3,
     "relay-publish-npm.yml": 1,
     "release-rails.yml": 2,
     "release.yml": 2,
@@ -160,7 +152,7 @@ PICKS: dict[str, int] = {
 }
 
 
-# The secret-bearing route (tests/test_ci_runner_pool_reconcile.py): LINUX_RUNNER, bounded to its ephemeral
+# The secret-bearing route (main's tests/test_ci_runner_pool_reconcile.py): LINUX_RUNNER, bounded to its ephemeral
 # Blacksmith sizes, picks first; a literal after it is reached only while that mirror is unset.
 EPHEMERAL_MIRROR = re.compile(r"contains\(fromJSON\('[^']*'\), vars\.LINUX_RUNNER\) && vars\.LINUX_RUNNER \|\| ")
 

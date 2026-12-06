@@ -2,6 +2,7 @@
 //! daemon carrier (local, SSH or Cloud). The conversations-only relay never
 //! admits this verb. No client-selected socket, machine or control params.
 
+use crate::server::native_owner::MuxNativeOwnerExt;
 #[path = "agent_inventory_watch.rs"]
 pub(super) mod watch;
 
@@ -71,7 +72,7 @@ pub(super) struct ReadSlot(Arc<Mux>);
 
 impl Drop for ReadSlot {
     fn drop(&mut self) {
-        self.0.control_clients.agent_sessions.inventory_reads.fetch_sub(1, Ordering::AcqRel);
+        self.0.control_clients().agent_sessions.inventory_reads.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -139,7 +140,7 @@ pub(super) fn try_handle(
             return Some(reply(writer, id, Err(Failure::OwnerMismatch)));
         }
     }
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return Some(reply(writer, id, Err(Failure::Unavailable)));
     };
     let slot = match reserve(mux) {
@@ -172,7 +173,7 @@ pub(super) fn try_handle(
 /// a cancelled connection whose Unix connect has not finished yet.
 pub(super) fn reserve(mux: &Arc<Mux>) -> Result<ReadSlot, Failure> {
     if mux
-        .control_clients
+        .control_clients()
         .agent_sessions
         .inventory_reads
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_READS).then_some(n + 1))

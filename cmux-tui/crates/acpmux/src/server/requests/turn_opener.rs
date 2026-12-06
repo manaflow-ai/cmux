@@ -5,12 +5,8 @@
 
 use super::*;
 
-/// The user messages read back before the page: steers into the turn are user messages too, and
-/// the opener is the newest that is not one. The pane's own read asks the same.
-const PROMPTS_READ: usize = 16;
-
 /// The opener as an `_acpmux/event` value, `None` when the page needs none (it starts a turn, or
-/// holds the log from its start) or the read back finds none.
+/// holds the log from its start) or the log has no earlier turn opener.
 pub(super) fn turn_opener(
     hub: &Hub,
     session_id: &str,
@@ -23,19 +19,9 @@ pub(super) fn turn_opener(
     if first.seq <= 1 || starts_turn(first) {
         return None;
     }
-    let filter = crate::hub::EventFilter::parse(Some(&json!(["user_message"]))).ok()?;
-    let prompts = hub
-        .events_page(
-            session_id,
-            0,
-            Some(first.seq),
-            PROMPTS_READ,
-            Some(crate::hub::page_bytes(&Value::Null)),
-            true,
-            &filter,
-        )
-        .ok()?;
-    let opener = prompts.events.into_iter().rev().find(starts_turn)?;
+    // Direct lookup via the per-segment turn-to-byte-offset index (`Hub::turn_opener_before`):
+    // seeks straight to the opening prompt directly and handles turns with any number of steers.
+    let opener = hub.turn_opener_before(session_id, first.seq).ok()??;
     Some(into_event_value(session_id, opener))
 }
 
@@ -46,6 +32,6 @@ fn starts_turn(rec: &crate::store::EventRecord) -> bool {
         && rec.msg.get("steer") != Some(&Value::Bool(true))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "turn_opener_tests.rs"]
 mod tests;

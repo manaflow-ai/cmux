@@ -39,8 +39,8 @@ struct ArtifactManifest {
     binaries: HashMap<String, String>,
 }
 
-/// The per-user cache for downloaded SSH payloads: `~/Library/Caches` on
-/// macOS, `$XDG_CACHE_HOME` or `~/.cache` elsewhere.
+/// The per-user cache for downloaded SSH payloads: `~/Library/Caches/cmux-next` on
+/// macOS (never cmux Classic's `Caches/cmux`), `$XDG_CACHE_HOME/cmux` or `~/.cache/cmux` elsewhere.
 pub(crate) fn default_payload_cache() -> Option<PathBuf> {
     let base = if std::env::consts::OS == "macos" {
         PathBuf::from(std::env::var_os("HOME")?).join("Library/Caches")
@@ -50,7 +50,8 @@ pub(crate) fn default_payload_cache() -> Option<PathBuf> {
     } else {
         PathBuf::from(std::env::var_os("HOME")?).join(".cache")
     };
-    Some(base.join("cmux/cmux-tui-ssh"))
+    let own = if std::env::consts::OS == "macos" { "cmux-next" } else { "cmux" };
+    Some(base.join(own).join("cmux-tui-ssh"))
 }
 
 /// The SHA-256 digests this client build pins for every remote platform, read
@@ -214,6 +215,7 @@ fn client_architecture(
 
 /// A pinned executable that the native app downloads instead of bundling.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct PublishedPayload {
     url: String,
     sha256: String,
@@ -768,7 +770,13 @@ async fn download(payload: &PublishedPayload) -> Result<PathBuf, String> {
         };
         let attempts: Vec<_> =
             if routes.is_empty() { vec![None] } else { routes.iter().map(Some).collect() };
-        let last = attempts.len() - 1;
+        // The tree's wire-only `<name>.zst` sibling first (about a third of the bytes on a Linux build,
+        // scripts/measure/linux-binary-zstd.py), when no raw partial is left to resume: it is decoded
+        // into the partial and must match the signed size and SHA-256, else the raw object below.
+        let decoded = !partial.exists()
+            && fetch_zst_sibling(payload, &directory, &file_name, &partial, &attempts).await;
+        let attempts = if decoded { Vec::new() } else { attempts };
+        let last = attempts.len().saturating_sub(1);
         let mut errors = Vec::new();
         for (index, route) in attempts.into_iter().enumerate() {
             match run_curl(payload, &partial, route, index < last).await {
@@ -825,6 +833,83 @@ async fn download(payload: &PublishedPayload) -> Result<PathBuf, String> {
     std::fs::rename(&partial, &payload.cache_path).map_err(|error| error.to_string())?;
     prune_cache(&directory, &file_name);
     Ok(payload.cache_path.clone())
+}
+
+/// Largest build a `.zst` sibling may decode to when the pin gives no size: a bound on what a bad
+/// sibling can write before it is refused. The biggest Linux build is about 70 MB.
+const ZST_DECODED_LIMIT: u64 = 2 << 30;
+/// The largest window a sibling may use (`zstd --long`; the publisher writes 2^27).
+const ZST_WINDOW_LOG_MAX: u32 = 31;
+
+/// Fetches `<url>.zst` through the first of `attempts` that serves it and decodes it into `partial`.
+/// True, leaving `partial`, only when it holds the build the pin names (its signed size and SHA-256); any
+/// miss (no sibling, a failed transfer, a bad frame, other bytes) leaves nothing, so the caller
+/// downloads the raw object as before.
+async fn fetch_zst_sibling(
+    payload: &PublishedPayload,
+    directory: &Path,
+    file_name: &str,
+    partial: &Path,
+    attempts: &[Option<&crate::ssh_payload_proxy::ProxyRoute>],
+) -> bool {
+    let compressed = directory.join(format!("{file_name}.zst.partial"));
+    let sibling = PublishedPayload { url: format!("{}.zst", payload.url), ..payload.clone() };
+    let mut fetched = false;
+    for route in attempts {
+        let _ = std::fs::remove_file(&compressed);
+        if run_curl(&sibling, &compressed, *route, true).await.is_ok() {
+            fetched = true;
+            break;
+        }
+    }
+    if fetched {
+        let (source, target) = (compressed.clone(), partial.to_path_buf());
+        let limit = payload.size.unwrap_or(ZST_DECODED_LIMIT);
+        let decoded = tokio::task::spawn_blocking(move || decode_zst(&source, &target, limit))
+            .await
+            .map_err(|error| std::io::Error::other(error.to_string()))
+            .and_then(|result| result);
+        let matches = match decoded {
+            Ok((length, digest)) => {
+                payload.size.is_none_or(|size| size == length) && digest == payload.sha256
+            }
+            Err(_) => false,
+        };
+        if !matches {
+            let _ = std::fs::remove_file(partial);
+        }
+        fetched = matches;
+    }
+    let _ = std::fs::remove_file(&compressed);
+    fetched
+}
+
+/// Stream-decodes the zstd file `source` into `target`, refusing more than `limit` bytes, and
+/// returns the decoded length and SHA-256.
+fn decode_zst(source: &Path, target: &Path, limit: u64) -> std::io::Result<(u64, String)> {
+    use std::io::Write as _;
+    let mut decoder = zstd::stream::read::Decoder::new(std::fs::File::open(source)?)?;
+    decoder.window_log_max(ZST_WINDOW_LOG_MAX)?;
+    let mut output = std::io::BufWriter::new(std::fs::File::create(target)?);
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0_u8; 1 << 20];
+    let mut length = 0_u64;
+    loop {
+        let count = decoder.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        let chunk = buffer.get(..count).ok_or_else(|| std::io::Error::other("short read"))?;
+        length += count as u64;
+        if length > limit {
+            return Err(std::io::Error::other("the sibling decodes past the build's size"));
+        }
+        digest.update(chunk);
+        output.write_all(chunk)?;
+    }
+    output.flush()?;
+    output.into_inner().map_err(|error| error.into_error())?.sync_all()?;
+    Ok((length, format!("{:x}", digest.finalize())))
 }
 
 /// Comma-separated https base URLs that mirror [`PUBLISHED_BASE_URL`]
@@ -957,244 +1042,9 @@ impl std::os::fd::AsFd for DownloadLock {
 mod lock_tests;
 
 #[cfg(test)]
-mod published_release_tests {
-    use base64::Engine as _;
-    use ring::rand::SystemRandom;
-    use ring::signature::{Ed25519KeyPair, KeyPair as _};
+#[path = "ssh_artifacts_published_release_tests.rs"]
+mod published_release_tests;
 
-    use super::*;
-
-    const COMMIT: &str = "5bdd4c9e4de3d3e93809a65135a039effc453c05";
-    const TARGET: &str = "x86_64-unknown-linux-musl";
-
-    fn key_pair() -> Ed25519KeyPair {
-        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
-        Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap()
-    }
-
-    fn trust(pair: &Ed25519KeyPair) -> Vec<cmux_signed_envelope::Key> {
-        let raw: [u8; 32] = pair.public_key().as_ref().try_into().unwrap();
-        vec![(cmux_signed_envelope::key_id(&raw), raw)]
-    }
-
-    /// A release file as CI signs it (purpose cmux-linux-release), for
-    /// `commit`, its cmux-tui under `prefix`.
-    fn release(pair: &Ed25519KeyPair, commit: &str, prefix: &str, digest: &str) -> Vec<u8> {
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "schema": 1, "purpose": "cmux-linux-release", "channel": "feat-cmux-next",
-            "commit": commit, "version": "1.0.0+20261101000000.5bdd4c9e4de3",
-            "committed_at": 1, "published_at": 2, "expires_at": 3,
-            "targets": {(TARGET): {
-                "cmux-tui": {"url": format!("{prefix}cmux-tui-{TARGET}"), "sha256": digest, "size": 1234},
-                "cmux-tui-hook": {"url": format!("{prefix}cmux-tui-hook-{TARGET}"), "sha256": digest, "size": 5},
-            }},
-        }))
-        .unwrap();
-        let raw: [u8; 32] = pair.public_key().as_ref().try_into().unwrap();
-        let b64 = base64::engine::general_purpose::STANDARD;
-        serde_json::to_vec(&serde_json::json!({
-            "schema": 1,
-            "payload": b64.encode(&payload),
-            "signatures": [{"key_id": cmux_signed_envelope::key_id(&raw), "sig": b64.encode(pair.sign(&payload).as_ref())}],
-        }))
-        .unwrap()
-    }
-
-    fn commit_prefix(commit: &str) -> String {
-        format!("https://files.cmux.com/cmux-tui/{commit}/")
-    }
-
-    /// A DEV build ships no manifest; its own commit's signed release file
-    /// pins the Cloud machine's build (Cloud start proof, 2026-11-01: a fresh
-    /// machine's older image refused the first send and the DEV app could not
-    /// update it), with the size the file signs.
-    #[test]
-    fn a_dev_builds_signed_release_pins_the_linux_build() {
-        let pair = key_pair();
-        let digest = "b4311a86c5ea".to_owned() + &"0".repeat(52);
-        let cache = Path::new("/tmp/cache");
-        let body = release(&pair, COMMIT, &commit_prefix(COMMIT), &digest);
-        let (pin, commit) = release_pin(
-            &body,
-            ReleasePlace::Commit(COMMIT),
-            "linux",
-            "x86_64",
-            cache,
-            &trust(&pair),
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(commit, COMMIT);
-        assert_eq!(pin.url, format!("https://files.cmux.com/cmux-tui/{COMMIT}/cmux-tui-{TARGET}"));
-        assert_eq!(pin.sha256, digest);
-        assert_eq!(pin.size, Some(1234));
-        assert_eq!(pin.cache_path, cache.join(format!("{digest}-cmux-tui-{TARGET}")));
-    }
-
-    /// What the unsigned manifest let through is refused: a file no release
-    /// key signed, another commit's genuine file, a URL off the commit's
-    /// prefix, or no entry for the platform.
-    #[test]
-    fn an_unsigned_foreign_or_incomplete_release_pins_nothing() {
-        let (pair, other) = (key_pair(), key_pair());
-        let digest = "a".repeat(64);
-        let cache = Path::new("/tmp/cache");
-        let keys = trust(&pair);
-        let at = |body: &[u8], arch: &str| {
-            release_pin(body, ReleasePlace::Commit(COMMIT), "linux", arch, cache, &keys)
-        };
-        let good = release(&pair, COMMIT, &commit_prefix(COMMIT), &digest);
-        assert!(at(&release(&other, COMMIT, &commit_prefix(COMMIT), &digest), "x86_64").is_err());
-        let another = "1".repeat(40);
-        assert!(
-            at(&release(&pair, &another, &commit_prefix(&another), &digest), "x86_64").is_err()
-        );
-        assert!(at(&release(&pair, COMMIT, &commit_prefix(&another), &digest), "x86_64").is_err());
-        assert!(at(&release(&pair, COMMIT, "https://evil.example/", &digest), "x86_64").is_err());
-        assert!(at(&release(&pair, COMMIT, &commit_prefix(COMMIT), "short"), "x86_64").is_err());
-        assert!(at(b"not json", "x86_64").is_err());
-        let manifest = serde_json::to_vec(&serde_json::json!({
-            "commit": COMMIT, "binaries": {(format!("cmux-tui-{TARGET}")): digest},
-        }))
-        .unwrap();
-        assert!(at(&manifest, "x86_64").is_err(), "the unsigned manifest is not a release file");
-        assert!(at(&good, "aarch64").is_err(), "a platform the release does not list");
-        assert!(
-            release_pin(&good, ReleasePlace::Commit(COMMIT), "plan9", "x86_64", cache, &keys)
-                .unwrap()
-                .is_none()
-        );
-        // The production keys do not trust a test key.
-        let production = cmux_signed_envelope::linux_release::trusted_keys();
-        assert!(!production.is_empty());
-        assert!(
-            release_pin(&good, ReleasePlace::Commit(COMMIT), "linux", "x86_64", cache, &production)
-                .is_err()
-        );
-    }
-
-    /// Review F1 (cmux#50221): a tree bundle whose commit has only the unsigned
-    /// manifest still takes its tree's signed release file.
-    #[test]
-    fn a_tree_bundle_tries_its_tree_before_refusing_an_unsigned_commit() {
-        let unsigned = || Err::<Option<u8>, _>(unsigned_only(COMMIT));
-        assert_eq!(commit_or_tree(unsigned(), Ok(Some(7))).unwrap(), Some(7));
-        let refused = commit_or_tree(unsigned(), Ok(None)).unwrap_err().to_string();
-        assert!(refused.contains("signed release file"), "{refused}");
-        assert_eq!(commit_or_tree(Ok(Some(1)), Ok(Some(7))).unwrap(), Some(1));
-        assert_eq!(commit_or_tree(Ok(None), Ok(Some(7))).unwrap(), Some(7));
-        assert_eq!(commit_or_tree::<u8>(Ok(None), Ok(None)).unwrap(), None);
-        let bad_tree = Err(BootstrapError::Configuration("bad tree".into()));
-        assert!(commit_or_tree(unsigned(), bad_tree).is_err());
-    }
-
-    #[test]
-    fn a_commit_with_only_the_unsigned_manifest_says_why() {
-        let message = unsigned_only(COMMIT).to_string();
-        assert!(message.contains("5bdd4c9e4de3"), "{message}");
-        assert!(message.contains("signed release file"), "{message}");
-    }
-
-    /// A tree-mode DEV bundle's own commit is never published on its own; its
-    /// tree's signed file pins it, or the signed file of the commit that
-    /// published the tree, which the tree's source must vouch for (Cloud
-    /// start proof, 2026-11-01: the DEV app's commit manifest was a 404).
-    #[test]
-    fn a_tree_bundle_takes_its_trees_signed_release() {
-        let key = "df65220e9948cbe76924483c2a7ae1a98d52efbc";
-        let version = format!("mode=tree\nkey={key}\ncommit={}\n", "6".repeat(40));
-        assert_eq!(tree_key_in(&version).as_deref(), Some(key));
-        assert_eq!(tree_key_in(&format!("mode=pin\nkey={key}\n")), None);
-        assert_eq!(tree_key_in("mode=tree\nkey=\n"), None);
-
-        let pair = key_pair();
-        let keys = trust(&pair);
-        let cache = Path::new("/tmp/cache");
-        let digest = "c".repeat(64);
-        // The tree's own file (phase 1b): its URLs under tree/<key>/.
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "schema": 1, "purpose": "cmux-linux-release", "commit": COMMIT, "tree_key": key,
-            "targets": {(TARGET): {"cmux-tui": {
-                "url": format!("https://files.cmux.com/cmux-tui/tree/{key}/cmux-tui-{TARGET}"),
-                "sha256": digest, "size": 9}}},
-        }))
-        .unwrap();
-        let raw: [u8; 32] = pair.public_key().as_ref().try_into().unwrap();
-        let b64 = base64::engine::general_purpose::STANDARD;
-        let tree_file = serde_json::to_vec(&serde_json::json!({
-            "schema": 1, "payload": b64.encode(&payload),
-            "signatures": [{"key_id": cmux_signed_envelope::key_id(&raw), "sig": b64.encode(pair.sign(&payload).as_ref())}],
-        }))
-        .unwrap();
-        let (pin, commit) =
-            release_pin(&tree_file, ReleasePlace::Tree(key), "linux", "x86_64", cache, &keys)
-                .unwrap()
-                .unwrap();
-        assert_eq!(commit, COMMIT);
-        assert!(pin.url.contains(&format!("/tree/{key}/")));
-        assert!(
-            release_pin(
-                &tree_file,
-                ReleasePlace::Tree(&"e".repeat(40)),
-                "linux",
-                "x86_64",
-                cache,
-                &keys
-            )
-            .is_err()
-        );
-
-        // Before phase 1b: the source names the publishing commit, whose signed file pins it.
-        let source = |key: &str, commit: &str, digest: &str| {
-            serde_json::to_vec(&serde_json::json!({
-                "key": key, "commit": commit, "run": "1",
-                "binaries": {(format!("cmux-tui-{TARGET}")): digest},
-            }))
-            .unwrap()
-        };
-        assert_eq!(tree_commit(key, &source(key, COMMIT, &digest)).unwrap(), COMMIT);
-        assert!(tree_commit(key, &source(&"e".repeat(40), COMMIT, &digest)).is_err());
-        assert!(tree_commit(key, &source(key, "HEAD", &digest)).is_err());
-        let body = release(&pair, COMMIT, &commit_prefix(COMMIT), &digest);
-        let (pin, _) =
-            release_pin(&body, ReleasePlace::Commit(COMMIT), "linux", "x86_64", cache, &keys)
-                .unwrap()
-                .unwrap();
-        assert!(tree_vouches(&source(key, COMMIT, &digest), &pin).is_ok());
-        assert!(tree_vouches(&source(key, COMMIT, &"d".repeat(64)), &pin).is_err());
-    }
-
-    #[test]
-    fn only_a_plain_commit_is_looked_up() {
-        assert!(is_commit(COMMIT));
-        assert!(!is_commit(&COMMIT.to_ascii_uppercase()));
-        assert!(!is_commit(&format!("{COMMIT}-dirty")));
-        assert!(!is_commit("local"));
-    }
-
-    #[test]
-    fn mirror_urls_map_published_objects_onto_each_https_mirror() {
-        let url = format!("{PUBLISHED_BASE_URL}/abc123/cmux-tui-x86_64-unknown-linux-musl");
-        assert_eq!(mirror_urls(&url, None), Vec::<String>::new());
-        assert_eq!(mirror_urls(&url, Some("")), Vec::<String>::new());
-        assert_eq!(
-            mirror_urls(
-                &url,
-                Some(" https://storage.googleapis.com/m/cmux-tui/ ,http://plain.invalid,https://,https://b.invalid/x")
-            ),
-            vec![
-                "https://storage.googleapis.com/m/cmux-tui/abc123/cmux-tui-x86_64-unknown-linux-musl".to_string(),
-                "https://b.invalid/x/abc123/cmux-tui-x86_64-unknown-linux-musl".to_string(),
-            ]
-        );
-        assert_eq!(
-            mirror_urls("https://other.invalid/cmux-tui/a", Some("https://b.invalid")),
-            Vec::<String>::new()
-        );
-        assert_eq!(
-            mirror_urls(&format!("{PUBLISHED_BASE_URL}x/a"), Some("https://b.invalid")),
-            Vec::<String>::new()
-        );
-        assert_eq!(mirror_urls(&url, Some(PUBLISHED_BASE_URL)), Vec::<String>::new());
-    }
-}
+#[cfg(all(test, unix))]
+#[path = "ssh_artifacts_zst_tests.rs"]
+mod zst_tests;

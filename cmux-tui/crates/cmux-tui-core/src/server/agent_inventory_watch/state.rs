@@ -148,7 +148,7 @@ impl Watch {
     }
     pub(super) fn current_socket(&self) -> bool {
         self.mux.upgrade().is_some_and(|mux| {
-            mux.control_clients
+            mux.control_clients()
                 .agent_sessions
                 .with_inventory_socket(&self.socket, self.generation, || ())
                 .is_some()
@@ -156,7 +156,7 @@ impl Watch {
     }
     pub(super) fn respond(&self, id: Option<Value>) -> Result<bool, Failure> {
         let mux = self.mux.upgrade().ok_or(Failure::Unavailable)?;
-        mux.control_clients
+        mux.control_clients()
             .agent_sessions
             .with_inventory_socket(&self.socket, self.generation, || {
                 let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -195,7 +195,7 @@ impl Watch {
     pub(super) fn activate(&self, id: Option<Value>, initial: &Value) -> Result<bool, Failure> {
         let revision = revision(initial)?;
         let mux = self.mux.upgrade().ok_or(Failure::Unavailable)?;
-        mux.control_clients
+        mux.control_clients()
             .agent_sessions
             .with_inventory_socket(&self.socket, self.generation, || {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -219,7 +219,7 @@ impl Watch {
                     .mux
                     .upgrade()
                     .and_then(|mux| {
-                        mux.control_clients.agent_sessions.with_inventory_socket(
+                        mux.control_clients().agent_sessions.with_inventory_socket(
                             &self.socket,
                             self.generation,
                             || self.observe(&value),
@@ -270,7 +270,7 @@ impl Watch {
             link.close();
         }
         if let Some(mux) = self.mux.upgrade() {
-            mux.control_clients.agent_sessions.inventory_watches.remove(self);
+            mux.control_clients().agent_sessions.inventory_watches.remove(self);
         }
     }
 }
@@ -284,28 +284,5 @@ impl Drop for Watch {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::server::bounded_outbound::{BoundedOutbound, QueuedSink};
-    use std::sync::Arc;
-
-    /// More clients than the 8 watches the daemon once took each hold a lease; a
-    /// second watch of one client is still refused.
-    #[test]
-    fn more_watches_than_the_old_cap_each_hold_a_lease() {
-        let mux = Mux::new_for_test("inventory-watch-many", crate::SurfaceOptions::default());
-        let watches = Watches::default();
-        let watch = |client: u64| {
-            let writer = MessageWriter::new(QueuedSink {
-                outbound: Arc::new(BoundedOutbound::default()),
-                control: None,
-            });
-            Watch::new(&mux, client, PathBuf::from("/nonexistent"), 0, writer).unwrap()
-        };
-        for client in 0..12 {
-            watches.insert(watch(client)).unwrap();
-        }
-        assert!((0..12).all(|client| watches.get(client).is_some()));
-        assert!(matches!(watches.insert(watch(3)), Err(Failure::Busy)));
-    }
-}
+#[path = "state_tests.rs"]
+mod tests;

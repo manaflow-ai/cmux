@@ -1,8 +1,10 @@
+import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextTabs
 import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import Foundation
 
 /// Opening agent chat tabs on the workspace store with zero wait, and letting their view state
@@ -31,7 +33,7 @@ extension AgentTabStore {
     func open(in pane: PaneID, of daemon: DaemonService, session: String? = nil, seed: AgentPaneSeedSource? = nil,
               newTab: (page: AgentPaneNewTab, handler: NewTabPageHandler)? = nil, spare: AgentPaneView? = nil,
               linked: Bool = false, adopt: AgentPaneAdopt? = nil, host: String? = nil,
-              idempotencyKey: String = UUID().uuidString.lowercased(), split: SplitDirection? = nil, around: CmuxNextDaemon.SplitID? = nil) throws -> AgentTabPending {
+              idempotencyKey: String = UUID().uuidString.lowercased(), split: SplitDirection? = nil, around: CmuxNextDaemon.SplitID? = nil, sizing: SplitSizingPolicy? = nil, after previousCreate: ActionWork? = nil) throws -> AgentTabPending {
         guard let localHost, holdsTabs(daemon), reachable(daemon) else {
             if let spare, recycle?(spare) != true { retirer.retire(spare) }
             let reason = !reachable(daemon) ? RefusalStrings.agentTabsDisconnected
@@ -82,7 +84,8 @@ extension AgentTabStore {
         }
         let provisional = ProvisionalTab()
         let key = provisional.id, snapshot = provisional.conversation(ConversationTabRef(agentSession: record))
-        let splitPane = split.map { ($0, ProvisionalPane(holding: snapshot).wrapping(around)) } // `around`: Insert New at a divider wraps that split
+        let atomicSizing = LayoutSizingCoordinator.agentSplitSizing(split: split, around: around, sizing: sizing, daemon: daemon)
+        let splitPane = split.map { ($0, ProvisionalPane(holding: snapshot).wrapping(around).sized(atomicSizing)) } // `around`: Insert New at a divider wraps that split
         let sendsSplitID = daemon.supports(DaemonCapability.splitClientSplitID.rawValue)
         let store = daemon.store
         let scoped = AgentTabKey(machine: daemon.machineID, key: key)
@@ -97,22 +100,22 @@ extension AgentTabStore {
         if session == nil { seeds[scoped] = seed }
         if linked { linkedSessions.insert(scoped) }
         if let adopt { adoptions["\(adopt.harness):\(adopt.agentSessionId)"] = scoped.relaunchKeyCandidates[0] } // the tab and its machine
-        track(key, in: store, machine: daemon.machineID)
+        track(key, in: store, machine: daemon.machineID); openedInPane[scoped] = pane // its workspace's folders before a pane lists it
         if let spare, let newTab { adoptSpare(spare, key: scoped, page: newTab.page) }
         let pending = AgentTabPending(key: key, surface: snapshot.surface)
         if remote { remoteCreations[scoped] = pending }
         pending.result = Task { [weak self, pending] () throws -> AgentTabCreated in
-            do {
-                guard let self else { throw CancellationError() }
-                let (created, sequence) = try await create(pane, daemon, record, idempotencyKey, transaction,
-                                                           splitPane.map { ConversationTabSplit(direction: $0.0, paneID: $0.1.paneID,
-                                                                                          splitID: sendsSplitID ? $0.1.splitID : nil, around: around) })
+            var sentCreate = false; do {
+                _ = await previousCreate?.value; guard let self, !store.creations.wasCancelled(transaction) else { throw CancellationError() }
+                sentCreate = true; let (created, sequence) = try await create(pane, daemon, record, idempotencyKey, transaction,
+                                                           splitPane.map { ConversationTabSplit(direction: $0.0, paneID: $0.1.paneID, splitID: sendsSplitID ? $0.1.splitID : nil, around: around, sizing: atomicSizing) })
                 // Closed first (CancelledCreation): nothing moves to the store's tab, which the store
                 // hides and closes; the page's view state goes.
                 if !store.creations.wasCancelled(transaction) { tabCreated(key, as: created, machine: daemon.machineID) }
                 // The store's tab replaces the provisional one in one step, never beside it.
                 ProvisionalTab.created(transaction, surface: created.surface, in: store)
                 if let sequence { store.noteSettled(transaction, at: sequence) } else { store.noteSettledAtNextSnapshot(transaction) }
+                if split != nil { await store.applied(transaction, connection: daemon.connection) }
                 if store.creations.wasCancelled(transaction) { throw CancellationError() }
                 // A chat its page started (or the harness acpmux reported) before the store answered binds now.
                 if let started = sessions[AgentTabKey(machine: daemon.machineID, key: created.key)], !remote {
@@ -120,8 +123,8 @@ extension AgentTabStore {
                 }
                 return created
             } catch {
-                // A cancelled creation stays in the log until the store's close of its tab commits.
-                if !(error is CancellationError) || !store.creations.wasCancelled(transaction) { store.rejectIntent(transaction) }
+                // Only keep a cancelled intent in the log if `create` was actually sent; if cancelled before sending, reject immediately.
+                if !sentCreate || !(error is CancellationError) || !store.creations.wasCancelled(transaction) { store.rejectIntent(transaction) }
                 self?.release(key, machine: daemon.machineID)
                 throw error
             }
@@ -149,13 +152,13 @@ extension AgentTabStore {
     @discardableResult
     func openTab(in pane: PaneController, session: String? = nil, host: String? = nil, seed: AgentPaneSeedSource? = nil,
                  newTab: (page: AgentPaneNewTab, handler: NewTabPageHandler)? = nil, spare: AgentPaneView? = nil,
-                 linked: Bool = false, select: Bool = true, hidden: Bool = false, split: SplitDirection? = nil, around: CmuxNextDaemon.SplitID? = nil, focuses: Bool = true,
+                 linked: Bool = false, select: Bool = true, hidden: Bool = false, split: SplitDirection? = nil, around: CmuxNextDaemon.SplitID? = nil, sizing: SplitSizingPolicy? = nil, focuses: Bool = true,
                  then: (@MainActor (String) -> Void)? = nil, failed: (@MainActor () -> Void)? = nil) -> Bool {
-        let daemon = pane.daemon
+        let daemon = pane.daemon, previous = split == nil ? nil : pane.workspace?.pendingCreate
         let pending: AgentTabPending
         do {
             pending = try open(in: pane.pane.handle, of: daemon, session: session, seed: seed, newTab: newTab,
-                               spare: spare, linked: linked, host: host, split: split, around: around)
+                               spare: spare, linked: linked, host: host, split: split, around: around, sizing: sizing, after: previous)
         } catch {
             pane.services.registry.refuse((error as? AgentTabRefusal)?.message ?? RefusalStrings.agentTabCreateFailed)
             return false
@@ -170,26 +173,23 @@ extension AgentTabStore {
             pane.pendingDock.opened(pending.key)
             pane.apply(pane.snapshot())
         }
-        pane.services.registry.track(Task {
+        let work: ActionWork = Task {
             do {
                 let created = try await pending.value()
                 content?.expectFocus(on: created.surface, generation: intent)
                 if hidden { pane.pendingDock.created(pending.key, as: created.key) }
-                // A remote store can answer before its tree lists the provisional tab (no selection took): select the store's now (cx-k21v).
-                if select, !hidden, !daemon.isLocal, pane.stripModel.selectedID?.rawValue != created.key {
-                    pane.selectWhenReported(surface: created.surface)
-                }
-                then?(created.key)
-                return nil
+                if select, !hidden, !daemon.isLocal, pane.stripModel.selectedID?.rawValue != created.key { pane.selectWhenReported(surface: created.surface) }
+                then?(created.key); return nil
             } catch {
-                // A chat bound for a dock that never came: the pane stops waiting for it (cx-ihyx2).
                 if hidden { pane.dockFinished(pending.key) }
                 failed?()
-                guard !(error is CancellationError) else { return nil } // the person closed it first
+                guard !(error is CancellationError) else { return nil }
                 daemon.logger.error("new-conversation-tab (agent) failed: \(String(describing: error), privacy: .public)")
                 return "\(RefusalStrings.agentTabCreateFailed)"
             }
-        })
+        }
+        if split != nil { pane.workspace?.pendingCreate = work }
+        pane.services.registry.track(work)
         return true
     }
 
@@ -222,9 +222,9 @@ extension AgentTabStore {
         if let value = remoteStarts.removeValue(forKey: scoped) { remoteStarts[realKey] = value }
         if let value = pendingTurns.removeValue(forKey: scoped) { pendingTurns[realKey] = value }
         if let value = wakeStates.removeValue(forKey: scoped) { wakeStates[realKey] = value }
-        if linkedSessions.remove(scoped) != nil { linkedSessions.insert(realKey) }
+        if linkedSessions.remove(scoped) != nil { linkedSessions.insert(realKey) }; frontedChats.rekey(scoped, to: realKey) // cmux#73990
         adoptions = adoptions.mapValues { $0 == scoped.relaunchKeyCandidates[0] ? realKey.relaunchKeyCandidates[0] : $0 }
-        if let store = tabStores.removeValue(forKey: scoped) { tabStores[realKey] = store }
+        if let store = tabStores.removeValue(forKey: scoped) { tabStores[realKey] = store }; if let value = openedInPane.removeValue(forKey: scoped) { openedInPane[realKey] = value }
         if checkpointFocusTab == key { checkpointFocusTab = real }
         // The provisional alias goes once the tree settles: live callbacks then name the store tab (conversion, project reads).
         if let view = views[realKey] { wire(view.model, key: real, machine: scoped.machine); followBound(realKey) }
@@ -238,7 +238,7 @@ extension AgentTabStore {
         standaloneViews.remove(spare)
         (views[key], spare.model.allowsTabConversion) = (spare, true)
         wire(spare.model, key: key.key, machine: key.machine)
-        spare.adoptNewTab(page)
+        spare.adoptNewTab(page) // the tab's New Tab context only: it adopts no chat (ask-acaf57cddd); a chat opens by its own bind (track's followBound)
     }
 
     /// Local tab `key`, which shows this Mac's chat `session`, adopts the prewarmed, connected `spare`:
@@ -394,7 +394,7 @@ extension AgentTabStore {
         linkedSessions.remove(tabKey(key, machine: machine))
         pendingTurns[scoped] = nil
         wakeStates[scoped] = nil
-        tabStores[scoped] = nil
+        tabStores[scoped] = nil; openedInPane[scoped] = nil
         unsentDrafts.set("", for: key, machine: scoped.machine)
         launchImages.drop(launchImages.slot(key, machine: scoped.machine))
         seenLive.remove(scoped)
@@ -412,7 +412,7 @@ extension AgentTabStore {
         for entry in tabStores.entries where entry.value === store {
             let scoped = entry.key
             if store.liveTreeLists(tab: scoped.key) == true {
-                seenLive.insert(scoped)
+                seenLive.insert(scoped); openedInPane[scoped] = nil // a pane lists it now
             } else if seenLive.contains(scoped) {
                 release(scoped.key, machine: scoped.machine)
             }
@@ -422,8 +422,8 @@ extension AgentTabStore {
         }
     }
 
-    /// Tab `scoped`'s page with no chat takes one another device binds to the tab (a phone's first send; AgentPaneView.adoptWhenBound).
-    func followBound(_ scoped: AgentTabKey) { if sessions[scoped] == nil { views[scoped]?.adoptWhenBound({ [weak self] in self?.record(for: scoped)?.record.session }, tab: scoped.key) { [weak self] in self?.sessions[scoped] = $0 } } }
+    /// Tab `scoped`'s page with no chat takes one another device binds to the tab (a phone's first send; AgentPaneView.adoptWhenBound), while the view is that tab's: a moved one (``idlePage(for:leaving:take:)``, the pool) adopted it in another tab (ask-acaf57cddd).
+    func followBound(_ scoped: AgentTabKey) { if sessions[scoped] == nil, let view = views[scoped] { view.adoptWhenBound({ [weak self, weak view] in guard let self, let view, views[resolvedKey(scoped)] === view else { return "" }; return record(for: scoped)?.record.session }, tab: scoped.key) { [weak self] in self?.sessions[scoped] = $0 } } }
 
     /// Follows tab `key` in `store`'s tree, so its view state goes when the tree drops it.
     func track(_ key: String, in store: DaemonStore, machine: String? = nil) {

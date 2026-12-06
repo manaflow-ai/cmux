@@ -97,29 +97,26 @@ nonisolated struct CloudMachineUpdateTarget: DaemonUpdateTarget {
         // No restart under a start bringing the machine up (prod, 2026-11-05: "cmux-tui connection closed: EOF"); mid-turn
         // updates stay. A refused daemon is never held: a start cannot connect to it, so it waits for this update.
         if daemon.level != .incompatible, await source.starting() { return .busy }
-        var outcome: DaemonUpdateOutcome
-        var answer: CloudMoveCLI.Answer?, pinned: String?
+        var ran = Ran(build: build.hash)
         do {
             var reply = try await source.update()
             // Too old to update in place: the Cloud API's exec installs the build instead, over the
             // build the CLI judged older only (none named: no build to hold it to, so not this way).
             if reply.errorCode == "machine_update_unsupported", let judged = reply.build, !judged.isEmpty,
-               let legacy = await source.legacy(build, judged) { (reply, pinned) = (legacy, legacy.build) }
-            answer = reply
-            outcome = Self.outcome(reply, machine: displayName)
+               let legacy = await source.legacy(build, judged) { (reply, ran.pinned) = (legacy, legacy.build) }
+            ran.answer = reply
         } catch DaemonError.timedOut {
             // The CLI ran past its deadline: how the update ended is unknown, so ask again later
             // (the machine then reports its build) rather than record a failure for this build.
-            outcome = .busy
+            ran.timedOut = true
         } catch {
-            outcome = .failed(reason: String(describing: error))
+            ran.error = String(describing: error)
         }
-        // A DEV build's tree pin is its tree's publishing commit, which the machine then reports.
-        if case .updated(let reported?) = outcome, !build.sameCommit(reported), reported != pinned {
-            outcome = .failed(reason: "the machine reports build \(reported) after the update, not \(build.hash)")
-        }
-        await source.reconnect(Self.mayHaveRestarted(answer))
-        return outcome
+        // A DEV build's tree pin is its tree's publishing commit, which the machine then reports: Rust holds
+        // the reported build to `build` or that pin, and says whether the daemon may have restarted.
+        let checked = Self.checked(ran, machine: displayName)
+        await source.reconnect(checked.restarted)
+        return checked.outcome
     }
 
     /// Whether the machine's daemon may have restarted (``CloudMoveCLI/Answer/mayHaveRestartedDaemon``); nil: no answer.
@@ -127,41 +124,35 @@ nonisolated struct CloudMachineUpdateTarget: DaemonUpdateTarget {
 
     /// The policy's outcome of one `link machine update` answer (cmux-tui `link/machine_update.rs`).
     static func outcome(_ answer: CloudMoveCLI.Answer, machine: String) -> DaemonUpdateOutcome {
-        // A newer build than this app's (or the same tree): not this app's to replace, and not
-        // "on this app's build" either. Not recorded, so the next launch asks again.
-        if answer.ok, answer.notOlder { return .handledElsewhere }
-        if answer.ok { return answer.updated ? .updated(build: answer.build) : .current }
-        let detail = answer.error ?? answer.errorCode ?? CloudMoveCLI.badAnswer
-        switch answer.errorCode {
-        // Another update of the machine runs, or its daemon did not answer: not now, nothing changed.
-        case "machine_update_busy", "machine_unreachable":
-            return .busy
-        // The CLI lost the machine before it read how the update ended: not recorded, so the
-        // policy asks again (the CLI says to run it again), and the machine then reports its build.
-        case "machine_update_unresolved":
-            return .busy
-        // The new build is installed but the old daemon outlived SIGTERM and SIGKILL: not
-        // recorded, so the policy asks again, and that run stops the daemon still on the replaced
-        // binary (cmux-tui `link/machine_update/apply.rs`). Never a toast for it.
-        case "machine_update_pending":
-            return .busy
-        // The machine's daemon runs someone's own build from another path (or a start's own update ran past its bound): not this app's to
-        // replace, and nothing failed. Nothing shows; the log keeps the reason, and the next launch (or start) asks again, so the queue
-        // moves on (the rule for this case, in the code since 2026-11-02: no failure toast).
-        case "machine_update_foreign_daemon", .some(CloudMoveCLI.machineUpdateAbandoned):
-            return .held(reason: detail)
-        // This app carries no pinned machine build (a dev build), or its download failed: nothing
-        // changed; not recorded, so a later connect or launch tries again.
-        case "machine_update_unavailable", "machine_update_download_failed":
-            return .needsBinary(target: cloudTarget)
-        // Too old to update in place: no failure and no notice; not asked again while it runs
-        // this build, whatever the app's build. Settings > Updates names it, with what still works.
-        case "machine_update_unsupported":
-            return .unsupported(reason: CloudMachineUpdateStrings.unsupported(machine))
-        case "machine_update_rolled_back":
-            return .rolledBack(reason: detail)
-        default:
-            return .failed(reason: detail)
+        checked(Ran(answer: answer), machine: machine).outcome
+    }
+
+    /// One update's run as Rust reads it (`moves::machine_update::Ran`).
+    struct Ran: Encodable { var answer: CloudMoveCLI.Answer?, timedOut = false, error: String?, build = "", pinned: String? }
+
+    /// Rust's outcome of `ran` (op `cloud_move_machine_update_outcome`): a newer build than this app's is
+    /// handled elsewhere, a busy, unreachable, unresolved or pending update asks again, a foreign daemon or an
+    /// abandoned run holds, a missing pinned build needs one, and an update that reports another build than
+    /// `build` (or its pin) failed. An FFI that does not answer: failed, and the daemon may have restarted.
+    static func checked(_ ran: Ran, machine: String) -> (outcome: DaemonUpdateOutcome, restarted: Bool) {
+        struct Outcome: Decodable { var kind: String, build: String?, reason: String?, target: String? }
+        struct Reply: Decodable { var outcome: Outcome, restarted: Bool }
+        guard let reply = CloudMoveCore().call("machine_update_outcome", ran, as: Reply.self) else {
+            return (.failed(reason: CloudMoveCLI.badAnswer), true)
         }
+        let reason = reply.outcome.reason ?? ""
+        let outcome: DaemonUpdateOutcome = switch reply.outcome.kind {
+        case "handledElsewhere": .handledElsewhere
+        case "updated": .updated(build: reply.outcome.build)
+        case "current": .current
+        case "busy": .busy
+        case "held": .held(reason: reason)
+        case "needsBinary": .needsBinary(target: reply.outcome.target ?? cloudTarget)
+        // Too old to update in place: no failure and no notice; Settings > Updates names it, with what still works.
+        case "unsupported": .unsupported(reason: CloudMachineUpdateStrings.unsupported(machine))
+        case "rolledBack": .rolledBack(reason: reason)
+        default: .failed(reason: reason)
+        }
+        return (outcome, reply.restarted)
     }
 }

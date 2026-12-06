@@ -44,6 +44,26 @@ import Testing
         #expect(body["platform"] as? String == "macos")
         #expect(body["signingKey"] as? String == identity.signingKey)
         #expect(body["agreementKey"] as? String == identity.agreementKey)
+        // No machine fields unless asked: an older hub never sees them from a caller that has none.
+        #expect(body["machineKey"] == nil && body["appId"] == nil)
+    }
+
+    /// Every build on a Mac registers with one `machineKey` (and its own bundle id), so the hub lists
+    /// NIGHTLY and DEV as one machine and retires only this install's renewal leftovers.
+    @Test func registrationSendsThisMacsMachineKeyAndAppId() async throws {
+        let identity = DeviceIdentity.software()
+        let hub = StubHub.routes(["POST /v1/devices": (200, #"{"device":{"id":"x","name":"Studio","machineId":"m1","appId":"com.example.nightly"}}"#)])
+        let key = DeviceIdentity.machineKey(platformUUID: "0a1b2c3d-0000-1111-2222-333344445555")
+        let device = try await makeClient(hub, identity: identity)
+            .registerDevice(name: "Studio", platform: .macos, machineKey: key, appId: "com.example.nightly")
+        #expect(device.machineId == "m1" && device.appId == "com.example.nightly")
+        let body = try #require(hub.requests.last?.jsonBody)
+        #expect(body["machineKey"] as? String == key)
+        #expect(body["appId"] as? String == "com.example.nightly")
+        // The key is a lowercase 64-hex digest, the same for any case of the UUID, never the UUID itself.
+        #expect(key.count == 64 && key.allSatisfy { "0123456789abcdef".contains($0) })
+        #expect(key == DeviceIdentity.machineKey(platformUUID: "0A1B2C3D-0000-1111-2222-333344445555"))
+        #expect(DeviceIdentity.machineKey.map { $0.count == 64 } ?? true)
         // The Mac it runs on, the same for every build: the hub reads an Always answer about this Mac across its device ids.
         #expect(body["machine"] as? String == DeviceMachine.current.id)
         #expect((body["machine"] as? String).map { $0.count == 64 && $0.allSatisfy(\.isHexDigit) && $0 == $0.lowercased() } ?? true)
@@ -89,7 +109,7 @@ import Testing
     @Test func everyEndpointHasItsMethodPathAndBody() async throws {
         let identity = DeviceIdentity.software()
         let device = #"{"device":{"id":"d2","name":"Phone"}}"#
-        let session = #"{"session":{"id":"s1","state":"pending","scope":"view"}}"#
+        let session = #"{"session":{"id":"s1","state":"pending","scope":"view","hubApproval":"requested"}}"#
         let hub = StubHub.routes([
             "GET /v1/devices": (200, #"{"devices":[{"id":"d2","name":"Phone","platform":"ios","online":false}]}"#),
             "PATCH /v1/devices/d2": (200, device),
@@ -114,7 +134,7 @@ import Testing
         #expect(try await client.setMacScreenShared(true).macScreenShared)
         #expect(try await client.permissions(host: "h1") == [HubPermission(viewerId: "d2", scope: .view)])
         #expect(try await client.setPermission(host: "h1", viewer: "d2", scope: .full).scope == .full)
-        #expect(try await client.requestSession(host: "h1", scope: .view) == HubSession(id: "s1", state: .pending, scope: .view))
+        #expect(try await client.requestSession(host: "h1", scope: .view) == HubSession(id: "s1", state: .pending, scope: .view, hubApproval: "requested"))
         #expect(try await client.decide(session: "s1", decision: .always, scope: .full).state == .approved)
         try await client.endSession("s1", reason: "user")
         #expect(try await client.sessionICE("s1") == [DeviceHubICEServer(urls: ["turn:cf.example:3478"], username: "u", credential: "c")])

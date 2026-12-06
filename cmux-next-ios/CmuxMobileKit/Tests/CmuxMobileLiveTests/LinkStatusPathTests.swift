@@ -17,41 +17,42 @@ import Testing
         var machine = LinkMachine(transport: .wireGuard, relayOnly: true)
         _ = machine.handle(.target(LinkMachine.Target(macID: "m", name: "Studio", isOnline: true)))
         _ = machine.handle(.dialSucceeded(generation: machine.generation, path: .direct))
-        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · WireGuard direct")
+        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · Built-in direct")
         _ = machine.handle(.linkUpdated(generation: machine.generation, path: .turn, rttMillis: 40))
-        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · WireGuard relay (TURN) · 40 ms")
+        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · Built-in relay (TURN) · 40 ms")
         // UDP blocked: TURN reached over TLS.
         _ = machine.handle(.linkUpdated(generation: machine.generation, path: .turnTLS, rttMillis: nil))
-        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · WireGuard relay (TURN over TLS) · 40 ms")
+        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · Built-in relay (TURN over TLS) · 40 ms")
         // Neither UDP nor the TURN host: cmux's WebSocket relay (PROTOCOL.md "WebSocket relay").
         _ = machine.handle(.linkUpdated(generation: machine.generation, path: .httpsRelay, rttMillis: nil))
-        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · WireGuard relay (cmux, HTTPS) · 40 ms")
-        // The header says nothing for a connected link, on cmux's relay as on any path (#53778).
-        #expect(machine.phase.statusLine(macName: "Studio") == nil)
+        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · Built-in relay (cmux, HTTPS) · 40 ms")
+        // The header says Connected on cmux's relay as on any path (11-22's line; #53778, which
+        // drops it for a connected link, is not on this tree).
+        #expect(machine.phase.statusLine(macName: "Studio") == "Connected")
         _ = machine.handle(.linkUpdated(generation: machine.generation, path: .noPath, rttMillis: nil))
-        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · WireGuard no path · 40 ms")
+        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · Built-in no path · 40 ms")
     }
 }
 
 /// verify/hybrid-link.md: the status line shows the WireGuard link's path and
-/// the WebRTC media session beside it ("WireGuard direct · video WebRTC (TURN)").
+/// the WebRTC media session beside it ("Built-in direct · video WebRTC (TURN)").
 @Suite struct LinkStatusMediaTests {
     @Test func theLineShowsTheMediaSessionBesideTheLink() {
         var machine = LinkMachine(transport: .wireGuard)
         _ = machine.handle(.target(LinkMachine.Target(macID: "m", name: "Studio", isOnline: true)))
         _ = machine.handle(.dialSucceeded(generation: machine.generation, path: .direct))
         _ = machine.handle(.linkUpdated(generation: machine.generation, path: .direct, rttMillis: 14))
-        #expect(machine.phase.diagnosticLine(macName: "Studio", media: machine.media) == "Connected · WireGuard direct · 14 ms")
+        #expect(machine.phase.diagnosticLine(macName: "Studio", media: machine.media) == "Connected · Built-in direct · 14 ms")
         _ = machine.handle(.mediaUpdated(generation: machine.generation, .up(.turn, rttMillis: 16)))
         #expect(machine.phase.diagnosticLine(macName: "Studio", media: machine.media)
-            == "Connected · WireGuard direct · video WebRTC (TURN) · 14 ms")
+            == "Connected · Built-in direct · video WebRTC (TURN) · 14 ms")
         _ = machine.handle(.mediaUpdated(generation: machine.generation, .up(.direct, rttMillis: 9)))
         #expect(machine.phase.diagnosticLine(macName: "Studio", media: machine.media)
-            == "Connected · WireGuard direct · video WebRTC (direct) · 14 ms")
+            == "Connected · Built-in direct · video WebRTC (direct) · 14 ms")
         // The session failed: video rides the tunnel.
         _ = machine.handle(.mediaUpdated(generation: machine.generation, .failed(reason: "ICE failed")))
         #expect(machine.phase.diagnosticLine(macName: "Studio", media: machine.media)
-            == "Connected · WireGuard direct · video in the tunnel · 14 ms")
+            == "Connected · Built-in direct · video on the link · 14 ms")
     }
 
     @Test func aStaleLinksMediaIsIgnoredAndARedialForgetsIt() {
@@ -75,22 +76,26 @@ import Testing
 /// handshakes), the first redial failed, and the machine waits out its
 /// backoff before the next one. The phone showed "Can't reach … over
 /// WireGuard" for every such wait, which reads as giving up while it was
-/// still retrying. Now every such wait is "Offline · Retry", held for the
-/// quiet bound by the banner slot (`LiveCoordinator.bannerHold`); only a Mac known
-/// to be offline shows at once.
+/// still retrying. A Mac the link was connected to says "Reconnecting".
 @Suite struct WaitingBannerTests {
     let offline = LinkController.reason(LinkError(code: "offline", message: ""))
     let timedOut = LinkController.reason(LinkError(code: "timeout", message: ""))
 
-    /// A lost link redialing says "Offline · Retry", held for the quiet bound (never "Reconnecting…").
-    @Test func aMacTheLinkWasConnectedToWaitsQuietlyThenSaysOffline() {
-        for attempt in [2, 9] {
-            let banner = LiveCoordinator.waitingBanner(
-                macName: "Studio", transport: .wireGuard, reason: timedOut, attempt: attempt, wasConnected: true,
-                relayAvailable: true)
-            #expect(banner == .connectionFailed)
-            #expect(banner.offersRetry)
-        }
+    @Test func aMacTheLinkWasConnectedToIsReconnecting() {
+        let banner = LiveCoordinator.waitingBanner(
+            macName: "Studio", transport: .wireGuard, reason: timedOut, attempt: 2, wasConnected: true,
+            relayAvailable: true)
+        #expect(banner == .reconnecting(to: "Studio"))
+    }
+
+    /// Still unreachable after the first redials (about half a minute): say
+    /// Offline with a retry action instead of spinning forever.
+    @Test func aMacStillUnreachableAfterTheFirstRedialsIsAFailure() {
+        let late = LiveCoordinator.reconnectingAttempts + 1
+        let banner = LiveCoordinator.waitingBanner(
+            macName: "Studio", transport: .wireGuard, reason: timedOut, attempt: late, wasConnected: true,
+            relayAvailable: false)
+        #expect(banner == .connectionFailed)
     }
 
     @Test func aMacNeverReachedIsAFailure() {
@@ -147,23 +152,26 @@ import Testing
     @Test func normalStatusDoesNotExposeDiagnostics() {
         let secretError = "list-workspaces reply is not an object"
         let failed = LinkMachine.Phase.waiting(.webRTC, attempt: 2, reason: secretError, retryIn: .seconds(1))
-        #expect(failed.statusLine(macName: "Studio") == nil, "a redial says nothing")
+        #expect(failed.statusLine(macName: "Studio") == "Reconnecting…")
         #expect(failed.diagnosticLine(macName: "Studio")?.contains(secretError) == true)
         #expect(LinkMachine.Phase.macOffline.statusLine(macName: "Studio") == "Offline")
-        #expect(LinkMachine.Phase.connecting(.wireGuard, attempt: 1).statusLine(macName: "Studio") == nil)
+        #expect(LinkMachine.Phase.connecting(.wireGuard, attempt: 1).statusLine(macName: "Studio") == "Reconnecting…")
         let connected = LinkMachine.Phase.connected(.wireGuard, .turnTLS, rttMillis: 27)
-        #expect(connected.statusLine(macName: "Studio", media: .up(.turn, rttMillis: 12)) == nil, "connected says nothing")
+        #expect(connected.statusLine(macName: "Studio", media: .up(.turn, rttMillis: 12)) == "Connected")
         #expect(connected.diagnosticLine(macName: "Studio", media: .up(.turn, rttMillis: 12))
-                == "Connected · WireGuard relay (TURN over TLS) · video WebRTC (TURN) · 27 ms")
+                == "Connected · Built-in relay (TURN over TLS) · video WebRTC (TURN) · 27 ms")
     }
 
     #if os(iOS)
     @Test func offlineBannerOffersRetryWithoutEmbeddingAnInertActionInText() {
         #expect(ConnectionBannerState.connectionFailed.text == "Offline")
         #expect(ConnectionBannerState.connectionFailed.offersRetry)
-        // This iPhone offline: nothing to retry; the links redial when the network returns.
-        #expect(!ConnectionBannerState.offline.offersRetry)
+        #expect(ConnectionBannerState.offline.offersRetry)
         #expect(ConnectionBannerState.macOffline("Studio").offersRetry)
+        #expect(!ConnectionBannerState.connected.offersRetry)
+        // A first dial never connected, so it does not say "Reconnecting".
+        #expect(ConnectionBannerState.connecting(to: "Studio").text == "Connecting…")
+        #expect(ConnectionBannerState.reconnecting(to: "Studio").text == "Reconnecting…")
     }
     #endif
 }

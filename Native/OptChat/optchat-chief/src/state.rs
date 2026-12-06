@@ -464,6 +464,11 @@ pub struct SubRecord {
     /// local subagents count against the live cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<String>,
+    /// The acpmux daemon (its socket) its session was made on
+    /// (`AgentPort::daemon`): a host that later runs on another daemon of the
+    /// same Chief home does not find it there, and must not call it gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daemon: Option<String>,
     /// Its own sandbox key's public id (`vmk_...`, agent_keys.rs) until it is
     /// revoked; the key itself is never stored here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -905,7 +910,7 @@ impl HostState {
                     sub.report = None;
                     sub.report_run = None;
                     sub.stopped = false;
-                    sub.floor = *floor;
+                    sub.floor = sub.floor.max(*floor);
                 }
             }
         }
@@ -1499,6 +1504,15 @@ pub struct Untold {
     /// that saw its report has ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_ms: Option<u64>,
+    /// The host post waiting for the conversation owner to take it. Keeping
+    /// the key prevents a reconnect from posting the same report twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posted_key: Option<String>,
+    /// This report needs Chief judgment instead of a host-only post. This is
+    /// true for ask-floor work, failures, and reports that leave an open
+    /// question or decision.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requires_chief: bool,
 }
 
 /// A person message of the Chief conversation that waits for a reply

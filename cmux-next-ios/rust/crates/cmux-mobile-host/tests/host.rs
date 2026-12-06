@@ -70,26 +70,6 @@ fn fake_daemon(dir: &std::path::Path, browser_url: String) -> Arc<std::sync::Mut
                 while let Ok(Some(line)) = lines.next_line().await {
                     let request: serde_json::Value = serde_json::from_str(&line).unwrap();
                     recorded.lock().unwrap().push(request.clone());
-                    // A scripted terminal: an attach gets its vt-state (40x8, a prompt), then
-                    // `scripted` output lines, enough to scroll, then the socket stays open.
-                    if request["cmd"] == "attach-surface"
-                        && let Some(count) = request["scripted"].as_u64()
-                    {
-                        let answer = serde_json::json!({"id": request["id"], "ok": true, "data": {}});
-                        write.write_all(format!("{answer}\n").as_bytes()).await.unwrap();
-                        let surface = request["surface"].clone();
-                        let state = serde_json::json!({"event": "vt-state", "surface": surface, "cols": 40,
-                            "rows": 8, "data": b64(SCRIPTED_PROMPT)});
-                        write.write_all(format!("{state}\n").as_bytes()).await.unwrap();
-                        for i in 0..count {
-                            let data = b64(scripted_line(i).as_bytes());
-                            let event =
-                                serde_json::json!({"event": "output", "surface": surface, "data": data});
-                            write.write_all(format!("{event}\n").as_bytes()).await.unwrap();
-                            tokio::time::sleep(Duration::from_millis(5)).await;
-                        }
-                        continue;
-                    }
                     // A busy terminal: an attach streams output until the socket closes.
                     if request["cmd"] == "attach-surface" && request["busy"] == true {
                         let answer = serde_json::json!({"id": request["id"], "ok": true, "data": {}});
@@ -207,16 +187,6 @@ async fn fixture_with(fake: FakeOptions, pairing: bool) -> Fixture {
 
 /// `loaded`: whether the app already sent its (empty) `devices` list.
 async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixture {
-    fixture_viewport(fake, pairing, loaded, None).await
-}
-
-/// `viewport_sync`: the host's viewport sync gate (`ServiceConfig::viewport_sync`).
-async fn fixture_viewport(
-    fake: FakeOptions,
-    pairing: bool,
-    loaded: bool,
-    viewport_sync: Option<cmux_mobile_host::viewport_sync::SelectorConfig>,
-) -> Fixture {
     let server = FakeSignaling::start(fake).await;
     let sockets = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -248,7 +218,6 @@ async fn fixture_viewport(
             Some(fake_surface_source::launcher(Arc::clone(&surface_inputs))),
             4,
         ),
-        viewport_sync,
     };
     let mut services = services;
     let mac_id = uuid::Uuid::new_v4().to_string();
@@ -354,14 +323,9 @@ fn phone_rb(body: serde_json::Value) -> Bytes {
 }
 
 async fn drain(channel: &mut Channel) -> (Vec<u8>, String) {
-    drain_within(channel, Duration::from_secs(10)).await
-}
-
-/// `drain`, with a longer wait per message for replies that follow heavy disk work.
-async fn drain_within(channel: &mut Channel, wait: Duration) -> (Vec<u8>, String) {
     let mut bytes = Vec::new();
     loop {
-        match tokio::time::timeout(wait, channel.recv()).await.expect("in time") {
+        match tokio::time::timeout(Duration::from_secs(10), channel.recv()).await.expect("in time") {
             Some(ChannelEvent::Data(data)) => bytes.extend_from_slice(&data),
             Some(ChannelEvent::Closed(info)) => return (bytes, info.code),
             None => return (bytes, "none".into()),
@@ -500,10 +464,6 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
             "cloud-acpmux-v1",
             "needs-you-v1",
             "appearance-v1",
-            "pair-requests-v1",
-            "phone-frames-v1",
-            "tab-snapshots-v1",
-            "mailbox-send-v1",
             "browser-stream-v1",
             "browser-video-track-v1",
             "surface-stream-v1",
@@ -513,8 +473,8 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
 
     localhost_forward(link).await;
 
-    // daemon: allowed lines reach the socket, denied ones are answered locally,
-    // and responses stay whole lines in order.
+    // daemon: every line reaches the socket (T45: `new-tab` with a program and `run` were
+    // refused), and responses stay whole lines in order.
     let mut daemon = link.open("daemon", serde_json::json!({})).await.unwrap();
     daemon
         .send(Bytes::from_static(
@@ -530,8 +490,8 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     }
     answers.sort_by_key(|answer| answer["id"].as_i64());
     assert_eq!(answers[0]["data"]["cmd"], "identify");
-    assert_eq!(answers[1]["error_code"], "forbidden");
-    assert_eq!(answers[2]["error_code"], "forbidden");
+    assert_eq!(answers[1]["data"]["cmd"], "new-tab", "{answers:?}");
+    assert_eq!(answers[2]["data"]["cmd"], "run", "{answers:?}");
     assert_eq!(answers[3]["data"]["cmd"], "list-workspaces");
     let mut bad_session = link.open("daemon", serde_json::json!({"session": "../etc"})).await.unwrap();
     assert_eq!(drain(&mut bad_session).await.1, "bad_request");
@@ -542,7 +502,7 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         assert_eq!(drain(&mut owner).await.1, "bad_request", "{session}");
     }
 
-    // chief: scoped to the owner's agent conversations, both ways.
+    // chief: any conversation, both ways (T45: agent conversations only); identity stays the Mac's.
     let mut chief = link.open("chief", serde_json::json!({})).await.unwrap();
     chief
         .send(Bytes::from_static(
@@ -556,10 +516,10 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         seen.push(next_line(&mut chief, &mut chief_buffer).await);
     }
     let list = seen.iter().find(|v| v["id"] == "c1").expect("list reply");
-    assert_eq!(list["data"]["conversations"].as_array().unwrap().len(), 1);
-    assert_eq!(list["data"]["conversations"][0]["id"], "conv_CHIEF");
-    let refused = seen.iter().find(|v| v["id"] == "c2").expect("refusal");
-    assert_eq!(refused["error_code"], "forbidden");
+    assert_eq!(list["data"]["conversations"].as_array().unwrap().len(), 2);
+    assert_eq!(list["data"]["conversations"][1]["id"], "conv_REMOTE");
+    let snapshot = seen.iter().find(|v| v["id"] == "c2").expect("the other person's chat");
+    assert_eq!(snapshot["data"]["cmd"], "conversation-snapshot", "{snapshot}");
     chief
         .send(Bytes::from_static(
             b"{\"id\":\"c3\",\"cmd\":\"conversation-snapshot\",\"conversation\":\"conv_CHIEF\",\"tail\":1}\n{\"id\":\"c4\",\"cmd\":\"subscribe\"}\n{\"id\":\"c5\",\"cmd\":\"conversation-agent-token\",\"participant\":\"agent_mux\"}\n",
@@ -567,14 +527,14 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         .await
         .unwrap();
     let mut rest = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..6 {
         rest.push(next_line(&mut chief, &mut chief_buffer).await);
     }
     assert_eq!(rest.iter().find(|v| v["id"] == "c3").unwrap()["data"]["cmd"], "conversation-snapshot");
     assert_eq!(rest.iter().find(|v| v["id"] == "c5").unwrap()["error_code"], "forbidden");
     let events: Vec<_> = rest.iter().filter(|v| v.get("event").is_some()).collect();
-    assert_eq!(events.len(), 1, "{rest:?}");
-    assert_eq!(events[0]["conversation"], "conv_CHIEF");
+    let named: Vec<_> = events.iter().map(|event| event["conversation"].as_str()).collect();
+    assert_eq!(named, [Some("conv_REMOTE"), Some("conv_CHIEF"), None], "{rest:?}");
 
     // file
     let mut file = link
@@ -582,14 +542,15 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         .await
         .unwrap();
     assert_eq!(drain(&mut file).await, (b"# hello\n".to_vec(), "eof".into()));
+    // T45: a file outside the shared folders reads as the Mac app reads it (it was `forbidden`).
     let mut secret = link
         .open("file", serde_json::json!({"path": fixture.outside.join("secret").to_str().unwrap()}))
         .await
         .unwrap();
-    assert_eq!(drain(&mut secret).await, (Vec::new(), "forbidden".into()));
+    assert_eq!(drain(&mut secret).await, (b"nope".to_vec(), "eof".into()));
 
     // Preview metadata precedes the same raw contents; the legacy service above
-    // remains raw. Forbidden paths must not disclose even their file size.
+    // remains raw.
     let mut preview = link
         .open("file-preview", serde_json::json!({"path": fixture.root.join("notes.md").to_str().unwrap()}))
         .await
@@ -600,7 +561,8 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         .open("file-preview", serde_json::json!({"path": fixture.outside.join("secret").to_str().unwrap()}))
         .await
         .unwrap();
-    assert_eq!(drain(&mut secret_preview).await, (Vec::new(), "forbidden".into()));
+    assert_eq!(json_frame(secret_preview.recv().await), serde_json::json!({"size": 4}));
+    assert_eq!(drain(&mut secret_preview).await, (b"nope".to_vec(), "eof".into()));
     let empty_path = fixture.root.join("empty-preview.bin");
     std::fs::write(&empty_path, []).unwrap();
     let mut empty_preview =
@@ -675,12 +637,17 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     let path = std::path::PathBuf::from(reply["path"].as_str().unwrap());
     let root = std::fs::canonicalize(&fixture.root).unwrap();
     assert!(path.starts_with(root.join(".cmux/attachments")), "{path:?}");
-    // A folder that is no tab's and outside the roots: refused.
+    // T45: a folder that is no tab's and outside the roots takes it too (it was `forbidden`).
     let mut outside = link
         .open("upload", serde_json::json!({"name": "x", "size": 1, "cwd": fixture.outside.to_str().unwrap()}))
         .await
         .unwrap();
-    assert_eq!(drain(&mut outside).await.1, "forbidden");
+    outside.send(Bytes::from_static(b"x")).await.unwrap();
+    let (reply, code) = drain(&mut outside).await;
+    let path = serde_json::from_slice::<serde_json::Value>(&reply).unwrap()["path"]
+        .as_str()
+        .map(std::path::PathBuf::from);
+    assert!(code == "eof" && path.unwrap().starts_with(std::fs::canonicalize(&fixture.outside).unwrap()));
     // browser: hostd sends the hello, the phone reads the host's carrier.
     let tab = format!("s{}", kind as u8);
     let mut first =
@@ -692,20 +659,17 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     assert_eq!(rd.control(&mut first).await["body"]["url"], "https://example.com/");
     // Video shards flow.
     rd.datagram(&mut first).await;
-    // The phone's address bar: what the policy allows reaches the host (which
-    // answers rb.page); the rest is refused with a sentence, never sent on.
-    // Canonical, as hostd forwards a shared file at its resolved path.
+    // The phone's address bar (T45): any address reaches the host (which answers rb.page), as in
+    // the Mac's own tabs (unshared files, scripts, browser pages and app links were refused).
     let shared = file_url(&std::fs::canonicalize(fixture.root.join("shared page.html")).unwrap());
     let not_shared = file_url(&fixture.outside.join("secret"));
     for (url, refused) in [
-        (not_shared.as_str(), Some("This file isn't in a folder this Mac shares with your iPhone.")),
-        ("file:///etc/passwd", Some("This file isn't in a folder this Mac shares with your iPhone.")),
-        ("javascript:alert(1)", Some("Scripts can't run from your iPhone's address bar.")),
-        ("chrome://settings", Some("Browser settings and internal pages can't open from your iPhone.")),
-        (
-            "zoommtg://zoom.us/join",
-            Some("Links that open other apps on your Mac can't open from your iPhone."),
-        ),
+        ("no address", Some("This address can't be opened.")),
+        (not_shared.as_str(), None),
+        ("file:///etc/passwd", None),
+        ("javascript:alert(1)", None),
+        ("chrome://settings", None),
+        ("zoommtg://zoom.us/join", None),
         ("data:text/html,<h1>hi</h1>", None),
         (shared.as_str(), None),
         ("https://example.org/", None),
@@ -724,34 +688,27 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
             }
         }
     }
-    // A link inside the page follows the same rules: the host's page to an
-    // unshared file never reaches the phone, and the host goes back.
+    // A link inside the page goes where it goes (T45: an unshared page was taken back).
     first
         .send(phone_rb(serde_json::json!({"t": "rb.find", "query": format!("goto:{not_shared}"),
         "forward": true, "match_case": false, "next": false})))
         .await
         .unwrap();
     let body = rd.control(&mut first).await["body"].clone();
-    assert_eq!(body["t"], "rb.navigate.refused");
-    assert_eq!(body["url"], not_shared.as_str());
-    let body = rd.control(&mut first).await["body"].clone();
-    assert_eq!((body["t"].as_str(), body["url"].as_str()), (Some("rb.page"), Some("https://example.org/")));
+    assert_eq!((body["t"].as_str(), body["url"].as_str()), (Some("rb.page"), Some(not_shared.as_str())));
     // A second viewer of the same tab takes the host over, and the page stays.
     let mut second = link.open("browser", serde_json::json!({"tab": tab})).await.unwrap();
     let mut rd2 = RdReader::default();
     assert_eq!(rd2.control(&mut second).await["t"], "welcome");
     rd2.control(&mut second).await;
     rd2.control(&mut second).await;
-    assert_eq!(rd2.control(&mut second).await["body"]["url"], "https://example.org/");
+    assert_eq!(rd2.control(&mut second).await["body"]["url"], not_shared.as_str());
     assert_eq!(drain(&mut first).await.1, "replaced");
     assert_eq!(fixture.browser_launches.load(std::sync::atomic::Ordering::SeqCst), 1);
     second.close("eof", "").await;
-    let mut refused = link.open("browser", serde_json::json!({"tab": "x", "url": "file:///"})).await.unwrap();
-    assert_eq!(
-        close_reason(&mut refused).await,
-        ("forbidden".into(), "This file isn't in a folder this Mac shares with your iPhone.".into())
-    );
-    // A page one of the Mac's own browser tabs shows opens wherever it is.
+    let mut bad = link.open("browser", serde_json::json!({"tab": "x", "url": "no address"})).await.unwrap();
+    assert_eq!(close_reason(&mut bad).await, ("bad_request".into(), "This address can't be opened.".into()));
+    // A file page opens wherever it is.
     let mac_page = file_url(&fixture.outside.join("mac page.html"));
     let mut mac_tab = link.open("browser", serde_json::json!({"tab": "s9", "url": mac_page})).await.unwrap();
     let mut rd3 = RdReader::default();
@@ -764,6 +721,23 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     mac_tab.close("eof", "").await;
     let mut bad_tab = link.open("browser", serde_json::json!({"tab": "../x"})).await.unwrap();
     assert_eq!(drain(&mut bad_tab).await.1, "bad_request");
+
+    // T45: site-data and folders were `off` until the Mac app's switch said on. Unreported they
+    // are on and get past it: site-data to the app's read of the tab (no app: `unavailable`),
+    // folders to the link's proved key (this hostd pairs nobody: `unpaired`).
+    let args = serde_json::json!({"surface": "s9", "url": "https://example.org/", "trigger": "any"});
+    let mut site_data = link.open("site-data", args).await.unwrap();
+    assert_eq!(drain(&mut site_data).await, (Vec::new(), "unavailable".to_owned()));
+    for op in ["status", "list"] {
+        let args = serde_json::json!({"op": op, "path": "/"});
+        let mut folders = link.open("folders", args).await.unwrap();
+        assert_eq!(drain(&mut folders).await, (Vec::new(), "unpaired".to_owned()), "{op}");
+    }
+    // The person's own off on the Mac is respected (folders' is in `folders_tests`).
+    cmux_mobile_host::site_data::set_enabled(false);
+    let args = serde_json::json!({"surface": "s9", "url": "https://example.org/"});
+    let mut site_data = link.open("site-data", args).await.unwrap();
+    assert_eq!(drain(&mut site_data).await, (Vec::new(), "off".to_owned()));
 
     // default deny
     let mut shell = link.open("shell", serde_json::json!({})).await.unwrap();
@@ -1044,8 +1018,7 @@ async fn an_upload_past_the_old_100_mib_cap_is_saved_whole() {
         }
         sent += take as u64;
     }
-    // The host writes and syncs 100 MiB before it answers; a loaded CI runner can take well over 10 s.
-    let (reply, code) = drain_within(&mut upload, Duration::from_secs(90)).await;
+    let (reply, code) = drain(&mut upload).await;
     assert_eq!(code, "eof", "{}", String::from_utf8_lossy(&reply));
     assert_eq!(sent, size);
     let reply: serde_json::Value = serde_json::from_slice(&reply).unwrap();
@@ -1322,6 +1295,7 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
             approval_key: String::new(),
             kind: PeerKind::Mac,
             grants,
+            ..Default::default()
         }],
         denied: vec![],
     };
@@ -1913,7 +1887,6 @@ async fn device_traffic_reads_back_a_phones_bytes_over_the_link_socket() {
         activity: Arc::new(cmux_mobile_host::activity::Activity::memory()),
         links: Default::default(),
         build_space: None,
-        pairing: None,
     });
     let server = tokio::spawn(serve(path.clone(), dialer));
     for _ in 0..200 {
@@ -1978,656 +1951,4 @@ async fn device_traffic_reads_back_a_phones_bytes_over_the_link_socket() {
         assert!(text.lines().any(|line| line.starts_with("total")), "{text}");
     }
     server.abort();
-}
-
-// ---- Answering a pairing request from another paired device (src/pair_requests.rs) ----
-
-/// `auth` as `device` (not the fixture's phone), signed by its own identity key.
-async fn auth_device(
-    link: &cmux_mobile_link::Link,
-    fixture: &Fixture,
-    device: &str,
-    keys: &PhoneKeys,
-) -> Channel {
-    let mut channel = link.open("auth", open_auth_args(keys)).await.unwrap();
-    let challenge = json_frame(channel.recv().await);
-    let message = challenge_message(
-        &fixture.mac_id,
-        device,
-        challenge["challenge"].as_str().unwrap(),
-        &keys.identity_hex,
-        &keys.approval_hex,
-        "pair",
-    );
-    let signature = hex(keys.identity.sign(&ring::rand::SystemRandom::new(), &message).unwrap().as_ref());
-    channel.send(Bytes::from(serde_json::json!({"signature": signature}).to_string())).await.unwrap();
-    channel
-}
-
-/// One `pair-requests` request: its answer and the close code.
-async fn pair_requests(
-    link: &cmux_mobile_link::Link,
-    args: serde_json::Value,
-) -> (serde_json::Value, String) {
-    let mut channel = link.open("pair-requests", args).await.unwrap();
-    let (bytes, code) = drain(&mut channel).await;
-    (serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null), code)
-}
-
-/// Leo, 2026-11-22: "ok surely we dont need to be bottled this hard by a click". A probe phone of
-/// the same account waits for its pairing; the person's phone, already paired with this Mac,
-/// lists it and allows it over its own link, and the Mac pairs it with no gesture on the Mac. A
-/// device of another account never reaches the Mac, a token alone opens nothing, and an answer
-/// with nothing waiting says so.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_paired_device_of_the_same_account_approves_a_waiting_request() {
-    let fixture = fixture_with(FakeOptions::default(), true).await;
-    let trust = fixture.trust.as_ref().unwrap();
-    let base_url = fixture._server.base_url.clone();
-
-    // The person's phone, paired already.
-    let leo = phone_keys();
-    trust.send_replace(Some(trusting(&fixture, &leo)));
-    let leo_link = connect(&fixture, TransportKind::WireGuard).await.expect("dial").link;
-    let mut channel = auth(&leo_link, &fixture, &leo, &leo.identity, "pair").await;
-    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"ok": true}));
-
-    // Nothing waits yet.
-    let (answer, code) = pair_requests(&leo_link, serde_json::json!({"action": "list"})).await;
-    assert_eq!((answer, code.as_str()), (serde_json::json!({"requests": []}), "eof"));
-    let (_, code) = pair_requests(
-        &leo_link,
-        serde_json::json!({"action": "answer", "deviceId": "nobody", "fingerprint": "abcdef01", "allow": true}),
-    )
-    .await;
-    assert_eq!(code, "no_waiting_request");
-
-    // A probe phone of the same account asks to pair and waits.
-    let probe_id = uuid::Uuid::new_v4().to_string();
-    let probe_client = SignalingClient::connect(&base_url, "user:alice", "team", &probe_id).await.unwrap();
-    let probe_link = cmux_mobile_link::dial::connect(
-        &probe_client,
-        &fixture.mac_id,
-        TransportKind::WireGuard,
-        &options(),
-        LinkConfig::default(),
-    )
-    .await
-    .expect("dial")
-    .link;
-    // Before its own `auth` passed, the probe opens nothing, this service included.
-    let (_, code) = pair_requests(&probe_link, serde_json::json!({"action": "list"})).await;
-    assert_eq!(code, "unpaired");
-    let probe = phone_keys();
-    let mut probe_auth = auth_device(&probe_link, &fixture, &probe_id, &probe).await;
-    assert_eq!(json_frame(probe_auth.recv().await), serde_json::json!({"pending": true}));
-    assert!(matches!(
-        fixture.events.as_ref().unwrap().lock().await.recv().await,
-        Some(Event::PairRequest { phone_device_id, .. }) if phone_device_id == probe_id
-    ));
-
-    // The person's phone lists it with the fingerprint the Mac's prompt shows, and allows it.
-    let (answer, code) = pair_requests(&leo_link, serde_json::json!({"action": "list"})).await;
-    assert_eq!(code, "eof");
-    let listed = &answer["requests"][0];
-    assert_eq!(listed["deviceId"], probe_id.as_str());
-    assert_eq!(listed["kind"], "phone");
-    let fingerprint = listed["fingerprint"].as_str().unwrap().to_owned();
-    assert_eq!(fingerprint, cmux_mobile_host::pair_requests::fingerprint(&probe.approval_hex));
-    let (answer, code) = pair_requests(
-        &leo_link,
-        serde_json::json!({"action": "answer", "deviceId": probe_id, "fingerprint": &fingerprint[..8], "allow": true}),
-    )
-    .await;
-    assert_eq!((answer, code.as_str()), (serde_json::json!({"ok": true}), "eof"));
-    assert_eq!(
-        fixture.events.as_ref().unwrap().lock().await.recv().await,
-        Some(Event::PairAnswer {
-            phone_device_id: probe_id.clone(),
-            identity_key: probe.identity_hex.clone(),
-            approval_key: probe.approval_hex.clone(),
-            allow: true,
-            by_device_id: fixture.phone_id.clone(),
-        })
-    );
-    // The app approves it as the person's Allow would: the probe's waiting `auth` passes.
-    let mut both = trusting(&fixture, &leo);
-    both.devices.push(TrustedDevice {
-        id: probe_id.clone(),
-        identity_key: probe.identity_hex.clone(),
-        approval_key: probe.approval_hex.clone(),
-        ..Default::default()
-    });
-    trust.send_replace(Some(both));
-    assert_eq!(json_frame(probe_auth.recv().await), serde_json::json!({"ok": true}));
-
-    // Once answered, nothing waits: a second answer is a clear error.
-    let (_, code) = pair_requests(
-        &leo_link,
-        serde_json::json!({"action": "answer", "deviceId": probe_id, "fingerprint": fingerprint, "allow": true}),
-    )
-    .await;
-    assert_eq!(code, "no_waiting_request");
-
-    // A device of another account never gets a link to this Mac at all.
-    let mallory =
-        SignalingClient::connect(&base_url, "user:mallory", "team", &uuid::Uuid::new_v4().to_string())
-            .await
-            .unwrap();
-    let quick = DialOptions { timeout: Duration::from_secs(5), ..options() };
-    let refused = cmux_mobile_link::dial::connect(
-        &mallory,
-        &fixture.mac_id,
-        TransportKind::WireGuard,
-        &quick,
-        LinkConfig::default(),
-    )
-    .await;
-    assert!(refused.is_err(), "another account's device reached the Mac");
-}
-
-/// Every line the link socket answers to one request, until it ends.
-async fn link_socket_lines(path: &std::path::Path, request: serde_json::Value) -> Vec<serde_json::Value> {
-    let stream = tokio::net::UnixStream::connect(path).await.expect("link socket");
-    let (read, mut write) = stream.into_split();
-    write.write_all(format!("{request}\n").as_bytes()).await.unwrap();
-    let mut lines = BufReader::new(read).lines();
-    let mut out = Vec::new();
-    while let Ok(Ok(Some(line))) = tokio::time::timeout(Duration::from_secs(60), lines.next_line()).await {
-        out.push(serde_json::from_str(&line).unwrap_or_else(|_| panic!("not JSON: {line}")));
-    }
-    out
-}
-
-/// `cmux mobile pair-requests` end to end: another Mac of the same account, paired here as a
-/// machine, reaches this Mac through its own hostd's link socket (link_socket.rs, as `cmux machine
-/// NAME doctor` does), lists the probe phone waiting to pair and allows it; with `closeLine` each
-/// refusal comes back as a last `{"error":CODE}` line (not a bare end). Without Control the
-/// machine opens nothing; with CMUX_PAIR_REQUESTS_CLI naming a cmux-tui binary, the CLI's own
-/// `mobile pair-requests list|allow` drive the same socket.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_paired_mac_lists_and_allows_a_waiting_request_over_its_link_socket() {
-    use cmux_mobile_host::auth::{TokenSource, Tokens};
-    use cmux_mobile_host::link_socket::{Dialer, serve, socket_path};
-    use cmux_mobile_host::peer::{Grant, PeerKind};
-    let fixture = fixture_with(FakeOptions::default(), true).await;
-    let trust = fixture.trust.as_ref().unwrap();
-    let base_url = fixture._server.base_url.clone();
-
-    // The other Mac: its own hostd's dialer, paired here as a Mac.
-    let studio_id = uuid::Uuid::new_v4().to_string();
-    let studio_identity = MacIdentity::generate().unwrap();
-    let studio_key = studio_identity.public_key().to_owned();
-    let granting = |grants: Vec<Grant>| DeviceTrust {
-        devices: vec![TrustedDevice {
-            id: studio_id.clone(),
-            identity_key: studio_key.clone(),
-            approval_key: String::new(),
-            kind: PeerKind::Mac,
-            grants,
-        }],
-        denied: vec![],
-    };
-    trust.send_replace(Some(granting(vec![Grant::View])));
-    let signaling = SignalingClient::connect(&base_url, "user:alice", "team", &studio_id).await.unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let daemon_socket = dir.path().join("studio.sock");
-    let path = socket_path(&daemon_socket);
-    let dialer = Arc::new(Dialer {
-        device_id: studio_id.clone(),
-        device_name: "Studio".into(),
-        base_url: "http://127.0.0.1:9".into(),
-        tokens: Arc::new(Tokens::new(TokenSource::Access("unused".into()))),
-        ice: IceSource::Fixed(Vec::new()),
-        signaling: tokio::sync::watch::channel(Some(signaling)).1,
-        identity: tokio::sync::watch::channel(Some(studio_identity)).1,
-        activity: Arc::new(cmux_mobile_host::activity::Activity::memory()),
-        links: Default::default(),
-        build_space: None,
-        pairing: None,
-    });
-    let server = tokio::spawn(serve(path.clone(), dialer));
-    for _ in 0..200 {
-        if path.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let open = |args: serde_json::Value| {
-        serde_json::json!({"op": "open", "peer": fixture.mac_id, "service": "pair-requests",
-                           "args": args, "closeLine": true})
-    };
-
-    // Paired with View only: refused, and the code reaches the socket.
-    let lines = link_socket_lines(&path, open(serde_json::json!({"action": "list"}))).await;
-    assert_eq!(lines.first().map(|l| l["ok"].clone()), Some(serde_json::json!(true)), "{lines:?}");
-    assert_eq!(lines.last().unwrap()["error"], "not_granted", "{lines:?}");
-
-    // With Control: nothing waits yet, and an answer says so.
-    trust.send_replace(Some(granting(vec![Grant::View, Grant::Control])));
-    let lines = link_socket_lines(&path, open(serde_json::json!({"action": "list"}))).await;
-    assert_eq!(lines.get(1), Some(&serde_json::json!({"requests": []})), "{lines:?}");
-    assert_eq!(lines.len(), 2, "a clean end adds no line: {lines:?}");
-    let lines = link_socket_lines(
-        &path,
-        open(serde_json::json!({"action": "answer", "deviceId": "nobody", "fingerprint": "abcdef01", "allow": true})),
-    )
-    .await;
-    assert_eq!(lines.last().unwrap()["error"], "no_waiting_request", "{lines:?}");
-
-    // A probe phone of the same account asks to pair and waits.
-    let probe_id = uuid::Uuid::new_v4().to_string();
-    let probe_client = SignalingClient::connect(&base_url, "user:alice", "team", &probe_id).await.unwrap();
-    let probe_link = cmux_mobile_link::dial::connect(
-        &probe_client,
-        &fixture.mac_id,
-        TransportKind::WireGuard,
-        &options(),
-        LinkConfig::default(),
-    )
-    .await
-    .expect("dial")
-    .link;
-    let probe = phone_keys();
-    let mut probe_auth = auth_device(&probe_link, &fixture, &probe_id, &probe).await;
-    assert_eq!(json_frame(probe_auth.recv().await), serde_json::json!({"pending": true}));
-    assert!(matches!(
-        fixture.events.as_ref().unwrap().lock().await.recv().await,
-        Some(Event::PairRequest { phone_device_id, .. }) if phone_device_id == probe_id
-    ));
-    let fingerprint = cmux_mobile_host::pair_requests::fingerprint(&probe.approval_hex);
-
-    // A wrong key is refused by name.
-    let lines = link_socket_lines(
-        &path,
-        open(serde_json::json!({"action": "answer", "deviceId": probe_id, "fingerprint": "00000000", "allow": true})),
-    )
-    .await;
-    assert_eq!(lines.last().unwrap()["error"], "fingerprint_mismatch", "{lines:?}");
-
-    if let Some(cli) = std::env::var_os("CMUX_PAIR_REQUESTS_CLI") {
-        let run = |args: Vec<String>| {
-            let cli = cli.clone();
-            let daemon_socket = daemon_socket.clone();
-            async move {
-                let out = tokio::process::Command::new(&cli)
-                    .args(&args)
-                    .env("CMUX_TUI_SOCKET", &daemon_socket)
-                    .output()
-                    .await
-                    .expect("cmux mobile pair-requests");
-                let (stdout, stderr) = (
-                    String::from_utf8_lossy(&out.stdout).into_owned(),
-                    String::from_utf8_lossy(&out.stderr).into_owned(),
-                );
-                eprintln!("cmux {} (rc {:?}):\n{stdout}{stderr}", args.join(" "), out.status.code());
-                (out.status.code(), stdout, stderr)
-            }
-        };
-        let words = |text: String| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
-        let (rc, stdout, _) =
-            run(words(format!("mobile pair-requests list --mac {} --json", fixture.mac_id))).await;
-        assert_eq!(rc, Some(0));
-        let listed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
-        assert_eq!(listed["requests"][0]["deviceId"], probe_id.as_str());
-        let (rc, stdout, _) = run(words(format!("mobile pair-requests list --mac {}", fixture.mac_id))).await;
-        assert_eq!(rc, Some(0));
-        assert!(stdout.contains(&format!("allow {probe_id} --fingerprint {fingerprint}")), "{stdout}");
-        let (rc, _, stderr) = run(words(format!(
-            "mobile pair-requests allow {probe_id} --fingerprint 00000000 --mac {}",
-            fixture.mac_id
-        )))
-        .await;
-        assert_eq!(rc, Some(1));
-        assert!(stderr.contains("pair-requests list"), "the refusal names a next step: {stderr}");
-        let (rc, stdout, _) = run(words(format!(
-            "mobile pair-requests allow {probe_id} --fingerprint {} --mac {}",
-            &fingerprint[..8],
-            fixture.mac_id
-        )))
-        .await;
-        assert_eq!(rc, Some(0));
-        assert!(stdout.contains("allowed"), "{stdout}");
-    } else {
-        // The Mac's list shows the probe with the fingerprint its prompt shows; Studio allows it.
-        let lines = link_socket_lines(&path, open(serde_json::json!({"action": "list"}))).await;
-        assert_eq!(lines[1]["requests"][0]["deviceId"], probe_id.as_str(), "{lines:?}");
-        assert_eq!(lines[1]["requests"][0]["fingerprint"], fingerprint.as_str(), "{lines:?}");
-        let lines = link_socket_lines(
-            &path,
-            open(serde_json::json!({"action": "answer", "deviceId": probe_id,
-                                    "fingerprint": &fingerprint[..8], "allow": true})),
-        )
-        .await;
-        assert_eq!(lines.get(1), Some(&serde_json::json!({"ok": true})), "{lines:?}");
-    }
-    assert_eq!(
-        fixture.events.as_ref().unwrap().lock().await.recv().await,
-        Some(Event::PairAnswer {
-            phone_device_id: probe_id.clone(),
-            identity_key: probe.identity_hex.clone(),
-            approval_key: probe.approval_hex.clone(),
-            allow: true,
-            by_device_id: studio_id.clone(),
-        })
-    );
-    server.abort();
-}
-
-/// `cmux mobile pair-requests` with no `--mac`, on the Mac the request waits on: the owner-only
-/// link socket (`{"op":"pair-requests"}`, link_socket.rs) lists the waiting request and answers it
-/// as the app's Allow would, with no link and no remote peer involved. The fingerprint is still
-/// required and checked. With CMUX_PAIR_REQUESTS_CLI naming a cmux-tui binary, the CLI's own
-/// `mobile pair-requests list|allow` (no `--mac`) drive the same socket.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn this_mac_lists_and_allows_its_own_waiting_request_over_its_link_socket() {
-    use cmux_mobile_host::auth::{TokenSource, Tokens};
-    use cmux_mobile_host::link_socket::{Dialer, serve, socket_path};
-    use cmux_mobile_host::pair_requests::{WaitingRequest, fingerprint};
-    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let sink = Arc::clone(&events);
-    let pairing = Pairing::new(
-        "this-mac".into(),
-        tokio::sync::watch::channel(None).1,
-        Arc::new(move |event| sink.lock().unwrap().push(event)),
-    );
-    let waiting = Arc::clone(&pairing.waiting);
-    let probe = phone_keys();
-    let probe_id = uuid::Uuid::new_v4().to_string();
-    let _held = waiting.hold(WaitingRequest {
-        device_id: probe_id.clone(),
-        name: "Probe iPhone".into(),
-        kind: cmux_mobile_host::peer::PeerKind::Phone,
-        identity_key: probe.identity_hex.clone(),
-        approval_key: probe.approval_hex.clone(),
-        since: std::time::Instant::now(),
-    });
-    let dir = tempfile::tempdir().unwrap();
-    let daemon_socket = dir.path().join("local.sock");
-    let path = socket_path(&daemon_socket);
-    let dialer = Arc::new(Dialer {
-        device_id: "this-mac".into(),
-        device_name: "This Mac".into(),
-        base_url: "http://127.0.0.1:9".into(),
-        tokens: Arc::new(Tokens::new(TokenSource::Access("unused".into()))),
-        ice: IceSource::Fixed(Vec::new()),
-        signaling: tokio::sync::watch::channel(None).1,
-        identity: tokio::sync::watch::channel(None).1,
-        activity: Arc::clone(&pairing.activity),
-        links: Default::default(),
-        build_space: None,
-        pairing: Some(pairing),
-    });
-    let server = tokio::spawn(serve(path.clone(), dialer));
-    for _ in 0..200 {
-        if path.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600, "the local path is owner-only");
-    }
-    let local = |args: serde_json::Value| serde_json::json!({"op": "pair-requests", "args": args});
-    let fingerprint = fingerprint(&probe.approval_hex);
-
-    let lines = link_socket_lines(&path, local(serde_json::json!({"action": "list"}))).await;
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert_eq!(lines[0]["requests"][0]["deviceId"], probe_id.as_str(), "{lines:?}");
-    assert_eq!(lines[0]["requests"][0]["fingerprint"], fingerprint.as_str(), "{lines:?}");
-    // A wrong key, or none, is refused as over a link.
-    let lines = link_socket_lines(
-        &path,
-        local(serde_json::json!({"action": "answer", "deviceId": probe_id, "fingerprint": "00000000", "allow": true})),
-    )
-    .await;
-    assert_eq!(lines[0]["error"], "fingerprint_mismatch", "{lines:?}");
-    let lines = link_socket_lines(
-        &path,
-        local(serde_json::json!({"action": "answer", "deviceId": probe_id, "allow": true})),
-    )
-    .await;
-    assert_eq!(lines[0]["error"], "bad_request", "{lines:?}");
-    assert!(events.lock().unwrap().is_empty());
-
-    if let Some(cli) = std::env::var_os("CMUX_PAIR_REQUESTS_CLI") {
-        let run = |args: &str| {
-            let out = std::process::Command::new(&cli)
-                .args(args.split_whitespace())
-                .env("CMUX_TUI_SOCKET", &daemon_socket)
-                .output()
-                .expect("cmux mobile pair-requests");
-            let (stdout, stderr) = (
-                String::from_utf8_lossy(&out.stdout).into_owned(),
-                String::from_utf8_lossy(&out.stderr).into_owned(),
-            );
-            eprintln!("cmux {args} (rc {:?}):\n{stdout}{stderr}", out.status.code());
-            (out.status.code(), stdout, stderr)
-        };
-        let (rc, stdout, _) = run("mobile pair-requests list");
-        assert_eq!(rc, Some(0));
-        assert!(stdout.contains(&format!("allow {probe_id} --fingerprint {fingerprint}\n")), "{stdout}");
-        let (rc, _, stderr) = run(&format!("mobile pair-requests allow {probe_id} --fingerprint 00000000"));
-        assert_eq!(rc, Some(1));
-        assert!(stderr.contains("cmux mobile pair-requests list"), "{stderr}");
-        let (rc, stdout, _) =
-            run(&format!("mobile pair-requests allow {probe_id} --fingerprint {}", &fingerprint[..8]));
-        assert_eq!(rc, Some(0));
-        assert!(stdout.contains("allowed"), "{stdout}");
-    } else {
-        let lines = link_socket_lines(
-            &path,
-            local(serde_json::json!({"action": "answer", "deviceId": probe_id,
-                                     "fingerprint": &fingerprint[..8], "allow": true})),
-        )
-        .await;
-        assert_eq!(lines, vec![serde_json::json!({"ok": true})]);
-    }
-    assert_eq!(
-        *events.lock().unwrap(),
-        vec![Event::PairAnswer {
-            phone_device_id: probe_id.clone(),
-            identity_key: probe.identity_hex.clone(),
-            approval_key: probe.approval_hex.clone(),
-            allow: true,
-            by_device_id: "this-mac".into(),
-        }]
-    );
-    server.abort();
-}
-
-/// The scripted terminal's first screen and its `i`th output batch (`fake_daemon`).
-const SCRIPTED_PROMPT: &[u8] = b"$ ";
-
-fn scripted_line(i: u64) -> String {
-    format!("line {i}\r\n")
-}
-
-fn b64(bytes: &[u8]) -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
-fn unb64(line: &serde_json::Value, field: &str) -> Vec<u8> {
-    use base64::Engine as _;
-    line[field]
-        .as_str()
-        .map_or_else(Vec::new, |data| base64::engine::general_purpose::STANDARD.decode(data).unwrap())
-}
-
-/// A screen's visible text, row by row (wide tails and blanks are "").
-fn screen_text(screen: &cmux_terminal_projection::sync::ScreenState) -> String {
-    (0..screen.rows)
-        .map(|row| screen.row(row).iter().map(|cell| cell.text.as_str()).collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn history_text(term: &cmux_terminal_projection::Terminal) -> String {
-    let rows =
-        term.history.iter().map(|row| row.cells.iter().map(|&cell| term.cell_text(cell)).collect::<String>());
-    rows.collect::<Vec<_>>().join("\n")
-}
-
-/// The phone's projection of one surface: `vt-state` resets it, `output` feeds it.
-struct PhoneScreen {
-    term: Option<cmux_terminal_projection::Terminal>,
-    outputs: usize,
-}
-
-impl PhoneScreen {
-    fn take(&mut self, line: &serde_json::Value) {
-        match line["event"].as_str() {
-            Some("vt-state") => {
-                let cols = line["cols"].as_u64().unwrap() as usize;
-                let rows = line["rows"].as_u64().unwrap() as usize;
-                let mut term = cmux_terminal_projection::Terminal::new(
-                    cols,
-                    rows,
-                    cmux_terminal_projection::DEFAULT_HISTORY_LIMIT,
-                );
-                for byte in unb64(line, "data").into_iter().chain(unb64(line, "pending")) {
-                    term.advance(byte);
-                }
-                self.term = Some(term);
-            }
-            Some("output") => {
-                self.outputs += 1;
-                let term = self.term.as_mut().expect("an output after the vt-state");
-                for byte in unb64(line, "data") {
-                    term.advance(byte);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// The screen and scrollback the scripted terminal ends on (the host's model of it).
-fn scripted_terminal(count: u64) -> cmux_terminal_projection::Terminal {
-    let mut term =
-        cmux_terminal_projection::Terminal::new(40, 8, cmux_terminal_projection::DEFAULT_HISTORY_LIMIT);
-    let script = (0..count).flat_map(|i| scripted_line(i).into_bytes());
-    for byte in SCRIPTED_PROMPT.iter().copied().chain(script) {
-        term.advance(byte);
-    }
-    term
-}
-
-const SCRIPTED: u64 = 30;
-
-fn scripted_attach() -> Bytes {
-    let attach = serde_json::json!({"id": 1, "cmd": "attach-surface", "surface": 7, "cols": 40, "rows": 8,
-        "scripted": SCRIPTED});
-    Bytes::from(format!("{attach}\n"))
-}
-
-/// Viewport sync end to end over WireGuard (the datagram path forced): the phone's projection,
-/// fed only `output`/`vt-state` lines from its wrapped receiver, ends on the host's screen,
-/// injected outputs carried it, and the rows that scrolled off reached its scrollback.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn viewport_sync_brings_the_phone_to_the_hosts_screen_over_wireguard() {
-    let selector = cmux_mobile_host::viewport_sync::SelectorConfig::datagram_first();
-    let fixture = fixture_viewport(FakeOptions::default(), false, true, Some(selector)).await;
-    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
-    assert!(connected.overlay.is_some(), "a WireGuard link rides an overlay");
-    let daemon =
-        connected.link.open("daemon", serde_json::json!({"pseq": true, "viewport_sync": 1})).await.unwrap();
-    let (sender, receiver) = daemon.split();
-    let mut phone =
-        cmux_mobile_link::viewport::PhoneViewport::new(connected.overlay.as_ref(), true).wrap(receiver);
-    sender.send(scripted_attach()).await.unwrap();
-    let expected = scripted_terminal(SCRIPTED);
-    let expected_screen = cmux_terminal_projection::sync::ScreenState::capture(&expected);
-    let mut screen = PhoneScreen { term: None, outputs: 0 };
-    let mut buffer = Vec::new();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    loop {
-        let shown = screen.term.as_ref().map(cmux_terminal_projection::sync::ScreenState::capture);
-        if let Some(shown) = &shown
-            && shown.cells == expected_screen.cells
-            && shown.cursor == expected_screen.cursor
-        {
-            break;
-        }
-        let event = tokio::time::timeout_at(deadline, phone.recv()).await;
-        let data = match event {
-            Ok(Some(ChannelEvent::Data(data))) => data,
-            other => {
-                let shown = shown.as_ref().map(screen_text).unwrap_or_default();
-                let expected = screen_text(&expected_screen);
-                panic!(
-                    "the phone never showed the host's screen: {other:?}\nshown:\n{shown}\nexpected:\n{expected}"
-                );
-            }
-        };
-        buffer.extend_from_slice(&data);
-        while let Some(newline) = buffer.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = buffer.drain(..=newline).collect();
-            let line: serde_json::Value = serde_json::from_slice(&line).unwrap();
-            let event = line["event"].as_str().unwrap_or_default();
-            assert!(!event.starts_with("viewport-"), "the wrapper swallows viewport lines: {line}");
-            screen.take(&line);
-        }
-    }
-    // On the datagram path the host forwards no output line: every one the phone fed came from
-    // the wrapper (its datagrams and the history lines).
-    assert!(screen.outputs > 0, "an injected output");
-    let history = history_text(screen.term.as_ref().unwrap());
-    assert!(history.contains("$ line 0") && history.contains("line 20"), "the scrolled rows: {history:?}");
-}
-
-/// Reads `daemon`'s lines until `count` outputs passed; every line read, in order.
-async fn read_outputs(daemon: &mut Channel, count: u64) -> Vec<serde_json::Value> {
-    let mut buffer = Vec::new();
-    let mut lines = Vec::new();
-    let mut outputs = 0;
-    while outputs < count {
-        let line = next_line(daemon, &mut buffer).await;
-        outputs += u64::from(line["event"] == "output");
-        lines.push(line);
-    }
-    lines
-}
-
-/// An old phone (no args) on a host with the gate on: the plain stream, unstamped, and no
-/// viewport line.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn viewport_sync_an_old_phone_gets_the_plain_stream() {
-    let selector = cmux_mobile_host::viewport_sync::SelectorConfig::datagram_first();
-    let fixture = fixture_viewport(FakeOptions::default(), false, true, Some(selector)).await;
-    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
-    let mut daemon = connected.link.open("daemon", serde_json::json!({})).await.unwrap();
-    daemon.send(scripted_attach()).await.unwrap();
-    let lines = read_outputs(&mut daemon, SCRIPTED).await;
-    assert!(
-        lines.iter().all(|line| !line["event"].as_str().unwrap_or_default().starts_with("viewport-")),
-        "{lines:?}"
-    );
-    assert!(lines.iter().all(|line| line.get("pseq").is_none()), "no pseq without the arg: {lines:?}");
-    let outputs: Vec<Vec<u8>> =
-        lines.iter().filter(|line| line["event"] == "output").map(|line| unb64(line, "data")).collect();
-    assert_eq!(outputs, (0..SCRIPTED).map(|i| scripted_line(i).into_bytes()).collect::<Vec<_>>());
-}
-
-/// A new phone (both args) on a host with the gate off: the plain stream, stamped.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn viewport_sync_off_on_the_host_gives_the_plain_stream() {
-    let fixture = fixture_viewport(FakeOptions::default(), false, true, None).await;
-    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
-    let mut daemon =
-        connected.link.open("daemon", serde_json::json!({"pseq": true, "viewport_sync": 1})).await.unwrap();
-    daemon.send(scripted_attach()).await.unwrap();
-    let lines = read_outputs(&mut daemon, SCRIPTED).await;
-    assert!(
-        lines.iter().all(|line| !line["event"].as_str().unwrap_or_default().starts_with("viewport-")),
-        "{lines:?}"
-    );
-    let outputs: Vec<&serde_json::Value> = lines.iter().filter(|line| line["event"] == "output").collect();
-    assert!(outputs.iter().all(|line| line["pseq"].is_u64()), "pseq with the arg: {outputs:?}");
-    let bytes: Vec<Vec<u8>> = outputs.iter().map(|line| unb64(line, "data")).collect();
-    assert_eq!(bytes, (0..SCRIPTED).map(|i| scripted_line(i).into_bytes()).collect::<Vec<_>>());
 }

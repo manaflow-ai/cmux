@@ -181,14 +181,77 @@ struct HomeWindowControlsTests {
     @Test(arguments: [1, 2, 3] as [CGFloat])
     func theChatButtonsCentreOnAHalfPointLine(_ scale: CGFloat) {
         let row = CGRect(x: 7, y: 700 - 25, width: 52, height: 15)
-        let frames = HomeChatColumnView.buttonFrames(height: 700, row: row, over: nil, scale: scale)
+        let frames = HomeChatColumnView.buttonFrames(height: 700, row: row, over: row, scale: scale)
         let pixel = 1 / scale
         #expect(abs(frames.chats.midY - row.midY) < pixel / 2 + 0.001, "Chats is off the lights' line by more than half a pixel")
         #expect(frames.chats.minY * scale == (frames.chats.minY * scale).rounded(), "Chats is off the pixel grid")
         #expect(frames.compose.minY == frames.chats.minY)
         #expect(frames.compose.minX - frames.chats.maxX == HomeChatColumnView.buttonGap)
-        #expect(frames.chats.minX == HomeChatColumnView.composeInset)
+        #expect(frames.chats.minX == row.maxX + HomeChatColumnView.buttonGap)
         if scale == 2 { #expect(frames.chats.midY == row.midY) }
+    }
+
+    /// Away from the lights (the chat right of the list) the buttons are centred in the header's
+    /// band, 11 pt from the top, not on the lights' line 6 pt from it (the person, 2026-11-26).
+    @Test func theChatButtonsCentreInTheBandAwayFromTheLights() {
+        let row = CGRect(x: 7, y: 700 - 25, width: 52, height: 15)
+        let frames = HomeChatColumnView.buttonFrames(height: 700, row: row, over: nil, scale: 2)
+        #expect(frames.chats.midY == 700 - HomeSidebarHeaderLayout.band / 2)
+        #expect(700 - frames.chats.maxY == (HomeSidebarHeaderLayout.band - HomeChatComposeButton.side) / 2)
+        #expect(frames.chats.minX == HomeChatColumnView.composeInset)
+    }
+
+    /// The chat under the column's buttons, counting its layouts.
+    final class CountingContent: NSView {
+        var layouts = 0
+        override func layout() {
+            super.layout()
+            layouts += 1
+        }
+    }
+
+    /// The lights moving over the column (a live window resize moves the main pane on every step) re-place Chats and
+    /// compose at once and lay out nothing else: the lights decide only where the buttons sit. The column laid out its
+    /// whole subtree there (the chat and its transcript), at the size it had before the panes took their new one, and the
+    /// pass then laid it out again: about 1.6 ms of a 21.7 ms window resize step (step-cost, 2026-12-02).
+    @Test func theLightsMovingRePlaceTheButtonsWithoutLayingOutTheChat() throws {
+        let win = Self.window()
+        defer { win.close() }
+        let content = CountingContent()
+        let column = HomeChatColumnView(content: content, compose: HomeChatComposeButton(label: "New Message"))
+        column.showsCompose = true
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        column.frame = NSRect(x: 320, y: 0, width: 680, height: 700)
+        root.addSubview(column)
+        win.contentView = root
+        column.layoutSubtreeIfNeeded()
+        #expect(column.chats.frame.minX == HomeChatColumnView.composeInset, "beside the list, Chats keeps its inset")
+        // The column moves under the lights with no resize of its own (the window's sidebar or a pane moved) while the
+        // chat waits for a layout of its own.
+        column.setFrameOrigin(.zero)
+        content.needsLayout = true
+        let before = content.layouts
+        column.updateWindowControlsAvoidance()
+        let lights = try Self.lights(in: column)
+        for button in [column.chats as NSView, column.compose] {
+            #expect(!button.frame.intersects(lights), "\(button) sits on the traffic lights")
+            #expect(button.frame.minX >= lights.maxX)
+            #expect(abs(button.frame.midY - lights.midY) <= 1, "\(button) is not on the lights' line")
+        }
+        #expect(content.layouts == before, "re-checking the lights laid out the chat \(content.layouts - before) times")
+
+        // A live resize step: the column takes a new size and the lights a new place in it in the same step, and the
+        // re-check runs before the column's own layout.
+        column.frame = NSRect(x: 0, y: -60, width: 640, height: 760)
+        let resized = content.layouts
+        column.updateWindowControlsAvoidance()
+        let moved = try Self.lights(in: column)
+        for button in [column.chats as NSView, column.compose] {
+            #expect(!button.frame.intersects(moved), "after the resize \(button) sits on the traffic lights")
+            #expect(button.frame.minX >= moved.maxX)
+            #expect(abs(button.frame.midY - moved.midY) <= 1, "after the resize \(button) is not on the lights' line")
+        }
+        #expect(content.layouts == resized, "re-checking the lights after a resize laid out the chat")
     }
 
     // MARK: The layout alone

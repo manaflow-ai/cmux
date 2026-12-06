@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileMarkdown
+import CmuxMobileModel
 import UIKit
 
 /// What a native transcript row is laid out for: its width, the text size and the
@@ -35,7 +36,7 @@ struct ChatNativeLayout: @unchecked Sendable {
         var frame: CGRect
         var fill: UIColor
         var radius: CGFloat
-        /// A 1 px border in the card level's line (`CmuxMobileContentSurface.line(.card)`).
+        /// A 0.5 pt border in the separator color at half opacity.
         var bordered = false
     }
 
@@ -66,8 +67,6 @@ struct ChatNativeLayout: @unchecked Sendable {
         var file: Int?
         /// The region is a disclosure ("collapsed" until opened).
         var isDisclosure = false
-        /// The identifier UI tests find the region by.
-        var identifier: String?
     }
 
     /// Text runs, SF symbols, boxes, separators and tap regions, positioned in the row.
@@ -426,7 +425,11 @@ enum ChatInlineText {
                 if intent.contains(.code) {
                     mono = true
                     attributes[.backgroundColor] = UIColor.cmuxMobileFill
-                    if link == nil, let path = MarkdownFilePath(text)?.url { link = path }
+                    if link == nil, let path = MarkdownFilePath(text)?.url {
+                        link = path
+                    } else if link == nil, let url = URL(string: text), CmuxLink(url: url) != nil {
+                        link = url
+                    }
                 }
             }
             var runFont = font
@@ -533,6 +536,40 @@ final class ChatNativeLayouts {
         let layout = ChatNativeLayout.make(row.kind, id: row.id, expanded: expanded, environment: environment)
         entries[row.id] = Entry(revision: revision, expanded: expanded, layout: layout)
         return layout
+    }
+
+    /// The layouts of `jobs`, made before this returns on every core at once: rows the list shows
+    /// in this frame (a jump to the newest turn puts two screens of them in at once, and one after
+    /// another on the main thread they took 50 ms of it, three frames).
+    func makeTogether(_ jobs: [Job]) {
+        guard let environment else { return }
+        let fresh = jobs.filter { !has($0.id, revision: $0.revision, expanded: $0.expanded) }
+        guard fresh.count > 1 else { return }
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        defer { ChatRowCost.add("together", "sync", CACurrentMediaTime() - start) }
+        #endif
+        let made = Together(count: fresh.count)
+        DispatchQueue.concurrentPerform(iterations: fresh.count) { index in
+            let job = fresh[index]
+            made.set(index, ChatNativeLayout.make(job.kind, id: job.id, expanded: job.expanded, environment: environment))
+        }
+        for (index, job) in fresh.enumerated() {
+            entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: made.layouts[index])
+        }
+        madeNow += fresh.count
+    }
+
+    /// The layouts `makeTogether` makes, each written once by the core that made it.
+    private final class Together: @unchecked Sendable {
+        private let lock = NSLock()
+        private(set) var layouts: [ChatNativeLayout?]
+        init(count: Int) { layouts = Array(repeating: nil, count: count) }
+        func set(_ index: Int, _ layout: ChatNativeLayout?) {
+            lock.lock()
+            layouts[index] = layout
+            lock.unlock()
+        }
     }
 
     /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).

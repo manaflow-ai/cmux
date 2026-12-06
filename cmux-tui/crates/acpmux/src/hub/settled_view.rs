@@ -26,7 +26,7 @@ pub(crate) const FILE: &str = "settled-view.json";
 /// Its layout; a view of another one is not read.
 pub(crate) const SCHEMA: u64 = 1;
 /// The most records a view holds: the pane's open page (`direct.ts` `sendAttach`).
-pub(crate) const MAX_RECORDS: usize = 400;
+pub(crate) const MAX_RECORDS: usize = 1000;
 
 /// The page shape a `settled` attach asked: the view is written for it, and answers only an
 /// attach that asks the same one.
@@ -287,6 +287,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "settled_view_tests.rs"]
 mod tests;

@@ -1,5 +1,5 @@
-// Leo 2026-10-29: "WHY THE FUCK ARE YOU STILL CLEARING MY FUCKING COMPOSER DRAFT WHEN I TYPE BEFORE
-// FUCKING LOADING IM ASSUMING MY PAST DRAFTS MAY ALSO GET FUCKED TOO". Text typed into the composer
+// Leo 2026-10-29: "Why are you still clearing my composer draft when I type before
+// loading im assuming my past drafts may also get stuck too". Text typed into the composer
 // before the chat finished loading (its session attached, acpmux's draft read, the handshake's
 // seed) survives the load, a saved draft survives the typing, an empty editor never clears a saved
 // draft while loading, and the person's own clear still clears.
@@ -7,12 +7,16 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
-import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import { hydratedDraft, mergedDraft, notifyDraftActionsChanged } from "../src/agent-session/acpmux/composerDraft";
 import { resetRestoredDraftsForTests } from "../src/agent-session/acpmux/chatSnapshot/restoredDraft";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { hydratedDraft, mergedDraft, notifyDraftActionsChanged } = await importWithDom(
+  () => import("../src/agent-session/acpmux/composerDraft"),
+);
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [

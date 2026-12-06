@@ -4,12 +4,14 @@
 export const SHARED_LINK_HEIGHT = 72;
 export const KEY_HEIGHT = 96;
 export const LIBRARY_HEIGHT = 72;
+export const VAULT_ENTRY_HEIGHT = 64;
 
 export function settingsCardSizes(element: HTMLElement): number {
   if (element.matches("main.content")) return 800;
   if (element.hasAttribute("data-shared-link")) return SHARED_LINK_HEIGHT;
   if (element.hasAttribute("data-key")) return KEY_HEIGHT;
   if (element.hasAttribute("data-library-entry")) return LIBRARY_HEIGHT;
+  if (element.hasAttribute("data-vault-entry")) return VAULT_ENTRY_HEIGHT;
   return 0;
 }
 
@@ -22,7 +24,9 @@ export function settingsCardSizes(element: HTMLElement): number {
 export function installCardRects(window: { HTMLElement: { prototype: HTMLElement } }): void {
   const original = window.HTMLElement.prototype.getBoundingClientRect;
   window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
-    const listed = this.classList.contains("rows") || this.matches('.rows > [data-index="0"]');
+    const listed =
+      this.classList.contains("rows") ||
+      this.matches('.rows > [data-index="0"], .rows > .card-busy > [data-index="0"]');
     const scroller = listed ? this.closest<HTMLElement>("main.content") : null;
     if (!scroller) return original.call(this);
     const top = -scroller.scrollTop;

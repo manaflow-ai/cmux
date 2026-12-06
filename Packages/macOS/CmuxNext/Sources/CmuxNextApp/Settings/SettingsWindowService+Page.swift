@@ -33,7 +33,15 @@ extension SettingsWindowService {
             // harness_placement: raw legacy preference; the web shares its fallback policy with the model picker.
             section("build") { _ in ["dev_build": .bool(DevTools.isEnabled), "harness_placement": .string(AgentPaneTunables.harnessPlacement.value.rawValue)] },
             section("rooms") { $0.rooms.map { ["rooms": .array($0.map(\.hostJSON))] } ?? ["rooms": .null] },
-            section("machines") { window in ["machines": .array(window.machines.map { window.services.peerAutoCloud.row(window.vmHostRow($0.machineHostJSON, id: $0.id), host: window.services.machines.sshSession($0.id)?.host.destination.host, socket: window.services.agentLanes.socketPath) })] },
+            // AutoCloud is gated behind labs.autoCloud until launch: off, no machine row carries its AutoCloud line.
+            section("machines") { window in
+                let autoCloud = window.services.settings?.snapshot.autoCloudLab == true
+                return ["machines": .array(window.machines.map {
+                    let row = window.vmHostRow($0.machineHostJSON, id: $0.id)
+                    guard autoCloud else { return row }
+                    return window.services.peerAutoCloud.row(row, host: window.services.machines.sshSession($0.id)?.host.destination.host, socket: window.services.agentLanes.socketPath)
+                })]
+            },
             // Settings > Devices (plans/cmux-next/add-device-DESIGN.md 2.4): every device, one remove.
             section("devices") { ["devices": (try? JSONValue.parse($0.services.devices.pageData(phones: $0.services.iphone.devicePhones))) ?? .null] },
             // This Mac's one-line join consent (labs.machineJoin): null unless joined.
@@ -181,9 +189,8 @@ extension SettingsWindowService {
     /// drawn while connected never execs (or wakes the machine) once it is not.
     func vmHostReach(_ id: String) -> Bool? {
         // Either link: CloudService.machineAPI execs on a legacy and a Worker machine.
-        guard let session = services.machines.session(id), session.machine.allows(.exec) else { return nil }
-        guard !services.machines.isFeatureDisabled(.cloud) else { return false }
-        if case .connected = session.daemon.store.connectionState { return true }
-        return false
+        guard let session = services.machines.session(id), session.allows(.exec) else { return nil }
+        guard !services.machines.isFeatureDisabled(.cloud), case .connected = session.daemon.store.connectionState else { return false }
+        return true
     }
 }

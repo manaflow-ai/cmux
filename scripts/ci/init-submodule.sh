@@ -42,7 +42,7 @@ if [[ "${1:-}" == --seed ]]; then seed=true; shift; fi
 path="${1:?usage: init-submodule.sh [--seed] PATH}"
 attempts="${INIT_SUBMODULE_ATTEMPTS:-3}"
 attempt_timeout="${INIT_SUBMODULE_ATTEMPT_TIMEOUT:-120}"
-read -r -a backoff <<< "${INIT_SUBMODULE_BACKOFF:-5 15}"
+read -r -a backoff < <(printf '%s\n' "${INIT_SUBMODULE_BACKOFF:-5 15}")
 
 cd "$(git rev-parse --show-toplevel)"
 
@@ -100,10 +100,10 @@ restore_gitdir() {
     # The origin is the one .gitmodules names, whatever the saving run had.
     [[ -z "$url" ]] || git --git-dir="$modules_dir" config remote.origin.url "$url"
     has_pin && cache_hit=true
-    echo "init-submodule: $path git directory from the cache in $(( $(date +%s) - t0 )) s ($(tail -1 <<<"$out"); pin present: $cache_hit)"
+    echo "init-submodule: $path git directory from the cache in $(( $(date +%s) - t0 )) s ($(tail -1 < <(printf '%s\n' "$out")); pin present: $cache_hit)"
   else
     rm -rf "$modules_dir"
-    echo "init-submodule: no cached $path git directory ($(tail -1 <<<"$out")); fetching from $url"
+    echo "init-submodule: no cached $path git directory ($(tail -1 < <(printf '%s\n' "$out"))); fetching from $url"
   fi
 }
 
@@ -135,7 +135,7 @@ while :; do
   started="$(date +%s)"
   status=0
   # The +-expansion keeps an empty array legal under set -u in bash 3.2.
-  ${timeout_cmd[@]+"${timeout_cmd[@]}"} git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
+  ${timeout_cmd[@]+"${timeout_cmd[@]}"} git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 \
     submodule update --init --depth 1 -- "$path" || status=$?
   if [[ "$status" -eq 0 ]]; then
     echo "init-submodule: $path at ${pin:0:12} in $(( $(date +%s) - started )) s (attempt $attempt)"

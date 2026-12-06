@@ -2,23 +2,20 @@ import type { AcpmuxRow } from "../model";
 import { type EventRecord, startsTurn, mergeEventRecords } from "./records";
 
 /// Records one older page asks for at most (`limit`), with OLDER_PAGE_BYTES.
-export const OLDER_PAGE_RECORDS = 2000;
+export const OLDER_PAGE_RECORDS = 4_000;
 
-/// The most held records a rebuild folds again (`rebuild`): a pane open on a busy chat holds every
-/// record streamed since it opened, and a lag read or a repaired turn refolded all of them.
-export const REBUILD_WINDOW = 5_000;
-/// How many records a chat left open keeps when it lets go of its oldest (`shedOlderHeld`): one older page's
-/// worth (`OLDER_PAGE_RECORDS`), so scrolling up past the cut reads one page to have them back. Kept at the
-/// rebuild's whole window (5,000) and shed at twice that, a chat left open held 5,000 to 10,000 records: in the
-/// god log 3,000 to 6,500 rows, against a 600-turn chat's 2,800 whole, and each streamed thought and tool call
-/// cost 1.5x to 1.8x that chat's (bench/transcript-replay.bench.ts, FIXTURE=god; Leo, 2026-11-12: "even if a
-/// chat is long, there should be no percievable difference").
-export const HELD_KEPT = OLDER_PAGE_RECORDS;
-/// How many records a chat left open holds before its oldest are let go (`shedOlderHeld`): twice what a cut
-/// keeps, so it sheds at most once per `HELD_KEPT` records, each time dropping what leaves in place (`dropHeldRun`).
+/// The most held records a rebuild folds again (`rebuild`).
+export const REBUILD_WINDOW = 10_000;
+/// How many records a chat left open keeps when it lets go of its oldest (`shedOlderHeld`).
+/// With Pretext removed and TanStack Virtual mounting only the visible DOM rows, holding 4,000-8,000
+/// records keeps dozens of full turns in memory so scrolling up and down does not evict and reload
+/// chunks of prompts.
+export const HELD_KEPT = 4_000;
+/// How many records a chat left open holds before its oldest are let go (`shedOlderHeld`).
 export const HELD_RECORDS = 2 * HELD_KEPT;
-/// How many more records a chat that could not shed past `HELD_RECORDS` takes before it tries again
-/// (`shedOlderHeld`): the try walks the newest `HELD_KEPT` records, so a refused one costs O(1) a record.
+/// How many records past a shed's count cut the rows on screen may hold back (`shedOlderHeld`, `setKeepFrom`).
+export const HELD_IN_VIEW = 3 * OLDER_PAGE_RECORDS;
+/// How many more records a chat that could not shed past `HELD_RECORDS` takes before it tries again.
 export const HELD_RETRY = HELD_KEPT / 4;
 
 /// A row a shed kept across its cut (direct.ts `splits`): a tool call's row (`callId`, `earlier` once its oldest
@@ -42,6 +39,7 @@ export const FOLD_TURN_KEYS = [
   "streamingAssistantMessageId",
   "streamingSegment",
   "assistantCut",
+  "personCut",
   "streamingActivity",
   "planRow",
   "progressRow",

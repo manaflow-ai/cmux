@@ -69,17 +69,21 @@ extension CloudHandlers {
         // to Cloud, so an agent's run, MCP or any socket run is refused here too, with why. The person's click in the app
         // (the page's gesture-gated `action.run`, the palette) runs them; Auto's own moves run Move to Cloud and Bring Back directly.
         let place = services.cloud.placeDriver ?? CloudPlaceDriver(place: services.cloud.place, host: services)
+        // AutoCloud is gated behind labs.autoCloud until launch: off, no chat is on Auto and no Auto pass runs.
+        place.place.autoAllowed = { [weak services] in services?.settings?.snapshot.autoCloudLab == true }
         if services.cloud.placeDriver == nil { services.cloud.placeDriver = place; place.start() }
         for id in [AppServices.placeSet, AppServices.prioritySet, AppServices.placeRetry, AppServices.placeEvacuate, AppServices.placeCancel, AppServices.placeEvacuateCancel, AppServices.placeBringBackAll] {
             let cancels = id == AppServices.placeCancel || id == AppServices.placeEvacuateCancel
-            // A cancel is never refused.
-            let allowed: @MainActor () -> String? = { nil }
-            bind(id, registry, reason: cancels ? allowed : reason) { invocation in
+            // A cancel is never refused; the rest only for why this chat cannot move now (`reason`), never an experiment switch (Leo, 2026-12-01: "this is not an experiment. dont do off by default").
+            let allowed: @MainActor () -> String? = { nil }, gated: @MainActor () -> String? = { reason() }, modes = { services.settings?.snapshot.placeModes ?? [] }
+            bind(id, registry, reason: cancels ? allowed : gated) { invocation in
                 guard !CloudMoveAsks.isAgent(invocation), !invocation.viaControlSocket else { throw ActionFailure(message: CloudMoveStrings.placeIsPersons) }
                 let tab = context.daemonTab(invocation)?.0.id, named = CloudPlaceDriver.named(invocation["sessions"]?.stringValue), row = CloudPlaceDriver.row(named)
                 switch id {
                 case AppServices.placeSet:
-                    guard let mode = invocation["mode"]?.stringValue, ["local", "cloud", "auto"].contains(mode) else { throw ActionFailure(message: "mode must be local, cloud or auto") }
+                    // AutoCloud is gated behind labs.autoCloud until launch: `auto` is offered only with the flag on.
+                    if invocation["mode"]?.stringValue == "auto", !modes().contains("auto") { throw ActionFailure(message: CloudPlaceDriver.autoCloudUnavailable) }
+                    guard let mode = invocation["mode"]?.stringValue, modes().contains(mode) else { throw ActionFailure(message: CloudMoveStrings.placeModeRefused(invocation["mode"]?.stringValue)) }
                     // A move refused at once fails in the chat's flow (with Retry) and answers the page with why.
                     if let refusal = place.setMode(mode, tab: tab, session: row, claims: CloudPlaceClaims(invocation)) { throw ActionFailure(message: refusal.message) }
                 case AppServices.prioritySet: if let refusal = place.setPriority(invocation["priority"]?.stringValue, tab: tab, session: row) { throw ActionFailure(message: refusal.message) }
@@ -276,16 +280,12 @@ extension AppServices: CloudPlaceHost {
                 })
     }
 
-    func placeOnTurnEnded(_ handler: @escaping @MainActor (String) -> Void) {
-        AgentTurnStateStore.shared.turnEndedObservers.append { session, _ in handler(session) }
-    }
+    func placeOnTurnEnded(_ handler: @escaping @MainActor (String) -> Void) { AgentTurnStateStore.shared.turnEndedObservers.append { session, _ in handler(session) } }
 
     /// The account, team and Cloud a new machine is made under now (as an Always grant is scoped, ``CloudMoveAsks``).
-    func placeIdentity() -> CloudPlaceIdentity? {
-        let auth = cloud.auth
-        guard auth.isSignedIn else { return nil }
-        return CloudPlaceIdentity(user: auth.user?.id, team: auth.teamID, cloud: auth.configuration.apiBaseURL.absoluteString)
-    }
+    func placeIdentity() -> CloudPlaceIdentity? { CloudPlaceIdentity(signedIn: cloud.auth) }
 
     func placeIdentityChangedReason() -> String { CloudMoveStrings.identityChanged }
+    func placeVerdict() async -> Data? { await QuitAgents.environment(self)?.hostPressure(deadline: .seconds(5)) } // timeout: one Auto pass's read; a slower daemon gives no verdict and the next tick asks again.
+    func placeShadow(_ line: String) { QuitAgents.environment(self).map { CloudPlaceShadowLog.appendDetached(line, home: $0.home) } }
 }

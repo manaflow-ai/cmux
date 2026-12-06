@@ -11,14 +11,8 @@ enum QuitAgents {
     /// build with `CMUX_NEXT_ACPMUX_ATTACH` gets that home's daemon instead, attached (never its own). Each ask searches paths and
     /// checks a signature on the calling thread: a path that runs for each key or frame asks nothing here (a bench's span shows each ask).
     static func environment(_ services: AppServices) -> AcpmuxEnvironment? {
-        BenchSpans.measure("agents.environment") { AcpmuxEnvironment.app(build: services.environment.build, mock: services.environment.showcase) }
-    }
-
-    /// Whether `environment` is attached to the daemon of `home`.
-    static func isAttached(_ environment: AcpmuxEnvironment?, to home: URL) -> Bool {
-        func canonical(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
-        guard let environment, environment.isAttached else { return false }
-        return canonical(environment.home) == canonical(home)
+        BenchSpans.measure("agents.environment") { AcpmuxEnvironment.app(build: services.environment.build, mock: services.environment.showcase)
+            .map { services.environment.secondCopy ? $0.forSecondCopy(build: services.environment.build) : $0 } }
     }
 
     /// The quit's view of one end: only proof is success (an ended

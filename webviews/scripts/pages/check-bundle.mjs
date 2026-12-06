@@ -33,8 +33,6 @@ const expectedPages = new Set([
   "chief-views",
   "cloud",
   "cloud-progress",
-  "coderouter",
-  "cookie-import",
   "debug-settings",
   "feed",
   "files",
@@ -46,7 +44,6 @@ const expectedPages = new Set([
   "home-channels",
   "icon-picker",
   "keybindings",
-  "machines",
   "onboarding",
   "passwords",
   "server-cards",
@@ -70,12 +67,6 @@ const hostStates = {
   "site-settings": siteSettings,
   "site-data": siteData,
   certificate: certificateChain,
-  "cookie-import": {
-    title: "Import sign-ins from Google Chrome",
-    importTitle: "Import…",
-    notNowTitle: "Not now",
-    neverTitle: "Never for Chrome",
-  },
 };
 try {
   for (const name of pages) {

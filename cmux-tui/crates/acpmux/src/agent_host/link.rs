@@ -239,6 +239,7 @@ pub struct Adopted {
     pub host_build: String,
     pub incarnation: String,
     pub harness_pid: Option<u32>,
+    pub harness_start: Option<u64>,
     pub last_h: u64,
     pub acked_h: u64,
     pub max_out_id: i64,
@@ -557,6 +558,18 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, _max: u16) -> 
     connect_inner(record, resume_after).await
 }
 
+/// A live harness's start time, read here (Linux), when its host still runs it.
+#[cfg(target_os = "linux")]
+fn live_harness_start<E>(harness_pid: Option<u32>, exited: &Option<E>) -> Option<u64> {
+    if exited.is_none() { harness_pid.and_then(crate::owner_exit::process_start) } else { None }
+}
+
+/// Elsewhere there is no process start time to read.
+#[cfg(not(target_os = "linux"))]
+fn live_harness_start<E>(_harness_pid: Option<u32>, _exited: &Option<E>) -> Option<u64> {
+    None
+}
+
 #[cfg(unix)]
 async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> Result<Connect> {
     let stream = UnixStream::connect(&record.socket)
@@ -579,6 +592,7 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
             host_build,
             incarnation,
             harness_pid,
+            harness_start,
             last_h,
             acked_h,
             max_out_id,
@@ -589,6 +603,9 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
             host_build,
             incarnation,
             harness_pid,
+            // Older hosts already stamp their harness with the session id. Capture the live
+            // start time here, before the attach can yield, and still require that stamp.
+            harness_start: harness_start.or_else(|| live_harness_start(harness_pid, &exited)),
             last_h,
             acked_h,
             max_out_id,
@@ -929,6 +946,6 @@ impl Link {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "link_launcher_tests.rs"]
 mod launcher_tests;
