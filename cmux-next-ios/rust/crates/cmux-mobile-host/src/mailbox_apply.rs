@@ -9,7 +9,7 @@
 //!   `session/prompt` with the reply id as its `promptId` (acpmux runs each
 //!   once);
 //! - chief: `conversation-list` through `ChiefPolicy` shows the conversation
-//!   in the phone's scope, then `conversation-op` `message.send`;
+//!   still there, then `conversation-op` `message.send`;
 //! - terminal: the notification is still in the ledger on that surface
 //!   (`list-notifications`), its poster asked for replies (`reply`), it is at
 //!   most [`TERMINAL_REPLY_AGE`] old, and the program that posted it (its
@@ -892,14 +892,13 @@ mod tests {
         // Chief: message.send of the phone's text.
         let line = serde_json::to_vec(&chief_line(&reply("chief", ActionKind::Text))).unwrap();
         let policy = ChiefPolicy::new();
-        // Unknown conversation: refused until the list put it in scope.
-        assert!(matches!(policy.evaluate(&line), Verdict::Refuse(_)));
+        // T45: any conversation, listed or not (the apply checks it is still there itself).
+        assert_eq!(policy.evaluate(&line), Verdict::Forward);
         let list = br#"{"id":"mailbox-list","cmd":"conversation-list"}"#;
         assert!(matches!(policy.evaluate(list), Verdict::Forward));
         let listed = json!({"id": "mailbox-list", "ok": true, "data": {"conversations": [{"id": "conv_A", "participants": [
             {"id": "user_local", "kind": "human"}, {"id": "agent_mux", "kind": "agent"}]}]}});
         assert!(policy.filter_reply(listed.to_string().as_bytes()).is_some());
-        assert!(matches!(policy.evaluate(&line), Verdict::Forward), "{:?}", policy.evaluate(&line));
         // Terminal: the ledger read, process-info and both sends pass the daemon policy.
         let daemon = DaemonPolicy::new("phone-1");
         for line in terminal_lines(7, "y", "/usr/bin/vim").into_iter().chain([

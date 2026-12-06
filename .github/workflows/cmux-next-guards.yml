@@ -1578,7 +1578,7 @@ jobs:
         run: python3 -I tests/test_ios_placeholder_bounds.py
 
   # spec-checks: the cheap cmux-tui spec and bindings checks (scripts/ci/spec_checks.py CHECKS: the spec inventory,
-  # the SDK schema, the public resource boundary, the generated wire layers, the phone lane allowlist and their
+  # the SDK schema, the public resource boundary, the generated wire layers, the app capability checks and their
   # checkers' tests). #56203 (dd19a6ecf137, 2026-11-27) added a control event in server code and merged with the spec
   # inventory red: cmux-tui-spec.yml's `inventory` job skips a feat-cmux-next pull request without `full-ci` (run
   # 45977048802), pr-pipeline.yml's linux job runs only on the full tier, and the land ran the affected tier, so the

@@ -964,7 +964,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // One tab at a time; a second request says so instead of doing nothing (full verify D8).
         if let pending = pendingTabTitle {
             tabsLog.info("tab request \(option.id, privacy: .public) while \(pending, privacy: .public) is opening")
-            show("Still opening \(pending). Try again once it's open.")
+            show(Self.stillOpening(pending))
             return nil
         }
         tabsLog.info("tab request \(option.id, privacy: .public) on \(self.macName, privacy: .public)")
@@ -978,8 +978,17 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return nil
     }
 
-    /// The new-tab option being created on the Mac ("New Claude Chat"), or nil.
-    public internal(set) var pendingTabTitle: String?
+    /// The new-tab option being created on the Mac ("New Claude Chat"), or nil. When it ends, opened
+    /// or refused, the "Still opening" toast a second request got while it waited is withdrawn: it
+    /// no longer holds, and a refused tab shows no toast (I37).
+    public internal(set) var pendingTabTitle: String? {
+        didSet {
+            if pendingTabTitle == nil, let oldValue, toastText == Self.stillOpening(oldValue) { clearNotice() }
+        }
+    }
+
+    /// The toast a request gets while `pending` opens: one tab at a time (full verify D8).
+    static func stillOpening(_ pending: String) -> String { "Still opening \(pending). Try again once it's open." }
     /// A tab the Mac just created and this phone made active: the screen leaves the
     /// grid for it, then clears this.
     public var openedTab: TabsKitTab.ID?
@@ -1816,7 +1825,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             return
         }
         if let pending = pendingTabTitle {
-            show("Still opening \(pending). Try again once it's open.")
+            show(Self.stillOpening(pending))
             return
         }
         let title = WorkspaceTabsSource.option(.browser).title

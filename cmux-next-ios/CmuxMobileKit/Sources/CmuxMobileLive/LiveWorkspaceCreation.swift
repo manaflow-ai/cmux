@@ -264,7 +264,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             throw WorkspaceCreationError(error.message)
         } catch {
             // The reply was lost: the line may have run. The workspace stays (never a second agent).
-            throw TerminalLaunchUncertain(message: AcpmuxSessionSource.message(error))
+            // Said inside "The task may have started on the Mac: …": the fragment.
+            throw TerminalLaunchUncertain(message: AcpmuxSessionSource.reason(error))
         }
     }
 
@@ -370,7 +371,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
                     if let made = tree.workspaces.first(where: { $0.tabs.contains { $0.id == opening } }) { return made }
                     throw WorkspaceCreationError("The new workspace didn't appear on the Mac")
                 } catch {
-                    throw WorkspaceCreationError("The task started on the Mac, but its workspace didn't show here: \(AcpmuxSessionSource.message(error)). Check its workspaces before starting it again.",
+                    throw WorkspaceCreationError("The task started on the Mac, but its workspace didn't show here: \(AcpmuxSessionSource.reason(error)). Check its workspaces before starting it again.",
                                                  isForPerson: true, mayHaveStarted: true)
                 }
             }
@@ -475,7 +476,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             harnesses = try await acpmux.request("_acpmux/harnesses", .object([:]), timeout: .seconds(15))
         } catch {
             _ = await modelsReply
-            throw WorkspaceCreationError(AcpmuxSessionSource.message(error))
+            // Not for the person as is: a refusal shows as "<Mac> said: …", a link failure not at all.
+            throw WorkspaceCreationError(AcpmuxSessionSource.reason(error))
         }
         let models = await modelsReply
         let catalog = AgentCatalog(harnesses: harnesses, models: models)
@@ -627,7 +629,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         } catch let error as AcpmuxConnection.RPCError where error.reason == "route.unavailable" {
             throw WorkspaceCreationError(Self.routeUnavailable(error.message), isForPerson: true)
         } catch {
-            throw WorkspaceCreationError(AcpmuxSessionSource.message(error))
+            // Not for the person as is: a refusal shows as "<Mac> said: …", a link failure not at all.
+            throw WorkspaceCreationError(AcpmuxSessionSource.reason(error))
         }
         guard let session = reply["sessionId"]?.stringValue, !session.isEmpty else {
             throw WorkspaceCreationError("The Mac didn't start the chat")
