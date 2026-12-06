@@ -730,7 +730,18 @@ public final class ConversationStore {
             while !Task.isCancelled {
                 guard let self else { return }
                 do {
-                    var page = try await self.backend.history(beforeSeq: nil, limit: self.pageSize)
+                    // A first load (not a reconnect's) takes the page the session read as it started, if
+                    // the backend has one: no round trip of its own.
+                    var opening: ConversationHistoryPage?
+                    if retained == nil, attempt == 0, let backend = self.backend as? any ConversationOpeningPageBackend {
+                        opening = await backend.takeOpeningPage(limit: self.pageSize)
+                    }
+                    var page: ConversationHistoryPage
+                    if let opening {
+                        page = opening
+                    } else {
+                        page = try await self.backend.history(beforeSeq: nil, limit: self.pageSize)
+                    }
                     try Task.checkCancellation()
                     var pages = [page]
                     // More than one page may have arrived while disconnected.
