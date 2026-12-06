@@ -13,9 +13,9 @@ import XCTest
 /// - at the largest accessibility text size the button still shows and pastes.
 /// No paste asks "Allow Paste" (the edit menu's Paste and the system Paste button are the
 /// person's own), and nothing reads the pasteboard when the step opens. The email step runs
-/// on the mock account, opened on its code step by `-cmux-mobile-email`; its check takes a few
-/// seconds (`CMUX_MOBILE_MOCK_AUTH_DELAY`) so the pasted code stays on screen to be read, and
-/// the mock refuses every code but 424242, so a pasted `FWT88N` verifies, fails and clears.
+/// on the mock account, opened on its code step by `-cmux-mobile-email`; its check takes 10 s
+/// (`CMUX_MOBILE_MOCK_AUTH_DELAY`) so the pasted code stays on screen to be read, and the mock
+/// refuses every code but 424242, so a pasted `FWT88N` verifies, fails and clears.
 final class CodePasteUITests: XCTestCase {
     private static let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
 
@@ -80,9 +80,9 @@ final class CodePasteUITests: XCTestCase {
         XCTAssertTrue(button.waitForExistence(timeout: 10), "the empty pairing boxes show a Paste button\n\(app.debugDescription)")
         shoot(app, "pairing-dark-01-empty")
         button.tap()
-        try assertNoPastePrompt(app)
         XCTAssertTrue(waitForValue(field, "ABCDEFGH"), "the Paste button fills the pairing boxes; value \(String(describing: field.value))")
         shoot(app, "pairing-dark-02-pasted")
+        try assertNoPastePrompt(app)
     }
 
     // MARK: Email step
@@ -98,11 +98,12 @@ final class CodePasteUITests: XCTestCase {
         shoot(app, "email-\(name)-01-empty")
 
         try holdAndPaste(app, field, shot: "email-\(name)-02-hold-menu")
-        try assertNoPastePrompt(app)
+        // Read while the check runs (the mock's delay); the prompt check takes 3 s, so it goes after.
         XCTAssertTrue(waitForValue(field, "FWT88N"), "a hold, then Paste, fills the boxes with the code; value \(String(describing: field.value))")
         shoot(app, "email-\(name)-03-pasted")
+        try assertNoPastePrompt(app)
         // A full code verifies at once: the mock refuses FWT88N, so the boxes clear.
-        XCTAssertTrue(waitForValue(field, "", timeout: 15), "the pasted code was verified (refused by the mock and cleared)")
+        XCTAssertTrue(waitForValue(field, "", timeout: 20), "the pasted code was verified (refused by the mock and cleared)")
         shoot(app, "email-\(name)-04-verified-refused")
     }
 
@@ -119,11 +120,11 @@ final class CodePasteUITests: XCTestCase {
         shoot(app, "button-\(name)-01-empty")
 
         button.tap()
-        try assertNoPastePrompt(app)
         XCTAssertTrue(waitForValue(field, "424242"), "the Paste button fills the boxes; value \(String(describing: field.value))")
         shoot(app, "button-\(name)-02-pasted")
+        try assertNoPastePrompt(app)
         // The mock's good code: the step verifies at once and signs in, closing the sheet.
-        XCTAssertTrue(app.staticTexts["Check your email"].waitForNonExistence(timeout: 20), "the pasted code signed in\n\(app.debugDescription)")
+        XCTAssertTrue(app.staticTexts["Check your email"].waitForNonExistence(timeout: 30), "the pasted code signed in\n\(app.debugDescription)")
         shoot(app, "button-\(name)-03-signed-in")
     }
 
@@ -135,7 +136,7 @@ final class CodePasteUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1"
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH_DELAY"] = "3"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH_DELAY"] = "10"
         app.launchArguments += ["-cmux-mobile-email", "lucas@cmux.com", "-cmux-mobile-no-restore"] + extra
         app.launch()
         XCTAssertTrue(app.staticTexts["Check your email"].waitForExistence(timeout: 30), "code step\n\(app.debugDescription)")

@@ -704,8 +704,8 @@ and code boxes would vanish:
    mono digits, 8 pt gaps, centered; an invisible `UITextField` laid over them with
    `.textContentType(.oneTimeCode)` drives them (Mail autofill works). Focused box: 2 pt `label`
    stroke. Paste (Aziz 2026-12-05): a hold on the boxes shows the system edit menu with Paste only;
-   under the empty boxes, 16 pt down, the system `PasteButton` (capsule, icon and title,
-   `surfaceRaised` fill, `label` text), which fades out once a character is in and keeps its
+   under the empty boxes, 16 pt down, the system paste control (`UIPasteControl`: capsule, icon
+   and title, `surfaceRaised` fill, `label` text), which fades out once a character is in and keeps its
    place. A pasted whole code ("Your code is FWT88N") replaces the boxes, and so does the
    keyboard's autofilled code; Command-V and VoiceOver's Edit rotor paste the same way. The pasteboard is read only on the person's Paste,
    never on appear, so iOS never asks "Allow Paste". Auto-submits on the 6th character, typed,

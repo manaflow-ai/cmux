@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 private let theme = CmuxMobileTheme.standard
 
@@ -243,11 +244,11 @@ final class CodeTextField: UITextField {
     override func closestPosition(to point: CGPoint) -> UITextPosition? { endOfDocument }
 }
 
-/// The system Paste button for code boxes (SwiftUI `PasteButton`), shown
-/// under them while they are empty. iOS draws it and grants the paste on its
-/// tap, so it shows no "Allow Paste" prompt; VoiceOver reads it as "Paste,
-/// button". It fades out once a character is in, keeping its place so nothing
-/// under it moves.
+/// The system Paste button for code boxes, shown under them while they are
+/// empty. iOS draws it (`UIPasteControl`) and grants the paste on its tap, so
+/// it shows no "Allow Paste" prompt and the pasteboard is read only then;
+/// VoiceOver reads it as "Paste, button". It fades out once a character is in,
+/// keeping its place so nothing under it moves.
 public struct CodePasteButton: View {
     @Binding var text: String
     let characters: CodeEntryCharacters
@@ -268,21 +269,82 @@ public struct CodePasteButton: View {
 
     public var body: some View {
         let code = $text, characters = characters, length = length
-        PasteButton(payloadType: String.self) { @Sendable strings in
-            guard let pasted = strings.first(where: { !$0.isEmpty }) else { return }
-            Task { @MainActor in
-                code.wrappedValue = characters.pasted(pasted, into: code.wrappedValue, length: length)
-            }
+        CodePasteControl(isShown: isShown) { pasted in
+            code.wrappedValue = characters.pasted(pasted, into: code.wrappedValue, length: length)
         }
-        .buttonBorderShape(.capsule)
-        .labelStyle(.titleAndIcon)
-        .tint(theme.colors.surfaceRaised.color)
-        .foregroundStyle(theme.colors.label)
-        .accessibilityIdentifier("codeBoxes.paste")
+        .fixedSize()
         .opacity(isShown ? 1 : 0)
         .allowsHitTesting(isShown)
         .accessibilityHidden(!isShown)
         .animation(theme.motion.snap.animation.unlessReduceMotion, value: isShown)
+    }
+}
+
+/// `UIPasteControl` in the boxes' colors: the `surfaceRaised` fill and `label`
+/// text. SwiftUI's `PasteButton` takes only a tint and draws white text on it,
+/// so on the light fill iOS darkened it to a gray that looked disabled.
+struct CodePasteControl: UIViewRepresentable {
+    let isShown: Bool
+    let onPaste: @MainActor (String) -> Void
+
+    func makeUIView(context: Context) -> CodePasteControlView { CodePasteControlView() }
+
+    func updateUIView(_ view: CodePasteControlView, context: Context) {
+        view.onPaste = onPaste
+        view.isUserInteractionEnabled = isShown
+        view.accessibilityElementsHidden = !isShown
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: CodePasteControlView, context: Context) -> CGSize? {
+        uiView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+    }
+}
+
+/// Hosts the paste control and takes its paste: plain text only, handed to
+/// ``onPaste`` on the main actor.
+@MainActor
+final class CodePasteControlView: UIView {
+    var onPaste: (@MainActor (String) -> Void)?
+    let control: UIPasteControl
+
+    init() {
+        let configuration = UIPasteControl.Configuration()
+        configuration.displayMode = .iconAndLabel
+        configuration.cornerStyle = .capsule
+        configuration.baseBackgroundColor = theme.colors.surfaceRaised.uiColor
+        configuration.baseForegroundColor = theme.colors.label.uiColor
+        control = UIPasteControl(configuration: configuration)
+        super.init(frame: .zero)
+        pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.plainText.identifier, UTType.utf8PlainText.identifier])
+        control.target = self
+        control.accessibilityIdentifier = "codeBoxes.paste"
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentHuggingPriority(.required, for: .vertical)
+        addSubview(control)
+        NSLayoutConstraint.activate([
+            control.leadingAnchor.constraint(equalTo: leadingAnchor),
+            control.trailingAnchor.constraint(equalTo: trailingAnchor),
+            control.topAnchor.constraint(equalTo: topAnchor),
+            control.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func paste(itemProviders: [NSItemProvider]) {
+        for provider in itemProviders where provider.canLoadObject(ofClass: NSString.self) {
+            _ = provider.loadObject(ofClass: NSString.self) { [weak self] object, _ in
+                guard let text = object as? String, !text.isEmpty else { return }
+                DispatchQueue.main.async { self?.onPaste?(text) }
+            }
+            return
+        }
+    }
+
+    override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool {
+        itemProviders.contains { $0.canLoadObject(ofClass: NSString.self) }
     }
 }
 #endif
