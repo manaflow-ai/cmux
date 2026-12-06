@@ -138,14 +138,32 @@ struct WebUpdatePointerTests {
         return WebUpdateKeys(json: try JSONSerialization.data(withJSONObject: file))
     }
 
-    @Test func aPointerWithoutItsRequiredMLDSASignatureIsRefused() throws {
+    // The two below need the op in the linked library: the package tests link the pinned cmux-app-ffi release,
+    // which has it once the release after this change is pinned (the Rust rule itself: cmux-signed-envelope's tests).
+    @Test(.enabled(if: WebUpdateKeys.libraryChecksPartners))
+    func aPointerWithoutItsRequiredMLDSASignatureIsRefused() throws {
         let keys = try Self.hybridKeys(required: true)
         #expect(throws: WebUpdateRefusal.unsigned) { try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge") }
     }
 
-    @Test func aPartnerNotYetRequiredStillTakesTheClassicalPointer() throws {
+    @Test(.enabled(if: WebUpdateKeys.libraryChecksPartners))
+    func aPartnerNotYetRequiredStillTakesTheClassicalPointer() throws {
         let keys = try Self.hybridKeys(required: false)
         let pointer = try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge")
         #expect(pointer.abi == 2)
+    }
+
+    @Test func aLibraryThatCannotCheckThePartnerRefusesAPointerWhoseKeyNamesOne() throws {
+        var keys = try Self.hybridKeys(required: false)
+        keys.checksPartners = false
+        #expect(keys.namesPartner)
+        #expect(throws: WebUpdateRefusal.unsigned) { try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge") }
+    }
+
+    @Test func aLibraryThatCannotCheckPartnersStillReadsAClassicalKeysFile() throws {
+        var keys = Self.keys
+        keys.checksPartners = false
+        #expect(!keys.namesPartner)
+        #expect(try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge").abi == 2)
     }
 }

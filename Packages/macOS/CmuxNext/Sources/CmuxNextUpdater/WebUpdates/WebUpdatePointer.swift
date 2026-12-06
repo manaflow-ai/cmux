@@ -89,12 +89,18 @@ nonisolated public struct WebUpdatePointer: Sendable, Equatable, Codable {
         guard signed else { throw .unsigned }
         // The hybrid rule (cmux-signed-envelope hybrid.rs): the ML-DSA-87 partner's signature, when
         // the keys file names one and it is required or the ratchet has armed, must check too.
-        guard let envelopeText = String(data: data, encoding: .utf8), let keysText = String(data: keys.json, encoding: .utf8)
-        else { throw .malformed("not a pointer envelope") }
-        var open: [String: Any] = ["envelope": envelopeText, "keys": keysText]
-        if let ratchet = keys.ratchet { open["ratchet"] = ratchet.path(percentEncoded: false) }
-        let opened = UpdaterRust.call("web_updates.open_envelope", open) as? [String: Any]
-        guard opened?["ok"] as? Bool == true else { throw WebUpdateRefusal(rust: opened?["refusal"]) }
+        // A library without the op (older than this Swift) cannot check a partner: with none named the
+        // classical result stands (the rule adds nothing), with one named the pointer is refused.
+        if keys.checksPartners {
+            guard let envelopeText = String(data: data, encoding: .utf8), let keysText = String(data: keys.json, encoding: .utf8)
+            else { throw .malformed("not a pointer envelope") }
+            var open: [String: Any] = ["envelope": envelopeText, "keys": keysText]
+            if let ratchet = keys.ratchet { open["ratchet"] = ratchet.path(percentEncoded: false) }
+            let opened = UpdaterRust.call(WebUpdateKeys.openOp, open) as? [String: Any]
+            guard opened?["ok"] as? Bool == true else { throw WebUpdateRefusal(rust: opened?["refusal"]) }
+        } else if keys.namesPartner {
+            throw .unsigned
+        }
         guard let text = String(data: payload, encoding: .utf8) else { throw .malformed("not a pointer payload") }
         let reply = UpdaterRust.call("web_updates.read_pointer", ["payload": text, "channel": channel]) as? [String: Any]
         guard let body = reply?["pointer"], let data = try? JSONSerialization.data(withJSONObject: body),
@@ -141,12 +147,21 @@ nonisolated public struct WebUpdateKeys: Sendable {
     var json: Data
     /// Where the one-way ML-DSA-87 ratchet is kept across launches; nil keeps it in memory.
     var ratchet: URL?
+    /// Whether a key names an ML-DSA-87 partner (`ml_dsa_87`).
+    var namesPartner: Bool
+    /// Whether the linked library checks the hybrid rule (``openOp``); a test sets it to stand for an older library.
+    var checksPartners = Self.libraryChecksPartners
+
+    static let openOp = "web_updates.open_envelope"
+    static let libraryChecksPartners = UpdaterRust.knows(openOp)
 
     /// The keys in `data`; an entry whose id is not the first 16 hex digits of its key's SHA-256
     /// is dropped.
     public init(json data: Data, ratchet: URL? = nil) {
         self.json = data
         self.ratchet = ratchet
+        let entries = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["keys"] as? [[String: Any]]
+        self.namesPartner = entries?.contains { entry in entry["ml_dsa_87"].map { !($0 is NSNull) } ?? false } ?? false
         nonisolated struct File: Decodable {
             nonisolated struct Key: Decodable { var id: String; var ed25519: String }
             var keys: [Key]
