@@ -69,6 +69,7 @@ mod run;
 mod settings;
 mod skew;
 mod space;
+pub(in crate::cli) mod timed_run;
 mod try_cmd;
 mod version;
 pub(super) mod wait;
@@ -869,11 +870,10 @@ pub(super) fn run_action(
     if !arguments.is_empty() {
         params.insert("args".into(), Value::Object(arguments));
     }
-    let wait = params.get("wait").and_then(Value::as_bool) == Some(true);
     Ok(AppCommand::Call {
         method: "action.run",
+        timeout: Some(timed_run::run_timeout(action, &params)),
         params: Value::Object(params),
-        timeout: Some(if wait { waiting_run_timeout(action) } else { READ_TIMEOUT }),
         pick: None,
     })
 }

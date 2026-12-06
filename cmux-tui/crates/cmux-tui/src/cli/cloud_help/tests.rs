@@ -159,7 +159,10 @@ fn verb_help_is_that_verb_only() {
 
 #[test]
 fn exec_usage_is_the_parse_error_text() {
-    assert_eq!(usage("exec").as_deref(), Some("cmux vm exec --target vm:VM_ID --command COMMAND"));
+    assert_eq!(
+        usage("exec").as_deref(),
+        Some("cmux vm exec --target vm:VM_ID --command COMMAND [--timeout-ms MS]")
+    );
 }
 
 /// `command` split as a shell would, for the single quotes the quick start uses.
@@ -455,10 +458,13 @@ fn short_verbs_answer_their_own_help() {
     assert!(verb_help("rm", false).unwrap().contains("[--yes]"));
     let exec = verb_help("exec", false).unwrap();
     assert!(
-        exec.starts_with("usage: cmux vm exec [NAME|ID] [--stdin|--no-stdin] -- COMMAND..."),
+        exec.starts_with(
+            "usage: cmux vm exec [NAME|ID] [--stdin|--no-stdin] [--timeout-ms MS] -- COMMAND..."
+        ),
         "{exec}"
     );
     assert!(exec.contains("cat f | cmux vm exec dev -- sh -c 'cat > f'"), "{exec}");
+    assert!(exec.contains("--timeout-ms MS gives it up to 300000"), "{exec}");
     let rename = verb_help("rename", false).unwrap();
     assert!(rename.starts_with("usage: cmux vm rename [NAME|ID] NEW_NAME"), "{rename}");
     assert!(verb_help("shutdown", false).unwrap().contains("`shutdown` is `pause`"));

@@ -76,25 +76,57 @@ pub(super) fn flag_name(key: &str) -> String {
 /// The argument names of the catalog action `action` (its id or CLI name); `None` when the
 /// catalog has no such action.
 pub(super) fn action_arguments(action: &str) -> Option<&'static Vec<String>> {
-    static ARGS: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
+    catalog_arguments().names.get(action)
+}
+
+/// The most milliseconds `action`'s `timeoutMs` argument takes (`cloud exec`: 300000), or None
+/// when the catalog gives it no such argument: how long a waiting run of it may last
+/// (app.rs `timed_run_timeout`, the app's `ActionRunLimit.timed`).
+pub(super) fn timeout_ms_max(action: &str) -> Option<u64> {
+    catalog_arguments().timeout_ms_max.get(action).copied()
+}
+
+/// Every action's argument names, and the bound of each `timeoutMs`, by id and CLI name: one
+/// parse of the catalog.
+struct CatalogArguments {
+    names: HashMap<String, Vec<String>>,
+    timeout_ms_max: HashMap<String, u64>,
+}
+
+fn catalog_arguments() -> &'static CatalogArguments {
+    static ARGS: OnceLock<CatalogArguments> = OnceLock::new();
     ARGS.get_or_init(|| {
         let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
-        let mut map = HashMap::new();
+        let mut names = HashMap::new();
+        let mut timeout_ms_max = HashMap::new();
         for action in doc.get("actions").and_then(Value::as_array).into_iter().flatten() {
-            let names: Vec<String> = action
-                .get("args")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
+            let args = action.get("args").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+            let listed: Vec<String> = args
+                .iter()
                 .filter_map(|arg| arg.get("name").and_then(Value::as_str).map(str::to_owned))
                 .collect();
+            let timed = args
+                .iter()
+                .find(|arg| arg.get("name").and_then(Value::as_str) == Some("timeoutMs"))
+                .and_then(|arg| arg.get("max").and_then(Value::as_u64));
             for key in ["id", "cli_name"].into_iter().filter_map(|key| action.get(key)?.as_str()) {
-                map.insert(key.to_owned(), names.clone());
+                names.insert(key.to_owned(), listed.clone());
+                if let Some(max) = timed {
+                    timeout_ms_max.insert(key.to_owned(), max);
+                }
             }
         }
-        map
+        CatalogArguments { names, timeout_ms_max }
     })
-    .get(action)
+}
+
+/// `timeoutMs` in `args` in any spelling the app takes (`timeout_ms`, `timeout-ms`,
+/// ControlRouter+Validation `foldedArgumentName`).
+pub(super) fn folded_arg<'a>(
+    args: &'a serde_json::Map<String, Value>,
+    name: &str,
+) -> Option<&'a Value> {
+    args.iter().find(|(key, _)| folded(key) == folded(name)).map(|(_, value)| value)
 }
 
 /// `cmux <noun> <verb> VALUE…` for an offered app action: the action's CLI name

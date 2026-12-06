@@ -36826,6 +36826,13 @@
           "kind" : "string",
           "name" : "command",
           "required" : true
+        },
+        {
+          "kind" : "int",
+          "max" : 300000,
+          "min" : 1,
+          "name" : "timeoutMs",
+          "required" : false
         }
       ],
       "cli" : "offered",
