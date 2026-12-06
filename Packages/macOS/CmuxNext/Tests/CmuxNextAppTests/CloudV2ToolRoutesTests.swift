@@ -89,7 +89,7 @@ struct CloudV2ToolRoutesTests {
         f.services.agentTabs.cloudTerminals.mark(f.surface, chat: (machine: f.local, key: "gone-chat"))
         let before = f.pane.tabs.count
         let refusal = f.services.registry.capturingRefusal { _ = f.services.registry.perform(ActionID(rawValue: id), invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: f.pane.id), origin: .user)) }
-        #expect(refusal == WorkspaceVerbStrings.machineNotConnected)
+        #expect(refusal == WorkspaceVerbStrings.cloudChatClosed)
         #expect(f.pane.tabs.count == before && f.opened.isEmpty)
     }
 

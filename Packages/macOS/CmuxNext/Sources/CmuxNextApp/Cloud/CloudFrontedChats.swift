@@ -220,7 +220,7 @@ extension CloudFrontedChats {
         makeProxyBoundPage(machine: id, url: url, profile: profile.engine, services: services) { [weak source] page in
             guard let source else { return page.close() }
             var handed = false
-            let opened = placeBrowser(in: held?.pane ?? source, besideChat: held == nil, split: held?.place.splitsDown.map { $0 ? .down : .right }, focusing: focus, services: services) { target, placed in
+            let opened = placeBrowser(in: held?.pane ?? source, besideChat: held == nil, split: held?.place.splitsDown.map { $0 ? SplitDirection.down : SplitDirection.right }, focusing: focus, services: services) { target, placed in
                 handed = true; localhost.expectPage(page, machine: id)
                 let made = target.newBrowserTab(url: url, engine: cef, adopting: page, background: placed != nil, profile: profile.wire, placementOwner: placed != nil) { placed?($0); held?.landed?() }
                 if !made { page.close() }; return made

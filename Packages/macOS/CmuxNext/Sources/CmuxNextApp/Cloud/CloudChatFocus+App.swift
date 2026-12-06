@@ -57,7 +57,7 @@ extension CloudFrontedChats {
         // a split of it, as from a terminal of this Mac (CloudToolPlace). A chat that is closed opens nothing and says
         // so: its machine tab never drops back to this Mac's shell.
         let child = shown.map { v2Chat(owning: $0, services: services) != nil } ?? false
-        if child, services.agentTabs.frontedChats.openToolOverride == nil, !offersCloudTools(target, services: services) { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true }
+        if child, services.agentTabs.frontedChats.openToolOverride == nil, !offersCloudTools(target, services: services) { services.registry.refuse(WorkspaceVerbStrings.cloudChatClosed); return true }
         let place = CloudToolPlace.resolve(fromChat: !child, splitDown: split.map { $0 == .down })
         return openOnCloud(kind, chat: target, in: controller, cwd: cwd, typing: typing, url: url, split: split, byPerson: invocation.isPersonsOwnRun, place: place, services: services)
     }
@@ -73,7 +73,7 @@ extension CloudFrontedChats {
     /// so the caller opens it beside the chat.
     static func placeHeldTerminal(ofChat key: String, services: AppServices, make: @escaping LinkOpener.Make) -> Bool {
         guard let held = services.agentTabs.cloudToolPlaces.take(chat: key, browser: false) else { return false }
-        return placeBrowser(in: held.pane, besideChat: false, split: held.place.splitsDown.map { $0 ? .down : .right }, focusing: .content, services: services) { target, placed in
+        return placeBrowser(in: held.pane, besideChat: false, split: held.place.splitsDown.map { $0 ? SplitDirection.down : SplitDirection.right }, focusing: .content, services: services) { target, placed in
             let made = make(target, placed)
             if made { held.landed?() }
             return made
