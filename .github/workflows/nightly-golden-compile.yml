@@ -61,8 +61,8 @@ jobs:
 
   compile:
     needs: carry
-    # A failed or skipped carry compiles (always()); only a carried verdict skips.
-    if: always() && github.repository == 'manaflow-ai/cmux' && needs.carry.outputs.carried != 'true'
+    # A failed or skipped carry compiles (!cancelled()); only a carried verdict skips.
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && needs.carry.outputs.carried != 'true' }}
     # A dispatch from another branch (proof of a fix to this workflow) queues apart, so it never supersedes the pending
     # feat-cmux-next compile; it records nothing (the last step below).
     concurrency:
