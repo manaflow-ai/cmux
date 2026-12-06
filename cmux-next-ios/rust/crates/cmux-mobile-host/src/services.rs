@@ -699,6 +699,59 @@ async fn chief(
 /// sends, long-running `wait-for` reads and close handling never wait on this timer.
 const SIDE_COMPLETION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The id of hostd's own `set-client-info` that marks a phone's or a machine's daemon
+/// connection as a remote device's lane ([`mark_remote`]).
+pub const REMOTE_MARK_ID: &str = "cmux-mobile-host-remote-mark";
+
+/// How long the daemon may take to answer the remote mark before the channel is refused.
+const REMOTE_MARK_WAIT: Duration = Duration::from_secs(10);
+
+/// Marks a phone's (or a machine peer's) daemon connection as a remote device's lane before any
+/// of its own lines: `set-client-info` with `remote: true` and the link's device id, answered
+/// before hostd writes the first phone line. The daemon judges whether a line may reach an
+/// incognito workspace when it reads the line (cmux-tui `incognito_remote.rs`) and runs
+/// `set-client-info` later, on the connection's queue, so the phone's own `set-client-info`
+/// (rewritten the same way by the lane's policy) can come too late, or never. The answer is
+/// hostd's, never the phone's. A refused or missing answer refuses the channel: without the mark
+/// the phone would see what the Mac keeps off remote devices.
+async fn mark_remote<R, W>(reader: &mut R, write: &mut W, device: &str, label: &str) -> Result<(), Refusal>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let unavailable = |why: &str| Refusal::new("unavailable", format!("cmux-tui session {label}: {why}"));
+    let mut request = serde_json::json!({
+        "cmd": "set-client-info",
+        "id": REMOTE_MARK_ID,
+        "remote": true,
+        "device_id": device,
+    })
+    .to_string();
+    request.push('\n');
+    write.write_all(request.as_bytes()).await.map_err(|e| unavailable(&e.to_string()))?;
+    timeout(REMOTE_MARK_WAIT, async {
+        loop {
+            let mut line = Vec::new();
+            match reader.read_until(b'\n', &mut line).await {
+                Ok(0) | Err(_) => return Err(unavailable("closed before it marked this connection remote")),
+                Ok(_) => {}
+            }
+            // Nothing else is asked on this connection yet; any other line is not the phone's.
+            let Ok(answer) = serde_json::from_slice::<Value>(&line) else { continue };
+            if answer.get("id").and_then(Value::as_str) != Some(REMOTE_MARK_ID) {
+                continue;
+            }
+            return if answer.get("ok").and_then(Value::as_bool) == Some(true) {
+                Ok(())
+            } else {
+                Err(unavailable("refused to mark this connection remote"))
+            };
+        }
+    })
+    .await
+    .map_err(|_| unavailable("did not answer the remote mark"))?
+}
+
 /// Splices one phone channel to a daemon socket. Responses and refusals
 /// reach the phone as whole lines, never interleaved.
 async fn splice(
@@ -724,6 +777,11 @@ async fn splice(
         .await
         .map_err(|e| Refusal::new("unavailable", format!("cmux-tui session {label}: {e}")))?;
     let (daemon_read, mut daemon_write) = socket.into_split();
+    let mut daemon_reader = BufReader::with_capacity(64 * 1024, daemon_read);
+    // A phone's or a machine's lane is a remote device's before its first line reaches the daemon.
+    if let Some(device) = &reply_phone {
+        mark_remote(&mut daemon_reader, &mut daemon_write, device, label).await?;
+    }
     let (lines_tx, mut lines_rx) = mpsc::channel::<Vec<u8>>(256);
     // The daemon lane: the phone's terminal size claims, released when it
     // leaves on purpose (size_release.rs).
@@ -744,7 +802,7 @@ async fn splice(
     let request_exposure = daemon_exposure.clone();
     let answers = Arc::clone(&pending);
     let mut from_daemon = tokio::spawn(async move {
-        let mut reader = BufReader::with_capacity(64 * 1024, daemon_read);
+        let mut reader = daemon_reader;
         loop {
             let mut line = Vec::new();
             match reader.read_until(b'\n', &mut line).await {
@@ -2383,6 +2441,46 @@ mod tests {
                 assert_eq!(commands[1]["capabilities"][0], "cloud-mobile-chat-v1");
             }
         }
+    }
+
+    /// T45: the mark is one `set-client-info` with `remote: true` and the link's device id, and it
+    /// is done only when the daemon answers it; a refusal, or a daemon that closes first, refuses
+    /// the channel, so no phone line reaches a connection the daemon treats as the Mac's own.
+    #[tokio::test]
+    async fn the_remote_mark_waits_for_its_answer_and_a_refusal_refuses_the_channel() {
+        let mark = |reply: &str| {
+            let reply = reply.to_owned();
+            async move {
+                let mut read = std::io::Cursor::new(reply.into_bytes());
+                let mut write = Vec::new();
+                let result = mark_remote(&mut read, &mut write, "phone-7", "main").await;
+                let sent: Vec<Value> = String::from_utf8(write)
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                (result, sent)
+            }
+        };
+        let answered = format!(
+            "{}\nnot json\n{}\n",
+            serde_json::json!({"event":"client-changed"}),
+            serde_json::json!({"id":REMOTE_MARK_ID,"ok":true,"data":{}})
+        );
+        let (result, sent) = mark(&answered).await;
+        assert!(result.is_ok());
+        assert_eq!(
+            sent,
+            [
+                serde_json::json!({"cmd":"set-client-info","id":REMOTE_MARK_ID,"remote":true,"device_id":"phone-7"})
+            ]
+        );
+        let refused = format!("{}\n", serde_json::json!({"id":REMOTE_MARK_ID,"ok":false,"error":"no"}));
+        assert_eq!(mark(&refused).await.0.unwrap_err().code, "unavailable");
+        // Another request's answer is not the mark's; the daemon closes before answering it.
+        let other = format!("{}\n", serde_json::json!({"id":"p1","ok":true}));
+        assert_eq!(mark(&other).await.0.unwrap_err().code, "unavailable");
+        assert_eq!(mark("").await.0.unwrap_err().code, "unavailable");
     }
 
     #[tokio::test]
