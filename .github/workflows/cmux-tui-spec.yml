@@ -2190,6 +2190,50 @@ jobs:
           echo "pool warm clippy target: $hit at $disk"
           { echo "disk=$disk"; echo "hit=$([[ "$hit" == hit ]] && echo true || echo false)"; } >> "$GITHUB_OUTPUT"
 
+      # A pull request's clippy and panic ratchet start from the base's whole-workspace clippy build that
+      # cmux-tui-clippy-seed.yml writes on feat-cmux-next (dependencies plus the workspace delta with source mtimes,
+      # scripts/ci/clippy-base-seed.sh), so cargo rechecks only what the change touched and its dependents. The R2
+      # entry below is dependencies only (cargo_target_strip.py), so every pull request clippy rebuilt the ~627-crate
+      # workspace: 46 of 67 pull request clippy jobs (2026-11-28 18:00-21:10Z) ran into the 40-minute cap with no
+      # verdict. The seed's own path and CARGO_INCREMENTAL=0 (as it was built); cmux-tui/target stays for the frame
+      # work contracts and the batch's R2 save. A miss leaves the clippy steps on cmux-tui/target as before.
+      # Leo, 2026-11-21: "whatever we need to cut, we cut. whatever we can reuse, we reuse."
+      #
+      # The seed is built under its own CARGO_HOME (clippy-base-seed.sh cargo-home) and refuses any other, so read
+      # here under ~/.cargo it never applied: "skipped, CARGO_HOME ... is not the seed's". And it ran only after the
+      # pool link, which links on a slot's first run too (an empty tree seeded from the stripped R2 build), so a
+      # cold pool slot never reached it. Pull requests into a base other than feat-cmux-next (ours/next, lane/*)
+      # run this job per pull request and drew cold slots: job 143507634007 (ours/next, 2026-12-02) restored the
+      # exact R2 entry, linked an empty pool tree, checked the workspace for 23 min at -j2, then ran out of the
+      # 40 min budget. Now it runs before the pool link on any run without a recorded tree, under the seed's
+      # CARGO_HOME (as cmux-next-fast-gates.yml's compile does), and a hit keeps the job on it: CARGO_HOME stays
+      # the seed's, the slot's tree is not linked (its record would hold this CARGO_HOME's paths).
+      - name: Seed the clippy target from the base's clippy build
+        id: clippy-seed
+        if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          have="${CARGO_HOME:-$HOME/.cargo}"
+          if ! want="$(bash scripts/ci/clippy-base-seed.sh cargo-home-prepare)"; then
+            echo "clippy base seed: skipped, its CARGO_HOME is not usable here; clippy builds in cmux-tui/target" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for name in config.toml config credentials.toml; do
+            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
+          done
+          dir="$GITHUB_WORKSPACE/.build/cmux-tui-clippy-target"
+          CARGO_HOME="$want" CARGO_INCREMENTAL=0 bash scripts/ci/clippy-base-seed.sh restore "$dir" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$(find "$dir" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]; then
+            echo "dir=$dir" >> "$GITHUB_OUTPUT"
+            # Before the R2 key: the registry restore lands under it, where the seed's fingerprints point.
+            echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
+            echo "clippy base seed: hit; CARGO_HOME=$want (was $have)"
+          else
+            echo "clippy base seed: miss; clippy builds in cmux-tui/target" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       # Only a feat-cmux-next push saves the build cache; a pull request reads the base branch's.
       # Skipped when the warm target above is linked.
       - name: Cache cargo build
@@ -2272,9 +2316,10 @@ jobs:
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
 
       # After the restores above: a slot's first run moves their cmux-tui/target into its empty tree.
+      # Not on a clippy seed hit: that run builds under the seed's CARGO_HOME (see the seed step).
       - name: Link the pool warm clippy target
         id: pool-link
-        if: ${{ steps.pool-warm.outputs.disk != '' }}
+        if: ${{ steps.pool-warm.outputs.disk != '' && steps.clippy-seed.outputs.dir == '' }}
         continue-on-error: true
         env:
           POOL_DISK: ${{ steps.pool-warm.outputs.disk }}
@@ -2286,30 +2331,6 @@ jobs:
             echo "linked=true" >> "$GITHUB_OUTPUT"
           fi
           echo "pool warm clippy target: restore took $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      # A pull request's clippy and panic ratchet start from the base's whole-workspace clippy build that
-      # cmux-tui-clippy-seed.yml writes on feat-cmux-next (dependencies plus the workspace delta with source mtimes,
-      # scripts/ci/clippy-base-seed.sh), so cargo rechecks only what the change touched and its dependents. The R2
-      # entry above is dependencies only (cargo_target_strip.py), so every pull request clippy rebuilt the ~627-crate
-      # workspace: 46 of 67 pull request clippy jobs (2026-11-28 18:00-21:10Z) ran into the 40-minute cap with no
-      # verdict. The fleet's clippy-changed step (feat-parity-check.sh) has read this seed since 2026-11-21; this job
-      # never did. The seed's own path and CARGO_INCREMENTAL=0 (as it was built); cmux-tui/target stays for the frame
-      # work contracts and the batch's R2 save. A miss leaves the clippy steps on cmux-tui/target as before.
-      # Leo, 2026-11-21: "whatever we need to cut, we cut. whatever we can reuse, we reuse."
-      - name: Seed the clippy target from the base's clippy build
-        id: clippy-seed
-        if: ${{ github.event_name == 'pull_request' && steps.warm.outputs.linked != 'true' && steps.pool-link.outputs.linked != 'true' }}
-        timeout-minutes: 6
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          dir="$GITHUB_WORKSPACE/.build/cmux-tui-clippy-target"
-          CARGO_INCREMENTAL=0 bash scripts/ci/clippy-base-seed.sh restore "$dir" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [[ -n "$(find "$dir" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]; then
-            echo "dir=$dir" >> "$GITHUB_OUTPUT"
-          else
-            echo "clippy base seed: miss; clippy builds in cmux-tui/target" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
 
       # A red the PR autofix repairs (machine-applicable lints in this change's own files) passes as autofixed
       # once the autofix push is on (vars.CMUX_PR_AUTOFIX_PUSH, cmux-next-pr-autofix-push.yml on main): the fix
