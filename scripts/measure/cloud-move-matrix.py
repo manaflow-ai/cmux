@@ -291,7 +291,7 @@ class Scenario:
         return code, text
 
     def vm_sh(self, machine: str, line: str, tag: str = "vm-exec") -> tuple[int, str]:
-        return self.vm(machine, "exec", "--json", "--timeout-ms", "60000", "--", "sh", "-c", line, timeout=120, tag=tag)
+        return self.vm(machine, "exec", "--json", "--", "sh", "-c", line, timeout=120, tag=tag)
 
     def cleanup(self) -> None:
         if self.session and self.where():
@@ -525,8 +525,15 @@ SCENARIOS = {
 # ---------------------------------------------------------------- the run
 
 def new_machine(cli: Cli, out: Path) -> str:
-    code, ans, text = cli(["cloud", "new-machine", "--name", f"cmm-{os.getpid()}", "--json"], 900, "new-machine")
-    made = ans.get("machine_id") or ans.get("id")
+    # The create's action can miss its 40 s bound once (run 47638093411: "action.run did not finish within
+    # 39999 ms") while the next one makes a machine in about 6 s: try three times before calling the rig broken.
+    for attempt in range(3):
+        code, ans, text = cli(["cloud", "new-machine", "--name", f"cmm-{os.getpid()}-{attempt}", "--json"], 900, "new-machine")
+        made = ans.get("machine_id") or ans.get("id")
+        if made:
+            break
+        print(f"CMM new-machine attempt {attempt + 1}: exit {code}: {why(ans, text)[-200:]}", flush=True)
+        time.sleep(10)
     if not made:
         raise Rig(f"cloud new-machine: exit {code}: {why(ans, text)[-300:]}")
     deadline = time.monotonic() + 120
@@ -536,6 +543,21 @@ def new_machine(cli: Cli, out: Path) -> str:
             break
         time.sleep(2)
     return made
+
+
+def codex_stub_remote(cli: Cli, machine: str) -> str:
+    """cloud-journey's --model stub setup on the made machine, before the first move: the moved chat's Codex starts
+    there on /home/cmux/.codex, so its config.toml already points at a model stub on that machine (no real login)."""
+    prog = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("codex-stub-home.py")), "remote"],
+                          capture_output=True, text=True)
+    if prog.returncode != 0:
+        return f"failed: codex-stub-home.py: {prog.stderr[-200:]}"
+    code, ans, text = cli(["vm", "exec", machine, "--json", "--", "sh", "-c", prog.stdout],
+                          180, "codex-stub")
+    port = re.search(r"@@port (\d+)", text or json.dumps(ans))
+    if code != 0 or not port:
+        return f"failed: exit {code}: {why(ans, text)[-300:]}"
+    return f"port {port.group(1)}"
 
 
 def kill_machine(cli: Cli, made: str) -> bool:
@@ -599,6 +621,8 @@ def main() -> int:
                     help="moves of projected folders (`cmux-tui link project moves on|off`); restored after the run")
     ap.add_argument("--harness-down", action="append", default=[], metavar="HARNESS=WHY",
                     help="a harness whose preflight prompt failed: its rows are reported not started, with WHY")
+    ap.add_argument("--codex-stub", action="store_true",
+                    help="the codex rows answer from the model stub on the Mac and on the made machine (no real login)")
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
     if args.list:
@@ -644,6 +668,10 @@ def main() -> int:
             machine = made = new_machine(cli, out)
             receipt["new_machine_ms"] = round((time.monotonic() - t0) * 1000)
             print(f"CMM machine {made} made in {receipt['new_machine_ms']} ms", flush=True)
+        if args.codex_stub and "codex" in args.harness.split(","):
+            receipt["codex_stub"] = codex_stub_remote(cli, machine) if made else \
+                "not set up: --machine names a machine the rig did not make"
+            print(f"CMM codex stub on {machine}: {receipt['codex_stub']}", flush=True)
         global CLAUDE_PROFILE
         CLAUDE_PROFILE = args.claude_profile
         signed_out: dict[str, str] = {}  # harness -> why its later rows are not started

@@ -200,6 +200,27 @@ pub trait Underlay: Send + 'static {
     fn take_path_change(&mut self) -> bool {
         false
     }
+
+    /// Whether a route change this carrier reports
+    /// ([`Underlay::take_path_change`]) is a move to a route unlike the old
+    /// one (a LAN left for a relay), so the tunnel's TCP also forgets what
+    /// the old route taught it: its round trip, its congestion model and its
+    /// delay window start over as a new connection's do. A carrier that does
+    /// not ask keeps them, and its report only has TCP resend at once. The
+    /// iPhone link's carrier asks; no other carrier does.
+    fn restarts_on_route_change(&self) -> bool {
+        false
+    }
+
+    /// Whether small datagrams overtake queued large ones on this carrier's
+    /// routes (a relay's send classes, a copy sent on a second route). Auto
+    /// repair then stops reading every gap as a loss once it has seen a gap
+    /// fill late ([`crate::ultra_auto`]). A carrier that does not ask has
+    /// every gap read as before. The iPhone link's carrier asks; no other
+    /// carrier does.
+    fn reorders(&self) -> bool {
+        false
+    }
 }
 
 /// A datagram socket: Tokio's UDP socket, or a simulated one in tests.
