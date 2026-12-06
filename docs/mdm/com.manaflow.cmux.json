@@ -3686,6 +3686,17 @@
       "title" : "Hosts to Open in Embedded Browser",
       "type" : "array"
     },
+    "browser.httpsFirst" : {
+      "default" : "balanced",
+      "description" : "Upgrades sites to HTTPS and warns before loading unencrypted HTTP pages.",
+      "enum" : [
+        "balanced",
+        "strict",
+        "off"
+      ],
+      "title" : "Always Use Secure Connections",
+      "type" : "string"
+    },
     "browser.import.cookieBanner" : {
       "default" : true,
       "description" : "Browser tabs offer to import cookies from your other browsers.",
@@ -3956,6 +3967,12 @@
       "default" : true,
       "description" : "Open localhost on the Workspace's Machine",
       "title" : "Open localhost on the Workspace's Machine",
+      "type" : "boolean"
+    },
+    "browser.safeBrowsing" : {
+      "default" : true,
+      "description" : "Warns before dangerous sites, unsafe downloads, and disguised clipboard commands.",
+      "title" : "Safe Browsing",
       "type" : "boolean"
     },
     "browser.searchEngine" : {

@@ -47,9 +47,18 @@ class Handler : public CefDownloadHandler {
     // DIRECTORY). Not handled here: CEF passes it to Chrome's delegate, which
     // keeps the forced path, and it is not a download the person sees.
     if (IsWebStoreCrxURL(item->GetOriginalUrl().ToString())) return false;
-    const int token = downloads().Begin(ContextOf(browser), item->GetId(), callback);
-    Emit(CMUX_SHIM_DOWNLOAD_STARTED, browser ? browser->GetIdentifier() : 0, token, item->GetTotalBytes(), 0,
-         item->GetOriginalUrl().ToString(), suggested_name.ToString());
+    const int browser_id = browser ? browser->GetIdentifier() : 0;
+    const std::string orig_url = item->GetOriginalUrl().ToString();
+    const std::string final_url = item->GetUrl().ToString();
+    const int token = downloads().Begin(ContextOf(browser), item->GetId(), callback, browser_id);
+    Emit(CMUX_SHIM_DOWNLOAD_STARTED, browser_id, token, item->GetTotalBytes(), 0,
+         orig_url, suggested_name.ToString());
+    // If Chromium already followed a redirect before OnBeforeDownload, surface
+    // the final URL too so Safe Browsing and HTTPS-First check both ends.
+    if (!final_url.empty() && final_url != orig_url) {
+      downloads().NoteSecurity(token, 0, 0, final_url);
+      Emit(CMUX_SHIM_DOWNLOAD_SECURITY, browser_id, token, 0, 0, "", final_url);
+    }
     // A callback the host never answers cancels the download when it is
     // released (cmux_shim_download_continue with no path).
     return true;
@@ -65,6 +74,20 @@ class Handler : public CefDownloadHandler {
     if (item->IsComplete()) state = 1;
     else if (item->IsCanceled()) state = 2;
     else if (item->IsInterrupted()) state = 3;
+    // API 44 (CMUX-2530): surface Chromium download danger, insecure status,
+    // and redirected final URL on every update (including completion/interruption
+    // and when the originating tab closed so browser_id is 0).
+    const ForkApi& api = fork_api();
+    const int danger = api.download_get_danger_type ? api.download_get_danger_type(browser_id, item->GetId()) : 0;
+    const int insecure =
+        api.download_get_insecure_status ? api.download_get_insecure_status(browser_id, item->GetId()) : 0;
+    const std::string orig_url = item->GetOriginalUrl().ToString();
+    const std::string final_url = item->GetUrl().ToString();
+    const std::string changed_url = (!final_url.empty() && final_url != orig_url) ? final_url : "";
+    if (downloads().NoteSecurity(token, danger, insecure, changed_url)) {
+      Emit(CMUX_SHIM_DOWNLOAD_SECURITY, browser_id, token, danger, insecure,
+           item->GetFullPath().ToString(), final_url.empty() ? orig_url : final_url);
+    }
     if (state == 0) {
       // A cancel the host sent before this first callback applies now.
       if (downloads().Running(token, callback)) callback->Cancel();
@@ -134,6 +157,46 @@ int cmux_shim_download_control(int download_id, int command) {
     default: return 0;
   }
   return 1;
+}
+
+int cmux_shim_download_danger_type(int download_id) {
+  int browser_id = 0;
+  uint32_t chromium_id = 0;
+  if (!fork_api().download_get_danger_type || !downloads().Lookup(download_id, &browser_id, &chromium_id)) {
+    return 0;
+  }
+  const int lookup_browser = BrowserById(browser_id) ? browser_id : 0;
+  return fork_api().download_get_danger_type(lookup_browser, chromium_id);
+}
+
+int cmux_shim_download_insecure_status(int download_id) {
+  int browser_id = 0;
+  uint32_t chromium_id = 0;
+  if (!fork_api().download_get_insecure_status || !downloads().Lookup(download_id, &browser_id, &chromium_id)) {
+    return 0;
+  }
+  const int lookup_browser = BrowserById(browser_id) ? browser_id : 0;
+  return fork_api().download_get_insecure_status(lookup_browser, chromium_id);
+}
+
+int cmux_shim_download_validate_dangerous(int download_id) {
+  int browser_id = 0;
+  uint32_t chromium_id = 0;
+  if (!fork_api().download_validate_dangerous || !downloads().Lookup(download_id, &browser_id, &chromium_id)) {
+    return 0;
+  }
+  const int lookup_browser = BrowserById(browser_id) ? browser_id : 0;
+  return fork_api().download_validate_dangerous(lookup_browser, chromium_id) ? 1 : 0;
+}
+
+int cmux_shim_download_validate_insecure(int download_id) {
+  int browser_id = 0;
+  uint32_t chromium_id = 0;
+  if (!fork_api().download_validate_insecure || !downloads().Lookup(download_id, &browser_id, &chromium_id)) {
+    return 0;
+  }
+  const int lookup_browser = BrowserById(browser_id) ? browser_id : 0;
+  return fork_api().download_validate_insecure(lookup_browser, chromium_id) ? 1 : 0;
 }
 
 }  // extern "C"

@@ -1176,6 +1176,17 @@
             }
           },
           {
+            "key" : "settings.group.security",
+            "rows" : [
+              "browser.safeBrowsing",
+              "browser.httpsFirst"
+            ],
+            "title" : {
+              "key" : "settings.group.security",
+              "text" : "Security"
+            }
+          },
+          {
             "key" : "settings.group.addressBar",
             "rows" : [
               "browser.searchEngine",
@@ -122880,6 +122891,297 @@
       "title" : {
         "key" : "settings.browser.verificationAutofill.accounts",
         "text" : "Email Accounts for Codes"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : "privacy",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : true,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.security",
+        "text" : "Security"
+      },
+      "help" : {
+        "key" : "settings.browser.safeBrowsing.help",
+        "text" : "Warns before dangerous sites, unsafe downloads, and disguised clipboard commands."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "browser.safeBrowsing",
+      "keywords" : [
+        "safe browsing",
+        "phishing",
+        "malware",
+        "security",
+        "clickfix",
+        "downloads"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "browser",
+        "safeBrowsing"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "browser",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:browser.safeBrowsing"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.browser.safeBrowsing",
+        "text" : "Safe Browsing"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "balanced",
+        "strict",
+        "off"
+      ],
+      "agent_refusal" : "network",
+      "agent_settable" : false,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.httpsFirst.balanced",
+            "text" : "Public Sites (Recommended)"
+          },
+          "value" : "balanced"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.httpsFirst.strict",
+            "text" : "All Sites"
+          },
+          "value" : "strict"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.httpsFirst.off",
+            "text" : "Off"
+          },
+          "value" : "off"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "balanced",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.security",
+        "text" : "Security"
+      },
+      "help" : {
+        "key" : "settings.browser.httpsFirst.help",
+        "text" : "Upgrades sites to HTTPS and warns before loading unencrypted HTTP pages."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "browser.httpsFirst",
+      "keywords" : [
+        "https",
+        "https-first",
+        "http",
+        "tls",
+        "ssl",
+        "secure connections",
+        "security"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "browser",
+        "httpsFirst"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "browser",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:browser.httpsFirst"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.browser.httpsFirst",
+        "text" : "Always Use Secure Connections"
       },
       "validation" : "portable"
     },

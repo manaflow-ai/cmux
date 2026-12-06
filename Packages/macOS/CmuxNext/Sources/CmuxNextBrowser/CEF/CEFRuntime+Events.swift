@@ -107,7 +107,7 @@ extension CEFRuntime {
         case .chromeCommand(let browser, let command):
             chromeWindowCommandBlocked(command, browser: browser)
         case .beforeClose(let browser):
-            browserClosed(browser)
+            security.forgetBrowser(browser); browserClosed(browser)
         case .beforeUnloadDialog(let browser, let token, let isReload):
             // A page with no tab to ask in never keeps its unload waiting: it leaves.
             if let tab = tabsByBrowser[browser] { tab.beforeUnloadAsked(token: token, isReload: isReload) } else { _ = shim?.beforeUnloadReply(token, 1) }
@@ -166,10 +166,9 @@ extension CEFRuntime {
             omniboxKeywords.suggestionsArrived(requestID: requestID, extensionID: extensionID, json: json)
         case .authCallback(let browser, let url):
             signInCallbacks.stopped(browser: browser, url: url)
-        case .bookmarks(let json, let path):
-            CEFBookmarkBridge.shared.arrived(json: json, cachePath: path)
-        case .unknown:
-            break
+        case .bookmarks(let json, let path): CEFBookmarkBridge.shared.arrived(json: json, cachePath: path)
+        case .safeBrowsingCheck(let b, let token, let mainFrame, let url): security.check(browserID: b, token: token, mainFrame: mainFrame, url: url, profile: tabsByBrowser[b]?.profileID, shim: shim)
+        case .unknown: break
         default:
             // A page that becomes (or stops being) an agent chat, a spare page taken for one included.
             if case .address(let browser, let url) = event { drawOnInput.addressChanged(browser: browser, url: URL(string: url)) }
@@ -231,10 +230,11 @@ extension CEFRuntime {
 
     func register(_ tab: CEFTab, browser: Int32) {
         windowRequests.linkClicks.onGesture = { [weak self] browser, press in
-            guard let tab = self?.tabsByBrowser[browser] else { return }
+            guard let self, let tab = self.tabsByBrowser[browser] else { return }
             tab.automaticDownloads.userGesture()
             tab.refusesDownloadsUntilGesture = false
             tab.pageUserInput?(ProcessInfo.processInfo.systemUptime, press)
+            self.security.scheduleClickFixCheck(on: tab)
         }
         windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
         windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
@@ -452,27 +452,5 @@ extension CEFRuntime {
         let waiter = shutdownWaiter
         shutdownWaiter = nil
         waiter?.resume()
-    }
-}
-
-extension CEFShimEvent {
-    var browserID: Int32? {
-        switch self {
-        case .address(let b, _), .title(let b, _), .favicon(let b, _), .loadingState(let b, _, _, _, _),
-             .loadStart(let b, _, _), .loadEnd(let b, _), .loadError(let b, _, _, _, _), .progress(let b, _),
-             .fullscreen(let b, _), .findResult(let b, _, _, _), .closeRequested(let b), .popup(let b, _, _, _), .linkTabCreatedBy(let b, _),
-             .afterCreated(let b, _, _, _), .beforeClose(let b), .chromeCommand(let b, _), .devToolsResult(let b, _, _, _), .tab(_, let b, _, _),
-             .reply(let b, _, _, _), .contextMenu(let b, _, _, _, _, _),
-             .devToolsWillOpen(let b), .devToolsOpened(let b, _, _), .devToolsClosed(let b, _),
-             .renderTerminated(let b, _, _, _), .renderUnresponsive(let b), .renderResponsive(let b),
-             .navigationReroute(let b, _, _), .localFileHandoff(let b, _), .externalURL(let b, _, _), .keyUnhandled(let b, _, _), .installPrompt(let b, _, _), .takeFocus(let b, _),
-             .devToolsMessage(let b, _), .authCallback(let b, _), .permissionPrompt(let b, _, _, _), .permissionDismissed(let b, _), .passwordPrompt(let b, _, _), .authPrompt(let b, _, _, _, _),
-             .beforeUnloadDialog(let b, _, _), .beforeUnloadDismissed(let b), .pageResource(let b, _, _, _), .pageDragEnter(let b, _),
-             .fileDialog(let b, _, _, _, _), .jsDialog(let b, _, _, _, _), .jsDialogDismissed(let b),
-             .pageMessage(let b, _, _, _), .statusMessage(let b, _):
-            b
-        case .contextInitialized, .omniboxSuggestions, .preferenceChanged, .bookmarks, .download, .evaluateResult, .unknown:
-            nil
-        }
     }
 }
