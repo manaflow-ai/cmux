@@ -201,7 +201,7 @@ final class ChiefBenchUITests: ChiefBenchCase {
         pause(1.5)
 
         send("begin", ["name": "keyboard-open", "trace": true])
-        tap(point)
+        send("focus")
         pause(1.5)
         send("end")
         send("begin", ["name": "composer-grow", "trace": true])

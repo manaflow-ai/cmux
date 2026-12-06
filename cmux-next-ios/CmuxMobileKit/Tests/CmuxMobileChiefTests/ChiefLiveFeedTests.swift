@@ -86,7 +86,7 @@ import Testing
     }
 }
 
-private final class LiveReplyBackend: ConversationBackend, Sendable {
+final class LiveReplyBackend: ConversationBackend, Sendable {
     let stream: AsyncStream<ConversationBackendEvent>
     let continuation: AsyncStream<ConversationBackendEvent>.Continuation
     private let unavailable = ChiefOfflineBackend()

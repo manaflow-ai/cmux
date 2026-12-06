@@ -112,9 +112,17 @@ exported (2026-12-06), so the bench carries its own sampler.
 |---|---|---|
 | A row under a reader who is not scrolling | moves at most 0.5 pt | the test fails |
 | Messages in the window, and in the kept-history cache's memory | at most the cap, in every phase (`windowCap` + `windowSlack`, `keptCap` in the result's `limits`) | the test fails |
-| Main thread past the frame budget at 60 Hz | at most 5 ms/s | `chief-bench.py --check` |
+| Main thread past the frame budget at 60 Hz | at most 5 ms/s (`held to 5` in the table) | `chief-bench.py --check` |
 | Open | at most 400 ms to rows in place | `chief-bench.py --check` |
+| The answer to a jump to the newest message, and to the keyboard coming up | at most 100 ms of main thread in its one turn | `chief-bench.py --check` |
 | Hitch time ratio on the host | reported | never asserted (the host's load) |
+
+A phase that begins with one action that replaces what is on screen (`open-cold`, `open-again`,
+`open-kept`, `return-newest`, `keyboard-open`) answers it in one long turn of the main thread: the
+screen is built, the newest rows are measured, UIKit brings its keyboard up. That turn is a wait
+before anything moves, not a hitch in something moving, so it has its own target (the open's 400 ms,
+100 ms for the others) and `held to 5` leaves it out: the phase's lateness is its `main late` without
+the one longest turn. Every other phase is held to `main late` as it is. Both columns are printed.
 
 The test fails only on what no host changes. Frame times are compared by the script, same host, before
 and after.

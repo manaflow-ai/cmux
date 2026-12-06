@@ -1708,6 +1708,12 @@ public final class ConversationViewController: UIViewController {
                     self.restore(anchor)
                 }
                 self.collectionView.layoutIfNeeded()
+                // The content's height is final only after that pass: a burst must end
+                // on the newest message, never short of it.
+                if isLive, wasAtBottom, abs(self.collectionView.contentOffset.y - self.bottomOffset.y) > 0.5 {
+                    self.collectionView.contentOffset = self.bottomOffset
+                    self.collectionView.layoutIfNeeded()
+                }
             }
             if !isLive { glideRegrouped(from: screenBefore) }
         }

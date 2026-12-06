@@ -30,10 +30,19 @@ MARK = "CMUX_CHIEF_BENCH_JSON "
 STILL = {"open-cold", "open-again", "open-kept", "deep-rest", "after-rest"}
 READER = {"burst-reading", "stream-reading", "stream-flinging"}
 
+# Phases that begin with one action that replaces what is on screen (the screen opens, the reader
+# jumps to the newest message, the keyboard comes up). The main thread's one longest turn there
+# is the answer to that action: a wait before anything moves, not a hitch in something moving. It
+# is held to its own bar (an open by `openMs`, the others by RESPONSE_BAR_MS) and left out of the
+# phase's lateness; every other frame of the phase counts as usual.
+RESPONSE = {"open-cold", "open-again", "open-kept", "return-newest", "keyboard-open"}
+
 # Targets. Shifts in points; times in ms; `late` in ms per second (Apple calls under 5 ms/s good).
 SHIFT_BAR = 0.5
 LATE_BAR = 5.0
 OPEN_BAR_MS = 400.0
+RESPONSE_BAR_MS = 100.0
+FRAME_MS = 1000.0 / 60
 
 # Worst-of-runs metrics; the rest are medians.
 WORST = {
@@ -108,6 +117,8 @@ def pool(results: list[dict]) -> dict:
                         samples[key].setdefault("pages", []).append(len(value))
                 elif isinstance(value, (int, float)):
                     samples[key].setdefault(name, []).append(float(value))
+            # Per run, before pooling: the worst turn of one run is not taken from another's sum.
+            samples[key].setdefault("cpuLateHeld", []).append(late(phase["name"], phase))
     pooled: dict[tuple[str, str], dict[str, float]] = {}
     for key in order:
         pooled[key] = {"runs": float(max(len(v) for v in samples[key].values()))}
@@ -115,6 +126,17 @@ def pool(results: list[dict]) -> dict:
             worst = name in WORST or name == "pageLandMaxMs"
             pooled[key][name] = max(values) if worst else statistics.median(values)
     return {"phases": pooled, "limits": limits, "order": order}
+
+
+def late(phase: str, m: dict) -> float:
+    """A phase's main-thread lateness at 60 Hz (ms/s), without the response turn of a RESPONSE phase."""
+    value = m.get("cpuLate60MsPerSecond", 0)
+    if phase not in RESPONSE:
+        return value
+    seconds = m.get("seconds", 0)
+    if seconds <= 0:
+        return value
+    return max(0.0, value * seconds - max(0.0, m.get("cpuMaxMs", 0) - FRAME_MS)) / seconds
 
 
 def check(pooled: dict) -> list[str]:
@@ -135,8 +157,11 @@ def check(pooled: dict) -> list[str]:
         kept_cap = limits.get("keptCap", cap)
         if m.get("keptMax", 0) > kept_cap:
             misses.append(f"{where}: kept-history cache held {int(m['keptMax'])} messages in memory (cap {kept_cap})")
-        if m.get("cpuLate60MsPerSecond", 0) > LATE_BAR:
-            misses.append(f"{where}: main thread late {m['cpuLate60MsPerSecond']:.1f} ms/s at 60 Hz (target {LATE_BAR})")
+        if m.get("cpuLateHeld", 0) > LATE_BAR:
+            apart = " after its response turn" if phase in RESPONSE else ""
+            misses.append(f"{where}: main thread late {m['cpuLateHeld']:.1f} ms/s at 60 Hz{apart} (target {LATE_BAR})")
+        if phase in RESPONSE and "openMs" not in m and m.get("cpuMaxMs", 0) > RESPONSE_BAR_MS:
+            misses.append(f"{where}: the response turn took {m['cpuMaxMs']:.0f} ms of main thread (target {RESPONSE_BAR_MS:.0f})")
         if m.get("behindAtEnd", 0) > 0 and phase in STILL:
             misses.append(f"{where}: the transcript was {int(m['behindAtEnd'])} messages behind at rest")
         if "openMs" in m and m["openMs"] > OPEN_BAR_MS:
@@ -148,6 +173,7 @@ COLUMNS = [
     ("openMs", "open ms", 0),
     ("hitchMsPerSecond", "hitch ms/s", 1),
     ("cpuLate60MsPerSecond", "main late ms/s @60", 1),
+    ("cpuLateHeld", "held to 5", 1),
     ("cpuLate120MsPerSecond", "@120", 1),
     ("cpuP95Ms", "main p95 ms", 1),
     ("cpuMaxMs", "main max ms", 1),

@@ -64,6 +64,9 @@ public final class ChiefSession {
     }
 
     public private(set) var store: ConversationStore
+    /// The newest message and the unread count, as the conversations list shows them. They follow
+    /// the store at once while this Chief's conversation is off screen, and a moment later while
+    /// it is on screen (``publishListSoon()``).
     public private(set) var lastMessage: ConversationMessage?
     public private(set) var unreadCount = 0
     public private(set) var isTyping = false
@@ -248,6 +251,7 @@ public final class ChiefSession {
             avatar = identity.avatar
         }
         live = nil
+        if hasLiveRun { hasLiveRun = false }
         answeredLiveStep = nil
         self.backend = backend
         store = ConversationStore(backend: backend)
@@ -447,14 +451,23 @@ public final class ChiefSession {
     /// Remember a reply that overtook its batched live callback. A later user
     /// message changes lastMessage but must not resurrect the answered step.
     func acceptLive(_ live: ChiefLive?) {
-        if let live, let step = live.step, Self.liveReplyMatches(live, message: lastMessage) {
+        if let live, let step = live.step, Self.liveReplyMatches(live, message: newestMessage) {
             answeredLiveStep = "\(live.key)\u{0}\(step)"
         }
         self.live = live
+        if hasLiveRun != (live != nil) { hasLiveRun = live != nil }
     }
 
+    /// A run is live (``live`` is set). Kept apart from ``live``, whose text changes with every
+    /// frame of a streaming reply: what reads only this (the conversations list, through
+    /// ``isWorking``) is not drawn again for each of those frames. The list sits under the open
+    /// conversation, and drew its rows and toolbar again sixty times a second while a reply
+    /// streamed (the Chief bench's main-thread samples: more than half the busy time of every
+    /// streaming phase).
+    public private(set) var hasLiveRun = false
+
     /// Chief is typing or a run is live: Home's pin shows the typing bubble.
-    public var isWorking: Bool { isTyping || live != nil }
+    public var isWorking: Bool { isTyping || hasLiveRun }
 
     /// This Chief runs in cmux Cloud (not on a Mac).
     public var runsInCloud: Bool { backend is ChiefCloudBackend }
@@ -611,11 +624,61 @@ public final class ChiefSession {
     /// This Chief's conversation is on screen (set by its screen): its new
     /// messages are seen and raise no alert. Per Chief: an open Mac Chief
     /// never marks the Cloud Chief's messages seen, nor the reverse.
-    @ObservationIgnored public var isVisible = false
+    @ObservationIgnored public var isVisible = false {
+        // The list is on screen again: it shows the newest message now.
+        didSet { if !isVisible, oldValue { publishList() } }
+    }
+
+    // MARK: What the conversations list shows
+
+    /// The store's newest message now; ``lastMessage`` follows it.
+    @ObservationIgnored private var newestMessage: ConversationMessage?
+    @ObservationIgnored private var listPublishTask: Task<Void, Never>?
+    @ObservationIgnored private var listPublishedAt: ContinuousClock.Instant?
+    /// While the conversation is on screen, the list hears of a new message this long after it
+    /// arrived, so the list's update is not in the frame that shows the message.
+    @ObservationIgnored var listPublishDelay: Duration = .milliseconds(50)
+    /// And at most once in this long, however many messages arrive.
+    @ObservationIgnored var listPublishInterval: Duration = .milliseconds(250)
+
+    /// Brings ``lastMessage`` and ``unreadCount`` up to the store.
+    ///
+    /// Everything that reads them is the conversations list (its row's preview, time and unread
+    /// mark, the rows' order, the Needs You filter). With this Chief's conversation open the list
+    /// is under it, and SwiftUI still draws the list again for every change: each arriving
+    /// message cost a list update, its toolbar included, in the very frame that showed the message
+    /// (the Chief bench's main-thread samples: about half the busy time while a burst arrived).
+    /// So with the conversation on screen the list is told a moment later, and at most four
+    /// times a second; with it off screen, at once.
+    private func publishListSoon() {
+        guard lastMessage != newestMessage || unreadCount != store.unreadCount else { return }
+        guard isVisible else { return publishList() }
+        guard listPublishTask == nil else { return }
+        var wait = listPublishDelay
+        if let last = listPublishedAt { wait = max(wait, listPublishInterval - (ContinuousClock().now - last)) }
+        listPublishTask = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard let self, !Task.isCancelled else { return }
+            self.listPublishTask = nil
+            self.publishList()
+        }
+    }
+
+    private func publishList() {
+        listPublishTask?.cancel()
+        listPublishTask = nil
+        listPublishedAt = ContinuousClock().now
+        if lastMessage != newestMessage { lastMessage = newestMessage }
+        if unreadCount != store.unreadCount {
+            // Read on another device (the Mac): its alerts here are read too.
+            if store.unreadCount == 0, let id = conversationID { ChiefAlerts.shared.clearDelivered(conversationID: id) }
+            unreadCount = store.unreadCount
+        }
+    }
 
     /// The conversation is on screen: what it shows now has been seen.
     public func markSeen() {
-        seenMessageID = lastMessage?.id
+        seenMessageID = newestMessage?.id
         guard let id = conversationID else { return }
         // Kept for the next launch (in memory only, every question seen
         // before a relaunch came back as Needs You).
@@ -705,13 +768,13 @@ public final class ChiefSession {
     private func refresh() {
         // The newest message in memory, wherever the store's window is (`newestLoaded`).
         let newest = store.newestLoaded.last { $0.seq != nil && !$0.isScheduled }
-        if newest != lastMessage {
+        if newest != newestMessage {
             // A new reply from Chief replaces the streaming bubble of the live talk step.
-            if let newest, newest.id != lastMessage?.id, newest.senderID == identity.chiefID,
+            if let newest, newest.id != newestMessage?.id, newest.senderID == identity.chiefID,
                let live, let step = live.step {
                 answeredLiveStep = "\(live.key)\u{0}\(step)"
             }
-            lastMessage = newest
+            newestMessage = newest
         }
         // A failed turn is offered for Try Again only while it is the newest message.
         let failure = newest.flatMap { message in
@@ -728,11 +791,7 @@ public final class ChiefSession {
                 preferences.setSeenMessageID(seen, id)
             }
         }
-        if unreadCount != store.unreadCount {
-            // Read on another device (the Mac): its alerts here are read too.
-            if store.unreadCount == 0, let id = conversationID { ChiefAlerts.shared.clearDelivered(conversationID: id) }
-            unreadCount = store.unreadCount
-        }
+        publishListSoon()
         let typing = store.typingParticipantIDs.contains(identity.chiefID)
         if isTyping != typing { isTyping = typing }
         let connected = store.connection == .connected

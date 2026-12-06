@@ -351,10 +351,11 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         let unavailable: Bool
         if case .unavailable? = session.barItem { unavailable = true } else { unavailable = false }
         let sends = session.acceptsSendsNow
-        // Found once (the store changes on every keystroke and stream chunk).
-        if gatedViews.spinner == nil { gatedViews.spinner = packageView("conversation.initialLoading") }
-        if gatedViews.record == nil { gatedViews.record = packageView("conversation.composer.record") as? UIControl }
-        if gatedViews.plus == nil { gatedViews.plus = packageView("conversation.composer.plus") as? UIControl }
+        // Found once (the store changes on every keystroke and stream chunk); looked for at
+        // once when what they show changes.
+        let gate = [unavailable, sends]
+        findGatedViews(now: gate != gatedViews.applied)
+        gatedViews.applied = gate
         gatedViews.spinner?.alpha = unavailable ? 0 : 1
         // Voice messages, photos, polls and Send Later clear and drop the same way before
         // Chief connects: off until it takes sends (the text field and its gated Send stay).
@@ -390,12 +391,37 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         weak var spinner: UIView?
         weak var record: UIControl?
         weak var plus: UIControl?
+        /// When the conversation's views were last searched for the ones still missing.
+        var searchedAt: CFTimeInterval?
+        /// The availability last applied to them (unavailable, takes sends).
+        var applied: [Bool] = []
     }
 
     private var gatedViews = GatedViews()
 
-    private func packageView(_ identifier: String) -> UIView? {
-        conversation.view.firstSubview { $0.accessibilityIdentifier == identifier }
+    /// One walk of the conversation's views for the gated ones still missing, at most once a
+    /// second. Until every one was found, each store change walked the whole tree again, every
+    /// cell on screen included, once per missing view: a tenth of the main thread's time in a
+    /// burst of messages (the Chief bench's samples), for a view this composer does not have.
+    private func findGatedViews(now isDue: Bool) {
+        if gatedViews.spinner != nil, gatedViews.record != nil, gatedViews.plus != nil { return }
+        // Before the screen shows, its views are still being made: every change looks.
+        let now = CACurrentMediaTime()
+        if !isDue, let searched = gatedViews.searchedAt, now - searched < 1 { return }
+        gatedViews.searchedAt = viewIfLoaded?.window == nil ? nil : now
+        var spinner = gatedViews.spinner, record = gatedViews.record, plus = gatedViews.plus
+        _ = conversation.view.firstSubview { view in
+            switch view.accessibilityIdentifier {
+            case "conversation.initialLoading": spinner = spinner ?? view
+            case "conversation.composer.record": record = record ?? view as? UIControl
+            case "conversation.composer.plus": plus = plus ?? view as? UIControl
+            default: break
+            }
+            return spinner != nil && record != nil && plus != nil
+        }
+        gatedViews.spinner = spinner
+        gatedViews.record = record
+        gatedViews.plus = plus
     }
 
     // MARK: Chief's questions

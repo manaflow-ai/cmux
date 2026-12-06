@@ -137,6 +137,11 @@ public final class ChiefBenchRunner {
             guard let field = ChiefDemoHook.shared.container?.composerTextView else { return }
             field.text = ""
             field.delegate?.textViewDidChange?(field)
+        case "focus":
+            // The composer takes the keyboard as a tap on it does. A tap from XCTest snapshots
+            // the app first, on the main thread the phase measures (a quarter of the busy time
+            // of a keyboard coming up, by the stack samples).
+            ChiefDemoHook.shared.container?.composerTextView?.becomeFirstResponder()
         case "endEditing":
             controller?.view.endEditing(true)
         case "wait":
