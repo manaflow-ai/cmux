@@ -23,6 +23,19 @@ struct ConversationHeaderPresentationTests {
         }
     }
 
+    /// A conversation shown under New Message's To: (no header of its own) takes the system's top
+    /// edge, in the style New Message's list takes under the same field: iOS 27's automatic one, a
+    /// navigation bar's (ConversationComposeViewController.edgeStyle).
+    @Test func underAnotherScreensFieldTheTopEdgeIsTheLists() {
+        let controller = makeController()
+        defer { controller.store.stop() }
+        controller.showsHeader = false
+        guard #available(iOS 26.0, *) else { return }
+        #expect(!controller.collectionView.topEdgeEffect.isHidden)
+        #expect(controller.collectionView.topEdgeEffect.style == ConversationComposeViewController.edgeStyle)
+        if #available(iOS 27.0, *) { #expect(controller.collectionView.topEdgeEffect.style == .automatic) }
+    }
+
     @Test func normalActionActivatesWithoutTouchDownAndCancelDoesNotInvite() {
         let controller = makeController(header: .init(actionAccessibilityLabel: "Invite"))
         defer { controller.store.stop() }

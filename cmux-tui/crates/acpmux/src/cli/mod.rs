@@ -76,6 +76,7 @@ pub(crate) mod list_read;
 pub(crate) mod ls_far;
 pub(crate) mod ls_ssh;
 pub mod ls_table;
+pub mod mac_read_grants;
 pub mod machine_auth;
 pub mod machine_logout;
 pub mod memory;

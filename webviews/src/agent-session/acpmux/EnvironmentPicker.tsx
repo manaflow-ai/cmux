@@ -34,7 +34,10 @@ import {
   environmentPickable,
 } from "./environments";
 import { isCloudMachineRow, retryCloudMachines, useCloudPlan } from "./cloudMachines";
+import { setCloudV2MachinePick } from "./cloudV2Machines";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend } from "./cloudPlans";
+import { cloudGate } from "./cloudGate";
+import { settingsLink } from "./links";
 import { LockIcon } from "./GitHubIcons";
 import { useLocationOpener, useLocationPopover } from "./locationPopover";
 import { machineColor } from "./machineColor";
@@ -202,7 +205,24 @@ export function EnvironmentPicker({
   const lang = usePaneLanguage();
   // No Cloud plan (`plan.state` `none`; `unknown` never locks): the Cloud row shows a lock and the plan that unlocks
   // it. Picking it still picks Cloud; the Send then shows the pricing card (useCloudSend `cloudPlanHoldsSend`).
-  const cloudLocked = cloudPlanHoldsSend(useCloudPlan());
+  const cloudPlan = useCloudPlan();
+  const cloudLocked = cloudPlanHoldsSend(cloudPlan);
+  // Cloud only for a person the app has signed in, on a plan (cloudGate.ts): a pick otherwise signs in, or opens
+  // Settings > Cloud's plans, and never chooses Cloud. Sandboxed runs on Cloud too, so it takes the same gate.
+  const gate = cloudGate(cloudSignedIn, cloudPlan);
+  const cloudHeld = () => {
+    if (gate === "signIn") {
+      onConnect?.("cloudSignIn");
+      return true;
+    }
+    if (gate === "plan") {
+      const link = document.createElement("a");
+      link.href = settingsLink("cloud");
+      link.click();
+      return true;
+    }
+    return false;
+  };
   const lastSeenStyle = lastSeenLook ?? experimentArm(cloudLastSeenLook);
   // Retry's fresh read is in flight (banner reads Checking cmux Cloud…).
   const [retrying, setRetrying] = useState(false);
@@ -420,8 +440,8 @@ export function EnvironmentPicker({
     () => new Map(shown.map((environment, index) => [environment.id, { environment, index }])),
     [shown],
   );
-  // The list is two rows, as Codex's "Where should this chat run?" (Leo, 2026-10-31: "JUST A LITTLE
-  // CLOUD ICON OR FUCKING THE SELECTION", then "we ideally also can just hide the machines too and
+  // The list is two rows, as Codex's "Where should this chat run?" (Leo, 2026-10-31: "Just a little
+  // cloud icon or the selection", then "we ideally also can just hide the machines too and
   // it's just a cloud button"): This Mac and Cloud. No machine list, no section headers and no
   // second lines. A new chat also has Other devices after Cloud (Austin, 2026-11-12, changing that
   // ruling: "Other devices" with a count and a chevron, as another product's "Run on" menu has it),
@@ -567,7 +587,12 @@ export function EnvironmentPicker({
         ["addMachine", "composer.addMachine"],
         ["phone", "composer.connectPhone"],
       ] as const) {
-        items.push({ id: kind, label: t(key), onSelect: () => onConnect(kind) });
+        const cloudKind = kind === "cloud" || kind === "cloudPage";
+        items.push({
+          id: kind,
+          label: t(key),
+          onSelect: () => (cloudKind && gate === "signIn" ? onConnect("cloudSignIn") : onConnect(kind)),
+        });
       }
     }
     if (saved) {
@@ -836,13 +861,17 @@ export function EnvironmentPicker({
       focusPrompt();
       return;
     }
+    // Cloud itself is a new machine: a Cloud v2 machine picked before is no longer the start's.
+    if (value === CLOUD_ONLY || value === CLOUD_RUN) setCloudV2MachinePick(undefined);
     if (value === CLOUD_ONLY) {
+      if (cloudHeld()) return;
       if (autoPicked) auto?.onPick(false);
       if (!clouded) runMode?.onMode("cloud");
       focusPrompt();
       return;
     }
     if (value === CLOUD_RUN) {
+      if (cloudHeld()) return;
       if (autoPicked) auto?.onPick(false);
       // The mode changes no folder or machine, so the prompt takes focus.
       if (sandboxFace) {
@@ -976,9 +1005,12 @@ export function EnvironmentPicker({
       const checked = value === AUTO_RUN ? autoPicked : value === CLOUD_ONLY ? clouded : anotherPicked;
       const digit = value === AUTO_RUN ? 1 : value === CLOUD_ONLY ? 2 : 3;
       const cloudOnlyLocked = value === CLOUD_ONLY && cloudLocked;
-      const cloudOnlyPlanNeeded = cloudOnlyLocked
-        ? t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[CLOUD_PLAN_IDS[0]].name })
-        : undefined;
+      const cloudOnlyPlanNeeded =
+        value === CLOUD_ONLY && cloudSignedIn === false
+          ? t("composer.cloudSignIn")
+          : cloudOnlyLocked
+            ? t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[CLOUD_PLAN_IDS[0]].name })
+            : undefined;
       return (
         <span
           className="acpmux-location-row acpmux-env-row acpmux-env-new"
@@ -1067,9 +1099,15 @@ export function EnvironmentPicker({
     // Cloud, never the active team (https://github.com/manaflow-ai/cmux/issues/45695).
     if (value === CLOUD_RUN) {
       const checked = listRows === "where" ? cloudChecked : clouded;
-      const planNeeded = cloudLocked
-        ? t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[CLOUD_PLAN_IDS[0]].name })
-        : undefined;
+      // Only once the app said signed out does the row say Sign in for Cloud (cmux#75337): before its answer, or
+      // after a read that failed, the person may well be signed in, so the row says what Cloud is. A pick then still
+      // signs in first (cloudGate.ts); on no plan, the row names the plan that unlocks it.
+      const planNeeded =
+        cloudSignedIn === false && !sandboxFace
+          ? t("composer.cloudSignIn")
+          : cloudLocked
+            ? t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[CLOUD_PLAN_IDS[0]].name })
+            : undefined;
       return (
         <WithFacts facts={[{ value: planNeeded ?? t("composer.cloudRunDetail") }]}>
           {(facts) => (

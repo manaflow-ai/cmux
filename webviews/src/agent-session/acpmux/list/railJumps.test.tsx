@@ -302,6 +302,82 @@ test("a click on a tick puts its prompt at the landing, exact, and only the engi
   expect(highlighted).toEqual(["user-6"]);
 });
 
+test("a press on a tick lands its prompt before the release, and the release's click does not jump again", async () => {
+  const view = await mount({ rows: rowsOf(22) });
+  expect(view.drawn("user-6")).toBe(false);
+  const writers = traceWrites();
+  // jsdom lays nothing out: the list's top is 0, so row n spans n*10 to n*10+10.
+  await pointer("pointerdown", tick(5), { clientY: 55, pointerId: 1 });
+  // The offset is written in the press: the button is still down.
+  expect(writers()).toEqual(["anchor"]);
+  await settle();
+  expect(view.screenY("user-6")).toBe(LANDING_OFFSET);
+  expect(highlighted).toEqual(["user-6"]);
+  const again = traceWrites();
+  await pointer("pointerup", tick(5), { clientY: 55, pointerId: 1 });
+  await pointer("click", tick(5), { clientY: 55, detail: 1 });
+  await settle();
+  expect(again()).toEqual([]);
+  expect(highlighted).toEqual(["user-6"]);
+  expect(view.screenY("user-6")).toBe(LANDING_OFFSET);
+});
+
+test("a press released off the rail leaves the next click on that tick its jump", async () => {
+  const view = await mount({ rows: rowsOf(22) });
+  await pointer("pointerdown", tick(5), { clientY: 55, pointerId: 1 });
+  await pointer("pointerup", doc.body, { clientY: 400, pointerId: 1 });
+  await settle();
+  expect(highlighted).toEqual(["user-6"]);
+  // Return on the focused tick: a click with no pointer.
+  await act(async () => tick(5).click());
+  await settle();
+  expect(highlighted).toEqual(["user-6", "user-6"]);
+  // A tap: its press does not jump (the rail leaves a touch its tap), its click does.
+  await pointer("pointerdown", tick(5), { clientY: 55, pointerId: 2, pointerType: "touch" });
+  await settle();
+  expect(highlighted).toEqual(["user-6", "user-6"]);
+  await pointer("click", tick(5), { clientY: 55, detail: 1 });
+  await settle();
+  expect(highlighted).toEqual(["user-6", "user-6", "user-6"]);
+  expect(view.screenY("user-6")).toBe(LANDING_OFFSET);
+});
+
+test("the rail's own list keeps its place under a press, and takes its place round the band at the release", async () => {
+  // 122 prompts: the rail's list is higher than the rail and scrolls.
+  await mount({ rows: rowsOf(122) });
+  const list = doc.querySelector<HTMLElement>(".acpmux-minimap__list")!;
+  await browseRailTo(60);
+  const browsed = list.scrollTop;
+  await pointer("pointerdown", tick(60), { clientY: 5, pointerId: 1 });
+  await settle(8);
+  expect(highlighted).toEqual(["user-61"]);
+  // The button is down: the pressed tick is still under the pointer.
+  expect(list.scrollTop).toBe(browsed);
+  await pointer("pointerup", tick(60), { clientY: 5, pointerId: 1 });
+  await settle(8);
+  expect(list.scrollTop).not.toBe(browsed);
+});
+
+test("a press with Control held, which opens the rail's menu on macOS, does not jump", async () => {
+  const view = await mount({ rows: rowsOf(22) });
+  const writers = traceWrites();
+  await pointer("pointerdown", tick(5), { clientY: 55, pointerId: 1, ctrlKey: true });
+  await settle();
+  expect(writers()).toEqual([]);
+  expect(highlighted).toEqual([]);
+  expect(view.following).toBe(true);
+});
+
+test("a press on a tick's bookmark spot does not jump", async () => {
+  const view = await mount({ rows: rowsOf(22) });
+  const writers = traceWrites();
+  await pointer("pointerdown", tick(5).querySelector("[data-dot-hit]")!, { clientY: 55, pointerId: 1 });
+  await settle();
+  expect(writers()).toEqual([]);
+  expect(highlighted).toEqual([]);
+  expect(view.following).toBe(true);
+});
+
 test("the landing counts from a floating tab row's foot", async () => {
   const view = await mount({ rows: rowsOf(22), topInset: 40 });
   await act(async () => tick(5).click());
@@ -327,7 +403,7 @@ test("the shipped list gets no mover: the rail writes the offset itself, as befo
   expect(view.drawn("user-6")).toBe(true);
 });
 
-test("a drag on the rail cuts to each row it crosses, with no highlight", async () => {
+test("a drag on the rail cuts to each row it crosses, and only the pressed row highlights", async () => {
   const view = await mount({ rows: rowsOf(22) });
   const list = doc.querySelector<HTMLElement>(".acpmux-minimap__list")!;
   const writers = traceWrites();
@@ -342,7 +418,8 @@ test("a drag on the rail cuts to each row it crosses, with no highlight", async 
   expect(view.screenY("user-8")).toBe(LANDING_OFFSET);
   await pointer("pointerup", list, { clientY: 75 });
   expect(writers()).toEqual(["anchor"]);
-  expect(highlighted).toEqual([]);
+  // The press landed its own row (tick 1) as a click does; the rows the drag crossed cut with no highlight.
+  expect(highlighted).toEqual(["user-2"]);
 });
 
 test("Next and Previous Turn ride to a drawn prompt on the engine's glide, and land exact", async () => {
@@ -523,6 +600,106 @@ test("a far jump's window ends before the latest message: the prompt lands and p
   // The view never took the window for the chat's end.
   expect(returned).toEqual([]);
 });
+
+test("the rail lights each prompt in the view of a window that goes on past its last row", async () => {
+  const view = await mount({
+    rows: rowsOf(22, 100),
+    earlier: promptIndexOf(chat(100)),
+    canLoadOlder: true,
+    loadThrough: async () => true,
+    onLoadOlder: async () => {},
+    onLoadNewer: async () => {},
+  });
+  const height = view.scroller.scrollHeight;
+  await browseRailTo(14);
+  await act(async () => tick(14).click());
+  // The client holds the prompt's page alone: the rows that left under it are room (newerReserve.ts).
+  await view.render({
+    rows: rowsOf(8, 12),
+    earlier: promptIndexOf(chat(12)),
+    later: promptIndexOf(chat(102, 20)),
+    canLoadNewer: true,
+  });
+  await settle(8);
+  expect(view.scroller.scrollHeight).toBe(height);
+  expect(view.screenY("user-15")).toBe(LANDING_OFFSET);
+  const lit = () =>
+    ticks()
+      .filter((node) => node.dataset.tone === "current")
+      .map((node) => Number(node.dataset.tick));
+  // Each prompt drawn in the view, from the landed one down. The room under the window is not the
+  // view's foot: it left the view no height, and the rail lit the landed prompt alone.
+  const inView = [14, 15, 16, 17, 18, 19].filter((index) => {
+    const y = view.screenY(`user-${index + 1}`);
+    return y !== undefined && y >= 0 && y < view.scroller.clientHeight;
+  });
+  expect(inView.length).toBeGreaterThan(1);
+  expect(lit()).toEqual(inView);
+});
+
+for (const list of ["anchored", "shipped"] as const)
+  test(`a prompt that shows above the bottom stack lights its tick, one under the stack does not (${list} list)`, async () => {
+    // A bottom stack 88 px high on the view's foot. jsdom has no layout: the two boxes the list reads.
+    const STACK = 88;
+    const dock = doc.createElement("div");
+    dock.className = "acpmux-dock";
+    doc.body.append(dock);
+    const proto = dom.window.HTMLElement.prototype;
+    const real = proto.getBoundingClientRect;
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      const box = (top: number, height: number) =>
+        ({
+          top,
+          bottom: top + height,
+          height,
+          left: 0,
+          right: 1040,
+          width: 1040,
+          x: 0,
+          y: top,
+          toJSON() {},
+        }) as DOMRect;
+      if (this === dock) return box(VIEWPORT - STACK, STACK);
+      if (this.classList.contains("acpmux-scroll")) return box(0, VIEWPORT);
+      return real.call(this);
+    };
+    try {
+      const view = await mount({ rows: rowsOf(30), dock }, list);
+      await browseRailTo(10);
+      await act(async () => tick(10).click());
+      // The scroll event a browser sends after an offset moved (jsdom sends none): the shipped list draws from it.
+      await act(async () => view.scroller.dispatchEvent(new dom.window.Event("scroll")));
+      await settle(8);
+      // The shipped list's offset is a whole px: a part of a px off the landing.
+      expect(Math.abs(view.screenY("user-11")! - LANDING_OFFSET)).toBeLessThan(1);
+      const lit = () =>
+        ticks()
+          .filter((node) => node.dataset.tone === "current")
+          .map((node) => Number(node.dataset.tick));
+      /// The reader's own scroll that draws prompt 12 `y` px under the view's top.
+      const draw = async (y: number) => {
+        const delta = view.screenY("user-12")! - y;
+        await act(async () => {
+          view.rowNode("user-12")!.dispatchEvent(new dom.window.WheelEvent("wheel", { bubbles: true, deltaY: delta }));
+          // scroll-writer-ok: the reader's own scroll, as a browser moves the view.
+          view.scroller.scrollTop += delta;
+          view.scroller.dispatchEvent(new dom.window.Event("scroll"));
+        });
+        await settle();
+        // A row's place can be a part of a px off the whole px asked for.
+        expect(Math.abs(view.screenY("user-12")! - y)).toBeLessThan(1);
+      };
+      // Its box starts 2 px above the stack: in the rest gap, which the band's own view ends above.
+      await draw(VIEWPORT - STACK - 2);
+      expect(lit()).toContain(11);
+      // 2 px down the stack it is under the stack.
+      await draw(VIEWPORT - STACK + 2);
+      expect(lit()).not.toContain(11);
+    } finally {
+      proto.getBoundingClientRect = real;
+      dock.remove();
+    }
+  });
 
 test("the first row of a far jump's window rests at the content's top, and stays when older rows land", async () => {
   // A chat of the last minute draws no date line: the window's first row is the prompt's own.

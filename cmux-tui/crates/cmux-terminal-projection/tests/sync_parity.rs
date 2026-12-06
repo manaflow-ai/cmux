@@ -1,7 +1,7 @@
 //! Viewport state sync parity: the phone's screen, carried as newest-wins
 //! diffs over a lossy datagram channel, against Ghostty's own grid.
 //!
-//! Leo, 2026-11-22: "the scroll occurs or whatever on f***ing mac / then it
+//! Leo, 2026-11-22: "the scroll occurs or whatever on mac / then it
 //! delays on my actual iphone display. thats the asinine part."
 //!
 //! Per corpus (the golden VT streams, the recorded real sessions and the
