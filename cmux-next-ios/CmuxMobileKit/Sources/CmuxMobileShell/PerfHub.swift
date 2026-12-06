@@ -189,7 +189,8 @@ final class PerfHub {
     }
 
     /// The named preset, with the query's own numbers over it (`rows`, `agents`, `hz`, `seconds`, `scroll`, `whole`;
-    /// `add`, `close`, `move`: seconds between new, closed and moved workspaces, 0 for none, 0.05 at the least).
+    /// `add`, `close`, `move`: seconds between new, closed and moved workspaces, 0 for none, 0.05 at the least;
+    /// `reveal`: rows of the bench's own to reveal in the list, at most 8, as `7000,20`).
     private static func load(_ query: [String: String]) -> PerfTools.Load? {
         guard var load = PerfTools.presets.first(where: { $0.id == query["preset"] ?? "aziz" }) else { return nil }
         if let rows = query["rows"].flatMap(Int.init), rows > 0 { load.rows = min(rows, 50_000) }
@@ -201,6 +202,7 @@ final class PerfHub {
             load.scrollStyle = scroll == "hard" || scroll == "knob" ? scroll : "skim"
         }
         if let whole = query["whole"] { load.wholeList = whole != "0" }
+        if let reveal = query["reveal"] { load.reveals = Array(reveal.split(separator: ",").compactMap { Int($0) }.prefix(8)) }
         if let tabs = query["tabs"].flatMap(Int.init) { load.tabs = min(max(tabs, 1), 4) }
         func every(_ name: String) -> Double? {
             query[name].flatMap(Double.init).flatMap { $0 >= 0 ? ($0 == 0 ? 0 : max($0, 0.05)) : nil }
