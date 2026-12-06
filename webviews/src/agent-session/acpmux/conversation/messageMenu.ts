@@ -14,7 +14,6 @@ import { currentLanguage, type Translate } from "../i18n";
 import { replyMenuTime } from "./relativeTime";
 import { selectionText } from "./chipCopy";
 import { onVisualViewport } from "../../../ui/visualViewportBox";
-import { composerSettingsSnapshot } from "../composerSettings";
 import { markPopupWithin } from "../../../ui/popupWithin";
 import {
   sendPromptAgainMenu,
@@ -43,9 +42,6 @@ export type MessageMenuTarget = {
   sendPromptAgain?: SendPromptAgainMenu;
   /// The message's web links and images, each once, for Open Link.
   links?: string[];
-  /// Where `agentPane.attachmentView` draws a sent prompt's attachments, for the menu's Attachments Inline / at Top pair
-  /// (Leo, 2026-11-27: "it should be toggleable one or the other"). Same setting as Settings and the composer's right-click.
-  attachmentView?: "inline" | "strip";
 };
 
 /// Whether a sent prompt carries an attachment: image, recorded non-text part, or file.
@@ -228,8 +224,6 @@ export function messageMenuTarget(
   if (forkSeq !== undefined && sideChat) target.sideChat = true;
   // A prompt too large to send fails the same way again: no Retry; Edit removes an attachment.
   if (row.kind === "user" && row.failed && retryHelps(sendCause(row.delivery))) target.retryRowId = row.id;
-  if (row.kind === "user" && promptHasAttachments(row))
-    target.attachmentView = composerSettingsSnapshot().attachmentView === "inline" ? "inline" : "strip";
   const links = webLinks(row.text);
   if (links.length > 0) target.links = links;
   return target;

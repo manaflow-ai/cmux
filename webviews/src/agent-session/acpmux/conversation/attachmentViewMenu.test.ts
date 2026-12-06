@@ -1,7 +1,6 @@
 // l10n-allow-file: test fixtures.
-// A sent prompt's right-click offers Attachments Inline / Attachments at Top over
-// `agentPane.attachmentView` (Leo, 2026-11-27: "it should be toggleable one or the other"): the
-// report says which one is in use, only for a prompt that carries attachments.
+// Attachment view lives in Settings > Chats (`agentPane.attachmentView`), not in a sent prompt's
+// right-click menu.
 import { afterEach, expect, test } from "bun:test";
 import type { AcpmuxSnapshot } from "../model";
 import { setComposerSettings } from "../composerSettings";
@@ -27,15 +26,11 @@ const snapshot = { canFork: false, isWorking: false, connection: "connected", ro
 
 afterEach(() => setComposerSettings({ attachmentView: "strip" }));
 
-test("a prompt with attachments reports the view in use", () => {
-  setComposerSettings({ attachmentView: "strip" });
-  expect(messageMenuTarget(snapshot, "u1")?.attachmentView).toBe("strip");
-  expect(messageMenuTarget(snapshot, "u3")?.attachmentView).toBe("strip");
-  setComposerSettings({ attachmentView: "inline" });
-  expect(messageMenuTarget(snapshot, "u1")?.attachmentView).toBe("inline");
-});
-
-test("a prompt without attachments and a reply report no view", () => {
-  expect(messageMenuTarget(snapshot, "u2")?.attachmentView).toBeUndefined();
-  expect(messageMenuTarget(snapshot, "a1")?.attachmentView).toBeUndefined();
+test("sent prompts and replies never report attachmentView for the context menu", () => {
+  for (const view of ["strip", "inline"] as const) {
+    setComposerSettings({ attachmentView: view });
+    for (const id of ["u1", "u2", "u3", "a1"]) {
+      expect(messageMenuTarget(snapshot, id)).not.toHaveProperty("attachmentView");
+    }
+  }
 });

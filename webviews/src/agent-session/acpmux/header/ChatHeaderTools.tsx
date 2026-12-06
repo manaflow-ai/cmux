@@ -275,14 +275,10 @@ function ChatHeaderToolsView({
   const live = useRef({
     actions,
     tabTools,
-    sideTabs,
     hasChanges,
     previewUrl,
     onChanges,
     onPreview,
-    onSideTabs,
-    onFiles,
-    onSplitDown,
     overflow: [] as HeaderQuickTool[],
     // The folded panel toggle (Session Info or summary), clicked from its "..." row: the hidden button itself.
     panelFolded: false,
@@ -293,32 +289,15 @@ function ChatHeaderToolsView({
   live.current = {
     actions,
     tabTools,
-    sideTabs,
     hasChanges,
     previewUrl,
     onChanges,
     onPreview,
-    onSideTabs,
-    onFiles,
-    onSplitDown,
     overflow: live.current.overflow,
     panelFolded: live.current.panelFolded,
   };
   const foldedRows = (): ChatMenuItem[] => {
-    const {
-      actions,
-      tabTools,
-      sideTabs,
-      hasChanges,
-      previewUrl,
-      onChanges,
-      onPreview,
-      onSideTabs,
-      onFiles,
-      onSplitDown,
-      overflow,
-      panelFolded,
-    } = live.current;
+    const { actions, tabTools, hasChanges, previewUrl, onChanges, onPreview, overflow, panelFolded } = live.current;
     if (!tabTools) return [];
     // The panel toggle folds last, so its row leads "..." above earlier-folded quick actions.
     const panel = panelFolded ? toolsRef.current?.querySelector<HTMLElement>(".acpmux-header-panel-toggle") : null;
@@ -334,22 +313,20 @@ function ChatHeaderToolsView({
       : [];
     const { lit } = headerState(paneView);
     const shownIds = new Set(actions.map((action) => action.id));
-    // Buttons the pane is too narrow for come first, in order; Changes keeps its own row below.
+    // Only buttons that overflowed a narrow pane (or dormant contextual tools) fold into "...".
     const folded: ChatMenuItem[] = [
       ...panelRow,
-      ...overflow
-        .filter((tool) => tool.id !== "changes")
-        .map((tool) => ({
-          key: `quick-${tool.id}`,
-          label: tool.label,
-          icon: tool.icon,
-          shortcutAction: (HEADER_ACTIONS as Record<string, string | undefined>)[tool.id],
-          disabled: !tool.run,
-          onSelect: () => tool.run?.(),
-        })),
+      ...overflow.map((tool) => ({
+        key: `quick-${tool.id}`,
+        label: tool.label,
+        icon: tool.icon,
+        shortcutAction: (HEADER_ACTIONS as Record<string, string | undefined>)[tool.id],
+        disabled: !tool.run,
+        onSelect: () => tool.run?.(),
+      })),
     ];
-    // Changes stays in "..." beside its button, as in the Codex and Claude apps (hq#2569 item 4).
-    if (onChanges && (hasChanges || lit.includes(HEADER_ACTIONS.changes)))
+    // Changes folds only when hidden from the header bar so a visible Changes button is never duplicated.
+    if (onChanges && !shownIds.has("changes") && (hasChanges || lit.includes(HEADER_ACTIONS.changes)))
       folded.push({
         key: "quick-changes",
         label: t("header.changes"),
@@ -357,7 +334,7 @@ function ChatHeaderToolsView({
         shortcutAction: HEADER_ACTIONS.changes,
         onSelect: () => onChanges("toggle"),
       });
-    // Preview folds whenever it is not a button: Browser always opens a blank browser
+    // Preview folds whenever it is not a button and applies: Browser always opens a blank browser
     // (https://github.com/manaflow-ai/cmux/issues/49623).
     if (onPreview && !shownIds.has("preview") && (previewUrl || lit.includes(HEADER_ACTIONS.preview)))
       folded.push({
@@ -365,28 +342,6 @@ function ChatHeaderToolsView({
         label: t("header.preview"),
         icon: "media.play",
         onSelect: () => onPreview(previewUrl, "toggle"),
-      });
-    if (onSideTabs && !shownIds.has("newTab"))
-      folded.push({
-        key: "quick-newTab",
-        label: t(sideTabs ? "header.hideTabs" : "header.newTab"),
-        icon: sideTabs ? "tunable.sidebar" : "action.add",
-        onSelect: onSideTabs,
-      });
-    if (onFiles && !shownIds.has("files"))
-      folded.push({
-        key: "quick-files",
-        label: t("header.files"),
-        icon: "folder",
-        onSelect: () => onFiles("toggle"),
-      });
-    if (onSplitDown && !shownIds.has("splitDown"))
-      folded.push({
-        key: "quick-splitDown",
-        label: t("header.splitDown"),
-        icon: "pane.split.down",
-        shortcutAction: HEADER_ACTIONS.splitDown,
-        onSelect: () => onSplitDown("toggle"),
       });
     return folded;
   };

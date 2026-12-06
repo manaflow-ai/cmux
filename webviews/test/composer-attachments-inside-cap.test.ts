@@ -64,25 +64,8 @@ await requireBrowserLane("composer-attachments-inside-cap.test.ts", async () => 
     await page.goto(`http://127.0.0.1:${port}/`);
     await page.locator(".acpmux-composer-prompt").waitFor();
     await page.locator(COMPOSER_EDITOR).click();
-    // Attachments at Top, from the prompt's own right-click menu (composer-field-menu.test.ts).
-    await page.evaluate(() => {
-      const field = document.querySelector(".acpmux-md")!;
-      const box = field.getBoundingClientRect();
-      field.dispatchEvent(
-        new MouseEvent("contextmenu", {
-          bubbles: true,
-          cancelable: true,
-          clientX: box.left + 40,
-          clientY: box.top + 12,
-        }),
-      );
-    });
-    await page
-      .locator(".ui-context-menu [role=menuitem], .ui-context-menu [role=menuitemcheckbox]", {
-        hasText: "Attachments at Top",
-      })
-      .click();
-    await page.waitForSelector(".ui-context-menu", { state: "detached" });
+    // Attachments at Top (`strip`), set through the host's composer setting (`agentPane.attachmentView`).
+    await page.evaluate(() => window.cmuxAcpmuxComposer?.({ attachmentView: "strip" }));
     await page.waitForFunction(
       () => document.querySelector(".acpmux-composer-box")?.getAttribute("data-attachment-view") === "strip",
     );

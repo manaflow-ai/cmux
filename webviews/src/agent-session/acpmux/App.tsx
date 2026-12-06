@@ -286,7 +286,7 @@ import { agentName, chatAgentName } from "./agents";
 import { startFailureClearsByItself } from "./startFailure";
 import { useAutoRetry } from "./autoRetry";
 import { translate, usePaneLanguage, useT } from "./i18n";
-import { chatCloudMachine, createStopWaiter } from "./cloudMachineMenu";
+import { chatCloudMachine } from "./cloudMachineMenu";
 import { autoCloudOn } from "./autoCloud";
 import {
   refreshCloudMachines,
@@ -678,9 +678,6 @@ import {
 import { cloudGitHubSignIn } from "./cloudGitHubSignIn";
 import { archiveRow, markUnreadRow } from "./header/archiveRow";
 import { archiveClosesTab, deleteClosesTab } from "./header/archiveClose";
-import { avatarRows } from "./header/avatarRow";
-import { useChatMini } from "./header/miniRow";
-import { removeAgentAvatar, setAgentAvatar, useAgentAvatar } from "./agentAvatar";
 import { instructionsRow, projectFilesRow } from "./header/instructionsRow";
 import { sideChatPlace, sideChatRefusal, sideChatRow } from "./header/sideChatRow";
 import { isCurrentMenuCommand, parseMenuCommand } from "./header/menuCommands";
@@ -9691,10 +9688,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (cloudPicked) void refreshCloudMachines();
   }, [cloudPicked]);
-  // Stop and Pause waits for the chat's turn to end before pausing (cloudMachineMenu.ts): its own
-  // turn state, which a forced stop's cleared working indicator does not end.
-  const stopWaiter = useMemo(createStopWaiter, []);
-  useEffect(() => stopWaiter.changed(), [snapshot, stopWaiter]);
   // A remote or cloud chat's folder is not on this Mac; its terminal opens in the pane's folder.
   instructionsFolder.current = localCwd;
   chatIsLocal.current = localCwd !== undefined;
@@ -9836,19 +9829,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => ignoreFailure(openClient().then((client) => client.markUnread())),
     t,
   );
-  // The session's own avatar (cards and sender chip draw it): Set Chat Avatar… draws it; the menu
-  // offers Remove Chat Avatar with one.
-  const avatarSrc = useAgentAvatar(snapshot.sessionId);
-  const avatar = avatarRows(
-    { sessionId: snapshot.sessionId, avatar: avatarSrc },
-    {
-      set: () => snapshot.sessionId && ignoreFailure(setAgentAvatar(snapshot.sessionId)),
-      remove: () => snapshot.sessionId && ignoreFailure(removeAgentAvatar(snapshot.sessionId)),
-    },
-    t,
-  );
-  // What the host's mini shows (the Chief or one chat): the menu's Show in Mini row reads it.
-  useChatMini(quick ? undefined : snapshot.sessionId);
   useEffect(() => {
     const run = (event: Event) => {
       const name = (event as CustomEvent<unknown>).detail;
@@ -10280,48 +10260,22 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const newBrowser = () => runSplitAction(HEADER_ACTIONS.browser, undefined, "open");
   const chatMenu = (): ChatMenuItem[] =>
     chatMenuItems({
-      paneView,
-      accessGrants,
       archive,
-      avatar,
       canContinue,
-      chatMachine,
-      checkpointLabels,
-      checkpoints,
       directClient,
       forkable,
       handoffLabels,
       handoffTargets,
       ignoreFailure,
-      inspectorOpener,
       lastForkSeq,
-      localCwd,
       markUnread,
-      moveChatToMachine,
-      moveTargets,
-      moves,
-      newBrowser,
-      newTerminal,
-      notices,
-      offloadChat,
-      onOtherMachine,
-      openBackgroundPanel,
-      openInstructions,
       quick,
-      readSendAgain,
       requestDelete,
-      runHeaderAction,
       saveDocumentNatively,
       setDisplayAnchor,
-      setReplaying,
       setShareOpen,
-      setSteering,
-      sideChat,
       snapshot,
-      stopWaiter,
-      summary,
       t,
-      toggleInspector,
       turnActions,
     });
   // Double-clicking the plain title renames, as ⌘R does; Quick Chat's panel is not a tab.

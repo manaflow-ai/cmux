@@ -208,7 +208,6 @@ import { moveStash, stashMoves, useNewChatStash } from "./composer/draftStash";
 import { isStashKey, useDraftStash } from "./composer/useDraftStash";
 import { StashedChip } from "./composer/StashedChip";
 import { fillPrompt, refreshSavedPrompts, savedPromptCommands, useSavedPrompts, wordEnd } from "./savedPrompts";
-import { attachmentViewMenu } from "./composer/attachmentViewMenu";
 import { focusRoute } from "../../ui/focusRoute";
 import { outcomeAsk } from "./outcomeAsk.experiment";
 import { withOutcomeAsk } from "./outcomeAsk";
@@ -1118,7 +1117,6 @@ function ComposerFrame({
     composerVimKeys: vimKeys,
     scrollToBottomOnSend,
     plainFooter,
-    attachmentView,
     followUpMode,
     composerPlaceholder,
   } = useComposerSettings();
@@ -2832,10 +2830,6 @@ function ComposerFrame({
       separatorBefore: true,
       onSelect: () => setScrollToBottomOnSend(!scrollToBottomOnSend),
     },
-    // Where attachments show (`agentPane.attachmentView`, also in Settings): inline where added (default) or in one top row
-    // (Leo, 2026-11-09: "In the right-click menu for the composer ... all attachments
-    // in line, or all attachments at the top like normal"). Look only; the draft is the same.
-    ...attachmentViewMenu(attachmentView, t),
   ];
 
   // Location strip: folder and computer chips over the card (hq#1957, composerLocation.css). Visible only on a new chat before its first send (locationRow.ts).

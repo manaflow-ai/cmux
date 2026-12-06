@@ -73,9 +73,9 @@ test("Delete asks through the delete dialog", () => {
   expect(asked).toBe(1);
 });
 
-// The title's old menu rows (Rename, Fork, Move to machine, Open in's Browser, Terminal and New
-// window, Archive, Delete) all stay reachable from the header's ⋮ menu once the title is plain text.
-test("the header's ⋮ menu keeps every action the title menu had", () => {
+// The header's ⋯ menu holds only conversation-level actions (Fork, Hand off / Continue In, Share,
+// Copy, Transcript view, Mark as Unread, Archive, Delete); tab chrome and debug tools live elsewhere.
+test("the header's ⋯ menu keeps conversation-level actions and omits tab chrome", () => {
   const app = readFileSync(join(import.meta.dir, "../App.tsx"), "utf8");
   // AcpmuxPane's chatMenu builds its rows in pane/chatMenu.ts.
   const menu = readFileSync(join(import.meta.dir, "../pane/chatMenu.ts"), "utf8");
@@ -84,15 +84,26 @@ test("the header's ⋮ menu keeps every action the title menu had", () => {
   const chatMenu = menu.slice(start, end);
   expect(start).toBeGreaterThan(-1);
   for (const needle of [
-    'key: "rename"',
     "forkMenuRows(",
-    "moveMachineRow(",
-    "opensBesideRows(",
-    'key: "newWindow"',
+    'key: "continue"',
+    'key: "share"',
+    "copyRow(",
+    "chatDetailRow(",
+    "...(markUnread ? [markUnread] : [])",
     "...(archive ? [archive] : [])",
     "deleteChatRow(",
   ])
     expect(chatMenu).toContain(needle);
+  for (const removed of [
+    'key: "rename"',
+    'key: "pin"',
+    "opensBesideRows(",
+    "moveMachineRow(",
+    'key: "newWindow"',
+    'key: "inspector"',
+    'key: "close"',
+  ])
+    expect(chatMenu).not.toContain(removed);
   // The title has no menu of its own any more.
   expect(app).not.toMatch(/titleMenu|<ThreadTitle[^>]*menu=/);
 });

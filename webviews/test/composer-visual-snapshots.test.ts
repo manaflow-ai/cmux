@@ -104,28 +104,11 @@ await requireBrowserLane("composer-visual-snapshots.test.ts", async () => {
     return page;
   }
 
-  /// The attachment view, from the prompt's own right-click menu (composer-field-menu.test.ts).
+  /// The attachment view, set through the host's composer setting (`agentPane.attachmentView`).
   async function view(page: Page, want: "strip" | "inline") {
     const current = await page.locator(".acpmux-composer-box").getAttribute("data-attachment-view");
     if (current === want) return;
-    await page.evaluate(() => {
-      const field = document.querySelector(".acpmux-md")!;
-      const box = field.getBoundingClientRect();
-      field.dispatchEvent(
-        new MouseEvent("contextmenu", {
-          bubbles: true,
-          cancelable: true,
-          clientX: box.left + 40,
-          clientY: box.top + 12,
-        }),
-      );
-    });
-    await page
-      .locator(".ui-context-menu [role=menuitem], .ui-context-menu [role=menuitemcheckbox]", {
-        hasText: want === "strip" ? "Attachments at Top" : "Attachments Inline",
-      })
-      .click();
-    await page.waitForSelector(".ui-context-menu", { state: "detached" });
+    await page.evaluate((attachmentView) => window.cmuxAcpmuxComposer?.({ attachmentView }), want);
     await page.waitForFunction(
       (want) => document.querySelector(".acpmux-composer-box")?.getAttribute("data-attachment-view") === want,
       want,
