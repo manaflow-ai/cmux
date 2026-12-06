@@ -571,13 +571,12 @@ fn a_fresh_install_reads_the_helpers_grants_once_before_any_share() {
 }
 
 #[test]
-fn the_joins_install_mark_and_status_are_read_from_its_files() {
+fn the_joins_install_and_mark_are_read_from_its_files() {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     let join = home.path().join("screen-sharing");
     assert_eq!(helper::installed(home.path()), None);
     assert!(!helper::share_by_join_here(home.path()));
-    assert_eq!(helper::status(home.path()), None);
     let app = join.join("com.cmuxterm.app.screen-sharing/cmux Screen Sharing.app");
     std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
     std::fs::write(app.join("Contents/MacOS/cmux-screen-sharing"), b"").unwrap();
@@ -586,11 +585,6 @@ fn the_joins_install_mark_and_status_are_read_from_its_files() {
         helper::installed(home.path()),
         Some(app.join("Contents/MacOS/cmux-screen-sharing"))
     );
-    let status = json!({"schema": "cmux.screen-share.status/1", "state": "granted"});
-    std::fs::write(join.join("status.json"), status.to_string()).unwrap();
-    assert_eq!(helper::status(home.path()), Some(status));
-    std::fs::write(join.join("status.json"), r#"{"schema":"other"}"#).unwrap();
-    assert_eq!(helper::status(home.path()), None);
     // A join by signing in here never asks the hub to share; any other join, or the mark, does.
     std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let credential = |joined_by: Option<&str>| {
@@ -718,6 +712,21 @@ fn answer_one(
     if target.starts_with("/v1/auth/machine") {
         let expires = cmux_hub_host::hub::now_ms() + 3_600_000;
         reply(&mut out, json!({"session": "sess", "userId": "p:u", "expiresAt": expires}));
+    } else if target.starts_with("/v1/devices/") && target.ends_with("/screen-share") {
+        let mut sent = sent.lock().unwrap();
+        let first = sent.is_empty();
+        sent.push(String::from_utf8(body).unwrap());
+        if first {
+            let text = r#"{"error":{"code":"unavailable","message":"try again"}}"#;
+            write!(
+                out,
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Length: {}\r\n\r\n{text}",
+                text.len()
+            )
+            .unwrap();
+        } else {
+            reply(&mut out, json!({}));
+        }
     } else if let (Some(sid), true) = (session, target.contains("/end")) {
         let reason: Value = serde_json::from_slice(&body).unwrap();
         ends.lock().unwrap().push((sid.to_owned(), reason["reason"].as_str().unwrap().to_owned()));
@@ -748,6 +757,48 @@ fn answer_one(
         write!(out, "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\n\r\n{text}", text.len())
             .unwrap();
     }
+}
+
+#[test]
+fn screen_share_readiness_retries_failed_put_and_sends_changed_grants() {
+    let home = tempfile::tempdir().unwrap();
+    let viewer = Arc::new(Device::generate("Studio").unwrap());
+    let (origin, _, received) = fake_hub_with(viewer, false);
+    let hub = Hub::with_renewal(
+        &origin,
+        Device::generate("Mac").unwrap(),
+        None,
+        Renewal::Machine { credential: "test".into() },
+    )
+    .unwrap();
+    let shared = Shared::new(home.path().to_path_buf(), hub);
+    let mut sent = None;
+    link::send_screen_share(&shared, &mut sent);
+    assert!(received.lock().unwrap().is_empty());
+
+    let mut report = json!({"schema": "cmux.screen-share.status/1", "state": "needs_grant",
+        "missing": ["screen_recording"], "session": "this_user", "checkedAtMs": 10});
+    shared.set_screen_share(report.clone());
+    link::send_screen_share(&shared, &mut sent);
+    assert_eq!(shared.link().screen_share_sent, Some(false));
+    assert!(sent.is_none());
+    link::send_screen_share(&shared, &mut sent);
+    assert_eq!(shared.link().screen_share_sent, Some(true));
+    assert_eq!(sent.as_ref(), Some(&report));
+
+    report["checkedAtMs"] = json!(11);
+    shared.set_screen_share(report.clone());
+    link::send_screen_share(&shared, &mut sent);
+    assert_eq!(shared.status_json()["screenShare"], report);
+    assert_eq!(received.lock().unwrap().len(), 2);
+
+    report["missing"] = json!([]);
+    report["state"] = json!("granted");
+    shared.set_screen_share(report.clone());
+    link::send_screen_share(&shared, &mut sent);
+    let received = received.lock().unwrap();
+    assert_eq!(received.len(), 3);
+    assert_eq!(serde_json::from_str::<Value>(received.last().unwrap()).unwrap(), report);
 }
 
 #[test]
