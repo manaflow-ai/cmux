@@ -96,6 +96,7 @@ import { splitListItem } from "@milkdown/kit/prose/schema-list";
 import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import { Fragment, type Node as ProseNode, Slice } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
+import * as proseView from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
 import { $prose } from "@milkdown/kit/utils";
 import { FADE_BAND_PX } from "./markdownFieldModel";
@@ -143,7 +144,14 @@ function draftLinkTitles(): DeeplinkTitles {
 export type MarkdownFieldHandle = {
   focus(): void;
   /// Puts the caret `offset` characters into the first paragraph.
+  /// Moves the caret to a plain-text offset without mutating document content.
   setCaret(offset: number): void;
+  /// Sets the plain-text selection span and direction without mutating content or firing `onChange`.
+  setSelection(
+    selectionStart: number,
+    selectionEnd: number,
+    selectionDirection?: "forward" | "backward" | "none",
+  ): void;
   /// The prompt as markdown, as the field holds it now.
   value(): string;
   /// The caret's offset in the first paragraph.
@@ -162,8 +170,14 @@ export type MarkdownFieldHandle = {
   /// go. True before the editor is made.
   caretOnEdgeLine(direction: "up" | "down"): boolean;
   /// Rewrites the plain text to `value` as one undoable edit of the changed span, then selects
-  /// `selectionStart...selectionEnd`; fires `onChange`.
-  writeText(value: string, selectionStart: number, selectionEnd: number): void;
+  /// `selectionStart...selectionEnd` honoring `selectionDirection` (`"backward"` puts anchor at end);
+  /// fires `onChange`.
+  writeText(
+    value: string,
+    selectionStart: number,
+    selectionEnd: number,
+    selectionDirection?: "forward" | "backward" | "none",
+  ): void;
   /// Whether the prompt has focus.
   focused(): boolean;
   /// The field's element, through which composition events pass.
@@ -550,6 +564,24 @@ const KEEP_CARET_MS = 100;
 /// How soon after `compositionend` a keyCode-229 Return is the commit key (WebKit sends it after
 /// the event); same window as ProseMirror's Safari guard.
 const COMMIT_RETURN_MS = 500;
+/// How long a composition goes with no sign of life (no composition event, input method key or
+/// composing input) before a line break input with no key behind it (Dictation's "new paragraph")
+/// reads it as lost. An input method's own paragraph input comes right after its key.
+const LOST_COMPOSITION_MS = 1_000;
+
+/// ProseMirror's after-composition guard (prosemirror-view 1.42 `inOrNearComposition`: on WebKit it
+/// drops any key within 500 ms of a composition's end), spent as ProseMirror spends it, for a key
+/// that is the person's and not the input method's.
+function spendCompositionGuard(view: EditorView) {
+  const input = (view as unknown as { input?: { compositionEndedAt?: number } }).input;
+  if (input) input.compositionEndedAt = -2e8;
+}
+
+/// ProseMirror's own end of a composition (exported for this, untyped): it reads the DOM's text and
+/// selection back and drops the composition's nodes, with no `compositionend` sent to anyone.
+const endProseComposition = (
+  proseView as unknown as { __endComposition?: (view: EditorView) => boolean }
+).__endComposition;
 const isReturnKey = (event: KeyboardEvent) =>
   event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter";
 
@@ -1147,6 +1179,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
       let pasting = false;
       // When the last composition ended (event timeStamp), for the Return that commits it.
       let compositionEndedAt = -Infinity;
+      // When the open composition last showed it is live (event timeStamp): its start or update, an input method's key, composing input.
+      let compositionActiveAt = -Infinity;
       // Set from a passed-on Return until its key comes up: a paragraph an input method may still insert for that key is the same Return.
       let returnTaken = false;
       // Whether a Return key is down: a paragraph input with no key behind it (Dictation, a voice tool) is a draft line, never a send.
@@ -1179,12 +1213,48 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         editorView.dispatch(editorView.state.tr.replaceSelection(slice).scrollIntoView());
         return true;
       };
+      // A composition whose `compositionend` never reached the field (WebKit ends one on a node the
+      // editor has replaced; macOS inline predictions) left the field composing: ProseMirror 1.42
+      // dropped every key into its keymaps (Shift-Return, Backspace) and `beforeinput` refused each
+      // line break, until the next composition (Lawrence, 2026-12-03: "shift enter in chat gui seems
+      // to be broken"). A trusted key no input method took ends it here: ProseMirror's composition,
+      // the field's flag, the composer's and the menus'. (prosemirror-view 1.43+ ends its own on any
+      // key or input not marked composing, an input method's paragraph input too, and doubles a CJK
+      // commit in the IME probes; the pin stays 1.42.4.) No
+      // `compositionend` goes out, so input rules and Dictation's queue never see an end the browser
+      // did not send, and neither after-composition guard takes the next key.
+      const endComposition = (editorView: EditorView) => {
+        if (editorView.composing) {
+          // As ProseMirror's own composition timeout ends one: no restart, so a selected block is
+          // never deleted.
+          if (endProseComposition) endProseComposition(editorView);
+          else (editorView as unknown as { input: { composing: boolean } }).input.composing = false;
+        }
+        spendCompositionGuard(editorView);
+        compositionEndedAt = -Infinity;
+        if (!composing.current) return;
+        composing.current = false;
+        latest.current.onCompositionChange?.(false);
+        tellSlash(editorView.state);
+        tellEmoji(editorView.state);
+        tellMention(editorView.state);
+      };
+      // A key no input method took ends it. A script's key (`isTrusted` false, as a popup's dismiss
+      // Escape) proves nothing and ends nothing.
+      const endLostComposition = (editorView: EditorView, event: KeyboardEvent) => {
+        if (isImeKeyEvent(event)) {
+          compositionActiveAt = event.timeStamp;
+          return;
+        }
+        if (event.isTrusted && (composing.current || editorView.composing)) endComposition(editorView);
+      };
       const composerKeys = $prose(
         () =>
           new Plugin({
             props: {
               handleDOMEvents: {
                 keydown: (_view, event) => {
+                  endLostComposition(_view, event);
                   // A key ends the paste before it; what it types is its own step.
                   endPasteStep(_view, pasteStep.current);
                   joinsStep.current = false;
@@ -1232,9 +1302,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                     !_view.composing &&
                     event.timeStamp - compositionEndedAt <= COMMIT_RETURN_MS
                   ) {
-                    // ProseMirror's guard (prosemirror-view `inOrNearComposition`), spent as it spends it.
-                    const guard = (_view as unknown as { input?: { compositionEndedAt?: number } }).input;
-                    if (guard) guard.compositionEndedAt = -2e8;
+                    spendCompositionGuard(_view);
                     compositionEndedAt = -Infinity;
                     event.preventDefault();
                     _view.someProp("handleKeyDown", (handle) => handle(_view, event));
@@ -1252,6 +1320,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 beforeinput: (_view, event) => {
                   const returnInput = latest.current.onReturnInput;
                   const input = event as InputEvent;
+                  if (input.isComposing) compositionActiveAt = event.timeStamp;
                   // Without a rich keymap, the browser can still do Cmd-B itself.
                   if (
                     plainInputNow.current &&
@@ -1264,6 +1333,9 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   }
                   if (!returnInput || (input.inputType !== "insertParagraph" && input.inputType !== "insertLineBreak"))
                     return false;
+                  // A line break with no key behind it (Dictation's "new paragraph") long after the composition last showed life: that composition was lost, not this input's.
+                  if (!input.isComposing && composing.current && event.timeStamp - compositionActiveAt > LOST_COMPOSITION_MS)
+                    endComposition(_view);
                   // An input method can emit paragraph input without a keydown; candidate confirmation is still composition even if isComposing is omitted.
                   if (input.isComposing || composing.current) {
                     event.preventDefault();
@@ -1296,9 +1368,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   returnKeyDown = false;
                   return false;
                 },
-                compositionstart: () => {
+                compositionstart: (_view, event) => {
+                  compositionActiveAt = event.timeStamp;
                   composing.current = true;
                   latest.current.onCompositionChange?.(true);
+                  return false;
+                },
+                compositionupdate: (_view, event) => {
+                  compositionActiveAt = event.timeStamp;
                   return false;
                 },
                 compositionend: (_view, event) => {
@@ -1779,6 +1856,17 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           const at = inside ? 1 + Math.max(0, offset) : doc.content.size;
           current.dispatch(current.state.tr.setSelection(TextSelection.near(doc.resolve(at), inside ? 1 : -1)));
         },
+        setSelection: (selectionStart, selectionEnd, selectionDirection) => {
+          const current = view.current;
+          if (!current) return;
+          refocus.current = null;
+          const { doc } = current.state;
+          const startPos = plainPosition(doc, selectionStart);
+          const endPos = plainPosition(doc, selectionEnd);
+          const anchor = selectionDirection === "backward" ? endPos : startPos;
+          const focus = selectionDirection === "backward" ? startPos : endPos;
+          current.dispatch(current.state.tr.setSelection(TextSelection.create(doc, anchor, focus)));
+        },
         value: () => known.current,
         caret: () => (view.current ? caretOf(view.current) : 0),
         type: (markdown) => {
@@ -1842,7 +1930,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           if (beyond) return false;
           return current.endOfTextblock(direction);
         },
-        writeText: (value, selectionStart, selectionEnd) => {
+        writeText: (value, selectionStart, selectionEnd, selectionDirection) => {
           const current = view.current;
           if (!current) return;
           refocus.current = null;
@@ -1866,8 +1954,10 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
             if (inserted) tr.insertText(inserted, from, to);
             else tr.delete(from, to);
           }
-          const anchor = plainPosition(tr.doc, selectionStart);
-          const focus = plainPosition(tr.doc, selectionEnd);
+          const startPos = plainPosition(tr.doc, selectionStart);
+          const endPos = plainPosition(tr.doc, selectionEnd);
+          const anchor = selectionDirection === "backward" ? endPos : startPos;
+          const focus = selectionDirection === "backward" ? startPos : endPos;
           tr.setSelection(TextSelection.create(tr.doc, anchor, focus));
           current.dispatch(tr);
         },
