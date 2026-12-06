@@ -44,7 +44,11 @@ public final class AgentPaneCloudWakeOnIntent {
         request["v"] = version
         request["machine"] = id
         request["signal"] = signal
-        guard port.ask("cloud_handler_wake_hint", request)?["resume"] as? Bool == true else { return false }
+        let answer = port.ask("cloud_handler_wake_hint", request)
+        guard answer?["resume"] as? Bool == true else {
+            logger.info("wake hint \(signal, privacy: .public) skipped \(id, privacy: .public): \(answer?["reason"] as? String ?? "no rules", privacy: .public) status=\(request["status"] as? String ?? "none", privacy: .public)")
+            return false
+        }
         let ok = await port.resume(id)
         logger.info("wake hint \(signal, privacy: .public) resumed \(id, privacy: .public): \(ok)")
         if let after = port.ask("cloud_handler_wake_resumed", ["machine": id, "ok": ok])?["checkAfterMs"] as? Int { schedule(id, after: after) }

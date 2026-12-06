@@ -13,7 +13,7 @@ import Testing
 /// slides wait in the queue, and the email field takes the keyboard only after it (`viewDidAppear`).
 /// A Home sheet is the window's dialog overlay now, as the Share dialog is: it shows in the frame
 /// of the call and its field has the keyboard at once.
-@MainActor @Suite(.serialized, .closesItsWindows) struct HomeSheetOpensInstantlyTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct HomeSheetOpensInstantlyTests {
     @Test func inviteShowsInTheCallsFrameAndItsFieldTakesTheFirstKey() throws {
         let window = Self.window()
         defer { Self.close(window) }

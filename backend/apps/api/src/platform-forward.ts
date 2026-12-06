@@ -47,8 +47,10 @@ const START_TRACES_PATH = /^\/v1\/cloud\/start-traces(?:\/[A-Za-z0-9_-]{8,80}(?:
 const VAULT_PATH = /^\/v1\/cloud\/vault(\/.*)?$/
 /** The signed Cloud capability's mint (cmux-platform#1126 CloudCapabilityRoute.ts), asked at sign-in, a team switch and on Cloud intent. */
 const CAPABILITY_PATH = /^\/v1\/cloud\/capability$/
+/** Cloud's control plane (cmux-platform src/server/cloudv2, mounted at /v1/cloud/v2): threads, machines, folders and the model route over HTTP, a client's live socket and a machine's own socket (`?token=` sockets, no ticket subprotocol). */
+const CLOUD_V2_PATH = /^\/v1\/cloud\/v2(\/.*)?$/
 /** The machine routes only cmux-platform serves (cmux-api has no handler for them). */
-const PLATFORM_ONLY_PATHS: ReadonlyArray<RegExp> = [CAPABILITY_PATH, /^\/v1\/cloud\/bind$/, /^\/v1\/cloud\/keyset$/, ACPMUX_PATH, CLIENT_SESSION_PATH, GUEST_PATH, TRAJECTORY_PATH, CARRIER_PATH, INFERENCE_GATEWAY_PATH, SSH_ENDPOINT_PATH, ACCESS_PATH, DESKTOP_PATH, STATE_PATH, SHARES_PATH, APPS_PATH, START_TRACES_PATH, VAULT_PATH]
+const PLATFORM_ONLY_PATHS: ReadonlyArray<RegExp> = [CAPABILITY_PATH, /^\/v1\/cloud\/bind$/, /^\/v1\/cloud\/keyset$/, ACPMUX_PATH, CLIENT_SESSION_PATH, GUEST_PATH, TRAJECTORY_PATH, CARRIER_PATH, INFERENCE_GATEWAY_PATH, SSH_ENDPOINT_PATH, ACCESS_PATH, DESKTOP_PATH, STATE_PATH, SHARES_PATH, APPS_PATH, START_TRACES_PATH, VAULT_PATH, CLOUD_V2_PATH]
 
 /** NEXT Cloud's machine routes outside the op path (bind, keyset, keyed acpmux start, client session and access, guest exec and files, trajectories, the carrier ticket, the team's inference gateway, the SSH endpoint, desktop, the state socket and shares), the platform's Native network target read (cmux-platform NativeNetwork.ts), the platform's remote off switch for the Mac's login copy (cmux-platform LoginCopySwitch.ts) and its client config (the app's origins and the backend's create capabilities, cmux-platform Http.ts), which have no op and no route here. Unbound, the client config answers 404 here as before and the app keeps its built-in table. */
 const CLOUD_PATHS: ReadonlyArray<RegExp> = [...PLATFORM_ONLY_PATHS, /^\/v1\/host\/network\/target$/, /^\/v1\/cloud\/harness-login-copy$/, /^\/v1\/client-config$/]

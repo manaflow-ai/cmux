@@ -73,6 +73,7 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudOwnerGithubCloneToken
             | Op::CloudOwnerSlack
             | Op::CloudOwnerSlackAwake
+            | Op::CloudOwnerAccount
             | Op::CloudOwnerTurnCheckpoint
             | Op::CloudOwnerTurnRewind
             | Op::CloudOwnerTurns
@@ -162,24 +163,10 @@ pub(super) fn team_policy_due(clock: &std::sync::atomic::AtomicU64, now: u64) ->
         .is_ok()
 }
 
-/// Whether `token` is an install token (`FeedInstallPrincipal.install(ofToken:)`: a JWT whose
-/// payload has an `inst` claim). `team.device.policy` answers for the install principal only.
+/// Whether `token` is an install token (cmux-cloud-api's, which `owner.account` refuses too).
+/// `team.device.policy` answers for the install principal only.
 #[cfg(unix)]
-pub(super) fn is_install_token(token: &str) -> bool {
-    use base64::Engine as _;
-    let mut parts = token.split('.');
-    let (Some(_), Some(payload), Some(_), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload.trim_end_matches('='))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|claims| claims.get("inst").and_then(|inst| inst.as_str()).map(str::len))
-        .is_some_and(|len| len > 0)
-}
+pub(super) use cmux_cloud_api::is_install_token;
 
 /// The arguments of the daemon's own `owner.op` read of `team.device.policy`.
 #[cfg(unix)]
@@ -256,7 +243,7 @@ mod calls {
         };
         let worker_mux = Arc::clone(mux);
         let worker_writer = writer.clone();
-        let worker_id = id.clone();
+        let worker_id = id;
         rt.spawn(async move {
             let result = answer(&worker_mux, operation, &call, key).await;
             let learned = app && call.call == "owner.op" && {

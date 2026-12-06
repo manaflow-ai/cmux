@@ -1,8 +1,6 @@
 import Foundation
 import Testing
-#if canImport(UserNotifications)
 import UserNotifications
-#endif
 @testable import CmuxMobileNotifications
 
 /// A permission request outside the app reads as the Mac's approval prompt for a
@@ -16,7 +14,6 @@ import UserNotifications
                     previews: previews)
     }
 
-    #if canImport(UserNotifications)
     /// The service extension's own code (`ServicePush.opened`) on a sealed permission push.
     @Test func aSealedPermissionOpensAsTheMacsPrompt() throws {
         let (keys, macKey, pushKey) = try SealedPushTests.setUp()
@@ -41,7 +38,6 @@ import UserNotifications
                                       category: PushCategory.permission.rawValue)
         guard case .openOnly = gate.verdict(userInfo: shown.userInfo, shown: old) else { Issue.record("acted on another banner"); return }
     }
-    #endif
 
     @Test func theCardReadsAsTheMacsPrompt() throws {
         let banner = try #require(ApprovalBanner(payload: Self.permission([("Allow once", "allow_once"), ("Deny", "reject_once")])))
@@ -56,11 +52,11 @@ import UserNotifications
             == PushBanner(title: "Claude Code wants to act on Mac mini", subtitle: nil, body: "rm -rf build"))
     }
 
-    /// The Feed's options decide the answers (`phoneOptions`); the card only lays them out.
+    /// The Feed's options decide the answers (every one the agent sent); the card only lays them out.
     @Test func answersFollowTheFeedsOptions() throws {
-        // A lasting grant is hidden next to a single-use Allow (acpmux refuses it from a phone).
+        // T45: a lasting grant next to a single-use Allow is offered too, compact under the two.
         let once = try #require(ApprovalBanner(payload: Self.permission([("yes", "allow_once"), ("always", "allow_always"), ("no", "reject_once")])))
-        #expect(once.allow?.id == "yes" && once.deny?.id == "no" && once.more.isEmpty)
+        #expect(once.allow?.id == "yes" && once.deny?.id == "no" && once.more.map(\.id) == ["always"])
         // Only a lasting Allow offered: it is the prominent answer, as the Feed offers it.
         let always = try #require(ApprovalBanner(payload: Self.permission([("always", "allow_always"), ("no", "reject_once")])))
         #expect(always.allow?.id == "always" && always.deny?.id == "no")
