@@ -100,8 +100,8 @@
 74801  # extensions effect.sparks (draft)
 
 # --- CLI, vault, iOS Chief
-75207  # post-quantum hybrid signed envelopes (before #75225)
-75225  # post-quantum TLS for cmux-tui clients (stacked on #75207)
+75207  # post-quantum hybrid signed envelopes with a ratchet (a1490; before #75225)
+75225  # X25519MLKEM768 for cmux-tui clients (a1490; stacked on #75207)
 # 74830  # left out: base now has its own `cmux feedback` verb (#74825, Austin); the two clash in cli/feedback.rs, its owner must fold it in: cmux feedback CLI
 74948  # vault post-quantum wraps
 74909  # Chief chat page loads in 1 ms

@@ -142,7 +142,7 @@ see in the app.
 | [#75100](https://github.com/manaflow-ai/cmux/pull/75100) | Host budget warns before launchd's Mach port table fills | No action (warns only near the limit) | — | no action |
 | [#75088](https://github.com/manaflow-ai/cmux/pull/75088) | agy tabs resume after a power loss (draft) | Start an agy tab, quit cmux hard (Activity Monitor > Force Quit), open it again | The agy tab resumes its session | not checked |
 | [#75272](https://github.com/manaflow-ai/cmux/pull/75272) | `cmux cloud exec --timeout-ms` up to 5 minutes | `cmux cloud exec --timeout-ms 200000 -- sleep 150` on a Cloud machine | It waits and ends with exit 0, not a 60 s timeout | not checked |
-| [#75207](https://github.com/manaflow-ai/cmux/pull/75207) + [#75225](https://github.com/manaflow-ai/cmux/pull/75225) | Post-quantum signed envelopes; cmux-tui clients offer X25519MLKEM768 | Sign in, open a Cloud machine terminal, pair the phone | All connect as before | not checked |
+| [#75207](https://github.com/manaflow-ai/cmux/pull/75207) + [#75225](https://github.com/manaflow-ai/cmux/pull/75225) | Hybrid Ed25519 + ML-DSA-87 signed envelopes with a one-way ratchet; cmux-tui clients offer X25519MLKEM768 (a1490) | Check for updates; let the remote config fetch run; feed a payload with only the classical signature after the ratchet was seen; open a tui connection | Update and remote-config fetch still work; the classical-only payload is refused once the ratchet was seen; the tui connection negotiates X25519MLKEM768 | not checked |
 | [#73387](https://github.com/manaflow-ai/cmux/pull/73387) | Agent hook refuses copying a whole checkout into /tmp | No action (agent guard) | — | no action |
 
 ## Fleet and CI only (no action)
