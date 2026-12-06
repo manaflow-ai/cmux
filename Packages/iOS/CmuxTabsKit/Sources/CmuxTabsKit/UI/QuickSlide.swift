@@ -275,7 +275,7 @@ let quickSlideSpace = TabsScreenSpace.name
 
     func follow(finger x: CGFloat, geometry g: QuickSlideGeometry, state: QuickSlideState) {
         self.state = state
-        let d = QuickSlideEdgeScroll.depth(finger: x, width: g.size.width)
+        let d = QuickSlideEdgeScroll.depth(finger: x, width: g.size.width, leading: g.safeLeading, trailing: g.safeTrailing)
         let scroll = g.dockScroll
         let room = d < 0 ? state.dockScroll > 0 : state.dockScroll < scroll.maxScroll
         guard d != 0, scroll.maxScroll > 0, room else { return stop() }
@@ -320,6 +320,15 @@ struct QuickSlideGeometry: Equatable {
     var railBottom: CGFloat
     /// The lowest point the drawer reaches.
     var dropBottom: CGFloat
+    /// The screen's side safe-area insets (0 on iPhones without a side bar): the rail, the dock
+    /// and the drawer stay between them, each side its own.
+    var safeLeading: CGFloat = 0
+    var safeTrailing: CGFloat = 0
+
+    /// The band between the side insets.
+    var bandMinX: CGFloat { safeLeading }
+    var bandMaxX: CGFloat { max(safeLeading, size.width - safeTrailing) }
+    var bandWidth: CGFloat { bandMaxX - bandMinX }
 
     /// The scrubber spans the strip, inset so the first and the last tick clear Back and Tabs.
     var scrubTrack: QuickSlideTrack {
@@ -328,7 +337,7 @@ struct QuickSlideGeometry: Equatable {
 
     var railFrame: CGRect {
         let top = strip.maxY + 40
-        return CGRect(x: size.width - QuickSlideGeometry.railWidth, y: top, width: QuickSlideGeometry.railWidth,
+        return CGRect(x: bandMaxX - QuickSlideGeometry.railWidth, y: top, width: QuickSlideGeometry.railWidth,
                       height: max(120, railBottom - top))
     }
 
@@ -339,17 +348,18 @@ struct QuickSlideGeometry: Equatable {
     var dropGrid: QuickSlideGrid {
         let top = strip.maxY + 12
         return QuickSlideGrid(count: count, columns: count <= 4 ? 2 : 3,
-                              frame: CGRect(x: 12, y: top, width: size.width - 24, height: max(120, dropBottom - top)),
+                              frame: CGRect(x: bandMinX + 12, y: top, width: bandWidth - 24, height: max(120, dropBottom - top)),
                               gap: 8, maxTile: 58)
     }
 
     static let railWidth: CGFloat = 28
 
-    /// The dock runs across the screen under the bar, 16 points in from each edge; with more tabs
-    /// than fit there at `QuickSlideDockScroll.minCell` each, its track runs on past the screen and
-    /// the row scrolls (`QuickSlideState.dockScroll`; finger at screen `x` is track `x + scroll`).
+    /// The dock runs across the screen under the bar, 16 points in from each edge (inside the side
+    /// insets); with more tabs than fit there at `QuickSlideDockScroll.minCell` each, its track runs
+    /// on past the screen and the row scrolls (`QuickSlideState.dockScroll`; finger at screen `x` is
+    /// track `x + scroll`).
     var dockScroll: QuickSlideDockScroll {
-        QuickSlideDockScroll(start: 16, viewport: max(1, size.width - 32), count: count)
+        QuickSlideDockScroll(start: bandMinX + 16, viewport: max(1, bandWidth - 32), count: count)
     }
 
     var dockTrack: QuickSlideTrack { dockScroll.track }
@@ -647,7 +657,8 @@ struct QuickSlideLayer: View {
             }
             if let hover = state.hover {
                 callout(hover, compact: false)
-                    .position(x: min(max(track.center(of: hover), Self.calloutWidth / 2 + 10), g.size.width - Self.calloutWidth / 2 - 10),
+                    .position(x: min(max(track.center(of: hover), g.bandMinX + Self.calloutWidth / 2 + 10),
+                                     g.bandMaxX - Self.calloutWidth / 2 - 10),
                               y: s.maxY + 14 + Self.calloutHeight / 2)
             }
         }
@@ -732,8 +743,8 @@ struct QuickSlideLayer: View {
             .padding(.horizontal, 12)
             .frame(height: 28)
             .glassEffect(.regular, in: .capsule)
-            .frame(maxWidth: g.size.width - 80)
-            .position(x: g.size.width / 2, y: g.strip.maxY + 22)
+            .frame(maxWidth: g.bandWidth - 80)
+            .position(x: g.bandMinX + g.bandWidth / 2, y: g.strip.maxY + 22)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .transition(.opacity)
@@ -861,7 +872,7 @@ private struct DockStage: View {
                 .frame(width: g.size.width, height: g.size.height)
                 .modifier(DockFade(open: state.dockOpen, land: state.landProgress))
                 .allowsHitTesting(false)
-            DockShelf(height: fisheye.baseTile + 16, top: g.dockTop, width: g.size.width,
+            DockShelf(height: fisheye.baseTile + 16, top: g.dockTop, leading: g.bandMinX, width: g.bandWidth,
                       open: state.dockOpen, land: state.landProgress)
                 .allowsHitTesting(false)
             DockRow(fisheye: fisheye, glyphs: entries.map(Self.symbol), activeIndex: activeIndex, hover: state.hover,
@@ -875,7 +886,8 @@ private struct DockStage: View {
                     label: DockPreviewLabel(symbol: entries.indices.contains(previewEntry) ? Self.symbol(entries[previewEntry]) : "plus",
                                             title: Self.title(entries, previewEntry), entry: previewEntry, count: entries.count,
                                             colors: colors),
-                    top: g.dockCardTop, size: g.size, cardSize: g.dockCardSize, focus: state.dockFocus, open: state.dockOpen,
+                    top: g.dockCardTop, size: g.size, safeLeading: g.safeLeading, safeTrailing: g.safeTrailing,
+                    cardSize: g.dockCardSize, focus: state.dockFocus, open: state.dockOpen,
                     land: state.landProgress, landFrom: state.landFrom, reduceMotion: reduceMotion,
                     screenRadius: screenRadius, recorder: state.landRecorder))
                 .allowsHitTesting(false)
@@ -911,6 +923,8 @@ private struct DockStage: View {
 private nonisolated struct DockShelf: View, Animatable {
     var height: CGFloat
     var top: CGFloat
+    /// The band it spans: from `leading`, `width` wide (the screen between its side insets).
+    var leading: CGFloat
     var width: CGFloat
     var open: CGFloat
     var land: CGFloat
@@ -925,8 +939,8 @@ private nonisolated struct DockShelf: View, Animatable {
             .fill(.clear)
             .glassEffect(.regular, in: .rect(cornerRadius: height / 2))
             .frame(width: width - 16, height: height)
-            .position(x: width / 2, y: top + height / 2 + (1 - open) * -16)
-            .frame(width: width, height: top + height + 20, alignment: .topLeading)
+            .position(x: leading + width / 2, y: top + height / 2 + (1 - open) * -16)
+            .frame(width: leading + width, height: top + height + 20, alignment: .topLeading)
             .opacity(Double(open) * Double(1 - land))
     }
 }
@@ -1106,6 +1120,8 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
     var label: Label
     var top: CGFloat
     var size: CGSize
+    var safeLeading: CGFloat
+    var safeTrailing: CGFloat
     var cardSize: CGSize
     var focus: CGFloat
     var open: CGFloat
@@ -1131,7 +1147,8 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
             recorder.landingFrame(progress: p, rect: r, radius: radius, opacity: open)
         } else {
             let docked = QuickSlideLanding.dockedCard(focus: focus, top: top, card: cardSize, screenWidth: size.width,
-                                                      bottom: size.height - 16, open: open)
+                                                      bottom: size.height - 16, open: open,
+                                                      safeLeading: safeLeading, safeTrailing: safeTrailing)
             // A hold that interrupted a landing: the card goes back from where it was into the dock.
             let back = reduceMotion ? 0 : min(max(land, 0), 1)
             r = back > 0 ? QuickSlideLanding.rect(from: docked, to: full, progress: back) : docked

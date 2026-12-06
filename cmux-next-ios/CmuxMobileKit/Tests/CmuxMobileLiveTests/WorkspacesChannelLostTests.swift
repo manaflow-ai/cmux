@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
@@ -920,8 +921,9 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
 
     /// The first steps of the redial race in review L1 of #71359 (round 2), through the link. The link
     /// misses a probe and is kept as standby beside a redial the test holds, so the list goes
-    /// last-known. Then the standby's line publishes a whole tree (a topology change on the Mac), and
-    /// the list reads live again on that line.
+    /// last-known once the redial's grace is over (#75192: a list stays live for it, as the header
+    /// line and the banner do). Then the standby's line publishes a whole tree (a topology change on
+    /// the Mac), and the list reads live again on that line.
     func keepAsStandbyWithItsListLive(_ rig: Rig) async throws {
         // On the 11-22 tree the bind's follow-up refresh (the Mac's order and pins, then the list again)
         // runs in its own task after the list first reads live. A tree it publishes after the missed
@@ -932,6 +934,13 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         rig.dialer.silent = true
         rig.dialer.holdsDials = true
         rig.session.link.send(.probeFailed(generation: rig.session.link.dialGeneration, reason: "probe timed out"))
+        // Live through the redial's grace (`LiveCoordinator.reconnectQuietLeft`), last-known past it.
+        let graceEnd = rig.clock.now.advanced(by: LinkNoticeGrace.delay)
+        try await eventually("the redial's grace to wait until \(LinkNoticeGrace.delay) after the missed probe") {
+            rig.clock.isSleeping(until: graceEnd)
+        }
+        #expect(rig.phase == .live, "the list went last-known within the redial's grace")
+        rig.clock.advance(by: LinkNoticeGrace.delay)
         try await eventually("the list to go last-known while the link proves itself") { rig.phase != .live }
         await rig.session.workspaces.refresh()
         try await eventually("the standby's line to draw the list live again") { rig.phase == .live }
