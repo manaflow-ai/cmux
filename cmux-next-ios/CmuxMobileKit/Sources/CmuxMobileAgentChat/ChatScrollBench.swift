@@ -57,6 +57,7 @@ final class ChatScrollBench: NSObject {
         guard current == nil else { return }
         let bench = ChatScrollBench(port: port)
         current = bench
+        ChatFrameSampler.startIfRequested()
         bench.begin()
     }
 
@@ -165,6 +166,8 @@ final class ChatScrollBench: NSObject {
         var cpuOver8 = 0, cpuOver12 = 0, cpuOver16 = 0
         var worstCpuMs = 0.0
         var cpuFrames: [[String: Any]] = []
+        /// With `ChatFrameSampler` on: what the main thread ran in each frame over 33 ms (the first few).
+        var sampledFrames: [[String: Any]] = []
         var memMaxMB = 0.0
         /// Frames over 33 ms: how many had a page come or go, and in how many the main thread worked
         /// for most of the frame (the rest waited: for the host's CPU, or on something else).
@@ -291,6 +294,7 @@ final class ChatScrollBench: NSObject {
 
     private var frameCounts: [String: Double] = [:]
     private var frameCpuStart = 0.0
+    private var frameWallStart: CFTimeInterval = 0
     private var awakeSince = 0.0
     private var frameAwake = 0.0
     private var lastFollowMove = 0.0
@@ -479,9 +483,13 @@ final class ChatScrollBench: NSObject {
         if cpuMs > 8, stats.cpuFrames.count < 5 || cpuMs > ((stats.cpuFrames.last?["cpuMs"] as? NSNumber)?.doubleValue ?? 0) {
             var frame: [String: Any] = ["cpuMs": num(cpuMs, 1), "ms": num(ms, 0), "paged": paged, "atMs": num((now - stepStart) * 1000, 0)]
             for (name, value) in frameCounts { frame[String(name.dropFirst(5))] = num(value, 1) }
+            if cpuMs > 12, let stacks = ChatFrameSampler.summary(from: frameWallStart, to: CACurrentMediaTime()) { frame["stacks"] = stacks }
             stats.cpuFrames.append(frame)
             stats.cpuFrames.sort { (($0["cpuMs"] as? NSNumber)?.doubleValue ?? 0) > (($1["cpuMs"] as? NSNumber)?.doubleValue ?? 0) }
             if stats.cpuFrames.count > 5 { stats.cpuFrames.removeLast() }
+        }
+        if ms > 33.4, stats.sampledFrames.count < 8, let stacks = ChatFrameSampler.summary(from: frameWallStart, to: CACurrentMediaTime()) {
+            stats.sampledFrames.append(["ms": num(ms, 0), "cpuMs": num(cpuMs, 1), "atMs": num((now - stepStart) * 1000, 0), "stacks": stacks])
         }
         // What the list did in the slowest frames (its own counters over the frame).
         if ms > 50 {
@@ -495,6 +503,7 @@ final class ChatScrollBench: NSObject {
             if stats.worstFrames.count > 5 { stats.worstFrames.removeLast() }
         }
         frameCpuStart = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
+        frameWallStart = CACurrentMediaTime()
         frameAwake = 0
         if awakeSince > 0 { awakeSince = CACurrentMediaTime() }
         lastFrameCounts = frameCounts
@@ -978,6 +987,7 @@ final class ChatScrollBench: NSObject {
         if !stats.worstFrames.isEmpty { line["worstFrames"] = stats.worstFrames }
         line["frameCpu"] = ["over8": stats.cpuOver8, "over12": stats.cpuOver12, "over16": stats.cpuOver16,
                             "worstMs": num(stats.worstCpuMs, 1), "frames": stats.cpuFrames] as [String: Any]
+        if !stats.sampledFrames.isEmpty { line["sampledFrames"] = stats.sampledFrames }
         results.append(line)
         emit(Self.line(line))
     }
