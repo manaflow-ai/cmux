@@ -40,15 +40,16 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(self.run_route(DOCTOR, changed("cmux-next-ios/CmuxMobileKit/Sources/A.swift")),
                          {"react-doctor": False})
         self.assertEqual(self.run_route(FAST_GATES, changed("tests/test_base_red_excuse.py", "workers/x/index.ts")),
-                         {"fast-gates": False})
+                         {"fast-gates": False, "static-checks": False})
         self.assertEqual(self.run_route(GUARDS, changed("cmux-tui/crates/acpmux/src/lib.rs"))["ci-guard-group"],
                          False)
 
     def test_an_input_runs_it(self):
         self.assertEqual(self.run_route(DOCTOR, changed("webviews/src/App.tsx")), {"react-doctor": True})
         self.assertEqual(self.run_route(FAST_GATES, changed("Packages/macOS/CmuxNext/Sources/A.swift")),
-                         {"fast-gates": True})
-        self.assertEqual(self.run_route(FAST_GATES, changed("Resources/Localizable.xcstrings")), {"fast-gates": True})
+                         {"fast-gates": True, "static-checks": True})
+        self.assertEqual(self.run_route(FAST_GATES, changed("Resources/Localizable.xcstrings")),
+                         {"fast-gates": True, "static-checks": True})
         self.assertEqual(self.run_route(GUARDS, changed("tests/test_base_red_excuse.py")),
                          {"ci-guard-group": True, "nightly-guards": False, "own-change-checks": False})
 
@@ -196,8 +197,12 @@ class ReactDoctorRouteRunsOnlyWhereItsGateCanTest(unittest.TestCase):
                     lambda m: repr(m.group(1) in labels), py)
         py = re.sub(r"startsWith\(github\.event\.pull_request\.base\.ref, '([^']*)'\)",
                     lambda m: repr(base.startswith(m.group(1))), py)
+        py = py.replace("github.event.pull_request.base.ref", repr(base))
+        py = py.replace("github.event.pull_request.head.repo.full_name != github.repository", "False")
+        py = py.replace("github.event.action", repr("opened")).replace("github.event.label.name", repr(""))
         py = py.replace("(vars.CI_DRAFT_CHEAP_TIER || '1')", "'1'").replace("vars.CI_FORK_LINUX_RUNNER", "''")
-        py = re.sub(r"needs\.[a-z-]+\.outputs\.[a-z_]+", "''", py)
+        py = re.sub(r"needs\.[a-z-]+\.(?:outputs\.[a-z_]+|result)", "'success'", py)
+        py = py.replace("vars.CI_FULL_CI_ONE_SHOT", "''")
         py = py.replace("!cancelled()", "True")
         py = py.replace("github.event.pull_request.draft", repr(draft)).replace("github.event_name", repr(event))
         py = py.replace("&&", " and ").replace("||", " or ").replace("!=", " __NE__ ").replace("==", " __EQ__ ")
@@ -213,7 +218,8 @@ class ReactDoctorRouteRunsOnlyWhereItsGateCanTest(unittest.TestCase):
                              ("main", ("full-ci",))):
             self.assertEqual(self.runs(route_if, base, labels), self.runs(gate_if, base, labels), (base, labels))
         self.assertFalse(self.runs(route_if, "feat-cmux-next", ()))
-        self.assertTrue(self.runs(route_if, "feat-cmux-next", ("full-ci",)))
+        # The default one-shot guard defers an already-labelled feat-cmux-next pull request until its label event.
+        self.assertFalse(self.runs(route_if, "feat-cmux-next", ("full-ci",)))
         self.assertFalse(self.runs(route_if, "", (), event="push"))  # a push runs the gate on every project
 
 if __name__ == "__main__":
