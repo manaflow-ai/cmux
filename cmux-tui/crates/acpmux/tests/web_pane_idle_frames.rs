@@ -148,6 +148,12 @@ async fn frames_in(ws: &mut Ws, window: Duration) -> BTreeMap<String, u32> {
             }
             Some(Err(e)) => format!("error {e}"),
             Some(Ok(Message::Text(t))) => {
+                // When and what, so a failure names the sender's payload too.
+                let head: String = t.chars().take(300).collect();
+                eprintln!(
+                    "idle frame at {:?} before the end: {head}",
+                    end - tokio::time::Instant::now()
+                );
                 let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
                 match (v.get("method").and_then(Value::as_str), v.get("id")) {
                     (Some(m), None) => m.to_owned(),
