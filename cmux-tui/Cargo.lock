@@ -156,7 +156,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "tokio-util",
- "toml 1.2.3+spec-1.1.0",
+ "toml",
  "toml_edit 0.25.13+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
@@ -1418,7 +1418,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "toml 1.2.3+spec-1.1.0",
+ "toml",
 ]
 
 [[package]]
@@ -1928,7 +1928,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "toml 1.2.3+spec-1.1.0",
+ "toml",
 ]
 
 [[package]]
@@ -2007,7 +2007,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml 1.2.3+spec-1.1.0",
+ "toml",
 ]
 
 [[package]]
@@ -2175,7 +2175,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "toml 1.2.3+spec-1.1.0",
+ "toml",
  "toml_edit 0.25.13+spec-1.1.0",
 ]
 
@@ -2687,7 +2687,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml 1.2.3+spec-1.1.0",
+ "toml",
  "yaml-rust",
 ]
 
@@ -3425,7 +3425,7 @@ dependencies = [
  "quote",
  "regex",
  "syn 2.0.119",
- "toml 1.2.3+spec-1.1.0",
+ "toml",
 ]
 
 [[package]]
@@ -3839,7 +3839,7 @@ dependencies = [
  "terminput-crossterm",
  "tokio",
  "tokio-tungstenite",
- "toml 1.2.3+spec-1.1.0",
+ "toml",
  "toml_edit 0.25.13+spec-1.1.0",
  "unicode-normalization",
  "unicode-segmentation",
@@ -3992,7 +3992,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-tungstenite",
- "toml 1.2.3+spec-1.1.0",
+ "toml",
  "tungstenite",
  "uds_windows",
  "url",
@@ -4015,7 +4015,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
- "toml 1.2.3+spec-1.1.0",
+ "toml",
  "toml_edit 0.25.13+spec-1.1.0",
  "wait-timeout",
  "windows-sys 0.61.2",
@@ -4183,7 +4183,7 @@ dependencies = [
  "terminput-crossterm",
  "tokio",
  "tokio-tungstenite",
- "toml 1.2.3+spec-1.1.0",
+ "toml",
  "toml_edit 0.25.13+spec-1.1.0",
  "unicode-normalization",
  "unicode-segmentation",
@@ -4662,10 +4662,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "tokio-util",
- "toml_datetime 1.1.3+spec-1.1.0",
  "toml_edit 0.25.13+spec-1.1.0",
- "toml_parser",
- "toml_writer",
  "tower",
  "tower-http",
  "tracing",
@@ -4679,7 +4676,6 @@ dependencies = [
  "wasm-encoder",
  "wasmparser",
  "wasmtime-internal-core",
- "winnow 1.0.4",
  "x25519-dalek",
  "zerocopy 0.8.62",
  "zeroize",
@@ -9872,15 +9868,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_spanned"
-version = "1.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
-dependencies = [
- "serde_core",
-]
-
-[[package]]
 name = "serde_tokenstream"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10742,24 +10729,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc1beb996b9d83529a9e75c17a1686767d148d70663143c7854d8b4a09ced362"
 dependencies = [
  "serde",
- "serde_spanned 0.6.9",
+ "serde_spanned",
  "toml_datetime 0.6.11",
  "toml_edit 0.22.27",
-]
-
-[[package]]
-name = "toml"
-version = "1.2.3+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
-dependencies = [
- "indexmap",
- "serde_core",
- "serde_spanned 1.1.3",
- "toml_datetime 1.1.3+spec-1.1.0",
- "toml_parser",
- "toml_writer",
- "winnow 1.0.4",
 ]
 
 [[package]]
@@ -10788,7 +10760,7 @@ checksum = "41fe8c660ae4257887cf66394862d21dbca4a6ddd26f04a3560410406a2f819a"
 dependencies = [
  "indexmap",
  "serde",
- "serde_spanned 0.6.9",
+ "serde_spanned",
  "toml_datetime 0.6.11",
  "toml_write",
  "winnow 0.7.15",
@@ -11144,7 +11116,7 @@ dependencies = [
  "serde",
  "tempfile",
  "textwrap",
- "toml 0.8.23",
+ "toml",
  "uniffi_internal_macros",
  "uniffi_meta",
  "uniffi_pipeline",
@@ -11189,7 +11161,7 @@ dependencies = [
  "quote",
  "serde",
  "syn 2.0.119",
- "toml 0.8.23",
+ "toml",
  "uniffi_meta",
 ]
 
