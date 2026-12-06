@@ -43,6 +43,23 @@ public enum CodeEntryCharacters: Sendable, Equatable {
         return String(all.prefix(length))
     }
 
+    /// The code after a paste (the edit menu's Paste, the Paste button,
+    /// Command-V) into boxes that hold `current`.
+    ///
+    /// A paste that holds a whole code (a copied "Your code is FWT88N")
+    /// replaces what is in the boxes: it is the code from the email, not more
+    /// characters after the ones typed. A part of a code goes after them.
+    /// - Parameters:
+    ///   - pasted: The pasteboard's text.
+    ///   - current: The normalized code in the boxes.
+    ///   - length: The number of boxes.
+    /// - Returns: The normalized code, at most `length` characters.
+    public func pasted(_ pasted: String, into current: String, length: Int) -> String {
+        let code = normalized(pasted, length: length)
+        if code.count == length { return code }
+        return normalized(current + code, length: length)
+    }
+
     /// Whether the set has letters, so the field needs a keyboard with letters.
     public var hasLetters: Bool { self == .alphanumeric }
 

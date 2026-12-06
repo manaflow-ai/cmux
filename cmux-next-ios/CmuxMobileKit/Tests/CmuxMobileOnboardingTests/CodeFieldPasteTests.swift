@@ -1,0 +1,104 @@
+#if os(iOS)
+import Foundation
+import Testing
+import UIKit
+@testable import CmuxMobileDesign
+@testable import CmuxMobileOnboarding
+
+/// Aziz, 2026-12-05: "we should enable pasting in the email code in login for ios". The
+/// code boxes drew over a 1 x 1 SwiftUI field, so a hold on them showed no Paste. The field
+/// under the boxes (``CodeFieldView``) now offers Paste, and only Paste, in its edit menu;
+/// the menu's Paste, Command-V and VoiceOver's Edit rotor all call its `paste(_:)`. Each
+/// test reads a pasteboard of its own, never the general one.
+@MainActor
+@Suite struct CodeFieldPasteTests {
+    private static let paste = #selector(UIResponderStandardEditActions.paste(_:))
+
+    private func pasteboard(_ string: String?) throws -> UIPasteboard {
+        let board = try #require(UIPasteboard(name: UIPasteboard.Name("cmux.test.codePaste.\(UUID().uuidString)"), create: true))
+        if let string { board.string = string }
+        return board
+    }
+
+    private func field(length: Int = 6, pasting string: String?) throws -> CodeFieldView {
+        let view = CodeFieldView(characters: .alphanumeric, length: length)
+        view.field.pasteboard = try pasteboard(string)
+        return view
+    }
+
+    @Test func theEditMenuOffersPasteAndNothingElse() throws {
+        let view = try field(pasting: "Your code is fwt-88n")
+        #expect(view.field.canPerformAction(Self.paste, withSender: nil))
+        let others = [
+            #selector(UIResponderStandardEditActions.copy(_:)),
+            #selector(UIResponderStandardEditActions.cut(_:)),
+            #selector(UIResponderStandardEditActions.select(_:)),
+            #selector(UIResponderStandardEditActions.selectAll(_:)),
+            #selector(UIResponderStandardEditActions.delete(_:)),
+        ]
+        for action in others {
+            #expect(!view.field.canPerformAction(action, withSender: nil), "\(action)")
+        }
+    }
+
+    @Test func noPasteWithNothingToPaste() throws {
+        let view = try field(pasting: nil)
+        #expect(!view.field.canPerformAction(Self.paste, withSender: nil))
+    }
+
+    /// The email's line, copied whole: the boxes fill with the code, the binding hears it
+    /// once, and the code is complete, so the step verifies at once.
+    @Test func pasteFillsTheEmailCodeAndCompletesIt() throws {
+        let view = try field(pasting: "Your code is fwt-88n")
+        var heard: [String] = []
+        view.onChange = { heard.append($0) }
+        view.field.paste(nil)
+        #expect(view.code == "FWT88N")
+        #expect(view.field.text == "FWT88N")
+        #expect(heard == ["FWT88N"])
+        #expect(EmailCodeEntry().isComplete(view.code))
+    }
+
+    /// A whole pasted code replaces what was typed; a part goes after it.
+    @Test func pasteAfterTyping() throws {
+        let view = try field(pasting: "FWT88N")
+        view.show("AB")
+        view.field.paste(nil)
+        #expect(view.code == "FWT88N")
+
+        let partial = try field(pasting: "88n")
+        partial.show("FWT")
+        partial.field.paste(nil)
+        #expect(partial.code == "FWT88N")
+    }
+
+    /// The Mac pairing layout: 4 + 4 boxes, the code pasted with its dash.
+    @Test func pasteFillsThePairingCode() throws {
+        let view = try field(length: 8, pasting: "ABCD-EFGH")
+        var heard: [String] = []
+        view.onChange = { heard.append($0) }
+        view.field.paste(nil)
+        #expect(view.code == "ABCDEFGH")
+        #expect(view.field.text == "ABCDEFGH")
+        #expect(heard == ["ABCDEFGH"])
+    }
+
+    /// While the code verifies (the boxes disabled) nothing pastes.
+    @Test func noPasteWhileVerifying() throws {
+        let view = try field(pasting: "FWT88N")
+        view.isEnabled = false
+        #expect(!view.field.canPerformAction(Self.paste, withSender: nil))
+        view.field.paste(nil)
+        #expect(view.code.isEmpty)
+    }
+
+    /// VoiceOver reads the field as "Code", its value the code the boxes show.
+    @Test func voiceOverReadsTheCode() throws {
+        let view = try field(pasting: "FWT88N")
+        #expect(view.field.isAccessibilityElement)
+        #expect(view.field.accessibilityLabel == "Code")
+        view.field.paste(nil)
+        #expect(view.field.accessibilityValue == "FWT88N")
+    }
+}
+#endif
