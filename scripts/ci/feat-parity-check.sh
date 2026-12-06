@@ -162,6 +162,39 @@ root_toolchain() { # ROOT
   python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["toolchain"]["channel"])' "$root/cmux-tui/rust-toolchain.toml"
 }
 
+# Cargo's job count from the slot's memory, and the giant rustc (acpmux, cmux_tui, cmux_tui_core) one at a time
+# (scripts/ci/cargo-mem-env.sh; a caller's CARGO_BUILD_JOBS wins; nothing changes where every core fits). Every
+# mode that builds Rust (rust-workspace, sdk-rust, sdk-msrv, clippy-changed, head-check) sets it before its first cargo.
+# Before, cargo ran one job per CPU on whatever Linux runner the step landed on: cmux#74280's clippy-changed step
+# ran in an 8-CPU container slot under a 24 GiB memory cap, compiled acpmux, cmux-tui and their test targets side by
+# side, and the kernel SIGKILLed clippy-driver on `acpmux (lib test)` (2026-12-04): a red with no code reason.
+cargo_mem_cap() {
+  [[ -f "$root/scripts/ci/cargo-mem-env.sh" ]] || return 0
+  # shellcheck source=scripts/ci/cargo-mem-env.sh
+  source "$root/scripts/ci/cargo-mem-env.sh"
+}
+# clippy_changed_run ARGS...: cmux-tui-clippy-changed.py ARGS. A run whose compiler was killed (the runner's memory,
+# not the change: the script says "the compiler was killed") runs again at -j1, as cmux-tui-spec.yml's clippy step
+# does, and cargo finds every unit the first pass finished fresh. Killed at -j1 too is no verdict (exit 3): a
+# setup fault, which the check's runner retries and never posts as the change's red.
+clippy_changed_run() {
+  local log rc=0
+  log="$(mktemp)"
+  python3 "$tools/cmux-tui-clippy-changed.py" "$@" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+  if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-0}" != 1 ]] && grep -q "the compiler was killed" "$log"; then
+    echo "::notice title=cmux-tui clippy::a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores} (memory); running the rest at -j1"
+    if [[ -n "${CMUX_CLIPPY_BASE_RED_FILE:-}" ]]; then rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"; fi
+    rc=0
+    CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" "$@" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+  fi
+  if [[ "$rc" -ne 0 ]] && grep -q "the compiler was killed" "$log"; then
+    echo "::error title=cmux-tui clippy::the compiler was killed at -j1 too: this runner has too little memory for the build; no verdict (exit 3), the step is retried"
+    rc=3
+  fi
+  rm -f -- "$log"
+  return "$rc"
+}
+
 if [[ "$mode" == rust-workspace ]]; then
   python3 -c 'import sys, tomllib' 2>/dev/null || { echo "error: rust-workspace needs python 3.11 or later (tomllib) as python3" >&2; exit 3; }
   # Every `run = true` root, with what its job needs (no --base plans every one).
@@ -203,6 +236,7 @@ print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
   # cargo-clippy (2026-10-29, step dbb2c454 on cmux8s). rustup picks the root's pin, or
   # RUSTUP_TOOLCHAIN for an unpinned root, from the root's folder.
   step "toolchain cargo" use_root_cargo "$workspace"
+  cargo_mem_cap
   step "clippy and tests" python3 .github/scripts/rust-workspaces.py run "$workspace"
   finish
 fi
@@ -210,6 +244,7 @@ fi
 if [[ "$mode" == sdk-rust ]]; then
   export CARGO_TARGET_DIR="$root/.build/cmux-tui-rust-target"
   step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
+  cargo_mem_cap
   cd "$root/cmux-tui"
   step "fmt" cargo fmt -p cmux-sdk -p cmux-sidebar -- --check
   step "test" cargo test -p cmux-sdk -p cmux-sidebar --all-targets --locked
@@ -227,6 +262,7 @@ fi
 if [[ "$mode" == sdk-msrv ]]; then
   export CARGO_TARGET_DIR="$root/.build/sdk-msrv-target"
   step "rust $msrv" rustup toolchain install "$msrv" --profile minimal --component clippy --component rustfmt
+  cargo_mem_cap
   b="$root/cmux-tui/bindings"
   step "fmt rust" rustup run "$msrv" cargo fmt --manifest-path "$b/rust/Cargo.toml" -- --check
   step "test rust" rustup run "$msrv" cargo test --manifest-path "$b/rust/Cargo.toml" --locked
@@ -421,6 +457,7 @@ if [[ "$mode" == clippy-changed ]]; then
   fi
   step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
   step "pinned go" use_pinned_go "$root"
+  cargo_mem_cap
   # The target lives in the checkout's .build, which a fleet worker's warm cargo slot keeps between steps at one
   # path (HQ build-fleet step_warm.go; the worker measures the slot, counts it against its disk floor and wipes it
   # over its cap), so the next step rechecks only what changed. Before, it was cmux-tui/target in a fresh checkout:
@@ -437,7 +474,7 @@ if [[ "$mode" == clippy-changed ]]; then
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
   # The clippy step writes this when every error it found is in a file the change does not touch (a base red).
   export CMUX_CLIPPY_BASE_RED_FILE="$tools/clippy-base-red"
-  step "cargo clippy --all-targets on changed cmux-tui packages" python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base"
+  step "cargo clippy --all-targets on changed cmux-tui packages" clippy_changed_run --repo "$root" --base "$base"
   clippy_rc=$last_rc
   unset CMUX_CLIPPY_BASE_RED_FILE
   host_identity() {
@@ -466,7 +503,7 @@ if [[ "$mode" == clippy-changed ]]; then
     echo "=== step Rust panic ratchet on changed cmux-tui packages: not run (the clippy step is red, exit $clippy_rc: fix its errors first)"
     step_rows+=("Rust panic ratchet on changed cmux-tui packages"$'\t'"skip (clippy red)"$'\t'"0")
   else
-    step "Rust panic ratchet on changed cmux-tui packages" python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --panic-ratchet "$root/.build/panic-clippy.jsonl" --compare-base
+    step "Rust panic ratchet on changed cmux-tui packages" clippy_changed_run --repo "$root" --base "$base" --panic-ratchet "$root/.build/panic-clippy.jsonl" --compare-base
   fi
   unset CMUX_CLIPPY_BASE_VERDICT
   finish
@@ -482,6 +519,7 @@ if [[ "$mode" == head-check ]]; then
   if ! command -v zig >/dev/null 2>&1; then ./scripts/install-zig-ci.sh || exit 3; fi
   use_pinned_cargo "$root/cmux-tui" || exit 3
   use_pinned_go "$root" || exit 3
+  cargo_mem_cap
   # clippy-changed's warm target: the dependencies are the same check metadata, so a warm slot rechecks only what
   # changed (HQ build-fleet step_warm.go keeps the checkout's .build between steps).
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
