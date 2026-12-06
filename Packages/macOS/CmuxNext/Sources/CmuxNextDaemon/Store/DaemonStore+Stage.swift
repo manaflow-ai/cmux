@@ -46,10 +46,7 @@ extension DaemonStore {
     /// waited-for sequence, or it echoes a waited-for transaction.
     func awaitsNow(_ envelope: DaemonEventEnvelope) -> Bool {
         if let highest = sequenceWaits.keys.max(), envelope.sequence <= highest { return true }
-        let echo = envelope.event.clientTransactionID
-        return appliedWaiters.contains { waiter in
-            (echo != nil && waiter.transaction == echo) || waiter.sequence.map { envelope.sequence <= $0 } == true
-        }
+        return confirmations.awaitsNow(envelope)
     }
 
     /// The surface `event` names (a title, an exit, an agent's state, a tab delta).

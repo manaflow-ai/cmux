@@ -340,4 +340,146 @@ impl Command {
             Self::ScrollSurface { .. } => "scroll-surface",
         }
     }
+
+    /// Whether a successful legacy command reply should wait on the connection's
+    /// subscribe event barrier so its emitted tree/layout/tab/state events precede
+    /// the reply on the wire.
+    ///
+    /// Excludes read-only queries, stream/subscription setup, latency-sensitive
+    /// terminal/browser input & resize/scroll, and daemon shutdown.
+    pub(in crate::server) const fn needs_event_barrier(&self) -> bool {
+        !matches!(
+            self,
+            Self::Identify { .. }
+                | Self::BrowserHostProvider
+                | Self::RemoteHostStatus
+                | Self::RemoteHostApp
+                | Self::ComputerUseEndpoint
+                | Self::SubscribeActivity
+                | Self::UrlOpenSubscribe { .. }
+                | Self::ChiefInspect(..)
+                | Self::TerminalClipboardSubscribe { .. }
+                | Self::PasteImage { .. }
+                | Self::ServerStats { .. }
+                | Self::ProcessCensus
+                | Self::ListTerminalCommands(..)
+                | Self::ShutdownDaemon { .. }
+                | Self::Ping
+                | Self::ListClients
+                | Self::MachineUsage
+                | Self::MachineListeningTcp
+                | Self::GetBrowserProvider
+                | Self::ListTerminals
+                | Self::TerminalEvents { .. }
+                | Self::SetClientSizing { .. }
+                | Self::SetSizePolicy { .. }
+                | Self::SetSizeCounts { .. }
+                | Self::GetSizeState { .. }
+                | Self::GetHostSizePolicy { .. }
+                | Self::NoteSizeActivity { .. }
+                | Self::ListWorkspaces { .. }
+                | Self::GetFrontendProjection { .. }
+                | Self::FlushLaunchSnapshot
+                | Self::ExportLayout { .. }
+                | Self::Send(..)
+                | Self::CancelCreatingInput { .. }
+                | Self::ReadScreen { .. }
+                | Self::ClearHistory { .. }
+                | Self::ReadScrollback { .. }
+                | Self::TerminalFind { .. }
+                | Self::WaitFor { .. }
+                | Self::ShellRead(..)
+                | Self::SendKey { .. }
+                | Self::Copy { .. }
+                | Self::Ids { .. }
+                | Self::ListAgents { .. }
+                | Self::VtState { .. }
+                | Self::MintTerminalRenderer { .. }
+                | Self::MintTerminalRendererByTerminal { .. }
+                | Self::ResolveTerminal { .. }
+                | Self::TerminalResumeCommand { .. }
+                | Self::ProgramResumeRecords { .. }
+                | Self::TerminalLastCommand { .. }
+                | Self::TerminalCommandContext { .. }
+                | Self::GetFrontendBrowserHistory(..)
+                | Self::RemoteTerminalSnapshot(..)
+                | Self::SetCellPixels { .. }
+                | Self::GetCellPixels
+                | Self::BrowserFramePresented { .. }
+                | Self::BrowserMouse { .. }
+                | Self::BrowserMouseGuarded { .. }
+                | Self::BrowserWheel { .. }
+                | Self::BrowserWheelGuarded { .. }
+                | Self::BrowserKey { .. }
+                | Self::BrowserKeyPress { .. }
+                | Self::BrowserInsertText { .. }
+                | Self::ListSavedScreenGroups
+                | Self::PaneNeighbor { .. }
+                | Self::ProcessInfo { .. }
+                | Self::TerminalPorts { .. }
+                | Self::TerminalResources { .. }
+                | Self::ListTabGroups
+                | Self::ListSavedTabGroups
+                | Self::ListNotifications { .. }
+                | Self::ListPersonal
+                | Self::ListBookmarks(..)
+                | Self::FeedLocalList(..)
+                | Self::FeedLocalRead(..)
+                | Self::GetBlob(..)
+                | Self::ConversationList
+                | Self::ConversationSnapshot(..)
+                | Self::ConversationHistory(..)
+                | Self::ConversationThread(..)
+                | Self::ConversationLinkResolve(..)
+                | Self::ConversationScheduledList(..)
+                | Self::HomeInbox(..)
+                | Self::ConversationSearch(..)
+                | Self::HistorySearch(..)
+                | Self::ConversationTyping(..)
+                | Self::CloudSessionStatus
+                | Self::CloudHostReplicaStatus
+                | Self::WsListen(..)
+                | Self::CloudInboxList(..)
+                | Self::CloudRequestsList(..)
+                | Self::CloudSelfhostInfo(..)
+                | Self::CloudEnvironment(..)
+                | Self::VaultEnv(..)
+                | Self::CloudConversationSnapshot(..)
+                | Self::CloudConversationHistory(..)
+                | Self::CloudConversationThread(..)
+                | Self::CloudConversationRuns(..)
+                | Self::CloudConversationRun(..)
+                | Self::CloudParticipantAvatarGet(..)
+                | Self::CloudInboxSubscribe
+                | Self::CloudInboxUnsubscribe
+                | Self::CloudConversationSubscribe(..)
+                | Self::CloudConversationUnsubscribe(..)
+                | Self::CloudConversationLive(..)
+                | Self::CloudConversationTyping(..)
+                | Self::CloudConversationPresence(..)
+                | Self::CloudMuxSubscribe(..)
+                | Self::CloudMuxUnsubscribe(..)
+                | Self::CloudMuxAck(..)
+                | Self::ConversationAttachmentRead(..)
+                | Self::ConversationAttachmentLink(..)
+                | Self::CloudAttachmentRead(..)
+                | Self::CloudAttachmentLink(..)
+                | Self::ConversationRuns(..)
+                | Self::ConversationRun(..)
+                | Self::ConversationLive(..)
+                | Self::ListWorkspaceGroups
+                | Self::ResizeSurface { .. }
+                | Self::ResizeAttachedView { .. }
+                | Self::ReleaseSurfaceSize { .. }
+                | Self::ReleaseAttachedViewSize { .. }
+                | Self::DetachAttachedView { .. }
+                | Self::Subscribe { .. }
+                | Self::AttachSurface { .. }
+                | Self::SnapshotRequest(..)
+                | Self::SetAttachVisibility(..)
+                | Self::TerminalHistory(..)
+                | Self::TerminalReadRange(..)
+                | Self::ScrollSurface { .. }
+        )
+    }
 }

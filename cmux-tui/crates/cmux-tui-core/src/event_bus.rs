@@ -104,7 +104,7 @@ struct MuxEventMailbox {
 struct MuxEventMailboxState {
     next_sequence: u128,
     events: VecDeque<(u128, MuxEvent)>,
-    coalesced_sequences: HashMap<CoalescedEventKey, u128>,
+    coalesced_sequences: HashMap<CoalescedEventKey, (u128, u128)>,
     coalesced: BTreeMap<u128, (CoalescedEventKey, MuxEvent)>,
     closed: bool,
     overflowed: bool,
@@ -473,18 +473,21 @@ impl MuxEventMailbox {
 
 impl MuxEventMailboxState {
     fn push_coalesced(&mut self, sequence: u128, key: CoalescedEventKey, event: MuxEvent) -> bool {
-        if let Some(previous) = self.coalesced_sequences.get(&key).copied() {
+        let origin = if let Some((previous, origin)) = self.coalesced_sequences.get(&key).copied() {
             self.coalesced.remove(&previous);
+            origin
         } else if !self.reserve_pending_slot() {
             return false;
-        }
-        self.coalesced_sequences.insert(key, sequence);
+        } else {
+            sequence
+        };
+        self.coalesced_sequences.insert(key, (sequence, origin));
         self.coalesced.insert(sequence, (key, event));
         true
     }
 
     fn discard_coalesced(&mut self, key: CoalescedEventKey) {
-        if let Some(previous) = self.coalesced_sequences.remove(&key) {
+        if let Some((previous, _)) = self.coalesced_sequences.remove(&key) {
             self.coalesced.remove(&previous);
         }
     }
@@ -515,6 +518,12 @@ impl MuxEventMailboxState {
         }
     }
 
+    fn next_pending_sequence(&self) -> Option<u128> {
+        let event_sequence = self.events.front().map(|(sequence, _)| *sequence);
+        let coalesced_origin = self.coalesced_sequences.values().map(|&(_, origin)| origin).min();
+        [event_sequence, coalesced_origin].into_iter().flatten().min()
+    }
+
     fn pop(&mut self) -> Option<MuxEvent> {
         let event_sequence = self.events.front().map(|(sequence, _)| *sequence);
         let coalesced_sequence = self.coalesced.first_key_value().map(|(sequence, _)| *sequence);
@@ -527,9 +536,23 @@ impl MuxEventMailboxState {
             Some(event)
         }
     }
+
+    /// Pops the next event together with the mailbox sequence watermark drained
+    /// once this event is processed (`next_pending_sequence().unwrap_or(next_sequence)`).
+    /// Handles coalescing and adjacent `TreeChanged` deduplication with exactness.
+    fn pop_sequenced(&mut self) -> Option<(u128, MuxEvent)> {
+        let event = self.pop()?;
+        let drained_through = self.next_pending_sequence().unwrap_or(self.next_sequence);
+        Some((drained_through, event))
+    }
 }
 
 impl MuxEventReceiver {
+    /// Sequence watermark of all events pushed to this receiver's mailbox so far.
+    pub(crate) fn current_sequence(&self) -> u128 {
+        self.mailbox.state.lock().recover_poison().next_sequence
+    }
+
     pub fn close(&self) {
         self.mailbox.close();
     }
@@ -576,6 +599,28 @@ impl MuxEventReceiver {
                 mailbox.changed.notify_all();
             }
         });
+    }
+
+    /// Blocks for an event and returns `(drained_through, event)`, where
+    /// `drained_through` is the mailbox sequence watermark covered once the
+    /// returned event finishes processing.
+    pub(crate) fn recv_sequenced_until_interrupted(
+        &self,
+        interrupt: &crate::stream_interrupt::StreamInterrupt,
+    ) -> Result<(u128, MuxEvent), RecvTimeoutError> {
+        let mut state = self.mailbox.state.lock().recover_poison();
+        loop {
+            if let Some(item) = state.pop_sequenced() {
+                return Ok(item);
+            }
+            if state.closed {
+                return Err(RecvTimeoutError::Disconnected);
+            }
+            if interrupt.is_fired() {
+                return Err(RecvTimeoutError::Timeout);
+            }
+            state = self.mailbox.changed.wait(state).recover_poison();
+        }
     }
 
     /// Blocks for an event. Returns `Timeout` once `interrupt` has fired

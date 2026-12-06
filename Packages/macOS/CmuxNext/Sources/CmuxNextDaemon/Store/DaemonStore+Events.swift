@@ -36,7 +36,7 @@ extension DaemonStore {
         noteSnapshotTouch(event)
         let followup = applyState(event, envelope: envelope)
         if let transaction = event.clientTransactionID {
-            confirm(transaction)
+            if followup == .resync { confirmations.deferConfirmation(transaction, sequence: sequence, confirmed: confirmedTransactions, limit: transactionLimit) } else { confirm(transaction) }
             ProvisionalTab.echoed(event, transaction: transaction, in: self)
             settleIntentOnEcho(transaction, needsResync: followup == .resync, sequence: sequence)
         } else {
@@ -103,8 +103,8 @@ extension DaemonStore {
         let sequence = stage?.cappedSequence(sequence) ?? sequence
         guard sequence > appliedSequence else { return }
         appliedSequence = sequence
-        // Intents first, so waiters see the visible state without them.
-        settleDueIntents()
+        // Intents and pending confirmations first, so waiters see the visible state without them.
+        settleDueIntents(); for tx in confirmations.takeSettled(through: appliedSequence) { confirm(tx) }
         runAppliedWaiters(nil)
     }
 

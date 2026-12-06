@@ -115,17 +115,10 @@ public final class DaemonStore: StateResourceQueries {
     public internal(set) var confirmedTransactions: [ClientTransactionID] = []
     /// Called once per echoed transaction id, on the main actor.
     @ObservationIgnored public var onTransactionConfirmed: ((ClientTransactionID) -> Void)?
-    /// `whenApplied` callbacks waiting for their transaction's echo.
-    @ObservationIgnored var appliedWaiters: [AppliedWaiter] = []
+    /// Deferred `.resync` confirmations, snapshot generation, and `whenApplied` waiters.
+    @ObservationIgnored var confirmations = DeferredConfirmationQueue()
     /// ``whenLoaded(_:)`` work waiting for the first live snapshot.
     @ObservationIgnored var loadedWaiters: [@MainActor () -> Void] = []
-    /// A disconnect was applied: every waiter runs at the next flush.
-    @ObservationIgnored var drainAppliedWaiters = false
-    struct AppliedWaiter {
-        var transaction: ClientTransactionID
-        var sequence: UInt64?
-        var body: @MainActor () -> Void
-    }
     /// Called on the main actor, synchronously, once the set of loaded
     /// workspaces changed (one joined or left, or a provisional one was
     /// confirmed): right after the event batch, snapshot, or intent that
@@ -395,7 +388,7 @@ public final class DaemonStore: StateResourceQueries {
     /// Replaces the confirmed tree, reusing records by durable identity,
     /// then shows the pending intents on it again.
     public func apply(snapshot tree: DaemonTree) {
-        apply(snapshot: tree, diff: nil)
+        apply(snapshot: tree, diff: nil, covering: nil, startedGeneration: nil)
     }
 
     /// ``apply(snapshot:)`` with the workspaces that differ from the last applied snapshot already
@@ -403,10 +396,11 @@ public final class DaemonStore: StateResourceQueries {
     /// older memo compares here. Only the changed, new and removed workspaces, and those an event
     /// touched since, are applied, indexed and laid; a snapshot the memo cannot vouch for
     /// (``incrementalDiff(_:diff:)``) applies in full.
-    func apply(snapshot tree: DaemonTree, diff: SnapshotDiff?) {
+    func apply(snapshot tree: DaemonTree, diff: SnapshotDiff?, covering: UInt64? = nil, startedGeneration: UInt64? = nil) {
         // A snapshot holds everything the daemon did: a staged batch shows first (every joined batch's
         // part), then the snapshot.
         stage?.commitAll()
+        let coveredPending = confirmations.takeCovered(covering: covering, startedGeneration: startedGeneration)
         withOverlayLifted(snapshot: true) {
             if let diff = incrementalDiff(tree, diff: diff) {
                 applyTreeIncrementally(tree, touching: touchedWorkspaces(diff), diff: diff)
@@ -427,9 +421,14 @@ public final class DaemonStore: StateResourceQueries {
                 restoredTabIDs = currentTabIDs
             }
             SnapshotCreations.note(in: self)
+            if let covering, let capped = Optional(stage?.cappedSequence(covering) ?? covering), capped > appliedSequence {
+                appliedSequence = capped
+            }
+            for tx in coveredPending { settleIntent(tx, .echoed) }
         }
         workspaceListMayHaveChanged()
-        runAppliedWaiters(nil, snapshot: true)
+        for tx in coveredPending { confirm(tx) }
+        runAppliedWaiters(nil, snapshot: true, snapshotGeneration: startedGeneration)
         if !loadedWaiters.isEmpty { let waiting = loadedWaiters; loadedWaiters.removeAll(); for body in waiting { body() } }
     }
 

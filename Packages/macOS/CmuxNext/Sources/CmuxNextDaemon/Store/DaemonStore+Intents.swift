@@ -104,7 +104,7 @@ extension DaemonStore {
     }
 
     /// Reported after the overlay is back (`withOverlayLifted`).
-    private func settleIntent(_ transaction: ClientTransactionID, _ settlement: IntentSettlement) {
+    func settleIntent(_ transaction: ClientTransactionID, _ settlement: IntentSettlement) {
         guard let removed = intentLog.remove(transaction) else { return }
         intentSettlements.append((transaction, settlement))
         noteIntentLeft(removed, rejected: settlement == .rejected)
@@ -229,6 +229,7 @@ extension DaemonStore {
         // A stage of the old connection holds its events and sequences: the new one's snapshot is the truth.
         stage?.discard()
         sequenceWaits = [:]
+        confirmations.clearPending()
         snapshotBarrier = 0
         if appliedSequence != 0 { appliedSequence = 0 }
         intentLog.connectionReplaced()

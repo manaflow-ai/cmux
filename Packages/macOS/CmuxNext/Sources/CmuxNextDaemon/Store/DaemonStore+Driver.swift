@@ -208,7 +208,7 @@ extension DaemonStore {
         // it: dropped (held intents show again as pending); the next connection's snapshot is the truth.
         stage?.discard()
         // The connection is gone: no echo or barrier will come for its commands.
-        drainAppliedWaiters = true
+        confirmations.drainAll = true
         flushAppliedWaiters()
         if let failure { markFailed(failure) }
         resumeRefreshWaiters()
@@ -289,6 +289,7 @@ extension DaemonStore {
     func resync(seedAgents: Bool = false) {
         guard let driver, !isResyncing else { return }
         isResyncing = true
+        let startedGeneration = confirmations.beginResync()
         // This snapshot is requested after every waiting `refresh()` call.
         let refreshing = refreshWaiters
         refreshWaiters.removeAll()
@@ -307,12 +308,12 @@ extension DaemonStore {
                 // The comparison with the last applied snapshot reads the whole tree: off the main
                 // thread. Main applies only what differs (or everything, when the memo cannot vouch).
                 let diff = await snapshotDiff(of: tree)
-                apply(snapshot: tree, diff: diff)
                 snapshotBarrier = max(snapshotBarrier, barrier)
                 // The tree holds no session/sidebar state. Its transport barrier may include events
                 // still in the inbox or its pump; only events the store took are safe to acknowledge.
                 // Keep snapshotBarrier above uncapped: it still supersedes their tree deltas.
                 let consumed = min(barrier, driver.inbox.takenThrough)
+                apply(snapshot: tree, diff: diff, covering: consumed, startedGeneration: startedGeneration)
                 snapshotCoveredPersonal(through: consumed)
                 advanceAppliedSequence(to: consumed)
                 resyncPacer.reset()

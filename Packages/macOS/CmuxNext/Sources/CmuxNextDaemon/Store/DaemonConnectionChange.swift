@@ -27,7 +27,7 @@ enum DaemonConnectionChange {
             store.applyParkedBeforeDisconnect()
             store.onDisconnected?()
             // Nothing newer will arrive for commands sent on this transport.
-            store.drainAppliedWaiters = true
+            store.confirmations.drainAll = true
             store.flushAppliedWaiters()
             return .none
         case .shutdown:
@@ -36,6 +36,7 @@ enum DaemonConnectionChange {
             if store.connectionState != .disconnected("daemon shut down") { store.connectionState = .disconnected("daemon shut down") }
             store.applyParkedBeforeDisconnect()
             store.onDisconnected?()
+            store.confirmations.clearPending()
             return .none
         }
     }
