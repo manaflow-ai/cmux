@@ -1,0 +1,210 @@
+import AppKit
+import CmuxNextBridge
+@testable import CmuxNextApp
+import CmuxNextCompat
+@testable import CmuxNextDaemon
+import CmuxNextRemote
+import Foundation
+import Observation
+import CmuxNextSidebar
+import Testing
+
+/// hang-watch 0f505ea121 (cmuxterm-hq#42807): Leo's NIGHTLY spent 2.5-3.4 s of one main-thread turn in the sidebar
+/// rows pass's re-arm (`SidebarSameTurn.observe` -> `SingleArmedTracking.track` -> `withObservationTracking` ->
+/// `ObservationRegistrar.registerTracking`). This measures one rows pass (`SidebarBridge.passSections`) untracked and
+/// tracked, at 0, 176 and 650 remote machines, so the cost of arming its observation is the difference. The fix observes
+/// each remote machine's sections on their own (`RemoteSectionCache`): after a change on one machine the pass maps and
+/// re-arms that machine, not all of them. The regression below holds that at 65 and 650 machines.
+@MainActor @Suite(.serialized)
+struct SidebarRowsPassArmCostTests {
+    static let localWorkspaces = 48
+
+    struct Cost: CustomStringConvertible {
+        var machines = 0, untrackedMs = 0.0, trackedMs = 0.0
+        var armMs: Double { max(0, trackedMs - untrackedMs) }
+        var description: String {
+            String(format: "ROWSARM machines=%d untracked_ms=%.2f tracked_ms=%.2f arm_ms=%.2f", machines, untrackedMs, trackedMs, armMs)
+        }
+    }
+
+    private static func drainMain() async { for _ in 0..<80 { await Task.yield() } }
+
+    private static func tree(_ name: String, workspaces count: Int) -> DaemonTree {
+        let workspaces = (0..<count).map { index -> WorkspaceSnapshot in
+            let pane = PaneSnapshot(id: PaneID(rawValue: UInt64(index + 1)), tabs: [TabSnapshot(surface: SurfaceID(rawValue: UInt64(index + 1)), title: "zsh")])
+            let screen = ScreenSnapshot(id: ScreenID(rawValue: UInt64(index + 1)), layout: .leaf(pane.id), panes: [pane])
+            return WorkspaceSnapshot(id: WorkspaceHandle(rawValue: UInt64(index + 1)), key: WorkspaceKey(rawValue: "\(name)-ws-\(index)"),
+                                     name: "\(name) \(index)", screens: [screen])
+        }
+        var tree = DaemonTree(registryID: "s-\(name)", workspaces: workspaces)
+        tree.personal = PersonalState(workspaces: (0..<count).map {
+            PersonalWorkspace(sessionID: "s-\(name)", workspaceKey: WorkspaceKey(rawValue: "\(name)-ws-\($0)"), index: $0)
+        })
+        return tree
+    }
+
+    private static func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
+    private static func ms(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
+    }
+
+    static func cost(machines: Int, runs: Int = 7) async throws -> Cost {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        AppActions.bind(services)
+        services.windows.ordersWindowsIn = false
+        for machine in 0..<machines {
+            let destination = try SSHHost(destination: SSHDestination(parsing: "test@arm-\(machine).invalid")).named("Arm \(machine)")
+            let remote = SSHMachineSession(host: destination, binary: URL(fileURLWithPath: "/usr/bin/false"),
+                                           paths: SSHPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("cn-arm-unused-\(UUID().uuidString)")),
+                                           environment: { [:] }, mainWork: services.mainWork)
+            services.machines.add(remote)
+            remote.daemon.store.apply(snapshot: tree("vm-\(machine)", workspaces: 2))
+        }
+        let store = services.machines.local.store
+        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
+        store.noteHandshake(identity)
+        store.connectionState = .connected(identity)
+        store.apply(snapshot: tree("local", workspaces: localWorkspaces))
+        let controller = try #require(services.windows.openWindow(workspaces: (0..<localWorkspaces).map { "local-ws-\($0)" },
+                                                                  frame: CGRect(x: 200, y: 200, width: 1600, height: 900)))
+        defer { controller.teardown(); controller.window?.close() }
+        for _ in 0..<50 where controller.workspaceContent == nil { await drainMain() }
+        for _ in 0..<5 { await drainMain() }
+        let window = controller.state
+        func pass() { _ = SidebarBridge.passSections(services, window: window) }
+        pass() // warm
+        var untracked: [Double] = [], tracked: [Double] = []
+        for _ in 0..<runs {
+            var start = ContinuousClock.now
+            pass()
+            untracked.append(ms(.now - start))
+            start = .now
+            withObservationTracking { pass() } onChange: {}
+            tracked.append(ms(.now - start))
+        }
+        return Cost(machines: machines, untrackedMs: median(untracked), trackedMs: median(tracked))
+    }
+
+    @Test(.timeLimit(.minutes(6)))
+    func armingTheRowsPassMeasured() async throws {
+        for machines in [0, 176, 650] { print(try await Self.cost(machines: machines)) }
+    }
+
+    /// A window's machines as the rows pass maps them: the local session and `machines` SSH machines of 2 workspaces.
+    struct Fixture {
+        let services: AppServices, remotes: [SSHMachineSession], window: WindowState
+        let feed = SidebarRowFeed()
+        var cache: RemoteSectionCache { feed.remoteSections }
+        let controller: WindowController
+
+        /// One rows pass over every machine's sections, tracked as `SidebarSameTurn` tracks it, then the feed's fill.
+        func pass(cached: Bool = true) -> [SidebarRowSection] {
+            withObservationTracking {
+                feed.beginPass(inputs: [0] as [AnyHashable])
+                let sections = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: window.profileID,
+                                                      rows: feed.rowSource, listing: feed.listingSource,
+                                                      remote: cached ? RemoteSectionCache.Use(feed: feed, context: 0) : nil)
+                return feed.fill(sections)
+            } onChange: {}
+        }
+    }
+
+    static func fixture(machines: Int) async throws -> Fixture {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        AppActions.bind(services)
+        services.windows.ordersWindowsIn = false
+        var remotes: [SSHMachineSession] = []
+        for machine in 0..<machines {
+            let destination = try SSHHost(destination: SSHDestination(parsing: "test@cache-\(machine).invalid")).named("Cache \(machine)")
+            let remote = SSHMachineSession(host: destination, binary: URL(fileURLWithPath: "/usr/bin/false"),
+                                           paths: SSHPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("cn-cache-unused-\(UUID().uuidString)")),
+                                           environment: { [:] }, mainWork: services.mainWork)
+            services.machines.add(remote)
+            remote.daemon.store.apply(snapshot: tree("vm-\(machine)", workspaces: 2))
+            remotes.append(remote)
+        }
+        let store = services.machines.local.store
+        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
+        store.noteHandshake(identity)
+        store.connectionState = .connected(identity)
+        store.apply(snapshot: tree("local", workspaces: localWorkspaces))
+        let controller = try #require(services.windows.openWindow(workspaces: (0..<localWorkspaces).map { "local-ws-\($0)" },
+                                                                  frame: CGRect(x: 200, y: 200, width: 1600, height: 900)))
+        for _ in 0..<50 where controller.workspaceContent == nil { await drainMain() }
+        return Fixture(services: services, remotes: remotes, window: controller.state, controller: controller)
+    }
+
+    private static func rows(_ sections: [SidebarRowSection], machine: String) -> [SidebarWorkspace] {
+        sections.filter { if case .machine(let header) = $0.kind { header.id.rawValue == machine } else { false } }.flatMap(\.workspaces)
+    }
+
+    /// The pass after a change on one machine: its ms with the cache and without (the walk of every machine), and the
+    /// machines the cache mapped again.
+    struct Rerun: CustomStringConvertible {
+        var machines = 0, remapped = 0, cachedMs = 0.0, walkMs = 0.0
+        var description: String {
+            String(format: "ROWSARM rerun machines=%d remapped=%d cached_ms=%.2f walk_ms=%.2f", machines, remapped, cachedMs, walkMs)
+        }
+    }
+
+    static func rerun(machines: Int, runs: Int = 5) async throws -> Rerun {
+        let fixture = try await fixture(machines: machines)
+        defer { fixture.controller.teardown(); fixture.controller.window?.close() }
+        _ = fixture.pass()
+        var cached: [Double] = [], walk: [Double] = [], remapped = 0
+        for run in 0..<runs {
+            // One machine's workspaces change (a snapshot), then the pass runs.
+            fixture.remotes[run % fixture.remotes.count].daemon.store.apply(snapshot: tree("vm-\(run % fixture.remotes.count)", workspaces: 2 + run % 2))
+            let before = fixture.cache.computations
+            var start = ContinuousClock.now
+            _ = fixture.pass()
+            cached.append(ms(.now - start))
+            remapped = max(remapped, fixture.cache.computations - before)
+            start = .now
+            _ = fixture.pass(cached: false)
+            walk.append(ms(.now - start))
+            _ = fixture.pass() // the walk's pass named every row again; the cache's next pass starts from its own
+        }
+        return Rerun(machines: machines, remapped: remapped, cachedMs: median(cached), walkMs: median(walk))
+    }
+
+    /// A change on one machine re-maps (and re-arms) that machine only: the pass after it costs about the same at
+    /// 650 machines as at 65, where the walk of every machine grew with them.
+    @Test(.timeLimit(.minutes(6)))
+    func aChangeOnOneMachineRemapsOnlyThatMachine() async throws {
+        let small = try await Self.rerun(machines: 65)
+        let large = try await Self.rerun(machines: 650)
+        print(small)
+        print(large)
+        #expect(small.remapped == 1 && large.remapped == 1, "machines mapped again after one machine's change: \(small) vs \(large)")
+        #expect(large.cachedMs <= max(small.cachedMs * 4, small.cachedMs + 5), "the pass grew with the machines: \(small) vs \(large)")
+    }
+
+    /// A cached machine's sections follow its changes, and the other machines keep their rows.
+    @Test(.timeLimit(.minutes(3)))
+    func aCachedMachineFollowsItsChangesAndOthersKeepTheirRows() async throws {
+        let fixture = try await Self.fixture(machines: 8)
+        defer { fixture.controller.teardown(); fixture.controller.window?.close() }
+        let first = fixture.pass()
+        let ids = fixture.remotes.map(\.daemon.machineID)
+        #expect(ids.allSatisfy { Self.rows(first, machine: $0).count == 2 }, "every machine lists its 2 workspaces")
+        fixture.remotes[3].daemon.store.apply(snapshot: Self.tree("vm-3", workspaces: 3))
+        let before = fixture.cache.computations
+        let second = fixture.pass()
+        #expect(fixture.cache.computations - before == 1)
+        #expect(Self.rows(second, machine: ids[3]).count == 3, "the changed machine lists its new workspace")
+        for (index, id) in ids.enumerated() where index != 3 {
+            #expect(Self.rows(second, machine: id).map(\.id) == Self.rows(first, machine: id).map(\.id), "machine \(index) kept its rows")
+        }
+        // Same as the walk without the cache.
+        let walk = fixture.pass(cached: false)
+        #expect(walk.map(\.workspaces).map { $0.map(\.id) } == second.map(\.workspaces).map { $0.map(\.id) })
+        // A machine that leaves drops its slot.
+        _ = fixture.services.machines.removeSSH(fixture.remotes[5].machineID)
+        _ = fixture.pass()
+        _ = fixture.pass() // a pass drops the slots of machines the pass before it did not ask for
+        #expect(fixture.cache.count == ids.count - 1)
+    }
+}
