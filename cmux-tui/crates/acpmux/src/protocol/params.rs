@@ -208,6 +208,12 @@ keyed! {
     AppReplyParams: ["sessionId", "to", "replyTo", "threadId", "text", "replyId"];
     /// `_acpmux/archive`.
     ArchiveParams: ["sessionId", "archived", "opId"];
+    /// `_acpmux/snooze`.
+    SnoozeParams: ["sessionId", "until", "preset", "wake", "opId"];
+    /// `_acpmux/settle`.
+    SettleParams: ["sessionId", "settled", "opId"];
+    /// `_acpmux/auto_settle`.
+    AutoSettleParams: ["sessionId", "never", "opId"];
     /// `_acpmux/undelete`.
     UndeleteParams: ["sessionId"];
     /// `_acpmux/attachment`.

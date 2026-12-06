@@ -85,6 +85,8 @@ public final class SidebarPriorityFeed {
     private let clock = PriorityClock()
     /// How many archived rows the open Archived fold shows (Show More adds a page).
     private let archivedPage = ArchivedPage()
+    /// How many done rows the open Done fold shows (Show More adds a page).
+    private let donePage = ArchivedPage()
     private let nextChange = DemandTimer(owner: "sidebar-priority-next-change")
 
     public init(settings: Settings, hooks: Hooks, chats: AgentPriorityChats) {
@@ -144,7 +146,8 @@ public final class SidebarPriorityFeed {
         }.map(\.id))
         let answerable = approvals?.answerable ?? [:]
         let showIdle = settings.showIdle()
-        let entries = chats.entries(built, now: Date()).filter { entry in
+        let now = Date()
+        let entries = chats.entries(built, now: now).filter { entry in
             guard visible.contains(entry.id) else { return false }
             // Without idle rows the view is the Codex app's activity list: waiting, unread, running
             // (and failed or Red CI). A chat the person pinned or dragged to a place stays.
@@ -159,6 +162,8 @@ public final class SidebarPriorityFeed {
         let rows = shown ? entries.filter { filters?.selected.includes($0) ?? true } : entries.filter(\.needsAttention)
         return SidebarPriorityPanel(entries: rows, shown: shown, collapsed: state.collapsed, shortcut: hooks.shortcut(),
                                     filters: filters, statusWords: settings.statusWords(),
+                                    snoozed: shown ? snoozed(built, open: state.snoozedOpen, now: now) : SidebarSnoozedChats(),
+                                    done: shown ? done(open: state.doneOpen) : SidebarArchivedChats(),
                                     archived: shown ? archived(open: state.archivedOpen) : SidebarArchivedChats())
     }
 
@@ -176,12 +181,25 @@ public final class SidebarPriorityFeed {
         return all.map { shown.contains($0) ? next.next() ?? $0 : $0 }
     }
 
-    /// The Archived fold: only its count while folded (no row is built or sorted), else the newest
-    /// archives up to the page.
-    private func archived(open: Bool) -> SidebarArchivedChats {
-        let count = chats.archivedChats.count
+    /// The Snoozed fold: snoozed chats, folded by default.
+    private func snoozed(_ snapshot: AgentPriorityChats.Snapshot, open: Bool, now: Date) -> SidebarSnoozedChats {
+        let rows = chats.snoozedEntries(snapshot: snapshot, now: now)
+        guard !rows.isEmpty else { return SidebarSnoozedChats() }
+        return SidebarSnoozedChats(count: rows.count, rows: open ? rows : [], folded: !open)
+    }
+
+    /// The Done fold: settled chats (`settledReason != nil`), folded by default.
+    private func done(open: Bool) -> SidebarArchivedChats {
+        let count = chats.archivedChats.settledCount
         guard open, count > 0 else { return SidebarArchivedChats(count: count) }
-        return SidebarArchivedChats(count: count, rows: chats.archivedEntries(limit: archivedPage.limit), folded: false)
+        return SidebarArchivedChats(count: count, rows: chats.doneEntries(limit: donePage.limit), folded: false)
+    }
+
+    /// The Archived fold: plain archived chats (`settledReason == nil`), folded by default.
+    private func archived(open: Bool) -> SidebarArchivedChats {
+        let count = chats.archivedChats.plainArchivedCount
+        guard open, count > 0 else { return SidebarArchivedChats(count: count) }
+        return SidebarArchivedChats(count: count, rows: chats.plainArchivedEntries(limit: archivedPage.limit), folded: false)
     }
 
     /// A row's buttons run their registered actions (`Hooks.rowAction`); the fold, the bell and a
@@ -189,7 +207,9 @@ public final class SidebarPriorityFeed {
     func perform(_ action: SidebarPriorityAction) {
         switch action {
         case .open(let id): if let lane = chats.lane(id) { hooks.open(lane) }
-        case .markRead, .togglePin, .snooze, .archive: hooks.rowAction(action)
+        case .markRead, .togglePin, .snooze, .archive, .restore,
+             .snoozeChoice, .snoozeCustom, .wake, .settle, .reopen, .toggleNeverSettle:
+            hooks.rowAction(action)
         case .answer(let id, let request, let allow): approvals?.answer(session: id, request: request, allow: allow)
         case .setCollapsed(let collapsed): marks.setCollapsed(collapsed)
         case .place(let id, let order):
@@ -201,13 +221,18 @@ public final class SidebarPriorityFeed {
         case .setFilter(let filter): marks.setFilter(filter)
         case .markAllRead:
             for entry in listed where entry.canMarkRead { hooks.rowAction(.markRead(entry.id)) }
-        case .restore: hooks.rowAction(action)
-        case .openArchived(let id):
+        case .openArchived(let id), .openDone(let id), .openSnoozed(let id):
             if let lane = chats.lane(id) { hooks.open(lane) } else { hooks.openSession(id) }
         case .setArchivedFolded(let folded):
             if folded { archivedPage.limit = SidebarArchivedChats.pageSize }
             marks.setArchivedOpen(!folded)
         case .showMoreArchived: archivedPage.limit += SidebarArchivedChats.pageSize
+        case .setSnoozedFolded(let folded):
+            marks.setSnoozedOpen(!folded)
+        case .setDoneFolded(let folded):
+            if folded { donePage.limit = SidebarArchivedChats.pageSize }
+            marks.setDoneOpen(!folded)
+        case .showMoreDone: donePage.limit += SidebarArchivedChats.pageSize
         }
     }
 

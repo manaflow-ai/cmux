@@ -302,6 +302,7 @@ impl Hub {
             meta.last_return = Some(crate::store::LastReturn { since, turns });
         }
         drop(meta);
+        self.clear_snooze_woke_on_seen(session);
         // A turn can end while background work holds the dot back, so a count alone is
         // published too: other clients would keep drawing it otherwise.
         if !was_unread && turns == 0 {

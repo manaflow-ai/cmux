@@ -10,6 +10,7 @@ pub(crate) mod archive;
 pub(crate) mod audit_export;
 pub mod beads;
 pub mod bg;
+pub(crate) mod triage;
 pub(crate) use crate::bounded_child;
 pub mod account;
 pub mod bridge;

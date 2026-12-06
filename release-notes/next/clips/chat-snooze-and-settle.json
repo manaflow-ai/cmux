@@ -1,0 +1,12 @@
+{
+  "caption": "Snooze agent chats until a time or until the agent needs you, and mark finished chats done into a collapsed Done fold.",
+  "frameInterval": 0.25,
+  "menus": true,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "Show Priority view", "wait": 1, "clip": true},
+    {"title": "Hover and open Snooze menu", "wait": 2, "clip": true},
+    {"title": "Hold settled Done fold", "wait": 1.5, "clip": true}
+  ],
+  "crop": [0, 0, 0.35, 0.9]
+}

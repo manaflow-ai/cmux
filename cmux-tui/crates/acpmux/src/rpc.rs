@@ -57,47 +57,8 @@ pub const NO_PEER: &str = "no_peer";
 /// A temporary refusal. The reason in `data` identifies the resource.
 pub(crate) const BUSY_CODE: i64 = -32031;
 
-impl RpcError {
-    pub fn new(code: i64, message: impl Into<String>) -> Self {
-        Self { code, message: message.into(), data: None }
-    }
-    pub fn with_data(mut self, data: Value) -> Self {
-        self.data = Some(data);
-        self
-    }
-    pub fn invalid_params(message: impl Into<String>) -> Self {
-        Self::new(-32602, message)
-    }
-    pub fn method_not_found(method: &str) -> Self {
-        Self::new(-32601, format!("Method not found: {method}"))
-    }
-    pub fn internal(message: impl Into<String>) -> Self {
-        Self::new(-32603, message)
-    }
-    pub fn not_found(message: impl Into<String>) -> Self {
-        Self::new(-32002, message)
-    }
-    /// A request for a machine `name` that names no peer of this daemon. `data.reason` is
-    /// [`NO_PEER`] and `data.peer` the name, so a client tells it from a peer that is only down
-    /// (`cli/new_relay.rs`).
-    pub fn no_peer(name: &str) -> Self {
-        Self::not_found(format!("no peer {name:?}"))
-            .with_data(serde_json::json!({"reason": NO_PEER, "peer": name}))
-    }
-    /// A request whose handler waited on an agent past its deadline
-    /// (cx-m5up). `data.reason` is `deadline_exceeded`, `data.wait` names
-    /// the wait, and the request may be retried.
-    pub fn deadline_exceeded(wait: &str, timeout: std::time::Duration) -> Self {
-        Self::new(-32000, format!("{wait} did not finish within {timeout:?}")).with_data(
-            serde_json::json!({
-                "reason": "deadline_exceeded",
-                "wait": wait,
-                "timeoutMs": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
-                "retryable": true,
-            }),
-        )
-    }
-}
+#[path = "rpc_error.rs"]
+mod rpc_error;
 
 /// The most one JSON-RPC message takes on any acpmux transport. The app accepts 32 MiB frames and
 /// the daemon accepts 64 MiB WebSocket frames, so 31 MiB leaves room for the envelope and a peer
@@ -775,6 +736,15 @@ pub mod method {
     /// The chat menu's Archive (`archived: true`) or Unarchive of one session:
     /// the `archived` tag, valued with when (milliseconds), set or removed.
     pub const MUX_ARCHIVE: &str = "_acpmux/archive";
+    /// Snooze a session until a timestamp (`until` ms or `"needed"`), a preset (`preset`), or
+    /// wake it (`wake: true` or `until: null`): `{sessionId, until?, preset?, wake?, opId?}`.
+    pub const MUX_SNOOZE: &str = "_acpmux/snooze";
+    /// Settle a session manually (`settled: true`) or reopen it (`settled: false`):
+    /// `{sessionId, settled, opId?}`.
+    pub const MUX_SETTLE: &str = "_acpmux/settle";
+    /// Per-chat auto-settle override (`never: true` sets `autoSettle=never`, `false` clears it):
+    /// `{sessionId, never, opId?}`.
+    pub const MUX_AUTO_SETTLE: &str = "_acpmux/auto_settle";
     /// A deleted chat back inside its grace (`hub/soft_delete.rs`): `{sessionId}` (its id, or
     /// its name) -> its summary with `undeleted: true`.
     pub const MUX_UNDELETE: &str = "_acpmux/undelete";

@@ -390,7 +390,7 @@ impl<R: cloud_start_chat::Runner> fallback::Steps for LadderSteps<R> {
 fn start_words(rest: &[String]) -> Option<&[String]> {
     match rest.split_first() {
         Some((first, after)) if first == "new" => Some(after),
-        Some((first, _)) if OTHER_VERBS.contains(&first.as_str()) => None,
+        Some((first, _)) if super::chat_triage::is_other_verb(first) => None,
         _ => Some(rest),
     }
 }

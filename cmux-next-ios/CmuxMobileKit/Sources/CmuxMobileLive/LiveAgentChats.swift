@@ -88,12 +88,32 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         if tags?["side"] != nil { return nil }
         for parent in ["spawnedBy", "startedBy"] where value[parent]?.stringValue?.isEmpty == false { return nil }
         let archived = tags?["archived"] != nil || value["archived"] == .bool(true)
+        let snoozeRaw = tagString(tags?["snoozedUntil"])
+        let snoozedUntilNeeded = snoozeRaw == "needed"
+        let snoozedUntil: Date? = if !snoozedUntilNeeded, let snoozeRaw, let ms = Double(snoozeRaw), ms > 0 {
+            Date(timeIntervalSince1970: ms / 1000)
+        } else {
+            nil
+        }
+        let settledReason = tagString(tags?["settled"])
+        let neverSettle = tagString(tags?["autoSettle"]) == "never"
         let title = value["title"]?.stringValue ?? value["lastPrompt"]?.stringValue
         return AgentChatListing(
             id: id, title: title.map { String($0.prefix(200)) }, harness: harness,
             cwd: value["cwd"]?.stringValue ?? "", status: value["status"]?.stringValue ?? "idle",
             updatedAt: value["updatedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) },
-            archived: archived, lastPrompt: value["lastPrompt"]?.stringValue.map { String($0.prefix(500)) })
+            archived: archived, lastPrompt: value["lastPrompt"]?.stringValue.map { String($0.prefix(500)) },
+            snoozedUntil: snoozedUntil, snoozedUntilNeeded: snoozedUntilNeeded,
+            settledReason: settledReason, neverSettle: neverSettle)
+    }
+
+    private nonisolated static func tagString(_ raw: JSONValue?) -> String? {
+        guard let raw else { return nil }
+        if let s = raw.stringValue, !s.isEmpty { return s }
+        if let s = raw["value"]?.stringValue, !s.isEmpty { return s }
+        if let n = raw.numberValue { return String(Int64(n)) }
+        if let n = raw["value"]?.numberValue { return String(Int64(n)) }
+        return nil
     }
 
     public func openAgentChat(_ chat: AgentChatListing, in workspace: Workspace) async throws -> WorkspaceTab {
@@ -157,6 +177,66 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         if let now = Self.listing(reply) { return now }
         var now = chat
         now.archived = archived
+        return now
+    }
+
+    public func snoozeAgentChat(_ chat: AgentChatListing, until: String?, on macID: String) async throws -> AgentChatListing {
+        let acpmux = try await readyAcpmux(macID)
+        let untilValue: JSONValue = until.map(JSONValue.string) ?? .null
+        let reply: JSONValue
+        do {
+            reply = try await acpmux.request("_acpmux/snooze", .object(["sessionId": .string(chat.id), "until": untilValue]),
+                                             timeout: .seconds(20))
+        } catch let error as AcpmuxConnection.RPCError {
+            throw WorkspaceCreationError(error.message, isForPerson: true)
+        }
+        if let now = Self.listing(reply) { return now }
+        var now = chat
+        if until == nil {
+            now.snoozedUntil = nil
+            now.snoozedUntilNeeded = false
+        } else if until == "needed" || until == "until-needed" {
+            now.snoozedUntil = nil
+            now.snoozedUntilNeeded = true
+        } else {
+            now.snoozedUntil = Date().addingTimeInterval(3600)
+            now.snoozedUntilNeeded = false
+        }
+        return now
+    }
+
+    public func setAgentChatSettled(_ chat: AgentChatListing, settled: Bool, on macID: String) async throws -> AgentChatListing {
+        let acpmux = try await readyAcpmux(macID)
+        let reply: JSONValue
+        do {
+            reply = try await acpmux.request("_acpmux/settle", .object(["sessionId": .string(chat.id), "settled": .bool(settled)]),
+                                             timeout: .seconds(20))
+        } catch let error as AcpmuxConnection.RPCError {
+            throw WorkspaceCreationError(error.message, isForPerson: true)
+        }
+        if let now = Self.listing(reply) { return now }
+        var now = chat
+        now.archived = settled
+        now.settledReason = settled ? "manual" : nil
+        if settled {
+            now.snoozedUntil = nil
+            now.snoozedUntilNeeded = false
+        }
+        return now
+    }
+
+    public func setAgentChatNeverSettle(_ chat: AgentChatListing, never: Bool, on macID: String) async throws -> AgentChatListing {
+        let acpmux = try await readyAcpmux(macID)
+        let reply: JSONValue
+        do {
+            reply = try await acpmux.request("_acpmux/auto_settle", .object(["sessionId": .string(chat.id), "never": .bool(never)]),
+                                             timeout: .seconds(20))
+        } catch let error as AcpmuxConnection.RPCError {
+            throw WorkspaceCreationError(error.message, isForPerson: true)
+        }
+        if let now = Self.listing(reply) { return now }
+        var now = chat
+        now.neverSettle = never
         return now
     }
 

@@ -42,6 +42,10 @@ public nonisolated struct SidebarPriorityEntry: Hashable, Sendable, Identifiable
     public var unread: Bool
     /// Pinned to the Priority view: first in its tier, and kept while idle.
     public var pinned: Bool
+    /// True when the chat recently woke from snooze and still carries its unread mark.
+    public var wokeFromSnooze: Bool
+    /// Per-chat opt-out from auto-settle (`autoSettle=never`).
+    public var neverSettle: Bool
     /// The id of the chat's one pending tool permission when the row can answer it (Allow, Deny, y
     /// and n): the App read it from this Mac's acpmux. Nil for a question, several prompts or another
     /// machine's chat; those open the chat. An answer names it, so it never answers a later request.
@@ -50,7 +54,8 @@ public nonisolated struct SidebarPriorityEntry: Hashable, Sendable, Identifiable
     public var answerable: Bool { answerRequest != nil }
 
     public init(id: String, title: String, project: String? = nil, machine: String? = nil, preview: String? = nil,
-                state: State, unread: Bool = false, pinned: Bool = false, brand: String? = nil,
+                state: State, unread: Bool = false, pinned: Bool = false, wokeFromSnooze: Bool = false,
+                neverSettle: Bool = false, brand: String? = nil,
                 agentColor: GroupColor? = nil, answerRequest: String? = nil) {
         self.id = id
         self.title = title
@@ -62,6 +67,8 @@ public nonisolated struct SidebarPriorityEntry: Hashable, Sendable, Identifiable
         self.state = state
         self.unread = unread
         self.pinned = pinned
+        self.wokeFromSnooze = wokeFromSnooze
+        self.neverSettle = neverSettle
         self.answerRequest = answerRequest
     }
 
@@ -94,11 +101,17 @@ public nonisolated struct SidebarPriorityPanel: Hashable, Sendable {
     /// Each row says its state in words beside its status mark (`sidebar.priorityView.statusWords`).
     public var statusWords: Bool
 
-    /// The Archived fold at the bottom of the rows: archived chats, folded by default.
+    /// The Snoozed fold under active rows: snoozed chats, folded by default.
+    public var snoozed: SidebarSnoozedChats
+    /// The Done fold under Snoozed: settled chats (manual or auto-settled on PR merge/close/idle), folded by default.
+    public var done: SidebarArchivedChats
+    /// The Archived fold at the bottom of the rows: plain archived chats, folded by default.
     public var archived: SidebarArchivedChats
 
     public init(entries: [SidebarPriorityEntry], shown: Bool = true, collapsed: Bool = false, shortcut: String? = nil,
                 filters: SidebarPriorityFilterBar? = nil, statusWords: Bool = false,
+                snoozed: SidebarSnoozedChats = SidebarSnoozedChats(),
+                done: SidebarArchivedChats = SidebarArchivedChats(),
                 archived: SidebarArchivedChats = SidebarArchivedChats()) {
         self.entries = entries
         self.shown = shown
@@ -106,6 +119,8 @@ public nonisolated struct SidebarPriorityPanel: Hashable, Sendable {
         self.shortcut = shortcut
         self.filters = filters
         self.statusWords = statusWords
+        self.snoozed = snoozed
+        self.done = done
         self.archived = archived
     }
 
@@ -116,18 +131,21 @@ public nonisolated struct SidebarPriorityPanel: Hashable, Sendable {
     public var bellDot: Bool { attentionCount > 0 && (!shown || collapsed) }
 }
 
-/// One archived chat in the Archived fold: its title, its folder's name and when it was archived.
+/// One archived or settled chat in the Done / Archived fold: its title, folder, timestamp, and optional settle reason.
 public nonisolated struct SidebarArchivedChat: Hashable, Sendable, Identifiable {
     public var id: String
     public var title: String
     public var project: String?
     public var archivedAt: Date?
+    /// Why it was settled (`"merged"`, `"closed"`, `"idle"`, `"manual"`); nil for a plain Archive.
+    public var settledReason: String?
 
-    public init(id: String, title: String, project: String? = nil, archivedAt: Date? = nil) {
+    public init(id: String, title: String, project: String? = nil, archivedAt: Date? = nil, settledReason: String? = nil) {
         self.id = id
         self.title = title
         self.project = project
         self.archivedAt = archivedAt
+        self.settledReason = settledReason
     }
 }
 
@@ -186,6 +204,28 @@ public nonisolated enum SidebarPriorityAction: Hashable, Sendable {
     case setArchivedFolded(Bool)
     /// The Archived fold's Show More: one more page of rows.
     case showMoreArchived
+    /// Snooze with a preset or custom date.
+    case snoozeChoice(String, SnoozeChoice)
+    /// Open the Custom Snooze sheet for a chat.
+    case snoozeCustom(String)
+    /// Wake a snoozed chat immediately.
+    case wake(String)
+    /// Settle (mark done) a chat.
+    case settle(String)
+    /// Reopen a settled chat.
+    case reopen(String)
+    /// Toggle per-chat Never Auto-Settle.
+    case toggleNeverSettle(String)
+    /// Open a snoozed chat from the Snoozed fold.
+    case openSnoozed(String)
+    /// Fold or unfold the Snoozed fold.
+    case setSnoozedFolded(Bool)
+    /// Open a settled chat from the Done fold.
+    case openDone(String)
+    /// Fold or unfold the Done fold.
+    case setDoneFolded(Bool)
+    /// The Done fold's Show More: one more page of rows.
+    case showMoreDone
 }
 
 /// The Priority view's filters (`sidebar.priorityView.filters`): every row, or only the chats

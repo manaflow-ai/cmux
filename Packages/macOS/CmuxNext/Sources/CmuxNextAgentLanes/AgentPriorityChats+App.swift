@@ -8,9 +8,26 @@ extension AgentPriorityChats {
 
     // A function, not the property's initial value: the archive closure is nonisolated, the stores main-actor.
     private static func makeApp() -> AgentPriorityChats {
-        AgentPriorityChats(marks: .shared, stores: [.shared, .chief],
-                           archive: { try await AcpmuxChatArchive(socketPath: $0).archive(sessionId: $1) },
-                           unarchive: { try await AcpmuxChatArchive(socketPath: $0).unarchive(sessionId: $1) })
+        AgentPriorityChats(
+            marks: .shared,
+            stores: [.shared, .chief],
+            archive: { try await AcpmuxChatArchive(socketPath: $0).archive(sessionId: $1) },
+            unarchive: { try await AcpmuxChatArchive(socketPath: $0).unarchive(sessionId: $1) },
+            snooze: { socketPath, sessionId, target in
+                let triage = AcpmuxChatTriage(socketPath: socketPath)
+                switch target {
+                case nil:
+                    try await triage.wake(sessionId: sessionId)
+                case .untilNeeded:
+                    try await triage.snoozeUntilNeeded(sessionId: sessionId)
+                case .until(let date):
+                    let ms = UInt64(max(0, (date.timeIntervalSince1970 * 1000).rounded()))
+                    try await triage.snooze(sessionId: sessionId, untilMs: ms)
+                }
+            },
+            settle: { try await AcpmuxChatTriage(socketPath: $0).setSettled(sessionId: $1, settled: $2) },
+            autoSettle: { try await AcpmuxChatTriage(socketPath: $0).setNeverSettle(sessionId: $1, never: $2) }
+        )
     }
 }
 

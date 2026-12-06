@@ -56,9 +56,33 @@ extension Strings {
     static var priorityPin: String { String(localized: "sidebar.priority.pin", defaultValue: "Pin to Priority", bundle: .localizedModule) }
     static var priorityUnpin: String { String(localized: "sidebar.priority.unpin", defaultValue: "Unpin from Priority", bundle: .localizedModule) }
     static var prioritySnooze: String { String(localized: "sidebar.priority.snooze", defaultValue: "Snooze for 1 Hour", bundle: .localizedModule) }
+    static var prioritySnoozeMenu: String { String(localized: "sidebar.priority.snoozeMenu", defaultValue: "Snooze", bundle: .localizedModule) }
+    static var prioritySettle: String { String(localized: "sidebar.priority.settle", defaultValue: "Mark Done", bundle: .localizedModule) }
+    static var priorityReopen: String { String(localized: "sidebar.priority.reopen", defaultValue: "Reopen", bundle: .localizedModule) }
+    static var priorityWake: String { String(localized: "sidebar.priority.wake", defaultValue: "Wake Now", bundle: .localizedModule) }
+    static var priorityWoke: String { String(localized: "sidebar.priority.woke", defaultValue: "Woke", bundle: .localizedModule) }
+    static var priorityNeverSettle: String { String(localized: "sidebar.priority.neverSettle", defaultValue: "Never Auto-Settle", bundle: .localizedModule) }
     static var priorityArchive: String { String(localized: "sidebar.priority.archive", defaultValue: "Archive", bundle: .localizedModule) }
     /// An archived chat's hover button in the Archived fold: it lists again.
     static var priorityRestore: String { String(localized: "sidebar.priority.restore", defaultValue: "Restore", bundle: .localizedModule) }
+    /// Snooze preset labels.
+    static var snoozeInOneHour: String { String(localized: "sidebar.priority.snooze.oneHour", defaultValue: "In 1 Hour", bundle: .localizedModule) }
+    static var snoozeTonight: String { String(localized: "sidebar.priority.snooze.tonight", defaultValue: "Tonight", bundle: .localizedModule) }
+    static var snoozeTomorrow: String { String(localized: "sidebar.priority.snooze.tomorrow", defaultValue: "Tomorrow 9 AM", bundle: .localizedModule) }
+    static var snoozeNextWeek: String { String(localized: "sidebar.priority.snooze.nextWeek", defaultValue: "Next Week", bundle: .localizedModule) }
+    static var snoozeUntilNeeded: String { String(localized: "sidebar.priority.snooze.untilNeeded", defaultValue: "Until Agent Needs Me", bundle: .localizedModule) }
+    static var snoozeUntilNeededShort: String { String(localized: "sidebar.priority.snooze.untilNeededShort", defaultValue: "Until needed", bundle: .localizedModule) }
+    static var snoozeCustom: String { String(localized: "sidebar.priority.snooze.custom", defaultValue: "Custom…", bundle: .localizedModule) }
+    static var snoozeTomorrowShort: String { String(localized: "sidebar.priority.snooze.tomorrowShort", defaultValue: "Tom", bundle: .localizedModule) }
+    static var snoozeWakingNow: String { String(localized: "sidebar.priority.snooze.wakingNow", defaultValue: "Now", bundle: .localizedModule) }
+    /// Fold header for the Snoozed section (`doneFold` and `archivedFold` live in `Strings+DoneFold.swift`).
+    static func snoozedFold(_ count: Int) -> String {
+        String(localized: "sidebar.priority.snoozedFold", defaultValue: "Snoozed (\(count))", bundle: .localizedModule)
+    }
+    /// Settle reasons displayed in Done rows.
+    static var settleReasonMerged: String { String(localized: "sidebar.priority.settle.merged", defaultValue: "PR merged", bundle: .localizedModule) }
+    static var settleReasonClosed: String { String(localized: "sidebar.priority.settle.closed", defaultValue: "PR closed", bundle: .localizedModule) }
+    static var settleReasonIdle: String { String(localized: "sidebar.priority.settle.idle", defaultValue: "Idle", bundle: .localizedModule) }
     /// A row's VoiceOver actions: the chat moves one place in the Priority view and keeps it.
     static var priorityMoveEarlier: String { String(localized: "sidebar.priority.moveEarlier", defaultValue: "Move Earlier", bundle: .localizedModule) }
     static var priorityMoveLater: String { String(localized: "sidebar.priority.moveLater", defaultValue: "Move Later", bundle: .localizedModule) }

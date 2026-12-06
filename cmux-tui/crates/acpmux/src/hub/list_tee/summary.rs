@@ -179,6 +179,11 @@ fn selected_extra(row: &Map<String, Value>, state: &str) -> Value {
             "cmux.chief",
             "cmux.chief.participant",
             "archived",
+            "settled",
+            "autoSettle",
+            "snoozedUntil",
+            "snoozedAt",
+            "snoozeWokeAt",
         ],
     );
     if let Some(Value::Array(warnings)) = values.get_mut("usageWarnings") {

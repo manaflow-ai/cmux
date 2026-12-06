@@ -39,11 +39,12 @@ final class SidebarPriorityRowView: NSView {
     private let chip = ChromeLabel(labelWithString: "")
     private let indicator = StatusIndicatorView()
     private let unreadDot = CALayer()
-    private let markRead = SidebarIconButton(symbol: "checkmark.circle", label: Strings.priorityMarkRead)
+    private let markRead = SidebarIconButton(symbol: "envelope.open", label: Strings.priorityMarkRead)
     private let pin = SidebarIconButton(symbol: "pin", label: Strings.priorityPin)
-    private let snooze = SidebarIconButton(symbol: "moon.zzz", label: Strings.prioritySnooze)
+    private let snooze = SidebarIconButton(symbol: "moon.zzz", label: Strings.prioritySnoozeMenu)
+    private let settle = SidebarIconButton(symbol: "checkmark.circle", label: Strings.prioritySettle)
     private let archive = SidebarIconButton(symbol: "archivebox", label: Strings.priorityArchive)
-    private var actionButtons: [SidebarIconButton] { [markRead, pin, snooze, archive] }
+    private var actionButtons: [SidebarIconButton] { [markRead, pin, snooze, settle, archive] }
     let answers = SidebarAnswerButtons()
     private var pointerHover: PointerHover?
     private var isHovered = false { didSet { if isHovered != oldValue { needsLayout = true; needsDisplay = true } } }
@@ -72,7 +73,8 @@ final class SidebarPriorityRowView: NSView {
         answers.onAnswer = { [weak self] allow in self?.answer(allow: allow) }
         markRead.onPress = { [weak self] in self.map { $0.onAction?(.markRead($0.entry.id)) } }
         pin.onPress = { [weak self] in self.map { $0.onAction?(.togglePin($0.entry.id)) } }
-        snooze.onPress = { [weak self] in self.map { $0.onAction?(.snooze($0.entry.id)) } }
+        snooze.onPress = { [weak self] in self?.presentSnoozeMenu() }
+        settle.onPress = { [weak self] in self.map { $0.onAction?(.settle($0.entry.id)) } }
         archive.onPress = { [weak self] in self.map { $0.onAction?(.archive($0.entry.id)) } }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -165,7 +167,7 @@ final class SidebarPriorityRowView: NSView {
         return state == .idle ? "" : chipText(state, now: now)
     }
 
-    private func chipLine(now: Date) -> String { Self.visibleChipText(entry.state, now: now, statusWords: statusWords) }
+    private func chipLine(now: Date) -> String { Self.priorityChipLine(for: entry, now: now, statusWords: statusWords) }
 
     /// "5m", "2h": the largest whole unit, nil under a minute.
     static func elapsed(from start: Date, to now: Date) -> String? {
@@ -352,6 +354,9 @@ final class SidebarPriorityRowView: NSView {
         onAction?(.answer(entry.id, request: request, allow: allow))
     }
 
+    var snoozeButtonOriginX: CGFloat { snooze.frame.minX }
+    var snoozeButtonMaxY: CGFloat { snooze.frame.maxY }
+
     override func keyDown(with event: NSEvent) {
         // y allows once and n denies while the row has the focus and its chat can be answered here.
         if entry.answerable, let key = SidebarAnswerKey(event) {
@@ -359,6 +364,7 @@ final class SidebarPriorityRowView: NSView {
             return
         }
         let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        if flags.isEmpty, handleTriageKey(event) { return }
         guard flags == [.control, .option] else { return super.keyDown(with: event) }
         switch event.specialKey {
         case .upArrow?: onMove?(.earlier)

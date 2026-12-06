@@ -31,4 +31,22 @@ import Testing
         #expect(AgentChatListing(id: "x", title: "  ", harness: "claude", cwd: "/", status: "idle", updatedAt: nil, archived: false)
             .displayTitle == "New chat")
     }
+
+    @Test func scopesSeparateActiveSnoozedDoneAndArchivedChats() {
+        let now = Date()
+        let items = [
+            AgentChatListing(id: "active", title: "Active", harness: "claude", cwd: "/a", status: "idle", updatedAt: nil, archived: false),
+            AgentChatListing(id: "snz-timed", title: "Snoozed 1h", harness: "claude", cwd: "/a", status: "idle", updatedAt: nil, archived: false,
+                             snoozedUntil: now.addingTimeInterval(3600)),
+            AgentChatListing(id: "snz-needed", title: "Snoozed needed", harness: "claude", cwd: "/a", status: "running", updatedAt: nil, archived: false,
+                             snoozedUntilNeeded: true),
+            AgentChatListing(id: "done", title: "Merged PR", harness: "codex", cwd: "/a", status: "idle", updatedAt: nil, archived: true,
+                             settledReason: "merged"),
+            AgentChatListing(id: "archived", title: "Archived", harness: "codex", cwd: "/a", status: "closed", updatedAt: nil, archived: true),
+        ]
+        #expect(AgentChatListing.filter(items, scope: .chats, query: "", now: now).map(\.id) == ["active"])
+        #expect(AgentChatListing.filter(items, scope: .snoozed, query: "", now: now).map(\.id) == ["snz-timed", "snz-needed"])
+        #expect(AgentChatListing.filter(items, scope: .done, query: "", now: now).map(\.id) == ["done"])
+        #expect(AgentChatListing.filter(items, scope: .archived, query: "", now: now).map(\.id) == ["archived"])
+    }
 }
