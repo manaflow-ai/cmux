@@ -112,9 +112,10 @@ public final class LaunchGate: Sendable {
                     }
                     if ended { continuation.resume() }
                 }
-            case .wait(let wait):
-                guard waits else { throw Held(wait: wait) }
-                try await sleep(wait)
+            case .backoff(let remaining):
+                guard waits else { throw Held(wait: remaining) }
+                // wakeup-allow: one wait for the rest of the backoff the last failure set (1 s doubling to 60 s).
+                try await sleep(remaining)
             case .blocked:
                 throw Blocked(executable: executable.path)
             }
@@ -122,7 +123,7 @@ public final class LaunchGate: Sendable {
     }
 
     enum Admit: Equatable {
-        case go, join, wait(Duration), blocked
+        case go, join, backoff(Duration), blocked
     }
 
     private func admit(_ identity: [String: Any]?) -> Admit {
@@ -138,7 +139,7 @@ public final class LaunchGate: Sendable {
             switch admit["decision"] as? String {
             case "join": return .join
             case "blocked": return .blocked
-            case "wait": return .wait(.milliseconds((admit["waitMs"] as? NSNumber)?.int64Value ?? 0))
+            case "wait": return .backoff(.milliseconds((admit["waitMs"] as? NSNumber)?.int64Value ?? 0))
             default: return .go
             }
         }
