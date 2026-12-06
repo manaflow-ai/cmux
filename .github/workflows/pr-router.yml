@@ -196,7 +196,7 @@ jobs:
             exit 0
           fi
           ./scripts/ci/install-actionlint.sh
-          python3 -I scripts/ci/workflow_start_lint.py --actionlint "/actionlint" --base HEAD^1
+          python3 -I scripts/ci/workflow_start_lint.py --actionlint "$RUNNER_TEMP/actionlint" --base HEAD^1
       # The route step's previous-head reads (Actions runs, cmux/land-tier, compares) on the job token draw on the
       # repository's REST hour, which ran dry within minutes of each reset on 2026-11-28 (run 46159124593, 15:18Z:
       # "rate-limited until 15:55Z"); an unread answer keeps the affected landing tier, so 50 of 61 heavy update-branch
