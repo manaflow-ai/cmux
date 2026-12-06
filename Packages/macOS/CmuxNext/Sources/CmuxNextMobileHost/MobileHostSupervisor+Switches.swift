@@ -10,7 +10,7 @@ extension MobileHostSupervisor {
         Task {
             async let folders: Void = self.followFolderAccess(of: settings)
             async let alerts: Void = self.followPhoneAlerts(of: settings)
-            for await enabled in ObservationStream({ settings()?.snapshot.mobile.siteDataHandoff ?? false }) {
+            for await enabled in ObservationStream({ settings()?.snapshot.mobile.siteDataHandoff ?? MobileSettings.siteDataHandoffDefault }) {
                 await self.setSiteDataHandoff(enabled: enabled)
             }
             await folders

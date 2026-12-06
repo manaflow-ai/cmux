@@ -1027,8 +1027,9 @@ Behavior notes:
 
 ## `agents.remoteChains.claudeKeychainLogin`
 
-A remote chain is an agent session that a paired device or a peer starts on this Mac. Its
-Claude Code runs in the remote chain sandbox, which cannot open the macOS keychain. When this
+A remote chain is an agent session that a paired device or a peer starts on this Mac. The owner's
+approved phone with Full access on starts no remote chain: its chats run as the app's do. A remote
+chain's Claude Code runs in the remote chain sandbox, which cannot open the macOS keychain. When this
 setting is `true`, acpmux reads this Mac's Claude login (the keychain item
 `Claude Code-credentials`) for each remote chain spawn and gives its access token to that Claude
 Code by env. The default is `false`: a remote party never causes a keychain read. Then a remote
