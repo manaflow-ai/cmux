@@ -29,8 +29,29 @@ cd "$root"
 # protocol.file.allow: the step's git config may point a submodule at a local mirror (file transport), which git refuses
 # for submodules by default. 2026-12-01: 14 of 14 runs in 24 h failed "fatal: transport 'file' not allowed" on
 # ghostty-next (step 0c7707f64ff12e794526328d), each after holding a whole fleet Mac.
+# A warm slot deinitializes a step's submodules but keeps their git dirs (.git/modules/NAME), and `submodule update
+# --init` reuses that dir with whatever origin an earlier step gave it. 2026-12-01 steps dd0823954a7f17c8d2546988 and
+# 0c7707f64ff12e794526328d on cmux33: "fatal: transport 'file' not allowed", then "Fetched in submodule path
+# 'ghostty-next', but it did not contain dc2b9745": the kept dir's origin was a local path, without the pin. On a
+# failed update, point the kept dir's origin back at the .gitmodules URL and fetch the pinned commit from it.
+dlc_submodule() {  # NAME (its path in .gitmodules is its name here)
+  local sub=$1 url pin moddir
+  [ -e "$sub/.git" ] && git -C "$sub" cat-file -e "HEAD^{commit}" 2>/dev/null && return 0
+  git -c protocol.file.allow=always submodule update --init --depth 1 "$sub" && return 0
+  url=$(git config -f .gitmodules --get "submodule.$sub.url") || return 1
+  pin=$(git rev-parse "HEAD:$sub") || return 1
+  moddir=$(git rev-parse --path-format=absolute --git-path "modules/$sub")
+  echo "dev-loop-ceiling: submodule $sub: update failed; origin was $(git --git-dir="$moddir" config --get remote.origin.url 2>/dev/null || echo none); fetching $pin from $url" >&2
+  git config "submodule.$sub.url" "$url"
+  [ -d "$moddir" ] && git --git-dir="$moddir" remote set-url origin "$url"
+  git submodule update --init --depth 1 "$sub" && return 0
+  # Last resort: a fresh git dir for the submodule, fetched straight from its URL.
+  git submodule deinit -f -- "$sub" >/dev/null 2>&1 || true
+  [ -d "$moddir" ] && mv "$moddir" "$moddir.stale.$$"
+  git submodule update --init --depth 1 "$sub"
+}
 for sub in ghostty ghostty-next; do
-  [ -e "$sub/.git" ] || git -c protocol.file.allow=always submodule update --init --depth 1 "$sub" || { echo "dev-loop-ceiling: submodule $sub failed" >&2; exit 1; }
+  dlc_submodule "$sub" || { echo "dev-loop-ceiling: submodule $sub failed" >&2; exit 1; }
 done
 if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
   rm -rf GhosttyKit.xcframework
