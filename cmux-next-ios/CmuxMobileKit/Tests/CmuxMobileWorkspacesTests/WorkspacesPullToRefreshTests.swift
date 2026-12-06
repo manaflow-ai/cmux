@@ -166,6 +166,7 @@ import UIKit
     /// instead of playing it.
     private func fingerList(armed: (@MainActor () -> Void)? = nil, pacer: RefreshPacer = RefreshPacer(),
                             hold: Duration = ListPullToRefresh.holdAfterLift,
+                            longest: Duration = ListPullToRefresh.longestHoldAfterLift,
                             refresh: @escaping () async -> Void) -> (UIWindow, FingerScrollView, ListPullToRefresh) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         let root = UIViewController()
@@ -175,7 +176,7 @@ import UIKit
         list.contentInsetAdjustmentBehavior = .never
         list.contentSize = CGSize(width: 402, height: 4000)
         root.view.addSubview(list)
-        let control = ListPullToRefresh(scrollView: list, pacer: pacer, armed: armed, hold: hold, action: refresh)
+        let control = ListPullToRefresh(scrollView: list, pacer: pacer, armed: armed, hold: hold, longest: longest, action: refresh)
         return (window, list, control)
     }
 
@@ -252,7 +253,14 @@ import UIKit
     /// One pull, one refresh: a refresh that ends while the finger still holds the list past the
     /// refresh distance starts no second refresh and shows no ticks; letting go and pulling again
     /// refreshes again.
-    @Test func onePullStartsOneRefresh() async throws {
+    ///
+    /// Each step waits for the wheel on the wall clock (`frames(until:)`, 3 s), so it runs only in a run of its own
+    /// (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor` suites of
+    /// CmuxMobileWorkspacesTests the wheel's hide had not finished when the 3 s ran out in two of five whole-kit runs
+    /// ("spinning.isHidden → false", its springs still running); alone it hides in well under a second (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "waits for the wheel on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func onePullStartsOneRefresh() async throws {
         let gate = Gate()
         let (window, list, refresh) = fingerList(refresh: { await gate.run() })
         list.fingerDown = true
@@ -435,7 +443,14 @@ import UIKit
 
     /// Mail's hold (Aziz's recording, 2026-12-05): a reload that answers at once still keeps the rows
     /// resting under the turning wheel until ``ListPullToRefresh/holdAfterLift`` after the lift.
-    @Test func anInstantReloadHoldsTheRowsInTheSlotForMailsHoldAfterTheLift() async throws {
+    ///
+    /// It times the hold on the wall clock to 0.5 s, so it runs only in a run of its own (`CMUX_KIT_MEASURED_ALONE=1`,
+    /// scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor` suites of CmuxMobileWorkspacesTests the
+    /// main thread came back to it minutes late in two of five whole-kit runs ("the refresh ended 186.0 s after the
+    /// lift"); alone it ends on time (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "times the hold on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func anInstantReloadHoldsTheRowsInTheSlotForMailsHoldAfterTheLift() async throws {
         var refreshes = 0
         let (window, list, refresh) = fingerList(pacer: RefreshPacer(minimum: .zero), refresh: { refreshes += 1 })
         list.fingerDown = true
@@ -456,6 +471,45 @@ import UIKit
         #expect(ended >= hold - 0.02 && ended < hold + 0.5, "the refresh ended \(ended) s after the lift")
         await frames { abs(list.contentInset.top) < 0.5 && !refresh.isSliding }
         #expect(abs(list.contentInset.top) < 0.5)
+        window.isHidden = true
+    }
+
+    /// A read that never answers (Aziz's iPhone, 2026-12-05, Workspaces: "it also gets stuck on spinning every
+    /// time"): the refresh still ends `longest` after the lift, the slot closes and the rows are back at the
+    /// list's top; the read answering later starts nothing and opens nothing.
+    @Test func aReadThatNeverAnswersEndsAtTheDeadlineAndTheSlotCloses() async throws {
+        let gate = Gate()
+        // Longer than the rows' settle into the slot (within a point about 0.5 s after the lift).
+        let longest = 1.2
+        let (window, list, refresh) = fingerList(pacer: RefreshPacer(minimum: .zero), hold: .milliseconds(100),
+                                                 longest: .milliseconds(1200), refresh: { await gate.run() })
+        list.fingerDown = true
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 10)
+        refresh.scrolled()
+        await frames { gate.started == 1 }
+        list.fingerDown = false
+        let lifted = CACurrentMediaTime()
+        refresh.lifted()
+        // In the slot, the hold over, the read still out: it still turns.
+        await frames { abs(refresh.held - ListPullToRefresh.slotHeight) < 1 || !refresh.isRefreshing }
+        let settled = CACurrentMediaTime() - lifted
+        #expect(refresh.isRefreshing, "the refresh ended \(settled) s after the lift, before its deadline, the read still out")
+        await frames { !refresh.isRefreshing }
+        let ended = CACurrentMediaTime() - lifted
+        #expect(!refresh.isRefreshing, "the wheel kept turning on a read that never answered")
+        #expect(ended >= longest - 0.02 && ended < longest + 0.5, "the refresh ended \(ended) s after the lift")
+        await frames { abs(list.contentInset.top) < 0.5 && !refresh.isSliding }
+        #expect(abs(list.contentInset.top) < 0.5, "the slot stayed open")
+        #expect(abs(list.contentOffset.y) < 0.5, "the rows did not go back to the list's top")
+        let spinning = try #require(wheel(in: list))
+        await frames { spinning.isHidden }
+        #expect(spinning.isHidden, "the wheel stayed")
+        // The read answers late: nothing turns again, no slot opens.
+        gate.finish()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!refresh.isRefreshing)
+        #expect(abs(list.contentInset.top) < 0.5, "a late answer opened the slot again")
+        #expect(gate.started == 1)
         window.isHidden = true
     }
 

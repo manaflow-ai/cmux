@@ -422,3 +422,95 @@ fn a_trip_holds_for_the_cooldown_and_then_lets_the_pool_back() {
     assert!(tripped(&home, now + TRIP_COOLDOWN.as_secs() + 1).is_none());
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// The relay's reap of the keeper it started (`connect_or_start`) ends when the keeper does: the
+/// thread waits on that one child and nothing else, so it cannot outlive it.
+#[cfg(unix)]
+#[test]
+fn the_keepers_reap_thread_ends_when_the_keeper_exits() {
+    use std::time::{Duration, Instant};
+    // As `start_keeper` starts and holds it: a session of its own, detached.
+    let mut keeper = cmux_process::Command::new("/bin/sh")
+        .args(["-c", "sleep 1"])
+        .stdin(cmux_process::Stdio::null())
+        .stdout(cmux_process::Stdio::null())
+        .stderr(cmux_process::Stdio::null())
+        .new_session()
+        .spawn()
+        .unwrap();
+    keeper.detach(KEEPER_OUTLIVES);
+    let pid = keeper.id() as libc::pid_t;
+    let reap = children::reap_when_it_ends(keeper).expect("the reap thread starts");
+    assert!(!reap.is_finished(), "the reap thread ended while the keeper still ran");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !reap.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(reap.is_finished(), "the reap thread was still waiting 5 s after the keeper's exit");
+    reap.join().unwrap();
+    // Reaped by that thread, not left a zombie: the pid is no child of this process any more.
+    // SAFETY: waitpid with WNOHANG and no status pointer on this test's own child's pid.
+    assert_eq!(unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) }, -1);
+}
+
+/// On Linux without `pidfd_open` (before 5.3, or a sandbox that refuses it) `wait_timeout` has no
+/// exit event and errs: the version check then checks every 10 ms to the same 3 s bound, so a
+/// Codex that pools is still read as pooling (not "0", kept on disk for that binary for good) and
+/// one that hangs is killed at the bound. A seccomp filter refuses the call on this test's thread
+/// alone (and the children it starts).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_version_check_waits_on_a_host_without_pidfd_open() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, body: &str| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, body).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    let codex = write(
+        "codex-no-pidfd",
+        // Still running when the check starts waiting, so the wait is the one without an event.
+        "#!/bin/sh\nsleep 0.2\n[ \"$1\" = --version ] && echo 'codex-cli 0.174.0' || echo unix://\n",
+    );
+    let hangs = write("codex-no-pidfd-hangs", "#!/bin/sh\nexec sleep 30\n");
+    refuse_pidfd_open_on_this_thread();
+    let mut probe = cmux_process::Command::new("/bin/sleep").arg("5").spawn().unwrap();
+    assert!(probe.wait_timeout(Duration::from_millis(100)).is_err(), "pidfd_open is refused here");
+    drop(probe);
+    assert!(serves_unix(codex.to_str().unwrap(), None), "a pooling Codex read as not pooling");
+    let began = Instant::now();
+    assert_eq!(quick_output(&hangs, &["--version"]), None);
+    let took = began.elapsed();
+    assert!(took >= Duration::from_secs(3) && took < Duration::from_secs(5), "{took:?}");
+}
+
+/// A seccomp filter on the calling thread (and what it starts): `pidfd_open` fails with ENOSYS,
+/// as on a kernel before 5.3; every other call is let through.
+#[cfg(target_os = "linux")]
+fn refuse_pidfd_open_on_this_thread() {
+    // Classic BPF: load the call's number, refuse `pidfd_open`, allow the rest.
+    const LOAD_NR: u16 = 0x20; // BPF_LD | BPF_W | BPF_ABS, offset 0: seccomp_data.nr
+    const JUMP_EQ: u16 = 0x15; // BPF_JMP | BPF_JEQ | BPF_K
+    const RET: u16 = 0x06; // BPF_RET | BPF_K
+    let step = |code, jt, jf, k| libc::sock_filter { code, jt, jf, k };
+    let mut filter = [
+        step(LOAD_NR, 0, 0, 0),
+        step(JUMP_EQ, 0, 1, libc::SYS_pidfd_open as u32),
+        step(RET, 0, 0, libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32),
+        step(RET, 0, 0, libc::SECCOMP_RET_ALLOW),
+    ];
+    let program = libc::sock_fprog { len: filter.len() as u16, filter: filter.as_mut_ptr() };
+    // SAFETY: prctl on this thread, with a filter that outlives the call (the kernel copies it).
+    unsafe {
+        assert_eq!(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0, "no_new_privs");
+        assert_eq!(
+            libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &program as *const _),
+            0,
+            "seccomp: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+}
