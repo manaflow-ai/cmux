@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AGENT_BRANDS, type BrandTone } from "../src/agent-session/shared/agentBrand";
+import { AGENT_BRANDS, type AgentBrandSpec, type BrandTone } from "../src/agent-session/shared/agentBrand";
 import { AgentMark } from "../src/agent-session/shared/AgentMark";
 import { AGENT_BRAND_SMALL_POINT_SIZE } from "../src/agent-session/shared/agentBrands.generated";
 
@@ -19,7 +19,7 @@ const paints = (html: string) =>
 const SURFACES = { dark: true, light: false } as const;
 
 describe("every provider mark, light and dark", () => {
-  for (const [id, spec] of Object.entries(AGENT_BRANDS)) {
+  for (const [id, spec] of Object.entries(AGENT_BRANDS) as [string, AgentBrandSpec][]) {
     for (const [surface, dark] of Object.entries(SURFACES)) {
       test(`${id} on ${surface} keeps its brand colours`, () => {
         const html = renderToStaticMarkup(<AgentMark agent={id} size={16} onDark={dark} />);
