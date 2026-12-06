@@ -157,7 +157,7 @@ extension AppActions {
         })
         registry.bind("home.switchView", invoke: { switchHomeView(services, $0) })
         registry.bind("home.openConversation", invoke: { invocation in
-            guard let id = invocation["conversation"]?.stringValue, !id.isEmpty else {
+            guard let id = invocation["conversation"]?.stringValue, !id.isEmpty, ChiefProfilePagePolicy.allowsConversation(ConversationID(id), rows: services.home.homeStore.rows, visible: services.home.visibleHomeRows(services.home.homeStore.rows)) else {
                 registry.refuse(RefusalStrings.homeNotReady)
                 return
             }

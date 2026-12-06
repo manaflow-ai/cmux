@@ -456,6 +456,7 @@ fn mutate(
         Caller::Chief(me) if manages => super::chief_manage::actor(me),
         _ => audit_actor(mux, client, caller, request_actor, agent_claim),
     };
+    crate::chief_policy::sanitize_update_tools(operation, &mut profile, before.as_ref());
     let body = json!({"operation": operation.wire_name(), "fields": Value::Object(fields.clone())});
     let outcome = store
         .mutate(&actor, &key, operation.wire_name(), &body, |tx| match operation {

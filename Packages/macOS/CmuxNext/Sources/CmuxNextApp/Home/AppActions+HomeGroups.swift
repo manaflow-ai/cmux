@@ -83,7 +83,7 @@ extension AppActions {
                 }
             })
         })
-        registry.bind("home.setChiefReplies", invoke: { invocation in
+        registry.bind("home.setChiefReplies", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             guard let policy = invocation["replies"]?.stringValue.flatMap(ChiefReplyPolicy.init(argument:)) else {
                 return registry.refuse(HomeGroupOutcome.refused("").message ?? "")
@@ -104,7 +104,7 @@ extension AppActions {
             return .done
         })
         registry.bind("home.sendMessage", invoke: { invocation in
-            guard let id = conversation(invocation, services) else { return }
+            guard let id = conversation(invocation, services) else { return }; guard ChiefProfilePagePolicy.allowsConversation(id, rows: services.home.homeStore.rows, visible: services.home.visibleHomeRows(services.home.homeStore.rows)) else { return registry.refuse(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
             let text = invocation["text"]?.stringValue ?? ""
             runGroup(services) { await $0.send(text, to: id) }
         })

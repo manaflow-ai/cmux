@@ -34,6 +34,7 @@ public struct HomeMachineChiefStart {
     /// The sheet's create: the outcome of one start under the sheet's key; `opened` shows the Chief's conversation.
     public func create(opened: @escaping @MainActor (ConversationID) -> Void) -> (String, String) async -> HomeComposeOutcome {
         { [call, auth, socket, credentials] name, key in
+            guard HomeTunables.multipleChiefs.value else { return .refused(HomeMessagingPolicy.multipleChiefsDisabledMessage) }
             guard auth.isSignedIn else { return .offline }
             switch await call.startChiefOnMachine(key: key, name: name, signedIn: auth, socket: await socket(),
                                                   turnEnv: await Self.turnEnv(credentials)) {

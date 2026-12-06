@@ -221,7 +221,7 @@ test("a search result for the Engine row lands on it", async () => {
   page.unmount();
 });
 
-test("hides the New Chief button when the host reports can_create: false", async () => {
+test("hides the New Chief button and Chiefs tool when the host reports can_create: false", async () => {
   const page = await renderPage({
     path: "/settings/chief",
     setup: (provider) => {
@@ -235,6 +235,12 @@ test("hides the New Chief button when the host reports can_create: false", async
   await settle();
   const root = card(page.container);
   expect(root.querySelector(".accounts-header button")).toBeNull();
-  expect(root.querySelectorAll("[data-chief]")).toHaveLength(1);
+  const rows = root.querySelectorAll<HTMLButtonElement>("[data-chief]");
+  expect(rows).toHaveLength(1);
+  await act(async () => rows[0]!.click());
+  await settle();
+  const editor = card(page.container).querySelector<HTMLElement>("section.chief-editor")!;
+  expect(editor.querySelector('[aria-label="Chiefs"]')).toBeNull();
+  expect(editor.querySelector('[aria-label="Browser"]')).not.toBeNull();
   page.unmount();
 });

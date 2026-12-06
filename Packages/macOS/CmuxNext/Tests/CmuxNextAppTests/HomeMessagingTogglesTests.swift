@@ -8,6 +8,7 @@ import CmuxNextDesignTokens
 @testable import CmuxNextHome
 @testable import CmuxNextHomeEngine
 import CmuxNextHomeModel
+import CmuxNextSettings
 import Foundation
 import Testing
 
@@ -151,5 +152,26 @@ struct HomeMessagingTogglesTests {
         let actionTitles = tools.actionsMenu()?.items.map(\.title) ?? []
         #expect(actionTitles.contains("Stop Chief"))
         #expect(!actionTitles.contains("New Chief…"))
+    }
+
+    @Test func chiefProfilePagePolicyFiltersListAndStripsChiefsTool() {
+        let payload: CmuxNextSettings.JSONValue = .object([
+            "chiefs": .array([
+                .object(["id": .string("agent_mux"), "is_default": .bool(true), "tools": .array([.string("browser"), .string("chiefs")])]),
+                .object(["id": .string("agent_extra"), "is_default": .bool(false), "tools": .array([.string("browser")])]),
+            ]),
+        ])
+        let filtered = ChiefProfilePagePolicy.filter(payload, operation: "chief.profile.list")
+        #expect(filtered.objectValue?["can_create"]?.boolValue == false)
+        let kept = filtered.objectValue?["chiefs"]?.arrayValue ?? []
+        #expect(kept.count == 1)
+        #expect(kept.first?.objectValue?["id"]?.stringValue == "agent_mux")
+        let tools = kept.first?.objectValue?["tools"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        #expect(tools == ["browser"])
+
+        let main = Self.row("c_main", kind: .chief, title: "Chief")
+        let dm = Self.row("c_dm", kind: .direct, title: "Austin")
+        #expect(ChiefProfilePagePolicy.allowsConversation(main.id, rows: [main, dm], visible: [main]))
+        #expect(!ChiefProfilePagePolicy.allowsConversation(dm.id, rows: [main, dm], visible: [main]))
     }
 }

@@ -11,7 +11,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::chief_registry::{self, ChiefRecord, DEFAULT_CHIEF};
-use crate::server::{ResourceError, ResourceOperation};
+use crate::resource::{ResourceError, ResourceOperation};
 
 /// Env variable naming this build's Debug Settings override file (`DebugSettingsService`).
 pub const DEBUG_TUNABLES_FILE_ENV: &str = "CMUX_NEXT_DEBUG_TUNABLES_FILE";
@@ -110,12 +110,29 @@ pub(crate) fn visible_in_list(record: &ChiefRecord, multiple_chiefs: bool) -> bo
 /// disabled, strips the `chiefs` tool so Chief brains neither see nor invoke it.
 pub(crate) fn wire(record: &ChiefRecord, multiple_chiefs: bool) -> Value {
     let mut value = chief_registry::wire(record);
-    if !multiple_chiefs {
-        if let Some(tools) = value.get_mut("tools").and_then(Value::as_array_mut) {
-            tools.retain(|tool| tool.as_str() != Some("chiefs"));
-        }
+    if !multiple_chiefs && let Some(tools) = value.get_mut("tools").and_then(Value::as_array_mut) {
+        tools.retain(|tool| tool.as_str() != Some("chiefs"));
     }
     value
+}
+
+/// Preserves an existing `"chiefs"` grant (and strips any attempt to grant `"chiefs"`) when
+/// updating a Chief's `tools` while multiple Chiefs are disabled. Without this, editing any
+/// other tool on the default Chief from Settings would overwrite SQLite without `"chiefs"`.
+pub(crate) fn sanitize_update_tools(
+    operation: ResourceOperation,
+    profile: &mut serde_json::Map<String, Value>,
+    existing: Option<&ChiefRecord>,
+) {
+    if operation != ResourceOperation::ChiefProfileUpdate || multiple_chiefs_enabled() {
+        return;
+    }
+    if let Some(tools) = profile.get_mut("tools").and_then(Value::as_array_mut) {
+        tools.retain(|tool| tool.as_str() != Some("chiefs"));
+        if existing.is_some_and(|record| record.tools.iter().any(|t| t == "chiefs")) {
+            tools.push(Value::String("chiefs".to_string()));
+        }
+    }
 }
 
 /// Refuses `chief.profile.create` and `chief.profile.adopt` when multiple Chiefs are disabled.
@@ -152,8 +169,11 @@ mod tests {
 
     #[test]
     fn tunables_file_defaults_to_disabled_and_tracks_live_edits() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("debug-tunables.json");
+        let dir =
+            std::env::temp_dir().join(format!("cmux-chief-policy-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("debug-tunables.json");
+        let _ = std::fs::remove_file(&file);
         assert!(!multiple_chiefs_enabled_in_file(&file));
 
         std::fs::write(&file, r#"{"values": {}, "version": 1}"#).unwrap();
@@ -169,5 +189,52 @@ mod tests {
 
         std::fs::write(&file, "not json").unwrap();
         assert!(!multiple_chiefs_enabled_in_file(&file));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_update_tools_preserves_existing_chiefs_grant_while_disabled() {
+        let _guard = TestMultipleChiefsGuard::disable();
+        let default_chief = ChiefRecord {
+            id: DEFAULT_CHIEF.to_string(),
+            display_name: "Chief".to_string(),
+            role: String::new(),
+            personality: String::new(),
+            instructions: String::new(),
+            avatar: None,
+            tools: vec!["browser".to_string(), "chiefs".to_string()],
+            harnesses: Vec::new(),
+            engine: chief_registry::Engine::default(),
+            self_edit: Vec::new(),
+            locked: false,
+            is_default: true,
+            rev: 1,
+            created_at: String::new(),
+            updated_at: String::new(),
+            created_by: None,
+        };
+        let mut profile = serde_json::Map::new();
+        profile.insert("tools".to_string(), json!(["terminal"]));
+        sanitize_update_tools(
+            ResourceOperation::ChiefProfileUpdate,
+            &mut profile,
+            Some(&default_chief),
+        );
+        let tools: Vec<&str> =
+            profile["tools"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert_eq!(tools, vec!["terminal", "chiefs"]);
+
+        let mut no_grant = default_chief;
+        no_grant.tools = vec!["browser".to_string()];
+        let mut grant_attempt = serde_json::Map::new();
+        grant_attempt.insert("tools".to_string(), json!(["browser", "chiefs"]));
+        sanitize_update_tools(
+            ResourceOperation::ChiefProfileUpdate,
+            &mut grant_attempt,
+            Some(&no_grant),
+        );
+        let tools: Vec<&str> =
+            grant_attempt["tools"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert_eq!(tools, vec!["browser"]);
     }
 }

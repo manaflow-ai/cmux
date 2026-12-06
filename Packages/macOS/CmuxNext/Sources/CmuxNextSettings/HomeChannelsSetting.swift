@@ -22,8 +22,10 @@ extension HomeChannelsSetting {
     /// while settings are not loaded. Also keeps the registry's `homeChannelsEnabled` fact current, so
     /// actions that need Channels (Open Channels) show only while it is on.
     @MainActor public func bind(into registry: ActionRegistry, settings: @escaping @MainActor () -> SettingsController?, unavailable: String) {
+        let peopleOn: @MainActor () -> Bool = { TunableStore.shared.override("home.peopleMessaging") == .bool(true) }
         for (id, on) in [("home.enableChannels", true), ("home.disableChannels", false)] as [(ActionID, Bool)] {
-            registry.bind(id, invoke: { invocation in
+            let reason: @MainActor () -> String? = on ? { peopleOn() ? nil : "Group chats and DMs to other people are disabled right now. Enable them in Debug Settings." } : { nil }
+            registry.bind(id, unavailable: reason, invoke: { invocation in
                 guard DesignSettings.shared.homeChannelsEnabled != on else { return } // already so
                 guard let settings = settings() else { return registry.refuse(unavailable) }
                 let writer = SettingWriter(invocation.origin)
@@ -37,7 +39,7 @@ extension HomeChannelsSetting {
         }
         // task-owner: the registry's life (one per app); event-driven (Observation)
         Task { [weak registry] in
-            for await on in ObservationStream({ DesignSettings.shared.homeChannelsEnabled }) {
+            for await on in ObservationStream({ DesignSettings.shared.homeChannelsEnabled && peopleOn() }) {
                 guard let registry else { return }
                 var context = registry.context
                 if on { context.insert(.homeChannelsEnabled) } else { context.remove(.homeChannelsEnabled) }

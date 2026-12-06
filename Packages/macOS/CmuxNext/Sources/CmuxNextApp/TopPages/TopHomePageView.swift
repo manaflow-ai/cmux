@@ -187,7 +187,7 @@ final class TopHomePageView: NSView {
                     home.refreshChiefAvatars()
                 }
                 rows = home.visibleHomeRows(all)
-                if !HomeTunables.peopleMessaging.value, isComposingNewMessage { endNewMessage() }
+                if !HomeTunables.peopleMessaging.value, newMessage != nil { endNewMessage() }
                 chats.keep { id in rows.contains { $0.id == id } }  // a kept chat that left the list goes
                 // A conversation came or went (a lease arrived, a request was accepted): requests may have changed.
                 if Set(all.map(\.id)) != listed { listed = Set(all.map(\.id)); home.requests.refresh() }
@@ -242,7 +242,7 @@ final class TopHomePageView: NSView {
         }
         // task-owner: lives as long as this view; event-driven (Observation)
         selectionObservation = Task { [weak self] in
-            for await pending in ObservationStream({ (home.pendingSelection, store.rows.map(\.id)) }) {
+            for await pending in ObservationStream({ (home.pendingSelection, home.visibleHomeRows(store.rows).map(\.id)) }) {
                 guard let self, let id = pending.0, pending.1.contains(id) else { continue }
                 home.pendingSelection = nil
                 show(id)
@@ -562,7 +562,7 @@ final class TopHomePageView: NSView {
         let sheet = HomeGroupInfoSheet(model: model, colors: performWithTheme { HomeGroupInfoColors.resolve() })
         // task-owner: lives while the sheet shows; event-driven (Observation): members, name and mute as the owner says
         let watch = Task { [weak sheet] in
-            for await info in ObservationStream({ actions.info(id) }) {
+            for await info in ObservationStream({ HomeTunables.peopleMessaging.value ? actions.info(id) : nil }) {
                 guard let info else { sheet?.close(); return }
                 model.update(info: info, addable: actions.addable(to: id))
             }

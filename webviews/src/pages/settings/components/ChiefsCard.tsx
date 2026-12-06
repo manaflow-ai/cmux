@@ -61,7 +61,7 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
   const character = useRowState(CHIEF_PET_MASCOT).value;
   const mascot = chiefPetMascot(character).art;
   const [chiefs, setChiefs] = useState<HomeChief[] | undefined>();
-  const [canCreate, setCanCreate] = useState(true);
+  const [canCreate, setCanCreate] = useState(false);
   const [pictures, setPictures] = useState<ReadonlyMap<string, string>>(new Map());
   const [unavailable, setUnavailable] = useState(false);
   // The harnesses' model catalogs, for the rows' model names; none yet (or none listed) reads ids.
@@ -73,6 +73,7 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
       const { chiefs: list, canCreate: allowed } = await host.listWithPolicy();
       setChiefs(list);
       setCanCreate(allowed);
+      if (!allowed) setOpen((current) => (current?.kind === "new" ? null : current));
       setUnavailable(false);
       const read = await Promise.all(
         list
@@ -88,6 +89,7 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
       );
     } catch {
       setChiefs([]);
+      setCanCreate(false);
       setUnavailable(true);
     }
   }, [host]);
@@ -127,6 +129,7 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
           chief={editing}
           picture={editing ? pictures.get(editing.id) : undefined}
           chiefName={(id) => chiefs?.find((chief) => chief.id === id)?.name}
+          allowChiefsTool={canCreate}
         />
         {error && (
           <p className="row-error" role="alert">
