@@ -9,7 +9,7 @@ public final class FileTreePageProvider: PageProvider {
     private let folder: URL?, onMachine: Bool
     private let files: any FilePageFiles
     private let noFolderMessage: String, unavailableMessage: String
-    private let listRemote: (@MainActor (URL) async throws -> String?)?
+    private let listRemote: (@MainActor (URL) async throws -> Data?)?
     private let reachesThroughLink: (@MainActor (String) async -> Bool)?
     private let open: @MainActor (URL) async -> String?
 
@@ -19,7 +19,7 @@ public final class FileTreePageProvider: PageProvider {
         files: any FilePageFiles = LocalFilePageFiles(),
         noFolderMessage: String,
         unavailableMessage: String,
-        listRemote: (@MainActor (URL) async throws -> String?)? = nil,
+        listRemote: (@MainActor (URL) async throws -> Data?)? = nil,
         reachesThroughLink: (@MainActor (String) async -> Bool)? = nil,
         open: @escaping @MainActor (URL) async -> String?
     ) {
@@ -61,7 +61,7 @@ public final class FileTreePageProvider: PageProvider {
 
     private func list(_ directory: URL) async throws -> CmuxNextSettings.JSONValue {
         if let listRemote, let raw = try await listRemote(directory) {
-            let reply = try CmuxNextSettings.JSONValue.parse(Data(raw.utf8))
+            let reply = try CmuxNextSettings.JSONValue.parse(raw)
             return ["entries": reply["entries"] ?? .array([]), "truncated": reply["truncated"] ?? .bool(false)]
         }
         guard !onMachine else { throw PageError(code: "cmux.files.unavailable", message: unavailableMessage, retryable: true) }
