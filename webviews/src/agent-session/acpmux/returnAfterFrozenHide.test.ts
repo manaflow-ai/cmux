@@ -4,7 +4,7 @@
 // line, and the rows that came next were marked seen: the reply read as read. acpmux kept the count
 // while the page could not run and answers it on the show's `_acpmux/view` (`lastReturn`,
 // hub/seen.rs); the page threw it away (a dev build: 4 of 4 returns drew no line).
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
 import { importWithDom } from "../../../test/support/importWithDom";
@@ -45,6 +45,13 @@ const show = (state: "hidden" | "visible") => {
   shown = state;
   dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
 };
+
+// The pane a test made: closed, and the page shown again, even when the test failed.
+let pane: { done: () => void } | undefined;
+afterEach(() => {
+  pane?.done();
+  pane = undefined;
+});
 
 type Hooks = {
   answer: (method: string, params: any) => Promise<unknown>;
@@ -103,64 +110,49 @@ async function paneOnReturn(lastReturn: (readThrough: number) => { since: number
     client.close?.();
     resetChatRowsReceiver();
   };
-  const lastSeq = () => client.lastSeq as number;
-  return { a, client, views, readThrough, turnEnds, lastSeq, done };
+  pane = { done };
+  return { a, client, views, readThrough, turnEnds };
 }
 
 test("a return whose turn ended while the page was frozen draws the line from acpmux's count", async () => {
   const run = await paneOnReturn((readThrough) => ({ since: readThrough, turns: 1 }));
-  try {
-    show("hidden");
-    expect(await settle(() => run.views.some((view) => view.visible === false))).toBe(true);
-    // Frozen: the turn's records reach the page only after it shows again.
-    show("visible");
-    expect(await settle(() => run.client.since !== undefined)).toBe(true);
-    expect(run.client.since).toMatchObject({ sessionId: run.a, seq: run.readThrough, turns: 1 });
-    // The line is told to acpmux, so a reload or another device draws it at the same place.
-    expect(await settle(() => run.views.some((view) => view.visible && view.cutoverSeq === run.readThrough))).toBe(
-      true,
-    );
-    // The turn's records arrive and the person sees them: the line stays where they left off.
-    run.turnEnds();
-    await turns();
-    run.client.markSeenThrough(run.a, run.lastSeq());
-    await turns();
-    expect(await settle(() => run.client.cursor?.seq > run.readThrough)).toBe(true);
-    expect(run.client.since).toMatchObject({ sessionId: run.a, seq: run.readThrough });
-    expect(run.client.rows.has("sinceDivider")).toBe(true);
-  } finally {
-    run.done();
-  }
+  show("hidden");
+  expect(await settle(() => run.views.some((view) => view.visible === false))).toBe(true);
+  // Frozen: the turn's records reach the page only after it shows again.
+  show("visible");
+  expect(await settle(() => run.client.since !== undefined)).toBe(true);
+  expect(run.client.since).toMatchObject({ sessionId: run.a, seq: run.readThrough, turns: 1 });
+  // The line is told to acpmux, so a reload or another device draws it at the same place.
+  expect(await settle(() => run.views.some((v) => v.visible && v.cutoverSeq === run.readThrough))).toBe(true);
+  // The turn's records arrive and the person sees them: the line stays where they left off.
+  run.turnEnds();
+  await turns();
+  run.client.markSeenThrough(run.a, run.client.lastSeq);
+  expect(await settle(() => run.client.cursor?.seq > run.readThrough)).toBe(true);
+  expect(run.client.since).toMatchObject({ sessionId: run.a, seq: run.readThrough });
+  expect(run.client.rows.has("sinceDivider")).toBe(true);
 });
 
 test("a return the page counted itself keeps the page's line", async () => {
   // Not frozen: the page read the turn while hidden, and its own line wins over acpmux's answer.
   const run = await paneOnReturn((readThrough) => ({ since: readThrough, turns: 3 }));
-  try {
-    show("hidden");
-    run.turnEnds();
-    await turns();
-    show("visible");
-    expect(await settle(() => run.views.some((view) => view.visible && view.attending !== false))).toBe(true);
-    await turns();
-    expect(run.client.since).toMatchObject({ sessionId: run.a, seq: run.readThrough, turns: 1 });
-  } finally {
-    run.done();
-  }
+  show("hidden");
+  run.turnEnds();
+  await turns();
+  show("visible");
+  expect(await settle(() => run.views.some((view) => view.visible && view.attending !== false))).toBe(true);
+  await turns();
+  expect(run.client.since).toMatchObject({ sessionId: run.a, seq: run.readThrough, turns: 1 });
 });
 
 test("an older return acpmux still keeps draws no line over what the page already read", async () => {
   // acpmux keeps a return while anyone attends the chat (hub/seen.rs `left_off` takes it only when the
   // last one leaves): a return from before what this page read is not news to its reader.
   const run = await paneOnReturn((readThrough) => ({ since: readThrough - 1, turns: 1 }));
-  try {
-    show("hidden");
-    expect(await settle(() => run.views.some((view) => view.visible === false))).toBe(true);
-    show("visible");
-    expect(await settle(() => run.views.some((view) => view.visible && view.attending !== false))).toBe(true);
-    await turns();
-    expect(run.client.since).toBeUndefined();
-  } finally {
-    run.done();
-  }
+  show("hidden");
+  expect(await settle(() => run.views.some((view) => view.visible === false))).toBe(true);
+  show("visible");
+  expect(await settle(() => run.views.some((view) => view.visible && view.attending !== false))).toBe(true);
+  await turns();
+  expect(run.client.since).toBeUndefined();
 });
