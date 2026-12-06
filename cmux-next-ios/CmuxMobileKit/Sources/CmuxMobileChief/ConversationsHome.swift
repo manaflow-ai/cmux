@@ -140,7 +140,9 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// kept conversation, say) does not dial again; the Mac's link reconnects on its own.
     @State private var autoRetriedFor: String?
 
-    /// A pull to refresh runs: its wheel shows the read, so the toast's "Updating…" waits.
+    /// A pull to refresh's wheel shows (``ListPullToRefresh/onRefreshingChanged``), so the toast
+    /// waits (#74996). The wheel, not the pull's read: the wheel goes 2 s after the lift at the
+    /// latest, and a read still out then speaks in the toast as any other retry does.
     @State private var pulling = false
 
     /// The list note spun for ``HomeListNote/stallAfter`` with no list: Home says it couldn't load.
@@ -178,10 +180,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// Pull to refresh (Workspaces' own, ``cmuxMobileListPullToRefresh``; the user, 2026-11-23:
     /// "the Chiefs list should have swipe to refresh just like the Workspaces list does"): dials
     /// the Mac again when its link is down, then reads the list again; the wheel turns until the
-    /// read answers.
+    /// read answers, 2 s after the lift at the latest (``ListPullToRefresh/longestHoldAfterLift``).
     private func pullToRefresh() async {
-        pulling = true
-        defer { pulling = false }
         #if DEBUG
         // The list rig's mock refresh (`CMUX_MOBILE_LIST_REFRESH_SECONDS`), as Workspaces' rig has:
         // the real retry, with a read that takes that long, so the screen shows what a pull shows
@@ -485,7 +485,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .scrollContentBackground(.hidden)
         .background(theme.colors.bg.color.ignoresSafeArea())
         // Swipe down to refresh, as the Workspaces list (the user, 2026-11-23).
-        .cmuxMobileListPullToRefresh { await pullToRefresh() }
+        .cmuxMobileListPullToRefresh(refreshing: { pulling = $0 }) { await pullToRefresh() }
         // Kept rows show while the Mac's list loads: no note over the list. The top toast says
         // "Updating…" once the update has run ``QuietStatusGate/threshold`` (``homeBanner``).
         // Arriving at Home while its list is not live dials the Mac again (Workspaces dials a
