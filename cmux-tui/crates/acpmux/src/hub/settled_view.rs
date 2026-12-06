@@ -272,7 +272,7 @@ impl Hub {
         rt.spawn(async move {
             hub.session_log(&session).await;
             let _ =
-                tokio::task::spawn_blocking(move || hub.write_settled_view(&session, &key)).await;
+                crate::heap_future::spawn_blocking(move || hub.write_settled_view(&session, &key)).await;
         });
     }
 }

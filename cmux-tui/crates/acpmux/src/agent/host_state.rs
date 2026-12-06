@@ -173,7 +173,7 @@ impl ChildAgent {
         if let Some(record) = self.host_record() {
             let mark = self.hosted.as_ref().and_then(|h| h.harness_mark.lock_or_recover().clone());
             let nonce = mark.unwrap_or(record.start_nonce);
-            return tokio::task::spawn_blocking(move || {
+            return crate::heap_future::spawn_blocking(move || {
                 crate::agent_host::tree::marked(crate::agent_host::HOST_MARK, &nonce)
             })
             .await

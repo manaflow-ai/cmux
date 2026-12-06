@@ -274,7 +274,7 @@ impl Bridge {
                         let ask = github_cli::gh_ask(repo, write);
                         let mint = Arc::clone(&self.mint);
                         async move {
-                            tokio::task::spawn_blocking(move || mint(&ask))
+                            crate::heap_future::spawn_blocking(move || mint(&ask))
                                 .await
                                 .map_err(|_| {
                                     github_cli::refused("vm.agent_unreachable", "the mint stopped")

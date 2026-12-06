@@ -275,7 +275,7 @@ impl Hub {
     /// A peer `name` that is registered but whose link is down, having listed `rows` and taken
     /// attachments before it went: what a server test sends to while the peer is unreachable.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn seed_down_peer(&self, name: &str, rows: Vec<Value>) -> Arc<crate::peer::Peer> {
+    pub fn seed_down_peer(&self, name: &str, rows: Vec<Value>) -> Arc<crate::peer::Peer> {
         self.seed_down_peer_at(name, "ws://127.0.0.1:9", rows)
     }
 

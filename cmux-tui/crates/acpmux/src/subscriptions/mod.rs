@@ -1,9 +1,9 @@
 //! Direct SuperGrok, GitHub Copilot and Kimi Code subscriptions. Only the daemon holds refresh
 //! tokens. Sign-in attempts expose a browser challenge and a terminal status.
 
-pub(crate) mod grok_hook;
+pub mod grok_hook;
 mod oauth;
-pub(crate) mod openrouter;
+pub mod openrouter;
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
@@ -20,20 +20,20 @@ use tokio::time::Instant;
 
 use crate::routes::{self, RouteFile, RouteKind};
 
-pub(crate) type Failure = &'static str;
+pub type Failure = &'static str;
 const REFRESH_MARGIN: i64 = 300;
-pub(crate) const LOCAL_KIMI_EXPIRY: &str = "ACPMUX_LOCAL_KIMI_EXPIRY";
-pub(crate) const LOCAL_SUBSCRIPTION_ROUTE: &str = "ACPMUX_LOCAL_SUBSCRIPTION_ROUTE";
-pub(crate) const KIMI_MODEL: &str = "kimi-for-coding";
+pub const LOCAL_KIMI_EXPIRY: &str = "ACPMUX_LOCAL_KIMI_EXPIRY";
+pub const LOCAL_SUBSCRIPTION_ROUTE: &str = "ACPMUX_LOCAL_SUBSCRIPTION_ROUTE";
+pub const KIMI_MODEL: &str = "kimi-for-coding";
 
-pub(crate) fn migrate_all(home: &Path) {
+pub fn migrate_all(home: &Path) {
     for provider in [Provider::Grok, Provider::Copilot, Provider::Kimi] {
         provider.store(home).migrate_all::<Record>();
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Provider {
+pub enum Provider {
     Grok,
     Copilot,
     Kimi,
@@ -114,7 +114,7 @@ impl Provider {
     // Its caller is gone; the tests still drive it.
     #[cfg(unix)]
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) async fn forget_lapsed_copilot(
+    pub async fn forget_lapsed_copilot(
         home: PathBuf,
         id: String,
         token: String,
@@ -132,7 +132,7 @@ impl Provider {
         .await
     }
 
-    pub(crate) fn available(
+    pub fn available(
         self,
         home: &Path,
         id: &str,
@@ -140,7 +140,7 @@ impl Provider {
         self.store(home).available::<Record>(id)
     }
 
-    pub(crate) fn login(self, home: &Path, id: &str) -> Option<String> {
+    pub fn login(self, home: &Path, id: &str) -> Option<String> {
         let metadata = self.store(home).metadata(id)?;
         metadata["login"].as_str().or_else(|| metadata["email"].as_str()).map(str::to_owned)
     }
@@ -152,7 +152,7 @@ impl Provider {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum KimiRegion {
+pub enum KimiRegion {
     Global,
     China,
 }
@@ -196,7 +196,7 @@ struct Record {
     email: Option<String>,
 }
 
-pub(crate) fn now() -> i64 {
+pub fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
@@ -204,7 +204,7 @@ pub(crate) fn now() -> i64 {
 }
 
 #[derive(Clone)]
-pub(crate) enum Status {
+pub enum Status {
     Pending,
     Done(String),
     Failed(Failure),
@@ -212,7 +212,7 @@ pub(crate) enum Status {
 }
 
 #[derive(Clone)]
-pub(crate) struct Begun {
+pub struct Begun {
     pub attempt: String,
     pub url: String,
     pub user_code: String,
@@ -247,7 +247,7 @@ struct DeviceRequest {
 type Account = (Provider, PathBuf, String);
 type PendingWrites = Arc<Mutex<HashMap<Account, Arc<Record>>>>;
 
-pub(crate) struct Service {
+pub struct Service {
     oauth: oauth::OAuth,
     attempts: Mutex<HashMap<String, Arc<Attempt>>>,
     starting: AsyncMutex<()>,
@@ -606,12 +606,12 @@ impl Service {
     }
 }
 
-pub(crate) const LOCAL_MARGIN: i64 = REFRESH_MARGIN;
+pub const LOCAL_MARGIN: i64 = REFRESH_MARGIN;
 
 /// A standalone harness check has no live Hub. Take its Copilot grant from the same
 /// connection store and apply the same owner marker as a daemon launch.
 #[cfg(unix)]
-pub(crate) async fn standalone_copilot_env(
+pub async fn standalone_copilot_env(
     config: &crate::config::Config,
     env: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<(), Failure> {

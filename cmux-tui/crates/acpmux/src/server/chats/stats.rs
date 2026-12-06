@@ -23,14 +23,14 @@ pub(super) async fn handle(
     let options = StatsOptions::from_params(params, crate::store::now_ms());
     let hub = Arc::clone(hub);
     // One pass over every log in the range reads files: off the runtime.
-    let summary = tokio::task::spawn_blocking(move || hub.stats(&options))
+    let summary = crate::heap_future::spawn_blocking(move || hub.stats(&options))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?
         .map_err(|e| RpcError::internal(format!("stats: {e}")))?;
     let mut reply = serde_json::to_value(summary).map_err(|e| RpcError::internal(e.to_string()))?;
     // The person's opt-in usage patterns on this machine (cmux-usage-patterns), for the Stats
     // page's Usage Patterns section: `enabled` false and empty counts until they turn it on.
-    let patterns = tokio::task::spawn_blocking(cmux_usage_patterns::read)
+    let patterns = crate::heap_future::spawn_blocking(cmux_usage_patterns::read)
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?;
     if let Value::Object(fields) = &mut reply {

@@ -218,7 +218,7 @@ impl Hub {
     /// [`Plan`] for the proven conversation `claimed`, asked as `asked`.
     pub(super) async fn auto_plan(&self, claimed: &crate::claude_peers::Peer, asked: &str) -> Plan {
         let entrypoint = claimed.entrypoint.clone();
-        let bridged = tokio::task::spawn_blocking(move || {
+        let bridged = crate::heap_future::spawn_blocking(move || {
             crate::claude_peers::enabled()
                 && entrypoint
                     .is_some_and(|e| crate::claude_peers::listed_entrypoints().contains(&e))

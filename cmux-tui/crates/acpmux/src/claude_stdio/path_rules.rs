@@ -271,7 +271,7 @@ impl Translator {
         let output = if enabled() {
             let rules = self.path_rules.clone();
             let input = req.get("input").cloned().unwrap_or(Value::Null);
-            tokio::task::spawn_blocking(move || output(&rules, &input))
+            crate::heap_future::spawn_blocking(move || output(&rules, &input))
                 .await
                 .unwrap_or_else(|_| json!({}))
         } else {

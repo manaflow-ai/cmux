@@ -379,7 +379,7 @@ pub fn route_arrives() -> bool {
 /// (production primed replies probe, 2026-12-01 from 07:39Z, `base_url_source: missing` with
 /// `model_plane.state: ok`). The wait is machine-wide ([`missing_since`]), paid once per machine.
 pub async fn start_host_resolves(host: String) -> bool {
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         let began = Instant::now();
         let since = *missing_since().get_or_insert(began);
         let wait = wait_left(Some(since), began, ROUTE_WAIT);

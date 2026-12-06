@@ -602,7 +602,7 @@ async fn share_usage(hub: &Hub, percent: u8) -> local_share::Usage {
         }
     }
     let count = live.len() as u64;
-    let read = tokio::task::spawn_blocking(move || {
+    let read = crate::heap_future::spawn_blocking(move || {
         use cmux_tui_platform::process_resources::{Sampler, monotonic_now_ns};
         let sampler = Sampler::new();
         let now = monotonic_now_ns();

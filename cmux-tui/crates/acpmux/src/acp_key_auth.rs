@@ -16,13 +16,13 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// The ACP auth method id that reads the key from the environment.
-pub(crate) const GEMINI_API_KEY_METHOD: &str = "gemini-api-key";
+pub const GEMINI_API_KEY_METHOD: &str = "gemini-api-key";
 /// The variable it reads.
-pub(crate) const GEMINI_API_KEY_ENV: &str = "GEMINI_API_KEY";
+pub const GEMINI_API_KEY_ENV: &str = "GEMINI_API_KEY";
 
 /// The `authenticate` params to send once after `initialize`, when its answer lists the API-key
 /// method and `key` reads a non-empty `GEMINI_API_KEY` for the launch; else None.
-pub(crate) fn authenticate_params(
+pub fn authenticate_params(
     family: &str,
     init: &Value,
     key: impl Fn(&str) -> Option<String>,
@@ -41,7 +41,7 @@ pub(crate) fn authenticate_params(
 /// The launch's value of `name` for a `family` agent: the profile's env (as acpmux spawns it,
 /// team gateway included) over the daemon's own and the login shell's values that family gets
 /// (`login_env::allowed`), which the child inherits.
-pub(crate) fn launch_var(
+pub fn launch_var(
     env: &BTreeMap<String, String>,
     family: &str,
     name: &str,
@@ -55,7 +55,7 @@ pub(crate) fn launch_var(
 /// sign-in card saves it there, as Gemini CLI reads it), when the launch has none: `agy` reads
 /// only its environment. A key the launch has (the profile's, the team gateway's placeholder from
 /// `provider_cloud_auth`, the daemon's own) wins. `daemon` reads the daemon's environment.
-pub(crate) fn fill_key_from_gemini_dotenv(
+pub fn fill_key_from_gemini_dotenv(
     env: &mut BTreeMap<String, String>,
     family: &str,
     daemon: impl Fn(&str) -> Option<String>,

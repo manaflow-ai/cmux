@@ -387,7 +387,7 @@ impl Hub {
             Some(cwd) => cwd.to_owned(),
             None => {
                 let made = named_folder(folder)?;
-                tokio::task::spawn_blocking(move || {
+                crate::heap_future::spawn_blocking(move || {
                     crate::cli::run::session_move::prepare_folder_here(&made)
                 })
                 .await

@@ -106,7 +106,7 @@ pub(crate) async fn host_census(
     let crate::agent_host::OrphanExit { mut servers, path, cwd, .. } = exit;
     // Off the host's one runtime thread, within the budget: resolving a server's name stats
     // each `PATH` folder, which a slow mount can hold.
-    let found = tokio::task::spawn_blocking(move || {
+    let found = crate::heap_future::spawn_blocking(move || {
         servers.extend(resolved(from_json(given.as_ref()), &path, &cwd));
         let found = crate::agent_host::tree::under(pid)?;
         let census =
@@ -191,7 +191,7 @@ impl LaunchServers {
         let family = config_family(family, kind);
         let path = launch.env.get("PATH").cloned().unwrap_or_default();
         let (at, cwd, launch) = (path.clone(), launch.cwd.clone(), launch.clone());
-        let read = tokio::task::spawn_blocking(move || {
+        let read = crate::heap_future::spawn_blocking(move || {
             let _marker = marker;
             resolved(from_launch(&family, &launch), &at, &launch.cwd)
         });
@@ -235,7 +235,7 @@ impl LaunchServers {
         family: String,
         kind: crate::config::HarnessKind,
     ) -> Option<Self> {
-        let live = tokio::task::spawn_blocking(move || {
+        let live = crate::heap_future::spawn_blocking(move || {
             let argv = crate::agent_host::tree::argv(pid)?;
             let env = crate::agent_host::tree::environ(pid)?;
             let (program, args) = argv.split_first()?;

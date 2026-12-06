@@ -25,28 +25,28 @@ const HOLDS_MAX_BYTES: u64 = 1024 * 1024;
 /// `update-holds.json`: one hold per machine, by peer name or ssh host,
 /// lowercased.
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
-pub(crate) struct Holds {
+pub struct Holds {
     #[serde(default)]
-    pub(crate) holds: BTreeMap<String, Hold>,
+    pub holds: BTreeMap<String, Hold>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub(crate) struct Hold {
+pub struct Hold {
     /// Why, as whoever held it said (`reserved for a teammate`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) reason: Option<String>,
+    pub reason: Option<String>,
     /// When the hold ends by itself (RFC 3339); None: until it is released.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) until: Option<String>,
+    pub until: Option<String>,
 }
 
 /// `~/.acpmux/update-holds.json`.
-pub(crate) fn holds_path() -> PathBuf {
+pub fn holds_path() -> PathBuf {
     crate::config::default_home().join("update-holds.json")
 }
 
 /// Now, in ms since the epoch.
-pub(crate) fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     since.map_or(0, |d| d.as_millis() as u64)
 }
@@ -58,7 +58,7 @@ impl Holds {
     /// hold is never dropped on a guess. It is read as state of this user's
     /// (`config::private_state_file`: no link, owned by this user, not
     /// writable by others), at most [`HOLDS_MAX_BYTES`].
-    pub(crate) fn read(path: &Path) -> Result<Holds> {
+    pub fn read(path: &Path) -> Result<Holds> {
         match std::fs::symlink_metadata(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let dir = path.parent().unwrap_or(Path::new("."));
@@ -104,7 +104,7 @@ impl Holds {
     /// the host's first label, in any case; any of them that holds counts.
     /// One whose `until` passed holds nothing; one whose `until` cannot be
     /// read still holds.
-    pub(crate) fn why(&self, name: &str, host: &str, now: u64) -> Option<String> {
+    pub fn why(&self, name: &str, host: &str, now: u64) -> Option<String> {
         let host = host.rsplit('@').next().unwrap_or(host).to_ascii_lowercase();
         let short = host.split('.').next().unwrap_or(&host).to_owned();
         let names = [name.to_ascii_lowercase(), host, short];
@@ -146,7 +146,7 @@ fn lock_holds(path: &Path) -> Result<std::fs::File> {
 
 /// `host hold [NAME] [--reason TEXT] [--until TIME] [--release]`: hold
 /// NAME, release it, or with no NAME list the holds.
-pub(crate) fn hold(
+pub fn hold(
     name: Option<String>,
     reason: Option<String>,
     until: Option<String>,

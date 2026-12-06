@@ -7,12 +7,12 @@ use super::*;
 use cmux_json::JsonSet as _;
 
 #[path = "transfer_live.rs"]
-pub(crate) mod live;
-pub(crate) use live::{Live, move_progress_line, move_undecided_line};
+pub mod live;
+pub use live::{Live, move_progress_line, move_undecided_line};
 use live::{Pager, page_files};
 
 /// Moves `session` to the daemon at `to`.
-pub(super) async fn run(
+pub async fn run(
     session: &str,
     to: &std::path::Path,
     cwd: Option<String>,
@@ -197,7 +197,7 @@ fn wait_reason(e: &anyhow::Error) -> &'static str {
 
 /// Whether a begin refused `e` only until the running turn reaches a point it can stop at: a tool
 /// call in flight, or a compaction that a stop would cut (`hub/transfer_out.rs`).
-pub(crate) fn waits_for_turn(e: &anyhow::Error) -> bool {
+pub fn waits_for_turn(e: &anyhow::Error) -> bool {
     let text = format!("{e:#}");
     text.contains(&format!("transfer.{}", crate::hub::TOOL_IN_FLIGHT))
         || text.contains("transfer.busy: the chat is compacting")
@@ -467,7 +467,7 @@ async fn stage_rounds(
 /// (`dst_init`, the reply on the connection that sends the bundle) listed queue approval. An
 /// older one ignores `queue_approved` and would run them under their sender's rules alone; a
 /// peer record or host name says nothing of the daemon at this socket (review of #28859).
-pub(crate) fn receiver_takes(begin: &Value, dst_init: &Value) -> Result<()> {
+pub fn receiver_takes(begin: &Value, dst_init: &Value) -> Result<()> {
     let Some(ids) =
         begin.get("approvedWaiting").filter(|v| v.as_array().is_some_and(|a| !a.is_empty()))
     else {

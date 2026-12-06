@@ -27,7 +27,7 @@ pub(super) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
     let s = hub.resolve(session_key(params)?)?;
     let root = s.agent_root_pid(SLOT_WAIT).await;
     let id = s.id.to_string();
-    let mut reply = tokio::task::spawn_blocking(move || describe(root))
+    let mut reply = crate::heap_future::spawn_blocking(move || describe(root))
         .await
         .map_err(|e| RpcError::internal(format!("_acpmux/session_resources: {e}")))?;
     reply["sessionId"] = Value::String(id);

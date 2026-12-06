@@ -306,7 +306,7 @@ pub(super) async fn body(item: &mut Item) -> Result<(String, Option<Arc<MessageF
         (Some(text), _) => (text, None),
         (None, Some(path)) => {
             let path = path.clone();
-            tokio::task::spawn_blocking(move || read_message_file(&path))
+            crate::heap_future::spawn_blocking(move || read_message_file(&path))
                 .await
                 .map_err(|e| format!("cannot read message file: {e}"))??
         }
@@ -315,7 +315,7 @@ pub(super) async fn body(item: &mut Item) -> Result<(String, Option<Arc<MessageF
     // Spool a large notice body before rendering its header, so rendering does not
     // allocate another full copy. Its metadata and read instruction stay inline.
     let (mut text, file) = if item.notice.is_some() && file.is_none() && text_needs_file(&text) {
-        tokio::task::spawn_blocking(move || spool_message(text))
+        crate::heap_future::spawn_blocking(move || spool_message(text))
             .await
             .map_err(|e| format!("cannot prepare message: {e}"))??
     } else {
@@ -329,7 +329,7 @@ pub(super) async fn body(item: &mut Item) -> Result<(String, Option<Arc<MessageF
         );
     }
     if file.is_none() && text_needs_file(&text) {
-        return tokio::task::spawn_blocking(move || spool_message(text))
+        return crate::heap_future::spawn_blocking(move || spool_message(text))
             .await
             .map_err(|e| format!("cannot prepare message: {e}"))?;
     }
@@ -478,7 +478,7 @@ async fn send_one(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> Va
         Err(e) => return error_result(e),
     };
     let to = item.to.clone().unwrap_or_default();
-    let key = match crate::cli::orchestrate::expand_session_key(&to) {
+    let key = match crate::cli::session_key::expand_session_key(&to) {
         Ok(key) => key,
         Err(e) => return refusal(e),
     };
@@ -557,7 +557,7 @@ async fn send_batch(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> 
             }
         };
         let recipients = match &tag {
-            None => crate::cli::orchestrate::expand_session_key(&to)
+            None => crate::cli::session_key::expand_session_key(&to)
                 .map(|key| vec![(key, to.clone())])
                 .map_err(|e| format!("{e:#}")),
             Some(tag) => tag_recipients(daemon, &mut sessions, tag).await,
@@ -801,7 +801,7 @@ async fn tag_recipients(
     }
     let all = sessions.as_deref().unwrap_or_default();
     let own = crate::tool_env::var(SESSION_ENV);
-    let found = crate::cli::run::fanout::tag_targets(all, tag, own.as_deref());
+    let found = crate::cli::fanout_core::tag_targets(all, tag, own.as_deref());
     if found.is_empty() {
         return Err(format!("no live session carries the tag {tag}"));
     }
@@ -855,7 +855,7 @@ pub(super) async fn relay(
         return Some(target.row(false, "failed", Some(why)));
     }
     let deadline = relay_deadline(call_end);
-    let done = tokio::task::spawn_blocking(move || {
+    let done = crate::heap_future::spawn_blocking(move || {
         let done = crate::cli::send_relay::relay_with_deadline(
             &relay,
             &session,

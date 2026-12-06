@@ -66,13 +66,13 @@ impl CmuxTuiGate for ConfiguredGate {
             (config.remote_daemon.clone(), config.remote_pipe.ssh)
         };
         let consent =
-            tokio::task::spawn_blocking(|| crate::cli::cloud_join::consent_status_for(&json!({})))
+            crate::heap_future::spawn_blocking(|| crate::cli::cloud_join::consent_status_for(&json!({})))
                 .await
                 .unwrap_or_else(|_| json!({"consentRequired": true}));
         let admitted = admit_with(configured.as_deref(), ssh, &consent, port);
         if admitted.as_ref().is_err_and(|r| r.reason == crate::cli::cloud_join::CONSENT_REQUIRED) {
             // The app's consent settings show that something asked (`lastRefusal`).
-            let _ = tokio::task::spawn_blocking(|| {
+            let _ = crate::heap_future::spawn_blocking(|| {
                 crate::cli::cloud_join::record_consent_refusal("control")
             })
             .await;

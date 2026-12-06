@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 /// No second run within this of the last start. 2 min, not 10: on the 2026-11-24 start-trace replay
 /// (8 seats, 6 min lead, static T=0) 10 min left 1,300 overload lane-minutes over 24 h and 2 min left
 /// 502, for +4.4 host-hours (leo-workspace `tools/lane_elastic_replay.py`).
-pub(crate) const COOLDOWN: Duration = Duration::from_secs(2 * 60);
+pub const COOLDOWN: Duration = Duration::from_secs(2 * 60);
 /// `lane_overflow.timeout_seconds` without one, and its bounds (`lane_place.py`'s).
 const BUDGET_DEFAULT: u64 = 240;
 const BUDGET_MAX: u64 = 3600;
@@ -45,11 +45,11 @@ const BUDGET_MAX: u64 = 3600;
 const SLACK: u64 = 10;
 /// Auto waits for the default provider budget plus the process-kill slack.
 /// A configured provider may run longer, but an Auto start stays bounded.
-pub(crate) const AUTO_WAIT_BOUND: Duration = Duration::from_secs(BUDGET_DEFAULT + SLACK);
+pub const AUTO_WAIT_BOUND: Duration = Duration::from_secs(BUDGET_DEFAULT + SLACK);
 
 /// One provider to ask: its name, and the argv to run (resolved).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Provider {
+pub struct Provider {
     pub name: String,
     pub argv: Vec<String>,
     pub terminal: bool,
@@ -57,7 +57,7 @@ pub(crate) struct Provider {
 
 /// What a scale-up runs: the providers in order, and the bound they share.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Plan {
+pub struct Plan {
     pub providers: Vec<Provider>,
     pub budget: Duration,
 }
@@ -66,7 +66,7 @@ pub(crate) struct Plan {
 /// the provider argv resolved against the leo-workspace checkout `workspace`.
 /// None when the registry declares no provider, or a provider's program is not
 /// in the checkout.
-pub(crate) fn plan(
+pub fn plan(
     registry: &Value,
     source: &Path,
     machine: &str,
@@ -110,7 +110,7 @@ pub(crate) fn plan(
 
 /// Whether the fleet registry gives every lane its own machine
 /// (`lane_place.one_lane_per_host`). Leo: "each guy gets their individual lil machine for now".
-pub(crate) fn one_per_host(registry: Option<&Value>) -> bool {
+pub fn one_per_host(registry: Option<&Value>) -> bool {
     registry.and_then(|r| r.pointer("/lane_place/one_lane_per_host")).and_then(Value::as_bool)
         == Some(true)
 }
@@ -118,7 +118,7 @@ pub(crate) fn one_per_host(registry: Option<&Value>) -> bool {
 /// With [`one_per_host`], a peer pick that already runs a lane (or whose count is unknown)
 /// is no room: the verdict reads `overloaded`, so [`room_elsewhere`] finds none and an
 /// Auto start waits for a fresh machine instead of doubling up.
-pub(crate) fn solo_pick(verdict: &mut Value, registry: Option<&Value>) {
+pub fn solo_pick(verdict: &mut Value, registry: Option<&Value>) {
     if !one_per_host(registry) {
         return;
     }
@@ -141,7 +141,7 @@ pub(crate) fn solo_pick(verdict: &mut Value, registry: Option<&Value>) {
 /// the create (`placement::placed`), when a peer has room: a pick that has no
 /// room either (`overloaded`) is no place, and only with none does the fleet
 /// scale up.
-pub(crate) fn room_elsewhere(verdict: &Value) -> Option<String> {
+pub fn room_elsewhere(verdict: &Value) -> Option<String> {
     Some(verdict)
         .filter(|v| v.get("overloaded").and_then(Value::as_bool) != Some(true))
         .and_then(crate::placement::placed)
@@ -150,9 +150,9 @@ pub(crate) fn room_elsewhere(verdict: &Value) -> Option<String> {
 /// The warm-spare switch (module docs): the environment's
 /// [`WARM_SPARE_ENV`] when it says on or off (`cold_wake::env_flag`), else the
 /// registry's `lane_overflow.warm_spare`; off by default.
-pub(crate) const WARM_SPARE_ENV: &str = "ACPMUX_AUTO_WARM_SPARE";
+pub const WARM_SPARE_ENV: &str = "ACPMUX_AUTO_WARM_SPARE";
 
-pub(crate) fn warm_spare_on(
+pub fn warm_spare_on(
     registry: Option<&Value>,
     env: impl Fn(&str) -> Option<String>,
 ) -> bool {
@@ -164,20 +164,20 @@ pub(crate) fn warm_spare_on(
 
 /// Whether a create asks for a warm spare: the switch is on, it takes this
 /// host's last free slot, and no connected host has room.
-pub(crate) fn wants_warm_spare(on: bool, last_slot: bool, peer_room: bool) -> bool {
+pub fn wants_warm_spare(on: bool, last_slot: bool, peer_room: bool) -> bool {
     on && last_slot && !peer_room
 }
 
 /// Whether an Auto start past the cap takes a connected host's room (the
 /// spare) at once rather than starting here.
-pub(crate) fn uses_spare(on: bool, auto: bool, peer_room: bool) -> bool {
+pub fn uses_spare(on: bool, auto: bool, peer_room: bool) -> bool {
     on && auto && peer_room
 }
 
 /// The leo-workspace checkout the provider argv is relative to: the one the
 /// registry was read from (`.../machines/fleet-registry.json`), else
 /// `~/Projects/leo-workspace`.
-pub(crate) fn workspace_of(source: &Path) -> Option<PathBuf> {
+pub fn workspace_of(source: &Path) -> Option<PathBuf> {
     let from_registry = source
         .parent()
         .filter(|d| d.file_name().is_some_and(|n| n == "machines"))
@@ -194,13 +194,13 @@ pub(crate) fn workspace_of(source: &Path) -> Option<PathBuf> {
 
 /// What one provider answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
+pub enum Answer {
     Host(String),
     Failed { why: String, terminal: bool },
 }
 
 /// Runs one provider within a bound; a test gives its own.
-pub(crate) type Runner = Arc<
+pub type Runner = Arc<
     dyn Fn(
             Provider,
             Duration,
@@ -211,7 +211,7 @@ pub(crate) type Runner = Arc<
 
 /// What a trigger did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Trigger {
+pub enum Trigger {
     /// A run started now.
     Started,
     /// A run is already under way.
@@ -222,14 +222,14 @@ pub(crate) enum Trigger {
 
 impl Trigger {
     /// A machine is being added (the warning and `scalingUp` say so).
-    pub(crate) fn scaling(self) -> bool {
+    pub fn scaling(self) -> bool {
         matches!(self, Trigger::Started | Trigger::InFlight)
     }
 }
 
 /// What the last run did (`fleet_elastic::ScaleUpStatus` on the wire), in Unix ms.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Outcome {
+pub struct Outcome {
     pub started_ms: Option<u64>,
     pub ended_ms: Option<u64>,
     /// The machine the fleet added; None when none was.
@@ -250,17 +250,17 @@ struct State {
 
 /// What [`run_plan`] came to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Ran {
+pub struct Ran {
     pub host: Option<String>,
     pub error: Option<String>,
     pub provider: Option<String>,
 }
 
 /// A scale-up result shared by Auto starts that arrive during one provider run.
-pub(crate) type ResultReceiver = tokio::sync::watch::Receiver<Option<Option<String>>>;
+pub type ResultReceiver = tokio::sync::watch::Receiver<Option<Option<String>>>;
 
 /// This daemon's scale-up: at most one run, none within the cooldown.
-pub(crate) struct ScaleUp {
+pub struct ScaleUp {
     state: Arc<StdMutex<State>>,
     runner: Runner,
     cooldown: Duration,
@@ -268,14 +268,14 @@ pub(crate) struct ScaleUp {
 
 impl ScaleUp {
     #[cfg(test)]
-    pub(crate) fn new(runner: Runner, cooldown: Duration) -> Self {
+    pub fn new(runner: Runner, cooldown: Duration) -> Self {
         Self { state: Arc::default(), runner, cooldown }
     }
 
     /// The daemon's own, running real providers.
     /// Only the run state is the daemon's one copy (so every create shares the one run and
     /// its cooldown); the runner is made here, never held in a static a test could replace.
-    pub(crate) fn daemon() -> ScaleUp {
+    pub fn daemon() -> ScaleUp {
         static STATE: OnceLock<Arc<StdMutex<State>>> = OnceLock::new();
         ScaleUp {
             state: STATE.get_or_init(Arc::default).clone(),
@@ -289,7 +289,7 @@ impl ScaleUp {
     /// run. Call inside a Tokio runtime. Admission calls [`Self::trigger_wait`];
     /// the tests drive the detached form.
     #[cfg(test)]
-    pub(crate) fn trigger(&self, owner: &cmux_scope::Scope, plan: Plan, now: Instant) -> Trigger {
+    pub fn trigger(&self, owner: &cmux_scope::Scope, plan: Plan, now: Instant) -> Trigger {
         self.trigger_wait(owner, plan, now).0
     }
 
@@ -297,7 +297,7 @@ impl ScaleUp {
     /// The receiver is present for a newly started or already-running run and
     /// absent during cooldown. A caller that drops the receiver keeps the run
     /// detached.
-    pub(crate) fn trigger_wait(
+    pub fn trigger_wait(
         &self,
         owner: &cmux_scope::Scope,
         plan: Plan,
@@ -347,7 +347,7 @@ impl ScaleUp {
     /// The daemon status's `scaleUp` (`fleet_elastic.rs`, version 1): `adding` while a run is
     /// under way, `cooling` within the cooldown of the last start, else `idle`, with the last
     /// run's outcome (null until one ended). Never waits for a run.
-    pub(crate) fn status(&self, now: Instant) -> Value {
+    pub fn status(&self, now: Instant) -> Value {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let word = if state.running {
             "adding"
@@ -403,7 +403,7 @@ async fn run_plan(runner: &Runner, plan: Plan) -> Ran {
 }
 
 /// The answer in a provider's last stdout line, given its exit.
-pub(crate) fn parse_answer(ok: bool, stdout: &str) -> Answer {
+pub fn parse_answer(ok: bool, stdout: &str) -> Answer {
     let last = stdout.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("{}");
     let Ok(out) = serde_json::from_str::<Value>(last.trim()) else {
         return Answer::Failed { why: "answered no JSON".into(), terminal: false };
@@ -420,7 +420,7 @@ pub(crate) fn parse_answer(ok: bool, stdout: &str) -> Answer {
 
 /// Runs a real provider off the runtime's threads (`run_provider_blocking`).
 async fn run_provider(provider: Provider, bound: Duration) -> Answer {
-    tokio::task::spawn_blocking(move || run_provider_blocking(&provider, bound))
+    crate::heap_future::spawn_blocking(move || run_provider_blocking(&provider, bound))
         .await
         .unwrap_or_else(|e| Answer::Failed { why: e.to_string(), terminal: false })
 }
@@ -430,7 +430,7 @@ async fn run_provider(provider: Provider, bound: Duration) -> Answer {
 /// `bound` the child is dropped, which ends its group. A provider answers in
 /// one short stdout line (its log goes to stderr, dropped here), so the pipe
 /// never fills before it exits.
-pub(crate) fn run_provider_blocking(provider: &Provider, bound: Duration) -> Answer {
+pub fn run_provider_blocking(provider: &Provider, bound: Duration) -> Answer {
     use std::io::Read as _;
     let failed = |why: String| Answer::Failed { why, terminal: false };
     let Some((program, args)) = provider.argv.split_first() else {

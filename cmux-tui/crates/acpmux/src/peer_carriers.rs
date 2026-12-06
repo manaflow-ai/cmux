@@ -225,7 +225,7 @@ pub(crate) async fn dial_link(socket: &Path, host: &str) -> Result<tokio::net::U
         .map_err(|e| format!("cmux link is not running: {e}"))?;
     // The listener must be this user's cmux link, not a socket squatter.
     let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
-    match tokio::task::spawn_blocking(move || cmux_link::caller::verify_fd(fd)).await {
+    match crate::heap_future::spawn_blocking(move || cmux_link::caller::verify_fd(fd)).await {
         Ok(Ok(())) => {}
         Ok(Err(refused)) => return Err(format!("cmux link refused as not ours: {refused}")),
         Err(e) => return Err(format!("cmux link check: {e}")),
@@ -622,7 +622,7 @@ impl Peer {
                 let host = self.link_host.get().ok_or_else(|| "not a paired install".to_owned())?;
                 let socket = match self.link_socket.get() {
                     Some(socket) => Some(socket.clone()),
-                    None => tokio::task::spawn_blocking(link_socket).await.ok().flatten(),
+                    None => crate::heap_future::spawn_blocking(link_socket).await.ok().flatten(),
                 }
                 .ok_or_else(|| "cmux link is not running".to_owned())?;
                 let stream = dial_link(&socket, host).await?;

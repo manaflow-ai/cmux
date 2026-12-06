@@ -219,7 +219,7 @@ mod races;
 #[path = "reader_bound_bench.rs"]
 mod reader_bound_bench;
 mod redact;
-pub(crate) mod remote_guard;
+pub mod remote_guard;
 #[cfg(test)]
 #[path = "reply_size_tests.rs"]
 mod reply_size_tests;
@@ -229,7 +229,7 @@ mod requests;
 mod review_queue;
 mod routes;
 mod run_elsewhere;
-pub(crate) mod script_fanout;
+pub mod script_fanout;
 mod secrets;
 mod send_check;
 mod send_hop;
@@ -2287,7 +2287,8 @@ fn mux_meta(params: &Value) -> Option<&Value> {
     params.get("_meta").and_then(|m| m.get("acpmux"))
 }
 
-pub(crate) use crate::clock_text::{civil_from_days, iso};
+pub use crate::clock_text::civil_from_days;
+pub(crate) use crate::clock_text::iso;
 use crate::hub::is_permission_ask;
 pub use crate::ws_auth;
 pub(crate) use agent_login::{claude_machine_login_env, login_store};
@@ -2301,7 +2302,7 @@ pub use pairing::serve_connection_device;
 pub(crate) use peer_forward::strip_asks as strip_peer_asks;
 pub use pending::{event_value, into_event_value};
 use pending::{peer_permission_pending, permission_pending};
-pub(crate) use redact::url_without_secrets;
+pub use redact::url_without_secrets;
 use requests::handle_notification;
 pub use requests::{DURABLE_DISPATCH_FEATURE, SESSION_RESUME_FEATURE};
 pub(crate) use vault::reply as vault_reply;

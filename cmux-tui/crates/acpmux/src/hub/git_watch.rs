@@ -92,7 +92,7 @@ impl Hub {
                 };
                 let watched = watched.clone();
                 let reader = hub.clone();
-                let Ok((read, told)) = tokio::task::spawn_blocking(move || {
+                let Ok((read, told)) = crate::heap_future::spawn_blocking(move || {
                     let read = read_and_watch(&watched, cwds);
                     let told: Vec<_> = unseeded
                         .into_iter()

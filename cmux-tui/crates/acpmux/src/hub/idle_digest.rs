@@ -312,7 +312,7 @@ impl super::Hub {
             let began = std::time::Instant::now();
             let id2 = id.clone();
             let wrote =
-                tokio::task::spawn_blocking(move || write_blocking(&home, &id2, &dir, moment))
+                crate::heap_future::spawn_blocking(move || write_blocking(&home, &id2, &dir, moment))
                     .await
                     .ok()
                     .flatten();

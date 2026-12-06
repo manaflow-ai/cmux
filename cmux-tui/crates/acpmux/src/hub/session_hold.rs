@@ -41,7 +41,7 @@ const RELEASED: &str = "released";
 /// The fleet hold, in the acpmux home.
 pub const FILE: &str = "fleet-hold.json";
 /// Listed in `initialize`'s `_meta.acpmux.features`.
-pub(crate) const FEATURE: &str = "sessionHold";
+pub const FEATURE: &str = "sessionHold";
 
 /// The fleet hold as its file holds it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -125,7 +125,7 @@ pub const THAW_POLL_MS: u64 = 60_000;
 /// How long the thaw task sleeps before it reads the fleet hold again, at `now` (ms since the
 /// epoch): to the active hold's lift, within [`THAW_POLL_MS`]. `None`: no timer, until a wake.
 /// `file_watched`: a change of the hold's file wakes the task.
-pub(crate) fn thaw_sleep_ms(hold: &FleetHold, now: u64, file_watched: bool) -> Option<u64> {
+pub fn thaw_sleep_ms(hold: &FleetHold, now: u64, file_watched: bool) -> Option<u64> {
     if hold.active(now) {
         Some(hold.lifts_at().saturating_sub(now).min(THAW_POLL_MS))
     } else {
@@ -140,9 +140,9 @@ type FleetHoldWatch = ();
 
 /// The fleet hold a daemon read last, by the file's modification time.
 #[derive(Default)]
-pub(crate) struct FleetHoldCache {
+pub struct FleetHoldCache {
     /// Tests: the file to read instead of the one in the acpmux home.
-    pub(crate) path: Option<PathBuf>,
+    pub path: Option<PathBuf>,
     read: Option<(Option<std::time::SystemTime>, FleetHold)>,
 }
 
@@ -214,13 +214,13 @@ fn points_at_inbox(provenance: Option<&Value>) -> bool {
 }
 
 impl Hub {
-    pub(crate) fn fleet_hold(&self) -> FleetHold {
+    pub fn fleet_hold(&self) -> FleetHold {
         self.fleet_hold.lock().unwrap_or_else(|e| e.into_inner()).get()
     }
 
     /// The fleet hold as `daemon status` and `session info` show it, when it holds now: who set
     /// it, why, since and until when, and how many chats it holds. None when off or expired.
-    pub(crate) fn fleet_hold_shown(&self) -> Option<Value> {
+    pub fn fleet_hold_shown(&self) -> Option<Value> {
         let fleet = self.fleet_hold();
         if !fleet.active(now_ms()) {
             return None;
@@ -233,7 +233,7 @@ impl Hub {
 
     /// Whether `session` is held: its own hold, or the fleet hold when the allowlist does not
     /// name it and it was not released under it.
-    pub(crate) fn session_held(&self, session: &Session) -> bool {
+    pub fn session_held(&self, session: &Session) -> bool {
         match tag_of(session).as_deref() {
             Some(HELD) => true,
             Some(RELEASED) => false,
@@ -247,7 +247,7 @@ impl Hub {
 
     /// `_acpmux/session_hold {sessionId, held}`: holds `session` (and pauses its agent when
     /// idle), or releases it, which runs what its log left queued.
-    pub(crate) async fn set_session_hold(
+    pub async fn set_session_hold(
         self: &Arc<Self>,
         session: &Arc<Session>,
         held: bool,
@@ -276,7 +276,7 @@ impl Hub {
     }
 
     /// The person asked for `session` (their prompt, or opened it in the app): a hold lifts.
-    pub(crate) fn release_session_hold_for_person(self: &Arc<Self>, session: &Arc<Session>) {
+    pub fn release_session_hold_for_person(self: &Arc<Self>, session: &Arc<Session>) {
         if !self.session_held(session) {
             return;
         }
@@ -291,7 +291,7 @@ impl Hub {
 
     /// `_acpmux/fleet_hold {on, allow?, reason?}` sets the fleet hold; with no `on`, reads it.
     /// A chat's own tag stays as it is when the fleet hold changes.
-    pub(crate) fn set_fleet_hold(&self, params: &Value) -> Result<Value, RpcError> {
+    pub fn set_fleet_hold(&self, params: &Value) -> Result<Value, RpcError> {
         let mut cache = self.fleet_hold.lock().unwrap_or_else(|e| e.into_inner());
         let Some(on) = params.get("on").and_then(Value::as_bool) else {
             return Ok(json!({"fleetHold": cache.get()}));
@@ -366,7 +366,7 @@ impl Hub {
     }
 
     /// The chats the fleet hold holds now, by id: no hold of their own, and not allowed.
-    pub(crate) fn fleet_held_ids(&self) -> std::collections::HashSet<String> {
+    pub fn fleet_held_ids(&self) -> std::collections::HashSet<String> {
         let fleet = self.fleet_hold();
         if !fleet.active(now_ms()) {
             return std::collections::HashSet::new();
@@ -385,7 +385,7 @@ impl Hub {
     /// left queued, what their inbox kept), in `order`'s thaw order. Returns their names, in
     /// that order. A hold that froze a host used to need a lane's action to thaw it
     /// (RFD 0177, "a freeze with no thaw").
-    pub(crate) fn thaw_fleet(
+    pub fn thaw_fleet(
         self: &Arc<Self>,
         was: &std::collections::HashSet<String>,
         order: &FleetHold,
@@ -414,7 +414,7 @@ impl Hub {
     /// One task thaws what the fleet hold lets go: at its `until`, on a release or a narrower
     /// hold (`set_fleet_hold` wakes it), and within [`THAW_POLL_MS`] of a file another tool
     /// wrote. Each lift logs `fleet hold thawed N` with the names in thaw order.
-    pub(crate) fn start_fleet_thaw(self: &Arc<Self>) {
+    pub fn start_fleet_thaw(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         crate::supervise::restarting("fleet-thaw", &self.fatal, move || {
             let weak = weak.clone();
@@ -454,7 +454,7 @@ impl Hub {
 
     /// The refusal of a new chat named `name` while the fleet hold is on and its allowlist does
     /// not name it. The person's own ask passes.
-    pub(crate) fn fleet_hold_refuses_new(
+    pub fn fleet_hold_refuses_new(
         &self,
         name: Option<&str>,
         person: bool,

@@ -60,7 +60,7 @@ pub fn answer(ports: Option<Vec<u16>>) -> Result<Value, RpcError> {
 
 /// The `ports_list` method here, read off the async runtime.
 pub async fn run_here() -> Result<Value, RpcError> {
-    let ports = tokio::task::spawn_blocking(here)
+    let ports = crate::heap_future::spawn_blocking(here)
         .await
         .map_err(|error| RpcError::internal(format!("the port read stopped: {error}")))?;
     answer(ports)

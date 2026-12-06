@@ -35,7 +35,7 @@ async fn listing(dir: Option<std::path::PathBuf>) -> Result<Value, RpcError> {
             "configured": false, "generation": 0, "revision": null, "carried": [], "proposals": [],
         }));
     };
-    tokio::task::spawn_blocking(move || Head::at(dir).listing())
+    crate::heap_future::spawn_blocking(move || Head::at(dir).listing())
         .await
         .map_err(|error| RpcError::internal(error.to_string()))?
         .map_err(|error| RpcError::internal(format!("reading carried memory: {error}")))
@@ -48,7 +48,7 @@ async fn resolve(dir: Option<std::path::PathBuf>, params: &Value) -> Result<Valu
         return Err(RpcError::invalid_params("accept or drop at least one proposal"));
     }
     let dir = dir.ok_or_else(|| RpcError::invalid_params("carried memory is not set up here"))?;
-    tokio::task::spawn_blocking(move || Head::at(dir).resolve(&accept, &drop))
+    crate::heap_future::spawn_blocking(move || Head::at(dir).resolve(&accept, &drop))
         .await
         .map_err(|error| RpcError::internal(error.to_string()))?
         .map_err(|error| RpcError::internal(format!("writing carried memory: {error}")))

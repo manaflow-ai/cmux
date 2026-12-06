@@ -166,7 +166,7 @@ async fn resolve_any(name: &str, port: u16) -> Option<SocketAddr> {
 /// rides the relay. An A-only query takes that answer.
 async fn resolve_v4(name: &str, port: u16) -> Option<SocketAddr> {
     let name = name.to_owned();
-    let lookup = tokio::task::spawn_blocking(move || lookup_v4(&name, port));
+    let lookup = crate::heap_future::spawn_blocking(move || lookup_v4(&name, port));
     tokio::time::timeout(RESOLVE_BOUND, lookup).await.ok()?.ok()?.ok().and_then(first_direct)
 }
 

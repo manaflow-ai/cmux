@@ -6,7 +6,7 @@
 use super::*;
 
 /// The caller holds this home's daemon lock, so there is no concurrent snapshot writer.
-pub(crate) fn clear_offline(home: &Path) -> anyhow::Result<()> {
+pub fn clear_offline(home: &Path) -> anyhow::Result<()> {
     let mut store = Store::new(disk::root(home), Arc::default(), Arc::default());
     store.scan();
     if !store.clear() {
@@ -16,7 +16,7 @@ pub(crate) fn clear_offline(home: &Path) -> anyhow::Result<()> {
 }
 
 impl PeerSnapshots {
-    pub(crate) fn allows(&self, generation: u64) -> bool {
+    pub fn allows(&self, generation: u64) -> bool {
         generation >= self.generation_floor.load(Ordering::Acquire)
     }
 

@@ -200,7 +200,7 @@ pub fn enter(process: Process, args: Vec<std::ffi::OsString>) {
     // a larger thread would pass where the daemon aborts. A host's own RUST_MIN_STACK, kept above,
     // wins.
     if !env.iter().any(|(key, _)| key == "RUST_MIN_STACK") {
-        env.push(("RUST_MIN_STACK".into(), acpmux::cli::entry::WORKER_STACK_BYTES.to_string()));
+        env.push(("RUST_MIN_STACK".into(), acpmux::cli_meta::WORKER_STACK_BYTES.to_string()));
     }
     for (key, value) in process.inject {
         env.retain(|(k, _)| k != key);
@@ -411,12 +411,29 @@ pub fn ready_line(stdout: impl std::io::Read) -> String {
 /// The binary under test. Only for values (a path a daemon passes on, an
 /// agent host launcher); start a process with [`acpmux`] or [`command`].
 pub fn bin() -> &'static Path {
-    // Other workspace test targets reuse the process environment without
-    // owning an acpmux executable. They must use their own native runner.
-    match option_env!("CARGO_BIN_EXE_acpmux") {
-        Some(binary) => Path::new(binary),
-        None => panic!("this test target has no acpmux binary"),
+    // Own binary when the crate defines `[[bin]] name = "acpmux"`, else locate the sibling
+    // `acpmux` binary built by `acpmux-cli` in the same target profile directory (or via
+    // `ACPMUX_TEST_BIN`).
+    if let Some(binary) = option_env!("CARGO_BIN_EXE_acpmux") {
+        return Path::new(binary);
     }
+    static SIBLING: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    SIBLING.get_or_init(|| {
+        if let Some(env_bin) = std::env::var_os("ACPMUX_TEST_BIN") {
+            return PathBuf::from(env_bin);
+        }
+        let exe = std::env::current_exe().expect("test binary path");
+        let name = if cfg!(windows) { "acpmux.exe" } else { "acpmux" };
+        if let Some(dir) = exe.parent().and_then(Path::parent) {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+        panic!(
+            "this test target has no acpmux binary (build it with `cargo build -p acpmux-cli --bin acpmux` or set ACPMUX_TEST_BIN)"
+        )
+    })
 }
 
 /// The background-task runner an in-process hub starts (`Hub::set_bg_runner`): the binary under

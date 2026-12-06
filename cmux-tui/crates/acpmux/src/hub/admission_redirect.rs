@@ -74,7 +74,7 @@ const MOVABLE_META: &[&str] = &[
 
 /// Why a create moved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Reason {
+pub enum Reason {
     /// At this host's `lanes.max_lanes`.
     OverCap,
     /// The shadow host-budget verdict for this host would defer.
@@ -92,7 +92,7 @@ impl Reason {
 
 /// Where admission placed a create, which the create starts there (`server/requests.rs`).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Placed {
+pub struct Placed {
     pub host: String,
     /// `placement::placed`'s "placed on NAME: ...".
     pub why: String,
@@ -103,11 +103,11 @@ pub(crate) struct Placed {
 
 /// The acpmux tag every session `tools/idle_feeder.py` (leo-workspace) starts carries, as
 /// `filler=true`: work that soaks up idle room, which a real start takes back.
-pub(crate) const FILLER_TAG: &str = "filler";
+pub const FILLER_TAG: &str = "filler";
 
 /// Whether `session` is filler work (`FILLER_TAG`), whose room a real start takes: that start
 /// stays here, never moved for it, and the filler is hibernated (`free_filler`).
-pub(crate) fn is_filler(session: &super::Session) -> bool {
+pub fn is_filler(session: &super::Session) -> bool {
     session.read_meta(|m| m.tags.get(FILLER_TAG).is_some_and(|t| t.value == "true"))
 }
 
@@ -115,7 +115,7 @@ pub(crate) fn is_filler(session: &super::Session) -> bool {
 /// `admit_new`): hibernated as `session pause` does (`pause.rs`), and when its turn holds it up,
 /// that turn is stopped first (filler work is preemptible), then hibernated. In the background:
 /// the start never waits for it. The filler resumes its conversation on its next prompt.
-pub(crate) fn free_filler(hub: std::sync::Arc<super::Hub>, id: String, reason: Reason) {
+pub fn free_filler(hub: std::sync::Arc<super::Hub>, id: String, reason: Reason) {
     // The hub's scope owns it: a closing hub ends it.
     let owner = hub.clone();
     owner.scope.spawn_named("free-filler", async move {
@@ -147,7 +147,7 @@ pub(crate) fn free_filler(hub: std::sync::Arc<super::Hub>, id: String, reason: R
 }
 
 /// Whether `params` asks to follow a placed create.
-pub(crate) fn asked(params: &Value) -> bool {
+pub fn asked(params: &Value) -> bool {
     match params.pointer(&format!("/_meta/acpmux/{FIELD}")) {
         Some(Value::Bool(b)) => *b,
         Some(Value::Number(n)) => n.as_u64().is_some_and(|n| n >= 1),
@@ -157,7 +157,7 @@ pub(crate) fn asked(params: &Value) -> bool {
 
 /// Whether a create of `params` starts on a peer the same as here: asked, and
 /// nothing in it ties it to this machine (module docs).
-pub(crate) fn movable(params: &Value) -> bool {
+pub fn movable(params: &Value) -> bool {
     if !asked(params) {
         return false;
     }
@@ -183,7 +183,7 @@ fn off() -> bool {
 /// The reason to place a create elsewhere, when every gate holds (module docs):
 /// `lane_host`, this machine has a `lanes` entry; `over`, at its cap; `busy`, its
 /// shadow verdict would defer.
-pub(crate) fn considered(ask: &Ask<'_>, lane_host: bool, over: bool, busy: bool) -> Option<Reason> {
+pub fn considered(ask: &Ask<'_>, lane_host: bool, over: bool, busy: bool) -> Option<Reason> {
     let reason = if over {
         Reason::OverCap
     } else if busy {
@@ -196,7 +196,7 @@ pub(crate) fn considered(ask: &Ask<'_>, lane_host: bool, over: bool, busy: bool)
 
 /// Where the placement engine's `verdict` over the peers puts the create: its pick,
 /// when one has room and its own shadow verdict would not defer.
-pub(crate) fn pick(
+pub fn pick(
     verdict: &Value,
     reason: Reason,
     live: usize,
@@ -212,7 +212,7 @@ pub(crate) fn pick(
 
 /// One decision's log line (module docs): `outcome` is `redirected`,
 /// `local_no_room`, `local_forward_failed`, `local_not_asked` or `local_filler_room`.
-pub(crate) fn log(
+pub fn log(
     outcome: &str,
     reason: Reason,
     host: Option<&str>,
@@ -232,7 +232,7 @@ pub(crate) fn log(
 /// The request sent to `placed.host`: no folder of this machine (the peer picks
 /// its own, as a `new --host` start with none), no opt-in, the peer named, and a
 /// taken name suffixed there.
-pub(crate) fn forwarded(params: &Value, placed: &Placed) -> Value {
+pub fn forwarded(params: &Value, placed: &Placed) -> Value {
     let mut p = params.clone();
     if let Some(o) = p.as_object_mut() {
         o.remove("cwd");
@@ -250,7 +250,7 @@ pub(crate) fn forwarded(params: &Value, placed: &Placed) -> Value {
 }
 
 /// The placed create's answer: the peer's, with `placedOn` and `placement`.
-pub(crate) fn answer(mut result: Value, placed: &Placed) -> Value {
+pub fn answer(mut result: Value, placed: &Placed) -> Value {
     let note = json!({
         "version": VERSION,
         "reason": placed.reason.as_str(),
@@ -276,7 +276,7 @@ pub(crate) fn answer(mut result: Value, placed: &Placed) -> Value {
 }
 
 /// The text a create that could not move adds to its warning.
-pub(crate) fn forward_failed(placed: &Placed, error: &str) -> String {
+pub fn forward_failed(placed: &Placed, error: &str) -> String {
     format!("placing it on {} failed ({error}), so it started here.", placed.host)
 }
 

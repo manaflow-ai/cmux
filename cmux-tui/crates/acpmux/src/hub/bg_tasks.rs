@@ -532,7 +532,7 @@ impl Hub {
         let path = bg_run::lock_path(&dir, id);
         workflow_bg_wait_lock(path).await?;
         let (dir, record) = self.bg_record(session, id)?;
-        let view = tokio::task::spawn_blocking(move || workflow_bg_output(&dir, &record))
+        let view = crate::heap_future::spawn_blocking(move || workflow_bg_output(&dir, &record))
             .await
             .map_err(internal)??;
         if view.get("state").and_then(Value::as_str) != Some("exited")

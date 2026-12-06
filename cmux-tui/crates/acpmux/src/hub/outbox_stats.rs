@@ -24,15 +24,15 @@ use super::outbox::State;
 
 /// How many latency buckets: bucket 0 is 0 ms, bucket `i` holds `[2^(i-1), 2^i)` ms; the last
 /// holds everything from 2^30 ms (12 days) up.
-pub(crate) const BUCKETS: usize = 32;
+pub const BUCKETS: usize = 32;
 
 /// The counters are written with a save at most this often.
-pub(crate) const SAVE_EVERY_MS: u64 = 10_000;
+pub const SAVE_EVERY_MS: u64 = 10_000;
 
 /// The failure classes a failed delivery is counted under: a bounded set, so the file and the
 /// status stay small whatever the errors say.
 #[cfg(test)]
-pub(crate) const CLASSES: &[&str] = &[
+pub const CLASSES: &[&str] = &[
     "unknown_recipient",
     "no_session",
     "hub_unavailable",
@@ -44,7 +44,7 @@ pub(crate) const CLASSES: &[&str] = &[
 ];
 
 /// The class of failure `error` reads as (one of [`CLASSES`]).
-pub(crate) fn class(error: Option<&str>) -> &'static str {
+pub fn class(error: Option<&str>) -> &'static str {
     let Some(e) = error else { return "other" };
     if e.contains("unknown_recipient") {
         "unknown_recipient"
@@ -66,7 +66,7 @@ pub(crate) fn class(error: Option<&str>) -> &'static str {
 }
 
 /// The bucket of a latency of `ms` milliseconds.
-pub(crate) fn bucket(ms: u64) -> usize {
+pub fn bucket(ms: u64) -> usize {
     if ms == 0 { 0 } else { ((64 - ms.leading_zeros()) as usize).min(BUCKETS - 1) }
 }
 
@@ -190,13 +190,13 @@ impl Counters {
 }
 
 /// `outbox.stats.json` beside `outbox.json` at `path`.
-pub(crate) fn stats_path(path: &Path) -> PathBuf {
+pub fn stats_path(path: &Path) -> PathBuf {
     path.with_extension("stats.json")
 }
 
 /// The counters saved beside the outbox at `path`; fresh ones from `now` when there are none or
 /// they cannot be read.
-pub(crate) fn read(path: &Path, now: u64) -> Counters {
+pub fn read(path: &Path, now: u64) -> Counters {
     std::fs::read(stats_path(path))
         .ok()
         .and_then(|b| serde_json::from_slice::<Counters>(&b).ok())
@@ -209,7 +209,7 @@ pub(crate) fn read(path: &Path, now: u64) -> Counters {
 }
 
 /// Writes `bytes` to the counters' file for the outbox at `path`, in place under its one name.
-pub(crate) fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut f = crate::home_fs::OpenOptions::new()
         .write(true)

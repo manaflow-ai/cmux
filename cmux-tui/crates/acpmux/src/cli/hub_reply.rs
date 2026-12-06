@@ -30,7 +30,7 @@ use super::output::{CollectResult, before_deadline, turn_reply};
 
 /// The waits between two reads of the far chat's info: quick at first (a short turn ends in
 /// a few seconds), then at most every 5 s for a long one.
-pub(crate) const STEPS: [Duration; 4] = [
+pub const STEPS: [Duration; 4] = [
     Duration::from_millis(500),
     Duration::from_secs(1),
     Duration::from_secs(2),
@@ -42,7 +42,7 @@ const NOT_FOUND_PASSES: u32 = 3;
 
 /// The prompt id of a mesh delivery's receipt that answered a prompt with no turn here, or
 /// `None` for any other answer (a turn this daemon ran names its `turnId`).
-pub(crate) fn mesh_prompt(result: &Value) -> Option<String> {
+pub fn mesh_prompt(result: &Value) -> Option<String> {
     if result.pointer("/_meta/acpmux/turnId").is_some() {
         return None;
     }
@@ -56,7 +56,7 @@ pub(crate) fn mesh_prompt(result: &Value) -> Option<String> {
 /// `lastTurn` (a later turn there has replaced it only after this one ended, and the reply is
 /// then still read by its own turn id from the log; a `lastTurn` of another prompt reads as
 /// not ended yet).
-pub(crate) fn ended_turn(info: &Value, prompt: &str) -> Option<(String, String)> {
+pub fn ended_turn(info: &Value, prompt: &str) -> Option<(String, String)> {
     let last = info.get("lastTurn")?;
     if last.get("promptId").and_then(Value::as_str) != Some(prompt) {
         return None;
@@ -76,7 +76,7 @@ pub(crate) fn ended_turn(info: &Value, prompt: &str) -> Option<(String, String)>
 /// that refused the folder) or one that failed while it ran. Before this, `acpmux send --wait
 /// HOST/NAME` read that end as a reply, printed nothing and exited 0; now the wait ends with the
 /// error and a non-zero exit, as a failed turn here does.
-pub(crate) fn far_turn_failure(info: &Value, prompt: &str) -> Option<String> {
+pub fn far_turn_failure(info: &Value, prompt: &str) -> Option<String> {
     let last = info.get("lastTurn")?;
     if last.get("promptId").and_then(Value::as_str) != Some(prompt)
         || last.get("status").and_then(Value::as_str) != Some("failed")
@@ -95,7 +95,7 @@ pub(crate) fn far_turn_failure(info: &Value, prompt: &str) -> Option<String> {
 }
 
 /// The local outbox's failure of the delivery, if it failed for good (`send --status`).
-pub(crate) fn delivery_failed(status: &Value) -> Option<String> {
+pub fn delivery_failed(status: &Value) -> Option<String> {
     let failed = matches!(
         status.get("status").and_then(Value::as_str),
         Some("failed" | "refused" | "expired" | "dead")
@@ -117,7 +117,7 @@ fn not_found_error(e: &anyhow::Error) -> bool {
 }
 
 /// The wait before read `n` (0-based) of the far chat's info.
-pub(crate) fn step(n: usize) -> Duration {
+pub fn step(n: usize) -> Duration {
     // Past the table, the last (longest) wait repeats.
     STEPS.get(n).or(STEPS.last()).copied().unwrap_or(Duration::from_secs(5))
 }
@@ -150,7 +150,7 @@ async fn settle(client: &Client, id: &str, seq: Option<u64>, pause: Duration) {
 }
 
 /// Waits for the far turn that runs `prompt` (delivered as `delivery`) and reads its reply.
-pub(crate) async fn wait(
+pub async fn wait(
     client: &Arc<Client>,
     id: &str,
     result: &Value,

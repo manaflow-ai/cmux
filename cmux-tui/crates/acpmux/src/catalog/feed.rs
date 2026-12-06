@@ -473,7 +473,7 @@ impl FeedFetcher {
             super::fetch::push_capped(&mut wire, &chunk, MAX_WIRE_BYTES)?;
         }
         let body =
-            tokio::task::spawn_blocking(move || decode(&wire, encoding.as_deref(), MAX_FEED_BYTES))
+            crate::heap_future::spawn_blocking(move || decode(&wire, encoding.as_deref(), MAX_FEED_BYTES))
                 .await
                 .map_err(|e| e.to_string())??;
         Ok(FetchOutcome::Body { body, etag })

@@ -474,7 +474,7 @@ pub(super) async fn run_bounded_telling(
     // blocking task the child already ends with does it.
     let phase = Arc::new(std::sync::Mutex::new(Phase::Waiting));
     let ends = phase.clone();
-    let run = tokio::task::spawn_blocking(move || {
+    let run = crate::heap_future::spawn_blocking(move || {
         let out = (|| {
             if let (Some(text), Some(mut pipe)) = (text, child.stdin.take()) {
                 use std::io::Write as _;

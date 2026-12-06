@@ -25,7 +25,7 @@ pub(super) async fn handle(
     let options = ScorecardOptions::from_params(params, crate::store::now_ms());
     let hub = Arc::clone(hub);
     // One pass over every log in the range reads files: off the runtime.
-    let card = tokio::task::spawn_blocking(move || hub.scorecard(&options))
+    let card = crate::heap_future::spawn_blocking(move || hub.scorecard(&options))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?
         .map_err(|e| RpcError::internal(format!("scorecard: {e}")))?;
@@ -35,7 +35,7 @@ pub(super) async fn handle(
 /// The scorecard's off switch (RFD 0161): `agents.harnessMagic.scorecard.enabled: false` or
 /// `ACPMUX_HM_SCORECARD=0`, read at each call; on by default.
 async fn switched_off() -> Result<(), RpcError> {
-    let on = tokio::task::spawn_blocking(|| crate::hub::harness_magic::enabled("scorecard"))
+    let on = crate::heap_future::spawn_blocking(|| crate::hub::harness_magic::enabled("scorecard"))
         .await
         .unwrap_or(true);
     if on {
@@ -66,7 +66,7 @@ pub(super) async fn replay(
         .filter_map(|s| s.as_str().map(str::to_owned))
         .collect();
     let hub = Arc::clone(hub);
-    let answer = tokio::task::spawn_blocking(move || hub.scorecard_replay(&sessions))
+    let answer = crate::heap_future::spawn_blocking(move || hub.scorecard_replay(&sessions))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?
         .map_err(|e| RpcError::internal(format!("scorecard replay: {e}")))?;

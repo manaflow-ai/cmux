@@ -188,7 +188,7 @@ impl Hub {
                 seen = [None; APP_COUNT];
             }
             settings.borrow_and_update();
-            let on = tokio::task::spawn_blocking(crate::claude_peers::listing_enabled)
+            let on = crate::heap_future::spawn_blocking(crate::claude_peers::listing_enabled)
                 .await
                 .unwrap_or(false);
             if on != was_on {
@@ -261,7 +261,7 @@ impl Hub {
             return false;
         }
         *seen = Some(modified);
-        let rows = tokio::task::spawn_blocking({
+        let rows = crate::heap_future::spawn_blocking({
             let homes = homes.clone();
             move || {
                 let listed = crate::claude_peers::listed_entrypoints();

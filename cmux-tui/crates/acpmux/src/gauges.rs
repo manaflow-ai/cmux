@@ -727,7 +727,7 @@ pub fn overloaded(load: Option<f64>, cores: usize) -> bool {
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(not(unix))]
-pub(crate) fn host_overloaded() -> bool {
+pub fn host_overloaded() -> bool {
     false
 }
 
@@ -742,7 +742,7 @@ fn host_cores() -> usize {
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(unix)]
-pub(crate) fn host_overloaded() -> bool {
+pub fn host_overloaded() -> bool {
     let mut load = [0f64; 1];
     // SAFETY: `load` holds the one sample asked for.
     let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
@@ -1062,7 +1062,7 @@ const WATCH_REST_BOUND: Duration = Duration::from_secs(600);
 
 /// The runtime's unpark hook (`cli/entry.rs`, beside `runtime_stall::unparked`): a worker woke, so
 /// a resting canary watch looks again. One atomic load per unpark otherwise.
-pub(crate) fn runtime_unparked() {
+pub fn runtime_unparked() {
     if !WATCH_HOOKED.load(Ordering::Relaxed) {
         WATCH_HOOKED.store(true, Ordering::Relaxed);
     }

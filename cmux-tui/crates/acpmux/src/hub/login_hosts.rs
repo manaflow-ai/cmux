@@ -103,7 +103,7 @@ impl Hub {
             record.host_pid,
         );
         // bare blocking (daemon): a lock probe, a cached launchd read and a task_info, per host
-        let (login, host) = tokio::task::spawn_blocking(move || {
+        let (login, host) = crate::heap_future::spawn_blocking(move || {
             let live = agent_host::liveness(&live_dir, &id, &nonce) == Liveness::Live;
             live.then(|| other_login(reads, pid)).flatten()
         })

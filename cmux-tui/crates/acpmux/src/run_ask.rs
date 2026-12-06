@@ -459,7 +459,7 @@ pub async fn run_cli(file: String) -> Result<()> {
     let remote = github_url(&ask.repo);
     let scheduler = scheduler_bin();
     let result =
-        tokio::task::spawn_blocking(move || execute(&ask, &plan, &remote, &scheduler)).await??;
+        crate::heap_future::spawn_blocking(move || execute(&ask, &plan, &remote, &scheduler)).await??;
     crate::cli::output::print_json(&result.to_json());
     Ok(())
 }

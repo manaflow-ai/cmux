@@ -7,6 +7,6 @@
 //! [`unsupported`]. Unix builds do not compile this module.
 
 /// The error a Windows build gives for `what`.
-pub(crate) fn unsupported(what: &str) -> anyhow::Error {
+pub fn unsupported(what: &str) -> anyhow::Error {
     anyhow::anyhow!("{what} is not supported on Windows yet")
 }

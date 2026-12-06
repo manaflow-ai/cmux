@@ -13,11 +13,11 @@ mod activity;
 pub(crate) mod additional_dirs;
 pub(crate) mod admission;
 // A create with no room here starts on the peer placement picks.
-pub(crate) mod admission_redirect;
+pub mod admission_redirect;
 #[cfg(test)]
 mod admission_restore_tests;
 // A create over the cap with nowhere to go asks the fleet for a machine.
-pub(crate) mod admission_scale_up;
+pub mod admission_scale_up;
 mod adopt_retry;
 mod adopted_fences;
 mod adoption;
@@ -48,7 +48,7 @@ mod auto_give;
 mod auto_hold;
 pub(crate) mod auto_resume;
 // Chats settle alone: a merged or closed PR, idle days
-pub(crate) mod auto_settle;
+pub mod auto_settle;
 mod away_recap;
 mod background_cause;
 pub mod background_turn;
@@ -91,11 +91,11 @@ mod cold_segments;
 mod launch_read_bench_tests;
 mod live_rows;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
-pub(crate) mod cold_wake;
+pub mod cold_wake;
 mod complete;
 pub mod composers;
 mod control_asks;
-pub(crate) mod create_key;
+pub mod create_key;
 pub mod created_by;
 mod credentials;
 mod cursor_ext;
@@ -170,7 +170,7 @@ pub(crate) mod history_delete;
 mod history_fold;
 #[cfg(test)]
 mod history_fold_tests;
-pub(crate) mod history_search;
+pub mod history_search;
 mod history_timing;
 mod host_level;
 #[cfg(test)]
@@ -280,7 +280,7 @@ pub(crate) mod outbox;
 mod outbox_open_tests;
 #[cfg(test)]
 pub(crate) mod outbox_oracle;
-pub(crate) mod outbox_stats;
+pub mod outbox_stats;
 mod own_host;
 #[cfg(test)]
 mod owned_scope_bench_tests;
@@ -288,9 +288,9 @@ pub(crate) mod owner_return;
 mod page_first;
 pub(crate) mod page_replies;
 mod paging;
-pub(crate) mod pause;
+pub mod pause;
 /// Paused (acpmux continues it) or stranded (nothing will): a row's reading.
-pub(crate) mod pause_state;
+pub mod pause_state;
 mod paused_fs;
 mod peer_cache;
 pub(crate) mod peer_cache_disk;
@@ -320,7 +320,7 @@ mod permissions;
 pub mod person;
 pub(crate) mod reply_slot;
 /// Four session states, never unknown (`hub/session_state.rs`).
-pub(crate) mod session_state;
+pub mod session_state;
 #[cfg(any(test, feature = "test-support"))]
 mod test_sessions;
 mod wait_edges;
@@ -373,7 +373,7 @@ mod recent_creates;
 mod rediscover;
 #[cfg(test)]
 mod refused_append_tests;
-pub(crate) mod register;
+pub mod register;
 pub(crate) mod release_to_watch;
 mod remote_cwd;
 mod remote_floor;
@@ -387,7 +387,7 @@ pub(crate) mod reply_fit;
 #[cfg(test)]
 mod reply_segment_tests;
 mod repo_sync;
-pub(crate) mod require_asking;
+pub mod require_asking;
 mod resolve;
 mod restore_point;
 mod restore_writer;
@@ -409,8 +409,8 @@ mod sender_claim_tests;
 mod session;
 pub(crate) mod session_auth;
 pub(crate) mod session_budget_watch;
-pub(crate) mod session_hold;
-pub(crate) mod session_pages;
+pub mod session_hold;
+pub mod session_pages;
 mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
@@ -428,7 +428,7 @@ mod silent_listing;
 mod silent_turn;
 #[cfg(feature = "sim")]
 mod sim_startup;
-pub(crate) mod soft_delete;
+pub mod soft_delete;
 mod spawn;
 mod spoken_handles;
 mod stale_host_respawn;
@@ -446,7 +446,7 @@ mod steer_end;
 #[cfg(test)]
 mod steer_on_start_tests;
 pub(crate) mod stop_condition;
-pub(crate) mod stop_if_idle;
+pub mod stop_if_idle;
 #[cfg(test)]
 mod stop_settles_tests;
 mod store_load;
@@ -552,13 +552,13 @@ mod sidecars;
 mod speculative;
 mod usage_share;
 mod usage_view;
-pub(crate) mod usage_warnings;
+pub mod usage_warnings;
 #[cfg(test)]
 mod usage_warnings_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod v1_source;
 mod verify;
-pub(crate) mod views;
+pub mod views;
 pub mod vm_boundary;
 pub mod vm_host;
 #[cfg(test)]
@@ -609,7 +609,7 @@ pub(crate) use idle::SessionAtWork;
 pub(crate) use idle_census::LaunchServers;
 pub use idle_census::{Sidecar, StoredLaunch};
 pub use key_store::{CliKeyStore, KeepAsk, KeyStore};
-pub(crate) use lane_reports::TAG as REPORTS_TO_TAG;
+pub use lane_reports::TAG as REPORTS_TO_TAG;
 pub use list_guard::{RequestHold, RequestStage};
 pub(crate) use log_load::AdoptionReady;
 #[cfg(debug_assertions)]
@@ -623,8 +623,8 @@ pub use model_options::{
 };
 pub use native_history::FEATURE as NATIVE_HISTORY_FEATURE;
 pub use outside_hooks::prompt_attribution_lead;
-#[cfg(test)]
-pub(crate) use outside_hooks::prompt_attribution_mark;
+#[cfg(any(test, feature = "test-support"))]
+pub use outside_hooks::prompt_attribution_mark;
 #[cfg(debug_assertions)]
 pub use outside_hooks::{peer_snapshot_bound, peer_snapshot_reads_fail};
 pub use peer_row::PeerRow;
@@ -633,7 +633,7 @@ pub(crate) use policy_mode::SetRequest;
 pub use pool::{
     PrewarmRequest, PrewarmShape, RssProbe, parse_home_shapes, person_spare_shapes, tree_rss_bytes,
 };
-pub(crate) use pool::{SESSION_NEW_BUDGET, breaker_status_line};
+pub use pool::{SESSION_NEW_BUDGET, breaker_status_line};
 pub use prompt_coach::CoachRewriter;
 pub(crate) use queue::approved_prompts_error;
 pub use queue::{Approver, QueuedPrompt, Withdrawn, supersede::key as supersede_key};
@@ -641,7 +641,8 @@ pub use retention::RetentionRequest;
 pub use route_switch::HarnessRestarts;
 pub(crate) use route_switch::is_chief;
 pub(crate) use route_switch::route_error;
-pub(crate) use seen::{Look, reader_of};
+pub(crate) use seen::Look;
+pub use seen::reader_of;
 pub use session::{Session, live_tags};
 pub use session_lifecycle::LifecycleRequest;
 pub use subagent_transcript::FEATURE as SUBAGENT_TRANSCRIPT_FEATURE;
@@ -677,7 +678,7 @@ pub(crate) use shutdown::{
     AGENT_END_BUDGET, CREATED as REFUSED_CREATED, shutting_down_before_create,
 };
 pub use spawn::expand_env_value;
-pub(crate) use start_gate::host_label;
+pub use start_gate::host_label;
 pub use subsession_send::Delivery;
 pub use vm_boundary::vm_boundary_peer_approves;
 
@@ -2830,7 +2831,7 @@ impl Hub {
     }
 
     /// Every session, in no order and with no metadata read.
-    pub(crate) fn session_handles(&self) -> Vec<Arc<Session>> {
+    pub fn session_handles(&self) -> Vec<Arc<Session>> {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect()
     }
 
@@ -3053,7 +3054,7 @@ impl Hub {
 
     // ------------------------------------------------------------ logging
 
-    pub(crate) fn append(
+    pub fn append(
         &self,
         session: &Session,
         dir: &str,

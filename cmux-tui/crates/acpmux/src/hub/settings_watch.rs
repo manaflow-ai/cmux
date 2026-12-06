@@ -143,7 +143,7 @@ impl Hub {
                     hub.subsession_runs.wake();
                     hub.settings_changes.send_modify(|seq| *seq = seq.wrapping_add(1));
                 }
-                let Ok((now, models)) = tokio::task::spawn_blocking(|| {
+                let Ok((now, models)) = crate::heap_future::spawn_blocking(|| {
                     (
                         super::start_mode::setting_snapshot(),
                         crate::model_settings::chat_defaults_snapshot(),

@@ -26,7 +26,7 @@
 //! On a joined Linux machine the host is cmux-rd's (`cmux-rd linux-host`), which the daemon sets
 //! up ([`linux`]); `share-host status` says how that went.
 
-pub(crate) mod cli;
+pub mod cli;
 
 pub use cli::{OffHere, share_off_here};
 

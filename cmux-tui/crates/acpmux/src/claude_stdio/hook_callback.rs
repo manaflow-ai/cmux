@@ -154,7 +154,7 @@ impl Translator {
     /// runtime and bounded, decides whether a later stop goes to the check again.
     async fn continue_stop(&self, input: &Value) -> Value {
         let cwd = input["cwd"].as_str().map(std::path::PathBuf::from);
-        let read = tokio::task::spawn_blocking(move || {
+        let read = crate::heap_future::spawn_blocking(move || {
             cwd.and_then(|cwd| crate::hub::stop_condition::worktree_fingerprint(&cwd))
         });
         let fingerprint =
@@ -204,7 +204,7 @@ async fn plugin_answer(
         let session = session.to_owned();
         let input = input.clone();
         let answer =
-            tokio::task::spawn_blocking(move || crate::bg_hook::answer(&home, &session, input));
+            crate::heap_future::spawn_blocking(move || crate::bg_hook::answer(&home, &session, input));
         return within(deadline(TOOL_TIMEOUT_S), answer, Ok(None))
             .await
             .ok()
@@ -224,7 +224,7 @@ pub(super) async fn bounded_sync_answer(
     check: impl FnOnce() -> cmux_git::native_hook::Readiness + Send + 'static,
 ) -> Value {
     use cmux_git::native_hook::{Readiness, denial};
-    let check = async { Some(tokio::task::spawn_blocking(check).await) };
+    let check = async { Some(crate::heap_future::spawn_blocking(check).await) };
     match within(hard, check, None).await {
         Some(Ok(Readiness::Ready)) => json!({}),
         Some(Ok(Readiness::NotReady(reason))) => denial(&reason),

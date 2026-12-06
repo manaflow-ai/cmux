@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 
 /// The build controller a self-update asks first: its base URL (no trailing
 /// `/`) and how it is read.
-pub(crate) struct Controller<'a> {
-    pub(crate) url: String,
-    pub(crate) fetch: &'a dyn Fetch,
+pub struct Controller<'a> {
+    pub url: String,
+    pub fetch: &'a dyn Fetch,
 }
 
 impl Controller<'_> {
@@ -99,7 +99,7 @@ struct MarkerFile {
 
 /// A marker a self-update installs from.
 #[derive(Debug)]
-pub(crate) struct Marker {
+pub struct Marker {
     pub(super) commit: String,
     pub(super) sha256: String,
     committed_at: Option<String>,

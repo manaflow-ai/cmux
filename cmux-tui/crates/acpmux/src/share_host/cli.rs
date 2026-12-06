@@ -5,7 +5,7 @@ use anyhow::Result;
 use serde_json::Value;
 
 /// What `share-host` does.
-#[derive(clap::Subcommand, Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShareHostCmd {
     /// Whether this Mac's share host runs (or why not), its hub link, device, sharing switch,
     /// live shares, helper and whether the app is attached; read from the running daemon.
@@ -19,10 +19,8 @@ pub enum ShareHostCmd {
     /// Share this machine's screen to another of your devices; its app opens it with no click.
     Start {
         /// The viewer: a device id, an id prefix or a name.
-        #[arg(long)]
         to: String,
         /// View only: the viewer cannot type or click.
-        #[arg(long)]
         view_only: bool,
     },
     /// End a share this machine hosts.
@@ -35,31 +33,25 @@ pub enum ShareHostCmd {
         /// The share's session id, or a prefix of one (`share-host screens`).
         session: String,
         /// The new viewer: a device id, an id prefix or a name.
-        #[arg(long, conflicts_with = "host", required_unless_present = "host")]
         to: Option<String>,
         /// The new host, whose screen the viewer now sees.
-        #[arg(long)]
         host: Option<String>,
     },
     /// The link that opens this Mac's screen, view-only, in cmux on a Mac or iPhone; with
     /// `--display`, that display (a run's virtual display, by its CGDirectDisplayID).
     Link {
         /// The display's CGDirectDisplayID (what vdisplay prints as `ready <id>`).
-        #[arg(long)]
         display: Option<u32>,
         /// A label for the viewer to show (the run's name); never used to route.
-        #[arg(long)]
         name: Option<String>,
         /// Ask for full control instead of view-only.
-        #[arg(long)]
         control: bool,
     },
     /// One share, started by the daemon with its ticket on stdin.
-    #[command(hide = true)]
     Session,
 }
 
-pub(crate) async fn run(cmd: ShareHostCmd, json_out: bool) -> Result<()> {
+pub async fn run(cmd: ShareHostCmd, json_out: bool) -> Result<()> {
     match cmd {
         ShareHostCmd::Status => {
             let status = status().await;
@@ -132,7 +124,7 @@ pub(crate) async fn run(cmd: ShareHostCmd, json_out: bool) -> Result<()> {
 #[cfg(unix)]
 async fn verb(cmd: ShareHostCmd) -> Result<(&'static str, Value)> {
     use super::verbs::{self, Side};
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         if cfg!(target_os = "linux") {
             // cmux-rd holds a Linux machine's device (`share_host/linux.rs`), not this daemon.
             anyhow::bail!("on Linux the shares are cmux-rd's: cmux-rd linux-host status");
@@ -294,7 +286,7 @@ async fn set_shared(shared: bool) -> Result<()> {
             if shared { "on" } else { "off" }
         );
     }
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         let hub = super::machine_hub(&crate::config::home(), false)?;
         hub.set_shared(shared).map_err(|e| anyhow::anyhow!("{e}"))?;
         Ok(())
@@ -381,7 +373,7 @@ pub(crate) fn off_outcome<H>(
 
 #[cfg(unix)]
 async fn session() -> Result<()> {
-    tokio::task::spawn_blocking(super::session::run).await?
+    crate::heap_future::spawn_blocking(super::session::run).await?
 }
 
 #[cfg(not(unix))]

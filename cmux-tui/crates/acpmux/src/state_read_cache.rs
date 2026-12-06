@@ -69,7 +69,7 @@ static CACHE: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, Entry>>
 #[cfg(test)]
 thread_local! {
     /// Opens on this thread: tests run in parallel, and each counts only its own.
-    pub(crate) static OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn open_and_read(path: &Path) -> Result<Vec<u8>> {
@@ -84,7 +84,7 @@ fn open_and_read(path: &Path) -> Result<Vec<u8>> {
 
 /// The bytes of the private state file at `path`, as [`crate::config::private_state_file`]
 /// opens it (its errors, a missing file's included), reread only when the file changed.
-pub(crate) fn read(path: &Path) -> Result<Arc<[u8]>> {
+pub fn read(path: &Path) -> Result<Arc<[u8]>> {
     #[cfg(unix)]
     {
         read_within(path, RACY)

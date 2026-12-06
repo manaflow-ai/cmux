@@ -1084,7 +1084,7 @@ async fn handle_request_unstamped(
         let ask =
             crate::turn_attestation::request(&params, conn.caller(), conn.origin == Origin::Local)?;
         let hub = hub.clone();
-        return tokio::task::spawn_blocking(move || {
+        return crate::heap_future::spawn_blocking(move || {
             let identity = cmux_server::pairing::EnrolledIdentity::load_current()
                 .map_err(|_| crate::turn_attestation::refused("turn_attestation.not_enrolled"))?;
             hub.issue_turn_attestation(&ask.session_id, &identity, ask.ttl_ms)
@@ -1646,21 +1646,35 @@ async fn dispatch_method(
     resolved: Option<Arc<crate::hub::Session>>,
     received: tokio::time::Instant,
 ) -> Result<Value, RpcError> {
+    match dispatch_method_outcome(hub, conn, m, params, resolved, received) {
+        crate::heap_future::DispatchOutcome::Ready(res) => res,
+        crate::heap_future::DispatchOutcome::Pending(fut) => fut.await,
+    }
+}
+
+fn dispatch_method_outcome<'a>(
+    hub: &'a Arc<Hub>,
+    conn: &'a Arc<Conn>,
+    m: &'a str,
+    params: Value,
+    resolved: Option<Arc<crate::hub::Session>>,
+    received: tokio::time::Instant,
+) -> crate::heap_future::DispatchOutcome<'a, Result<Value, RpcError>> {
     match m {
-        method::MUX_MESH_CONTROL => super::mesh_control_send::handle(hub, conn, &params).await,
-        method::MUX_BRIEFS => briefs::list(hub, conn, params).await,
-        method::MUX_REPORT => briefs::report(hub, conn, params).await,
-        method::MUX_TASK_NEW => briefs::task_new(hub, conn, params).await,
-        method::MUX_TASKS => briefs::tasks(hub, conn, params).await,
-        method::MUX_WHO_ELSE => {
+        method::MUX_MESH_CONTROL => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::mesh_control_send::handle(hub, conn, &params).await })),
+        method::MUX_BRIEFS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { briefs::list(hub, conn, params).await })),
+        method::MUX_REPORT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { briefs::report(hub, conn, params).await })),
+        method::MUX_TASK_NEW => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { briefs::task_new(hub, conn, params).await })),
+        method::MUX_TASKS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { briefs::tasks(hub, conn, params).await })),
+        method::MUX_WHO_ELSE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             hub.who_else(&params, conn.origin == Origin::Local, conn.origin == Origin::Peer).await
-        }
+        } })),
         // Counts this machine's own sends only: a peer's note would mix another daemon's callers.
-        method::MUX_SEND_FANOUT if conn.origin == Origin::Local => {
+        method::MUX_SEND_FANOUT if conn.origin == Origin::Local => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Ok(crate::send_fanout::handle(conn.caller(), &params, crate::store::now_ms()))
-        }
-        method::MUX_SEND_FANOUT => Ok(serde_json::json!({"fanout": null})),
-        method::MUX_RESOLVE => {
+        } })()),
+        method::MUX_SEND_FANOUT => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Ok(serde_json::json!({"fanout": null})) })()),
+        method::MUX_RESOLVE => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let names_hosts = conn.auth != ConnAuth::ReadOnlyDevice && conn.origin != Origin::Peer;
             let exact = params.get("exactSessionId").and_then(Value::as_bool) == Some(true);
             let query = if exact {
@@ -1685,10 +1699,10 @@ async fn dispatch_method(
                     hub.locate(query, bead_only, names_hosts)
                 }
             }
-        }
-        method::INITIALIZE => initialize::initialize(hub, conn, &params),
-        method::AUTHENTICATE => Ok(json!({})),
-        method::MUX_GITHUB_APP_LEASE => {
+        } })()),
+        method::INITIALIZE => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { initialize::initialize(hub, conn, &params) })()),
+        method::AUTHENTICATE => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Ok(json!({})) })()),
+        method::MUX_GITHUB_APP_LEASE => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             if conn.origin != Origin::Local {
                 return Err(RpcError::new(
                     -32040,
@@ -1700,8 +1714,8 @@ async fn dispatch_method(
                 return Err(crate::hub::person::person_required("lending the cmux sign-in"));
             }
             hub.github_app.set(&params)
-        }
-        method::MUX_GITHUB_REST => {
+        } })()),
+        method::MUX_GITHUB_REST => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             if conn.origin != Origin::Local {
                 return Err(RpcError::new(
                     -32040,
@@ -1712,11 +1726,11 @@ async fn dispatch_method(
                 return Err(crate::hub::person::person_required("the app's GitHub calls"));
             }
             crate::github_rest_op::serve(params, &hub.github_app).await
-        }
-        method::MUX_GITHUB_ACTION => super::github_lane::handle(hub, conn, params).await,
+        } })),
+        method::MUX_GITHUB_ACTION => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::github_lane::handle(hub, conn, params).await })),
         // Decided in order in `Conn::bind_person`; a proof that came before this run's key waits
         // for it here (`Conn::settle_prove`).
-        method::MUX_PERSON_PROVE => {
+        method::MUX_PERSON_PROVE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             if conn.settle_prove(hub, &params).await {
                 Ok(json!({"person": true}))
             } else {
@@ -1726,14 +1740,14 @@ async fn dispatch_method(
                 )
                 .with_data(json!({"reason": crate::hub::person::PROOF_REFUSED})))
             }
-        }
+        } })),
         // The person only (`Hub::person_check`): never reached otherwise.
-        method::MUX_APPROVERS_SET if conn.is_person() => hub.person.approvers.set(&params),
-        method::MUX_APPROVERS if conn.is_person() => Ok(hub.person.approvers.list()),
-        method::MUX_APPROVERS_SET | method::MUX_APPROVERS => {
+        method::MUX_APPROVERS_SET if conn.is_person() => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { hub.person.approvers.set(&params) })()),
+        method::MUX_APPROVERS if conn.is_person() => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Ok(hub.person.approvers.list()) })()),
+        method::MUX_APPROVERS_SET | method::MUX_APPROVERS => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Err(crate::hub::person::person_required("changing or reading trusted approvers"))
-        }
-        method::MUX_MAC_APPROVER_SET if conn.is_person() => {
+        } })()),
+        method::MUX_MAC_APPROVER_SET if conn.is_person() => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let set = hub.person.macs.set_own(&params);
             // The app gives its key apart from sign-in, so it can arrive after the enrollment
             // pass that would have pinned it: while the window is open, collect again.
@@ -1742,15 +1756,15 @@ async fn dispatch_method(
                 crate::consent_grant_service::collect_if_open(hub);
             }
             set
-        }
-        method::MUX_MAC_APPROVER_SET => {
+        } })()),
+        method::MUX_MAC_APPROVER_SET => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Err(crate::hub::person::person_required("setting this Mac's approver key"))
-        }
+        } })()),
         // This machine's own: never a remote connection's (a peer's included).
-        method::MUX_MAC_APPROVERS if conn.origin.web_class() => Err(RpcError::invalid_params(
+        method::MUX_MAC_APPROVERS if conn.origin.web_class() => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Err(RpcError::invalid_params(
             "the enrolled Macs are read only on this machine, over its unix socket or app",
-        )),
-        method::MUX_MAC_APPROVERS => {
+        )) })()),
+        method::MUX_MAC_APPROVERS => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             // With this Mac's paired phones' public keys, which `host approvals enroll` also
             // enrolls on a peer, so a phone may allow once there too.
             let mut view = hub.person.macs.view(&params);
@@ -1760,22 +1774,22 @@ async fn dispatch_method(
                     .insert("thisMacPhonePrefix".into(), json!(hub.person.approvers.peer_prefix()));
             }
             Ok(view)
-        }
-        super::browser_workspaces::SET => hub.person.browser_workspaces.set(conn, &params),
-        super::browser_workspaces::READ => hub.person.browser_workspaces.read(conn).await,
-        method::MUX_WORKSPACE_ROOTS_SET if conn.is_person() => {
+        } })()),
+        super::browser_workspaces::SET => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { hub.person.browser_workspaces.set(conn, &params) })()),
+        super::browser_workspaces::READ => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { hub.person.browser_workspaces.read(conn).await })),
+        method::MUX_WORKSPACE_ROOTS_SET if conn.is_person() => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             hub.person.set_workspace_roots(&params)
-        }
-        method::MUX_WORKSPACE_ROOTS_SET => {
+        } })()),
+        method::MUX_WORKSPACE_ROOTS_SET => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Err(crate::hub::person::person_required("changing the workspace folders"))
-        }
-        method::MUX_NEW_CHAT_PICKS_SET if conn.is_person() => {
+        } })()),
+        method::MUX_NEW_CHAT_PICKS_SET if conn.is_person() => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             hub.person.set_new_chat_picks(&params)
-        }
-        method::MUX_NEW_CHAT_PICKS_SET => {
+        } })()),
+        method::MUX_NEW_CHAT_PICKS_SET => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Err(crate::hub::person::person_required("changing the new chat picks"))
-        }
-        method::MUX_PERSON_HOLDS => {
+        } })()),
+        method::MUX_PERSON_HOLDS => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             // The unix socket only: the app reaches a daemon it started over
             // its own exec channel (`acp stdio`), never over a WebSocket.
             if conn.origin != Origin::Local {
@@ -1805,8 +1819,8 @@ async fn dispatch_method(
                 None => Err(RpcError::new(-32000, "this daemon holds no person key")
                     .with_data(json!({"reason": crate::hub::person::NO_KEY}))),
             }
-        }
-        method::MUX_PERSON_ENROLL => {
+        } })()),
+        method::MUX_PERSON_ENROLL => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             // The unix socket only: a WebSocket peer has no audit token.
             if conn.origin != Origin::Local {
                 return Err(RpcError::invalid_params(
@@ -1843,17 +1857,17 @@ async fn dispatch_method(
                 (false, _) => false,
             };
             hub.person.enroll(key, verified)
-        }
+        } })()),
         // Calls that reach another of the person's machines (`machine_relays.rs`).
-        m if super::machine_relays::handles(m) => {
+        m if super::machine_relays::handles(m) => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             super::machine_relays::dispatch(hub, conn, m, &params).await
-        }
+        } })),
         // A scoped key from the machine that keeps its provider's bootstrap (`keys_relay.rs`).
-        method::MUX_KEYS_MINT => super::keys_relay::mint(hub, conn, &params).await,
-        method::SESSION_LOAD => session_open::load(hub, conn, resolved.as_ref(), &params),
-        method::SESSION_RESUME => session_open::resume(hub, conn, resolved.as_ref(), &params),
-        method::SESSION_LIST => super::list_reply::acp_list(hub, conn, &params).await,
-        method::SESSION_PROMPT => {
+        method::MUX_KEYS_MINT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::keys_relay::mint(hub, conn, &params).await })),
+        method::SESSION_LOAD => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { session_open::load(hub, conn, resolved.as_ref(), &params) })()),
+        method::SESSION_RESUME => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { session_open::resume(hub, conn, resolved.as_ref(), &params) })()),
+        method::SESSION_LIST => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::list_reply::acp_list(hub, conn, &params).await })),
+        method::SESSION_PROMPT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // The felt send-to-ack starts here, before the admission wait (`felt.rs`).
             let felt_started = std::time::Instant::now();
             let s = resolved_session(hub, resolved.as_ref(), &params)?;
@@ -2172,7 +2186,7 @@ async fn dispatch_method(
             if crate::prompt_uploads::any(&blocks) {
                 let (hub, s, id) = (hub.clone(), s.clone(), prompt_id.clone());
                 let resend = flag("resend") == Some(true);
-                let resolved = tokio::task::spawn_blocking(move || {
+                let resolved = crate::heap_future::spawn_blocking(move || {
                     match crate::prompt_uploads::resolve(&s.id, web, &mut blocks) {
                         Err(_)
                             if id.as_deref().is_some_and(|id| hub.knows_prompt(&s, id, resend)) =>
@@ -2199,7 +2213,7 @@ async fn dispatch_method(
             if crate::attach::any(&blocks) {
                 crate::attach::check_wire(&params)?;
                 let id = s.id.clone();
-                let received = tokio::task::spawn_blocking(move || {
+                let received = crate::heap_future::spawn_blocking(move || {
                     crate::attach::receive(&id, web, &mut blocks).map(|saved| (blocks, saved))
                 });
                 (blocks, saved) =
@@ -2391,11 +2405,11 @@ async fn dispatch_method(
                 answer
             };
             super::prompt_cancel::finish_on_cancel(run, stop).await
-        }
+        } })),
         // ACP defines cancel as a notification; a client that sends it as a
         // request gets an empty result instead of a request forwarded to
         // the agent that never answers.
-        method::SESSION_CANCEL => {
+        method::SESSION_CANCEL => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             conn.cancel_preparation(&s.id);
             s.abandon_prepared_connection(&conn.id);
@@ -2403,8 +2417,8 @@ async fn dispatch_method(
                 tracing::debug!(conn = %conn.id, "cancel: {e}");
             }
             Ok(json!({}))
-        }
-        method::SESSION_SET_MODE => {
+        } })),
+        method::SESSION_SET_MODE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = resolved_session(hub, resolved.as_ref(), &params)?;
             let mode = str_param(&params, "modeId")
                 .ok_or_else(|| RpcError::invalid_params("modeId is required"))?;
@@ -2420,8 +2434,8 @@ async fn dispatch_method(
             }
             // A mode pick holds for this chat only; new chats start in the default (start_mode.rs).
             heap(|| hub.set_mode(&s, mode)).await
-        }
-        method::SESSION_SET_CONFIG_OPTION => {
+        } })),
+        method::SESSION_SET_CONFIG_OPTION => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = resolved_session(hub, resolved.as_ref(), &params)?;
             let id = str_param(&params, "configId")
                 .ok_or_else(|| RpcError::invalid_params("configId is required"))?;
@@ -2439,29 +2453,29 @@ async fn dispatch_method(
             }
             // The app pane's effort pick is saved for the next new chat (start_defaults.rs).
             heap(|| hub.client_set_config(&s, id, value, conn.origin == Origin::LocalApp)).await
-        }
-        method::SESSION_SET_MODEL => {
+        } })),
+        method::SESSION_SET_MODEL => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             let model = str_param(&params, "modelId")
                 .ok_or_else(|| RpcError::invalid_params("modelId is required"))?;
             // The app pane's model pick is saved for the next new chat (start_defaults.rs).
             heap(|| hub.client_set_model(&s, model, conn.origin == Origin::LocalApp)).await
-        }
-        method::MUX_SET_TOOLS => hub.set_tools(&hub.resolve(session_key(&params)?)?, &params).await,
-        method::MUX_PROJECT_NEW => super::project_new::handle(hub, conn.origin, &params).await,
-        method::MUX_SET_DIRECTORIES => {
+        } })),
+        method::MUX_SET_TOOLS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { hub.set_tools(&hub.resolve(session_key(&params)?)?, &params).await })),
+        method::MUX_PROJECT_NEW => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::project_new::handle(hub, conn.origin, &params).await })),
+        method::MUX_SET_DIRECTORIES => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             hub.set_directories(&hub.resolve(session_key(&params)?)?, &params).await
-        }
-        method::MUX_MCP_RECONNECT => {
+        } })),
+        method::MUX_MCP_RECONNECT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             hub.reconnect_mcp(&hub.resolve(session_key(&params)?)?, &params).await
-        }
-        method::SESSION_CLOSE => {
+        } })),
+        method::SESSION_CLOSE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             let why = crate::close_why::CloseWhy::from_params(conn.close_actor(&s.id), &params);
             heap(|| hub.kill_why(&s, false, why)).await?;
             Ok(json!({}))
-        }
-        method::SESSION_DELETE => {
+        } })),
+        method::SESSION_DELETE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             let why = crate::close_why::CloseWhy::from_params(conn.close_actor(&s.id), &params);
             // `grace: true`: kept 7 days, restorable (`hub/soft_delete.rs`); else gone now.
@@ -2471,13 +2485,13 @@ async fn dispatch_method(
             }
             heap(|| hub.kill_why(&s, true, why)).await?;
             Ok(json!({}))
-        }
+        } })),
         // ------------------------------------------------ acpmux extensions
         method::MUX_TAILNET_START
         | method::MUX_TAILNET_LOGIN
         | method::MUX_TAILNET_STATE
         | method::MUX_TAILNET_LOGOUT
-        | method::MUX_TAILNET_JOIN => {
+        | method::MUX_TAILNET_JOIN => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             if conn.origin.web_class() || !conn.is_person() {
                 return Err(crate::hub::person::person_required(
                     "controlling this daemon's embedded tailnet",
@@ -2513,10 +2527,10 @@ async fn dispatch_method(
                 Err(RpcError::new(-32000, "tailnet support is not built")
                     .with_data(json!({"reason": "not_built"})))
             }
-        }
+        } })),
         // The stable tailnet node's placements: the local app (or CLI) says where each
         // workspace runs; the front reads the table at each new connection.
-        method::MUX_TAILNET_PLACEMENT => {
+        method::MUX_TAILNET_PLACEMENT => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
                 return Err(RpcError::invalid_params(
                     "only the local app or unix socket may move tailnet placements",
@@ -2527,69 +2541,69 @@ async fn dispatch_method(
             let applied = hub.tailnet_placements.apply(&message);
             let reply = cmux_tailnet_front::PlacementReply::from(&applied);
             serde_json::to_value(reply).map_err(|e| RpcError::internal(e.to_string()))
-        }
+        } })()),
         // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), skipping the full
         // status's budgeted host, disk and agent reads; an older daemon sends the full status.
-        method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
+        method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Ok(hub.list_counts())
-        }
-        method::MUX_STATUS => Ok(super::shutdown_drain::status(hub).await),
+        } })()),
+        method::MUX_STATUS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { Ok(super::shutdown_drain::status(hub).await) })),
         // A heap profile (`heap_profile.rs`); the local socket only.
-        method::MUX_HEAP_PROFILE => {
+        method::MUX_HEAP_PROFILE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             if conn.origin != Origin::Local {
                 return Err(RpcError::method_not_found(m));
             }
             crate::heap_profile::serve(params.clone()).await
-        }
+        } })),
         // The felt-latency histograms (`cmux-felt`): names and numbers only, but this machine's
         // own clients only, like the perf watch beside it.
         // The pause's hold of systemd's watchdog (`daemon/watchdog.rs`): this machine's own unix
         // socket only, as the daemon's user runs it on the guest just before the pause.
-        method::MUX_WATCHDOG_HOLD => {
+        method::MUX_WATCHDOG_HOLD => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             if conn.origin != Origin::Local {
                 return Err(RpcError::invalid_params(
                     "only this machine's unix socket may hold the daemon's watchdog",
                 ));
             }
             Ok(crate::daemon_pause::watchdog_hold_reply().await)
-        }
-        method::MUX_FELT_SNAPSHOT => {
+        } })),
+        method::MUX_FELT_SNAPSHOT => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
                 return Err(RpcError::invalid_params(
                     "only the local app or unix socket may read the felt latency",
                 ));
             }
             Ok(cmux_felt::snapshot())
-        }
+        } })()),
         // Each caller's requests and bytes over a recent window (`caller_stats.rs`): this
         // machine's own clients only. It names local pids and sessions.
-        method::MUX_CALLERS => {
+        method::MUX_CALLERS => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
                 return Err(RpcError::invalid_params(
                     "only the local app or unix socket may read the caller stats",
                 ));
             }
             Ok(crate::caller_stats::global().report(&params))
-        }
+        } })()),
         // The live perf commentator (`perf_watch.rs`): this machine's own clients only. It names
         // chats and clients, and `on` writes its tail file.
-        method::MUX_PERF => {
+        method::MUX_PERF => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
                 return Err(RpcError::invalid_params(
                     "only the local app or unix socket may use the perf watch",
                 ));
             }
             crate::perf_watch::handle(&params).await
-        }
-        method::MUX_SESSIONS => {
+        } })),
+        method::MUX_SESSIONS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // `usage: true` (`ls --wide`, `--json`): each chat's usage as its harness recorded it
             // (`hub/usage_view.rs` `read_usage_for_list`); else rows carry the last pass's.
             if params.get("usage") == Some(&Value::Bool(true)) {
                 hub.read_usage_for_list().await;
             }
             super::list_reply::sessions(hub, conn, &params).await
-        }
-        method::MUX_USAGE => {
+        } })),
+        method::MUX_USAGE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // The same usage read `_acpmux/sessions {usage: true}` makes (the cached stats at once,
             // a pass behind them), then only the stats (`hub/usage_answer.rs`).
             hub.read_usage_for_list().await;
@@ -2599,10 +2613,10 @@ async fn dispatch_method(
                 Some(_) => return Err(RpcError::invalid_params("known must be a string")),
             };
             Ok(hub.usage_answer(known, conn.origin == super::Origin::Peer))
-        }
-        method::MUX_WEB_MODES => hub.web_modes_view(&params),
-        method::MUX_WEB_TOKEN_ROTATE => hub.rotate_web_token().await,
-        method::MUX_WARM => {
+        } })),
+        method::MUX_WEB_MODES => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { hub.web_modes_view(&params) })()),
+        method::MUX_WEB_TOKEN_ROTATE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { hub.rotate_web_token().await })),
+        method::MUX_WARM => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let requested: Vec<String> = params
                 .get("sessionIds")
                 .and_then(Value::as_array)
@@ -2622,8 +2636,8 @@ async fn dispatch_method(
             );
             let warmed = heap(|| hub.warm_sessions(&requested, limit, web, owner)).await;
             Ok(json!({"warmed": warmed}))
-        }
-        method::MUX_PREWARM => {
+        } })),
+        method::MUX_PREWARM => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             if params.get("reserveHome").and_then(Value::as_bool) == Some(true) {
                 let (local, caller) = (conn.origin == Origin::Local, conn.caller());
                 return heap(|| hub.reserve_home_from_params(&params, local, caller)).await;
@@ -2659,11 +2673,11 @@ async fn dispatch_method(
                 shape,
             };
             heap(|| hub.prewarm(request)).await
-        }
+        } })),
         // Read only. A connection asks for its own context: a remote-origin
         // one (Web, Peer) gets the answer its own session/new would get,
         // which sets no start mode.
-        method::MUX_START_MODE => {
+        method::MUX_START_MODE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = |k: &str| params.get(k).and_then(Value::as_str).map(str::to_owned);
             hub.start_mode_answer(
                 s("harness"),
@@ -2672,8 +2686,8 @@ async fn dispatch_method(
                 conn.origin.web_class(),
             )
             .await
-        }
-        "_acpmux/set_default_policy" => {
+        } })),
+        "_acpmux/set_default_policy" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let policy: PermissionPolicy = str_param(&params, "policy")
                 .ok_or_else(|| RpcError::invalid_params("policy is required"))?
                 .parse()
@@ -2694,27 +2708,27 @@ async fn dispatch_method(
                 hub.approve_pending_default_tools().await;
             }
             Ok(json!({"policy":policy.to_string()}))
-        }
-        "_acpmux/peers" => Ok(json!({"peers": hub.peers()})),
-        "_acpmux/host_health" => Ok(super::peer_status::host_health(hub, conn.origin).await),
-        crate::peer::wg_learn::ADMIT => {
+        } })),
+        "_acpmux/peers" => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Ok(json!({"peers": hub.peers()})) })()),
+        "_acpmux/host_health" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { Ok(super::peer_status::host_health(hub, conn.origin).await) })),
+        crate::peer::wg_learn::ADMIT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             super::peer_status::wireguard_admit(hub, conn.origin, &params).await
-        }
-        "_acpmux/peer_status" => super::peer_status::peer_status(hub, conn.origin, &params).await,
-        super::autocloud_enroll::METHOD => {
+        } })),
+        "_acpmux/peer_status" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::peer_status::peer_status(hub, conn.origin, &params).await })),
+        super::autocloud_enroll::METHOD => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             super::autocloud_enroll::handle(hub, conn, &params).await
-        }
+        } })),
         // This daemon's copy of a peer session's events (`hub/peer_snapshot.rs`): transcripts
         // this machine's clients read, so for the app and the unix socket only.
-        "_acpmux/peer_snapshot" if conn.origin.web_class() => Err(RpcError::invalid_params(
+        "_acpmux/peer_snapshot" if conn.origin.web_class() => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Err(RpcError::invalid_params(
             "_acpmux/peer_snapshot answers this machine's app and unix socket only",
-        )),
-        "_acpmux/peer_snapshot" => {
+        )) })()),
+        "_acpmux/peer_snapshot" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let (hub, params) = (hub.clone(), params.clone());
-            tokio::task::spawn_blocking(move || hub.peer_snapshot(&params))
+            crate::heap_future::spawn_blocking(move || hub.peer_snapshot(&params))
                 .await
                 .map_err(|e| RpcError::internal(e.to_string()))?
-        }
+        } })),
         // A machine started from an older disk takes back what its owner's daemon kept of a
         // chat (`hub/journal_restore.rs`): that daemon's peer link, proven by this launch's peer
         // token, or this machine's socket. A paired client device is served as Peer too, with
@@ -2724,84 +2738,84 @@ async fn dispatch_method(
                 (conn.origin, conn.auth),
                 (Origin::Peer, ConnAuth::PeerToken) | (Origin::Local, ConnAuth::LocalSocket)
             ) =>
-        {
+        crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Err(RpcError::invalid_params(
                 "_acpmux/journal_restore and _acpmux/attachments_held answer the owner's peer link and the unix socket only",
             ))
-        }
-        "_acpmux/journal_restore" => hub.journal_restore(&params).await,
-        "_acpmux/attachments_held" => hub.attachments_held(&params).await,
-        "_acpmux/peer_snapshots_clear" if conn.origin != Origin::Local => Err(
+        } })()),
+        "_acpmux/journal_restore" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { hub.journal_restore(&params).await })),
+        "_acpmux/attachments_held" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { hub.attachments_held(&params).await })),
+        "_acpmux/peer_snapshots_clear" if conn.origin != Origin::Local => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Err(
             RpcError::invalid_params("peer snapshots clear requires this machine's unix socket"),
-        ),
-        "_acpmux/peer_snapshots_clear" => {
+        ) })()),
+        "_acpmux/peer_snapshots_clear" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let hub = hub.clone();
-            tokio::task::spawn_blocking(move || hub.clear_peer_snapshots())
+            crate::heap_future::spawn_blocking(move || hub.clear_peer_snapshots())
                 .await
                 .map_err(|e| RpcError::internal(e.to_string()))?
-        }
+        } })),
         // Names every machine and its numbers: this machine's own clients only, its unix socket
         // and the app's own pane (the composer's Auto row and busy chip), never the Web or a peer.
-        "_acpmux/place" if !matches!(conn.origin, Origin::Local | Origin::LocalApp) => {
+        "_acpmux/place" if !matches!(conn.origin, Origin::Local | Origin::LocalApp) => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Err(RpcError::invalid_params(
                 "_acpmux/place answers on this machine's unix socket and the app's own pane only",
             ))
-        }
-        "_acpmux/place" => Ok(super::place::place(hub, &params).await),
+        } })()),
+        "_acpmux/place" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { Ok(super::place::place(hub, &params).await) })),
         // Moves a chat from the place menu (`place_set.rs`): this machine's own clients only.
         "_acpmux/place_set"
         | "_acpmux/place_undo"
         | "_acpmux/place_get"
         | "_acpmux/place_cancel"
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) =>
-        {
+        crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Err(RpcError::invalid_params(
                 "the _acpmux/place_* moves answer on this machine's unix socket and the app's own pane only",
             ))
-        }
+        } })()),
         m @ ("_acpmux/place_set"
         | "_acpmux/place_undo"
         | "_acpmux/place_get"
-        | "_acpmux/place_cancel") => super::place_set::route(hub, m, &params).await,
+        | "_acpmux/place_cancel") => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::place_set::route(hub, m, &params).await })),
         // A new chat's place mode and where it starts with it (`chat_place.rs`): the composer's
         // place picker and chip, on the same sockets `_acpmux/place` answers on.
         "_acpmux/chat_place" | "_acpmux/chat_place_set"
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) =>
-        {
+        crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Err(RpcError::invalid_params(
                 "_acpmux/chat_place answers on this machine's unix socket and the app's own pane only",
             ))
-        }
-        "_acpmux/chat_place" => Ok(super::chat_place::read(hub, &params).await),
-        "_acpmux/chat_place_set" => super::chat_place::set(hub, &params).await,
+        } })()),
+        "_acpmux/chat_place" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { Ok(super::chat_place::read(hub, &params).await) })),
+        "_acpmux/chat_place_set" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::chat_place::set(hub, &params).await })),
         // Where a new Auto chat runs, from this machine's budget: the same clients as
         // `_acpmux/place` (its reason names this machine's numbers).
-        method::MUX_PLACE_CHAT if !matches!(conn.origin, Origin::Local | Origin::LocalApp) => {
+        method::MUX_PLACE_CHAT if !matches!(conn.origin, Origin::Local | Origin::LocalApp) => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Err(RpcError::invalid_params(
                 "_acpmux/place_chat answers on this machine's unix socket and the app's own pane only",
             ))
-        }
-        method::MUX_PLACE_CHAT => Ok(super::place::place_chat(&params).await),
-        method::MUX_FORK_MERGE => super::fork_merge::dispatch(hub, conn, &params).await,
-        "_acpmux/move_targets" if conn.origin != Origin::Local => Err(RpcError::invalid_params(
+        } })()),
+        method::MUX_PLACE_CHAT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { Ok(super::place::place_chat(&params).await) })),
+        method::MUX_FORK_MERGE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::fork_merge::dispatch(hub, conn, &params).await })),
+        "_acpmux/move_targets" if conn.origin != Origin::Local => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Err(RpcError::invalid_params(
             "_acpmux/move_targets answers on this machine's unix socket only",
-        )),
-        "_acpmux/move_targets" => Ok(super::move_targets::targets(hub, &params)),
-        "_acpmux/directories" => {
+        )) })()),
+        "_acpmux/move_targets" => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Ok(super::move_targets::targets(hub, &params)) })()),
+        "_acpmux/directories" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let home = dirs::home_dir().unwrap_or_default();
             let base = str_param(&params, "cwd").map(PathBuf::from).unwrap_or_else(|| home.clone());
             let value = str_param(&params, "path").unwrap_or("");
             let path = crate::directory_input::resolve(&base, value, &home, None)
                 .map_err(|e| RpcError::invalid_params(e.to_string()))?;
-            let result = tokio::task::spawn_blocking(move || -> Result<Value, std::io::Error> {
+            let result = crate::heap_future::spawn_blocking(move || -> Result<Value, std::io::Error> {
                 let path = std::fs::canonicalize(path)?;
                 if !path.is_dir() { return Err(std::io::Error::other("not a directory")); }
                 let children = crate::directory_input::children(&path);
                 Ok(json!({"path": path, "parent": path.parent(), "home": home, "directories": children}))
             }).await.map_err(|e| RpcError::internal(e.to_string()))?.map_err(|e| RpcError::invalid_params(e.to_string()))?;
             Ok(result)
-        }
-        "_acpmux/models" => {
+        } })),
+        "_acpmux/models" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // A starting daemon answers once its disk lists are served (`wait_model_caches`).
             hub.wait_model_caches().await;
             // `probe`: harnesses a client now uses (the Chief's engine set),
@@ -2823,16 +2837,16 @@ async fn dispatch_method(
             let mut cat = hub.models_catalog().await;
             super::models_fanout::add_peer_harnesses(hub, conn.origin, &params, &mut cat).await;
             Ok(cat)
-        }
-        crate::catalog::RPC_GET => Ok(hub.catalog.get()),
-        crate::catalog::RPC_REFRESH => Ok(hub.catalog.refresh(false).await),
-        "_acpmux/peer_add" => {
+        } })),
+        crate::catalog::RPC_GET => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Ok(hub.catalog.get()) })()),
+        crate::catalog::RPC_REFRESH => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { Ok(hub.catalog.refresh(false).await) })),
+        "_acpmux/peer_add" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let waited = hub.add_peer_from(&params).await?;
             Ok(with_wait(json!({"peers": hub.peers()}), waited))
-        }
+        } })),
         // A peer that lasts as long as this connection (`hub/peer_lease.rs`):
         // the unix socket only (`remote_guard.rs`).
-        "_acpmux/peer_lease" => {
+        "_acpmux/peer_lease" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let text = |k: &str| str_param(&params, k).filter(|v| !v.is_empty()).map(str::to_owned);
             let required = |k: &str| {
                 text(k).ok_or_else(|| RpcError::invalid_params(format!("{k} is required")))
@@ -2854,8 +2868,8 @@ async fn dispatch_method(
                 Value::Null
             };
             Ok(with_wait(json!({"lease": name, "peers": hub.peers()}), waited))
-        }
-        "_acpmux/peer_reconnect" => {
+        } })),
+        "_acpmux/peer_reconnect" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let name = str_param(&params, "name")
                 .ok_or_else(|| RpcError::invalid_params("name is required"))?;
             let wait = params.get("wait").and_then(Value::as_bool).unwrap_or(false);
@@ -2863,17 +2877,17 @@ async fn dispatch_method(
             let force = params.get("force").and_then(Value::as_bool).unwrap_or(false);
             let waited = hub.reconnect_peer_with(name, wait, force).await?;
             Ok(with_wait(json!({"peers": hub.peers()}), waited))
-        }
-        "_acpmux/peer_remove" => {
+        } })),
+        "_acpmux/peer_remove" => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let name = str_param(&params, "name")
                 .ok_or_else(|| RpcError::invalid_params("name is required"))?;
             hub.remove_peer(name).await?;
             Ok(json!({"peers": hub.peers()}))
-        }
-        method::MUX_HARNESSES => hub.harnesses_reply(&params, conn.origin.web_class()).await,
-        method::MUX_RELOAD_CONFIG => hub.reload_catalog().await,
+        } })),
+        method::MUX_HARNESSES => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { hub.harnesses_reply(&params, conn.origin.web_class()).await })),
+        method::MUX_RELOAD_CONFIG => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { hub.reload_catalog().await })),
         // Read or change family defaults: {family?, set?: {...}, clear?: bool}.
-        method::MUX_DEFAULTS => {
+        method::MUX_DEFAULTS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let family = str_param(&params, "family").map(str::to_owned);
             let set = params.get("set").filter(|v| v.is_object());
             let clear = params.get("clear").and_then(Value::as_bool).unwrap_or(false);
@@ -2958,10 +2972,10 @@ async fn dispatch_method(
                     .unwrap_or(json!({"profile": null, "profiles": []}))),
                 None => Ok(json!({"families": resolved, "defaults": cfg.defaults})),
             }
-        }
+        } })),
         // Read or change presets (`requests/presets.rs`).
-        method::MUX_PRESETS => presets::handle(hub, conn, &params).await,
-        method::MUX_MACHINE_INFO => {
+        method::MUX_PRESETS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { presets::handle(hub, conn, &params).await })),
+        method::MUX_MACHINE_INFO => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             if conn.caller() != Some(s.id.as_str()) && !conn.is_person() {
                 return Err(RpcError::invalid_params(
@@ -2971,22 +2985,22 @@ async fn dispatch_method(
             // The capability snapshot reads the session's event log for secret status. Keep
             // that potentially whole-log scan off the async request dispatcher.
             let hub = Arc::clone(hub);
-            tokio::task::spawn_blocking(move || hub.machine_info(&s))
+            crate::heap_future::spawn_blocking(move || hub.machine_info(&s))
                 .await
                 .map_err(|e| RpcError::internal(format!("machine info stopped: {e}")))
-        }
-        method::MUX_CONTEXT | method::MUX_CONTEXT_OVERRIDE => {
+        } })),
+        method::MUX_CONTEXT | method::MUX_CONTEXT_OVERRIDE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             context::handle(hub, conn, m, &params).await
-        }
-        method::MUX_INFO => info::info(hub, conn, &params).await,
-        method::MUX_SESSION_RESYNC => super::session_patch::resync(hub, conn, &params),
-        method::MUX_PAUSED_FILES => super::paused_files::handle(hub, conn, &params).await,
-        method::MUX_SESSION_FILES => {
+        } })),
+        method::MUX_INFO => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { info::info(hub, conn, &params).await })),
+        method::MUX_SESSION_RESYNC => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { super::session_patch::resync(hub, conn, &params) })()),
+        method::MUX_PAUSED_FILES => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::paused_files::handle(hub, conn, &params).await })),
+        method::MUX_SESSION_FILES => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             super::session_files::require_local(conn.origin)?;
             let s = hub.resolve(session_key(&params)?)?;
             Ok(super::session_files::describe(hub, &s))
-        }
-        method::MUX_WAIT if params.get("until") == Some(&json!(["promptOutcome"])) => {
+        } })()),
+        method::MUX_WAIT if params.get("until") == Some(&json!(["promptOutcome"])) => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = resolved_session(hub, resolved.as_ref(), &params)?;
             let prompt_id = str_param(&params, "promptId")
                 .filter(|id| !id.is_empty())
@@ -2995,44 +3009,44 @@ async fn dispatch_method(
                 result = hub.prompt_outcome(&s, prompt_id) => result,
                 () = conn.closed() => Err(RpcError::internal("the client closed the connection")),
             }
-        }
+        } })),
         // A caller that left (its CLI was killed) waits no more: its wait would mark the turn it
         // waited for read (`lane_report_reads.rs`), and nobody reads its answer.
-        method::MUX_WAIT => tokio::select! {
+        method::MUX_WAIT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { tokio::select! {
             result = wait::wait(hub, &params, conn.caller()) => result,
             () = conn.closed() => Err(RpcError::internal("the client closed the connection")),
-        },
-        method::MUX_WATCH_ADD | method::MUX_WATCH_LS | method::MUX_WATCH_RM => {
+        } })),
+        method::MUX_WATCH_ADD | method::MUX_WATCH_LS | method::MUX_WATCH_RM => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             watches::handle(hub, conn, m, &params).await
-        }
-        method::MUX_SCHEMA => {
+        } })),
+        method::MUX_SCHEMA => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Ok(serde_json::from_str(&crate::schema::SCHEMA.inflate()).unwrap_or(Value::Null))
-        }
+        } })()),
         // Read-only and the same for every origin, like `_acpmux/schema`.
-        method::MUX_PROTOCOL => Ok(crate::protocol::served().clone()),
+        method::MUX_PROTOCOL => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Ok(crate::protocol::served().clone()) })()),
         // A pure function of the ids asked, the same for every origin (`requests/signature.rs`).
-        method::SESSION_SIGNATURE => signature::handle(params),
+        method::SESSION_SIGNATURE => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { signature::handle(params) })()),
         // Read on request from the OS, nothing kept (`requests/session_resources.rs`).
-        method::MUX_SESSION_RESOURCES => session_resources::handle(hub, &params).await,
-        method::MUX_HISTORY => {
+        method::MUX_SESSION_RESOURCES => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { session_resources::handle(hub, &params).await })),
+        method::MUX_HISTORY => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let s = hub.resolve(session_key(&params)?)?;
             let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
             let turns = hub.history(&s, limit);
             hub.lane_report_history_read(conn.caller(), &s.id, &turns);
             Ok(json!({"sessionId": s.id, "turns": turns}))
-        }
-        method::MUX_SESSION_SEARCH => {
+        } })()),
+        method::MUX_SESSION_SEARCH => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             let query = crate::session_search::Query::from_params(&params)
                 .map_err(RpcError::invalid_params)?;
             // A first search of a long log reads it whole: off the runtime.
             let hub = Arc::clone(hub);
-            tokio::task::spawn_blocking(move || hub.session_search(&s.id, &query))
+            crate::heap_future::spawn_blocking(move || hub.session_search(&s.id, &query))
                 .await
                 .map_err(|e| RpcError::internal(format!("session search stopped: {e}")))?
-        }
+        } })),
         // What a chat said and did is its person's (C5): the local socket and the app only.
-        method::MUX_REVIEW_BRIEF => {
+        method::MUX_REVIEW_BRIEF => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
                 return Err(RpcError::method_not_found(method::MUX_REVIEW_BRIEF));
             }
@@ -3040,36 +3054,36 @@ async fn dispatch_method(
             let root = params.get("root").and_then(Value::as_str).map(str::to_owned);
             // A chat's first brief reads its log: off the runtime.
             let hub = Arc::clone(hub);
-            tokio::task::spawn_blocking(move || hub.review_brief(&s, root.as_deref()))
+            crate::heap_future::spawn_blocking(move || hub.review_brief(&s, root.as_deref()))
                 .await
                 .map_err(|e| RpcError::internal(format!("review brief stopped: {e}")))?
-        }
+        } })),
         // Only the person writes the library: an agent's or a remote client's save could
         // replace a prompt the person types, or shadow one from `agentPane.savedPrompts`.
-        method::MUX_PROMPTS_SAVE | method::MUX_PROMPTS_DELETE if !conn.is_person() => {
+        method::MUX_PROMPTS_SAVE | method::MUX_PROMPTS_DELETE if !conn.is_person() => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Err(crate::hub::person::person_required("changing saved prompts"))
-        }
+        } })()),
         method::MUX_STASH_LIST
         | method::MUX_STASH_PUSH
         | method::MUX_STASH_GET
         | method::MUX_STASH_DROP
-        | method::MUX_STASH_MOVE => {
+        | method::MUX_STASH_MOVE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // A stashed draft is the person's unsent text and chips: the person's composer only.
             if !conn.is_person() {
                 return Err(crate::hub::person::person_required("the composer's stashed drafts"));
             }
             let (m, params) = (m.to_owned(), params.clone());
-            tokio::task::spawn_blocking(move || crate::stash::handle(&m, &params))
+            crate::heap_future::spawn_blocking(move || crate::stash::handle(&m, &params))
                 .await
                 .map_err(|e| RpcError::internal(format!("the stash stopped: {e}")))?
-        }
-        method::MUX_PROMPTS_LIST | method::MUX_PROMPTS_SAVE | method::MUX_PROMPTS_DELETE => {
+        } })),
+        method::MUX_PROMPTS_LIST | method::MUX_PROMPTS_SAVE | method::MUX_PROMPTS_DELETE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let (m, params) = (m.to_owned(), params.clone());
-            tokio::task::spawn_blocking(move || crate::prompts::handle(&m, &params))
+            crate::heap_future::spawn_blocking(move || crate::prompts::handle(&m, &params))
                 .await
                 .map_err(|e| RpcError::internal(format!("saved prompts stopped: {e}")))?
-        }
-        method::MUX_TAG => {
+        } })),
+        method::MUX_TAG => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let s = hub.resolve(session_key(&params)?)?;
             let remove: Vec<String> = params
                 .get("remove")
@@ -3095,13 +3109,13 @@ async fn dispatch_method(
                 params.get("ttlSeconds").and_then(Value::as_u64),
             )?;
             Ok(hub.session_summary(&s))
-        }
-        method::MUX_DETACH_PARENT => super::lane_parent::detach(hub, &params),
+        } })()),
+        method::MUX_DETACH_PARENT => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { super::lane_parent::detach(hub, &params) })()),
         // One tag with one value, so a page relay can allow it without
         // reading tag names (`_acpmux/tag` may set any tag).
         // An `opId` runs it once (`hub/op_once.rs`): a resend after a lost reply answers the
         // first result and writes nothing, so a late resend never undoes a later unarchive.
-        method::MUX_ARCHIVE => {
+        method::MUX_ARCHIVE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             hub.op_once
                 .run(m, &params, || async {
                     let s = hub.resolve(session_key(&params)?)?;
@@ -3124,12 +3138,12 @@ async fn dispatch_method(
                     Ok(summary)
                 })
                 .await
-        }
+        } })),
         // A deleted chat back inside its grace, and the deleted chats (`hub/soft_delete.rs`).
-        method::MUX_UNDELETE => hub.undelete(session_key(&params)?),
-        method::MUX_DELETED => Ok(hub.deleted_chats()),
+        method::MUX_UNDELETE => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { hub.undelete(session_key(&params)?) })()),
+        method::MUX_DELETED => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Ok(hub.deleted_chats()) })()),
         // A true archive: the chat's log goes into one compressed file (`hub/cold_archive.rs`).
-        method::MUX_COLD_ARCHIVE => {
+        method::MUX_COLD_ARCHIVE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // Local only, as `_acpmux/retention` (`server/worktrees.rs`): it rewrites the disk.
             if conn.origin.web_class() {
                 return Err(RpcError::method_not_found(&format!(
@@ -3143,7 +3157,7 @@ async fn dispatch_method(
                 .and_then(Value::as_bool)
                 .ok_or_else(|| RpcError::invalid_params("archived must be true or false"))?;
             hub.cold_archive_request(s, archived).await
-        }
+        } })),
         // Auto mode (`auto_session/surface.rs`): the chat's own machine switches it and settles
         // its kept changes, and only for the person (`auto_gate.rs`).
         method::MUX_AUTO_SESSION_SET
@@ -3151,12 +3165,12 @@ async fn dispatch_method(
         | method::MUX_CHAT_MOVE
         | method::MUX_AUTO_SESSION_LEFTOVER
         | method::MUX_AUTO_SESSION_WAKE
-        | method::MUX_AUTO_SESSION_TRANSCRIPT => {
+        | method::MUX_AUTO_SESSION_TRANSCRIPT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // On the heap (`heap_future.rs`): this function's frame keeps one pointer for it.
             heap(|| super::auto_gate::request(hub, conn, m, &params)).await
-        }
+        } })),
         // One tag with a session as its value: never another tag (`_acpmux/tag`).
-        method::MUX_SIDE => {
+        method::MUX_SIDE => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let s = hub.resolve(session_key(&params)?)?;
             let chat = params.get("chat").and_then(Value::as_str).ok_or_else(|| {
                 RpcError::invalid_params("chat (the side chat's chat) is required")
@@ -3169,19 +3183,19 @@ async fn dispatch_method(
             // (the repo tour's task, which has no parent): never a session someone else made.
             hub.mark_side(&s, &chat, conn.created_here(&s.id))?;
             Ok(hub.session_summary(&s))
-        }
-        method::MUX_HARNESS_ENABLE => {
+        } })()),
+        method::MUX_HARNESS_ENABLE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             super::harness_enable::handle(hub, conn.origin, &params).await
-        }
-        method::MUX_HARNESS_DISABLE => {
+        } })),
+        method::MUX_HARNESS_DISABLE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             super::harness_enable::disable(hub, conn.origin, &params).await
-        }
-        name if super::agent_login::METHODS.contains(&name) => {
+        } })),
+        name if super::agent_login::METHODS.contains(&name) => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             super::agent_login::handle(hub, name, &params).await
-        }
-        name if super::harness_admin::METHODS.contains(&name) => {
+        } })),
+        name if super::harness_admin::METHODS.contains(&name) => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             heap(|| super::harness_admin::handle(hub, conn.origin, name, &params)).await
-        }
+        } })),
         method::MUX_ROUTE_LIST
         | method::MUX_ROUTE_SHOW
         | method::MUX_ROUTE_ADD
@@ -3190,7 +3204,7 @@ async fn dispatch_method(
         | method::MUX_ROUTE_RESTORE
         | method::MUX_ROUTE_TEST
         | method::MUX_ROUTE_DEFAULT_SET
-        | method::MUX_CHAT_ROUTE_SET => {
+        | method::MUX_CHAT_ROUTE_SET => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             if m == method::MUX_ROUTE_TEST && params["listModels"] == true && !conn.is_person() {
                 return Err(conn.person_only("checking a model connection"));
             }
@@ -3199,34 +3213,34 @@ async fn dispatch_method(
                 super::connections::announce_later(hub);
             }
             reply
-        }
-        name if super::account_sign_in::METHODS.contains(&name) => {
+        } })),
+        name if super::account_sign_in::METHODS.contains(&name) => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             heap(|| super::account_sign_in::handle(hub, conn, name, &params)).await
-        }
-        method::MUX_ACCOUNTS | method::MUX_ACCOUNT_SET | method::MUX_ACCOUNT_USAGE => {
+        } })),
+        method::MUX_ACCOUNTS | method::MUX_ACCOUNT_SET | method::MUX_ACCOUNT_USAGE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let reply = heap(|| super::accounts::handle(hub, conn.origin, m, &params)).await;
             if reply.is_ok() && super::connections::changes_connections(m) {
                 super::connections::announce_later(hub);
             }
             reply
-        }
-        method::MUX_CONNECTIONS_GROK_HOOK => Err(RpcError::method_not_found(m)),
-        name if super::connections::METHODS.contains(&name) => {
+        } })),
+        method::MUX_CONNECTIONS_GROK_HOOK => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Err(RpcError::method_not_found(m)) })()),
+        name if super::connections::METHODS.contains(&name) => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // A connection's token goes to the person's app, never to an agent acpmux runs: only a
             // connection that proved the person reads one (`connections::reads_token`).
             if super::connections::reads_token(name) && !conn.is_person() {
                 return Err(conn.person_only("reading a connection's token"));
             }
             heap(|| super::connections::handle(hub, conn.origin, name, &params)).await
-        }
-        method::ACP_TRUST_GET | method::ACP_TRUST_SET => {
+        } })),
+        method::ACP_TRUST_GET | method::ACP_TRUST_SET => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // Recorded here, not on a peer: only a folder that exists here (`remote_guard.rs`).
             if m == method::ACP_TRUST_SET && conn.origin != Origin::Local {
                 super::remote_guard::local_trust_folder(hub, conn.origin, &params).await?;
             }
             super::trust_gate::answer(hub, m, &params).await
-        }
-        method::MUX_SET_RULES => {
+        } })),
+        method::MUX_SET_RULES => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let s = hub.resolve(session_key(&params)?)?;
             let rules = params.get("rules").cloned().filter(|r| !r.is_null());
             if let Some(r) = &rules {
@@ -3234,8 +3248,8 @@ async fn dispatch_method(
             }
             hub.set_rules_answered(&s, rules)?;
             Ok(hub.session_summary(&s))
-        }
-        method::AGENT_SESSION_TURN_PREPARE => {
+        } })()),
+        method::AGENT_SESSION_TURN_PREPARE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             let prompt_id = params
                 .get("prompt_id")
@@ -3326,8 +3340,8 @@ async fn dispatch_method(
                     json!({"session": s.id, "turn": turn_id, "generation": generation, "attempt_id": attempt_id, "queued": queued}),
                 )
             }
-        }
-        method::AGENT_SESSION_TURN_ABANDON => {
+        } })),
+        method::AGENT_SESSION_TURN_ABANDON => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let s = hub.resolve(session_key(&params)?)?;
             let prompt_id = params
                 .get("prompt_id")
@@ -3345,10 +3359,10 @@ async fn dispatch_method(
             Ok(
                 json!({"abandoned": s.abandon_prepared(prompt_id, generation, attempt_id, &conn.id)}),
             )
-        }
+        } })()),
         method::MUX_INBOX_SUBSCRIPTION_SET
         | method::MUX_INBOX_SUBSCRIPTION_REMOVE
-        | method::MUX_INBOX_SUBSCRIPTIONS => {
+        | method::MUX_INBOX_SUBSCRIPTIONS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             // A binding belongs to the resolved recipient.  The person's connection may manage
             // it, or the recipient's own agent may manage its own threads; no other session may
@@ -3381,8 +3395,8 @@ async fn dispatch_method(
                 }
                 _ => hub.inbox_subscriptions(&s),
             }
-        }
-        method::MUX_INBOX_THREADS | method::MUX_INBOX_THREAD | method::MUX_INBOX_REPLY => {
+        } })),
+        method::MUX_INBOX_THREADS | method::MUX_INBOX_THREAD | method::MUX_INBOX_REPLY => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             // The person's, or the chat's own agent's: no other session reads or answers for it.
             // An old acpmux CLI or an agent's shell that declared no terminal is an agent's too
@@ -3412,7 +3426,7 @@ async fn dispatch_method(
                         .map_err(RpcError::invalid_params)?;
                     let before = params.get("before").and_then(Value::as_u64);
                     let hub = Arc::clone(hub);
-                    tokio::task::spawn_blocking(move || hub.search_held_inbox(&s, &needle, before))
+                    crate::heap_future::spawn_blocking(move || hub.search_held_inbox(&s, &needle, before))
                         .await
                         .map_err(|e| RpcError::internal(format!("inbox search stopped: {e}")))?
                 }
@@ -3452,8 +3466,8 @@ async fn dispatch_method(
                     hub.inbox_reply(&s, thread()?, text).await
                 }
             }
-        }
-        method::MUX_SET_TURN_CAP => {
+        } })),
+        method::MUX_SET_TURN_CAP => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let s = hub.resolve(session_key(&params)?)?;
             if let Some(value) = params.get("turnCapMs") {
                 // The person's: the app, or the local socket with no agent behind it. A
@@ -3477,8 +3491,8 @@ async fn dispatch_method(
                 "turnCapMs": meta.turn_cap_ms,
                 "effectiveTurnCapMs": crate::hub::turn_cap::turn_cap_ms(&meta),
             }))
-        }
-        method::MUX_ATTACH => {
+        } })()),
+        method::MUX_ATTACH => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             // The machine's fill, to a client that asked for it (`fill.rs`, RFD 0139).
             super::fill::follow(
@@ -3673,12 +3687,12 @@ async fn dispatch_method(
             // pass one message, and the chat then never opened (`hub::fit_reply`).
             crate::hub::fit_reply(&mut reply);
             Ok(reply)
-        }
-        method::MUX_DETACH => {
+        } })),
+        method::MUX_DETACH => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             view::detach(hub, conn, &*hub.resolve(session_key(&params)?)?);
             Ok(json!({}))
-        }
-        method::MUX_VIEW => {
+        } })()),
+        method::MUX_VIEW => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let done = view::view(hub, conn, &params)?;
             // Showing a hibernated chat wakes its agent, unless an earlier daemon hibernated it
             // (`hub/idle.rs` `wake_for`).
@@ -3693,10 +3707,10 @@ async fn dispatch_method(
                 }
             }
             Ok(done)
-        }
-        method::MUX_ROOMS => view::rooms(hub, conn, &params),
-        method::MUX_FOLLOW => view::follow(hub, conn, &params),
-        method::MUX_TYPING => {
+        } })()),
+        method::MUX_ROOMS => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { view::rooms(hub, conn, &params) })()),
+        method::MUX_FOLLOW => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { view::follow(hub, conn, &params) })()),
+        method::MUX_TYPING => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let done = view::typing(hub, conn, &params)?;
             // A person typing into a hibernated chat wakes its agent now (`hub/idle.rs`).
             if params.get("on").and_then(Value::as_bool) == Some(true)
@@ -3705,8 +3719,8 @@ async fn dispatch_method(
                 hub.wake_for(&session, super::trust_gate::for_web(conn.origin, &params), "typing");
             }
             Ok(done)
-        }
-        method::MUX_LIVE => {
+        } })()),
+        method::MUX_LIVE => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             if view::a_link(conn) {
                 return Err(crate::hub::presence::peer_unsupported());
             }
@@ -3718,61 +3732,61 @@ async fn dispatch_method(
                 Some(_) => return Err(RpcError::invalid_params("live must be a boolean")),
             }
             Ok(json!({"live": hub.presence.is_live()}))
-        }
-        method::MUX_LIVE_LIST => {
+        } })()),
+        method::MUX_LIVE_LIST => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             if view::a_link(conn) {
                 return Err(crate::hub::presence::peer_unsupported());
             }
             let people = serde_json::to_value(hub.presence.live_list()).unwrap_or_default();
             Ok(json!({"live": hub.presence.is_live(), "people": people}))
-        }
-        method::MUX_HERE_BEAT => {
+        } })()),
+        method::MUX_HERE_BEAT => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             if view::a_link(conn) {
                 return Err(crate::hub::presence::peer_unsupported());
             }
             Ok(serde_json::to_value(hub.here_beat(&params)?).unwrap_or_default())
-        }
-        method::MUX_HERE => {
+        } })()),
+        method::MUX_HERE => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             if view::a_link(conn) {
                 return Err(crate::hub::presence::peer_unsupported());
             }
             Ok(serde_json::to_value(hub.here_now(&params)?).unwrap_or_default())
-        }
-        method::MUX_SYNC_PULL => {
+        } })()),
+        method::MUX_SYNC_PULL => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             Ok(serde_json::to_value(hub.sync_pull(&params)?).unwrap_or_default())
-        }
-        method::MUX_SYNC_PUSH => {
+        } })()),
+        method::MUX_SYNC_PUSH => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // A mesh link renames only through `mesh_read.rs`'s checked path, not a merge; the
             // person's own peer daemon (its peer token) pushes their offline edits on connect.
             if view::a_link(conn) && !(conn.origin == Origin::Peer && conn.auth.peer_daemon()) {
                 return Err(crate::hub::presence::peer_unsupported());
             }
             Ok(serde_json::to_value(hub.sync_push(&params).await?).unwrap_or_default())
-        }
-        method::MUX_MARK_UNREAD => {
+        } })),
+        method::MUX_MARK_UNREAD => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let done = view::mark_unread(hub, &params)?;
             synced_mark(hub, &params, false);
             Ok(done)
-        }
-        method::MUX_MARK_READ => {
+        } })()),
+        method::MUX_MARK_READ => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let done = view::mark_read(hub, &params)?;
             synced_mark(hub, &params, true);
             Ok(done)
-        }
-        method::MUX_SEEN => view::seen(hub, &params),
-        method::MUX_PIN => {
+        } })()),
+        method::MUX_SEEN => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { view::seen(hub, &params) })()),
+        method::MUX_PIN => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let p: crate::protocol::events::PinParams = serde_json::from_value(params.clone())
                 .map_err(|e| RpcError::invalid_params(format!("_acpmux/pin: {e}")))?;
             let s = hub.resolve(&p.session_id)?;
             hub.set_pinned(&s, p.pinned)?;
             Ok(hub.session_summary(&s))
-        }
-        method::MUX_APP_REPLY => super::app_reply::check(hub, conn, &params),
-        method::MUX_HARNESS_INVENTORY_WATCH => super::inventory_watch::handle(hub, conn, &params),
+        } })()),
+        method::MUX_APP_REPLY => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { super::app_reply::check(hub, conn, &params) })()),
+        method::MUX_HARNESS_INVENTORY_WATCH => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { super::inventory_watch::handle(hub, conn, &params) })()),
         // A lending Mac counts once this answer is queued (`server/mod.rs`, `github_owner.rs`).
-        super::controls::METHOD => super::controls::handle(hub, conn, &params),
-        method::MUX_WATCH => super::list_reply::watch(hub, conn, &params).await,
-        method::MUX_EVENTS | method::MUX_ATTACHMENT => {
+        super::controls::METHOD => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { super::controls::handle(hub, conn, &params) })()),
+        method::MUX_WATCH => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::list_reply::watch(hub, conn, &params).await })),
+        method::MUX_EVENTS | method::MUX_ATTACHMENT => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             // A client reading a chat's records again lost some of its stream (a host left frames
             // out): its next chunk goes whole, a template it can rebuild from (`chunk_deltas.rs`).
             if m == method::MUX_EVENTS
@@ -3784,16 +3798,16 @@ async fn dispatch_method(
             }
             // A page reads the log from disk: off the runtime's workers (`qos::off_worker`).
             crate::qos::off_worker(|| events::handle(hub, m, &params, conn.caller()))
-        }
+        } })()),
         // A read, for whoever may read the log, as `_acpmux/attachment`.
-        method::MUX_TURN_SHOTS => {
+        method::MUX_TURN_SHOTS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             let turn = str_param(&params, "turnId")
                 .ok_or_else(|| RpcError::invalid_params("turnId is required"))?;
             Ok(crate::hub::turn_shots::turn_shots(&s.id, turn).await)
-        }
+        } })),
         // A read, for whoever may read the log; `look` captures the page now (the `look` tool).
-        method::MUX_TURN_FRAMES => {
+        method::MUX_TURN_FRAMES => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // A `cmux live` loop's build is in place (`acpmux frame @ --built SOURCE --tree PATH`):
             // a frame in the loop's chat and each chat that worked in its tree. A loop started from
             // a plain terminal names no chat, only its tree.
@@ -3815,27 +3829,27 @@ async fn dispatch_method(
                 return Ok(crate::hub::turn_frames::look(&s.id).await);
             }
             Ok(crate::hub::turn_frames::turn_frames(&s.id, &params).await)
-        }
+        } })),
         // The person's own click on a wrap-up card (`customize_run.rs`): an allowlisted
         // `cmux customize` argv, no shell. Never offered to a read-only connection. Only the
         // person runs it: a connection that proved it is the person, or this host's app pane,
         // whose host admits it only with a click's gesture ticket (`gesture_rules`, policy.json).
         // An agent, a peer or a remote writable client never starts a build here.
-        method::MUX_CUSTOMIZE_RUN => {
+        method::MUX_CUSTOMIZE_RUN => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             if !person_asks(conn) {
                 return Err(conn.person_only("running cmux customize"));
             }
             crate::customize_run::run(&params).await.map_err(RpcError::invalid_params)
-        }
+        } })),
         // `acpmux last`'s pages in one reply, or the chat's reply slot (`requests/last.rs`).
-        method::MUX_LAST | method::MUX_LAST_REPLIES => last::handle(hub, m, &params, conn.caller()),
+        method::MUX_LAST | method::MUX_LAST_REPLIES => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { last::handle(hub, m, &params, conn.caller()) })()),
         // A read, for whoever may read the log, as `_acpmux/events` (`hub/queue_text.rs`).
-        method::MUX_QUEUE_TEXT => Box::pin(queue_text(hub, &params)).await,
-        method::MUX_ROWS => Box::pin(rows(hub, conn, &params)).await,
+        method::MUX_QUEUE_TEXT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { Box::pin(queue_text(hub, &params)).await })),
+        method::MUX_ROWS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { Box::pin(rows(hub, conn, &params)).await })),
         method::MUX_MAIL_SEND
         | method::MUX_MAIL_READ
         | method::MUX_MAIL_WAIT
-        | method::MUX_MAIL_ACK => mailbox::handle(hub, conn, m, &params).await,
+        | method::MUX_MAIL_ACK => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { mailbox::handle(hub, conn, m, &params).await })),
         method::MUX_TEAM_SEND
         | method::MUX_TEAM_INBOX
         | method::MUX_TEAM_READ
@@ -3846,8 +3860,8 @@ async fn dispatch_method(
         | method::MUX_TEAM_SESSION_INFO
         | method::MUX_TEAM_CUSTOMIZATION
         | method::MUX_TEAM_CUSTOMIZE
-        | method::MUX_TEAM_HANDOFF => super::team::handle(hub, conn, m, &params).await,
-        method::MUX_REGISTER => {
+        | method::MUX_TEAM_HANDOFF => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::team::handle(hub, conn, m, &params).await })),
+        method::MUX_REGISTER => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // Only a process of this machine, by the pid the kernel gave at accept: the session
             // registered is the one that process runs under, never one it names.
             let pid = match (conn.origin, conn.socket_peer) {
@@ -3860,8 +3874,8 @@ async fn dispatch_method(
                 }
             };
             hub.register_request(pid, &params).await
-        }
-        method::MUX_INBOX_RELAY => {
+        } })),
+        method::MUX_INBOX_RELAY => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // As register: the session served is the one the kernel's pid runs under.
             let pid = match (conn.origin, conn.socket_peer) {
                 (super::Origin::Local, crate::sender_harness::SocketPeer::Pid(pid)) => pid,
@@ -3874,8 +3888,8 @@ async fn dispatch_method(
             };
             let home = hub.harness_homes().claude;
             crate::claude_inbox_relay::poll(pid, home, &params, conn.ended.subscribe()).await
-        }
-        method::MUX_SUCCEED => {
+        } })),
+        method::MUX_SUCCEED => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let s = hub.resolve(session_key(&params)?)?;
             let names: Vec<String> = params
                 .get("names")
@@ -3883,8 +3897,8 @@ async fn dispatch_method(
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                 .unwrap_or_default();
             hub.succeed(&s, &names)
-        }
-        method::MUX_ROLE => {
+        } })()),
+        method::MUX_ROLE => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let op = params.get("op").and_then(Value::as_str).unwrap_or("ls");
             if op == "ls" {
                 return Ok(hub.roles_list());
@@ -3898,16 +3912,16 @@ async fn dispatch_method(
                     "op {other:?}: give claim, release or ls"
                 ))),
             }
-        }
+        } })()),
         // An `opId` runs it once, as `_acpmux/archive` (`hub/op_once.rs`).
-        method::MUX_RENAME => hub.op_once.run(m, &params, || rename(hub, &params)).await,
-        method::MUX_KEEP => {
+        method::MUX_RENAME => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { hub.op_once.run(m, &params, || rename(hub, &params)).await })),
+        method::MUX_KEEP => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let id = str_param(&params, "sessionId")
                 .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
             super::ephemeral::keep(conn, id)?;
             Ok(json!({"sessionId": id, "ephemeral": false}))
-        }
-        method::MUX_KILL => {
+        } })()),
+        method::MUX_KILL => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // Cancel on a fork still being made, or made and not yet answered: its request's
             // token names it (`hub/fork_cancel.rs`).
             if params.get("cancelFork").and_then(Value::as_bool) == Some(true)
@@ -3934,30 +3948,30 @@ async fn dispatch_method(
             }
             heap(|| hub.stop_why(&s, purge, condition, why)).await?;
             Ok(json!({"sessionId": s.id, "purged": purge}))
-        }
+        } })),
         // Hibernate an idle session now, or start a hibernated one's agent now (`hub/pause.rs`).
-        method::MUX_PAUSE => {
+        method::MUX_PAUSE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             heap(|| hub.pause(&s)).await
-        }
-        method::MUX_WAKE => {
+        } })),
+        method::MUX_WAKE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             heap(|| hub.wake(&s)).await
-        }
+        } })),
         // Hold a chat, or release it; set or read the fleet hold (`hub/session_hold.rs`).
-        method::MUX_SESSION_HOLD => {
+        method::MUX_SESSION_HOLD => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             let held = params.get("held").and_then(Value::as_bool).unwrap_or(true);
             heap(|| hub.set_session_hold(&s, held)).await
-        }
-        method::MUX_FLEET_HOLD => hub.set_fleet_hold(&params),
-        method::MUX_WATCH_TAKE_OVER => {
+        } })),
+        method::MUX_FLEET_HOLD => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { hub.set_fleet_hold(&params) })()),
+        method::MUX_WATCH_TAKE_OVER => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             super::chats::watch_take_over(hub, &params, conn.origin).await
-        }
-        method::MUX_RELEASE_TO_WATCH => {
+        } })),
+        method::MUX_RELEASE_TO_WATCH => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             super::chats::release_to_watch(hub, &params, conn.origin, conn.socket_peer).await
-        }
-        method::MUX_QUEUE_EDIT => {
+        } })),
+        method::MUX_QUEUE_EDIT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             // The queue a restart rebuilds from the logs.
             hub.session_log(&s).await;
@@ -3975,19 +3989,19 @@ async fn dispatch_method(
             let device = super::remote_guard::sending_device(conn, &params);
             let gated = super::trust_gate::gated(conn.origin, &params);
             hub.queue_edit(&s, &params, control, gated, device.as_deref()).await
-        }
-        m if queued::handles(m) => queued::handle(hub, conn, m, &params).await,
-        method::MUX_SEND_HOP => heap(|| super::send_hop::serve(hub, conn, &params)).await,
-        method::MUX_SEND_QUEUE | method::MUX_SEND_STATUS => {
+        } })),
+        m if queued::handles(m) => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { queued::handle(hub, conn, m, &params).await })),
+        method::MUX_SEND_HOP => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { heap(|| super::send_hop::serve(hub, conn, &params)).await })),
+        method::MUX_SEND_QUEUE | method::MUX_SEND_STATUS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             heap(|| super::outbox::handle(hub, conn, m, &params)).await
-        }
-        method::MUX_SESSION_AUTH => heap(|| super::session_auth::handle(hub, conn, params)).await,
+        } })),
+        method::MUX_SESSION_AUTH => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { heap(|| super::session_auth::handle(hub, conn, params)).await })),
         method::MUX_PROMPT_WITHDRAW
         | method::MUX_AGENT_PAIR_RESUME
         | method::MUX_AGENT_HOLD
         | method::MUX_RETRY
-        | method::MUX_INBOX_DIGEST => super::agent_messages::handle(hub, conn, m, &params).await,
-        method::MUX_PERMISSION_GROUPS => {
+        | method::MUX_INBOX_DIGEST => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::agent_messages::handle(hub, conn, m, &params).await })),
+        method::MUX_PERMISSION_GROUPS => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let s = hub.resolve(session_key(&params)?)?;
             let mut list = hub.permission_groups(&s, &params)?;
             // Only the person allows a group (`hub/person.rs`): a reader that
@@ -3999,19 +4013,19 @@ async fn dispatch_method(
                 list["macAllowOnce"] = json!(true);
             }
             Ok(list)
-        }
-        method::MUX_PERMISSION_GROUP_RESPOND => {
+        } })()),
+        method::MUX_PERMISSION_GROUP_RESPOND => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             let control = super::remote_guard::control_of(conn.origin, conn.auth, &params);
             let device = super::remote_guard::sending_device(conn, &params);
             hub.respond_permission_group(&s, params, control, conn.is_person(), device.as_deref())
                 .await
-        }
-        method::MUX_PERMISSION_CHAT_REVOKE => {
+        } })),
+        method::MUX_PERMISSION_CHAT_REVOKE => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let s = hub.resolve(session_key(&params)?)?;
             Ok(hub.revoke_permission_chat(&s))
-        }
-        method::MUX_PERMISSION_RESPOND => {
+        } })()),
+        method::MUX_PERMISSION_RESPOND => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let s = hub.resolve(session_key(&params)?)?;
             let pid = str_param(&params, "permissionId")
                 .ok_or_else(|| RpcError::invalid_params("permissionId is required"))?;
@@ -4069,8 +4083,8 @@ async fn dispatch_method(
             )
             .await?;
             Ok(checkpoint.map_or_else(|| json!({}), |c| json!({"forkCheckpoint": c})))
-        }
-        method::MUX_SET_POLICY => {
+        } })),
+        method::MUX_SET_POLICY => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // The chat a proved raise was checked for (`hub/person/policy_grant.rs`).
             let s = resolved_session(hub, resolved.as_ref(), &params)?;
             let policy: PermissionPolicy = str_param(&params, "policy")
@@ -4081,16 +4095,16 @@ async fn dispatch_method(
             crate::hub::restricted::refuse_widening(&s.meta(), policy)?;
             heap(|| hub.set_policy_unless_moving(&s, policy)).await?;
             Ok(hub.session_summary(&s))
-        }
-        method::MUX_EXPORT => {
+        } })),
+        method::MUX_EXPORT => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { {
             let s = hub.resolve(session_key(&params)?)?;
             let dest = str_param(&params, "dest")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| crate::config::home().join("bundles"));
             let path = hub.export(&s, &dest).map_err(|e| RpcError::internal(e.to_string()))?;
             Ok(json!({"path": path}))
-        }
-        method::MUX_IMPORT => {
+        } })()),
+        method::MUX_IMPORT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let path = str_param(&params, "path")
                 .map(PathBuf::from)
                 .ok_or_else(|| RpcError::invalid_params("path is required"))?;
@@ -4098,30 +4112,30 @@ async fn dispatch_method(
             let s = heap(|| hub.import(&path, name)).await?;
             attach(hub, conn, &s.id);
             Ok(hub.session_summary(&s))
-        }
+        } })),
         // A file dropped into one of this daemon's chats; a peer's went there (`peer_forward.rs`).
-        method::MUX_FILE_PUT => crate::hub::file_uploads::handle(hub, params).await,
-        method::MUX_FILE_PUT_BEGIN => crate::hub::file_uploads::handle_begin(hub, params).await,
-        method::MUX_FILE_PUT_CHUNK => crate::hub::file_uploads::handle_chunk(hub, params).await,
-        method::MUX_FILE_PUT_FINISH => crate::hub::file_uploads::handle_finish(hub, params).await,
-        method::MUX_FILE_PUT_CANCEL => crate::hub::file_uploads::handle_cancel(hub, params).await,
-        method::MUX_FILE_PUT_STATUS => crate::hub::file_uploads::handle_status(hub, params).await,
-        method::MUX_UPLOADS_KEEP => crate::hub::file_uploads::handle_keep(hub, params).await,
+        method::MUX_FILE_PUT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { crate::hub::file_uploads::handle(hub, params).await })),
+        method::MUX_FILE_PUT_BEGIN => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { crate::hub::file_uploads::handle_begin(hub, params).await })),
+        method::MUX_FILE_PUT_CHUNK => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { crate::hub::file_uploads::handle_chunk(hub, params).await })),
+        method::MUX_FILE_PUT_FINISH => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { crate::hub::file_uploads::handle_finish(hub, params).await })),
+        method::MUX_FILE_PUT_CANCEL => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { crate::hub::file_uploads::handle_cancel(hub, params).await })),
+        method::MUX_FILE_PUT_STATUS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { crate::hub::file_uploads::handle_status(hub, params).await })),
+        method::MUX_UPLOADS_KEEP => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { crate::hub::file_uploads::handle_keep(hub, params).await })),
         // Every Claude workflow of this daemon's chats.
-        method::MUX_WORKFLOWS => crate::hub::workflow_index::handle(hub, &params),
+        method::MUX_WORKFLOWS => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { crate::hub::workflow_index::handle(hub, &params) })()),
         // A chat's media, from this connection's handles; a peer's chat went there.
-        method::MUX_MEDIA_OPEN | method::MUX_MEDIA_RANGE => {
+        method::MUX_MEDIA_OPEN | method::MUX_MEDIA_RANGE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             crate::hub::media_read::handle(hub, &conn.media, m, &params).await
-        }
+        } })),
         // A chat's subagents, running and lately ended, from its subagent tree.
-        method::MUX_SUBAGENT_LIST => crate::hub::subagent_list::handle(hub, &params),
+        method::MUX_SUBAGENT_LIST => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { crate::hub::subagent_list::handle(hub, &params) })()),
         // A subagent's transcript, read from the files Claude Code writes for the chat.
-        method::MUX_SUBAGENT_TRANSCRIPT => {
+        method::MUX_SUBAGENT_TRANSCRIPT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             heap(|| crate::hub::subagent_transcript::handle(hub, &params)).await
-        }
+        } })),
         // A chat's older turns, read from its Claude Code transcript (`hub/native_history.rs`).
-        method::MUX_NATIVE_HISTORY => crate::hub::native_history::handle(hub, &params).await,
-        method::MUX_SHUTDOWN => {
+        method::MUX_NATIVE_HISTORY => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { crate::hub::native_history::handle(hub, &params).await })),
+        method::MUX_SHUTDOWN => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: handler");
             // Stopping the daemon ends what runs at the VM boundary too: the owner's call only
             // (`hub/vm_boundary.rs`).
@@ -4213,7 +4227,7 @@ async fn dispatch_method(
                         .get(crate::daemon::listener_handover::PARAM_CONNS)
                         .and_then(Value::as_bool)
                         == Some(true);
-                    match tokio::task::spawn_blocking(move || {
+                    match crate::heap_future::spawn_blocking(move || {
                         crate::daemon::listener_handover::hand(&home, &side, asker, conns)
                     })
                     .await
@@ -4293,29 +4307,28 @@ async fn dispatch_method(
                     "listenersHanded": handed,
                 }))
             }
-        }
-        method::MUX_HANDOFF_PREPARE => {
+        } })),
+        method::MUX_HANDOFF_PREPARE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             heap(|| hub.handoff_prepare(&params, conn.origin.web_class())).await
-        }
-        method::MUX_HANDOFF_GET => hub.handoff_get(&params),
-        method::MUX_HANDOFF_DRAFT => hub.handoff_draft(&params).await,
-        method::MUX_HANDOFF_START => {
+        } })),
+        method::MUX_HANDOFF_GET => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { hub.handoff_get(&params) })()),
+        method::MUX_HANDOFF_DRAFT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { hub.handoff_draft(&params).await })),
+        method::MUX_HANDOFF_START => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let control = super::remote_guard::control_of(conn.origin, conn.auth, &params);
             // Its first prompt is the person's only by the same proof as a prompt's.
             let sender = (!person_admitted(conn, &params))
                 .then(|| crate::prompt_provenance::HandoffSender { transport: transport_of(conn) });
             hub.handoff_start(&params, control, sender).await
-        }
-        method::MUX_HANDOFF_DISCARD => heap(|| hub.handoff_discard(&params)).await,
+        } })),
+        method::MUX_HANDOFF_DISCARD => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { heap(|| hub.handoff_discard(&params)).await })),
         // A session move's wait handoff (`bg_rearm.rs`): the person's, here or from a peer.
-        method::MUX_BG_REARM => super::bg_rearm::handle(hub, conn, &params).await,
+        method::MUX_BG_REARM => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { super::bg_rearm::handle(hub, conn, &params).await })),
         // Anything else that names a session goes to the agent untouched, from the unix
         // socket (the app: only a subagent stop); it may spawn or read (`remote_guard.rs`).
-        other => {
+        other => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             // A method with its own file (`methods/mod.rs`) before the harness gets it.
-            if let Some(reply) = heap(|| super::methods::dispatch(hub, conn, other, &params)).await
-            {
-                return reply;
+            if let Some(fut) = super::methods::dispatch(hub, conn, other, &params) {
+                return fut.await;
             }
             let key = session_key(&params).map_err(|_| match other {
                 method::MUX_SUBAGENT_STOP | method::MUX_STEER_WITHDRAW | method::MUX_STEP_NOW => {
@@ -4331,7 +4344,7 @@ async fn dispatch_method(
             let s = hub.resolve(key)?;
             crate::hub::person::harness_forward_check(conn.is_person(), other)?;
             heap(|| hub.forward(&s, other, params)).await
-        }
+        } })),
     }
 }
 

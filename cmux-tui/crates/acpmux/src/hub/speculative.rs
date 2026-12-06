@@ -163,7 +163,7 @@ impl Hub {
             }
             let t = std::time::Instant::now();
             let kept =
-                tokio::task::spawn_blocking(move || spec_exec::prerun(&cwd, &command, BOUND))
+                crate::heap_future::spawn_blocking(move || spec_exec::prerun(&cwd, &command, BOUND))
                     .await
                     .ok()
                     .flatten();

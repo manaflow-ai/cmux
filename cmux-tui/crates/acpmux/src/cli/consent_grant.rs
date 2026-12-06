@@ -598,7 +598,7 @@ pub fn ask_key(grant: &Grant) -> Option<Vec<u8>> {
     grant.public_key.clone().filter(|key| grantor_id(key) == grant.grantor && signed_by(grant, key))
 }
 
-pub(crate) fn signed_by(grant: &Grant, key: &[u8]) -> bool {
+pub fn signed_by(grant: &Grant, key: &[u8]) -> bool {
     ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_FIXED, key)
         .verify(&grant.message(), &grant.signature)
         .is_ok()
@@ -610,7 +610,7 @@ pub(crate) fn signed_by(grant: &Grant, key: &[u8]) -> bool {
 /// unpinned grant whose key checks out leaves a pending ask. `from` names the machine that carried
 /// it (a host the hub lists).
 #[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))] // the carrier's consent service
-pub(crate) fn apply(
+pub fn apply(
     authority: &Authority,
     value: &Value,
     target: &Target,
@@ -778,7 +778,7 @@ struct MachineGrants {
 /// The person's own setting of `surface` here. A file an older build wrote (no source) holds it
 /// as the value itself: granted there was the person's own On. Its none is never set, not an
 /// Off, so the person's own machines are still let in (`machine_record::joined_consent_allows`).
-pub(crate) fn local_of(consent: &super::cloud_join::Consent, surface: &str) -> Option<bool> {
+pub fn local_of(consent: &super::cloud_join::Consent, surface: &str) -> Option<bool> {
     let (local, source, state, by) = if surface == "control" {
         (
             consent.control_local,
@@ -810,7 +810,7 @@ fn read_policy(root: &Path) -> Option<(Grant, u64)> {
 
 /// The account policy kept here for `account`, whole, as a peer verifies it.
 #[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))] // the carrier's consent service
-pub(crate) fn policy_grant(root: &Path, account: Option<&str>) -> Option<Value> {
+pub fn policy_grant(root: &Path, account: Option<&str>) -> Option<Value> {
     let kept: Value = read_json_opt(&root.join(POLICY))?;
     let grant = kept.get("grant")?;
     let parsed = parse(grant).ok()?;
@@ -832,7 +832,7 @@ fn replaces(kept: Option<&Grant>, grant: &Grant) -> bool {
 /// Whether an account policy a peer handed (`op: "policy"`) would replace the one kept here for
 /// `account`: the collection applies only those, so it never logs the same stale policy again.
 #[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))] // the carrier's consent service
-pub(crate) fn policy_replaces(authority: &Authority, account: &str, handed: &Value) -> bool {
+pub fn policy_replaces(authority: &Authority, account: &str, handed: &Value) -> bool {
     let Ok(handed) = parse(handed) else { return false };
     let kept = read_policy(authority.root()).filter(|(kept, _)| kept.account == account);
     handed.account_wide() && replaces(kept.as_ref().map(|(kept, _)| kept), &handed)
@@ -840,7 +840,7 @@ pub(crate) fn policy_replaces(authority: &Authority, account: &str, handed: &Val
 
 /// When the account policy kept here for `account` was issued (the tests read it).
 #[cfg(test)]
-pub(crate) fn policy_issued_at(authority: &Authority, account: &str) -> Option<u64> {
+pub fn policy_issued_at(authority: &Authority, account: &str) -> Option<u64> {
     read_policy(authority.root())
         .filter(|(grant, _)| grant.account == account)
         .map(|(grant, _)| grant.issued_at)
@@ -850,7 +850,7 @@ pub(crate) fn policy_issued_at(authority: &Authority, account: &str) -> Option<u
 /// (`*Local`, which wins), else the newer of this machine's record and the account policy (a
 /// record wins a tie), else none; with each one's source and, while a grant turns it on, who
 /// granted it. With `account`, only grants for it count. The caller holds the lock.
-pub(crate) fn recompute(
+pub fn recompute(
     root: &Path,
     consent: &mut super::cloud_join::Consent,
     account: Option<&str>,
@@ -914,7 +914,7 @@ pub(crate) fn recompute(
 
 /// Logs a local consent change (`machine_consent_set`), `by: "local"`: on, off, or cleared
 /// (None, event `default`). The caller holds the lock.
-pub(crate) fn log_local(authority: &Authority, surface: &str, local: Option<bool>) -> Result<()> {
+pub fn log_local(authority: &Authority, surface: &str, local: Option<bool>) -> Result<()> {
     let what = match local {
         Some(true) => "grant",
         Some(false) => "revoke",
@@ -928,7 +928,7 @@ pub(crate) fn log_local(authority: &Authority, surface: &str, local: Option<bool
 /// Opens this machine's enrollment window at `now`: for [`ENROLL_WINDOW_MS`] its own app key is
 /// pinned with no prompt ([`pin_enrolled`]). Only a step the person takes here opens it: a
 /// sign-in (a join or a follow), a join line, Refresh trusted Macs.
-pub(crate) fn open_window(authority: &Authority, now: u64) -> Result<()> {
+pub fn open_window(authority: &Authority, now: u64) -> Result<()> {
     authority.prepare()?;
     let _lock = lock_waiting(authority)?;
     let until = now.saturating_add(ENROLL_WINDOW_MS);
@@ -937,7 +937,7 @@ pub(crate) fn open_window(authority: &Authority, now: u64) -> Result<()> {
 
 /// Whether the enrollment window is open at `now`.
 #[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))] // the carrier's consent service
-pub(crate) fn window_open(authority: &Authority, now: u64) -> bool {
+pub fn window_open(authority: &Authority, now: u64) -> bool {
     read_json_opt::<Value>(&authority.root().join(WINDOW))
         .and_then(|window| Some((window.get("opened")?.as_u64()?, window.get("until")?.as_u64()?)))
         .is_some_and(|(opened, until)| opened <= now && now <= until)
@@ -949,7 +949,7 @@ pub(crate) fn window_open(authority: &Authority, now: u64) -> bool {
 /// for the same key. Never call it with a key another machine reported: those become asks
 /// ([`note_reported`]).
 #[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))] // the carrier's consent service
-pub(crate) fn pin_enrolled(
+pub fn pin_enrolled(
     authority: &Authority,
     key: &[u8],
     name: &str,
@@ -1000,7 +1000,7 @@ pub(crate) fn pin_enrolled(
 /// yet. Never a pin: a peer's daemon, or anything running as it, can report any key. The id
 /// asked for, if one was.
 #[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))] // the carrier's consent service
-pub(crate) fn note_reported(
+pub fn note_reported(
     authority: &Authority,
     status: &Value,
     host: &str,
@@ -1064,7 +1064,7 @@ pub fn own_account_grant(value: &Value, own: Option<&OwnGrantor>) -> Result<Gran
 
 /// Why a trust change was not made.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum TrustError {
+pub enum TrustError {
     /// The request does not match a pending ask, or no room is left: the caller's to fix.
     Invalid(String),
     Store,
@@ -1075,7 +1075,7 @@ pub(crate) enum TrustError {
 /// account policy it signed (`consent.json` is written again, so the next circuit is refused
 /// unless something else holds) and dismisses its asks. The caller proved the person on a local
 /// connection.
-pub(crate) fn trust(
+pub fn trust(
     authority: &Authority,
     id: &str,
     trusted: bool,
@@ -1212,7 +1212,7 @@ pub struct Viewer {
 /// (`account`), the viewer's hub user (when given) is that account, and the effective consent for
 /// the surface is on, from the person's setting here, this machine's grant or the account policy.
 /// An allowed answer logs `auto_allow`, once per viewer and surface in [`AUTO_ALLOW_LOG_MS`].
-pub(crate) fn screen_auto(
+pub fn screen_auto(
     authority: &Authority,
     account: Option<&str>,
     surface: &str,
@@ -1263,7 +1263,7 @@ pub(crate) fn screen_auto(
 /// What `machine_consent_get` adds for `account`, this machine's account now: the grantors
 /// pinned for it, the pending ask made for it, the last lines of the log, the account policy,
 /// the effective consent and its sources, and this machine's own app key (`own`) with its words.
-pub(crate) fn status_fields(
+pub fn status_fields(
     authority: &Authority,
     account: Option<&str>,
     own: Option<&OwnGrantor>,
@@ -1314,7 +1314,7 @@ fn grantor_fields(authority: &Authority, account: Option<&str>) -> Map<String, V
 }
 
 /// `acpmux host grantors list`: every pin, whichever account it was made for, and the ask.
-pub(crate) fn list(authority: &Authority) -> Value {
+pub fn list(authority: &Authority) -> Value {
     let root = authority.root();
     let grantors: Grantors = read_json(&root.join(GRANTORS));
     let pins: Vec<Value> = grantors
@@ -1348,7 +1348,7 @@ fn grantor_lines(root: &Path, grantor: Option<&str>) -> Vec<Value> {
 /// The carrier's `status` answer for `target`, and whether `grantor` (the asking Mac's id) is
 /// pinned here for this machine's account.
 #[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))] // the carrier's consent service
-pub(crate) fn remote_status(
+pub fn remote_status(
     authority: &Authority,
     target: &Target,
     grantor: Option<&str>,
@@ -1385,7 +1385,7 @@ pub(crate) fn remote_status(
 /// `{"op":"policy"}`) from the machine the hub book lists as `from`, and its answer. `policy`
 /// answers the account policy kept here, whole, which the asker verifies itself.
 #[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))] // the carrier's consent service
-pub(crate) fn handle_request(
+pub fn handle_request(
     authority: &Authority,
     target: &Target,
     from: Option<&str>,
@@ -1422,7 +1422,7 @@ pub(crate) fn handle_request(
 }
 
 /// The last `count` log lines, oldest first.
-pub(crate) fn log_lines(root: &Path, count: usize) -> Vec<Value> {
+pub fn log_lines(root: &Path, count: usize) -> Vec<Value> {
     let text = read_text(&root.join(LOG));
     let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
     let skip = lines.len().saturating_sub(count);
@@ -1498,7 +1498,7 @@ fn bounded(text: &str) -> String {
 }
 
 /// The authority's lock, waiting up to about half a second for another change to finish.
-pub(crate) fn lock_waiting(authority: &Authority) -> Result<HeldLock> {
+pub fn lock_waiting(authority: &Authority) -> Result<HeldLock> {
     for _ in 0..25 {
         if let Ok(lock) = authority.lock() {
             return Ok(lock);
@@ -1552,7 +1552,7 @@ fn node_key_bytes(text: &str) -> bool {
 }
 
 /// Lowercase hex as bytes.
-pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
+pub fn unhex(text: &str) -> Option<Vec<u8>> {
     let digit = |b: u8| match b {
         b'0'..=b'9' => Some(b.wrapping_sub(b'0')),
         b'a'..=b'f' => Some(b.wrapping_sub(b'a').wrapping_add(10)),
@@ -1569,45 +1569,6 @@ pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
             _ => None,
         })
         .collect()
-}
-
-/// `acpmux machine grantors list|rm ID`: the account's pins, read or narrowed in place. No command
-/// adds a pin: only the person in the cmux app here does.
-pub(crate) fn run_grantors(cmd: super::command_host::GrantorsCmd, json_out: bool) -> Result<()> {
-    use super::command_host::GrantorsCmd;
-    let authority = super::cloud_join::authority()?;
-    let value = match cmd {
-        GrantorsCmd::List => list(&authority),
-        GrantorsCmd::Rm { id } => {
-            let account = super::cloud_join::machine_user_id();
-            let now = crate::store::now_ms();
-            trust(&authority, &id, false, account.as_deref(), now).map_err(|error| match error {
-                TrustError::Invalid(message) => anyhow::anyhow!(message),
-                TrustError::Store => anyhow::anyhow!("this machine's consent store is unavailable"),
-            })?
-        }
-    };
-    if json_out {
-        super::output::print_json(&value);
-        return Ok(());
-    }
-    if let Some(pins) = value.get("grantors").and_then(Value::as_array) {
-        if pins.is_empty() {
-            println!("no Mac may switch Control and Screen here");
-        }
-        for pin in pins {
-            let text = |key: &str| pin.get(key).and_then(Value::as_str).unwrap_or_default();
-            let words = pin.get("words").map(Value::to_string).unwrap_or_default();
-            println!("{}  {}  {}  {words}", text("id"), text("name"), text("account"));
-        }
-        for ask in value.get("grantorAsks").and_then(Value::as_array).into_iter().flatten() {
-            println!("pending ask (answer it in the cmux app here): {ask}");
-        }
-    } else {
-        let unpinned = value.get("unpinned").and_then(Value::as_bool) == Some(true);
-        println!("{}", if unpinned { "removed" } else { "no such Mac was trusted" });
-    }
-    Ok(())
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

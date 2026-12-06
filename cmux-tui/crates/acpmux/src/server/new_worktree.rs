@@ -44,7 +44,7 @@ pub(super) async fn ensure(
     let folder = cwd.clone().filter(|c| c.is_absolute() && c.is_dir()).ok_or_else(|| {
         RpcError::invalid_params("a worktree needs cwd: an absolute folder of the repository")
     })?;
-    let ensured = tokio::task::spawn_blocking(move || {
+    let ensured = crate::heap_future::spawn_blocking(move || {
         crate::subsession_worktree::ensure_worktree(&folder, &name, base.as_deref())
     })
     .await

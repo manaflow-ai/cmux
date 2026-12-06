@@ -196,6 +196,7 @@ ring.workspace = true
 # neither `acpmux` nor `cmux-tui-lib` (only `windows-thin-exe` / `hotpatch`
 # compile it in directly).
 acpmux = { path = "../acpmux", default-features = false }
+acpmux-cli = { path = "../acpmux-cli", default-features = false }
 acpmux-build-id = { path = "../acpmux-build-id", optional = true }
 # acpmux's terminal UI, its own crate (acpmux is headless): main installs it at start, so
 # `cmux acp attach` (the app's chat-in-a-terminal-tab, `acp.rs` `chat_tab_command`) and the
@@ -239,6 +240,7 @@ cmux-cloud-phone-acp.workspace = true
 # The app's acpmux is this binary (bin/acpmux aliases bin/cmux), so it carries acpmux's shipping
 # hub carrier here (scripts/ci/acpmux-build-features.sh); cmux-remote is below already.
 acpmux = { path = "../acpmux", default-features = false, features = ["hub-carrier"] }
+acpmux-cli = { path = "../acpmux-cli", default-features = false, features = ["hub-carrier"] }
 cmux-app-host = { workspace = true, features = ["engine"] }
 # `cmux carrier dial --service desktop`: the desktop's datagram link (carrier/rd_link.rs).
 cmux-rd-link = { path = "../cmux-rd-link", features = ["net"] }

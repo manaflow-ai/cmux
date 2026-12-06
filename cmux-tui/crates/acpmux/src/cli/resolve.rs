@@ -11,17 +11,17 @@ use crate::rpc::method;
 
 /// Resolve a lifecycle operation once, before sending it to the owning daemon. A name is
 /// only a lookup key; every subsequent request carries the stable id and its peer route.
-pub(crate) async fn control_id(client: &crate::client::Client, key: &str) -> Result<String> {
+pub async fn control_id(client: &crate::client::Client, key: &str) -> Result<String> {
     let (id, _) = control_route(client, key).await?;
     Ok(id)
 }
 
 /// The stable id from this daemon’s own or mirrored list, and whether its row is current.
-pub(crate) async fn control_route(
+pub async fn control_route(
     client: &crate::client::Client,
     key: &str,
 ) -> Result<(String, bool)> {
-    let query = crate::cli::orchestrate::expand_session_key(key)?;
+    let query = crate::cli::session_key::expand_session_key(key)?;
     let reply =
         client.request(method::MUX_RESOLVE, json!({"query": query})).await.map_err(|e| {
             if e.downcast_ref::<crate::client::DaemonError>().is_some_and(|e| e.0.code == -32002) {
@@ -87,7 +87,7 @@ fn ambiguous(query: &str, many: &[&Value]) -> AppError {
 
 /// The command line to run for each choice of a `session_ambiguous` refusal: this one, with
 /// the ambiguous key swapped for the choice.
-pub(crate) fn choice_commands(args: &[String], data: &Value) -> Vec<String> {
+pub fn choice_commands(args: &[String], data: &Value) -> Vec<String> {
     let Some(key) = data["session"].as_str() else { return Vec::new() };
     // The session argument: the one argument that is the key, or, when an option's value is the
     // key too (`--from review review`), the one no option precedes.
@@ -125,10 +125,10 @@ pub(crate) fn choice_commands(args: &[String], data: &Value) -> Vec<String> {
         .collect()
 }
 
-pub(crate) use crate::session_identity::routed_id;
+pub use crate::session_identity::routed_id;
 
 pub async fn run(query: String, json_out: bool) -> Result<()> {
-    let query = crate::cli::orchestrate::expand_session_key(&query)?;
+    let query = crate::cli::session_key::expand_session_key(&query)?;
     let client = crate::daemon::connect(true).await?;
     let reply = client.request(method::MUX_RESOLVE, json!({"query": query})).await?;
     if json_out {

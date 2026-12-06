@@ -248,7 +248,7 @@ pub fn is_acpmux_own(argv: &[String]) -> bool {
         || is_daemon_run(argv)
 }
 
-pub(crate) use super::is_daemon_run;
+pub use super::is_daemon_run;
 
 /// The held pipes' host (`hub_carrier_pipe_host.rs`).
 fn is_pipe_host(arg: &str) -> bool {
@@ -294,7 +294,7 @@ fn same_home(home: Option<&str>) -> bool {
 }
 
 /// The pid `<acpmux home>/daemon.pid` names.
-pub(crate) fn daemon_pid() -> Option<u32> {
+pub fn daemon_pid() -> Option<u32> {
     std::fs::read_to_string(crate::config::home().join("daemon.pid")).ok()?.trim().parse().ok()
 }
 
@@ -307,11 +307,11 @@ pub struct Owned {
     pub argv: Option<Vec<String>>,
 }
 
-pub(crate) fn caller_session() -> Option<String> {
+pub fn caller_session() -> Option<String> {
     std::env::var(SESSION_ID).ok().filter(|v| !v.is_empty())
 }
 
-pub(crate) fn own(proc: &tree::Started, table: &[tree::Started], caller: Option<&str>) -> Owned {
+pub fn own(proc: &tree::Started, table: &[tree::Started], caller: Option<&str>) -> Owned {
     let argv = tree::argv(proc.pid);
     let marks = tree::environ(proc.pid).map(|env| Marks::from_env(&env));
     // acpmux's own processes first: a daemon a chat's shell started carries that chat's marks
@@ -374,7 +374,7 @@ pub fn left_behind() -> Vec<Owned> {
 }
 
 /// Session name, status and the next step for a verdict, from the daemon when it answers.
-pub(crate) async fn session_status(client: Option<&Client>, id: &str) -> Option<String> {
+pub async fn session_status(client: Option<&Client>, id: &str) -> Option<String> {
     let client = client?;
     match client.request(method::MUX_INFO, json!({"sessionId": id})).await {
         Ok(v) => v.get("status").and_then(Value::as_str).map(str::to_owned),
@@ -400,7 +400,7 @@ fn row(o: &Owned, status: Option<&str>) -> Value {
     })
 }
 
-pub(crate) fn next_step(o: &Owned) -> String {
+pub fn next_step(o: &Owned) -> String {
     let name =
         o.marks.as_ref().and_then(|m| m.session_name.clone().or_else(|| m.session_id.clone()));
     let name = name.unwrap_or_else(|| "-".to_owned());
@@ -424,7 +424,7 @@ pub(crate) fn next_step(o: &Owned) -> String {
     }
 }
 
-pub(crate) fn one_line_argv(o: &Owned) -> String {
+pub fn one_line_argv(o: &Owned) -> String {
     let s = o.argv.as_ref().map(|a| a.join(" ")).unwrap_or_else(|| "?".to_owned());
     if s.chars().count() > 120 {
         format!("{}…", s.chars().take(120).collect::<String>())
@@ -513,7 +513,7 @@ pub async fn kill_pid(pid: u32, json_out: bool) -> Result<()> {
 /// `process kill --pid` and `acpmux gc --apply`.
 /// Ends `o` and what runs under it in the same session, then logs the entry, with `reason` when
 /// the caller has one (gc's), in `process-kills.jsonl`.
-pub(crate) async fn end_owned(
+pub async fn end_owned(
     o: &Owned,
     spared: &[u32],
     by: Option<String>,
@@ -577,7 +577,7 @@ pub fn kills_log() -> PathBuf {
 }
 
 /// Appends one line to `process-kills.jsonl`, through the held home (`home_fs`), owner-only.
-pub(crate) fn log_kill(entry: &Value) {
+pub fn log_kill(entry: &Value) {
     use std::io::Write as _;
     if let Ok(mut f) =
         crate::home_fs::OpenOptions::new().create(true).append(true).mode(0o600).open(kills_log())

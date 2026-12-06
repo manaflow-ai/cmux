@@ -359,7 +359,7 @@ pub(super) fn check_autostart(home: &std::path::Path, path: &std::path::Path) ->
 /// no daemon runs, and a start refuses with it before it spawns one.
 pub async fn saved_start_refusal() -> Option<String> {
     let config = crate::config::Config::load().ok()?;
-    tokio::task::spawn_blocking(move || config.start_refusal().err().map(|e| format!("{e:#}")))
+    crate::heap_future::spawn_blocking(move || config.start_refusal().err().map(|e| format!("{e:#}")))
         .await
         .ok()
         .flatten()
@@ -445,7 +445,7 @@ pub(super) async fn start_daemon_with(key: Option<zeroize::Zeroizing<String>>) -
         drop(open_daemon_log(&log)?);
         let this = choice.this.clone();
         let (home_dir, keyed) = (home(), key.is_some());
-        let placed = tokio::task::spawn_blocking(move || {
+        let placed = crate::heap_future::spawn_blocking(move || {
             login_session::start_in_login_session(&this, &home_dir, &log, keyed)
         })
         .await
@@ -536,7 +536,7 @@ pub(super) async fn wait_for_job(path: &std::path::Path, job: String) -> Result<
             // a live job is checked again on the next pass.
             let budget = Duration::from_secs(1);
             let running =
-                tokio::task::spawn_blocking(move || login_session::job_running(&job, budget))
+                crate::heap_future::spawn_blocking(move || login_session::job_running(&job, budget))
                     .await
                     .unwrap_or(true);
             if !running && tokio::net::UnixStream::connect(path).await.is_err() {

@@ -68,21 +68,21 @@ use serde_json::{Value, json};
 /// 2 (2026-11-24): `io`, whether the IO weight takes effect.
 /// 3: `store`, the per-session store budget (`session_store.rs`).
 /// 4: `perSession` and `hostsSlice`, the totals ([`Total`]).
-pub(crate) const VERSION: u64 = 4;
+pub const VERSION: u64 = 4;
 
 /// How many lanes' worth of RAM one session may use: a lane is a coordinator and its helpers,
 /// and one of them bursts (a link) while the others idle.
-pub(crate) const LANE_HEADROOM: u64 = 2;
+pub const LANE_HEADROOM: u64 = 2;
 /// The least memory a session's default ceiling gives, however many lanes share the host.
-pub(crate) const MEMORY_FLOOR: u64 = 2 << 30;
+pub const MEMORY_FLOOR: u64 = 2 << 30;
 /// What a session's task scopes leave its harness scope (the agent, its MCP servers and the
 /// commands it runs itself) under the session's total ([`task_memory_max`]): a Claude or Codex
 /// harness runs at 0.3-1 GB.
-pub(crate) const HARNESS_RESERVE: u64 = 2 << 30;
+pub const HARNESS_RESERVE: u64 = 2 << 30;
 /// The default CPU ceiling, a percent of the machine.
-pub(crate) const CPU_QUOTA_PCT: u64 = 75;
+pub const CPU_QUOTA_PCT: u64 = 75;
 /// The default CPU and IO weights (systemd's own are 100).
-pub(crate) const CPU_WEIGHT: u64 = 50;
+pub const CPU_WEIGHT: u64 = 50;
 /// CPU classes (cmuxterm-hq RFD 0182 B2, T7), off unless `ACPMUX_SESSION_CPU_CLASSES` is on: a
 /// session's harness scope (the agent and the turns a person waits on) and the sessions slice
 /// take [`SESSION_CLASS_WEIGHT`], a background task or agent host scope (the builds and tests a
@@ -90,11 +90,11 @@ pub(crate) const CPU_WEIGHT: u64 = 50;
 /// sessions up to 80% of the CPU their builds fight them for (RFD 0175's overload: 53.2 cores of
 /// builds over 6.5 of sessions); idle, either takes the whole machine. A set
 /// `ACPMUX_SESSION_CPU_WEIGHT` still wins for both.
-pub(crate) const SESSION_CLASS_WEIGHT: u64 = 400;
-pub(crate) const TASK_CLASS_WEIGHT: u64 = 100;
+pub const SESSION_CLASS_WEIGHT: u64 = 400;
+pub const TASK_CLASS_WEIGHT: u64 = 100;
 
 /// Whether CPU classes are on (`ACPMUX_SESSION_CPU_CLASSES` `1`, `on` or `true`); default off.
-pub(crate) fn cpu_classes_on(get: &dyn Fn(&str) -> Option<String>) -> bool {
+pub fn cpu_classes_on(get: &dyn Fn(&str) -> Option<String>) -> bool {
     get("ACPMUX_SESSION_CPU_CLASSES")
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
 }
@@ -106,7 +106,7 @@ fn class_weight(get: &dyn Fn(&str) -> Option<String>, class_weight: u64) -> Opti
 
 /// The sessions slice's `CPUWeight` under CPU classes ([`SESSION_CLASS_WEIGHT`] against its
 /// siblings in the user manager at 100: builds and CI started outside any session); None off.
-pub(crate) fn sessions_slice_weight(get: &dyn Fn(&str) -> Option<String>) -> Option<u64> {
+pub fn sessions_slice_weight(get: &dyn Fn(&str) -> Option<String>) -> Option<u64> {
     class_weight(get, SESSION_CLASS_WEIGHT)
 }
 
@@ -125,7 +125,7 @@ pub enum TaskClass {
 
 impl TaskClass {
     /// `class` as a request spells it: absent or `task`, or `filler`.
-    pub(crate) fn parse(word: Option<&str>) -> Result<Self, String> {
+    pub fn parse(word: Option<&str>) -> Result<Self, String> {
         match word.map(|w| w.trim().to_ascii_lowercase()).as_deref() {
             None | Some("" | "task") => Ok(Self::Task),
             Some("filler") => Ok(Self::Filler),
@@ -133,19 +133,19 @@ impl TaskClass {
         }
     }
 }
-pub(crate) const IO_WEIGHT: u64 = 50;
+pub const IO_WEIGHT: u64 = 50;
 /// The default ceiling of every agent host scope together, a percent of the RAM (the sessions
 /// slice's own default is 85%).
-pub(crate) const HOSTS_MEMORY_PCT: u64 = 85;
+pub const HOSTS_MEMORY_PCT: u64 = 85;
 /// The default CPU ceiling of every agent host scope together, a percent of the machine: the
 /// daemon, ssh and the user manager keep the rest.
-pub(crate) const HOSTS_CPU_QUOTA_PCT: u64 = 90;
+pub const HOSTS_CPU_QUOTA_PCT: u64 = 90;
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
 /// What the budget is sized from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Host {
+pub struct Host {
     /// RAM bytes (0: unknown, memory limits off).
     pub memory: u64,
     /// Swap bytes.
@@ -164,7 +164,7 @@ pub(crate) struct Host {
 
 /// Whether the kernel honors a scope's `IOWeight` on this host.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct IoState {
+pub struct IoState {
     /// The user manager's cgroup (`user@UID.service`) has the `io` controller: systemd's
     /// `Delegate=` for `user@.service` names it. None: not under a user manager (unknown).
     pub delegated: Option<bool>,
@@ -174,7 +174,7 @@ pub(crate) struct IoState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IoPolicy {
+pub enum IoPolicy {
     Iocost,
     Bfq,
 }
@@ -191,7 +191,7 @@ impl IoPolicy {
 impl IoState {
     /// From `/proc/self/cgroup` (`cgroup`), a reader of a cgroup file under `/sys/fs/cgroup`
     /// (`cg`), the root `io.cost.qos` and each non-loop device's scheduler line.
-    pub(crate) fn from(
+    pub fn from(
         cgroup: &str,
         cg: &dyn Fn(&str) -> Option<String>,
         cost_qos: &str,
@@ -220,7 +220,7 @@ impl IoState {
 
     /// This process's state: a few small sysfs reads, no cache (a `daemon-reexec` can delegate
     /// `io` while the daemon runs).
-    pub(crate) fn here() -> Self {
+    pub fn here() -> Self {
         #[cfg(target_os = "linux")]
         {
             let read = |p: &str| std::fs::read_to_string(p).ok();
@@ -245,11 +245,11 @@ impl IoState {
     }
 
     /// Whether a scope's `IOWeight` takes effect (None: unknown).
-    pub(crate) fn effective(&self) -> Option<bool> {
+    pub fn effective(&self) -> Option<bool> {
         self.delegated.map(|d| d && self.policy.is_some())
     }
 
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         json!({
             "delegated": self.delegated,
             "policy": self.policy.map(IoPolicy::name),
@@ -260,7 +260,7 @@ impl IoState {
 
 /// One scope's limits; 0 (or None for tasks) is off.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Budget {
+pub struct Budget {
     pub memory_max: u64,
     pub memory_high: u64,
     pub swap_max: u64,
@@ -275,7 +275,7 @@ pub(crate) struct Budget {
 }
 
 /// A session's default memory ceiling on `host`.
-pub(crate) fn memory_default(host: &Host) -> u64 {
+pub fn memory_default(host: &Host) -> u64 {
     let half = host.memory / 2;
     match host.lanes.filter(|n| *n > 0) {
         Some(lanes) => {
@@ -291,7 +291,7 @@ pub(crate) fn memory_default(host: &Host) -> u64 {
 /// else a tenth. A host with none is one person's machine (a Cloud VM, a Mac): half its disk.
 /// A tenth of a 20 GiB Cloud VM was the 2 GiB floor, under one blobless cmux clone (1.3 GiB)
 /// plus its build.
-pub(crate) fn disk_default(host: &Host) -> u64 {
+pub fn disk_default(host: &Host) -> u64 {
     let share =
         if host.lanes.is_some_and(|n| n > 0) { host.disk_total / 10 } else { host.disk_total / 2 };
     host.disk_per_lane
@@ -302,7 +302,7 @@ pub(crate) fn disk_default(host: &Host) -> u64 {
 
 impl Budget {
     /// The budget on `host` from `get` (a knob reader, `session_scope::knob_reader`).
-    pub(crate) fn read(get: &dyn Fn(&str) -> Option<String>, host: &Host) -> Self {
+    pub fn read(get: &dyn Fn(&str) -> Option<String>, host: &Host) -> Self {
         let knob = |key: &str| get(key).and_then(|v| v.trim().parse::<u64>().ok());
         let mb = |n: u64| n.saturating_mul(MIB);
         let memory_max = knob("ACPMUX_SESSION_MEMORY_MB").map_or_else(|| memory_default(host), mb);
@@ -340,7 +340,7 @@ impl Budget {
     /// The scope properties, `(name, value)` in `systemd-run -p` spelling, the ones that are on.
     /// `TasksMax` is always there (`infinity` when off: a scope without it would get systemd's
     /// `DefaultTasksMax`). Empty when every limit is off: no scope at all.
-    pub(crate) fn properties(&self) -> Vec<(&'static str, String)> {
+    pub fn properties(&self) -> Vec<(&'static str, String)> {
         let on = |v: u64| (v > 0).then(|| v.to_string());
         let limits = [
             ("MemoryMax", on(self.memory_max)),
@@ -367,7 +367,7 @@ impl Budget {
     /// The same properties as `StartTransientUnit` `(name, signature, value)` triples for
     /// `busctl` (`CPUQuota` is `CPUQuotaPerSecUSec` there; `infinity` is `u64::MAX`), with
     /// `OOMPolicy=continue` so a runaway's OOM kill ends that process, not the whole scope.
-    pub(crate) fn bus_properties(&self) -> Vec<[String; 3]> {
+    pub fn bus_properties(&self) -> Vec<[String; 3]> {
         let mut out: Vec<[String; 3]> = self
             .properties()
             .into_iter()
@@ -391,7 +391,7 @@ impl Budget {
     }
 
     /// The budget as `daemon status` reports it.
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         json!({
             "memoryMaxBytes": self.memory_max,
             "memoryHighBytes": self.memory_high,
@@ -408,7 +408,7 @@ impl Budget {
 
 /// A ceiling for several scopes together (a slice's); 0 (None for tasks) is off.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Total {
+pub struct Total {
     pub memory_max: u64,
     pub tasks_max: Option<u64>,
     /// Percent of one CPU (`CPUQuota=`).
@@ -417,13 +417,13 @@ pub(crate) struct Total {
 
 impl Total {
     /// Whether any limit is on.
-    pub(crate) fn on(&self) -> bool {
+    pub fn on(&self) -> bool {
         self.memory_max > 0 || self.tasks_max.is_some() || self.cpu_quota > 0
     }
 
     /// The slice properties in `systemctl set-property` spelling. A limit that is off is
     /// `infinity`, so one set earlier goes.
-    pub(crate) fn properties(&self) -> Vec<(&'static str, String)> {
+    pub fn properties(&self) -> Vec<(&'static str, String)> {
         let inf = |v: Option<u64>| v.map_or("infinity".to_owned(), |n| n.to_string());
         vec![
             ("MemoryMax", inf(Some(self.memory_max).filter(|n| *n > 0))),
@@ -436,7 +436,7 @@ impl Total {
     }
 
     /// The limits that are on as `StartTransientUnit` `(name, signature, value)` triples.
-    pub(crate) fn bus_properties(&self) -> Vec<[String; 3]> {
+    pub fn bus_properties(&self) -> Vec<[String; 3]> {
         let mut out = Vec::new();
         if self.memory_max > 0 {
             out.push(["MemoryMax".into(), "t".into(), self.memory_max.to_string()]);
@@ -451,7 +451,7 @@ impl Total {
         out
     }
 
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         json!({
             "memoryMaxBytes": self.memory_max,
             "tasksMax": self.tasks_max,
@@ -461,7 +461,7 @@ impl Total {
 }
 
 /// One session's total across its scopes on `host`, from `get` and the session's scope `budget`.
-pub(crate) fn session_total_from(
+pub fn session_total_from(
     get: &dyn Fn(&str) -> Option<String>,
     host: &Host,
     budget: &Budget,
@@ -482,7 +482,7 @@ pub(crate) fn session_total_from(
 
 /// Every agent host scope's total (`acpmuxhosts.slice`) on `host`, from `get`; `tasks_default`
 /// is the sessions slice's default `TasksMax` (`session_scope::sessions_tasks_default`).
-pub(crate) fn hosts_total_from(
+pub fn hosts_total_from(
     get: &dyn Fn(&str) -> Option<String>,
     host: &Host,
     tasks_default: u64,
@@ -505,7 +505,7 @@ pub(crate) fn hosts_total_from(
 }
 
 /// The daemon's totals: a session's (no profile env) and the hosts slice's.
-pub(crate) fn daemon_totals() -> (Total, Total) {
+pub fn daemon_totals() -> (Total, Total) {
     let host = this_host();
     let empty = std::collections::BTreeMap::new();
     let limits = crate::session_scope::daemon_limits();
@@ -517,7 +517,7 @@ pub(crate) fn daemon_totals() -> (Total, Total) {
 
 /// The daemon's budget, as a host or task scope gets it: no profile env (a host is placed
 /// before its session's profile reaches it), the daemon config, then the daemon's env.
-pub(crate) fn daemon_budget() -> (Budget, Host) {
+pub fn daemon_budget() -> (Budget, Host) {
     let host = this_host();
     let empty = std::collections::BTreeMap::new();
     let limits = crate::session_scope::daemon_limits();
@@ -531,7 +531,7 @@ pub(crate) fn daemon_budget() -> (Budget, Host) {
 /// reaches `MemoryMax` (gcp-agent-lane-8, 2026-11-24: a 6 GB hog under MemoryMax=2G and
 /// MemoryHigh=1.8G sat at 1.79 GB under 96% memory pressure until it was ended; without the
 /// throttle it was OOM-killed at 2G in 0.7 s). A set `ACPMUX_SESSION_MEMORY_HIGH_MB` still wins.
-pub(crate) fn task_budget(class: TaskClass) -> (Budget, Host) {
+pub fn task_budget(class: TaskClass) -> (Budget, Host) {
     let host = this_host();
     let empty = std::collections::BTreeMap::new();
     let limits = crate::session_scope::daemon_limits();
@@ -540,7 +540,7 @@ pub(crate) fn task_budget(class: TaskClass) -> (Budget, Host) {
 }
 
 /// [`task_budget_from`] for `class`: a filler task under CPU classes at `CPUWeight=idle`.
-pub(crate) fn class_budget_from(
+pub fn class_budget_from(
     get: &dyn Fn(&str) -> Option<String>,
     host: &Host,
     class: TaskClass,
@@ -551,7 +551,7 @@ pub(crate) fn class_budget_from(
 }
 
 /// [`task_budget`] from a knob reader.
-pub(crate) fn task_budget_from(get: &dyn Fn(&str) -> Option<String>, host: &Host) -> Budget {
+pub fn task_budget_from(get: &dyn Fn(&str) -> Option<String>, host: &Host) -> Budget {
     let mut budget = Budget::read(get, host);
     if let Some(w) = class_weight(get, TASK_CLASS_WEIGHT) {
         budget.cpu_weight = w;
@@ -569,7 +569,7 @@ pub(crate) fn task_budget_from(get: &dyn Fn(&str) -> Option<String>, host: &Host
 /// scope each had the session's whole 16.9 GB, so a `bun` bench (3.6 GB) and tsgolint runs (up to
 /// 6 GB each) filled the session's slice together and the kernel ended processes across it, 9
 /// OOM kills in 6 h. A total that is off (0) leaves the ceiling as it is.
-pub(crate) fn task_memory_max(own: u64, total: u64) -> u64 {
+pub fn task_memory_max(own: u64, total: u64) -> u64 {
     if total == 0 {
         return own;
     }
@@ -583,26 +583,26 @@ pub(crate) fn task_memory_max(own: u64, total: u64) -> u64 {
 /// once and overrun the harness's reserve. More goes to the tool cgroup: p4's census of
 /// 2026-11-29 counted 55 slice-cap kills in `run-r*.scope` (Claude's own commands) and 19 in task
 /// scopes.
-pub(crate) const TOOL_ROOM_TENTHS: u64 = 6;
+pub const TOOL_ROOM_TENTHS: u64 = 6;
 
 /// A session's room for tools and tasks: its `total` less [`HARNESS_RESERVE`] (at most half); 0
 /// when the total is off.
-pub(crate) fn session_room(total: u64) -> u64 {
+pub fn session_room(total: u64) -> u64 {
     total - HARNESS_RESERVE.min(total / 2)
 }
 
 /// The ceiling for Claude Code's tool cgroup in a session of `total` ([`TOOL_ROOM_TENTHS`]).
-pub(crate) fn tool_room(total: u64) -> u64 {
+pub fn tool_room(total: u64) -> u64 {
     session_room(total) / 10 * TOOL_ROOM_TENTHS
 }
 
 /// The ceiling a session's task scopes share: the room [`tool_room`] leaves.
-pub(crate) fn tasks_room(total: u64) -> u64 {
+pub fn tasks_room(total: u64) -> u64 {
     session_room(total) - tool_room(total)
 }
 
 /// This machine's [`Host`]. The registry is read once per process; the rest is cheap.
-pub(crate) fn this_host() -> Host {
+pub fn this_host() -> Host {
     #[cfg(target_os = "linux")]
     {
         let limits = crate::session_scope::daemon_limits();
@@ -637,7 +637,7 @@ fn registry_lanes() -> (Option<u64>, Option<u64>) {
 }
 
 /// `name`'s (a host name, maybe with its domain) `(max_lanes, disk_per_lane_gb bytes)`.
-pub(crate) fn lanes_of(registry: Option<&Value>, name: &str) -> (Option<u64>, Option<u64>) {
+pub fn lanes_of(registry: Option<&Value>, name: &str) -> (Option<u64>, Option<u64>) {
     let Some(hosts) = crate::placement::lane_hosts(registry) else { return (None, None) };
     let short = name.split('.').next().unwrap_or(name);
     let Some(lanes) = crate::placement::registry_lanes(&hosts, name)
@@ -652,7 +652,7 @@ pub(crate) fn lanes_of(registry: Option<&Value>, name: &str) -> (Option<u64>, Op
 }
 
 /// The home filesystem's `(total, available)` bytes.
-pub(crate) fn home_disk() -> Option<(u64, u64)> {
+pub fn home_disk() -> Option<(u64, u64)> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -677,7 +677,7 @@ pub(crate) fn home_disk() -> Option<(u64, u64)> {
 /// and each measured scope's use (`use`, from `hub/session_budget_watch.rs`); `store` is the
 /// per-session store budget and its readings (`session_store::Watch::json`, version 3); the
 /// totals (`perSession`, `hostsSlice`, version 4).
-pub(crate) fn status(
+pub fn status(
     budget: &Budget,
     task: &Budget,
     totals: (&Total, &Total),
@@ -705,7 +705,7 @@ pub(crate) fn status(
 
 /// `daemon status`'s one line for `sessionBudgets` (any version; None when absent: an older
 /// daemon).
-pub(crate) fn budget_line(v: &Value) -> Option<String> {
+pub fn budget_line(v: &Value) -> Option<String> {
     let per = v.get("perScope")?;
     let gib = |key: &str| {
         per.get(key).and_then(Value::as_u64).map_or("off".to_owned(), |b| {

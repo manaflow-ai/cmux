@@ -679,7 +679,7 @@ pub(super) async fn end_pooled_host_only(record: &HostRecord) {
     // A host killed outright ended nothing under it, and its harness exits on the closed pipe:
     // a helper that left the group is found only by the host's mark.
     let nonce = record.start_nonce.clone();
-    let _ = tokio::task::spawn_blocking(move || agent_host::end_left_behind(&nonce)).await;
+    let _ = crate::heap_future::spawn_blocking(move || agent_host::end_left_behind(&nonce)).await;
     agent_host::remove_artifacts(&dir, record);
 }
 

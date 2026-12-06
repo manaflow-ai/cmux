@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result};
 /// outside the chat (lane-gh's broker strips its own `ACPMUX_SESSION*`), so the pushes it makes
 /// for the chat name its lane themselves, or lane-gh refuses them as "lease acquisition requires
 /// a lane session". `None` for a name with nothing left: lane-gh's own lookup then applies.
-pub(crate) fn lane_of(name: &str) -> Option<String> {
+pub fn lane_of(name: &str) -> Option<String> {
     let last = name.rsplit('/').next().unwrap_or(name);
     let mut out = String::new();
     for c in last.chars() {
@@ -24,16 +24,16 @@ pub(crate) fn lane_of(name: &str) -> Option<String> {
 
 /// The setting that turns on a move's second push: `ACPMUX_MOVE_BRANCH_PREFIX`, a prefix like
 /// `lane/`. Unset or empty (the default), a refused push fails the move as before.
-pub(crate) const BRANCH_PREFIX_ENV: &str = "ACPMUX_MOVE_BRANCH_PREFIX";
+pub const BRANCH_PREFIX_ENV: &str = "ACPMUX_MOVE_BRANCH_PREFIX";
 
 /// [`BRANCH_PREFIX_ENV`]'s value, or `None` while it is off.
-pub(crate) fn branch_prefix() -> Option<String> {
+pub fn branch_prefix() -> Option<String> {
     std::env::var(BRANCH_PREFIX_ENV).ok().filter(|p| !p.trim().is_empty())
 }
 
 /// The branch a refused push of `branch` goes to instead: `prefix` and the branch's last part
 /// ([`lane_of`]'s characters). `None` for a branch already under `prefix`, or with nothing left.
-pub(crate) fn prefixed_branch(branch: &str, prefix: &str) -> Option<String> {
+pub fn prefixed_branch(branch: &str, prefix: &str) -> Option<String> {
     (!branch.starts_with(prefix)).then(|| lane_of(branch)).flatten().map(|n| format!("{prefix}{n}"))
 }
 
@@ -41,7 +41,7 @@ pub(crate) fn prefixed_branch(branch: &str, prefix: &str) -> Option<String> {
 /// is `refs/heads/BRANCH` and the push is refused, once more to `refs/heads/PREFIX BRANCH`
 /// ([`prefixed_branch`]), which the target then checks out: for an origin that takes only
 /// branches under a prefix. Returns the ref pushed and its commit.
-pub(crate) fn push_or_prefixed(
+pub fn push_or_prefixed(
     dest: &str,
     prefix: Option<&str>,
     push: impl Fn(&str) -> Result<String>,
@@ -64,7 +64,7 @@ pub(crate) fn push_or_prefixed(
 /// What a failed push says, for the move's error: every non-empty line of git's stderr, joined
 /// and kept to 600 characters. A server's refusal wraps over several lines before git's own
 /// "failed to push some refs"; keeping only the last line lost the reason.
-pub(crate) fn push_refusal(stderr: &str) -> String {
+pub fn push_refusal(stderr: &str) -> String {
     let all = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
     all.chars().take(600).collect()
 }

@@ -242,7 +242,7 @@ fn signal_tree_empty(leader: u32, mark: &str) -> bool {
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-    tokio::task::spawn_blocking(f).await.ok()
+    crate::heap_future::spawn_blocking(f).await.ok()
 }
 
 /// Where a stop is: SIGTERM sent (SIGKILL at its deadline, or once the task ended); SIGKILL sent

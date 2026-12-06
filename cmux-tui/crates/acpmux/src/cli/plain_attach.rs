@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 /// How a plain attach prints a session.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum Plain {
+pub enum Plain {
     /// `acpmux attach --plain`: every item, each with its label.
     Attach,
     /// The terminal half of a hand-off (`cli/resume_here.rs`): the conversation as a person reads it
@@ -22,13 +22,13 @@ pub(crate) enum Plain {
 }
 
 /// Plain streaming attach: prints everything that happens in the session.
-pub(crate) async fn plain_attach(client: Arc<Client>, id: &str) -> Result<()> {
+pub async fn plain_attach(client: Arc<Client>, id: &str) -> Result<()> {
     plain_attach_as(client, id, Plain::Attach, None).await
 }
 
 /// [`plain_attach`] in `style`. `history` is told once the session's history is printed, before
 /// the stream is followed: a caller that ends the attach early then never cuts the history.
-pub(crate) async fn plain_attach_as(
+pub async fn plain_attach_as(
     client: Arc<Client>,
     id: &str,
     style: Plain,
@@ -144,7 +144,7 @@ fn printable(text: &str) -> String {
 }
 
 /// `item` as a hand-off's terminal shows it ([`Plain::HandOff`]); `None` for an item it leaves out.
-pub(crate) fn hand_off_text(item: &Item) -> Option<String> {
+pub fn hand_off_text(item: &Item) -> Option<String> {
     match item {
         // The prompt mark terminal agents use, so a prompt reads the same above the harness as in it.
         // A blank line sets each turn apart, and a prompt's further lines stay under its first.

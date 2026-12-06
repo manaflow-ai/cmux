@@ -112,7 +112,7 @@ impl Client {
         let waiting: Arc<std::sync::Mutex<HashMap<u64, oneshot::Sender<Reply>>>> = Arc::default();
         let reader = waiting.clone();
         // The page's main thread: one line at a time, parsed whole before the next is read.
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             while let Some(line) = outgoing.blocking_recv() {
                 let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
                 let Some(id) = message.get("id").and_then(Value::as_u64) else { continue };

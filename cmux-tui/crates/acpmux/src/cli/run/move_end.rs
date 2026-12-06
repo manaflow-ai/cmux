@@ -30,20 +30,20 @@ use std::time::Duration;
 
 /// The longest one page (read or write), receive, abort or commit waits for its answer before the
 /// connection is taken as dropped. A page is at most `MAX_PAGE` (4 MiB) of data.
-pub(crate) const PAGE_WAIT: Duration = Duration::from_secs(120);
+pub const PAGE_WAIT: Duration = Duration::from_secs(120);
 /// The longest `transfer_finish` waits: it imports the whole chat on the target.
-pub(crate) const FINISH_WAIT: Duration = Duration::from_secs(900);
+pub const FINISH_WAIT: Duration = Duration::from_secs(900);
 /// How many times one end is reached again in one move.
-pub(crate) const REOPENS: u32 = 6;
+pub const REOPENS: u32 = 6;
 /// How long one reconnect keeps trying its daemon: a daemon swapped mid-move (an update, a
 /// take-over) is back at the same socket within this.
-pub(crate) const RECONNECT_FOR: Duration = Duration::from_secs(120);
+pub const RECONNECT_FOR: Duration = Duration::from_secs(120);
 /// The pause between two tries of one reconnect.
 const RECONNECT_EVERY: Duration = Duration::from_millis(500);
 
 /// Which deadline a request has.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Wait {
+pub enum Wait {
     /// [`PAGE_WAIT`].
     Page,
     /// [`FINISH_WAIT`].
@@ -56,7 +56,7 @@ pub(crate) enum Wait {
 /// How a daemon is reached again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-pub(crate) enum Reach {
+pub enum Reach {
     /// Its socket on this machine.
     Socket { path: PathBuf },
     /// Its socket on the ssh host `host`, through a new forward.
@@ -65,7 +65,7 @@ pub(crate) enum Reach {
 
 /// A request that had no answer within its deadline: the connection is taken as dropped.
 #[derive(Debug)]
-pub(crate) struct Stalled(pub String);
+pub struct Stalled(pub String);
 
 impl std::fmt::Display for Stalled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -76,13 +76,13 @@ impl std::fmt::Display for Stalled {
 impl std::error::Error for Stalled {}
 
 /// Whether `e` is a connection that ended or stalled, not a daemon's answer.
-pub(crate) fn dropped(e: &anyhow::Error) -> bool {
+pub fn dropped(e: &anyhow::Error) -> bool {
     e.downcast_ref::<crate::client::TransportClosed>().is_some()
         || e.downcast_ref::<Stalled>().is_some()
 }
 
 /// One end of a move: the client it uses now, and how to reach its daemon again.
-pub(crate) struct MoveEnd<'a> {
+pub struct MoveEnd<'a> {
     /// `source` or `target`, for the lines this says.
     what: &'static str,
     first: &'a Client,
@@ -98,7 +98,7 @@ pub(crate) struct MoveEnd<'a> {
 }
 
 impl<'a> MoveEnd<'a> {
-    pub(crate) fn new(what: &'static str, client: &'a Client, reach: Option<Reach>) -> Self {
+    pub fn new(what: &'static str, client: &'a Client, reach: Option<Reach>) -> Self {
         let waits = (PAGE_WAIT, FINISH_WAIT);
         let reconnect_for = RECONNECT_FOR;
         Self {
@@ -115,29 +115,29 @@ impl<'a> MoveEnd<'a> {
 
     /// With other deadlines than [`PAGE_WAIT`] and [`FINISH_WAIT`] (a test's).
     #[cfg(test)]
-    pub(crate) fn with_waits(mut self, page: Duration, finish: Duration) -> Self {
+    pub fn with_waits(mut self, page: Duration, finish: Duration) -> Self {
         self.waits = (page, finish);
         self.reconnect_for = page;
         self
     }
 
-    pub(crate) fn client(&self) -> &Client {
+    pub fn client(&self) -> &Client {
         self.now.as_deref().unwrap_or(self.first)
     }
 
-    pub(crate) fn reach(&self) -> Option<&Reach> {
+    pub fn reach(&self) -> Option<&Reach> {
         self.reach.as_ref()
     }
 
     /// Ends its forward, if it has one.
-    pub(crate) async fn close(self) {
+    pub async fn close(self) {
         if let Some(forward) = self.forward {
             forward.close().await;
         }
     }
 
     /// Reaches the daemon again: a new connection (through a new forward for an ssh host).
-    pub(crate) async fn reopen(&mut self) -> Result<()> {
+    pub async fn reopen(&mut self) -> Result<()> {
         let Some(reach) = self.reach.clone() else {
             bail!("the {} cannot be reached again", self.what);
         };
@@ -163,14 +163,14 @@ impl<'a> MoveEnd<'a> {
 
     /// [`Self::call`] for a request that is safe to ask again (a read, a stage, a progress
     /// note), within [`FINISH_WAIT`].
-    pub(crate) async fn request(&mut self, m: &str, params: Value) -> Result<Value> {
+    pub async fn request(&mut self, m: &str, params: Value) -> Result<Value> {
         self.call(m, params, Wait::Finish, true).await
     }
 
     /// `m` with `params`, its answer within `wait`. A dropped or stalled connection is opened
     /// again, and with `retry` the request is asked again on it; without, the dropped error is
     /// the answer, and the end is connected again for whatever the caller asks next.
-    pub(crate) async fn call(
+    pub async fn call(
         &mut self,
         m: &str,
         params: Value,
@@ -214,7 +214,7 @@ impl<'a> MoveEnd<'a> {
 }
 
 /// A client of the daemon `reach` names, initialized, and the forward it goes through.
-pub(crate) async fn connect_reach(reach: &Reach) -> Result<(Arc<Client>, Option<Forward>)> {
+pub async fn connect_reach(reach: &Reach) -> Result<(Arc<Client>, Option<Forward>)> {
     let (client, forward) = match reach {
         Reach::Socket { path } => (Client::connect(path).await?, None),
         Reach::Ssh { host, socket } => {
@@ -230,7 +230,7 @@ pub(crate) async fn connect_reach(reach: &Reach) -> Result<(Arc<Client>, Option<
 /// A move under way, as its journal entry keeps it (`moves/<transferId>.json`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Journal {
+pub struct Journal {
     pub session_id: String,
     pub transfer_id: String,
     pub epoch: u64,
@@ -243,7 +243,7 @@ pub(crate) struct Journal {
 }
 
 /// Where the journal is.
-pub(crate) fn journal_dir() -> PathBuf {
+pub fn journal_dir() -> PathBuf {
     crate::config::home().join("moves")
 }
 
@@ -256,7 +256,7 @@ fn journal_path(dir: &Path, transfer_id: &str) -> Option<PathBuf> {
 impl Journal {
     /// Notes the move as under way. A move with no way to reach either end again is not noted:
     /// nothing could end it from here.
-    pub(crate) fn note(&self, dir: &Path) {
+    pub fn note(&self, dir: &Path) {
         let Some(path) = journal_path(dir, &self.transfer_id) else { return };
         let _ = crate::home_fs::create_dirs(dir);
         if let Ok(text) = serde_json::to_vec(self) {
@@ -265,7 +265,7 @@ impl Journal {
     }
 
     /// The move ended (committed, aborted, or the chat is known to be where it is).
-    pub(crate) fn done(dir: &Path, transfer_id: &str) {
+    pub fn done(dir: &Path, transfer_id: &str) {
         if let Some(path) = journal_path(dir, transfer_id) {
             let _ = crate::home_fs::remove_file(path);
         }
@@ -302,7 +302,7 @@ fn alive(pid: u32) -> bool {
 
 /// How a dead move ended.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Reclaimed {
+pub enum Reclaimed {
     /// The target has the chat: the source committed the move.
     Committed,
     /// The target does not, and now refuses it: the source gave the chat back.
@@ -312,7 +312,7 @@ pub(crate) enum Reclaimed {
 /// Ends every move in the journal at `dir` whose client is gone: the target is asked
 /// (`transfer_forget`), then the source commits or aborts. A move either end cannot answer for
 /// stays noted, for the next run. Returns each ended move's chat and how it ended.
-pub(crate) async fn reclaim_dead_moves(dir: &Path) -> Vec<(String, Reclaimed)> {
+pub async fn reclaim_dead_moves(dir: &Path) -> Vec<(String, Reclaimed)> {
     let mut ended = Vec::new();
     for j in Journal::all(dir) {
         if alive(j.pid) {

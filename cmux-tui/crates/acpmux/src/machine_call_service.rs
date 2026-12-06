@@ -224,7 +224,7 @@ pub async fn request(
 /// Whether the person here grants calls from their other machines now, read from this machine's
 /// consent record; a first refusal records the machine's one ask, naming `asking`.
 async fn granted(asking: String) -> Result<(), ServiceRefusal> {
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         let consent = crate::cli::cloud_join::consent_status_for(&json!({}));
         let account = crate::cli::cloud_join::machine_user_id();
         decide(&consent, account.as_deref()).map_err(|(refusal, ask)| {

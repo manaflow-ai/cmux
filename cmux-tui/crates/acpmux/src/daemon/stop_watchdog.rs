@@ -42,7 +42,7 @@ const STALL_ENV: &str = "ACPMUX_TEST_STOP_STALL";
 /// the daemon had consumed its entire shutdown budget.
 static SHUTDOWN_DEADLINE: Mutex<Option<Instant>> = Mutex::new(None);
 
-pub(crate) fn shutdown_time_left() -> Option<Duration> {
+pub fn shutdown_time_left() -> Option<Duration> {
     SHUTDOWN_DEADLINE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

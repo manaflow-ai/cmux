@@ -127,7 +127,7 @@ pub(crate) fn prompt_text(request: &serde_json::Value) -> String {
 }
 
 /// Whether the request's sender asked to send it to the fleet on purpose.
-pub(crate) fn fanout_ok(request: &serde_json::Value) -> bool {
+pub fn fanout_ok(request: &serde_json::Value) -> bool {
     request.pointer(&format!("/_meta/acpmux/{FANOUT_OK_META}"))
         == Some(&serde_json::Value::Bool(true))
 }

@@ -55,7 +55,7 @@ impl Hub {
             }
             // Marked seen before the read: a change after it ends the wait below at once.
             settings.borrow_and_update();
-            let read = tokio::task::spawn_blocking(|| live_from(&crate::user_settings::read()))
+            let read = crate::heap_future::spawn_blocking(|| live_from(&crate::user_settings::read()))
                 .await
                 .ok()
                 .flatten();

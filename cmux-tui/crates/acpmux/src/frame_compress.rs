@@ -77,7 +77,7 @@ impl Wire {
         if text.len() < BLOCKING_BYTES {
             return Some(Frame::Binary(deflate(text.as_bytes()).into()));
         }
-        let bytes = tokio::task::spawn_blocking(move || deflate(text.as_bytes())).await.ok()?;
+        let bytes = crate::heap_future::spawn_blocking(move || deflate(text.as_bytes())).await.ok()?;
         Some(Frame::Binary(bytes.into()))
     }
 }

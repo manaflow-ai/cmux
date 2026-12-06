@@ -1,11 +1,11 @@
 //! Compatibility entry point for a Grok runner whose access token was delivered at launch.
 
-pub(crate) const ARG: &str = "__grok-subscription-token";
-pub(crate) const COMMAND: &str = "GROK_AUTH_PROVIDER_COMMAND";
-pub(crate) const PROXY: &str = "GROK_CLI_CHAT_PROXY_BASE_URL";
-pub(crate) const ROUTE: &str = "ACPMUX_GROK_PLAN_ROUTE";
+pub const ARG: &str = "__grok-subscription-token";
+pub const COMMAND: &str = "GROK_AUTH_PROVIDER_COMMAND";
+pub const PROXY: &str = "GROK_CLI_CHAT_PROXY_BASE_URL";
+pub const ROUTE: &str = "ACPMUX_GROK_PLAN_ROUTE";
 
-pub(crate) fn run(route: Option<&str>) -> anyhow::Result<()> {
+pub fn run(route: Option<&str>) -> anyhow::Result<()> {
     use std::io::Write as _;
 
     let unavailable = || anyhow::anyhow!("Grok Build access is unavailable");

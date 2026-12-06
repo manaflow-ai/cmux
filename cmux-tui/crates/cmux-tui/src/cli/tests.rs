@@ -67,7 +67,7 @@ fn top_level_engine_verbs_are_engine_commands_and_free_cmux_words() {
     // `cmux send` / `cmux inbox` run the engine's own grammar (no second implementation), so
     // each word must be an engine command, and never a cmux scope a person already uses.
     for verb in TOP_LEVEL_ENGINE_VERBS {
-        assert!(acpmux::cli::entry::is_command(verb), "{verb} is not an engine command");
+        assert!(acpmux_cli::entry::is_command(verb), "{verb} is not an engine command");
         let mut args = strings(&["--json", verb, "list"]);
         hoist_leading_json(&mut args);
         assert_eq!(args, strings(&[verb, "--json", "list"]), "{verb}");

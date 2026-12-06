@@ -494,7 +494,7 @@ impl LaneGhBrokerGate for ConfiguredBrokerGate {
         // machine it does not serve, said as such rather than as a failed connect.
         let exists = {
             let socket = socket.clone();
-            tokio::task::spawn_blocking(move || socket.exists()).await.unwrap_or(false)
+            crate::heap_future::spawn_blocking(move || socket.exists()).await.unwrap_or(false)
         };
         if !exists {
             return Err(ServiceRefusal::new(

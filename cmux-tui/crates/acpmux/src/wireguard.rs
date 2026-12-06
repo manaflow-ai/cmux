@@ -376,7 +376,7 @@ impl Transport {
         let mut stopped = self.stop.subscribe();
         loop {
             let home = state_dir.to_path_buf();
-            let wanted = tokio::task::spawn_blocking(move || {
+            let wanted = crate::heap_future::spawn_blocking(move || {
                 let link_dir =
                     crate::mesh_node_key::recorded_link_dir(&home).or_else(env_link_state_dir);
                 // Cheap first (two reads); the full check (with the clone check) only then.

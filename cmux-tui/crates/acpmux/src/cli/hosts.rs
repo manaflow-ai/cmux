@@ -20,41 +20,41 @@ use std::sync::Arc;
 #[path = "host_auto_update.rs"]
 mod host_auto_update;
 #[path = "host_hold.rs"]
-pub(crate) mod host_hold;
+pub mod host_hold;
 #[path = "host_lock.rs"]
 mod host_lock;
 #[path = "host_migrate.rs"]
 mod host_migrate;
 #[path = "host_update.rs"]
 mod host_update;
-pub(crate) use host_auto_update::{
+pub use host_auto_update::{
     NO_AUTO_UPDATE, UPDATE_SERVICE, UPDATE_TIMER, install_script, take_auto_update_off,
 };
-pub(crate) use host_hold::hold;
-#[cfg(test)]
-pub(crate) use host_lock::unfence;
-pub(crate) use host_lock::{LockLost, lock_to_install, lock_updates};
+pub use host_hold::hold;
+#[cfg(any(test, feature = "test-support"))]
+pub use host_lock::unfence;
+pub use host_lock::{LockLost, lock_to_install, lock_updates};
 use host_migrate::{MIGRATING, REFUSED, UNIT_SHOW, migrate, migrate_back, unit_back};
 /// The rule `host update --if-idle` reads `acpmux --json ls` by; a Cloud machine's own update reads it too
 /// (cmux-tui `link/machine_update/apply.rs`, cmux#57192).
 pub use host_update::busy_sessions;
-pub(crate) use host_update::{
+pub use host_update::{
     CLOUD_VM_MARK, Caller, Channel, RESTART_WINDOW, ServiceEnv, UpdateOptions, channel_url,
     cloud_vm_check, restart_window_check, self_update, stamp_restart, update, watch_channel,
 };
 
 /// Where `host setup` installs acpmux and what its daemon runs.
-pub(crate) const DAEMON_BIN: &str = "~/.local/bin/acpmux";
+pub const DAEMON_BIN: &str = "~/.local/bin/acpmux";
 
 /// The acpmux home on a remote ssh host, as a remote shell path: the
 /// default home its standalone daemon and a shipped cmux use there (this
 /// machine's own home comes from its resolver, `config.rs`).
-pub(crate) const REMOTE_HOME: &str = "~/.acpmux";
+pub const REMOTE_HOME: &str = "~/.acpmux";
 
 /// Makes [`REMOTE_HOME`] when it is missing, owner-only whatever the host's
 /// umask: one made under umask 002 is group-writable, and the daemon refuses
 /// it (ergo-walk2, 2026-10-25). An existing home is left as it is.
-pub(crate) fn make_remote_home() -> String {
+pub fn make_remote_home() -> String {
     format!("mkdir -p -m 700 {REMOTE_HOME}")
 }
 
@@ -189,7 +189,7 @@ fn first_contact_argv(host: &str, accept_new_host_key: bool) -> Result<Vec<Strin
 
 /// [`Remote::strict_host_key_check`]: the candidate probe's host key policy (strict, no key
 /// updates, diagnostics kept under a quiet config) on enrollment's reach command.
-pub(crate) fn strict_host_key_check_argv(host: &str) -> Result<Vec<String>> {
+pub fn strict_host_key_check_argv(host: &str) -> Result<Vec<String>> {
     let mut argv: Vec<String> =
         ["-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no", "-o", "LogLevel=ERROR"]
             .map(str::to_owned)
@@ -215,7 +215,7 @@ fn scp_failed(host: &str, stderr: &str) -> anyhow::Error {
 /// whole when it ends (so a ProxyCommand ssh started dies with it, at the
 /// bound or after an exit), and its stderr reader is joined before this
 /// returns: nothing it started outlives the call.
-pub(crate) fn bounded_ok(
+pub fn bounded_ok(
     cmd: &mut Command,
     bound: std::time::Duration,
 ) -> std::result::Result<(), String> {
@@ -271,14 +271,14 @@ fn end_group(child: &mut Child) {
 
 /// A plain absolute or home path: safe in a remote shell script unquoted
 /// (a `~/` still expands) and as an scp path.
-pub(crate) fn plain_path(path: &str) -> bool {
+pub fn plain_path(path: &str) -> bool {
     (path.starts_with('/') || path.starts_with("~/"))
         && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-~+".contains(&b))
 }
 
 /// An ssh destination given on the command line or taken from a peer URL,
 /// checked like a peer's (`peer::ssh_target`): never an ssh option.
-pub(crate) fn checked_host(host: &str) -> Result<&str> {
+pub fn checked_host(host: &str) -> Result<&str> {
     let t = crate::peer::ssh_target(&format!("ssh://{host}"))
         .map_err(|why| anyhow!("refusing that ssh host: {why}"))?;
     if t.destination != host {
@@ -289,7 +289,7 @@ pub(crate) fn checked_host(host: &str) -> Result<&str> {
 
 /// `ssh ... -- HOST SCRIPT`: `--` before the destination; the script is
 /// acpmux's own fixed text.
-pub(crate) fn ssh_argv(host: &str, script: &str) -> Result<Vec<String>> {
+pub fn ssh_argv(host: &str, script: &str) -> Result<Vec<String>> {
     let host = checked_host(host)?;
     let command = posix_command(script);
     let mut argv = ssh_options();
@@ -319,8 +319,8 @@ fn posix_command(script: &str) -> String {
 }
 
 /// The script inside an [`ssh_argv`] command string (the tests' fake ssh reads it).
-#[cfg(test)]
-pub(crate) fn script_of(command: &str) -> Option<String> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn script_of(command: &str) -> Option<String> {
     let quoted = command.strip_prefix(POSIX_PREFIX)?.strip_suffix('\'')?;
     Some(quoted.replace("'\\''", "'"))
 }
@@ -338,7 +338,7 @@ fn scp_push_argv(host: &str, local: &str, remote: &str) -> Result<Vec<String>> {
 /// `scp -rq [ssh_options] -o ConnectTimeout=15 -- HOST:REMOTE LOCAL` for a bundle an ssh peer
 /// made. `remote` comes from the peer's reply: only a plain absolute or
 /// home path is accepted (a remote scp may hand it to a shell).
-pub(crate) fn scp_fetch_argv(peer_url: &str, remote: &str, local: &str) -> Result<Vec<String>> {
+pub fn scp_fetch_argv(peer_url: &str, remote: &str, local: &str) -> Result<Vec<String>> {
     let t =
         crate::peer::ssh_target(peer_url).map_err(|why| anyhow!("refusing that peer: {why}"))?;
     if !plain_path(remote) {
@@ -352,7 +352,7 @@ pub(crate) fn scp_fetch_argv(peer_url: &str, remote: &str, local: &str) -> Resul
 }
 
 /// Run `script` on the host; its trimmed output, or an error with its stderr.
-pub(crate) fn run(r: &dyn Remote, script: &str) -> Result<String> {
+pub fn run(r: &dyn Remote, script: &str) -> Result<String> {
     let out = r.exec(script, None)?;
     if !out.ok {
         return Err(anyhow!("ssh {} failed: {}", r.host(), out.stderr.trim()));
@@ -362,7 +362,7 @@ pub(crate) fn run(r: &dyn Remote, script: &str) -> Result<String> {
 
 /// The remote command that prints `bin`'s version line: a binary named
 /// `acpmux` is acpmux; any other (the app's `cmux-tui`) carries it as `acp`.
-pub(crate) fn version_cmd(bin: &str) -> String {
+pub fn version_cmd(bin: &str) -> String {
     if bin.rsplit('/').next() == Some("acpmux") {
         format!("{bin} --version")
     } else {
@@ -381,7 +381,7 @@ pub(crate) fn version_cmd(bin: &str) -> String {
 /// ([`downgrade_check`]) unless `allow_downgrade`, and to replace one whose
 /// running daemon an update restarted within its restart window
 /// ([`restart_window_check`]) unless `now`.
-pub(crate) fn push_binary(
+pub fn push_binary(
     r: &dyn Remote,
     bin: &str,
     allow_downgrade: bool,
@@ -408,7 +408,7 @@ pub(crate) fn push_binary(
 }
 
 /// The reason code [`downgrade_check`] refuses a push with.
-pub(crate) const NEWER_INSTALLED: &str = "newerInstalled";
+pub const NEWER_INSTALLED: &str = "newerInstalled";
 
 /// Shell defining `acpmux_downgrade INSTALLED PUSHED`, which runs on the
 /// host, under its update lock, right before a pushed binary replaces the
@@ -422,7 +422,7 @@ pub(crate) const NEWER_INSTALLED: &str = "newerInstalled";
 /// 2026-11-15: its self-update timer installed one build, then a cmux app
 /// whose bundled acpmux was hours older pushed that one over it, again and
 /// again, as the app's update queue does for every peer on another build.
-pub(crate) fn downgrade_check() -> String {
+pub fn downgrade_check() -> String {
     format!(
         r#"acpmux_ct() {{ LC_ALL=C grep -aoE 'acpmux-commit-time=[0-9]+;' "$1" 2>/dev/null | head -n 1 | tr -cd '0-9'; }}
 acpmux_at() {{ case "$(uname -s 2>/dev/null)" in Linux*) date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ;; *) date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ;; esac 2>/dev/null || echo "$1"; }}
@@ -442,7 +442,7 @@ acpmux_downgrade() {{
 
 /// The host refused a push of an older build ([`downgrade_check`]): why.
 #[derive(Debug)]
-pub(crate) struct NewerInstalled(pub String);
+pub struct NewerInstalled(pub String);
 
 impl std::fmt::Display for NewerInstalled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -455,7 +455,7 @@ impl std::error::Error for NewerInstalled {}
 /// The host's install step kept its restart window
 /// ([`restart_window_check`]): why. Nothing was changed.
 #[derive(Debug)]
-pub(crate) struct RestartWindow(pub String);
+pub struct RestartWindow(pub String);
 
 impl std::fmt::Display for RestartWindow {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -536,7 +536,7 @@ const INSTALL_PUSHED: &str = "cd ~/.local/bin && chmod +x .acpmux-new/acpmux && 
 /// Put `acpmux.prev` back as `~/.local/bin/acpmux`; fails without one.
 const RESTORE_PREV: &str = "(cd ~/.local/bin && [ -f acpmux.prev ] && rm -f acpmux && { ln acpmux.prev acpmux 2>/dev/null || cp -p acpmux.prev acpmux; })";
 
-pub(crate) const PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+pub const PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>com.acpmux.daemon</string>
@@ -635,7 +635,7 @@ const LAUNCHD_START_GRACE: std::time::Duration = std::time::Duration::from_secs(
 /// acpmux's own start over ssh puts it then (`daemon/login_placement.rs`,
 /// `NoGuiLogin`), and launchd is not asked to stop or start anything. An
 /// in-place start says so on stdout ([`IN_PLACE`]).
-pub(crate) fn launchd_reload(json: bool) -> String {
+pub fn launchd_reload(json: bool) -> String {
     let detached = restart_detached(json);
     format!(
         r#"acpmux_uid=$(id -u); acpmux_job=gui/$acpmux_uid/com.acpmux.daemon; acpmux_plist=~/Library/LaunchAgents/com.acpmux.daemon.plist
@@ -664,7 +664,7 @@ else echo {IN_PLACE}noGuiLogin; {detached}; fi"#
 /// [`launchd_reload`] that asks, stops and (in place) starts the daemon through `bin`, the acpmux
 /// the job runs (`daemon service install`: on a Mac that has only the cmux app there is no
 /// `~/.local/bin/acpmux`, and the app's bundled one runs the job).
-pub(crate) fn launchd_reload_with(json: bool, bin: &Path) -> String {
+pub fn launchd_reload_with(json: bool, bin: &Path) -> String {
     launchd_reload(json)
         .replace(DAEMON_BIN, &crate::run_elsewhere::shell_quote(&bin.display().to_string()))
 }
@@ -712,7 +712,7 @@ const IN_PLACE: &str = "ACPMUX_IN_PLACE=";
 /// siblings and twenty or more times a session scope's (`session_scope.rs`), so under load the
 /// daemon still answers (`daemon_priority.rs`). Unprivileged: a user manager without the `cpu` or
 /// `io` controller (stock systemd delegates `cpu memory pids`) ignores the key and starts the unit.
-pub(crate) const SYSTEMD_UNIT: &str = "[Unit]
+pub const SYSTEMD_UNIT: &str = "[Unit]
 Description=acpmux daemon
 After=default.target
 StartLimitIntervalSec=0
@@ -742,7 +742,7 @@ WantedBy=default.target
 /// replaces one of them with [`SYSTEMD_UNIT`] ([`unit_refresh`]). A unit
 /// with any other text was written or edited by someone else and is left
 /// as it is.
-pub(crate) const OLD_SYSTEMD_UNITS: [&str; 5] = [
+pub const OLD_SYSTEMD_UNITS: [&str; 5] = [
     // #22899 (2026-10-21): gave up after 5 failed starts in 60 s.
     "[Unit]
 Description=acpmux daemon
@@ -966,7 +966,7 @@ const SYSTEMD_MANAGER: &str = "systemctl --user show-environment >/dev/null 2>&1
 /// Whether the user's systemd manager outlives this ssh session: lingering,
 /// asked for when it is not (refused, the detached start, which survives a
 /// logout, is kept). Asked only once the unit is known to be used.
-pub(crate) const SYSTEMD_LINGERING: &str = r#"{ [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] || loginctl enable-linger >/dev/null 2>&1; }"#;
+pub const SYSTEMD_LINGERING: &str = r#"{ [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] || loginctl enable-linger >/dev/null 2>&1; }"#;
 
 /// Fails (exit 4) when the daemon `$p` ([`daemon_unit`]) still answers after
 /// its shutdown (a live daemon's status carries its `pid`; a stopped one's
@@ -1081,7 +1081,7 @@ async fn connect_peer(client: &Client, name: &str, url: Option<&str>) -> Result<
 
 /// The peer url of an ssh host whose daemon listens on `port`: the port
 /// only when it is not the default.
-pub(crate) fn ssh_peer_url(host: &str, port: u16) -> String {
+pub fn ssh_peer_url(host: &str, port: u16) -> String {
     if port == crate::peer::SSH_PEER_PORT {
         format!("ssh://{host}")
     } else {
@@ -1090,12 +1090,12 @@ pub(crate) fn ssh_peer_url(host: &str, port: u16) -> String {
 }
 
 /// The peer name a host gets by default: its first label, without `user@`.
-pub(crate) fn short_name(host: &str) -> String {
+pub fn short_name(host: &str) -> String {
     host.split('@').next_back().unwrap_or(host).split('.').next().unwrap_or(host).to_owned()
 }
 
 /// `host setup`'s choices, past the host and its name.
-pub(crate) struct SetupOptions {
+pub struct SetupOptions {
     /// The port the daemon listens on.
     pub port: u16,
     /// False (`--no-auto-update`) leaves the marker that keeps the host off
@@ -1117,7 +1117,7 @@ pub(crate) struct SetupOptions {
 /// The window's ask and the install step run with the daemon's environment
 /// ([`ServiceEnv`]), as an update's do: the unit's window length, and its
 /// home and socket, so "a daemon answers" asks the daemon the unit runs.
-pub(crate) fn setup_locked(
+pub fn setup_locked(
     remote: &dyn Remote,
     opts: &SetupOptions,
 ) -> Result<(String, String, Option<String>)> {
@@ -1144,7 +1144,7 @@ pub(crate) fn setup_locked(
 
 /// `host setup`: install acpmux on `host` and add it as peer `name`
 /// ([`setup_locked`], under the host's update lock).
-pub(crate) async fn setup(
+pub async fn setup(
     client: Arc<Client>,
     host: &str,
     name: Option<String>,
@@ -1249,7 +1249,7 @@ fn write_config(r: &dyn Remote, cfg_text: &str) -> Result<()> {
 /// unit or a detached start on Linux ([`linux_restart`]). The daemon's
 /// status (JSON with `json`). The caller holds the host's update lock and
 /// passes `r` fenced for it ([`lock_updates`]).
-pub(crate) fn install_daemon(
+pub fn install_daemon(
     r: &dyn Remote,
     port: u16,
     json: bool,
@@ -1269,7 +1269,7 @@ pub(crate) fn install_daemon(
     let home = run(r, "echo $HOME")?;
     // A LaunchAgent a cmux app runs stays the app's (`daemon_service::launchd_program`): a
     // rewrite back to ~/.local/bin would only have the app take it over again.
-    use crate::cli::daemon_service;
+    use crate::cli::daemon_service_spec as daemon_service;
     let existing = run(r, "cat ~/Library/LaunchAgents/com.acpmux.daemon.plist 2>/dev/null; true")?;
     let held = daemon_service::plist_program(&existing).filter(|program| {
         daemon_service::app_bin_dir(program).is_some()

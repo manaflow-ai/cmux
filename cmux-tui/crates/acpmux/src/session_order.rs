@@ -6,7 +6,7 @@ use serde_json::Value;
 /// Sorts session summaries newest first, ties by `sessionId` ascending, then by `peer` (this
 /// daemon's own first): a chat here and its copy on a peer keep one order. The summaries are
 /// snapshots, so the order is total while sorting.
-pub(crate) fn sort_session_summaries(list: &mut [Value]) {
+pub fn sort_session_summaries(list: &mut [Value]) {
     list.sort_by(|a, b| {
         b.updated_ms()
             .cmp(&a.updated_ms())
@@ -18,7 +18,7 @@ pub(crate) fn sort_session_summaries(list: &mut [Value]) {
 /// What paging reads of a row: its id, `updatedAt`, `peer` and `status`. A built summary has
 /// them as fields; a row not built yet (`page_first.rs`) has them from the session's metadata or
 /// the peer's mirrored row, so a page is picked before any of its rows is built.
-pub(crate) trait PageRow {
+pub trait PageRow {
     fn session_id(&self) -> &str;
     fn updated_ms(&self) -> u64;
     fn peer(&self) -> Option<&str>;

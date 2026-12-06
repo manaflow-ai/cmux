@@ -98,7 +98,7 @@ impl Hub {
 
     /// The automatic pass, on the retention worker: nothing when the setting is off.
     pub(super) async fn history_offload_pass(self: &Arc<Self>) {
-        let Ok(Some(after)) = tokio::task::spawn_blocking(offload_after_now).await else { return };
+        let Ok(Some(after)) = crate::heap_future::spawn_blocking(offload_after_now).await else { return };
         if let Err(e) = self.history_offload_run(after, false).await {
             tracing::warn!("cloud history offload: {}", e.message);
         }
@@ -112,7 +112,7 @@ impl Hub {
     ) -> Result<Value, RpcError> {
         let days = match req.older_than_days {
             Some(days) => u64::from(days),
-            None => tokio::task::spawn_blocking(offload_after_now)
+            None => crate::heap_future::spawn_blocking(offload_after_now)
                 .await
                 .ok()
                 .flatten()

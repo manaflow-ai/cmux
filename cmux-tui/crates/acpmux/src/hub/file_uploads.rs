@@ -196,7 +196,7 @@ impl super::Hub {
                 every.tick().await;
                 let Some(max_age) = hub.config.read().await.uploads_max_age() else { continue };
                 let now = crate::store::now_ms();
-                match tokio::task::spawn_blocking(move || sweep(&root(), now, max_age)).await {
+                match crate::heap_future::spawn_blocking(move || sweep(&root(), now, max_age)).await {
                     Ok(0) => {}
                     Ok(n) => tracing::info!(uploads = n, "deleted uploads past the age cap"),
                     Err(e) => tracing::warn!("the upload sweep failed: {e}"),
@@ -423,7 +423,7 @@ fn chunk_parts(params: &Value) -> Result<(String, String, u64, Vec<u8>), RpcErro
 /// decoded once, whatever the waits.
 pub(crate) async fn chunk_in_turn(params: Value) -> Result<Value, RpcError> {
     let (session, upload, offset, bytes) =
-        tokio::task::spawn_blocking(move || chunk_parts(&params))
+        crate::heap_future::spawn_blocking(move || chunk_parts(&params))
             .await
             .map_err(|e| RpcError::internal(e.to_string()))??;
     let bytes = Arc::new(bytes);
@@ -438,7 +438,7 @@ pub(crate) async fn finish_in_turn(session: String, params: Value) -> Result<Val
     let upload = params.get("uploadId").and_then(Value::as_str).map(str::to_owned);
     let size = params.get("size").and_then(Value::as_u64);
     let (Some(upload), Some(size), true) = (upload, size, waits) else {
-        return tokio::task::spawn_blocking(move || finish(&session, &params))
+        return crate::heap_future::spawn_blocking(move || finish(&session, &params))
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?;
     };
@@ -917,7 +917,7 @@ pub(crate) fn decoded_len(data: &str) -> usize {
 pub async fn handle(hub: &super::Hub, params: Value) -> Result<Value, RpcError> {
     let session = hub.resolve(crate::server::session_key(&params)?)?;
     let id = session.id.clone();
-    let answer = tokio::task::spawn_blocking(move || put(&id, &params))
+    let answer = crate::heap_future::spawn_blocking(move || put(&id, &params))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))??;
     reject_purged(&session).await?;
@@ -927,7 +927,7 @@ pub async fn handle(hub: &super::Hub, params: Value) -> Result<Value, RpcError> 
 pub async fn handle_begin(hub: &super::Hub, params: Value) -> Result<Value, RpcError> {
     let session = hub.resolve(crate::server::session_key(&params)?)?;
     let id = session.id.clone();
-    let answer = tokio::task::spawn_blocking(move || begin(&id, &params))
+    let answer = crate::heap_future::spawn_blocking(move || begin(&id, &params))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?;
     reject_purged(&session).await?;
@@ -954,7 +954,7 @@ pub async fn handle_finish(hub: &super::Hub, params: Value) -> Result<Value, Rpc
 pub async fn handle_cancel(hub: &super::Hub, params: Value) -> Result<Value, RpcError> {
     let session = hub.resolve(crate::server::session_key(&params)?)?;
     let id = session.id.clone();
-    let answer = tokio::task::spawn_blocking(move || cancel(&id, &params))
+    let answer = crate::heap_future::spawn_blocking(move || cancel(&id, &params))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?;
     reject_purged(&session).await?;
@@ -964,7 +964,7 @@ pub async fn handle_cancel(hub: &super::Hub, params: Value) -> Result<Value, Rpc
 pub async fn handle_status(hub: &super::Hub, params: Value) -> Result<Value, RpcError> {
     let session = hub.resolve(crate::server::session_key(&params)?)?;
     let id = session.id.clone();
-    let answer = tokio::task::spawn_blocking(move || status(&id, &params))
+    let answer = crate::heap_future::spawn_blocking(move || status(&id, &params))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?;
     reject_purged(&session).await?;
@@ -980,7 +980,7 @@ pub async fn handle_keep(hub: &super::Hub, params: Value) -> Result<Value, RpcEr
         .and_then(Value::as_bool)
         .ok_or_else(|| RpcError::invalid_params("keep (a boolean) is required"))?;
     let id = session.id.clone();
-    tokio::task::spawn_blocking(move || set_kept(&id, keep))
+    crate::heap_future::spawn_blocking(move || set_kept(&id, keep))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?
         .map_err(|e| RpcError::internal(format!("cannot mark the chat's uploads kept: {e}")))?;
@@ -996,7 +996,7 @@ pub async fn handle_data(
     bytes: impl AsRef<[u8]> + Send + 'static,
 ) -> Result<Value, RpcError> {
     let id = session.id.clone();
-    let answer = tokio::task::spawn_blocking(move || append(&id, &upload, offset, bytes.as_ref()))
+    let answer = crate::heap_future::spawn_blocking(move || append(&id, &upload, offset, bytes.as_ref()))
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?;
     reject_purged(&session).await?;
@@ -1011,7 +1011,7 @@ async fn reject_purged(session: &std::sync::Arc<super::Session>) -> Result<(), R
         return Ok(());
     }
     let id = session.id.clone();
-    let _ = tokio::task::spawn_blocking(move || remove_session(&id)).await;
+    let _ = crate::heap_future::spawn_blocking(move || remove_session(&id)).await;
     Err(RpcError::invalid_params("no such chat"))
 }
 

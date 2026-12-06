@@ -40,13 +40,13 @@ use crate::client::Client;
 
 /// How long `ls` waits for the far reads: a healthy `lane-gh sessions` answers well inside it,
 /// and a listing that cannot have them in time is printed without them.
-pub(crate) const FAR_BUDGET: Duration = Duration::from_millis(1500);
+pub const FAR_BUDGET: Duration = Duration::from_millis(1500);
 
 /// Overrides [`FAR_BUDGET`] (milliseconds), for a script that would rather wait.
 const BUDGET_ENV: &str = "ACPMUX_LS_FAR_BUDGET_MS";
 
 /// The last good relay listing, under the acpmux home.
-pub(crate) const CACHE_FILE: &str = "relay-ls-cache.json";
+pub const CACHE_FILE: &str = "relay-ls-cache.json";
 
 /// Present while a detached refresh runs; its text is when it started (ms).
 const REFRESH_MARK: &str = "relay-ls-cache.refreshing";
@@ -59,7 +59,7 @@ const REFRESH_LOCK: &str = "relay-ls-cache.refreshing.lock";
 const MISSED_MARK: &str = "relay-ls-cache.missed";
 
 /// What [`RelayRead::missed`] says when the relay missed before and has not answered since.
-pub(crate) const NO_ANSWER_YET: &str = "no answer yet, refreshing";
+pub const NO_ANSWER_YET: &str = "no answer yet, refreshing";
 
 /// A cached listing older than this is not served: it would list sessions long gone.
 const CACHE_MAX_AGE_MS: u64 = 24 * 3_600_000;
@@ -82,13 +82,13 @@ const KEPT_WAIT: Duration = Duration::from_millis(250);
 const KEPT_GRACE: Duration = Duration::from_millis(50);
 
 /// What [`RelayRead::missed`] says when the kept listing was served without reading the relay.
-pub(crate) const FROM_CACHE: &str = "from the last listing, refreshing";
+pub const FROM_CACHE: &str = "from the last listing, refreshing";
 
 /// After the budget, how long `finish` still waits for a read the deadline already killed.
 const GRACE: Duration = Duration::from_millis(250);
 
 /// The far budget: [`BUDGET_ENV`] when set to a number of milliseconds, else [`FAR_BUDGET`].
-pub(crate) fn budget() -> Duration {
+pub fn budget() -> Duration {
     std::env::var(BUDGET_ENV)
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
@@ -100,13 +100,13 @@ fn cache_path() -> PathBuf {
 }
 
 /// The kept relay listing's path under the acpmux home (`send_relay::listed_row` reads it too).
-pub(crate) fn cache_file() -> PathBuf {
+pub fn cache_file() -> PathBuf {
     cache_path()
 }
 
 /// Whether the relay's rows in a listing were read now, come from the cache, or are missing.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum RemoteState {
+pub enum RemoteState {
     Fresh,
     Stale { as_of_ms: u64 },
     Missing,
@@ -114,7 +114,7 @@ pub(crate) enum RemoteState {
 
 /// The relay's part of a listing.
 #[derive(Debug)]
-pub(crate) struct RelayRead {
+pub struct RelayRead {
     pub rows: Vec<Value>,
     pub state: RemoteState,
     /// The relay program (`lane-gh`).
@@ -125,7 +125,7 @@ pub(crate) struct RelayRead {
 
 impl RelayRead {
     /// The listing's top-level `remote` (JSON).
-    pub(crate) fn json(&self, now: u64) -> Value {
+    pub fn json(&self, now: u64) -> Value {
         let (state, as_of) = match self.state {
             RemoteState::Fresh => ("fresh", Some(now)),
             RemoteState::Stale { as_of_ms } => ("stale", Some(as_of_ms)),
@@ -139,7 +139,7 @@ impl RelayRead {
     }
 
     /// The stderr line for a listing without fresh far rows; none when they are fresh.
-    pub(crate) fn line(&self, now: u64) -> Option<String> {
+    pub fn line(&self, now: u64) -> Option<String> {
         let missed = self.missed.as_deref()?;
         let listed = match self.state {
             RemoteState::Fresh => return None,
@@ -149,7 +149,7 @@ impl RelayRead {
                 return None;
             }
             RemoteState::Stale { as_of_ms } => {
-                format!("listed as of {} ago", crate::cli::ls_table::ago(now, as_of_ms))
+                format!("listed as of {} ago", crate::cli::session_key::ago(now, as_of_ms))
             }
             RemoteState::Missing => "not listed".to_owned(),
         };
@@ -161,7 +161,7 @@ impl RelayRead {
 }
 
 /// What the far reads gave.
-pub(crate) struct Far {
+pub struct Far {
     /// None: no relay with an `lsArgv`.
     pub relay: Option<RelayRead>,
     /// The down ssh peers that answered, and their rows (`ls_ssh::rows`).
@@ -244,7 +244,7 @@ fn relay_task(relay: SendRelay, deadline: Instant, lease: RelayLease) -> RelayTa
         RELAY_READS
             .get_or_init(Default::default)
             .run(key, || async move {
-                tokio::task::spawn_blocking(move || {
+                crate::heap_future::spawn_blocking(move || {
                     let _lease = lease;
                     send_relay::relay_ls(&relay, Some(deadline))
                 })
@@ -279,7 +279,7 @@ enum RelayPart {
 }
 
 /// The far reads, running.
-pub(crate) struct FarRead {
+pub struct FarRead {
     deadline: Instant,
     budget: Duration,
     relay: Option<RelayPart>,
@@ -292,13 +292,13 @@ pub(crate) struct FarRead {
 /// Starts the far reads for `client`'s listing, each by `budget` from now: the relay's at once
 /// (off the runtime), the ssh peers' when [`FarRead::finish`] runs it beside the relay's. With a
 /// kept listing the relay is not read here: the kept rows are served and a refresh detached.
-pub(crate) fn start(client: Arc<Client>, budget: Duration) -> FarRead {
+pub fn start(client: Arc<Client>, budget: Duration) -> FarRead {
     let relay = send_relay::configured().filter(|r| r.ls_argv.is_some());
     start_with(relay, cache_path(), Some(client), budget)
 }
 
 /// [`start`] with the relay, cache file and client given (tests).
-pub(crate) fn start_with(
+pub fn start_with(
     relay: Option<SendRelay>,
     cache: PathBuf,
     client: Option<Arc<Client>>,
@@ -352,14 +352,14 @@ impl FarRead {
     /// Only these machines' (lowercase names) down ssh peers are read. A listing whose patterns
     /// or `--machine` name its machines keeps no other machine's rows, so it does not ssh to
     /// every down peer for rows it drops (lw#15416's class: 40-odd ssh logins per `ls HOST/*`).
-    pub(crate) fn only_machines(mut self, machines: Option<BTreeSet<String>>) -> Self {
+    pub fn only_machines(mut self, machines: Option<BTreeSet<String>>) -> Self {
         self.only = machines;
         self
     }
 
     /// What the far reads gave by their deadline (and [`GRACE`] for a killed read to return).
     /// A relay read that missed it is served from the cache, and a refresh is started.
-    pub(crate) async fn finish(self) -> Far {
+    pub async fn finish(self) -> Far {
         let FarRead { deadline, budget, relay, client, only } = self;
         let until = deadline + GRACE;
         let ssh = async move {
@@ -460,7 +460,7 @@ impl FarRead {
 }
 
 /// Whether `peer` (a `_acpmux/peers` row) is one of `only`'s machines, any case; `None`: all.
-pub(crate) fn named_peer(peer: &Value, only: Option<&BTreeSet<String>>) -> bool {
+pub fn named_peer(peer: &Value, only: Option<&BTreeSet<String>>) -> bool {
     only.is_none_or(|only| {
         peer.get("name")
             .and_then(Value::as_str)
@@ -468,7 +468,7 @@ pub(crate) fn named_peer(peer: &Value, only: Option<&BTreeSet<String>>) -> bool 
     })
 }
 
-pub(crate) fn missed_mark_live(cache: &Path, now: u64) -> bool {
+pub fn missed_mark_live(cache: &Path, now: u64) -> bool {
     std::fs::read_to_string(cache.with_file_name(MISSED_MARK))
         .ok()
         .and_then(|t| t.trim().parse::<u64>().ok())
@@ -504,7 +504,7 @@ fn source_name(relay: &SendRelay) -> String {
 
 /// Keeps `rows`, read at `at`, as the last good listing (written whole: a copy renamed over it).
 /// A failed write costs only the next miss's stale rows.
-pub(crate) fn write_cache(path: &Path, source: &str, rows: &[Value], at: u64) {
+pub fn write_cache(path: &Path, source: &str, rows: &[Value], at: u64) {
     let body = json!({"version": 1, "readAtMs": at, "source": source, "sessions": rows});
     let _ = crate::home_fs::write(path, body.to_string());
     let _ = crate::home_fs::remove_file(path.with_file_name(MISSED_MARK));
@@ -513,7 +513,7 @@ pub(crate) fn write_cache(path: &Path, source: &str, rows: &[Value], at: u64) {
 /// The cached listing's read time and rows, each with its `asOfMs` (never `stale`: see the module
 /// doc); none when
 /// there is none, it does not parse, or it is older than [`CACHE_MAX_AGE_MS`].
-pub(crate) fn read_cache(path: &Path, now: u64) -> Option<(u64, Vec<Value>)> {
+pub fn read_cache(path: &Path, now: u64) -> Option<(u64, Vec<Value>)> {
     let text = std::fs::read_to_string(path).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
     let at = value.get("readAtMs").and_then(Value::as_u64)?;
@@ -591,7 +591,7 @@ fn refresh_detached(cache: &Path) {
 
 /// `ls --refresh-relay-cache`: one relay listing, by [`send_relay::LS_DEADLINE`], kept as the
 /// cache; then the refresh mark goes.
-pub(crate) async fn refresh_now() -> anyhow::Result<()> {
+pub async fn refresh_now() -> anyhow::Result<()> {
     let cache = cache_path();
     let result = match send_relay::configured().filter(|r| r.ls_argv.is_some()) {
         Some(relay) => {
@@ -612,7 +612,7 @@ pub(crate) async fn refresh_now() -> anyhow::Result<()> {
 
 /// The relay's rows for a caller with no listing of its own to show a stale line (the MCP `ls`
 /// tool): fresh by [`budget`], else the cached ones, each with its `asOfMs`.
-pub(crate) async fn relay_rows() -> Vec<Value> {
+pub async fn relay_rows() -> Vec<Value> {
     let far = start_with(
         send_relay::configured().filter(|r| r.ls_argv.is_some()),
         cache_path(),
@@ -622,6 +622,21 @@ pub(crate) async fn relay_rows() -> Vec<Value> {
     far.finish().await.relay.map(|r| r.rows).unwrap_or_default()
 }
 
+/// A relay whose listing runs `script` in `sh` (for tests).
+#[cfg(any(test, feature = "test-support"))]
+pub fn sh_relay(script: &str) -> SendRelay {
+    SendRelay {
+        argv: vec!["sh".into(), "-c".into(), "exit 1".into()],
+        ls_argv: Some(vec!["sh".into(), "-c".into(), script.into()]),
+    }
+}
+
+/// A relay that stalls: sleeps 30 s (for tests).
+#[cfg(any(test, feature = "test-support"))]
+pub fn stalled_relay() -> SendRelay {
+    sh_relay("sleep 30")
+}
+
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "ls_far_tests.rs"]
-pub(crate) mod tests;
+pub mod tests;

@@ -586,7 +586,7 @@ fn ask(session: &str, trigger: &'static str) {
         return;
     }
     let session = session.to_owned();
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         let mut trigger = trigger;
         loop {
             take(&session, trigger, REPL_SESSION);
@@ -814,7 +814,7 @@ fn read_index(dir: &Path) -> Vec<Frame> {
 pub(crate) async fn turn_frames(session: &str, params: &Value) -> Value {
     let session = session.to_owned();
     let params = params.clone();
-    tokio::task::spawn_blocking(move || read(&session, &params))
+    crate::heap_future::spawn_blocking(move || read(&session, &params))
         .await
         .unwrap_or_else(|_| json!({"frames": []}))
 }
@@ -855,7 +855,7 @@ fn read(session: &str, params: &Value) -> Value {
 /// MCP tool. With no page, the reason.
 pub(crate) async fn look(session: &str) -> Value {
     let session = session.to_owned();
-    tokio::task::spawn_blocking(move || look_now(&session))
+    crate::heap_future::spawn_blocking(move || look_now(&session))
         .await
         .unwrap_or_else(|_| json!({"error": "the capture stopped"}))
 }

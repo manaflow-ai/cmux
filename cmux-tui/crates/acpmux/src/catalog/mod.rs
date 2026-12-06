@@ -361,7 +361,7 @@ impl CatalogService {
             Ok(FetchOutcome::NotModified) => Ok(None),
             Ok(FetchOutcome::Body { body, etag }) => {
                 let parsed = match tokio::runtime::Handle::try_current() {
-                    Ok(_) => tokio::task::spawn_blocking(move || feed::parse(&body, &keep))
+                    Ok(_) => crate::heap_future::spawn_blocking(move || feed::parse(&body, &keep))
                         .await
                         .unwrap_or_else(|e| Err(e.to_string())),
                     Err(_) => feed::parse(&body, &keep),

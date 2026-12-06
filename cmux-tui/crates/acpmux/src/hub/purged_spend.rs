@@ -65,7 +65,7 @@ impl Hub {
     /// purge: a write that fails is logged, and a chat with no saved trackers (a memory store)
     /// writes nothing.
     pub(crate) async fn keep_purged_spend(&self, session: &Arc<Session>) {
-        if !tokio::task::spawn_blocking(enabled).await.unwrap_or(false) {
+        if !crate::heap_future::spawn_blocking(enabled).await.unwrap_or(false) {
             return;
         }
         let Some(home) = self.usage_stats.saved.as_deref().and_then(Path::parent) else { return };
@@ -79,7 +79,7 @@ impl Hub {
                 let (trackers, saved) =
                     (self.usage_stats.trackers.clone(), self.usage_stats.saved.clone());
                 let id = session.id.clone();
-                let read = tokio::task::spawn_blocking(move || {
+                let read = crate::heap_future::spawn_blocking(move || {
                     let (_, source) = sources.into_iter().next()?;
                     read_spend(&trackers, saved.as_deref(), &id, &source, &models, now)
                 })
@@ -92,7 +92,7 @@ impl Hub {
             Err(_) => None,
         };
         let line = record(&m, crate::store::now_ms(), read.as_ref());
-        let wrote = tokio::task::spawn_blocking(move || append(&path, &line)).await;
+        let wrote = crate::heap_future::spawn_blocking(move || append(&path, &line)).await;
         match wrote {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {

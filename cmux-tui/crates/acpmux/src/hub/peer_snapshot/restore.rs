@@ -443,7 +443,7 @@ impl Hub {
                     return;
                 }
                 let (h, p, rows) = (hub.clone(), peer.clone(), rows.clone());
-                ahead = tokio::task::spawn_blocking(move || h.peer_snapshots.ahead(&p, rows))
+                ahead = crate::heap_future::spawn_blocking(move || h.peer_snapshots.ahead(&p, rows))
                     .await
                     .ok()
                     .flatten();
@@ -545,7 +545,7 @@ impl Hub {
                             let row = vec![(mux.clone(), created_at, from)];
                             let (h, p, r) = (hub.clone(), peer.clone(), row.clone());
                             let read =
-                                tokio::task::spawn_blocking(move || h.peer_snapshots.ahead(&p, r));
+                                crate::heap_future::spawn_blocking(move || h.peer_snapshots.ahead(&p, r));
                             let Some((ahead, since)) = read.await.ok().flatten() else { break };
                             let proofs = od::proofs_past(&hub.outbox, &peer, &row, &since);
                             let (ahead, over) = with_proofs(ahead, proofs, &row);

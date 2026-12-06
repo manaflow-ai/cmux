@@ -25,47 +25,47 @@ use serde_json::{Value, json};
 use super::{FILES, Fetch};
 
 /// The applied state's schema.
-pub(crate) const SCHEMA: &str = "acpmux-config-ring/v1";
+pub const SCHEMA: &str = "acpmux-config-ring/v1";
 /// The folder in the acpmux home that keeps one applied file per ring.
-pub(crate) const DIR: &str = "config-ring";
+pub const DIR: &str = "config-ring";
 
 /// Where CI publishes `ring`'s file.
-pub(crate) fn ring_url(ring: &str) -> String {
+pub fn ring_url(ring: &str) -> String {
     format!("{FILES}/rings/{ring}.json")
 }
 
 /// The applied file of `ring` in `home`.
-pub(crate) fn applied_path(home: &Path, ring: &str) -> PathBuf {
+pub fn applied_path(home: &Path, ring: &str) -> PathBuf {
     home.join(DIR).join(format!("{ring}.json"))
 }
 
 /// What a host applied of a ring.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Applied {
-    pub(crate) schema: String,
-    pub(crate) ring: String,
-    pub(crate) seq: u64,
-    pub(crate) issued_at: u64,
-    pub(crate) expires_at: u64,
-    pub(crate) applied_at: u64,
-    pub(crate) flags: BTreeMap<String, Value>,
+pub struct Applied {
+    pub schema: String,
+    pub ring: String,
+    pub seq: u64,
+    pub issued_at: u64,
+    pub expires_at: u64,
+    pub applied_at: u64,
+    pub flags: BTreeMap<String, Value>,
 }
 
 /// The ring `ring` as `home` applied it last; None before the first, or when the file is not
 /// this schema's (then the next tick applies the published one again).
-pub(crate) fn applied(home: &Path, ring: &str) -> Option<Applied> {
+pub fn applied(home: &Path, ring: &str) -> Option<Applied> {
     let body = std::fs::read(applied_path(home, ring)).ok()?;
     let applied: Applied = serde_json::from_slice(&body).ok()?;
     (applied.schema == SCHEMA && applied.ring == ring).then_some(applied)
 }
 
 /// The kill switch: `true` (or a non-empty reason) holds the timer's build updates.
-pub(crate) const HOLD_FLAG: &str = "acpmux.self-update.hold";
+pub const HOLD_FLAG: &str = "acpmux.self-update.hold";
 
 /// Why the ring holds `home`'s timer updates at `now`, when its applied, unexpired file sets
 /// [`HOLD_FLAG`]. An expired file holds nothing: a hold nobody renews never strands a host.
-pub(crate) fn hold(home: &Path, ring: &str, now: u64) -> Option<String> {
+pub fn hold(home: &Path, ring: &str, now: u64) -> Option<String> {
     let applied = applied(home, ring)?;
     if now >= applied.expires_at {
         return None;
@@ -83,7 +83,7 @@ pub(crate) fn hold(home: &Path, ring: &str, now: u64) -> Option<String> {
 
 /// What one tick did.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum RingOutcome {
+pub enum RingOutcome {
     /// A newer signed file: its seq and flag count, now applied.
     Applied { seq: u64, flags: usize },
     /// The file is the seq already applied.
@@ -95,7 +95,7 @@ pub(crate) enum RingOutcome {
 }
 
 impl RingOutcome {
-    pub(crate) fn json(&self, ring: &str) -> Value {
+    pub fn json(&self, ring: &str) -> Value {
         match self {
             RingOutcome::Applied { seq, flags } => {
                 json!({"ring": ring, "outcome": "applied", "seq": seq, "flags": flags})
@@ -113,7 +113,7 @@ impl RingOutcome {
     }
 
     /// The line a plain run prints, only when something changed or was refused.
-    pub(crate) fn line(&self, ring: &str) -> Option<String> {
+    pub fn line(&self, ring: &str) -> Option<String> {
         match self {
             RingOutcome::Applied { seq, flags } => {
                 Some(format!("config ring {ring}: applied seq {seq} ({flags} flags)"))

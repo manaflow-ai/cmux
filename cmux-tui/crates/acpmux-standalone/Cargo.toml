@@ -19,6 +19,7 @@ path = "src/main.rs"
 # commit that leaves acpmux's sources alone recompiles only acpmux-build-id
 # and this binary (acpmux-build-id docs).
 acpmux = { path = "../acpmux", default-features = false }
+acpmux-cli = { path = "../acpmux-cli", default-features = false }
 acpmux-build-id = { path = "../acpmux-build-id" }
 anyhow = "1"
 
@@ -31,8 +32,8 @@ mimalloc = { version = "0.1", default-features = false }
 # `-p acpmux` with them on acpmux's. Without these the Linux package's acpmux had
 # no hub carrier at all (c10f26a1a on Linux, 2026-11-15).
 [features]
-tailnet = ["acpmux/tailnet"]
-hub-carrier = ["acpmux/hub-carrier"]
+tailnet = ["acpmux/tailnet", "acpmux-cli/tailnet"]
+hub-carrier = ["acpmux/hub-carrier", "acpmux-cli/hub-carrier"]
 
 [lints]
 workspace = true

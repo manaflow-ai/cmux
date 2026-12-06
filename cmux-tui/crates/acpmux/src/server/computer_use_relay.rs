@@ -313,7 +313,7 @@ async fn run_here(
     } else {
         format!("{} on {machine}", call.label)
     };
-    let outcome = tokio::task::spawn_blocking(move || {
+    let outcome = crate::heap_future::spawn_blocking(move || {
         let caller = Caller::new(SocketDaemon::from_env(), session, label).with_origin(origin);
         caller.set_cursor_tag(&call.tag);
         caller.call(&call.name, &call.arguments, &call.call_id)
@@ -345,7 +345,7 @@ pub(super) async fn state(hub: &Arc<Hub>, conn: &Conn) -> Result<Value, RpcError
 
 /// Whether Computer Use is on here, for a caller already admitted.
 pub(crate) async fn state_here() -> Value {
-    let data = tokio::task::spawn_blocking(|| {
+    let data = crate::heap_future::spawn_blocking(|| {
         SocketDaemon::from_env().request(crate::computer_use::client::ENDPOINT_CMD, json!({}))
     })
     .await;

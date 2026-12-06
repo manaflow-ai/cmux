@@ -465,7 +465,7 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
         // ~/README.md: what this machine is and how to get more capacity (`cloud_readme.rs`).
         if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
             let home = std::path::PathBuf::from(home);
-            tokio::task::spawn_blocking(move || {
+            crate::heap_future::spawn_blocking(move || {
                 if let Err(e) = crate::cloud_readme::ensure(&home) {
                     tracing::warn!(error = %e, "cloud README not written");
                 }
@@ -525,7 +525,7 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
         let settled = hub.startup_settled();
         let detail = {
             let hub = hub.clone();
-            tokio::task::spawn_blocking(move || hub.sessions_at_work_detail()).await.ok()
+            crate::heap_future::spawn_blocking(move || hub.sessions_at_work_detail()).await.ok()
         };
         let now = crate::store::now_ms();
         let at_work = match &detail {
@@ -551,7 +551,7 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
             // next tick sends the count anew.
             let hub = hub.clone();
             let busy =
-                tokio::task::spawn_blocking(move || !hub.sessions_at_work_detail().is_empty());
+                crate::heap_future::spawn_blocking(move || !hub.sessions_at_work_detail().is_empty());
             if busy.await.unwrap_or(true) {
                 tracker.unsent();
                 continue;
@@ -598,7 +598,7 @@ async fn flush_to_disk() {
         if FLUSHING.swap(true, Ordering::AcqRel) {
             return;
         }
-        let flush = tokio::task::spawn_blocking(|| {
+        let flush = crate::heap_future::spawn_blocking(|| {
             // SAFETY: sync(2) takes no arguments and cannot fail.
             unsafe { libc::sync() };
             FLUSHING.store(false, Ordering::Release);

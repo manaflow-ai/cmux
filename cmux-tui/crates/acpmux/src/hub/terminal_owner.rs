@@ -140,7 +140,7 @@ pub(super) async fn end_terminal_agent(
 ) -> Result<(), RpcError> {
     let fam = family.to_owned();
     let crate::adopt::EndsTerminal { pid, seen_ms, stops_work } = ends;
-    let (found, started, below) = tokio::task::spawn_blocking(move || {
+    let (found, started, below) = crate::heap_future::spawn_blocking(move || {
         // The start time is read first: a process that takes this pid after the read is told
         // apart by it below, so the signal never goes to another process.
         let started = crate::adopt_live::pid_start_ms(pid);
@@ -174,7 +174,7 @@ pub(super) async fn end_terminal_agent(
         ))
         .with_data(json!({"reason": WORKS_BELOW})));
     }
-    let exited = tokio::task::spawn_blocking(move || {
+    let exited = crate::heap_future::spawn_blocking(move || {
         let ours = || crate::adopt_live::pid_start_ms(pid) == started;
         if !ours() {
             return Ok(());

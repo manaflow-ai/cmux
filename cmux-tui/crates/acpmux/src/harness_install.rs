@@ -209,7 +209,7 @@ async fn npm_global_bin() -> Option<PathBuf> {
     (out.status.success() && !prefix.is_empty()).then(|| PathBuf::from(prefix).join("bin"))
 }
 
-pub(crate) fn which_on_path(program: &str) -> Option<PathBuf> {
+pub fn which_on_path(program: &str) -> Option<PathBuf> {
     std::env::var_os("PATH")
         .into_iter()
         .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())

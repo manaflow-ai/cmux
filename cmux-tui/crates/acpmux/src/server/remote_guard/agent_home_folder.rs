@@ -34,7 +34,7 @@ pub(super) async fn start_folder(
     let Some(key) = named_key(&path, &base).map(str::to_owned) else {
         return Ok(None);
     };
-    let made = tokio::task::spawn_blocking(move || make(&base, &key))
+    let made = crate::heap_future::spawn_blocking(move || make(&base, &key))
         .await
         .map_err(|e| e.to_string())
         .and_then(|made| made);

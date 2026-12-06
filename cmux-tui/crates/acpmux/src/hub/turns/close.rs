@@ -250,7 +250,7 @@ impl Hub {
             #[cfg(unix)]
             {
                 let id = session.id.clone();
-                let _ = tokio::task::spawn_blocking(move || {
+                let _ = crate::heap_future::spawn_blocking(move || {
                     crate::agent::session_tmp::remove_session(&id)
                 })
                 .await;
@@ -260,7 +260,7 @@ impl Hub {
             // first, so none writes into what the delete removes (`book_tee.rs`).
             if let Some(tee) = self.book_tee().cloned() {
                 let id = session.id.clone();
-                let _ = tokio::task::spawn_blocking(move || tee.forget(&id)).await;
+                let _ = crate::heap_future::spawn_blocking(move || tee.forget(&id)).await;
             }
             let deleted = self.store.delete(&session.id);
             if deleted.is_err()
@@ -288,7 +288,7 @@ impl Hub {
             if !replaced {
                 let id = session.id.clone();
                 let cwd = session.read_meta(|m| m.cwd.clone());
-                let _ = tokio::task::spawn_blocking(move || {
+                let _ = crate::heap_future::spawn_blocking(move || {
                     super::file_uploads::remove_session(&id);
                     super::turn_shots::remove_session(&id);
                     super::turn_frames::remove_session(&id);

@@ -48,7 +48,7 @@ impl Hub {
             }
             let read = {
                 let cwd = cwd.clone();
-                tokio::task::spawn_blocking(move || {
+                crate::heap_future::spawn_blocking(move || {
                     let existing = crate::memory_inbox::read(&cwd, file);
                     let dismissed = dismissed().of(&cwd);
                     let index = crate::cited_memory::enabled()
@@ -114,7 +114,7 @@ impl Hub {
             let cwd = cwd.clone();
             let accept = accept.clone();
             let dismiss = dismiss.clone();
-            tokio::task::spawn_blocking(move || {
+            crate::heap_future::spawn_blocking(move || {
                 dismissed().add(&cwd, &dismiss);
                 if accept.is_empty() {
                     return Ok(Vec::new());

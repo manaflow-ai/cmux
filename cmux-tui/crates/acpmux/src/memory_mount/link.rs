@@ -20,7 +20,7 @@ use serde::Serialize;
 use super::client::Client;
 use super::{Scope, now_unix, sha256_hex, skipped_name};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Harness {
     Claude,

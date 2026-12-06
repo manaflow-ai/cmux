@@ -54,7 +54,7 @@ use std::future::Future;
 use std::path::Path;
 use zeroize::Zeroizing;
 
-pub(crate) use crate::machine_record::JOINED_BY_SIGN_IN;
+pub use crate::machine_record::JOINED_BY_SIGN_IN;
 /// The minted token's life: the shortest the hub takes; it is redeemed at once.
 const MINT_TTL_SECS: u64 = 60;
 /// How long an enroll waits for another join or leave on this machine to finish.
@@ -63,7 +63,7 @@ const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// What an enroll did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum EnrollOutcome {
+pub enum EnrollOutcome {
     /// Minted and redeemed: this machine joined now.
     Joined,
     /// Already joined to this hub: nothing minted.
@@ -86,7 +86,7 @@ pub(crate) enum EnrollOutcome {
 
 /// What signing in asks for. The access token is passed beside it, never in it.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct EnrollRequest {
+pub struct EnrollRequest {
     /// The hub origin; None is the join's default (`CMUX_PLATFORM_ORIGIN`, else production).
     pub hub: Option<String>,
     /// The signed-in person's id (the local app's, person-proven): the join is recorded under it.
@@ -99,7 +99,7 @@ pub(crate) struct EnrollRequest {
 /// What a sign-out's leave did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct LeaveOutcome {
+pub struct LeaveOutcome {
     pub left: bool,
     /// Why nothing was left: `notJoined`, `notBySignIn`, `revoked`, `otherUser` (joined for
     /// another account), `ownerUnknown` (no account recorded, or none named signing out),
@@ -261,7 +261,7 @@ fn remove_mark(home: &Path, file: &str) {
 /// Whether a sign-out's leave is not finished yet (the daemon finishes it at start).
 /// Also when a revoke the hub did not answer is still queued (a sign-in's join proposal a
 /// sign-out set aside, or a stale row).
-pub(crate) fn leave_pending() -> bool {
+pub fn leave_pending() -> bool {
     let home = state_dir();
     std::fs::symlink_metadata(home.join(LEAVE_FILE)).is_ok() || to_revoke::any_queued(&home)
 }
@@ -337,7 +337,7 @@ struct SignedIn {
 }
 
 /// Now, in Unix milliseconds (the app's `--signed-out-at` is on the same clock).
-pub(crate) fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
@@ -370,7 +370,7 @@ fn signed_in_since(home: &Path, account: &str, at_ms: u64) -> bool {
 /// happened. An intent written after that account signed in again (its writer waited on the
 /// lock while the new sign-in's enroll held it) is stale and not recorded: it never leaves the
 /// newer join. False when it was stale.
-pub(crate) async fn record_leave_intent(account: &str, signed_out_at: Option<u64>) -> Result<bool> {
+pub async fn record_leave_intent(account: &str, signed_out_at: Option<u64>) -> Result<bool> {
     record_leave_intent_at(&state_dir(), account, signed_out_at).await
 }
 
@@ -670,7 +670,7 @@ impl Platform {
 /// A single-use join token minted at `hub` by the person whose access token is `access`: the
 /// first half of every join, this machine's sign-in enroll and a browser's own device enroll
 /// (`server/web_device.rs`) alike.
-pub(crate) async fn mint_join_token(
+pub async fn mint_join_token(
     hub: &str,
     access: &Zeroizing<String>,
     label: &str,
@@ -796,7 +796,7 @@ impl EnrollHub for Platform {
 
 /// Enrolls this machine for the person whose access token is `access` (the daemon's
 /// `_acpmux/machine_enroll` and `acpmux host enroll-self`).
-pub(crate) async fn enroll_self(
+pub async fn enroll_self(
     request: EnrollRequest,
     access: Zeroizing<String>,
 ) -> EnrollOutcome {
@@ -827,7 +827,7 @@ async fn revoke_self(record: MachineCredential) -> leave::HubAnswer {
 /// revoked one stays revoked, and one joined for another account, or for none known, stays the
 /// way it is. The leave is marked first, with its account, so one cut short is finished at the
 /// next daemon start ([`finish_leave_at_start`]).
-pub(crate) async fn leave_if_auto(account: Option<&str>) -> LeaveOutcome {
+pub async fn leave_if_auto(account: Option<&str>) -> LeaveOutcome {
     let home = state_dir();
     let account = account.and_then(safe_id);
     let current = host_fingerprint::current();
@@ -863,7 +863,7 @@ where
 
 /// At daemon start, before the mesh relay: a sign-out's leave the last run did not finish. None
 /// when there is none.
-pub(crate) async fn finish_leave_at_start() -> Option<LeaveOutcome> {
+pub async fn finish_leave_at_start() -> Option<LeaveOutcome> {
     if !leave_pending() {
         return None;
     }
@@ -874,7 +874,7 @@ pub(crate) async fn finish_leave_at_start() -> Option<LeaveOutcome> {
 /// Whether the mesh relay may start after a start's leave: not while the leave is still not
 /// finished, nor when it removed the join's relay. A relay the person set up, or another hub's,
 /// which the leave keeps in config.json, starts.
-pub(crate) fn relay_may_start(outcome: &LeaveOutcome) -> bool {
+pub fn relay_may_start(outcome: &LeaveOutcome) -> bool {
     outcome.kept != Some("busy") && !(outcome.left && outcome.relay_removed)
 }
 

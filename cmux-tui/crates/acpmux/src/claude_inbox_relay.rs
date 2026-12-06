@@ -157,7 +157,7 @@ pub async fn poll(
 ) -> Result<Value, RpcError> {
     let known =
         SERVES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&relay).copied();
-    let session = tokio::task::spawn_blocking(move || match known {
+    let session = crate::heap_future::spawn_blocking(move || match known {
         // Still its ancestor: a relay's parents change only when its session ends.
         Some(pid) if crate::sender_harness::ancestors(relay).contains(&pid) => Some(pid),
         _ => session_of(relay, &crate::claude_peers::live(&claude_home)),

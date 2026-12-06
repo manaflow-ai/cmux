@@ -48,7 +48,7 @@ pub(super) async fn call(daemon: &Arc<Client>, session: &str, args: &Value) -> V
         share: Vec::new(),
         no_share: false,
     };
-    match tokio::task::spawn_blocking(move || make(add, folder)).await {
+    match crate::heap_future::spawn_blocking(move || make(add, folder)).await {
         Ok(Ok(made)) => ok(made.text(), made.json()),
         Ok(Err(e)) => error_result(format!("{e:#}")),
         Err(e) => error_result(format!("worktree_add did not finish: {e}")),

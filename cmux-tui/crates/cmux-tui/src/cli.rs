@@ -915,7 +915,7 @@ pub(crate) fn agent_engine_requested(args: &[String]) -> bool {
             | "open"
             | "open-tab"
             | "help"
-    ) && acpmux::cli::entry::is_command(verb)
+    ) && acpmux_cli::entry::is_command(verb)
 }
 
 /// The acpmux argv of `cmux agent …` and `cmux acp …` (the words after the scope) and of its
@@ -961,7 +961,7 @@ pub(crate) fn agent_acp_scope_args(raw_args: &[String]) -> Option<Vec<std::ffi::
             | "plugin"
             | "view"
             | "report"
-    ) || !acpmux::cli::command::owns_word(verb)
+    ) || !acpmux_cli::command::owns_word(verb)
     {
         return None;
     }

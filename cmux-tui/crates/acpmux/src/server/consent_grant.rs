@@ -73,7 +73,7 @@ async fn trust(params: &Value) -> Result<Value, RpcError> {
         .get("trusted")
         .and_then(Value::as_bool)
         .ok_or_else(|| RpcError::invalid_params("trusted must be true or false"))?;
-    let changed = tokio::task::spawn_blocking(move || {
+    let changed = crate::heap_future::spawn_blocking(move || {
         let authority = crate::cli::cloud_join::authority().map_err(|_| TrustError::Store)?;
         let account = crate::cli::cloud_join::machine_user_id();
         let now = crate::store::now_ms();
@@ -104,7 +104,7 @@ async fn screen_auto(params: &Value) -> Result<Value, RpcError> {
         name: text("viewerName"),
         hub_user: text("hubUser"),
     };
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         let account = crate::cli::cloud_join::machine_user_id();
         let now = crate::store::now_ms();
         match crate::cli::cloud_join::authority() {
@@ -145,7 +145,7 @@ async fn remote_status(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError
     let request = json!({"op": "status", "grantor": grantor});
     let mut answer = crate::consent_grant_service::remote(hub, &daemon, &request).await;
     let account =
-        tokio::task::spawn_blocking(crate::cli::cloud_join::machine_user_id).await.ok().flatten();
+        crate::heap_future::spawn_blocking(crate::cli::cloud_join::machine_user_id).await.ok().flatten();
     if let Some(fields) = answer.as_object_mut() {
         fields
             .insert("self".into(), json!({"account": account, "grantor": grantor, "words": words}));

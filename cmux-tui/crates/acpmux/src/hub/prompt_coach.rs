@@ -99,7 +99,7 @@ impl Hub {
             let earlier = {
                 let hub = hub.clone();
                 let sid = session.id.clone();
-                tokio::task::spawn_blocking(move || {
+                crate::heap_future::spawn_blocking(move || {
                     let mut found = None;
                     let _ = hub.store.scan_kinds(&sid, &["coach_offer"], &mut |e| {
                         found =
@@ -148,7 +148,7 @@ impl Hub {
             let hub = self.clone();
             let sid = session.id.clone();
             let id = coach_id.to_owned();
-            tokio::task::spawn_blocking(move || read_log(&hub, &sid, &id)).await.ok()
+            crate::heap_future::spawn_blocking(move || read_log(&hub, &sid, &id)).await.ok()
         };
         let Some(read) = read else {
             if ask.is_some() {

@@ -18,7 +18,7 @@ fn cmux_words_acpmux_forwards_are_cmux_words() {
     // `acpmux identify` runs `cmux identify` (acpmux cli/cmux_forward.rs): each word it hands on
     // must be one cmux answers, and never one cmux hands back to the engine.
     let root = crate::localization::catalog().local_server.cmux_root_help;
-    for word in acpmux::cli::cmux_forward::CMUX_WORDS {
+    for word in acpmux_cli::cmux_forward::CMUX_WORDS {
         assert!(!TOP_LEVEL_ENGINE_VERBS.contains(word), "{word} goes back to the engine");
         let cmux_word = Surface::Cmux.accepts(word)
             || listed_scope(root, word)

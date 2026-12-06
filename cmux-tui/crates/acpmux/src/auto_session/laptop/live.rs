@@ -164,7 +164,7 @@ async fn stop<S>(inner: &Inner<S>, chat: &str, carrier: &mut Option<Carrier>) {
     // Gone before the next start for this chat takes its socket. Left unreaped (`exited_within`),
     // so the drop then ends what is left of the group it leads, and reaps it.
     let mut child = running.child;
-    let _ = tokio::task::spawn_blocking(move || {
+    let _ = crate::heap_future::spawn_blocking(move || {
         let _ = child.kill();
         let _ = child.exited_within(STOP_WAIT);
     })
@@ -300,7 +300,7 @@ async fn run(mut cmd: Command, limit: Duration) -> Result<(), String> {
         Ok(Ok(_)) => {}
     }
     let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-    let status = tokio::task::spawn_blocking(move || child.wait_timeout(left))
+    let status = crate::heap_future::spawn_blocking(move || child.wait_timeout(left))
         .await
         .map_err(|e| format!("cmux: {e}"))?
         .map_err(|e| format!("cmux: {e}"))?

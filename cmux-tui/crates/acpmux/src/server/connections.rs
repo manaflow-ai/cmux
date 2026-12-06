@@ -1166,7 +1166,7 @@ fn add_token_reference(
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, RpcError> {
-    tokio::task::spawn_blocking(work).await.map_err(|e| RpcError::internal(e.to_string()))
+    crate::heap_future::spawn_blocking(work).await.map_err(|e| RpcError::internal(e.to_string()))
 }
 
 /// Antigravity before Gemini CLI: both keep their Google sign-in under `~/.gemini`, and Antigravity
@@ -1325,18 +1325,18 @@ pub(crate) async fn handle(
         ));
     }
     let (dir, home, sources) = places(hub).await;
-    let text = |key: &str| params.get(key).and_then(Value::as_str).filter(|v| !v.is_empty());
-    let need = |key: &str| {
+    let text = move |key: &str| params.get(key).and_then(Value::as_str).filter(|v| !v.is_empty());
+    let need = move |key: &str| {
         text(key)
             .map(str::to_owned)
             .ok_or_else(|| RpcError::invalid_params(format!("{key} is required")))
     };
-    match m {
-        method::MUX_CONNECTIONS => {
+    match match m {
+        method::MUX_CONNECTIONS => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let state = blocking(move || state(dir.as_deref(), &home, &sources)).await?;
             Ok(include_native_sign_ins(hub, state).await)
-        }
-        method::MUX_CONNECTIONS_ORDER_SET => {
+        } })),
+        method::MUX_CONNECTIONS_ORDER_SET => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let ids = params
                 .get("ids")
                 .and_then(Value::as_array)
@@ -1352,8 +1352,8 @@ pub(crate) async fn handle(
                 blocking(move || set_order(dir.as_deref(), &home, &ids, &sources)).await??;
             announce_later(hub);
             Ok(state)
-        }
-        method::MUX_CONNECTIONS_SPREAD_SET => {
+        } })),
+        method::MUX_CONNECTIONS_SPREAD_SET => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let on = params
                 .get("on")
                 .and_then(Value::as_bool)
@@ -1361,8 +1361,8 @@ pub(crate) async fn handle(
             let state = blocking(move || set_spread(dir.as_deref(), &home, on, &sources)).await??;
             announce_later(hub);
             Ok(state)
-        }
-        method::MUX_CONNECTIONS_KEY_ADD => {
+        } })),
+        method::MUX_CONNECTIONS_KEY_ADD => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let provider = need("provider")?;
             let secret = need("secret")?;
             let label = text("label").map(str::to_owned);
@@ -1396,8 +1396,8 @@ pub(crate) async fn handle(
             .await??;
             announce_later(hub);
             Ok(state)
-        }
-        method::MUX_CONNECTIONS_KEY_CHECK => {
+        } })),
+        method::MUX_CONNECTIONS_KEY_CHECK => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let provider = need("provider")?;
             let secret = need("secret")?;
             // The keychain may ask: off the runtime's threads. The key stays in this arm.
@@ -1416,8 +1416,8 @@ pub(crate) async fn handle(
                 "detail": detail,
                 "message": verdict.sentence(&provider),
             }))
-        }
-        method::MUX_CONNECTIONS_SECRET_STORE => {
+        } })),
+        method::MUX_CONNECTIONS_SECRET_STORE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let account = model_key_account(need("account")?)?;
             let label =
                 text("label").unwrap_or("cmux model key").chars().take(128).collect::<String>();
@@ -1430,8 +1430,8 @@ pub(crate) async fn handle(
             })
             .await??;
             Ok(json!({ "secret": reference }))
-        }
-        method::MUX_CONNECTIONS_SECRET_DELETE => {
+        } })),
+        method::MUX_CONNECTIONS_SECRET_DELETE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let account = model_key_account(need("account")?)?;
             // Only an item no connection uses: a rollback or a replaced key, never a live one.
             let reference = format!("keychain:{}/{account}", store::SERVICE);
@@ -1447,8 +1447,8 @@ pub(crate) async fn handle(
             })
             .await??;
             Ok(json!({}))
-        }
-        method::MUX_CONNECTIONS_REMOVE => {
+        } })),
+        method::MUX_CONNECTIONS_REMOVE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let id = need("id")?;
             let instance = need("instance")?;
             let (d, h, i) = (dir.clone(), home.clone(), id.clone());
@@ -1526,8 +1526,8 @@ pub(crate) async fn handle(
             .await??;
             announce_later(hub);
             Ok(state)
-        }
-        method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN => {
+        } })),
+        method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let name = need("provider")?;
             let owner = Arc::downgrade(hub);
             let on_finish = move || {
@@ -1559,8 +1559,8 @@ pub(crate) async fn handle(
                 .map_err(subscription_failure)?;
             Ok(json!({"attempt": challenge.attempt, "verification_url": challenge.url,
             "user_code": challenge.user_code, "expires_at": challenge.expires_at, "interval": challenge.interval}))
-        }
-        method::MUX_CONNECTIONS_SUBSCRIPTION_WAIT | method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL => {
+        } })),
+        method::MUX_CONNECTIONS_SUBSCRIPTION_WAIT | method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             use crate::subscriptions::Status;
             let attempt = need("attempt")?;
             let status = if m == method::MUX_CONNECTIONS_SUBSCRIPTION_WAIT {
@@ -1575,8 +1575,8 @@ pub(crate) async fn handle(
                 Status::Cancelled => json!({"status": "cancelled"}),
                 Status::Failed(code) => json!({"status": "failed", "error": code}),
             })
-        }
-        method::MUX_CONNECTIONS_CHATGPT_BEGIN | method::MUX_CONNECTIONS_CHATGPT_DEVICE_BEGIN => {
+        } })),
+        method::MUX_CONNECTIONS_CHATGPT_BEGIN | method::MUX_CONNECTIONS_CHATGPT_DEVICE_BEGIN => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let reauth = text("id").map(str::to_owned);
             if let Some(id) = reauth.clone() {
                 let lookup_dir = dir.clone();
@@ -1609,8 +1609,8 @@ pub(crate) async fn handle(
                 let begun = hub.chatgpt.begin(places, reauth, finished).await.map_err(failure)?;
                 Ok(json!({"attempt": begun.attempt, "url": begun.url}))
             }
-        }
-        method::MUX_CONNECTIONS_CHATGPT_WAIT | method::MUX_CONNECTIONS_CHATGPT_DEVICE_WAIT => {
+        } })),
+        method::MUX_CONNECTIONS_CHATGPT_WAIT | method::MUX_CONNECTIONS_CHATGPT_DEVICE_WAIT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let attempt = need("attempt")?;
             let status = if m == method::MUX_CONNECTIONS_CHATGPT_DEVICE_WAIT {
                 hub.chatgpt.wait_device(&attempt, WAIT_LIMIT).await
@@ -1640,8 +1640,8 @@ pub(crate) async fn handle(
                     "actual": actual, "expected": expected}));
             }
             Ok(json!({"status": status.as_str(), "connection": connection, "error": error}))
-        }
-        method::MUX_CONNECTIONS_CHATGPT_CANCEL | method::MUX_CONNECTIONS_CHATGPT_DEVICE_CANCEL => {
+        } })),
+        method::MUX_CONNECTIONS_CHATGPT_CANCEL | method::MUX_CONNECTIONS_CHATGPT_DEVICE_CANCEL => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let attempt = need("attempt")?;
             if m == method::MUX_CONNECTIONS_CHATGPT_DEVICE_CANCEL {
                 let status = hub.chatgpt.cancel_device(&attempt).await.map_err(failure)?;
@@ -1655,8 +1655,8 @@ pub(crate) async fn handle(
             }
             let status = hub.chatgpt.cancel(&attempt).await.map_err(failure)?;
             Ok(json!({"attempt": attempt, "status": status.as_str()}))
-        }
-        method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD => {
+        } })),
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let secret = need("secret")?;
             let label = text("label").map(str::to_owned);
             // The token itself is refused as `add` refuses it (route.secret_inline), before it is
@@ -1689,8 +1689,8 @@ pub(crate) async fn handle(
             .await??;
             announce_later(hub);
             Ok(state)
-        }
-        method::MUX_CONNECTIONS_CLAUDE_TOKEN_BEGIN => {
+        } })),
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_BEGIN => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let label = text("label").map(str::to_owned);
             let announcer = hub.clone();
             let begun = hub
@@ -1708,25 +1708,25 @@ pub(crate) async fn handle(
                 .await
                 .map_err(token_failure)?;
             Ok(json!({"attempt": begun.attempt, "url": begun.url}))
-        }
-        method::MUX_CONNECTIONS_CLAUDE_TOKEN_WAIT => {
+        } })),
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_WAIT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let attempt = need("attempt")?;
             let status =
                 hub.claude_token.wait(&attempt, WAIT_LIMIT).await.map_err(token_failure)?;
             blocking(move || token_wait_reply(dir.as_deref(), &home, &status, &sources)).await
-        }
-        method::MUX_CONNECTIONS_CLAUDE_TOKEN_CODE => {
+        } })),
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_CODE => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let attempt = need("attempt")?;
             let code = params.get("code").and_then(Value::as_str).unwrap_or_default();
             hub.claude_token.code(&attempt, code).await.map_err(token_failure)?;
             Ok(json!({"attempt": attempt, "status": "pending"}))
-        }
-        method::MUX_CONNECTIONS_CLAUDE_TOKEN_CANCEL => {
+        } })),
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_CANCEL => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let attempt = need("attempt")?;
             let status = hub.claude_token.cancel(&attempt).await.map_err(token_failure)?;
             Ok(json!({"attempt": attempt, "status": status.as_str()}))
-        }
-        method::MUX_CONNECTIONS_CREDENTIAL => {
+        } })),
+        method::MUX_CONNECTIONS_CREDENTIAL => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let id = need("id")?;
             let requested_model = text("model").map(str::to_owned);
             let endpoint_sources = sources.clone();
@@ -1853,8 +1853,8 @@ pub(crate) async fn handle(
                 reply["endpoint"] = wire["endpoint"].clone();
             }
             Ok(reply)
-        }
-        method::MUX_CONNECTIONS_CHATGPT_IMPORT => {
+        } })),
+        method::MUX_CONNECTIONS_CHATGPT_IMPORT => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let secret_file = need("secret_file")?;
             let enabled = chatgpt::ci_import_enabled();
             let (d, h) = (dir.clone(), home.clone());
@@ -1862,14 +1862,17 @@ pub(crate) async fn handle(
                 blocking(move || import_chatgpt(origin, enabled, d, h, &secret_file)).await??;
             announce_later(hub);
             blocking(move || connection_state(dir.as_deref(), &home, &id, &sources)).await
-        }
-        method::MUX_CONNECTIONS_CHATGPT_TOKEN => {
+        } })),
+        method::MUX_CONNECTIONS_CHATGPT_TOKEN => crate::heap_future::DispatchOutcome::Pending(crate::heap_future::box_fut(move || async move { {
             let id = need("id")?;
             let (access_token, expires_at) =
                 hub.chatgpt.token(&home, &id).await.map_err(failure)?;
             Ok(json!({"access_token": access_token, "expires_at": expires_at}))
-        }
-        _ => Err(RpcError::method_not_found(m)),
+        } })),
+        _ => crate::heap_future::DispatchOutcome::Ready((|| -> Result<Value, RpcError> { Err(RpcError::method_not_found(m)) })()),
+    } {
+        crate::heap_future::DispatchOutcome::Ready(r) => r,
+        crate::heap_future::DispatchOutcome::Pending(fut) => fut.await,
     }
 }
 

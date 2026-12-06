@@ -371,7 +371,7 @@ pub fn mem_stall_of(
 
 /// The sample: the `/proc` reads (blocking, about [`CPU_WINDOW`]) beside the daemon's answer.
 pub async fn sample() -> Load {
-    let reads = tokio::task::spawn_blocking(read_host);
+    let reads = crate::heap_future::spawn_blocking(read_host);
     // The daemon's turn count file first (`turns_file.rs`): it needs no answer, and a pegged
     // machine's daemon answers too late (read-back 46217896376). With it, the daemon has only
     // `FILE_WAIT` for `heavy` and `memStall`.

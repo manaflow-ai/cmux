@@ -15,7 +15,7 @@ fn read_all(mut pipe: impl Read) -> std::io::Result<Vec<u8>> {
 /// stderr, and wait at most `limit` for it: its output, or `ErrorKind::TimedOut` with `what` in
 /// the text, its group then ended. The child is a `cmux_process::Child`, so it and its group end
 /// with this call in every case (its drop), and the pipe threads are scoped to it.
-pub(crate) fn owned(
+pub fn owned(
     cmd: &mut cmux_process::Command,
     stdin: Option<Vec<u8>>,
     limit: std::time::Duration,

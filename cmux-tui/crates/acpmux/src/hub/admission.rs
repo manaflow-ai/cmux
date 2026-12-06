@@ -489,7 +489,7 @@ impl Hub {
     /// guard until the create ends: until then it counts as a live session.
     pub(crate) async fn admit_new(&self, ask: Ask<'_>) -> Result<Admitted<'_>, RpcError> {
         let flag = user_home().map(|h| h.join(".cache/worktree-reclaim/under-floor"));
-        let read = tokio::task::spawn_blocking(move || {
+        let read = crate::heap_future::spawn_blocking(move || {
             let (source, set) = registry_source();
             let (registry, unreadable) = read_registry(&source, set);
             let origin = std::env::var("FLEET_ORIGIN").ok();

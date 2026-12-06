@@ -331,7 +331,7 @@ impl Controller {
             }
             let path = self.state_dir.join("enabled");
             let generation = self.inner.lock().unwrap_or_else(PoisonError::into_inner).generation;
-            let enabled = tokio::task::spawn_blocking(move || saved_opt_in(&path))
+            let enabled = crate::heap_future::spawn_blocking(move || saved_opt_in(&path))
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|result| result)
@@ -402,7 +402,7 @@ impl Controller {
     pub(crate) async fn fence(&self) {
         self.begin_shutdown();
         let admission = Arc::clone(&self.close_admission);
-        let waited = tokio::task::spawn_blocking(move || {
+        let waited = crate::heap_future::spawn_blocking(move || {
             drop(admission.lock().unwrap_or_else(PoisonError::into_inner));
         });
         if tokio::time::timeout(FENCE_CLOSE_BOUND, waited).await.is_err() {
@@ -461,7 +461,7 @@ impl Controller {
                 #[cfg(test)]
                 let before_close =
                     controller.before_close.lock().unwrap_or_else(PoisonError::into_inner).take();
-                let result = tokio::task::spawn_blocking(move || {
+                let result = crate::heap_future::spawn_blocking(move || {
                     #[cfg(test)]
                     if let Some(before_admission) = before_admission {
                         before_admission();
@@ -547,7 +547,7 @@ impl Controller {
     ) -> Result<Snapshot, String> {
         use super::embedded_join as join;
         let state_dir = self.state_dir.clone();
-        let saved = tokio::task::spawn_blocking(move || {
+        let saved = crate::heap_future::spawn_blocking(move || {
             (join::has_saved_login(&state_dir), join::read_profile(&state_dir))
         })
         .await
@@ -563,7 +563,7 @@ impl Controller {
         }
         let state_dir = self.state_dir.clone();
         let profile = plan.profile.clone();
-        tokio::task::spawn_blocking(move || join::write_profile(&state_dir, &profile))
+        crate::heap_future::spawn_blocking(move || join::write_profile(&state_dir, &profile))
             .await
             .map_err(|error| error.to_string())??;
         let mut changes = self.subscribe();
@@ -698,14 +698,14 @@ impl Controller {
         let factory = self.node_factory.lock().unwrap_or_else(PoisonError::into_inner).take();
         #[cfg(test)]
         let seen_config = Arc::clone(&self.seen_config);
-        let profile_slot = tokio::task::spawn_blocking({
+        let profile_slot = crate::heap_future::spawn_blocking({
             let state_dir = state_dir.clone();
             move || super::embedded_join::read_profile(&state_dir)
         })
         .await
         .unwrap_or(None);
         *self.profile.lock().unwrap_or_else(PoisonError::into_inner) = profile_slot.clone();
-        let node = match tokio::task::spawn_blocking(move || {
+        let node = match crate::heap_future::spawn_blocking(move || {
             if stopping.load(Ordering::Acquire) {
                 return Err("tailnet service is stopping".to_owned());
             }
@@ -834,7 +834,7 @@ impl Controller {
         let _retirement = self.retirement_gate.lock().await;
         let _lifecycle = self.lifecycle.lock().await;
         let node = self.node().ok_or_else(|| "tailnet is not started".to_owned())?;
-        let result = tokio::task::spawn_blocking(move || node.login_interactive().map_err(|e| e.0))
+        let result = crate::heap_future::spawn_blocking(move || node.login_interactive().map_err(|e| e.0))
             .await
             .map_err(|error| error.to_string())?;
         result?;
@@ -853,7 +853,7 @@ impl Controller {
         // serialized, invalidating the starting watch generation as well.
         self.request_logout();
         let state_dir = self.state_dir.clone();
-        let directory = tokio::task::spawn_blocking(move || {
+        let directory = crate::heap_future::spawn_blocking(move || {
             let directory = open_logout_directory(&state_dir)?;
             unlink_saved_file(directory.as_ref(), "enabled")?;
             Ok::<_, String>(directory)
@@ -870,7 +870,7 @@ impl Controller {
         };
         let signed_out = if let Some(node) = self.state_node() {
             let remote_logout = self.remote_logout(Arc::clone(&node));
-            tokio::task::spawn_blocking(move || {
+            crate::heap_future::spawn_blocking(move || {
                 logout_and_close(remote_logout, || node.close().map_err(|e| e.0))
             })
             .await
@@ -885,7 +885,7 @@ impl Controller {
         };
         // Never create or start a node to sign out. Both gates fence any
         // pending close; only now may we forget the saved local identity.
-        let forgotten = tokio::task::spawn_blocking(move || clear_saved_login(directory))
+        let forgotten = crate::heap_future::spawn_blocking(move || clear_saved_login(directory))
             .await
             .map_err(|error| error.to_string())
             .and_then(|result| result);
@@ -1119,7 +1119,7 @@ impl Controller {
     async fn close_node(&self, node: Arc<Node>) -> Result<Result<(), String>, String> {
         #[cfg(test)]
         let before_close = self.before_close.lock().unwrap_or_else(PoisonError::into_inner).take();
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             #[cfg(test)]
             if let Some(before_close) = before_close {
                 before_close();
@@ -1238,7 +1238,7 @@ impl Controller {
         };
         let work_node = Arc::clone(&node);
         let remote_logout = self.remote_logout(Arc::clone(&node));
-        let result = tokio::task::spawn_blocking(move || {
+        let result = crate::heap_future::spawn_blocking(move || {
             if logout_pending {
                 logout_and_close(remote_logout, || work_node.close().map_err(|e| e.0))
             } else {

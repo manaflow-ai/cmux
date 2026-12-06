@@ -129,7 +129,7 @@ impl Hub {
                         // The cold archive of idle chats (`cold_archive.rs`), when its setting
                         // is on: after the rewrite, which leaves archived chats alone.
                         let cold = hub.clone();
-                        if let Err(e) = tokio::task::spawn_blocking(move || cold.cold_pass()).await
+                        if let Err(e) = crate::heap_future::spawn_blocking(move || cold.cold_pass()).await
                         {
                             tracing::warn!("cold archive pass: {e}");
                         }
@@ -151,7 +151,7 @@ impl Hub {
                     if pressure.due(std::time::Instant::now()) {
                         let store = hub.config.read().await.store.clone();
                         let relieve = hub.clone();
-                        let report = tokio::task::spawn_blocking(move || {
+                        let report = crate::heap_future::spawn_blocking(move || {
                             relieve.relieve_store_pressure(&store)
                         })
                         .await;
@@ -206,7 +206,7 @@ impl Hub {
         // Released when the pass ends, or when its task never runs.
         let running = Release(self.retention_running.clone());
         let hub = self.clone();
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             let _running = running;
             hub.retain_logs(keep, &req, only)
         })

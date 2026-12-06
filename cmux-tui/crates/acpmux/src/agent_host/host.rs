@@ -739,7 +739,7 @@ impl Started {
                 // still a zombie: its group id cannot be reused yet, so the
                 // kill reaches only this harness's group. Then reap it.
                 if let Some(pg) = pgid
-                    && tokio::task::spawn_blocking(move || wait_exit_unreaped(pg))
+                    && crate::heap_future::spawn_blocking(move || wait_exit_unreaped(pg))
                         .await
                         .is_ok_and(|ok| ok)
                 {

@@ -492,7 +492,7 @@ impl Hub {
         // Never the shared temp dir or the daemon's folder: Claude Code runs
         // `rg --files --hidden` over its cwd at start, and one titler per
         // finished chat over all of `$TMPDIR` pegged the Mac's CPU.
-        let (cwd, chosen) = tokio::task::spawn_blocking(|| {
+        let (cwd, chosen) = crate::heap_future::spawn_blocking(|| {
             (crate::protected_folders::unattended_cwd(), crate::model_settings::text_model())
         })
         .await

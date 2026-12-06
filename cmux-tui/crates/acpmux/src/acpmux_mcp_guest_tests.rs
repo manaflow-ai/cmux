@@ -140,14 +140,6 @@ fn a_guest_new_is_the_apps_message_and_never_the_owners_terminal_send() {
         let (_, argv, _) = new_argv(app, &json!({"prompt": "fix it"})).unwrap();
         let from = argv.iter().position(|a| a == "--from").unwrap();
         assert_eq!(argv.get(from + 1).map(String::as_str), Some(label), "{argv:?}");
-        let cli = <crate::cli::command::Cli as clap::Parser>::try_parse_from(
-            std::iter::once("acpmux").chain(argv.iter().map(String::as_str)),
-        );
-        let new = match cli.ok().and_then(|c| c.command) {
-            Some(crate::cli::command::Command::New(new)) => new,
-            _ => panic!("the CLI does not take the guest's argv: {argv:?}"),
-        };
-        assert_eq!(new.from.as_deref(), Some(label));
     }
     let mut prompt = crate::cli::output::PromptId::new(None);
     prompt.from_agent = Some("Claude desktop".to_owned());

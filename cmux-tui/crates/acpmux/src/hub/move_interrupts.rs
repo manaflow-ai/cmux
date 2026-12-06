@@ -70,7 +70,7 @@ impl Hub {
         let mut roots: Vec<u32> = harness.into_iter().collect();
         roots.extend(tasks.iter().map(|t| t.pid).filter(|p| *p > 0));
         let cwd = session.read_meta(|m| m.cwd.clone());
-        let read = tokio::task::spawn_blocking(move || {
+        let read = crate::heap_future::spawn_blocking(move || {
             let tree = tree_ports(&roots);
             let files = files_of(&cwd);
             (tree, files, cwd)

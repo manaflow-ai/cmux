@@ -221,7 +221,7 @@ impl Hub {
         let kept_in = kept.as_ref().map_or_else(|| FILE.to_owned(), |p| p.display().to_string());
         if let Some(path) = kept {
             let entry = entry.clone();
-            let wrote = tokio::task::spawn_blocking(move || append(&path, &entry)).await;
+            let wrote = crate::heap_future::spawn_blocking(move || append(&path, &entry)).await;
             if let Ok(Err(e)) | Err(e) = wrote.map_err(std::io::Error::other) {
                 tracing::warn!(delivery = %d.id, "a dead letter was not written: {e}");
             }

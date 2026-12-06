@@ -97,7 +97,7 @@ mod cancel_owner;
 mod chat_folder;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
 use chat_folder::{ChatFolderFault, chat_folder_fault, repair_writable};
-pub(super) mod hint;
+pub mod hint;
 mod peer_folder;
 pub(super) use hint::POLICY_REFUSED;
 pub(super) use hint::check;
@@ -1495,7 +1495,7 @@ async fn peer_scratch(params: &Value, cloud_peer: bool) -> Result<String, RpcErr
     // must reuse it. The legacy peer scratch path remains fresh per name.
     if !cloud_peer {
         let dir = dir.clone();
-        let made = tokio::task::spawn_blocking(move || {
+        let made = crate::heap_future::spawn_blocking(move || {
             crate::home_fs::create_dir_all(&dir, 0o700)?;
             mark_made_by_acpmux(&dir)
         })
@@ -1510,7 +1510,7 @@ async fn cloud_chat_folder(name: &str) -> Result<PathBuf, RpcError> {
     let home = dirs::home_dir()
         .ok_or_else(|| RpcError::invalid_params("the Cloud machine has no home folder"))?;
     let name = name.to_owned();
-    tokio::task::spawn_blocking(move || cloud_chat_folder_under(&home, &name)).await.map_err(
+    crate::heap_future::spawn_blocking(move || cloud_chat_folder_under(&home, &name)).await.map_err(
         |error| {
             RpcError::invalid_params(format!("the Cloud chat folder could not be made: {error}"))
         },

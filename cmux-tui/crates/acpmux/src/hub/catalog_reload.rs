@@ -19,7 +19,7 @@ impl Hub {
         // invalid/missing file never replaces the last accepted configuration.
         // Nor does one the daemon would refuse to start with (`config/start_check.rs`): the next
         // restart would leave the daemon down, so the refusal is said now, to whoever reloaded.
-        let mut next = tokio::task::spawn_blocking(move || {
+        let mut next = crate::heap_future::spawn_blocking(move || {
             std::fs::metadata(&path)?;
             let next = crate::config::Config::load_from_with(&path, &sources)?;
             next.start_refusal()

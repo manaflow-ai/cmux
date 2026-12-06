@@ -279,7 +279,7 @@ impl Translator {
             false => {
                 let tool = tool.to_owned();
                 // Off the stdout loop: a few files' ends.
-                tokio::task::spawn_blocking(move || {
+                crate::heap_future::spawn_blocking(move || {
                     dirs.into_iter().find_map(|(call, dir)| {
                         agent_of_call(&dir, &tool).map(|agent| (call, agent))
                     })

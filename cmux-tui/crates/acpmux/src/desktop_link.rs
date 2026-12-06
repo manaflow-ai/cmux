@@ -1005,7 +1005,7 @@ pub fn ensure_inbox_relay_once() {
         let scope = SCOPE.get_or_init(|| cmux_scope::Scope::new("inbox relay setup"));
         let _task = scope.spawn_named("inbox relay setup", async {
             let setup = || Env::current().and_then(|env| ensure_inbox_relay(&env));
-            match tokio::task::spawn_blocking(setup).await {
+            match crate::heap_future::spawn_blocking(setup).await {
                 Ok(Ok(RelaySetup::Added)) => tracing::info!(
                     "inbox relay: added {RELAY_KEY} to Claude Code's user config; new sessions run it"
                 ),

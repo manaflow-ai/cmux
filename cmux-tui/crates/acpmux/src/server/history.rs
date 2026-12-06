@@ -38,7 +38,7 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, Rp
         return Err(RpcError::invalid_params("a chat reaches only its own history"));
     }
     let (hub, params) = (hub.clone(), params.clone());
-    tokio::task::spawn_blocking(move || hub.history_read(&session, &params))
+    crate::heap_future::spawn_blocking(move || hub.history_read(&session, &params))
         .await
         .map_err(|e| RpcError::internal(format!("history: {e}")))?
 }

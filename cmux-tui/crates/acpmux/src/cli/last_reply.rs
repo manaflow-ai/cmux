@@ -27,13 +27,13 @@ const FIRST_PAGE: usize = 256;
 const PAGE_BYTES: usize = 4 << 20;
 
 /// Advertised by a daemon that serves `_acpmux/last_replies` from its per-chat slot.
-pub(crate) const REPLY_SLOT_FEATURE: &str = "replySlot";
+pub const REPLY_SLOT_FEATURE: &str = "replySlot";
 
 /// The last `count` agent replies of a session from the daemon's per-chat slot (`_acpmux/last_replies`,
 /// `hub/reply_slot.rs`), oldest first: no read of the log once the slot is seeded. A daemon that
 /// does not advertise [`REPLY_SLOT_FEATURE`] answers from the log's tail ([`last_replies`]): an
 /// older daemon forwards an unknown session method to the harness, so it is never probed.
-pub(crate) async fn slot_replies(
+pub async fn slot_replies(
     client: &Arc<Client>,
     id: &str,
     count: usize,
@@ -48,7 +48,7 @@ pub(crate) async fn slot_replies(
 
 /// `acpmux session last-message`: the replies of [`slot_replies`], as JSON or as text with a
 /// `---` line between replies.
-pub(crate) async fn print_slot(
+pub async fn print_slot(
     client: &Arc<Client>,
     id: &str,
     count: usize,
@@ -69,10 +69,10 @@ pub(crate) async fn print_slot(
 }
 
 /// Additive protocol support, advertised before the CLI sends the new session method.
-pub(crate) const LAST_REPLY_FEATURE: &str = "lastReplies";
+pub const LAST_REPLY_FEATURE: &str = "lastReplies";
 
 /// The last `count` assistant replies of a session, oldest first.
-pub(crate) async fn last_replies(
+pub async fn last_replies(
     client: &Arc<Client>,
     id: &str,
     count: usize,
@@ -118,7 +118,7 @@ fn served(e: &anyhow::Error) -> bool {
 /// The newest transcript records read back page by page until they give the last `count`
 /// replies whole: [`last_replies`] over a client, and the daemon's own `_acpmux/last` over its
 /// log.
-pub(crate) struct Pages {
+pub struct Pages {
     count: usize,
     events: Vec<Value>,
     before: u64,
@@ -127,7 +127,7 @@ pub(crate) struct Pages {
 }
 
 impl Pages {
-    pub(crate) fn new(count: usize) -> Self {
+    pub fn new(count: usize) -> Self {
         Self {
             count: count.max(1),
             events: Vec::new(),
@@ -139,7 +139,7 @@ impl Pages {
 
     /// The `_acpmux/events` params of the next page of `id`, or None once the records read give
     /// the replies.
-    pub(crate) fn next_query(&self, id: &str) -> Option<Value> {
+    pub fn next_query(&self, id: &str) -> Option<Value> {
         if self.done {
             return None;
         }
@@ -153,7 +153,7 @@ impl Pages {
     }
 
     /// Takes the page [`Self::next_query`] asked for.
-    pub(crate) fn take(&mut self, page: &Value) {
+    pub fn take(&mut self, page: &Value) {
         let older = page.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
         let more = page.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
         let Some(first) = older.first().and_then(|e| e.get("seq")).and_then(Value::as_u64) else {
@@ -168,7 +168,7 @@ impl Pages {
     }
 
     /// The last replies of the records read, oldest first.
-    pub(crate) fn replies(&self) -> Vec<String> {
+    pub fn replies(&self) -> Vec<String> {
         replies(&self.events, self.count).0
     }
 }
@@ -190,7 +190,7 @@ impl Pages {
 /// reply before it in the whole log: that reply is "suspect". The first records read are
 /// suspect the same way, as nothing older is known. The replies are whole when there are
 /// `count` of them and none is suspect.
-pub(crate) fn replies(events: &[Value], count: usize) -> (Vec<String>, bool) {
+pub fn replies(events: &[Value], count: usize) -> (Vec<String>, bool) {
     let mut t = Transcript::default();
     // Whether the whole log's last item may be a reply while the records read end in another
     // item. The other way round never happens: an item added here is added there too.

@@ -44,7 +44,7 @@ pub use crate::config::SendRelay;
 /// How long a relay listing may take before `ls` goes on without it. Shorter than the `ls` it
 /// runs inside (`cli/run/ls.rs` `LS_TOTAL_DEADLINE`, asserted there), so a slow relay ends as
 /// "the relay listing" timing out, not as the whole `ls` stalling (RFD 0050 rule 5).
-pub(crate) const LS_DEADLINE: std::time::Duration = std::time::Duration::from_secs(12);
+pub const LS_DEADLINE: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// The directories under `$HOME` a relay program is looked for in when it is a bare name the
 /// PATH lacks, as `native.rs` looks for `opencode`: `lane-gh` lives in `~/.local/bin`, on a
@@ -59,7 +59,7 @@ const SYSTEM_BIN_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 /// The program a relay's `argv[0]` runs: a path as it is; a bare name on `path` (the daemon's
 /// own, then the login PATH spawned processes see), else under `home`'s and the system's
 /// install directories, as an absolute path. A miss names every place it looked.
-pub(crate) fn relay_program(
+pub fn relay_program(
     program: &str,
     paths: &[std::ffi::OsString],
     home: Option<&std::path::Path>,
@@ -88,7 +88,7 @@ pub(crate) fn relay_program(
 }
 
 /// [`relay_program`] with this process's PATH, the login PATH and `$HOME`.
-pub(crate) fn find_relay_program(program: &str) -> Result<std::path::PathBuf> {
+pub fn find_relay_program(program: &str) -> Result<std::path::PathBuf> {
     let paths: Vec<std::ffi::OsString> =
         std::env::var_os("PATH").into_iter().chain(crate::login_env::path()).collect();
     relay_program(program, &paths, dirs::home_dir().as_deref())
@@ -96,7 +96,7 @@ pub(crate) fn find_relay_program(program: &str) -> Result<std::path::PathBuf> {
 
 /// The other machines' sessions the relay's `lsArgv` lists: rows whose `peer` is a machine name
 /// other than this one's, at most `LS_MAX_ROWS`. `Ok(None)` when no `lsArgv` is configured.
-pub(crate) fn relay_ls(relay: &SendRelay, deadline: Option<Instant>) -> Result<Option<Vec<Value>>> {
+pub fn relay_ls(relay: &SendRelay, deadline: Option<Instant>) -> Result<Option<Vec<Value>>> {
     let Some((program, args)) = relay.ls_argv.as_deref().and_then(<[String]>::split_first) else {
         return Ok(None);
     };
@@ -148,7 +148,7 @@ pub(crate) fn relay_ls(relay: &SendRelay, deadline: Option<Instant>) -> Result<O
 /// given handle only, `SessionSummary::display_name`) so a derived handle stays off its wire;
 /// without this, a renamed chat on another machine was found only by its older name (Leo,
 /// 2026-11-23: "the send/recieve messages are still only the older names").
-pub(crate) fn given_handle(row: &mut serde_json::Map<String, Value>) {
+pub fn given_handle(row: &mut serde_json::Map<String, Value>) {
     let valid = |v: Option<&Value>| {
         v.and_then(Value::as_str).filter(|h| crate::session_handle::valid(h)).map(str::to_owned)
     };
@@ -162,14 +162,14 @@ pub(crate) fn given_handle(row: &mut serde_json::Map<String, Value>) {
 
 /// The `via` of a row the relay lists: no peer link or hub of this daemon reaches it, so only
 /// the relay's own verbs do (`send` through `argv`, its row through `lsArgv`).
-pub(crate) const VIA: &str = "relay";
+pub const VIA: &str = "relay";
 
 /// How long a lookup of one key in the relay's listing may take (`listed_row`).
 const LOOKUP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The one row of `rows` that `key` names: `HOST/NAME`, `HOST/ID`, the qualified id, the bare
 /// id, or a bare name only one row carries (the relay may list a name with its host's prefix).
-pub(crate) fn find_row<'a>(rows: &'a [Value], key: &str) -> Option<&'a Value> {
+pub fn find_row<'a>(rows: &'a [Value], key: &str) -> Option<&'a Value> {
     let text = |r: &'a Value, k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default();
     let named = |r: &'a Value| {
         let (peer, id, name) = (text(r, "peer"), text(r, "sessionId"), text(r, "name"));
@@ -196,7 +196,7 @@ pub(crate) fn find_row<'a>(rows: &'a [Value], key: &str) -> Option<&'a Value> {
 
 /// What the configured relay's listing says about one key ([`listed_row`]).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Lookup {
+pub enum Lookup {
     /// The relay lists one row for the key: read now, or from its kept listing.
     Listed(Value),
     /// The relay answered and lists no one row for the key (or no relay lists at all).
@@ -215,7 +215,7 @@ pub(crate) enum Lookup {
 /// is read within [`LOOKUP_DEADLINE`], unless it missed before and has not answered since (the
 /// mark `ls` leaves): then it is not waited on again. A read that fails or runs out is
 /// [`Lookup::Unknown`], never [`Lookup::NotListed`]: a slow relay is not "no such session".
-pub(crate) async fn listed_row(key: &str) -> Lookup {
+pub async fn listed_row(key: &str) -> Lookup {
     let Some(relay) = configured().filter(|r| r.ls_argv.is_some()) else {
         return Lookup::NotListed;
     };
@@ -225,7 +225,7 @@ pub(crate) async fn listed_row(key: &str) -> Lookup {
         || VIA.to_owned(),
         |p| Path::new(p).file_name().map_or(p.clone(), |n| n.to_string_lossy().into_owned()),
     );
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         lookup(&key, &cache, &source, crate::store::now_ms(), || {
             relay_ls(&relay, Some(Instant::now() + LOOKUP_DEADLINE))
         })
@@ -235,7 +235,7 @@ pub(crate) async fn listed_row(key: &str) -> Lookup {
 }
 
 /// [`listed_row`] with the kept listing's path, the time and the relay read given (tests).
-pub(crate) fn lookup(
+pub fn lookup(
     key: &str,
     cache: &Path,
     source: &str,
@@ -266,12 +266,12 @@ pub(crate) fn lookup(
 /// whether it lists `key`: still the refusal a send relays on ([`no_such_session`]), so a send
 /// is handed to the relay as before, but it no longer claims there is no such session. It says
 /// the relay was not read, why, and `data.relayListing` is `unknown` for a program.
-pub(crate) fn unknown_refusal(key: &str, e: anyhow::Error, why: &str) -> anyhow::Error {
+pub fn unknown_refusal(key: &str, e: anyhow::Error, why: &str) -> anyhow::Error {
     let Some(app) = e.downcast_ref::<AppError>() else { return e };
     let mut app = app.clone();
     app.message = format!(
         "no session matches {key:?} here or on a peer, and whether the send relay lists it is unknown: {why}; `{} send {key} MESSAGE` still hands it to the relay",
-        crate::cli::entry::program()
+        crate::cli_meta::program()
     );
     app.retryable = true;
     let mut data = app.data.take().unwrap_or_else(|| json!({}));
@@ -285,7 +285,7 @@ pub(crate) fn unknown_refusal(key: &str, e: anyhow::Error, why: &str) -> anyhow:
 /// The no-session refusal for `key`, which only the relay lists as `row`: still the refusal a
 /// send relays on ([`no_such_session`]), saying what reaches the row, with the row in its data
 /// ([`relayed_row`]), so `info` answers with the row as the relay listed it.
-pub(crate) fn listed_refusal(key: &str, row: Value) -> AppError {
+pub fn listed_refusal(key: &str, row: Value) -> AppError {
     let text = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
     let (peer, name) = (text("peer"), text("name"));
     let bare =
@@ -300,24 +300,24 @@ pub(crate) fn listed_refusal(key: &str, row: Value) -> AppError {
         "no_session",
         format!(
             "{key:?} is {target}, which only the send relay lists (sendRelay.lsArgv): this daemon has no link to read or attach to it; prompt it with `{} send {target} MESSAGE`, which the send relay delivers",
-            crate::cli::entry::program()
+            crate::cli_meta::program()
         ),
     )
     .with_data(json!({"via": VIA, "target": target, "row": row}))
 }
 
 /// The relay's row a [`listed_refusal`] carries.
-pub(crate) fn relayed_row(e: &anyhow::Error) -> Option<&Value> {
+pub fn relayed_row(e: &anyhow::Error) -> Option<&Value> {
     let data = e.downcast_ref::<AppError>()?.data.as_ref()?;
     if data.get("via").and_then(Value::as_str) == Some(VIA) { data.get("row") } else { None }
 }
 
 /// At most this many rows from one relay listing.
-pub(crate) const LS_MAX_ROWS: usize = 5000;
+pub const LS_MAX_ROWS: usize = 5000;
 
 /// `rows` (this daemon's list) with `far` (the relay's) added, none twice: a peer row this
 /// daemon lists already, by its machine and session id. How many were added.
-pub(crate) fn merge_rows(rows: &mut Vec<Value>, far: Vec<Value>) -> usize {
+pub fn merge_rows(rows: &mut Vec<Value>, far: Vec<Value>) -> usize {
     let key = |r: &Value| {
         (
             r.get("peer").and_then(Value::as_str).unwrap_or_default().to_owned(),
@@ -331,7 +331,7 @@ pub(crate) fn merge_rows(rows: &mut Vec<Value>, far: Vec<Value>) -> usize {
 }
 
 /// The relay config.json names, if any. Read on its own: a send loads no profiles.
-pub(crate) fn configured() -> Option<SendRelay> {
+pub fn configured() -> Option<SendRelay> {
     configured_in(&crate::config::Config::path())
 }
 
@@ -358,7 +358,7 @@ fn configured_in(path: &Path) -> Option<SendRelay> {
 /// The send was refused because its target names no session here and no peer lists it: the
 /// CLI's own no-session error (`run.rs` `resolve_id`, `send_async.rs` `queue`), never a
 /// delivery's later failure or `@` outside a session.
-pub(crate) fn no_such_session(e: &anyhow::Error) -> bool {
+pub fn no_such_session(e: &anyhow::Error) -> bool {
     e.downcast_ref::<AppError>()
         .is_some_and(|a| a.code == Code::NoSession && a.detail == "no_session")
 }
@@ -366,7 +366,7 @@ pub(crate) fn no_such_session(e: &anyhow::Error) -> bool {
 /// Uploading `--attach` files that do not fit one message first asks the daemon about the
 /// target: with a relay configured, its "no session" answer is the no-session refusal, so the
 /// send says the relay carries text only instead of a bare daemon error.
-pub(crate) fn attach_error(e: anyhow::Error, relaying: bool, session: &str) -> anyhow::Error {
+pub fn attach_error(e: anyhow::Error, relaying: bool, session: &str) -> anyhow::Error {
     let unknown = relaying
         && e.downcast_ref::<crate::client::DaemonError>().is_some()
         && e.to_string().to_lowercase().contains("no session");
@@ -376,7 +376,7 @@ pub(crate) fn attach_error(e: anyhow::Error, relaying: bool, session: &str) -> a
 /// The sender the relay names in `ACPMUX_FROM`: `--from` or `ACPMUX_FROM` outside a session
 /// (`named`), else `ACPMUX_FROM`, else the acpmux session this runs in, which its own daemon
 /// would have proved; the relay's receiver has no daemon to prove it to.
-pub(crate) fn sender(named: Option<&str>, env: impl Fn(&str) -> Option<String>) -> Option<String> {
+pub fn sender(named: Option<&str>, env: impl Fn(&str) -> Option<String>) -> Option<String> {
     let set = |key: &str| env(key).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
     named
         .map(str::to_owned)
@@ -386,10 +386,10 @@ pub(crate) fn sender(named: Option<&str>, env: impl Fn(&str) -> Option<String>) 
 
 /// The env a relay gets with the subagent that sent the message (`TYPE:ID`), beside
 /// `ACPMUX_FROM`: a label within the session that sent it, never a reply address.
-pub(crate) const FROM_SUBAGENT_ENV: &str = "ACPMUX_FROM_SUBAGENT";
+pub const FROM_SUBAGENT_ENV: &str = "ACPMUX_FROM_SUBAGENT";
 /// The env a relay gets with who sent the message, for a person to read:
 /// `LEAD's TYPE subagent ID` for a subagent's send.
-pub(crate) const FROM_LABEL_ENV: &str = "ACPMUX_FROM_LABEL";
+pub const FROM_LABEL_ENV: &str = "ACPMUX_FROM_LABEL";
 
 /// At most this many bytes of the sender's name go in `ACPMUX_FROM_LABEL`.
 const LABEL_NAME_BYTES: usize = 64;
@@ -415,7 +415,7 @@ fn hidden_in_a_label(c: char) -> bool {
 /// (the sender's session, where the far side's answer goes); `subagent` names the Claude Code
 /// subagent that sent it (`cli::sender::SUBAGENT_ENV`, or the MCP call's tool use id).
 #[derive(Debug, Default, Clone, PartialEq)]
-pub(crate) struct RelayMetadata {
+pub struct RelayMetadata {
     pub name: Option<String>,
     pub subagent: Option<Subagent>,
     pub class: Option<PromptClass>,
@@ -423,7 +423,7 @@ pub(crate) struct RelayMetadata {
 
 impl RelayMetadata {
     /// `name`'s send, by the subagent `sub` (`{id, type}`, plain words) when one is given.
-    pub(crate) fn new(
+    pub fn new(
         name: Option<String>,
         sub: Option<&Value>,
         class: Option<PromptClass>,
@@ -465,7 +465,7 @@ impl RelayMetadata {
 
 /// The cross-host audit line of one relayed send (`xhost_audit.rs`), never its text: `sent`
 /// when the relay took it, `refused` when it exited non-zero (nothing crossed machines).
-pub(crate) fn audit_sent(session: &str, text: &str, from: &RelayMetadata, done: &Relayed) {
+pub fn audit_sent(session: &str, text: &str, from: &RelayMetadata, done: &Relayed) {
     let sub = from.subagent.as_ref().map(Subagent::to_value);
     crate::xhost_audit::record(
         if done.status == 0 { "sent" } else { "refused" },
@@ -493,7 +493,7 @@ fn delivery_id(output: Option<&str>) -> Option<String> {
 
 /// What the relay did.
 #[derive(Debug, PartialEq)]
-pub(crate) struct Relayed {
+pub struct Relayed {
     /// Its exit status (1 when a signal ended it).
     pub status: i32,
     /// Its stdout, when captured (`--json`).
@@ -506,7 +506,7 @@ pub(crate) struct Relayed {
 /// Run a relay while respecting the caller's absolute deadline. The child is
 /// put in its own process group so expiry can only terminate this command and
 /// any descendants it started.
-pub(crate) fn relay_with_deadline(
+pub fn relay_with_deadline(
     relay: &SendRelay,
     session: &str,
     text: &str,
@@ -578,7 +578,7 @@ pub(crate) fn relay_with_deadline(
 
 /// `acpmux send` to a target nobody here resolves, with a relay configured: run it, print what
 /// it printed and exit with its status (a refusal is an error that exits with it).
-pub(crate) fn send_with_deadline(
+pub fn send_with_deadline(
     config: &SendRelay,
     session: &str,
     text: &str,

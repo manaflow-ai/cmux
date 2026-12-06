@@ -58,7 +58,7 @@ fn failure(failure: Failure) -> anyhow::Error {
 }
 
 #[cfg(test)]
-pub(crate) fn failure_for_test(f: Failure) -> anyhow::Error {
+pub fn failure_for_test(f: Failure) -> anyhow::Error {
     failure(f)
 }
 
@@ -142,7 +142,7 @@ pub async fn pull_cmd(json_out: bool) -> Result<()> {
 pub async fn forget_cmd(json_out: bool) -> Result<()> {
     let reply = by_daemon(crate::rpc::method::MUX_VAULT_FORGET, || async {
         let home = crate::config::home();
-        tokio::task::spawn_blocking(move || pull::forget(&home, &OsStore)).await.unwrap_or_else(
+        crate::heap_future::spawn_blocking(move || pull::forget(&home, &OsStore)).await.unwrap_or_else(
             |_| Err(Failure { code: "vault.internal".into(), deleted: Vec::new(), outcome: None }),
         )
     })
@@ -169,7 +169,7 @@ where
             Err(e) => outdated = method_not_found(&e),
         }
     }
-    if tokio::task::spawn_blocking(crate::vault::store::os_usable).await.unwrap_or(false) {
+    if crate::heap_future::spawn_blocking(crate::vault::store::os_usable).await.unwrap_or(false) {
         return Ok(crate::server::vault_reply(OsStore.kind(), &here().await));
     }
     if outdated {
@@ -184,7 +184,7 @@ where
 }
 
 /// Whether the daemon answered that it has no such method (an older daemon).
-pub(crate) fn method_not_found(e: &anyhow::Error) -> bool {
+pub fn method_not_found(e: &anyhow::Error) -> bool {
     e.downcast_ref::<crate::client::DaemonError>().is_some_and(|d| d.0.code == -32601)
 }
 
@@ -222,7 +222,7 @@ async fn store_kind() -> String {
         return store.to_owned();
     }
     let here = || if crate::vault::store::os_usable() { OsStore.kind() } else { "memory" };
-    tokio::task::spawn_blocking(here).await.unwrap_or("unknown").to_owned()
+    crate::heap_future::spawn_blocking(here).await.unwrap_or("unknown").to_owned()
 }
 
 /// Whether a harness is signed in on this machine: a presence check of its own
@@ -355,7 +355,7 @@ pub async fn status_cmd(json_out: bool) -> Result<()> {
         .is_some_and(|record| !record.revoked);
     let state = pull::read_state(&home);
     let (claude, codex) =
-        tokio::task::spawn_blocking(|| (claude_signed_in(claude_keychain_item), codex_signed_in()))
+        crate::heap_future::spawn_blocking(|| (claude_signed_in(claude_keychain_item), codex_signed_in()))
             .await
             .unwrap_or((SignedIn::Unknown, SignedIn::Unknown));
     let kind = store_kind().await;
@@ -469,7 +469,7 @@ pub async fn keep_cmd(name: String, hosts: Vec<String>, env: bool, json_out: boo
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     let shown = proxy.clone();
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         if !crate::vault::store::os_usable() {
             return Err(crate::vault::store::UNAVAILABLE);
         }
@@ -507,7 +507,7 @@ pub async fn drop_cmd(name: String, json_out: bool) -> Result<()> {
     let home = crate::config::home();
     let shown = name.clone();
     let had =
-        tokio::task::spawn_blocking(move || crate::vault::kept::remove(&home, &OsStore, &name))
+        crate::heap_future::spawn_blocking(move || crate::vault::kept::remove(&home, &OsStore, &name))
             .await
             .unwrap_or(Err("vault.internal"))
             .map_err(kept_failure)?;

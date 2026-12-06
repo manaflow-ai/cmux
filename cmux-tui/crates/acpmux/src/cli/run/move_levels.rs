@@ -32,7 +32,7 @@ fn path() -> PathBuf {
 }
 
 /// A target's link class, and its kind for a class never seen.
-pub(crate) fn class_of(reach: Option<&Reach>) -> (String, &'static str) {
+pub fn class_of(reach: Option<&Reach>) -> (String, &'static str) {
     match reach {
         Some(Reach::Ssh { host, .. }) => (format!("ssh:{host}"), "ssh"),
         Some(Reach::Socket { .. }) | None => ("local".to_owned(), "local"),
@@ -52,7 +52,7 @@ fn learned_of(v: &Value) -> Option<Learned> {
 }
 
 /// What `class` learned, else its `kind`'s latest.
-pub(crate) fn recall(class: &str, kind: &str) -> Option<Learned> {
+pub fn recall(class: &str, kind: &str) -> Option<Learned> {
     recall_in(&read(), class, kind)
 }
 
@@ -66,7 +66,7 @@ pub(super) fn recall_in(store: &Value, class: &str, kind: &str) -> Option<Learne
 
 /// Keeps what a copy over `class` learned. A failed write costs only the next move's first
 /// pages: it is not reported.
-pub(crate) fn keep(class: &str, kind: &str, learned: Learned, now_ms: u64) {
+pub fn keep(class: &str, kind: &str, learned: Learned, now_ms: u64) {
     let store = kept_in(read(), class, kind, learned, now_ms);
     let path = path();
     if let Some(dir) = path.parent() {

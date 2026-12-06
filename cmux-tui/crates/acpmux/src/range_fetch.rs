@@ -144,7 +144,7 @@ fn part_path(dest: &Path) -> PathBuf {
 
 async fn sha256_file(path: &Path) -> Result<String> {
     let path = path.to_owned();
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         use std::io::Read;
         let mut file = std::fs::File::open(&path)?;
         let mut hasher = Sha256::new();

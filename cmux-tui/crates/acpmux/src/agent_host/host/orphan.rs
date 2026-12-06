@@ -32,7 +32,7 @@ where
 {
     let work = Arc::new(work);
     let queued = work.clone();
-    match tokio::time::timeout(wait, tokio::task::spawn_blocking(move || queued())).await {
+    match tokio::time::timeout(wait, crate::heap_future::spawn_blocking(move || queued())).await {
         Ok(Ok(value)) => value,
         // A panic, or no thread in time: the queued copy, if it ever runs, only reads.
         Ok(Err(_)) | Err(_) => {

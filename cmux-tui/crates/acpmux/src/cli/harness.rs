@@ -23,7 +23,6 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use crate::byo_endpoint;
-use crate::cli::command::{CodexRuntimeCmd, HarnessCmd, SecretCmd};
 use crate::config::folder_profiles;
 use crate::config::profiles::{self, ProfileSources, Severity};
 use crate::config::{Config, HarnessKind, HarnessProfile, ProfileSource};
@@ -32,7 +31,7 @@ use cmux_json::JsonSet as _;
 
 mod claude_turn;
 mod program;
-pub(crate) mod wire;
+pub mod wire;
 use wire::{TempFolder, Wire};
 
 /// Example profiles shipped with acpmux, by id (`harness add --example`).
@@ -73,252 +72,9 @@ pub fn example(name: &str) -> Option<&'static str> {
     EXAMPLES.iter().find(|(e, _)| *e == id).map(|(_, text)| *text)
 }
 
-pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
-    match cmd {
-        HarnessCmd::Install { id } => {
-            let installed = crate::harness_install::install(&id, |step, state, detail| {
-                if json_out {
-                    println!("{}", json!({"step": step, "state": state, "detail": detail}));
-                } else {
-                    println!("{step}: {state} {detail}");
-                }
-            })
-            .await?;
-            // A running daemon finds the new CLI without a restart, as after `codex-runtime install`.
-            let value = with_daemon_reloaded(installed, reload_daemon().await);
-            println!(
-                "{}",
-                if json_out { value.to_string() } else { serde_json::to_string_pretty(&value)? }
-            );
-            Ok(())
-        }
-        HarnessCmd::CodexRuntime { action } => {
-            let value = match action {
-                // A running daemon read its harness profiles before the runtime existed: it
-                // reads them again, so the managed Codex is offered without a restart.
-                CodexRuntimeCmd::Install => {
-                    let installed = crate::managed_codex::install().await?;
-                    with_daemon_reloaded(installed, reload_daemon().await)
-                }
-                CodexRuntimeCmd::Status => crate::managed_codex::status(),
-            };
-            println!("{}", serde_json::to_string_pretty(&value)?);
-            Ok(())
-        }
-        HarnessCmd::Route { id } => {
-            println!("{}", crate::joined_model_plane::route_word(&id));
-            Ok(())
-        }
-        HarnessCmd::List { folder: None } => list(json_out),
-        HarnessCmd::List { folder: Some(dir) } => super::harness_folder::list(&dir, json_out),
-        HarnessCmd::Enable { id, folder, yes } => {
-            super::harness_folder::enable_cmd(&id, &folder, yes, json_out)
-        }
-        HarnessCmd::Disable { id, folder } => super::harness_folder::disable_cmd(&id, &folder),
-        HarnessCmd::Run { tab: true, .. } => {
-            bail!("--tab opens a cmux tab: run `cmux harness run ID --tab`")
-        }
-        HarnessCmd::Run { id, cwd, model, tab: false } => {
-            super::harness_run::run_cmd(&id, cwd, model)
-        }
-        HarnessCmd::Secret(SecretCmd::Set { id, key }) => {
-            super::harness_secret::set_cmd(&id, &key).await
-        }
-        HarnessCmd::Login { id, method, list, status } => {
-            super::harness_login::run_cmd(&id, method, list, status, json_out).await
-        }
-        HarnessCmd::Registry { refresh } => {
-            super::harness_registry::list_cmd(refresh, json_out).await
-        }
-        HarnessCmd::Add { id: Some(id), registry: true, force, icon, args, env, home, .. } => {
-            if !args.is_empty() || !env.is_empty() || home.is_some() {
-                bail!("--arg, --env and --home go with --command or --example, not --registry");
-            }
-            check_icon_arg(icon.as_deref())?;
-            super::harness_registry::add_cmd(&id, force, json_out).await?;
-            if let Some(icon) = icon {
-                let id = crate::registry::harness_id(&id).unwrap_or(id);
-                set_icon_quiet(&id, &icon)?;
-                reload_daemon().await;
-            }
-            Ok(())
-        }
-        HarnessCmd::Icon { id, value, clear } => icon_cmd(&id, value, clear, json_out).await,
-        HarnessCmd::Add { registry: true, .. } => {
-            bail!(
-                "give the registry agent id: `cmux harness add <id> --registry` (see `cmux harness registry`)"
-            )
-        }
-        HarnessCmd::Add {
-            id,
-            command,
-            protocol,
-            example,
-            force,
-            registry: false,
-            base_url,
-            model,
-            keychain_item,
-            key,
-            name,
-            icon,
-            args,
-            env,
-            home,
-        } if example.as_deref().is_some_and(|e| byo_endpoint::Kind::from_example(e).is_some())
-            || base_url.is_some()
-            || !model.is_empty()
-            || keychain_item.is_some()
-            || key
-            || name.is_some() =>
-        {
-            if !args.is_empty() || !env.is_empty() || home.is_some() {
-                bail!(
-                    "--arg, --env and --home go with --command or an agent --example; an endpoint \
-                     profile sets its own env"
-                );
-            }
-            let p = crate::harness_admin::AddParams {
-                id,
-                display_name: name,
-                command,
-                protocol: (protocol != "acp").then_some(protocol),
-                example,
-                base_url,
-                models: model,
-                keychain_item,
-                replace: force,
-                ..Default::default()
-            };
-            check_icon_arg(icon.as_deref())?;
-            add_endpoint_cmd(&p, key, icon.as_deref(), json_out).await
-        }
-        HarnessCmd::Add {
-            id,
-            command,
-            protocol,
-            example,
-            force,
-            registry: false,
-            icon,
-            args,
-            env,
-            home,
-            ..
-        } => {
-            check_icon_arg(icon.as_deref())?;
-            let sources = ProfileSources::current();
-            let launch = LaunchEdits { args, env: parse_env_args(&env)?, home };
-            let req = AddRequest { id, command, protocol, example, force, launch };
-            let added = add(&req, &sources)?;
-            if let Some(icon) = &icon {
-                set_icon_quiet(&added.id, icon)?;
-            }
-            let reloaded = reload_daemon().await;
-            if json_out {
-                println!(
-                    "{}",
-                    json!({"id": added.id, "path": added.path, "diagnostics": added.diagnostics,
-                        "daemonReloaded": reloaded})
-                );
-            } else {
-                println!("wrote {}", added.path.display());
-                for d in &added.diagnostics {
-                    print_diagnostic(d);
-                }
-                println!("next: edit the file, then run `cmux harness doctor {}`", added.id);
-            }
-            Ok(())
-        }
-        HarnessCmd::Doctor { id, folder, no_prompt, timeout } => {
-            let cfg = Config::load()?;
-            let here = std::env::current_dir()?;
-            let opts = DoctorOptions {
-                folder: Some(folder.map(|f| here.join(f)).unwrap_or(here)),
-                prompt: !no_prompt,
-                timeout: Duration::from_secs(timeout.max(5)),
-                lookup_env: Box::new(|var| std::env::var(var).ok()),
-                lookup_keychain: Box::new(profiles::keychain_lookup),
-                extra_env: BTreeMap::new(),
-            };
-            let report = doctor(&cfg, &id, &opts).await;
-            if json_out {
-                println!("{}", serde_json::to_string_pretty(&report)?);
-            } else {
-                print!("{}", report.text());
-            }
-            let failed = report.steps.iter().filter(|s| s.status == StepStatus::Fail).count();
-            if failed > 0 {
-                bail!("doctor: {failed} step(s) failed for {id}");
-            }
-            Ok(())
-        }
-        HarnessCmd::Guide => {
-            print!("{GUIDE}");
-            Ok(())
-        }
-        HarnessCmd::Remove { id, forget_key } => {
-            let cfg = Config::load()?;
-            let forget: &dyn Fn(&_) -> _ = &super::harness_secret::run_delete;
-            let removed = crate::harness_admin::remove(
-                &id,
-                &cfg,
-                &ProfileSources::current(),
-                &crate::config::home(),
-                forget_key.then_some(forget),
-            )?;
-            let reloaded = reload_daemon().await;
-            if json_out {
-                let answer = json!({
-                    "id": removed.id,
-                    "backup": removed.backup,
-                    "daemonReloaded": reloaded,
-                    "keyError": removed.key_error,
-                });
-                println!("{answer}");
-            } else if removed.key_error.is_none() {
-                println!("removed {id}; undo with `cmux harness restore {}`", removed.backup);
-            }
-            // The profile is gone but its key is not: say so and fail, never claim success.
-            if let Some(warning) = removed.key_warning() {
-                bail!("{warning}; undo with `cmux harness restore {}`", removed.backup);
-            }
-            Ok(())
-        }
-        HarnessCmd::Restore { backup } => {
-            let restored = crate::harness_admin::restore(
-                &backup,
-                &ProfileSources::current(),
-                &crate::config::home(),
-            )?;
-            let reloaded = reload_daemon().await;
-            if json_out {
-                println!(
-                    "{}",
-                    json!({"id": restored.id, "path": restored.path, "daemonReloaded": reloaded})
-                );
-            } else {
-                println!("restored {} to {}", restored.id, restored.path.display());
-            }
-            Ok(())
-        }
-        HarnessCmd::Reload => {
-            let daemon_reloaded = reload_daemon().await;
-            if json_out {
-                println!("{}", json!({"daemonReloaded": daemon_reloaded}));
-            } else if daemon_reloaded {
-                println!("the daemon read the harness profiles again");
-            } else {
-                println!("no daemon is running; it reads the profiles when it starts");
-            }
-            Ok(())
-        }
-    }
-}
-
 /// `cmux harness add ID --example anthropic-endpoint|openai-endpoint …`:
 /// the daemon's own add (`harness_admin`), then the next steps.
-async fn add_endpoint_cmd(
+pub async fn add_endpoint_cmd(
     p: &crate::harness_admin::AddParams,
     with_key: bool,
     icon: Option<&str>,
@@ -463,7 +219,7 @@ const ADD_HELP_JA: &str = "\
   モデル) を示します。";
 
 /// `--icon`'s value is one an icon takes, checked before anything is written.
-fn check_icon_arg(icon: Option<&str>) -> Result<()> {
+pub fn check_icon_arg(icon: Option<&str>) -> Result<()> {
     if let Some(icon) = icon {
         crate::config::harness_icon::IconValue::parse(icon).map_err(|e| anyhow!("--icon: {e}"))?;
     }
@@ -471,7 +227,7 @@ fn check_icon_arg(icon: Option<&str>) -> Result<()> {
 }
 
 /// Sets `id`'s icon in its user profile (`harness_icon_set`).
-fn set_icon_quiet(id: &str, icon: &str) -> Result<crate::harness_icon_set::IconSet> {
+pub fn set_icon_quiet(id: &str, icon: &str) -> Result<crate::harness_icon_set::IconSet> {
     crate::harness_icon_set::set_icon(
         id,
         crate::harness_icon_set::IconChange::Value(icon.to_owned()),
@@ -481,7 +237,7 @@ fn set_icon_quiet(id: &str, icon: &str) -> Result<crate::harness_icon_set::IconS
 }
 
 /// `cmux harness icon ID [VALUE | --clear]`.
-async fn icon_cmd(id: &str, value: Option<String>, clear: bool, json_out: bool) -> Result<()> {
+pub async fn icon_cmd(id: &str, value: Option<String>, clear: bool, json_out: bool) -> Result<()> {
     use crate::harness_icon_set::{IconChange, set_icon};
     let change = match (value, clear) {
         (_, true) => Some(IconChange::Clear),
@@ -550,7 +306,7 @@ async fn icon_cmd(id: &str, value: Option<String>, clear: bool, json_out: bool) 
 }
 
 /// An install's result with whether a running daemon reloaded after it.
-fn with_daemon_reloaded(mut installed: serde_json::Value, reloaded: bool) -> serde_json::Value {
+pub fn with_daemon_reloaded(mut installed: serde_json::Value, reloaded: bool) -> serde_json::Value {
     if let Some(fields) = installed.as_object_mut() {
         fields.insert("daemonReloaded".to_owned(), json!(reloaded));
     }
@@ -558,7 +314,7 @@ fn with_daemon_reloaded(mut installed: serde_json::Value, reloaded: bool) -> ser
 }
 
 /// Ask a running daemon to reload its catalog; false when none runs.
-pub(crate) async fn reload_daemon() -> bool {
+pub async fn reload_daemon() -> bool {
     match crate::daemon::connect(false).await {
         Ok(client) => {
             client.request(crate::rpc::method::MUX_RELOAD_CONFIG, json!({})).await.is_ok()
@@ -569,7 +325,7 @@ pub(crate) async fn reload_daemon() -> bool {
 
 // ------------------------------------------------------------------ list
 
-fn list(json_out: bool) -> Result<()> {
+pub fn list(json_out: bool) -> Result<()> {
     let cfg = Config::load()?;
     let rows = list_rows(&cfg);
     if json_out {
@@ -644,7 +400,7 @@ fn kind_name(kind: HarnessKind) -> &'static str {
     }
 }
 
-fn print_diagnostic(d: &profiles::Diagnostic) {
+pub fn print_diagnostic(d: &profiles::Diagnostic) {
     let level = match d.severity {
         Severity::Error => "error",
         Severity::Warning => "warning",
@@ -824,7 +580,7 @@ pub fn add(req: &AddRequest, sources: &ProfileSources) -> Result<Added> {
     Ok(Added { id, path, diagnostics })
 }
 
-pub(crate) fn example_id(name: &str) -> Option<String> {
+pub fn example_id(name: &str) -> Option<String> {
     let text = example(name)?;
     text.lines()
         .find_map(|l| l.strip_prefix("id = \""))

@@ -71,7 +71,7 @@ impl Hub {
         let homes = self.harness_homes.lock().unwrap().clone();
         let id = agent_session_id.to_owned();
         let index = self.chats.get().filter(|_| !remote).cloned();
-        let (found, _) = tokio::task::spawn_blocking(move || {
+        let (found, _) = crate::heap_future::spawn_blocking(move || {
             let others = indexed_stores(index.as_deref(), &family, &id);
             crate::adopt::find_any(&family, &id, &homes, &others)
         })
@@ -158,7 +158,7 @@ impl Hub {
         // Watching starts nothing on the conversation, so it may watch one that runs elsewhere.
         let check = a.if_live == IfLive::Refuse && !a.watch;
         let (fam, id) = (family.to_owned(), a.agent_session_id.clone());
-        let ((found, store), live, own) = tokio::task::spawn_blocking(move || {
+        let ((found, store), live, own) = crate::heap_future::spawn_blocking(move || {
             let others = indexed_stores(index.as_deref(), &fam, &id);
             let (found, store) = crate::adopt::find_any(&fam, &id, &homes, &others)?;
             // The holder the harness records in the store that holds the chat; one that has
@@ -230,7 +230,7 @@ impl Hub {
         let homes = self.harness_homes.lock().unwrap().with_env(env);
         let index = self.chats.get().filter(|_| !remote).cloned();
         let (fam, id) = (family.to_owned(), id.to_owned());
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             let others = indexed_stores(index.as_deref(), &fam, &id);
             crate::adopt::find_any(&fam, &id, &homes, &others).map(|_| ())
         })
@@ -634,7 +634,7 @@ impl Hub {
         let fam = family.to_owned();
         // A Claude Code transcript is read from its end, one page (`adopt_replay_page.rs`): it can
         // be hundreds of megabytes, and the chat shows its newest turns first.
-        let read = tokio::task::spawn_blocking(move || {
+        let read = crate::heap_future::spawn_blocking(move || {
             if fam == "claude" {
                 let Ok(mut input) = std::fs::File::open(&file) else {
                     return (Vec::new(), 0, None);

@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 pub const MAX_FILE_BYTES: u64 = 256 * 1024;
 
 /// A memory store scope.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, clap::ValueEnum, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Scope {
     Private,

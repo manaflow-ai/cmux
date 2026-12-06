@@ -61,7 +61,7 @@ static PROVISIONABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 /// At daemon start, before anything is spawned: a [`provisionable`] daemon makes itself not dumpable
 /// for its whole run. When that fails, it takes no provisioned key.
 #[cfg(target_os = "linux")]
-pub(crate) fn at_start() {
+pub fn at_start() {
     let _ = PROVISIONABLE.get_or_init(|| {
         // SAFETY: geteuid has no preconditions.
         let own = unsafe { libc::geteuid() };
@@ -85,22 +85,22 @@ pub(crate) fn at_start() {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn at_start() {}
+pub fn at_start() {}
 
 /// Whether the peer of a socket connection the daemon just accepted is the provisioner: uid 0, on a
 /// daemon that made itself not dumpable at start for it ([`at_start`]).
 #[cfg(target_os = "linux")]
-pub(crate) fn accept_provisioner(stream: &tokio::net::UnixStream) -> bool {
+pub fn accept_provisioner(stream: &tokio::net::UnixStream) -> bool {
     PROVISIONABLE.get().copied().unwrap_or(false) && stream.peer_cred().is_ok_and(|c| c.uid() == 0)
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn accept_provisioner(_stream: &tokio::net::UnixStream) -> bool {
+pub fn accept_provisioner(_stream: &tokio::net::UnixStream) -> bool {
     false
 }
 
 /// The rule for a daemon that may take a provisioned key: not root, not signed, on a Cloud machine.
-pub(crate) fn provisionable(own_uid: u32, signed: bool, cloud_machine: bool) -> bool {
+pub fn provisionable(own_uid: u32, signed: bool, cloud_machine: bool) -> bool {
     own_uid != 0 && !signed && cloud_machine
 }
 
@@ -119,7 +119,7 @@ pub async fn enroll_running(fd: i32) -> Result<Value> {
     let key = super::read_key_line(fd)?;
     let home = crate::config::home();
     let path = crate::config::socket_path();
-    tokio::task::spawn_blocking(move || enroll_blocking(&key, &home, &path))
+    crate::heap_future::spawn_blocking(move || enroll_blocking(&key, &home, &path))
         .await
         .map_err(|e| anyhow!("{e}"))?
 }
@@ -161,7 +161,7 @@ fn enroll_blocking(key: &str, home: &std::path::Path, path: &std::path::Path) ->
 /// The daemon's process: the one that listens on the socket and wrote every reply so far.
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Peer {
+pub struct Peer {
     pub uid: u32,
     pub pid: i32,
 }
@@ -235,13 +235,13 @@ fn check_daemon(peer: Peer, home: &std::path::Path, socket: &std::path::Path) ->
 }
 
 /// Whether a /proc status text says no tracer is attached.
-pub(crate) fn not_traced(status: &str) -> bool {
+pub fn not_traced(status: &str) -> bool {
     status.lines().find_map(|l| l.strip_prefix("TracerPid:")).is_some_and(|v| v.trim() == "0")
 }
 
 /// One executable mapping of a /proc smaps text.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Code<'a> {
+pub struct Code<'a> {
     /// Its path field (empty for an anonymous mapping).
     pub path: &'a str,
     /// (major, minor, inode) of the file it maps.
@@ -260,7 +260,7 @@ impl Code<'_> {
 
 /// The executable mappings of a /proc smaps text: each header line (`start-end perms offset dev
 /// inode path`) whose perms hold `x`, with whether its block says no page was written.
-pub(crate) fn executable_mappings(smaps: &str) -> Vec<Code<'_>> {
+pub fn executable_mappings(smaps: &str) -> Vec<Code<'_>> {
     let mut out: Vec<Code<'_>> = Vec::new();
     let mut current: Option<Code<'_>> = None;
     for line in smaps.lines() {

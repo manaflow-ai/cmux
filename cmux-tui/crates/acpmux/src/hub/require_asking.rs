@@ -25,7 +25,7 @@ pub const FIELD: &str = "requireAsking";
 pub const FEATURE: &str = "requireAsking";
 
 /// Whether `session/new`'s `_meta.acpmux` asks for it.
-pub(crate) fn asked(meta: Option<&Value>) -> bool {
+pub fn asked(meta: Option<&Value>) -> bool {
     meta.and_then(|m| m.get(FIELD)).and_then(Value::as_bool) == Some(true)
 }
 
@@ -35,7 +35,7 @@ fn refused(why: String) -> RpcError {
 
 /// Whether a start of `agent` (resolved to `profile`) under `policy`, with `meta`, is held to
 /// asking before each change.
-pub(crate) fn admits(
+pub fn admits(
     cfg: &Config,
     agent: &str,
     profile: &HarnessProfile,
@@ -74,7 +74,7 @@ pub(super) fn holds_at_start(
 impl Hub {
     /// [`admits`] for what `session/new` would resolve (`resolve_new`), before it exists.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn check_require_asking(
+    pub async fn check_require_asking(
         &self,
         harness: Option<String>,
         preset: Option<String>,

@@ -38,6 +38,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::panic::Location;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -254,14 +255,26 @@ impl Scope {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
+        self.spawn_until_cancelled_boxed(name, Box::pin(future))
+    }
+
+    #[inline(never)]
+    fn spawn_until_cancelled_boxed<T: Send + 'static>(
+        &self,
+        name: &'static str,
+        future: Pin<Box<dyn Future<Output = T> + Send + 'static>>,
+    ) -> JoinHandle<Option<T>> {
         let stop = self.cancelled();
-        self.spawn_as(TaskName::Named(name), async move {
-            tokio::select! {
-                biased;
-                () = stop => None,
-                output = future => Some(output),
-            }
-        })
+        self.spawn_boxed(
+            TaskName::Named(name),
+            Box::pin(async move {
+                tokio::select! {
+                    biased;
+                    () = stop => None,
+                    output = future => Some(output),
+                }
+            }),
+        )
     }
 
     fn spawn_as<F>(&self, name: TaskName, future: F) -> JoinHandle<F::Output>
@@ -269,6 +282,15 @@ impl Scope {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
+        self.spawn_boxed(name, Box::pin(future))
+    }
+
+    #[inline(never)]
+    fn spawn_boxed<T: Send + 'static>(
+        &self,
+        name: TaskName,
+        future: Pin<Box<dyn Future<Output = T> + Send + 'static>>,
+    ) -> JoinHandle<T> {
         let id = NEXT_TASK.fetch_add(1, Ordering::Relaxed);
         let mut tables = vec![self.live.clone()];
         tables.extend(self.ancestors.iter().map(|(_, live)| live.clone()));

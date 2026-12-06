@@ -245,7 +245,7 @@ impl Hub {
         if recorded.is_empty() {
             return Default::default();
         }
-        let now = tokio::task::spawn_blocking(move || {
+        let now = crate::heap_future::spawn_blocking(move || {
             recorded
                 .into_iter()
                 .map(|(harness, read_from, program)| {
@@ -272,7 +272,7 @@ impl Hub {
         if crate::harness_fixture::active().is_some() {
             return;
         }
-        let cached = tokio::task::spawn_blocking(|| Cache::new(Cache::default_dir()).load_all())
+        let cached = crate::heap_future::spawn_blocking(|| Cache::new(Cache::default_dir()).load_all())
             .await
             .unwrap_or_default();
         self.model_lists.serve_live_from_disk(
@@ -318,7 +318,7 @@ impl Hub {
                     let _slot = crate::background_cli::GATE.slot(asker).await;
                     let id = name.clone();
                     // Resolving a profile can consult its credential store. Only do it for a scheduled probe.
-                    match tokio::task::spawn_blocking(move || target(&cfg, &id, cli)).await {
+                    match crate::heap_future::spawn_blocking(move || target(&cfg, &id, cli)).await {
                         Ok(Ok(target)) => hub.probe_live(target, asker).await,
                         _ => {
                             hub.record_probe_error(
@@ -351,12 +351,12 @@ impl Hub {
         let written = self.model_lists.stamp();
         let binary = match program.clone() {
             Some(program) => {
-                tokio::task::spawn_blocking(move || CacheKey::of(&program)).await.ok().flatten()
+                crate::heap_future::spawn_blocking(move || CacheKey::of(&program)).await.ok().flatten()
             }
             None => None,
         };
         // Never the home folder: the agent scans its folder at start (LAUNCH-NO-TCC-PROMPTS).
-        let cwd = tokio::task::spawn_blocking(crate::protected_folders::unattended_cwd)
+        let cwd = crate::heap_future::spawn_blocking(crate::protected_folders::unattended_cwd)
             .await
             .unwrap_or_else(|_| std::env::temp_dir());
         let started = std::time::Instant::now();
@@ -383,7 +383,7 @@ impl Hub {
         };
         // A list call that started a session leaves no transcript behind.
         let folder = cwd.clone();
-        let _ = tokio::task::spawn_blocking(move || {
+        let _ = crate::heap_future::spawn_blocking(move || {
             crate::probe_cleanup::remove_probe_transcripts(&folder)
         })
         .await;
@@ -400,7 +400,7 @@ impl Hub {
         tracing::info!(agent = %harness, models = models.len(), ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), "live model list");
         if let Some(key) = binary.clone() {
             let (name, list) = (harness.clone(), models.clone());
-            let _ = tokio::task::spawn_blocking(move || {
+            let _ = crate::heap_future::spawn_blocking(move || {
                 Cache::new(Cache::default_dir()).store(&name, &key, &list)
             })
             .await;

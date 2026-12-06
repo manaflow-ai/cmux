@@ -23,7 +23,7 @@ static TEST_THREAD_STACK: extern "C" fn() = {
             unsafe {
                 std::env::set_var(
                     "RUST_MIN_STACK",
-                    crate::cli::entry::WORKER_STACK_BYTES.to_string(),
+                    crate::cli_meta::WORKER_STACK_BYTES.to_string(),
                 );
             }
         }

@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 /// rename does not either (the child holds the same inode). A short-lived
 /// `sh` opens, writes, and closes the file in its own process, so no fork of
 /// this process can inherit it. (The same helper as cmux-tui's `test_exec`.)
-pub(crate) fn write_executable(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
+pub fn write_executable(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
     let path = path.as_ref();
     let mut child = Command::new("/bin/sh")
         .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])

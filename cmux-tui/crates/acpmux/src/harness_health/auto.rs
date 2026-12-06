@@ -125,7 +125,7 @@ async fn run_updater(
     use crate::background_cli::{Asker, on_this_thread};
     let run = argv.to_vec();
     let class = if slot.is_some() { Asker::Background } else { Asker::Person };
-    let outcome = tokio::task::spawn_blocking(move || {
+    let outcome = crate::heap_future::spawn_blocking(move || {
         // Cancellation of the waiter cannot release the install lock while the subprocess runs.
         let _install = guard;
         let _slot = slot;

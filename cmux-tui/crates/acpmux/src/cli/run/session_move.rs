@@ -65,7 +65,7 @@ use std::process::Command as StdCommand;
 
 #[path = "session_move_hub.rs"]
 mod hub;
-pub(crate) use hub::move_out;
+pub use hub::move_out;
 #[path = "session_move_link.rs"]
 mod link;
 
@@ -83,11 +83,11 @@ use folder::prepare;
 mod lane;
 #[cfg(test)]
 use lane::prefixed_branch;
-pub(crate) use lane::{branch_prefix, lane_of, push_or_prefixed, push_refusal};
+pub use lane::{branch_prefix, lane_of, push_or_prefixed, push_refusal};
 #[path = "session_move_secret_offer.rs"]
 mod secret_offer;
 #[path = "session_move_snapshot.rs"]
-pub(crate) mod snapshot;
+pub mod snapshot;
 #[path = "session_move_stages.rs"]
 mod stages;
 #[path = "session_move_steps.rs"]
@@ -97,7 +97,7 @@ use steps::move_steps;
 mod target_ask;
 
 /// `--timeout`'s default: the longest an `--after-turn` move waits for the running turn.
-pub(crate) const DEFAULT_TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+pub const DEFAULT_TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// How often a move that waits on something says what (`waiting`).
 const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
@@ -339,7 +339,7 @@ async fn settle_arrivals(observer: &Client, outcomes: &mut [Outcome]) {
     }
 }
 
-pub(crate) struct MoveArgs {
+pub struct MoveArgs {
     pub sessions: Vec<String>,
     pub host: String,
     pub all_idle: bool,
@@ -377,7 +377,7 @@ pub(crate) struct MoveArgs {
 /// Where the chats being moved live: this machine, or (`--from`) a peer this machine reaches
 /// over ssh, whose daemon the move drives through a forward.
 #[derive(Clone, Debug)]
-pub(crate) enum Source {
+pub enum Source {
     Here,
     /// `socket`: its daemon's socket there, as a move reaches it again (`move_end.rs`).
     Peer {
@@ -410,7 +410,7 @@ impl Source {
 
 /// The target name that means this machine: `local`, or its own machine name. Only a move
 /// `--from` another machine takes it.
-pub(crate) fn names_here(host: &str, here: &str) -> bool {
+pub fn names_here(host: &str, here: &str) -> bool {
     host.eq_ignore_ascii_case("local") || host.eq_ignore_ascii_case(here)
 }
 
@@ -468,7 +468,7 @@ impl Outcome {
     }
 }
 
-pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
+pub async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     if args.from_snapshot {
         return snapshot::run(args, json_out).await;
     }
@@ -501,7 +501,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
             if names_here(from, &here) {
                 bail!("--from {from} is this machine: leave --from out");
             }
-            let about = tokio::task::spawn_blocking({
+            let about = crate::heap_future::spawn_blocking({
                 let ssh = ssh.clone();
                 move || about(&ssh)
             })
@@ -698,7 +698,7 @@ fn carried_text(o: &Outcome) -> String {
 
 /// `session move --abort CHAT...`: ends each named chat's stale move now, the way its watch
 /// would after the lease (`_acpmux/transfer_end_stale`, `hub/transfer_live.rs`).
-pub(super) async fn end_stale(
+pub async fn end_stale(
     sessions: &[String],
     from: Option<&str>,
     take_back: bool,
@@ -715,7 +715,7 @@ pub(super) async fn end_stale(
             let ssh = peer_ssh(&peers, from).ok_or_else(|| {
                 anyhow!("{from} is not an ssh peer of this daemon (`acpmux machine ls`)")
             })?;
-            let about = tokio::task::spawn_blocking({
+            let about = crate::heap_future::spawn_blocking({
                 let ssh = ssh.clone();
                 move || about(&ssh)
             })
@@ -770,7 +770,7 @@ pub(super) async fn end_stale(
 /// Where `session resume` moved a stopped chat (`move_off_interactive`): the peer, the chat's
 /// id there routed through it (`HOST/ID`), and whether a held queue ran there (`Err`: why not;
 /// the chat moved all the same).
-pub(crate) struct MovedOff {
+pub struct MovedOff {
     pub host: String,
     pub routed: String,
     pub resumed: Result<bool, String>,
@@ -779,14 +779,14 @@ pub(crate) struct MovedOff {
 /// `session resume`'s move of the stopped chat `id` off this machine, one a person works at: the
 /// same steps and pick as `session move ID --host auto`. `Err`: it did not move, and why (no peer
 /// has room, a refusal, a failed step given back); the chat is here as it was.
-pub(crate) async fn move_off_interactive(src: &Client, id: &str) -> Result<MovedOff> {
+pub async fn move_off_interactive(src: &Client, id: &str) -> Result<MovedOff> {
     move_auto(src, id, true).await
 }
 
 /// The idle chat `id` moved off this machine as `session move ID --host auto` moves it, with no
 /// one asking: the daemon's automatic evacuation (`hub/auto_evacuate.rs`) calls this with
 /// `resume_there` false. `Err`: it did not move, and why; the chat is here as it was.
-pub(crate) async fn move_auto(src: &Client, id: &str, resume_there: bool) -> Result<MovedOff> {
+pub async fn move_auto(src: &Client, id: &str, resume_there: bool) -> Result<MovedOff> {
     let args = MoveArgs {
         sessions: vec![id.to_owned()],
         host: "auto".into(),
@@ -872,7 +872,7 @@ async fn checkout_unless_named(
     }
     let cwd = cwd.to_path_buf();
     let ssh = source.ssh().map(str::to_owned);
-    tokio::task::spawn_blocking(move || match ssh {
+    crate::heap_future::spawn_blocking(move || match ssh {
         None => checkout_of(&cwd),
         Some(ssh) => checkout_on(&ssh, &cwd),
     })
@@ -897,7 +897,7 @@ s=$(git -c core.fsmonitor=false -C "$top" status --porcelain --untracked-files=n
 if [ -n "$s" ]; then echo dirty; fi"#;
 
 /// [`CHECKOUT_SCRIPT`]'s answer.
-pub(crate) fn parse_checkout(stdout: &str) -> Result<Option<Checkout>> {
+pub fn parse_checkout(stdout: &str) -> Result<Option<Checkout>> {
     let (mut top, mut branch, mut origin, mut dirty) = (None, None, None, false);
     let mut default_branch = None;
     for line in stdout.lines() {
@@ -968,7 +968,7 @@ fn script_input(top: &Path, dest: &str, lane: Option<&str>) -> String {
 /// full ref it goes to (`refs/heads/BRANCH`, or a [`SNAPSHOT_REFS`] one) and the chat's lane
 /// ([`lane_of`], may be empty or absent) on stdin; prints the commit pushed.
 /// Its third line names the lane (see [`named`]); a lane of any other characters is refused.
-pub(crate) const PUSH_SCRIPT: &str = r#"read -r top; read -r dest; read -r lane || lane=""
+pub const PUSH_SCRIPT: &str = r#"read -r top; read -r dest; read -r lane || lane=""
 case "$lane" in "") ;; *[!A-Za-z0-9._-]*) exit 2;; *) LANE_GH_LANE=$lane; export LANE_GH_LANE; unset LANE_GH_SERVICE;; esac
 case "$dest" in refs/heads/*|refs/acpmux/moves/*) ;; *) exit 2;; esac
 head=$(git -C "$top" rev-parse HEAD) || exit 2
@@ -1040,7 +1040,7 @@ fn apply_carry(host: &str, there: &str, carry: &Carry) -> Result<()> {
 /// The fixed script that bundles a checkout with no `origin` on the machine it is on: its top
 /// folder on stdin; prints its HEAD, then a `git bundle` of every branch and tag in base64. The
 /// checkout's refs, index and working tree never change.
-pub(crate) const BUNDLE_SCRIPT: &str = r#"read -r top || exit 2
+pub const BUNDLE_SCRIPT: &str = r#"read -r top || exit 2
 cd -- "$top" || exit 2
 git rev-parse --verify -q HEAD || { echo "it has no commit to carry" >&2; exit 3; }
 s=$(mktemp -d) || exit 2
@@ -1053,7 +1053,7 @@ echo"#;
 /// commit it is at and the chat's subfolder on four lines of stdin, then the bundle's bytes. A
 /// fresh repository of its own, no remote: into the folder when it is missing or empty, else a
 /// new one beside it (never into anything already there). Prints the chat's folder.
-pub(crate) const UNBUNDLE_SCRIPT: &str = r#"read -r d || exit 2; read -r branch || exit 2; read -r at || exit 2; read -r sub
+pub const UNBUNDLE_SCRIPT: &str = r#"read -r d || exit 2; read -r branch || exit 2; read -r at || exit 2; read -r sub
 case "$d" in /*) ;; *) exit 2;; esac
 case "$branch" in ""|-*) exit 2;; esac
 if [ -e "$d" ] && [ -n "$(ls -A -- "$d" 2>/dev/null)" ]; then
@@ -1301,10 +1301,10 @@ fn parse_about(stdout: &str) -> Result<RemoteDaemon> {
 /// values come on stdin, one per line, never in the script.
 const PLAIN_SCRIPT: &str = r#"read -r d || exit 2; mkdir -p -- "$d" && cd -- "$d" && pwd -P"#;
 /// What the folder scripts write on stderr for the person to read: shown even when they succeed.
-pub(crate) const FOLDER_NOTE: &str = "acpmux move: ";
+pub const FOLDER_NOTE: &str = "acpmux move: ";
 /// With a `ref` and `at` line (a snapshot of a shared branch), a detached checkout of the commit
 /// `at`, fetched from origin's `ref`; never a checkout of the branch itself.
-pub(crate) const WORKTREE_SCRIPT: &str = r#"read -r repo; read -r branch; read -r url; read -r sub
+pub const WORKTREE_SCRIPT: &str = r#"read -r repo; read -r branch; read -r url; read -r sub
 read -r ref || true; read -r at || true
 PATH="$HOME/.local/bin:$PATH"
 dir=
@@ -1385,7 +1385,7 @@ fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Resu
 
 /// Makes `folder` on this machine (the target of a hub move, `hub/transfer_pull.rs`) as a move
 /// over ssh makes it there, and returns its path.
-pub(crate) fn prepare_folder_here(folder: &Folder) -> Result<String> {
+pub fn prepare_folder_here(folder: &Folder) -> Result<String> {
     prepare_folder("", folder, None)
 }
 
@@ -1438,7 +1438,7 @@ struct Target {
 impl Target {
     async fn remote(&self) -> Result<RemoteDaemon> {
         let ssh = self.ssh.clone();
-        tokio::task::spawn_blocking(move || about(&ssh)).await?
+        crate::heap_future::spawn_blocking(move || about(&ssh)).await?
     }
 }
 
@@ -1598,7 +1598,7 @@ impl Targets {
                     .collect();
                 let known = self.unreachable.clone();
                 let harness = harness.to_owned();
-                let walked = tokio::task::spawn_blocking(move || {
+                let walked = crate::heap_future::spawn_blocking(move || {
                     walk(
                         &tries,
                         need,
@@ -1801,7 +1801,7 @@ fn walk(
 
 /// The first of [`ranked`]: the host with the most room left.
 #[cfg(test)]
-pub(crate) fn choose(
+pub fn choose(
     hosts: &[Value],
     placed: &HashMap<String, f64>,
     usable: impl Fn(&str) -> bool,

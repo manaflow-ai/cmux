@@ -58,7 +58,7 @@ impl Harness for ShellHarness {
         let mut joins = Vec::new();
         for (fd, mut r) in readers {
             let tx = tx.clone();
-            joins.push(tokio::task::spawn_blocking(move || {
+            joins.push(crate::heap_future::spawn_blocking(move || {
                 use std::io::Read as _;
                 let mut buf = vec![0u8; CHUNK];
                 loop {

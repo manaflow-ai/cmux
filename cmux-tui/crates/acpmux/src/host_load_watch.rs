@@ -26,34 +26,25 @@ use serde::Serialize;
 use std::time::Duration;
 
 /// The lines, as `acpmux machine load --watch` flags. Defaults are the RFD's table.
-#[derive(Debug, Clone, Copy, PartialEq, clap::Args)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Lines {
     /// Memory available under this share of the total: a `warn` event.
-    #[arg(long, default_value_t = MEM_WARN)]
     pub mem_warn: f64,
     /// Memory available under this share of the total: a `grow` event.
-    #[arg(long, default_value_t = MEM_GROW)]
     pub mem_grow: f64,
     /// CPU busy share at or over which, with a run queue over the vCPU count, CPU is saturated.
-    #[arg(long, default_value_t = CPU_BUSY)]
     pub cpu_busy: f64,
     /// Seconds CPU must stay saturated before the `saturated` event.
-    #[arg(long, default_value_t = CPU_HOLD_SECS)]
     pub cpu_hold_secs: u64,
     /// Free disk under this share of the disk: a `low` event.
-    #[arg(long, default_value_t = DISK_FRACTION)]
     pub disk_fraction: f64,
     /// Free disk under this many bytes: a `low` event.
-    #[arg(long, default_value_t = DISK_BYTES)]
     pub disk_bytes: u64,
     /// Stalled samples, of the last [`STALL_WINDOW`], that make a memory `stall`.
-    #[arg(long, default_value_t = STALL_SAMPLES)]
     pub stall_samples: u32,
     /// Refaulted pages per sample that count as a stalled sample.
-    #[arg(long, default_value_t = REFAULT_PAGES)]
     pub refault_pages: u64,
     /// Milliseconds between samples.
-    #[arg(long, default_value_t = INTERVAL_MS)]
     pub interval_ms: u64,
 }
 

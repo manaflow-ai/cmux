@@ -95,7 +95,7 @@ pub(crate) async fn handle(hub: &std::sync::Arc<Hub>, params: &Value) -> Result<
     let limit = number("limit").unwrap_or(PAGE_LINES).clamp(1, MAX_LINES);
     let (before, after) = (number("before"), number("after"));
     let (text, truncated) =
-        tokio::task::spawn_blocking(move || read(&sessions, run.as_deref(), &agent))
+        crate::heap_future::spawn_blocking(move || read(&sessions, run.as_deref(), &agent))
             .await
             .map_err(|e| RpcError::internal(e.to_string()))??;
     let total = text.lines.len();
@@ -103,7 +103,7 @@ pub(crate) async fn handle(hub: &std::sync::Arc<Hub>, params: &Value) -> Result<
     let (start, end, from) = text.bounded(start, end, after.is_some());
     // Parsed and replayed off the runtime: a page and the lines before it are CPU work. A line
     // over `PAGE_BYTES` is never parsed: it goes as an `omitted` stub (`fit`).
-    let per_line = tokio::task::spawn_blocking(move || {
+    let per_line = crate::heap_future::spawn_blocking(move || {
         let replayed: Vec<Value> = (from..end).map(|at| text.message(at)).collect();
         let huge: Vec<Option<usize>> =
             (start..end).map(|at| Some(text.len_of(at)).filter(|n| *n > PAGE_BYTES)).collect();

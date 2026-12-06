@@ -197,7 +197,7 @@ pub(super) async fn every_while_serving(home: PathBuf) {
         loop {
             let at = home.clone();
             let programs =
-                tokio::task::spawn_blocking(move || look(&at).1).await.unwrap_or_default();
+                crate::heap_future::spawn_blocking(move || look(&at).1).await.unwrap_or_default();
             let (files, dirs) = watched(&home, &programs);
             // Held across the wait: the look it wakes sees every change since this one began.
             let _watch = watch(files, &dirs, changed.clone());

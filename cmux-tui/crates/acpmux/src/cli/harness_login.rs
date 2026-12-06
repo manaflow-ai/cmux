@@ -303,7 +303,7 @@ fn codex_config_args(args: &[String]) -> Vec<String> {
 }
 
 /// The account and configuration the native bridge uses, for its model catalog probe.
-pub(crate) fn catalog_launch(
+pub fn catalog_launch(
     cfg: &Config,
     id: &str,
     profile: &HarnessProfile,
@@ -315,7 +315,7 @@ pub(crate) fn catalog_launch(
 /// The global options before `app-server` in a bridge launch's args, read
 /// the way `codex_app_server::is_launch` reads them: `--flag=value` is one
 /// word, `-c value` and `--flag value` are two.
-pub(crate) fn codex_globals(args: &[String]) -> &[String] {
+pub fn codex_globals(args: &[String]) -> &[String] {
     let mut i = 0;
     while let Some(a) = args.get(i) {
         if a == "app-server" || !a.starts_with('-') {
@@ -334,7 +334,7 @@ pub async fn auth_state(cfg: &Config, id: &str, timeout: Duration) -> Result<Aut
     }
     if codex_bridge(profile) {
         let codex = codex_cli(cfg, id, profile)?;
-        let status = tokio::task::spawn_blocking(move || {
+        let status = crate::heap_future::spawn_blocking(move || {
             crate::harness_health::probe::codex_login_status_argv(
                 &codex.argv(&["login", "status"]),
                 &codex.env,

@@ -255,7 +255,7 @@ impl Hub {
 
     async fn care_if_due(self: &Arc<Self>, why: &'static str) {
         let Some(_running) = Running::claim(&CARE.running) else { return };
-        let claim = tokio::task::spawn_blocking(move || {
+        let claim = crate::heap_future::spawn_blocking(move || {
             if !auto_cleanup_enabled() {
                 return None;
             }
@@ -320,7 +320,7 @@ impl Hub {
         if record {
             CARE.last_started_ms.store(now_ms(), Ordering::Relaxed);
         }
-        let claim = tokio::task::spawn_blocking(move || {
+        let claim = crate::heap_future::spawn_blocking(move || {
             let store = archive_store()?;
             schedule::claim(&store.dir, now_ms(), None, record).map_err(|refused| match refused {
                 Refused::Busy | Refused::NotDue => busy(),
@@ -345,7 +345,7 @@ impl Hub {
         let hub = Arc::clone(self);
         let daemon_home = crate::config::home();
         let only_given = !only.is_empty();
-        let report = tokio::task::spawn_blocking(move || {
+        let report = crate::heap_future::spawn_blocking(move || {
             let managed = pr_archive::managed_root(&home);
             let rules = super::auto_settle::read_rules();
             let live = hub.care_sessions(managed.as_deref(), &rules);
@@ -431,7 +431,7 @@ impl Hub {
         path: Option<PathBuf>,
     ) -> Result<Value, RpcError> {
         let _one = CARE.restoring.lock().await;
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             let store = archive_store()?;
             let manifest = store.find(&key).ok_or_else(|| {
                 RpcError::not_found(format!("no reclaimed worktree matches {key}"))
@@ -499,7 +499,7 @@ impl Hub {
         if meta.worktree.is_none() && !meta.remote_origin {
             let cwd = meta.cwd.clone();
             let made =
-                tokio::task::spawn_blocking(move || scratch::revive_peer_scratch(&cwd)).await;
+                crate::heap_future::spawn_blocking(move || scratch::revive_peer_scratch(&cwd)).await;
             match made {
                 Ok(Ok(true)) => {
                     gone::forget(&meta.cwd);
@@ -518,7 +518,7 @@ impl Hub {
         if meta.worktree.is_none() && !meta.remote_origin {
             let cwd = meta.cwd.clone();
             let made =
-                tokio::task::spawn_blocking(move || scratch::revive_claude_scratchpad(&cwd)).await;
+                crate::heap_future::spawn_blocking(move || scratch::revive_claude_scratchpad(&cwd)).await;
             match made {
                 Ok(Ok(true)) => {
                     gone::forget(&meta.cwd);
@@ -588,7 +588,7 @@ impl Hub {
             return false;
         }
         let _one = CARE.restoring.lock().await;
-        let restored = tokio::task::spawn_blocking(move || {
+        let restored = crate::heap_future::spawn_blocking(move || {
             // Another session's start may have brought it back meanwhile.
             if cwd.exists() {
                 return None;
@@ -631,7 +631,7 @@ impl Hub {
     async fn cold_recall_for(&self, session: &Arc<Session>) -> bool {
         let cwd = session.read_meta(|m| m.cwd.clone());
         let Some(records) = cmux_worktree_care::cold::default_records() else { return false };
-        let recalled = tokio::task::spawn_blocking(move || {
+        let recalled = crate::heap_future::spawn_blocking(move || {
             cmux_worktree_care::cold::recall_for(&cwd, &records)
         })
         .await;

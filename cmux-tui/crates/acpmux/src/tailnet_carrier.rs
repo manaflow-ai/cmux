@@ -249,7 +249,7 @@ impl Snapshots {
         }
         let snaps = self.clone();
         // A detached blocking task: a caller that stopped waiting does not lose the read.
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             let loaded = (snaps.load)();
             if let Err(error) = &loaded {
                 tracing::debug!("tailnet carrier: no tailscale status: {error:#}");
@@ -471,7 +471,7 @@ impl Gate {
         let Some(me) = self.snaps.get(GATE_WAIT).await else { return false };
         let whois = self.whois.clone();
         let asked =
-            tokio::time::timeout(GATE_WAIT, tokio::task::spawn_blocking(move || whois(ip))).await;
+            tokio::time::timeout(GATE_WAIT, crate::heap_future::spawn_blocking(move || whois(ip))).await;
         let admitted = match asked {
             Ok(Ok(Ok(who))) => admits_identity(&me, &who),
             _ => return false,

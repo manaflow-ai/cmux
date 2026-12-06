@@ -22,19 +22,19 @@
 //! (`refuse_watch_filters`).
 
 use super::*;
-pub(crate) use crate::session_order::{PageRow, sort_session_summaries};
+pub use crate::session_order::{PageRow, sort_session_summaries};
 
 /// The session list reply for `params`: `{sessions}` without `limit`,
 /// `{sessions, nextCursor}` with it.
-#[cfg(test)]
-pub(crate) fn session_list_reply(sorted: Vec<Value>, params: &Value) -> Result<Value, RpcError> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn session_list_reply(sorted: Vec<Value>, params: &Value) -> Result<Value, RpcError> {
     session_list_reply_borrowed(&sorted, params)
 }
 
 /// Pick rows by reference, then clone only rows actually returned: the reference a page built
 /// from its own rows is checked against.
-#[cfg(test)]
-pub(crate) fn session_list_reply_borrowed(
+#[cfg(any(test, feature = "test-support"))]
+pub fn session_list_reply_borrowed(
     sorted: &[Value],
     params: &Value,
 ) -> Result<Value, RpcError> {
@@ -46,14 +46,14 @@ pub(crate) fn session_list_reply_borrowed(
 /// The rows a session list request picks of `sorted` (in list order, [`sort_session_summaries`]),
 /// by their place in it, in reply order, and the reply's `nextCursor`: `None` when the reply has
 /// none (no `limit`), else the cursor or null.
-pub(crate) struct Picked {
-    pub(crate) rows: Vec<usize>,
-    pub(crate) next: Option<Value>,
+pub struct Picked {
+    pub rows: Vec<usize>,
+    pub next: Option<Value>,
 }
 
 /// The page `params` asks for of `sorted`: its filters, cursor, order and `limit`, as the
 /// module doc says. It reads only each row's [`PageRow`] keys, so the rows need not be built.
-pub(crate) fn pick_page<R: PageRow>(sorted: &[R], params: &Value) -> Result<Picked, RpcError> {
+pub fn pick_page<R: PageRow>(sorted: &[R], params: &Value) -> Result<Picked, RpcError> {
     let limit = match params.get("limit") {
         None | Some(Value::Null) => None,
         Some(v) => Some(
@@ -118,7 +118,7 @@ pub(crate) fn pick_page<R: PageRow>(sorted: &[R], params: &Value) -> Result<Pick
 /// (`Some(Some(at))`); every row before that is newer than the cursor, so none is on the page
 /// ([`SessionCursor::start`]). None for any other cursor: the page is picked from the whole list,
 /// which answers its error.
-pub(crate) fn page_from(params: &Value) -> Option<Option<u64>> {
+pub fn page_from(params: &Value) -> Option<Option<u64>> {
     match params.get("cursor") {
         None | Some(Value::Null) => Some(None),
         Some(Value::String(text)) => {
@@ -132,7 +132,7 @@ pub(crate) fn page_from(params: &Value) -> Option<Option<u64>> {
 
 /// Whether `row` is the session `params`' `k` cursor names (its `updatedAt` and id key), the row a
 /// page after it starts past ([`SessionCursor::start`]).
-pub(crate) fn names_cursor<R: PageRow + ?Sized>(params: &Value, row: &R) -> bool {
+pub fn names_cursor<R: PageRow + ?Sized>(params: &Value, row: &R) -> bool {
     params
         .get("cursor")
         .and_then(Value::as_str)
@@ -150,7 +150,7 @@ pub(crate) fn names_cursor<R: PageRow + ?Sized>(params: &Value, row: &R) -> bool
 /// updates or leaves while a client pages moves no other, so none is skipped or repeated. A
 /// row listed twice (one id, one peer) comes once. A page never ends between rows of one hash,
 /// which two different rows share only if 128-bit hashes collide.
-pub(crate) fn byte_page<K: PageRow, R>(
+pub fn byte_page<K: PageRow, R>(
     keys: &[K],
     cursor: Option<&str>,
     budget: usize,
@@ -227,7 +227,7 @@ fn session_id_page<R: PageRow>(
 }
 
 /// `{sessions, nextCursor?}`, moving the sessions in: `json!` would deep-copy the whole list.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn page(sessions: Vec<Value>, next: Option<Value>) -> Value {
     let mut reply = serde_json::Map::new();
     reply.insert("sessions".to_owned(), Value::Array(sessions));
@@ -247,7 +247,7 @@ fn text_filter<'a>(params: &'a Value, name: &str) -> Result<Option<&'a str>, Rpc
     }
 }
 
-pub(crate) fn bool_filter(params: &Value, name: &str) -> Result<bool, RpcError> {
+pub fn bool_filter(params: &Value, name: &str) -> Result<bool, RpcError> {
     match params.get(name) {
         None | Some(Value::Null) => Ok(false),
         Some(Value::Bool(value)) => Ok(*value),
@@ -271,7 +271,7 @@ fn status_filter<'a>(params: &'a Value, name: &str) -> Result<Vec<&'a str>, RpcE
 }
 
 /// `_acpmux/watch` refuses `peer` and `status`: its events cover every session.
-pub(crate) fn refuse_watch_filters(params: &Value) -> Result<(), RpcError> {
+pub fn refuse_watch_filters(params: &Value) -> Result<(), RpcError> {
     for name in
         ["peer", "status", "localOnly", "topLevelOnly", "pendingOnly", "excludeStatus", "orderBy"]
     {
@@ -304,7 +304,7 @@ pub(crate) fn refuse_watch_filters(params: &Value) -> Result<(), RpcError> {
 /// for a client that stops in the middle of a page (`acpmux ls --limit` with a filter of its own).
 /// A daemon whose cursor keys differ starts at the first session no newer than it
 /// ([`SessionCursor::start`]): one of that same millisecond may repeat, none is skipped.
-pub(crate) fn cursor_after<R: PageRow + ?Sized>(session: &R) -> String {
+pub fn cursor_after<R: PageRow + ?Sized>(session: &R) -> String {
     SessionCursor::after(session).to_text()
 }
 
@@ -385,7 +385,7 @@ fn page_key<R: PageRow + ?Sized>(session: &R) -> u128 {
 
 /// [`page_key`] of the row with session id `id` and peer `peer`: what the list indexes keep each
 /// row under (`list_order.rs`, `remote_rows.rs`), so a byte page reads its own rows in order.
-pub(crate) fn page_key_of(id: &str, peer: Option<&str>) -> u128 {
+pub fn page_key_of(id: &str, peer: Option<&str>) -> u128 {
     let bytes = || {
         id.bytes().chain(peer.map(|p| std::iter::once(0).chain(p.bytes())).into_iter().flatten())
     };
@@ -396,7 +396,7 @@ pub(crate) fn page_key_of(id: &str, peer: Option<&str>) -> u128 {
 
 /// The page key after which an `h` cursor of [`byte_page`] starts, with nothing after it (no
 /// `~k` filter); None for any other cursor.
-pub(crate) fn hash_cursor(params: &Value) -> Option<u128> {
+pub fn hash_cursor(params: &Value) -> Option<u128> {
     let text = params.get("cursor")?.as_str()?;
     let hex = text.strip_prefix('h').filter(|hex| hex.len() == 32)?;
     u128::from_str_radix(hex, 16).ok()

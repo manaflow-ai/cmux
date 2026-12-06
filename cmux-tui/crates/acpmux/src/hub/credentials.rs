@@ -269,7 +269,7 @@ impl Hub {
         let dir = crate::routes::places(&*self.config.read().await).0;
         let Some(dir) = dir else { return false };
         let id = connection.split_once(':').map_or(connection, |(id, _)| id).to_owned();
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             crate::routes::find(Some(&dir), &id)
                 .is_ok_and(|route| route.file.kind == crate::routes::RouteKind::ClaudeToken)
         })

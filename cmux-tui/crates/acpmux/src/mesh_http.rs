@@ -304,7 +304,7 @@ impl HttpHub {
     }
 
     /// A token: the one held while it is good, else a new one from the command.
-    pub(crate) async fn token(&self, fresh: bool) -> Result<Arc<Zeroizing<String>>, HubError> {
+    pub async fn token(&self, fresh: bool) -> Result<Arc<Zeroizing<String>>, HubError> {
         let mut held = self.token.lock().await;
         if self.device {
             // The device credential is the only token: never refreshed, never another's.

@@ -274,7 +274,7 @@ impl Translator {
         let Some(path) = touched_path(&input) else { return pass };
         let agent = input.get("agent_id").and_then(Value::as_str).unwrap_or("").to_owned();
         let seen = self.dir_rules.seen_for(&agent);
-        let work = tokio::task::spawn_blocking(move || rules_for(&path, &seen));
+        let work = crate::heap_future::spawn_blocking(move || rules_for(&path, &seen));
         let Ok(Ok(rules)) = tokio::time::timeout(WORK_BOUND, work).await else { return pass };
         let fresh = self.dir_rules.mark(&agent, &rules);
         if fresh.is_empty() {

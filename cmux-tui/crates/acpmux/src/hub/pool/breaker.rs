@@ -235,7 +235,7 @@ impl StartBreaker {
 }
 
 /// `acpmux daemon status`'s line for the breaker, once it has ever tripped.
-pub(crate) fn status_line(status: &Value) -> Option<String> {
+pub fn status_line(status: &Value) -> Option<String> {
     let b = status.pointer("/pool/breaker")?;
     let mut scopes: Vec<(&str, &Value)> = vec![(GLOBAL, &b["global"])];
     if let Some(map) = b["harnesses"].as_object() {

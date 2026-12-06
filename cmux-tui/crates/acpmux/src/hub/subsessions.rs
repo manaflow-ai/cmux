@@ -787,7 +787,7 @@ impl Hub {
         // The guard is made with the worktree, so a start dropped while this
         // runs (its caller gone) still removes it. Git runs in the very folder
         // checked, through its open handle, wherever its path leads by now.
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             let at = crate::subsession_worktree::Dir::held(&folder2, held.as_deref());
             let made = crate::subsession_worktree::make_worktree(at, &name2)?;
             Ok::<_, String>(KeptWorktree {

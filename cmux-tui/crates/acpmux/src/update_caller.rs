@@ -24,20 +24,20 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// The caller record, in `~/.acpmux` beside `update.restarted`.
-pub(crate) const CALLER_FILE: &str = "update.caller";
+pub const CALLER_FILE: &str = "update.caller";
 /// The host's restart ledger file, under `$HOME`: one JSON row per restart, `t` first.
-pub(crate) const LEDGER: &str = ".local/state/acpmux-restarts.jsonl";
+pub const LEDGER: &str = ".local/state/acpmux-restarts.jsonl";
 /// What a swap with no fresh caller record names.
-pub(crate) const UNKNOWN: &str = "caller unknown";
+pub const UNKNOWN: &str = "caller unknown";
 /// The self-update timer's own name for itself.
-pub(crate) const TIMER: &str = "self-update timer";
+pub const TIMER: &str = "self-update timer";
 /// A caller record older than this is another update's: the swap names no caller from it.
 // timeout: not a deadline; an install and its swap land within seconds of the record.
-pub(crate) const FRESH: Duration = Duration::from_secs(600);
+pub const FRESH: Duration = Duration::from_secs(600);
 
 /// One update's caller, as the updater knows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct UpdateCaller {
+pub struct UpdateCaller {
     /// The machine that asked (its short host name), or how it reached this one.
     pub host: String,
     /// `host update`, `host self-update`, or [`TIMER`].
@@ -53,13 +53,13 @@ pub(crate) struct UpdateCaller {
 impl UpdateCaller {
     /// This process as an update's caller: `local` when it updates this machine (the
     /// self-update), else a push to another host.
-    pub(crate) fn this(local: bool, from: Option<&str>, to: Option<&str>) -> Self {
+    pub fn this(local: bool, from: Option<&str>, to: Option<&str>) -> Self {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         Self::from_env(local, &short(&crate::hand::pair::hostname()), env, from, to)
     }
 
     /// [`Self::this`] with its environment and host name given.
-    pub(crate) fn from_env(
+    pub fn from_env(
         local: bool,
         hostname: &str,
         env: impl Fn(&str) -> Option<String>,
@@ -83,7 +83,7 @@ impl UpdateCaller {
     }
 
     /// The caller in a line's words: "host-a host update (session s1)", or [`TIMER`] alone.
-    pub(crate) fn who(&self) -> String {
+    pub fn who(&self) -> String {
         let mut who = if self.tool == TIMER {
             TIMER.to_owned()
         } else {
@@ -96,7 +96,7 @@ impl UpdateCaller {
     }
 
     /// "from B1 to B2", each build as known.
-    pub(crate) fn builds(&self) -> String {
+    pub fn builds(&self) -> String {
         let b = |v: &Option<String>| v.clone().unwrap_or_else(|| "an unknown build".into());
         format!("from {} to {}", b(&self.from), b(&self.to))
     }
@@ -119,7 +119,7 @@ impl UpdateCaller {
     }
 
     /// Shell that writes this record on the host: owner-only, beside and renamed.
-    pub(crate) fn stamp_script(&self) -> String {
+    pub fn stamp_script(&self) -> String {
         let file = format!("{}/{CALLER_FILE}", crate::cli::hosts::REMOTE_HOME);
         let body = crate::run_elsewhere::shell_quote(&self.json().to_string());
         format!(
@@ -129,13 +129,13 @@ impl UpdateCaller {
     }
 
     /// `before` (the restart stamp), then this update's ledger row on host `slot`.
-    pub(crate) fn after_restart(&self, slot: &str, before: String) -> String {
+    pub fn after_restart(&self, slot: &str, before: String) -> String {
         format!("{before}; {}", self.ledger_script(slot, "host update restart"))
     }
 
     /// Shell that appends this update's ledger row on the host (its clock): `slot` is the host
     /// as the updater names it, `step` what restarted.
-    pub(crate) fn ledger_script(&self, slot: &str, step: &str) -> String {
+    pub fn ledger_script(&self, slot: &str, step: &str) -> String {
         let rest = row_rest(&short(slot), step, &self.who(), &self.builds());
         let rest = crate::run_elsewhere::shell_quote(&rest);
         format!(
@@ -165,13 +165,13 @@ fn row_rest(slot: &str, step: &str, who: &str, why: &str) -> String {
 
 /// The caller of an update of host `host` (`localhost`: this machine, the self-update), going
 /// from the build it runs to the one installed.
-pub(crate) fn of(host: &str, (from, to): (&Option<String>, &Option<String>)) -> UpdateCaller {
+pub fn of(host: &str, (from, to): (&Option<String>, &Option<String>)) -> UpdateCaller {
     UpdateCaller::this(host == "localhost", from.as_deref(), to.as_deref())
 }
 
 /// The caller record in `acpmux` (the daemon's acpmux home) when written within [`FRESH`] of
 /// `now`.
-pub(crate) fn read(acpmux: &Path, now: SystemTime) -> Option<UpdateCaller> {
+pub fn read(acpmux: &Path, now: SystemTime) -> Option<UpdateCaller> {
     let path = acpmux.join(CALLER_FILE);
     let age =
         now.duration_since(std::fs::metadata(&path).ok()?.modified().ok()?).unwrap_or_default();
@@ -183,7 +183,7 @@ pub(crate) fn read(acpmux: &Path, now: SystemTime) -> Option<UpdateCaller> {
 
 /// The swap's words for its caller: "asked by host-a host update (session s1), from B1 to B2",
 /// or "caller unknown" when no fresh record names one.
-pub(crate) fn swap_note(caller: Option<&UpdateCaller>) -> String {
+pub fn swap_note(caller: Option<&UpdateCaller>) -> String {
     match caller {
         Some(c) => format!("asked by {}, {}", c.who(), c.builds()),
         None => UNKNOWN.to_owned(),
@@ -191,13 +191,13 @@ pub(crate) fn swap_note(caller: Option<&UpdateCaller>) -> String {
 }
 
 /// The host's ledger file under `home`.
-pub(crate) fn ledger_path(home: &Path) -> PathBuf {
+pub fn ledger_path(home: &Path) -> PathBuf {
     home.join(LEDGER)
 }
 
 /// Append one ledger row for a restart on this host, just before it; a write that fails stops
 /// nothing. Returns the row written (or that would have been).
-pub(crate) fn record(
+pub fn record(
     home: &Path,
     step: &str,
     caller: Option<&UpdateCaller>,

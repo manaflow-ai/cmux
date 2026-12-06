@@ -783,7 +783,7 @@ where
             let background = GATE.slot_unless(asker, person).await;
             // Promoted (a person now waits): it runs as theirs.
             let class = if background.is_some() { Asker::Background } else { Asker::Person };
-            tokio::task::spawn_blocking(move || {
+            crate::heap_future::spawn_blocking(move || {
                 let _slots = (slot, background);
                 on_this_thread(class, job)
             })

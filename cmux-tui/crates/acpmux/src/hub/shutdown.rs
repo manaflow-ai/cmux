@@ -204,11 +204,11 @@ impl Hub {
         let (metadata_done, metadata_saved) = tokio::sync::oneshot::channel::<()>();
         let store = {
             let hub = self.clone();
-            tokio::task::spawn_blocking(move || {
-                let mut steps = Vec::with_capacity(6);
+            crate::heap_future::spawn_blocking(move || {
+                let mut steps: Vec<(String, std::time::Duration)> = Vec::with_capacity(6);
                 let mut at = std::time::Instant::now();
-                let mut lap = |name: &'static str| {
-                    steps.push((name, at.elapsed()));
+                let mut lap = |name: &str| {
+                    steps.push((name.to_owned(), at.elapsed()));
                     at = std::time::Instant::now();
                 };
                 for session in hub.sessions() {
@@ -247,7 +247,7 @@ impl Hub {
             async move {
                 let _ = metadata_saved.await;
                 let at = std::time::Instant::now();
-                let _ = tokio::task::spawn_blocking(move || {
+                let _ = crate::heap_future::spawn_blocking(move || {
                     let left = deadline.saturating_duration_since(tokio::time::Instant::now());
                     if !hub.ledger.close(left) {
                         tracing::warn!(
@@ -262,7 +262,7 @@ impl Hub {
         };
         // Every audit line was written at its event (`audit_log.rs`): this only joins the
         // thread's last sync, or a purge it is running, which holds the home lock until it ends.
-        let audit = tokio::task::spawn_blocking(move || {
+        let audit = crate::heap_future::spawn_blocking(move || {
             let at = std::time::Instant::now();
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             if !self.audit.close(left) {
@@ -389,7 +389,7 @@ impl Hub {
         }
         // Startup may have been cancelled before adoption reached these hosts. Keep their
         // state and router on an ordinary restart, even when no child link exists yet.
-        let live = tokio::task::spawn_blocking(Self::read_live_host_sessions).await.ok().flatten();
+        let live = crate::heap_future::spawn_blocking(Self::read_live_host_sessions).await.ok().flatten();
         let mut children = Vec::new();
         let mut hosted = Vec::new();
         // Sessions whose agent host must end without its link: no child

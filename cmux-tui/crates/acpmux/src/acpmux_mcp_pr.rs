@@ -110,13 +110,13 @@ pub(super) fn wait_tool() -> Value {
 
 /// Which pull request a call names: what gh is given for it, and the repo when a URL names one.
 #[derive(Debug, PartialEq)]
-pub(crate) struct Target {
+pub struct Target {
     pub selector: String,
     pub repo: Option<String>,
 }
 
 /// `pr` and `repo` as gh takes them, or why they are refused.
-pub(crate) fn target(args: &Value) -> Result<Target, String> {
+pub fn target(args: &Value) -> Result<Target, String> {
     let repo = arg(args, "repo").map(str::to_owned);
     if let Some(repo) = &repo
         && !valid_repo(repo)
@@ -474,7 +474,7 @@ fn run_order(c: &Value, index: usize) -> (u64, String, usize) {
 /// attempt a rerun replaced, stays in GitHub's list beside the run that replaced it; it is no
 /// verdict once a newer run of the check passed or is still running. Status contexts pass
 /// through: GitHub keeps one per context already. The order of the list is kept.
-pub(crate) fn newest_runs(rollup: &[Value]) -> Vec<&Value> {
+pub fn newest_runs(rollup: &[Value]) -> Vec<&Value> {
     let mut newest: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut keep = vec![true; rollup.len()];
     for (i, c) in rollup.iter().enumerate() {
@@ -538,7 +538,7 @@ pub(crate) fn newest_runs(rollup: &[Value]) -> Vec<&Value> {
 
 /// A head's checks, each judged by its newest run (`newest_runs`).
 #[derive(Debug, Default, PartialEq)]
-pub(crate) struct Checks {
+pub struct Checks {
     /// Names whose newest run failed.
     pub failing: Vec<String>,
     /// Names whose newest run was cancelled, with no newer run: no verdict, and none coming.
@@ -613,7 +613,7 @@ fn plural(n: usize, one: &str) -> String {
 
 /// The result of `pr_state` for `gh pr view --json` output: the text (outcome line first) and
 /// the `structuredContent`.
-pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
+pub fn pr_state(pr: &Value) -> (String, Value) {
     let s = |k: &str| text_or_empty(pr, k);
     let number = field(pr, "number").as_u64().unwrap_or(0);
     let head = s("headRefOid").to_lowercase();

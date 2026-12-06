@@ -48,20 +48,20 @@ use std::time::Duration;
 
 /// How long a retired daemon must be unused before it stops (the hour of `unused_exit::GRACE`
 /// for one whose build is still installed).
-pub(crate) const RETIRED_GRACE: Duration = Duration::from_secs(5 * 60);
+pub const RETIRED_GRACE: Duration = Duration::from_secs(5 * 60);
 /// How often a daemon looks at its executable, and how often the pass runs.
-pub(crate) const LOOK_EVERY: Duration = Duration::from_secs(10 * 60);
+pub const LOOK_EVERY: Duration = Duration::from_secs(10 * 60);
 /// How long after a daemon starts its first pass runs: its own startup comes first.
 const START_DELAY: Duration = Duration::from_secs(2 * 60);
 /// How long a lock nobody holds must have been left before its records are cleared.
-pub(crate) const STALE_AFTER: Duration = Duration::from_secs(60);
+pub const STALE_AFTER: Duration = Duration::from_secs(60);
 /// The most homes one pass looks at: a constant cost however many build homes piled up.
-pub(crate) const MAX_HOMES: usize = 512;
+pub const MAX_HOMES: usize = 512;
 /// `ACPMUX_DAEMON_PRUNE=0` turns the pass and the retired stop off.
-pub(crate) const OFF_ENV: &str = "ACPMUX_DAEMON_PRUNE";
+pub const OFF_ENV: &str = "ACPMUX_DAEMON_PRUNE";
 
 /// Whether pruning is on (`ACPMUX_DAEMON_PRUNE` is anything but `0`).
-pub(crate) fn enabled() -> bool {
+pub fn enabled() -> bool {
     std::env::var(OFF_ENV).map_or(true, |v| v.trim() != "0")
 }
 
@@ -78,7 +78,7 @@ pub(super) async fn retired() -> String {
         tokio::time::sleep(LOOK_EVERY).await;
         let gone = {
             let exe = exe.clone();
-            tokio::task::spawn_blocking(move || !exe_present(&exe)).await.unwrap_or(false)
+            crate::heap_future::spawn_blocking(move || !exe_present(&exe)).await.unwrap_or(false)
         };
         if gone {
             return format!("its executable {} is gone", exe.display());
@@ -88,7 +88,7 @@ pub(super) async fn retired() -> String {
 
 /// Whether a file is at `path`: an error other than "not found" (a permission) is no proof it
 /// went.
-pub(crate) fn exe_present(path: &Path) -> bool {
+pub fn exe_present(path: &Path) -> bool {
     match std::fs::symlink_metadata(path) {
         Ok(_) => true,
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,
@@ -97,7 +97,7 @@ pub(crate) fn exe_present(path: &Path) -> bool {
 
 /// The stop line of a retired daemon: why it retired, why it is unused, and its pid, build and
 /// age, on one line.
-pub(crate) fn retired_stop_line(retired: &str, unused: &str, age: Duration) -> String {
+pub fn retired_stop_line(retired: &str, unused: &str, age: Duration) -> String {
     format!(
         "retired: {retired}, and {unused} (pid {} build {} age {} reason exe-gone)",
         std::process::id(),
@@ -110,7 +110,7 @@ pub(crate) fn retired_stop_line(retired: &str, unused: &str, age: Duration) -> S
 
 /// What the pass saw of one home: a snapshot, so [`classify`] is a pure function of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Seen {
+pub struct Seen {
     pub home: PathBuf,
     /// The shared `~/.acpmux`.
     pub shared: bool,
@@ -134,7 +134,7 @@ pub(crate) struct Seen {
 
 /// Why a home is left as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Keep {
+pub enum Keep {
     /// This daemon's own home.
     ThisDaemon,
     /// The shared home's daemon, which the app and every command expect to answer: never pruned.
@@ -152,7 +152,7 @@ pub(crate) enum Keep {
 }
 
 impl Keep {
-    pub(crate) fn word(&self) -> &'static str {
+    pub fn word(&self) -> &'static str {
         match self {
             Self::ThisDaemon => "this-daemon",
             Self::SharedHome { .. } => "shared-home",
@@ -164,7 +164,7 @@ impl Keep {
         }
     }
 
-    pub(crate) fn phrase(&self) -> String {
+    pub fn phrase(&self) -> String {
         let pid = |p: &Option<u32>| p.map_or("pid unknown".to_owned(), |p| format!("pid {p}"));
         let hour = super::unused_exit::GRACE.as_secs() / 60;
         match self {
@@ -204,7 +204,7 @@ impl Keep {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Verdict {
+pub enum Verdict {
     /// Its socket and pid file are a dead daemon's: removed.
     Stale {
         pid: u32,
@@ -213,7 +213,7 @@ pub(crate) enum Verdict {
 }
 
 /// The verdict on one home (module docs).
-pub(crate) fn classify(seen: &Seen) -> Verdict {
+pub fn classify(seen: &Seen) -> Verdict {
     if seen.this {
         return Verdict::Keep(Keep::ThisDaemon);
     }
@@ -238,7 +238,7 @@ pub(crate) fn classify(seen: &Seen) -> Verdict {
 }
 
 /// `1h 10m`, `4m 2s`, `12s`.
-pub(crate) fn age_words(age: Duration) -> String {
+pub fn age_words(age: Duration) -> String {
     let s = age.as_secs();
     match s {
         0..60 => format!("{s}s"),
@@ -249,7 +249,7 @@ pub(crate) fn age_words(age: Duration) -> String {
 }
 
 /// The pid on the first line of a lock file or `daemon.pid`.
-pub(crate) fn parse_pid(text: &str) -> Option<u32> {
+pub fn parse_pid(text: &str) -> Option<u32> {
     text.lines().next()?.trim().parse().ok().filter(|p| *p > 0)
 }
 
@@ -354,7 +354,7 @@ fn clear(home: &Path, pid: u32) -> Result<Vec<&'static str>, String> {
 }
 
 /// One home, its verdict, and what an applied pass removed.
-pub(crate) struct Judged {
+pub struct Judged {
     pub seen: Seen,
     pub verdict: Verdict,
     /// `Some` once a pass tried to clear it.
@@ -375,7 +375,7 @@ impl Judged {
     }
 
     /// The one log line of a removal.
-    pub(crate) fn log_line(&self) -> String {
+    pub fn log_line(&self) -> String {
         let removed = match &self.cleared {
             Some(Ok(r)) => r.join(", "),
             _ => String::new(),
@@ -390,7 +390,7 @@ impl Judged {
         )
     }
 
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         let (verdict, reason, why) = match &self.verdict {
             Verdict::Stale { .. } => (
                 "prune",
@@ -413,7 +413,7 @@ impl Judged {
     }
 
     /// One line of `acpmux daemon prune`.
-    pub(crate) fn line(&self) -> String {
+    pub fn line(&self) -> String {
         let head = format!("{} (pid {}, age {})", self.seen.home.display(), self.pid(), self.age());
         match (&self.verdict, &self.cleared) {
             (Verdict::Stale { .. }, Some(Ok(removed))) => {
@@ -431,7 +431,7 @@ impl Judged {
 
 /// One pass over the homes; with `apply`, stale records are removed and each removal logged.
 #[cfg(unix)]
-pub(crate) fn pass(apply: bool) -> Vec<Judged> {
+pub fn pass(apply: bool) -> Vec<Judged> {
     let shared = crate::config::default_home();
     homes()
         .into_iter()
@@ -466,13 +466,13 @@ fn runs_here() -> bool {
 /// The pass, [`START_DELAY`] after the daemon starts and then every [`LOOK_EVERY`]; never
 /// resolves.
 #[cfg(unix)]
-pub(crate) async fn every_while_running() {
+pub async fn every_while_running() {
     if !runs_here() {
         return std::future::pending().await;
     }
     tokio::time::sleep(START_DELAY).await;
     loop {
-        let _ = tokio::task::spawn_blocking(|| pass(true)).await;
+        let _ = crate::heap_future::spawn_blocking(|| pass(true)).await;
         tokio::time::sleep(LOOK_EVERY).await;
     }
 }
@@ -481,7 +481,7 @@ pub(crate) async fn every_while_running() {
 #[cfg(unix)]
 pub async fn run_command(apply: bool, json_out: bool) -> anyhow::Result<()> {
     let started = std::time::Instant::now();
-    let judged = tokio::task::spawn_blocking(move || pass(apply)).await?;
+    let judged = crate::heap_future::spawn_blocking(move || pass(apply)).await?;
     if json_out {
         crate::cli::output::print_json(&json!({
             "applied": apply,

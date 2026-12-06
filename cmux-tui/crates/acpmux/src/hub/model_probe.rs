@@ -175,7 +175,7 @@ impl Hub {
         if crate::harness_fixture::active().is_some() {
             return;
         }
-        let cached = tokio::task::spawn_blocking(move || AcpCache::new(dir).load_all())
+        let cached = crate::heap_future::spawn_blocking(move || AcpCache::new(dir).load_all())
             .await
             .unwrap_or_default();
         // Disk entries carry no effort option, so keep their model ids as saved.
@@ -236,7 +236,7 @@ impl Hub {
     ) {
         let hub = self.clone();
         let (harness, profile) = (name.to_owned(), profile.clone());
-        let stored = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        let stored = crate::heap_future::spawn_blocking(move || -> std::io::Result<()> {
             let _write = hub.acp_cache_write.lock().unwrap_or_else(PoisonError::into_inner);
             let list = {
                 let cfg = hub.config.blocking_read();
@@ -498,7 +498,7 @@ impl Hub {
             true
         });
         // Never the home folder: the agent scans its folder at start (LAUNCH-NO-TCC-PROMPTS).
-        let cwd = tokio::task::spawn_blocking(crate::protected_folders::unattended_cwd)
+        let cwd = crate::heap_future::spawn_blocking(crate::protected_folders::unattended_cwd)
             .await
             .unwrap_or_else(|_| std::env::temp_dir());
         // MDM forces full access off (#23322): a profile pinning it is never started to probe,
@@ -512,7 +512,7 @@ impl Hub {
         let program = resolved.argv.first().map(std::path::PathBuf::from);
         let family = crate::config::derive_family(name, profile);
         let env = profile.env.clone();
-        let (binary, auth) = tokio::task::spawn_blocking(move || {
+        let (binary, auth) = crate::heap_future::spawn_blocking(move || {
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
             let auth = crate::harness_health::agent_files::auth_fingerprint(&family, &env);
             (binary, auth)
@@ -607,7 +607,7 @@ impl Hub {
         drain.abort();
         // The probe's session leaves no transcript behind (it listed as an empty chat).
         let folder = cwd.clone();
-        let _ = tokio::task::spawn_blocking(move || {
+        let _ = crate::heap_future::spawn_blocking(move || {
             crate::probe_cleanup::remove_probe_transcripts(&folder)
         })
         .await;
@@ -675,7 +675,7 @@ impl Hub {
         if recorded.is_empty() {
             return Default::default();
         }
-        let now = tokio::task::spawn_blocking(move || {
+        let now = crate::heap_future::spawn_blocking(move || {
             recorded
                 .into_iter()
                 .map(|(harness, read_binary, read_auth, program, family, env)| {

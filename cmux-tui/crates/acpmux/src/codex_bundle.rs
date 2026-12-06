@@ -261,7 +261,7 @@ pub async fn launch_for(argv: &[String]) -> Option<(String, Vec<String>)> {
     let owned = argv.to_vec();
     let dir = bundle_dir();
     let resolution =
-        tokio::task::spawn_blocking(move || resolve(true, dir.as_deref(), &owned)).await.ok()?;
+        crate::heap_future::spawn_blocking(move || resolve(true, dir.as_deref(), &owned)).await.ok()?;
     match resolution {
         Resolution::Bundled { program, manifest } => {
             tracing::info!(version = %manifest.version, "codex: bundled app-server");

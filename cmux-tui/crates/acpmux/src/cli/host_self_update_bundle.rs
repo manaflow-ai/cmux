@@ -16,23 +16,23 @@ use serde_json::{Value, json};
 use super::{FILES, Fetch};
 
 /// Where `channel`'s bundle for `target` lives.
-pub(crate) fn bundle_url(channel: &str, target: &str) -> String {
+pub fn bundle_url(channel: &str, target: &str) -> String {
     format!("{FILES}/bundles/{channel}/{target}.json")
 }
 
 /// The directory a target's bundles write into, under the acpmux home.
-pub(crate) fn root(home: &Path, target: &str) -> PathBuf {
+pub fn root(home: &Path, target: &str) -> PathBuf {
     home.join("patches").join(target).join("files")
 }
 
 /// The rollback copies, the applied record and the bad ids.
-pub(crate) fn state(home: &Path, target: &str) -> PathBuf {
+pub fn state(home: &Path, target: &str) -> PathBuf {
     home.join("patches").join(target).join("state")
 }
 
 /// What one tick did.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum BundleOutcome {
+pub enum BundleOutcome {
     /// No bundle was read (none published: a 404), or no installed build to check it against.
     NotRead(String),
     /// Read but refused: a bad signature, another target or build, expired, a bad path.
@@ -55,7 +55,7 @@ pub(crate) enum BundleOutcome {
 }
 
 impl BundleOutcome {
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         match self {
             BundleOutcome::NotRead(why) => json!({"outcome": "not-read", "reason": why}),
             BundleOutcome::Refused(why) => json!({"outcome": "refused", "reason": why}),
@@ -71,7 +71,7 @@ impl BundleOutcome {
     }
 
     /// The line a run prints, when it did something worth a line.
-    pub(crate) fn line(&self) -> Option<String> {
+    pub fn line(&self) -> Option<String> {
         match self {
             BundleOutcome::Applied { id, files } => {
                 Some(format!("patch bundle {id}: applied {files} file(s); the daemon answers"))
@@ -129,7 +129,7 @@ pub(super) async fn tick(
 
 /// Why a `--json daemon status` reply is not a healthy daemon, or None: it names a live pid
 /// and shares a wire ABI with this build (the update's own health rule).
-pub(crate) fn status_gap(status: &str) -> Option<String> {
+pub fn status_gap(status: &str) -> Option<String> {
     let v: Value = match serde_json::from_str(status.trim()) {
         Ok(v) => v,
         Err(_) => return Some("the daemon status is not JSON".to_owned()),
@@ -142,7 +142,7 @@ pub(crate) fn status_gap(status: &str) -> Option<String> {
 
 /// The health probe: `<installed> --json daemon status` within `bound`, its reply kept in a
 /// file under `state` (it runs to hundreds of KB, more than a pipe holds unread).
-pub(crate) fn daemon_probe(
+pub fn daemon_probe(
     installed: &Path,
     state: &Path,
     bound: std::time::Duration,

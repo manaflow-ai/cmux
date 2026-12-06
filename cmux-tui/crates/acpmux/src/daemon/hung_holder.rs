@@ -39,39 +39,39 @@ use serde_json::{Value, json};
 /// still beats (handling runs on other tasks); at load 60 a runnable tokio worker waits tens to
 /// hundreds of milliseconds for a core, not seconds, so 15 s with no beat and no answer is a hang.
 // timeout: hazard is a holder whose accept loop stopped; fallback is the SIGTERM-then-SIGKILL replace.
-pub(crate) const SERVING_STALL: Duration = Duration::from_secs(15);
+pub const SERVING_STALL: Duration = Duration::from_secs(15);
 
 /// The same for a holder that has not served yet (or an older build that writes no beat): its
 /// start beats at each step between the lock and the accept loop ([`step`]), so this bounds one
 /// step. The longest is the journal open (`store::open`), seconds on a large home; two minutes
 /// leaves a loaded Mac a wide margin and still ends an 8- or 29-minute silent holder.
 // timeout: hazard is a start hung between its bind and its accept loop; fallback is the replace.
-pub(crate) const STARTING_STALL: Duration = Duration::from_secs(120);
+pub const STARTING_STALL: Duration = Duration::from_secs(120);
 
 /// How often at most a serving daemon's accept loop writes its beat, as it accepts ([`AcceptBeat`]:
 /// one write of a few bytes in place, unsynced).
-pub(crate) const BEAT_EVERY: Duration = Duration::from_secs(2);
+pub const BEAT_EVERY: Duration = Duration::from_secs(2);
 
 /// One probe of the holder's socket: connect, hello and `_acpmux/status`. A connect into a queue
 /// nobody accepts from waits forever without it (the client's hello has no limit).
 // timeout: hazard is a socket whose queue is never accepted; fallback is the next probe.
-pub(crate) const PROBE_BOUND: Duration = Duration::from_secs(5);
+pub const PROBE_BOUND: Duration = Duration::from_secs(5);
 
 /// How long a SIGTERM'd holder has to let go of its lock before SIGKILL. Its own stop is bounded
 /// at a few seconds (`stop_watchdog.rs`); this leaves room for a loaded machine.
 // timeout: hazard is a holder that ignores SIGTERM; fallback is SIGKILL.
-pub(crate) const TERM_WAIT: Duration = Duration::from_secs(15);
+pub const TERM_WAIT: Duration = Duration::from_secs(15);
 
 /// How long a holder that is stopped (SIGSTOP, state `T`) has to let go after SIGTERM before
 /// SIGKILL. A stopped process cannot run its SIGTERM handler, so the full [`TERM_WAIT`] only
 /// delays the kill; this is one scheduler pass for a process continued meanwhile (SIGCONT runs
 /// the pending SIGTERM at once). Applied only on Linux, only to a holder already past the stall rule.
 // timeout: hazard is a stopped holder that cannot handle SIGTERM; fallback is SIGKILL.
-pub(crate) const STOPPED_TERM_WAIT: Duration = Duration::from_secs(2);
+pub const STOPPED_TERM_WAIT: Duration = Duration::from_secs(2);
 
 /// Whether `pid` is stopped (`T`/`t` in `/proc/PID/stat`): it runs no code, so it cannot answer
 /// or handle SIGTERM. Linux only; elsewhere false, so the full [`TERM_WAIT`] applies.
-pub(crate) fn is_stopped(pid: u32) -> bool {
+pub fn is_stopped(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
     {
         let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
@@ -92,23 +92,23 @@ const KILL_WAIT: Duration = Duration::from_secs(5);
 
 /// How often the standing waiter says it still waits: the app's launch ends a start whose log saw
 /// no write for 20 s (`AcpmuxDaemonLauncher`), which is how the waiters piled up.
-pub(crate) const WAITER_SAYS_EVERY: Duration = Duration::from_secs(10);
+pub const WAITER_SAYS_EVERY: Duration = Duration::from_secs(10);
 
 /// The stall bounds in use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Bounds {
+pub struct Bounds {
     pub serving: Duration,
     pub starting: Duration,
     pub probe: Duration,
 }
 
 impl Bounds {
-    pub(crate) const DEFAULT: Bounds =
+    pub const DEFAULT: Bounds =
         Bounds { serving: SERVING_STALL, starting: STARTING_STALL, probe: PROBE_BOUND };
 
     /// [`Bounds::DEFAULT`]; debug builds read `ACPMUX_TEST_STALL_MS` (both stall bounds, the probe a
     /// quarter of it) so a test sees a replace within seconds.
-    pub(crate) fn current() -> Bounds {
+    pub fn current() -> Bounds {
         #[cfg(debug_assertions)]
         if let Some(ms) =
             std::env::var("ACPMUX_TEST_STALL_MS").ok().and_then(|v| v.trim().parse::<u64>().ok())
@@ -126,7 +126,7 @@ impl Bounds {
 
 /// Where the holder is, as its beat says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Phase {
+pub enum Phase {
     /// Holds the lock; its accept loop has not run yet.
     Starting,
     /// Its accept loop runs and accepts.
@@ -144,12 +144,12 @@ impl Phase {
 
 static BEAT_FILE: OnceLock<PathBuf> = OnceLock::new();
 
-pub(crate) fn beat_path(home: &Path) -> PathBuf {
+pub fn beat_path(home: &Path) -> PathBuf {
     home.join("daemon.beat")
 }
 
 /// This daemon holds `home`'s lock: its beats go to `home`, starting with this one.
-pub(crate) fn arm(home: &Path) {
+pub fn arm(home: &Path) {
     let _ = BEAT_FILE.set(beat_path(home));
     beat(Phase::Starting);
 }
@@ -158,14 +158,14 @@ pub(crate) fn arm(home: &Path) {
 /// so a holder is never silent while it starts. Also a startup mark (`gauges.rs`): a restart that
 /// spent 1 s between "socket ready" and "requests ready" said nothing of which step held it
 /// (lab daemon-x0.02-idle, 2026-11-29).
-pub(crate) fn step(name: &'static str) {
+pub fn step(name: &'static str) {
     beat(Phase::Starting);
     crate::gauges::global().mark(name);
     tracing::debug!("daemon start: {name} done");
 }
 
 /// Writes this daemon's beat; nothing in a process that holds no home ([`arm`]).
-pub(crate) fn beat(phase: Phase) {
+pub fn beat(phase: Phase) {
     let Some(path) = BEAT_FILE.get() else { return };
     // Debug builds only: a holder as an older build, which writes no beat.
     #[cfg(debug_assertions)]
@@ -179,26 +179,26 @@ pub(crate) fn beat(phase: Phase) {
 
 /// The accept loop's beat: [`Phase::Serving`] when the loop starts, then at an accept at most
 /// every [`BEAT_EVERY`] (a waiter dials each probe; a busy daemon's accepts write no more).
-pub(crate) struct AcceptBeat {
+pub struct AcceptBeat {
     last: Instant,
 }
 
 impl AcceptBeat {
     /// The loop starts serving: its first beat.
-    pub(crate) fn start() -> Self {
+    pub fn start() -> Self {
         beat(Phase::Serving);
         Self { last: Instant::now() }
     }
 
     /// The loop accepted a connection.
-    pub(crate) fn accepted(&mut self) {
+    pub fn accepted(&mut self) {
         if self.due(Instant::now()) {
             beat(Phase::Serving);
         }
     }
 
     /// Whether an accept at `now` writes a beat (and counts it as written).
-    pub(crate) fn due(&mut self, now: Instant) -> bool {
+    pub fn due(&mut self, now: Instant) -> bool {
         let due = now.saturating_duration_since(self.last) >= BEAT_EVERY;
         if due {
             self.last = now;
@@ -207,7 +207,7 @@ impl AcceptBeat {
     }
 
     #[cfg(test)]
-    pub(crate) fn at(last: Instant) -> Self {
+    pub fn at(last: Instant) -> Self {
         Self { last }
     }
 }
@@ -220,7 +220,7 @@ const BEAT_WIDTH: usize = 127;
 /// (`agent_host/record_watch.rs`) wakes on each change of that folder: an idle daemon woke for
 /// its own beat about once a second (cmux20-bench, 2026-11-28). A reader sees a whole beat
 /// ([`beat_of`] reads until two reads agree).
-pub(crate) fn write_beat(path: &Path, phase: Phase) -> anyhow::Result<()> {
+pub fn write_beat(path: &Path, phase: Phase) -> anyhow::Result<()> {
     let line = json!({"pid": std::process::id(), "phase": phase.name(), "atMs": now_ms()});
     let line = format!("{:<BEAT_WIDTH$}\n", line.to_string());
     #[cfg(unix)]
@@ -250,7 +250,7 @@ pub(crate) fn write_beat(path: &Path, phase: Phase) -> anyhow::Result<()> {
 
 /// The beat in `home` when `pid` wrote it, with its age: a beat of another pid is a previous
 /// daemon's, no beat of this one. A beat from the future (a clock set back) is fresh.
-pub(crate) fn beat_of(home: &Path, pid: u32) -> Option<(Phase, Duration)> {
+pub fn beat_of(home: &Path, pid: u32) -> Option<(Phase, Duration)> {
     // The beat is rewritten in place ([`write_beat`]): a read across a write is not taken.
     let path = beat_path(home);
     let mut text = std::fs::read_to_string(&path).ok()?;
@@ -282,7 +282,7 @@ fn now_ms() -> u64 {
 /// Whether a holder is hung: every probe this waiter made failed for `unanswered`, and its beat
 /// (phase and age; `None`: it wrote none, so it is taken as starting since the waiter began) is
 /// as old, both at least the phase's bound. Progress on either side keeps it.
-pub(crate) fn stalled(
+pub fn stalled(
     unanswered: Duration,
     beat: Option<(Phase, Duration)>,
     bounds: Bounds,
@@ -297,7 +297,7 @@ pub(crate) fn stalled(
 
 /// Why a pid is not signalled.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Refusal {
+pub enum Refusal {
     /// No live process holds the lock.
     NoHolder,
     /// No owner record to prove the holder's identity with.
@@ -339,7 +339,7 @@ impl std::fmt::Display for Refusal {
 }
 
 /// The pid of `home`'s live lock holder, once proven to be this home's acpmux daemon.
-pub(crate) fn verify(home: &Path) -> Result<u32, Refusal> {
+pub fn verify(home: &Path) -> Result<u32, Refusal> {
     let pid = super::lock::live_holder_pid(&home.join("daemon.lock")).ok_or(Refusal::NoHolder)?;
     let owner = super::supervision::owner(home).ok_or(Refusal::NoOwner)?;
     if owner.pid != pid {
@@ -356,7 +356,7 @@ pub(crate) fn verify(home: &Path) -> Result<u32, Refusal> {
 
 /// Whether `pid` runs acpmux in `home`. Unreadable is a refusal: a pid this cannot read is
 /// never signalled.
-pub(crate) fn check_identity(pid: u32, home: &Path) -> Result<u32, Refusal> {
+pub fn check_identity(pid: u32, home: &Path) -> Result<u32, Refusal> {
     let exe = crate::agent_host::tree::exe(pid);
     if !exe.as_deref().is_some_and(is_acpmux_exe) {
         return Err(Refusal::NotAcpmux(pid, exe));
@@ -397,7 +397,7 @@ fn signal(pid: u32, sig: libc::c_int) -> bool {
 /// Replaces `home`'s lock holder: SIGTERM, up to [`TERM_WAIT`] for its lock, then SIGKILL, each
 /// only to a pid [`verify`] proves. `Ok(pid)`: the pid it stopped (or that stopped meanwhile);
 /// the lock is free or another daemon took it. `Err`: nothing was signalled.
-pub(crate) async fn replace(home: &Path, why: &str) -> Result<u32, Refusal> {
+pub async fn replace(home: &Path, why: &str) -> Result<u32, Refusal> {
     let lock = home.join("daemon.lock");
     let pid = verify(home)?;
     if let Some(socket) = answers_somewhere(home, pid).await {
@@ -441,7 +441,7 @@ pub(crate) async fn replace(home: &Path, why: &str) -> Result<u32, Refusal> {
 /// waiter dials only its own socket, so a holder serving another one (an older build with no
 /// beat, or a start with another `ACPMUX_SOCKET`) would look hung to it; this is the check that
 /// it is not.
-pub(crate) async fn answers_somewhere(home: &Path, pid: u32) -> Option<PathBuf> {
+pub async fn answers_somewhere(home: &Path, pid: u32) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     for socket in super::lock::holder_socket(&home.join("daemon.lock"))
         .into_iter()
@@ -475,12 +475,12 @@ fn wait_lock_path(home: &Path) -> PathBuf {
 }
 
 /// The one waiter of a home, while it stands.
-pub(crate) struct Standing(#[allow(dead_code)] Option<cmux_file_lock::FileLock>);
+pub struct Standing(#[allow(dead_code)] Option<cmux_file_lock::FileLock>);
 
 /// Takes `home`'s waiter lock; `Err(pid)` when another start holds it (0: its pid unread). A
 /// lock file that cannot be opened leaves this start a waiter as before: the gate never stops
 /// the only waiter.
-pub(crate) fn stand(home: &Path) -> Result<Standing, u32> {
+pub fn stand(home: &Path) -> Result<Standing, u32> {
     use std::os::unix::fs::FileExt;
     let Ok(file) = crate::config::private_state_rw(&wait_lock_path(home)) else {
         return Ok(Standing(None));
@@ -505,7 +505,7 @@ pub(crate) fn stand(home: &Path) -> Result<Standing, u32> {
 }
 
 /// Whether a start stands as `home`'s waiter now.
-pub(crate) fn waiter_stands(home: &Path) -> bool {
+pub fn waiter_stands(home: &Path) -> bool {
     std::fs::File::open(wait_lock_path(home)).is_ok_and(|file| {
         cmux_file_lock::FileLock::held_elsewhere(&file, cmux_file_lock::Kind::Exclusive)
             .unwrap_or(false)
@@ -513,7 +513,7 @@ pub(crate) fn waiter_stands(home: &Path) -> bool {
 }
 
 /// A readiness line saying another start stands as the waiter ([`stand`]).
-pub(crate) fn says_waiter_stands(ready: &str) -> bool {
+pub fn says_waiter_stands(ready: &str) -> bool {
     serde_json::from_str::<Value>(ready.trim())
         .ok()
         .and_then(|v| v.get("waiterStands").and_then(Value::as_bool))

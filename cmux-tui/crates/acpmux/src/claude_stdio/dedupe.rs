@@ -706,7 +706,7 @@ impl Translator {
             return pass;
         }
         let probe = call.clone();
-        let work = tokio::task::spawn_blocking(move || probe.fingerprint());
+        let work = crate::heap_future::spawn_blocking(move || probe.fingerprint());
         let Ok(Ok(Some(fingerprint))) = tokio::time::timeout(WORK_BOUND, work).await else {
             return pass;
         };
@@ -726,7 +726,7 @@ impl Translator {
         }
         let dedupe = self.dedupe.clone();
         let (use_id, text) = (use_id.to_owned(), text.to_owned());
-        let work = tokio::task::spawn_blocking(move || dedupe.result(&use_id, is_error, &text));
+        let work = crate::heap_future::spawn_blocking(move || dedupe.result(&use_id, is_error, &text));
         let _ = tokio::time::timeout(WORK_BOUND, work).await;
     }
 }
@@ -743,7 +743,7 @@ impl Translator {
             return;
         }
         let dedupe = self.dedupe.clone();
-        let work = tokio::task::spawn_blocking(move || {
+        let work = crate::heap_future::spawn_blocking(move || {
             let checked: Vec<(Attached, String)> = files
                 .into_iter()
                 .filter_map(|a| attached_fingerprint(&a).map(|f| (a, f)))

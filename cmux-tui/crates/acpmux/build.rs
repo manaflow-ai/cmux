@@ -152,19 +152,19 @@ fn methods_dispatch() -> Result<()> {
         let _ = writeln!(generated, "#[path = {path:?}]\npub(crate) mod {name};");
     }
     generated.push_str(concat!(
-        "\n/// The reply of the method file whose `METHOD` is `m`; `None` when no file has it.\n",
-        "pub(super) async fn dispatch(\n",
-        "    hub: &Arc<Hub>,\n",
-        "    conn: &Conn,\n",
+        "\n/// The reply future of the method file whose `METHOD` is `m`; `None` when no file has it.\n",
+        "pub(super) fn dispatch<'a>(\n",
+        "    hub: &'a Arc<Hub>,\n",
+        "    conn: &'a Conn,\n",
         "    m: &str,\n",
-        "    params: &Value,\n",
-        ") -> Option<Result<Value, RpcError>> {\n",
+        "    params: &'a Value,\n",
+        ") -> Option<crate::heap_future::BoxFuture<'a, Result<Value, RpcError>>> {\n",
         "    match m {\n",
     ));
     for (name, _) in &names {
         let _ = writeln!(
             generated,
-            "        {name}::METHOD => Some(crate::heap_future::heap(|| {name}::handle(hub, conn, params)).await),"
+            "        {name}::METHOD => Some(crate::heap_future::box_fut(|| {name}::handle(hub, conn, params))),"
         );
     }
     generated.push_str("        _ => None,\n    }\n}\n");
@@ -180,27 +180,5 @@ fn main() {
     test_shards();
     if let Err(error) = methods_dispatch() {
         panic!("registering the request methods in src/server/methods: {error}");
-    }
-    // clap builds the complete acpmux command tree before dispatch. On Windows,
-    // that now exceeds the linker's 1 MiB default main-thread stack and the
-    // process aborts before parsing even `status`. Reserve 8 MiB (committed
-    // pages still grow on demand) for both supported Windows linkers.
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        let flag = match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
-            Ok("msvc") => "/STACK:8388608",
-            _ => "-Wl,--stack,8388608",
-        };
-        println!("cargo:rustc-link-arg-bin=acpmux={flag}");
-    }
-    // The shipped Linux build is a static PIE (musl), which relocates itself before main: every
-    // short-lived acpmux (each hook, each CLI call) walks one 24-byte RELA entry per pointer in
-    // its data, and a cold start first pages that table in. Packed relative relocations (DT_RELR)
-    // store the same pointers as a bitmap of about one bit each. musl reads them since 1.2.4 (Rust
-    // 1.95 ships 1.2.5); glibc only since 2.36, so the glibc builds keep RELA for older hosts.
-    // Both linkers the Linux legs use take the flag (GNU ld 2.38+, lld 15+ through zig).
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
-        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("musl")
-    {
-        println!("cargo:rustc-link-arg-bin=acpmux=-Wl,-z,pack-relative-relocs");
     }
 }

@@ -4,7 +4,7 @@
 use super::*;
 use std::path::Path;
 
-pub(crate) async fn clear_peer_snapshots() -> Result<()> {
+pub async fn clear_peer_snapshots() -> Result<()> {
     clear_at(&home(), &socket_path()).await
 }
 

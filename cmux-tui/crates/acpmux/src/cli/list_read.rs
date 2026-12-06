@@ -29,51 +29,51 @@ use crate::local_stream;
 use crate::rpc::method;
 
 /// A list connection on the daemon's socket.
-pub(crate) type Connection = ListConnection<local_stream::ReadHalf, local_stream::WriteHalf>;
+pub type Connection = ListConnection<local_stream::ReadHalf, local_stream::WriteHalf>;
 
 /// The v2 list of the daemon `client` is connected to: the walk's connection, and `client`, on
 /// which the rows are fetched.
-pub(crate) struct Source {
+pub struct Source {
     connection: Box<Connection>,
     client: Arc<Client>,
 }
 
 /// How a list caller reads the session list.
-pub(crate) enum Via {
+pub enum Via {
     /// The v2 list on the socket the caller's client is connected to, or the caller's v1 path
     /// when its daemon has no list surface or rows by key.
     Daemon,
     /// The same, on the socket at this path (the tests' daemons).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     List(std::path::PathBuf),
     /// The caller's v1 path (the tests' other side).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     V1,
 }
 
 impl Via {
     /// The v2 list of the daemon the caller's client is connected to.
-    pub(crate) fn daemon() -> Self {
+    pub fn daemon() -> Self {
         Self::Daemon
     }
 
     /// The list source `client`'s daemon serves this way, or `None` for the v1 path.
-    pub(crate) async fn open(self, client: &Arc<Client>) -> Result<Option<Source>> {
+    pub async fn open(self, client: &Arc<Client>) -> Result<Option<Source>> {
         self.open_knowing(client, None).await
     }
 
     /// [`Via::open`] for a caller that read the daemon's `peers` already (`_acpmux/status`'s):
     /// they say whether a hub machine is listed, with no read of their own.
-    pub(crate) async fn open_knowing(
+    pub async fn open_knowing(
         self,
         client: &Arc<Client>,
         peers: Option<&[Value]>,
     ) -> Result<Option<Source>> {
         match self {
             Self::Daemon => open_at(client.socket(), client, peers).await,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Self::List(path) => open_at(&path, client, peers).await,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Self::V1 => Ok(None),
         }
     }
@@ -88,12 +88,12 @@ const CLOSED_REMOTE: &str = "closedRemoteListed";
 /// (decision 213): while another machine lists a closed row, or when the status does not say (a
 /// daemon with rows by key and without the count, or no status read). Read once, before the
 /// walk: a peer's chat that closes during it is missed by that one command.
-pub(crate) fn closed_remote_listed(status: Option<&Value>) -> bool {
+pub fn closed_remote_listed(status: Option<&Value>) -> bool {
     status.and_then(|status| status.get(CLOSED_REMOTE)?.as_u64()).is_none_or(|n| n > 0)
 }
 
 /// The `initialize` feature of a daemon whose v2 list holds the hub machines' rows (row 5h).
-pub(crate) const HUB_ROWS: &str = "listHubRows";
+pub const HUB_ROWS: &str = "listHubRows";
 
 /// The read that says whether a hub machine is listed: the cheapest v1 read naming the hosts.
 /// v1 while a hub machine is listed: deleted with this read before row 13.
@@ -102,7 +102,7 @@ const HOSTS_READ: &str = "_acpmux/peers";
 /// Whether `client`'s daemon lists a hub machine (`via: hub`) whose rows its v2 list lacks:
 /// never when it names [`HUB_ROWS`]; else from `peers`, or one `_acpmux/peers` read. A machine
 /// that joins after this read and before the walk is missed by that one command.
-pub(crate) async fn hub_rows_missing(client: &Client, peers: Option<&[Value]>) -> Result<bool> {
+pub async fn hub_rows_missing(client: &Client, peers: Option<&[Value]>) -> Result<bool> {
     if client.daemon_lists(HUB_ROWS) {
         return Ok(false);
     }
@@ -139,45 +139,45 @@ async fn open_at(
 
 /// One form's read: the view it walks, what a summary decides of a row, and its filters on the
 /// fetched row.
-pub(crate) struct Form<'f> {
-    pub(crate) view: ListView,
+pub struct Form<'f> {
+    pub view: ListView,
     /// False for a row whose summary shows the form drops it, on a field the summary holds
     /// whole. Never judged on tags or on a cut text.
-    pub(crate) may_keep: &'f (dyn Fn(&Summary) -> bool + Sync),
+    pub may_keep: &'f (dyn Fn(&Summary) -> bool + Sync),
     /// The form's filters on the fetched row, today's code (`ls`'s `keeps`).
-    pub(crate) keeps: &'f (dyn Fn(&Value) -> bool + Sync),
+    pub keeps: &'f (dyn Fn(&Value) -> bool + Sync),
     /// `--since`: a row updated before this is left out, and as the view is newest first, the
     /// walk ends at the first such summary.
-    pub(crate) cutoff: Option<u64>,
+    pub cutoff: Option<u64>,
     /// `--limit`.
-    pub(crate) want: Option<Want<'f>>,
+    pub want: Option<Want<'f>>,
     /// The fetch's `withTools` and `usage`, as the v1 read asked the list.
-    pub(crate) with_tools: bool,
-    pub(crate) usage: bool,
+    pub with_tools: bool,
+    pub usage: bool,
 }
 
 /// `--limit N`: the first N kept rows in v1's order, and whether the v1 list reads more after
 /// them (its `nextCursor`, `cursor_after` the last row, else null). The v1 read's daemon-side
 /// filters decide what that list holds.
-pub(crate) struct Want<'f> {
-    pub(crate) rows: usize,
+pub struct Want<'f> {
+    pub rows: usize,
     /// Whether the v1 read's daemon lists the row: from its summary when it decides it whole,
     /// else `None` and the fetched row is asked ([`Want::lists_row`]).
-    pub(crate) lists: &'f (dyn Fn(&Summary) -> Option<bool> + Sync),
-    pub(crate) lists_row: &'f (dyn Fn(&Value) -> bool + Sync),
+    pub lists: &'f (dyn Fn(&Summary) -> Option<bool> + Sync),
+    pub lists_row: &'f (dyn Fn(&Value) -> bool + Sync),
 }
 
 /// What a read gives, as `ls_pages::read` does: the kept rows in v1's order, and with `--limit`
 /// the cursor after the last (a string) or null when the v1 list holds no row after it.
 #[derive(Debug)]
-pub(crate) struct Fetched {
-    pub(crate) rows: Vec<Value>,
-    pub(crate) next: Option<Value>,
+pub struct Fetched {
+    pub rows: Vec<Value>,
+    pub next: Option<Value>,
 }
 
 /// The key `_acpmux/info`'s `sessionIds` takes for a summary's row: a session id here, a peer's
 /// or hub machine's `ORIGIN/ID`.
-pub(crate) fn row_key(summary: &Summary) -> String {
+pub fn row_key(summary: &Summary) -> String {
     if summary.origin == "local" {
         summary.chat_id.clone()
     } else {
@@ -186,7 +186,7 @@ pub(crate) fn row_key(summary: &Summary) -> String {
 }
 
 /// A summary's `extra` member `key`, parsed.
-pub(crate) fn extra(summary: &Summary, key: &str) -> Option<Value> {
+pub fn extra(summary: &Summary, key: &str) -> Option<Value> {
     serde_json::from_str::<serde_json::Map<String, Value>>(summary.extra.get())
         .ok()
         .and_then(|mut extra| extra.remove(key))
@@ -195,7 +195,7 @@ pub(crate) fn extra(summary: &Summary, key: &str) -> Option<Value> {
 /// Whether the summary's chat may wait on a permission: its count is above 0, or the summary
 /// does not hold it (a summary whose `extra` was bounded away holds `{}`), so only the fetched
 /// row may judge it.
-pub(crate) fn pending(summary: &Summary) -> bool {
+pub fn pending(summary: &Summary) -> bool {
     extra(summary, "pendingPermissions").and_then(|n| n.as_u64()).is_none_or(|n| n > 0)
 }
 
@@ -203,7 +203,7 @@ pub(crate) fn pending(summary: &Summary) -> bool {
 /// `heldCount` is above 0, or this daemon's summary holds no extra at all (bounded away), so
 /// only the fetched row may judge it. A peer's summary without the count (an older peer) is
 /// judged none held: `pending` would otherwise fetch every peer row on every call.
-pub(crate) fn held(summary: &Summary) -> bool {
+pub fn held(summary: &Summary) -> bool {
     match extra(summary, crate::hub::list_tee::summary::HELD_COUNT) {
         Some(n) => n.as_u64().is_some_and(|n| n > 0),
         None => summary.origin == "local" && summary.extra.get().trim() == "{}",
@@ -211,14 +211,14 @@ pub(crate) fn held(summary: &Summary) -> bool {
 }
 
 /// Whether the summary's chat is closed: the one thing its `state` decides.
-pub(crate) fn closed(summary: &Summary) -> bool {
+pub fn closed(summary: &Summary) -> bool {
     summary.state == "closed"
 }
 
 /// The summary as the row `select::name_matches` reads (its name, id, peer and qualified id),
 /// or `None` when only the fetched row may judge it: its name was cut, or the summary does not
 /// hold one (its `extra` bounded away).
-pub(crate) fn name_probe(summary: &Summary) -> Option<Value> {
+pub fn name_probe(summary: &Summary) -> Option<Value> {
     let name = extra(summary, "name")?;
     if name.as_str().is_none_or(|n| n.ends_with('…')) {
         return None;
@@ -247,7 +247,7 @@ pub(crate) fn name_probe(summary: &Summary) -> Option<Value> {
 /// The rows `keys` name, as `_acpmux/sessions` writes them, in the order asked: a hundred keys
 /// a request, and the keys past a reply's bytes asked again. A key that names no row now (a
 /// chat closed and purged since its summary) is left out.
-pub(crate) async fn fetch(
+pub async fn fetch(
     client: &Client,
     keys: Vec<String>,
     with_tools: bool,
@@ -316,7 +316,7 @@ impl Source {
     /// fetched and judged before the next page is read. With `--limit N` the walk ends past the
     /// N-th kept row's `updatedAt` (rows updated in its millisecond may sort before it in v1's
     /// order), then reads on only until it finds a row the v1 list holds after the last.
-    pub(crate) async fn read(&mut self, form: Form<'_>) -> Result<Fetched> {
+    pub async fn read(&mut self, form: Form<'_>) -> Result<Fetched> {
         let client = self.client.clone();
         let mut reading =
             self.connection.read(Read::Walk { view: form.view, filter: None }).await?;
@@ -448,7 +448,7 @@ impl Source {
 
     /// Every row of `view` whose summary `may_keep` passes, fetched, in v1's order: what a
     /// form that reads the whole view (`pending`, `send --tag`, MCP `ls`) reads.
-    pub(crate) async fn rows(
+    pub async fn rows(
         &mut self,
         view: ListView,
         may_keep: &(dyn Fn(&Summary) -> bool + Sync),
@@ -466,8 +466,8 @@ impl Source {
     }
 
     /// The pages the walk asked for and the most it held not handed out, for the gates.
-    #[cfg(test)]
-    pub(crate) fn connection(&self) -> &Connection {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn connection(&self) -> &Connection {
         &self.connection
     }
 }

@@ -242,7 +242,7 @@ pub(crate) async fn owner_return_loop(weak: std::sync::Weak<Hub>, mover: &dyn Mo
     loop {
         every.tick().await;
         let enrolled = !ticks.is_multiple_of(ENROLL_EVERY) || {
-            tokio::task::spawn_blocking(|| crate::autocloud_enroll::Enrollment::read().enabled)
+            crate::heap_future::spawn_blocking(|| crate::autocloud_enroll::Enrollment::read().enabled)
                 .await
                 .unwrap_or(true)
         };

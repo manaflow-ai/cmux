@@ -452,7 +452,7 @@ impl Hub {
             Some(found) if found.1.prompt.is_some() => Some(found),
             _ => {
                 let (hub, sid, named) = (self.clone(), session.id.clone(), subagent.to_owned());
-                tokio::task::spawn_blocking(move || {
+                crate::heap_future::spawn_blocking(move || {
                     let mut records = Vec::new();
                     let kinds = ["subagent_spawned", "subagent_state_update", "subagent_progress"];
                     let _ = hub.store.scan_kinds(&sid, &kinds, &mut |e| {
@@ -521,7 +521,7 @@ impl Hub {
                 let meta = session.meta();
                 let sessions: Vec<String> = meta.claude_session_ids().map(str::to_owned).collect();
                 match super::subagent_transcript::claude_home(self, &meta).await {
-                    Some(home) => tokio::task::spawn_blocking(move || {
+                    Some(home) => crate::heap_future::spawn_blocking(move || {
                         read_transcript(&home, &sessions, &agent)
                     })
                     .await

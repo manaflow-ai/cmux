@@ -23,8 +23,8 @@ use std::sync::Arc;
 
 #[path = "host_self_update.rs"]
 mod host_self_update;
-pub(crate) use host_self_update::watch::run as watch_channel;
-pub(crate) use host_self_update::{Channel, channel_url, self_update};
+pub use host_self_update::watch::run as watch_channel;
+pub use host_self_update::{Channel, channel_url, self_update};
 
 /// Restart the launchd daemon of a macOS host ([`launchd_reload`]: bootout,
 /// then bootstrap, never `kickstart -k`; nothing stopped when launchd refuses
@@ -83,7 +83,7 @@ fi
 "#;
 
 /// A host whose every script starts with [`SERVICE_ENV`].
-pub(crate) struct ServiceEnv<'a>(pub(crate) &'a dyn Remote);
+pub struct ServiceEnv<'a>(pub &'a dyn Remote);
 
 impl Remote for ServiceEnv<'_> {
     fn host(&self) -> &str {
@@ -115,7 +115,7 @@ const AWAIT_DAEMON: &str = r#"i=0; while :; do s=$(~/.local/bin/acpmux --json da
 /// fleet-wide. A build that fails this is rolled back and marked, as one that never answered.
 const SETTLE_SECS: u64 = 30;
 /// Sets [`SETTLE_SECS`] for one run (0: off).
-pub(crate) const SETTLE_ENV: &str = "ACPMUX_UPDATE_SETTLE_SECS";
+pub const SETTLE_ENV: &str = "ACPMUX_UPDATE_SETTLE_SECS";
 
 /// [`SETTLE_ENV`], else [`SETTLE_SECS`]; tests run with none unless they set it.
 fn settle_secs() -> u64 {
@@ -173,14 +173,14 @@ const PROBE_SPLIT: &str = "ACPMUX_PROBE";
 /// scope that `cmux link machine update --to-bundled` owns, so `host update`
 /// never replaces its binary or restarts it, unless [`cloud_vm_check`] finds
 /// the daemon is acpmux's own.
-pub(crate) const CLOUD_VM_MARK: &str = "/etc/cmux/vm-kind";
+pub const CLOUD_VM_MARK: &str = "/etc/cmux/vm-kind";
 
 /// `~/.config/systemd/user/acpmux.service` as a path under the user's home.
-pub(crate) const OWN_UNIT: &str = ".config/systemd/user/acpmux.service";
+pub const OWN_UNIT: &str = ".config/systemd/user/acpmux.service";
 
 /// Whether `text` is a unit acpmux wrote (this build's or an earlier one's):
 /// what `host setup` installs, running `~/.local/bin/acpmux daemon run`.
-pub(crate) fn is_own_unit(text: &[u8]) -> bool {
+pub fn is_own_unit(text: &[u8]) -> bool {
     std::iter::once(SYSTEMD_UNIT).chain(OLD_SYSTEMD_UNITS).any(|unit| unit.as_bytes() == text)
 }
 
@@ -193,7 +193,7 @@ pub(crate) fn is_own_unit(text: &[u8]) -> bool {
 /// file, not a link) and the daemon that answers is that unit's main process.
 /// Anything else (no unit, a unit someone wrote or edited, a daemon outside
 /// the unit, no answer) stays cmux's. It sets `$p` and `$u` as [`daemon_unit`] does.
-pub(crate) fn cloud_vm_check() -> String {
+pub fn cloud_vm_check() -> String {
     format!(
         r#"acpmux_cloud=
 if [ -e {CLOUD_VM_MARK} ]; then acpmux_cloud=1
@@ -277,7 +277,7 @@ const WINDOW: &str = "ACPMUX_WINDOW=";
 /// machine, `host setup`, or the app's update queue. Every update reads it
 /// under the host's update lock, so the restart window
 /// ([`restart_window_check`]) holds across all of them.
-pub(crate) const RESTART_STAMP: &str = "update.restarted";
+pub const RESTART_STAMP: &str = "update.restarted";
 
 /// An update restarts a host's running daemon at most once in this many
 /// seconds (a 2 vCPU fleet host, 2026-11-15: its timer and a `host update`
@@ -285,18 +285,18 @@ pub(crate) const RESTART_STAMP: &str = "update.restarted";
 /// every harness at once). An update inside the window changes nothing
 /// (`busy`, reason `restartWindow`); the first one after it brings the
 /// newest build.
-pub(crate) const RESTART_WINDOW_SECS: u64 = 60 * 60;
+pub const RESTART_WINDOW_SECS: u64 = 60 * 60;
 
 /// The file in [`REMOTE_HOME`] that sets the window in seconds instead of
 /// [`RESTART_WINDOW_SECS`] (0 turns it off); else the daemon unit's
 /// [`RESTART_WINDOW_ENV`], else the host shell's.
-pub(crate) const RESTART_WINDOW_FILE: &str = "update.restart-window";
+pub const RESTART_WINDOW_FILE: &str = "update.restart-window";
 
 /// The host's environment variable that sets the window in seconds; 0 turns it off.
-pub(crate) const RESTART_WINDOW_ENV: &str = "ACPMUX_UPDATE_RESTART_WINDOW_SECS";
+pub const RESTART_WINDOW_ENV: &str = "ACPMUX_UPDATE_RESTART_WINDOW_SECS";
 
 /// The reason code of an update the restart window left alone.
-pub(crate) const RESTART_WINDOW: &str = "restartWindow";
+pub const RESTART_WINDOW: &str = "restartWindow";
 
 /// Shell defining `acpmux_window`, which runs on the host: true, with why
 /// in `$acpmux_why`, when an update restarted its running daemon less than
@@ -311,7 +311,7 @@ pub(crate) const RESTART_WINDOW: &str = "restartWindow";
 /// that runs but does not answer yet (its `daemon.lock` pid lives: still loading
 /// its sessions) is held like one that answers. A
 /// rollback never runs it: it puts `acpmux.prev` back without an install.
-pub(crate) fn restart_window_check() -> String {
+pub fn restart_window_check() -> String {
     format!(
         r#"acpmux_window() {{
   [ "${{acpmux_nw-}}" != 1 ] || return 1
@@ -347,7 +347,7 @@ acpmux_window_refuses() {{
 }
 
 /// Writes [`RESTART_STAMP`] on the host: its clock, beside and renamed, owner-only.
-pub(crate) fn stamp_restart() -> String {
+pub fn stamp_restart() -> String {
     let stamp = format!("{REMOTE_HOME}/{RESTART_STAMP}");
     format!("(umask 077 && date +%s > {stamp}.$$ && mv -f {stamp}.$$ {stamp})")
 }
@@ -435,7 +435,7 @@ impl Probe {
 /// still serve the build it replaced (whose clients, the app's and the peers', are that old),
 /// so a build that does not is rolled back like one that does not answer. A daemon from before
 /// the field is not judged by it.
-pub(crate) fn abi_gap(status: &str) -> Option<String> {
+pub fn abi_gap(status: &str) -> Option<String> {
     let v: Value = serde_json::from_str(status.trim()).ok()?;
     let range = v.get("abiRange")?;
     let field = |k: &str| range.get(k).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
@@ -764,9 +764,9 @@ impl PeerUpdate {
 /// `host update`'s choices for every peer.
 /// `current`'s reason when [`UpdateOptions::same_build_installed`] left a
 /// silent daemon to its unit.
-pub(crate) const SAME_BUILD_SILENT: &str = "sameBuildSilent";
+pub const SAME_BUILD_SILENT: &str = "sameBuildSilent";
 
-pub(crate) struct UpdateOptions {
+pub struct UpdateOptions {
     /// Push `<dir>/acpmux-<target>` instead of this binary.
     pub binary_dir: Option<PathBuf>,
     /// Leave a peer whose sessions run a turn or wait on a permission alone.
@@ -796,7 +796,7 @@ pub(crate) struct UpdateOptions {
 /// `personInstance` of the daemon it belongs to (the one this CLI talks
 /// to; random per daemon run). A session id is daemon-local, so only that
 /// daemon's session of that id is the caller.
-pub(crate) struct Caller {
+pub struct Caller {
     pub session: String,
     pub daemon: String,
 }
@@ -1401,7 +1401,7 @@ fn cut(mut text: String, max: usize) -> String {
 ///   `noGuiLogin` (no one is logged in at the screen) or `bootstrapFailed`.
 ///
 /// Exits 1 when any peer is `rolledBack` or `failed`.
-pub(crate) async fn update(
+pub async fn update(
     client: Arc<Client>,
     name: Option<String>,
     all: bool,

@@ -21,7 +21,7 @@ pub fn subagent_word(word: &str) -> bool {
 
 /// Whether `env`'s locale (LC_ALL, LC_MESSAGES, LANG, the first set) is Japanese, as
 /// `cli/harness.rs` `add_help` reads it.
-pub(crate) fn japanese(env: impl Fn(&str) -> Option<String>) -> bool {
+pub fn japanese(env: impl Fn(&str) -> Option<String>) -> bool {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|k| env(k).filter(|v| !v.is_empty()))

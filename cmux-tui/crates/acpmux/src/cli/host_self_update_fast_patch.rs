@@ -19,13 +19,13 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// The service name a line carries.
-pub(crate) const SERVICE: &str = "acpmux-daemon";
+pub const SERVICE: &str = "acpmux-daemon";
 /// The repository the channel's builds come from.
 const REPO: &str = "manaflow-ai/cmux";
 const RUNS: &str = "runs.jsonl";
 
 /// One fast-patch run, from its start to its line.
-pub(crate) struct Run {
+pub struct Run {
     at: String,
     started: Instant,
     /// The commit asked for (`--commit`), when one was.
@@ -39,7 +39,7 @@ pub(crate) struct Run {
 
 impl Run {
     /// Starts a run: the time, and the commit of the binary at `installed`.
-    pub(crate) fn start(asked: Option<String>, installed: &Path) -> Run {
+    pub fn start(asked: Option<String>, installed: &Path) -> Run {
         let prev = std::fs::read(installed)
             .ok()
             .and_then(|bytes| embedded_build(&bytes))
@@ -57,7 +57,7 @@ impl Run {
     /// The channel names `commit`. A run that asked for another commit is
     /// refused: only the channel's build of a commit is published, so an
     /// older or newer one cannot be installed by this host now.
-    pub(crate) fn check_commit(&mut self, commit: &str) -> Result<(), String> {
+    pub fn check_commit(&mut self, commit: &str) -> Result<(), String> {
         self.commit = Some(commit.to_owned());
         match self.asked.as_deref() {
             Some(asked) if !same_commit(asked, commit) => Err(format!(
@@ -68,7 +68,7 @@ impl Run {
     }
 
     /// Appends the run's line and returns it.
-    pub(crate) fn finish(self, outcome: &str, detail: &str) -> Value {
+    pub fn finish(self, outcome: &str, detail: &str) -> Value {
         let line = self.line(outcome, detail);
         if let Err(e) = append(&self.state, &line) {
             eprintln!("acpmux: fast-patch: writing its line to {}: {e}", self.state.display());
@@ -122,7 +122,7 @@ fn append(state: &Path, line: &Value) -> std::io::Result<()> {
 /// previous build again), `rollback-unhealthy` (the rollback failed too), or
 /// `refused` (nothing changed: busy, held, no binary, a restart refused before
 /// it stopped anything).
-pub(crate) fn outcome(up: &PeerUpdate) -> &'static str {
+pub fn outcome(up: &PeerUpdate) -> &'static str {
     match up.outcome {
         Outcome::Updated => "live",
         Outcome::Current => "current",
@@ -143,7 +143,7 @@ fn rollback_failed(error: &str) -> bool {
 }
 
 /// The line's detail for the update's row.
-pub(crate) fn detail(up: &PeerUpdate) -> String {
+pub fn detail(up: &PeerUpdate) -> String {
     let mut parts = vec![up.outcome.as_str().to_owned()];
     if let Some(build) = &up.build {
         parts.push(format!("daemon on {build}"));

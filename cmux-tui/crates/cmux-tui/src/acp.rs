@@ -5,7 +5,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use acpmux::cli::entry::{self, Invocation};
+use acpmux_cli::entry::{self, Invocation};
 use cmux_tui_core_server::agent_session_attach::MuxAgentSessionAttachExt;
 use cmux_tui_core_server::agent_transfer::agent_update::MuxAgentUpdateExt;
 use cmux_tui_core_server::feed_client_ops::MuxFeedClientOpsExt;
@@ -404,7 +404,7 @@ fn chats_open(args: &[String]) -> i32 {
     };
     let home = std::env::var("HOME").ok().map(PathBuf::from);
     let acpmux_home = home.and_then(|home| build_home(&home));
-    match acpmux::cli::chats::resolve_blocking(key, cwd.as_deref(), acpmux_home) {
+    match acpmux_cli::chats::resolve_blocking(key, cwd.as_deref(), acpmux_home) {
         Ok(outcome) => crate::cli::run(&chat_tab_command(&outcome, &exe), ""),
         Err(error) => {
             let usage = error
@@ -420,8 +420,8 @@ fn chats_open(args: &[String]) -> i32 {
 /// value is its own argument: the folder, env and argv come from chat
 /// files, so none of them is ever part of the shell script (`sh -c` gets
 /// a fixed script and the values as `$1`, `$2`, …).
-fn chat_tab_command(outcome: &acpmux::cli::chats::OpenOutcome, exe: &str) -> Vec<String> {
-    use acpmux::cli::chats::OpenOutcome;
+fn chat_tab_command(outcome: &acpmux_cli::chats::OpenOutcome, exe: &str) -> Vec<String> {
+    use acpmux_cli::chats::OpenOutcome;
     let mut out: Vec<String> =
         ["pane", "current", "run", "--"].into_iter().map(str::to_owned).collect();
     match outcome {

@@ -678,7 +678,7 @@ async fn output_until(
     // The blocking wait holds the child, so its own drop cannot end it: this guard ends the group
     // when this future ends first (a deadline, a Cancel, or a caller's timeout dropping it).
     let mut group = GroupKill(i32::try_from(child.id()).ok());
-    let wait = tokio::task::spawn_blocking(move || child.wait_with_output());
+    let wait = crate::heap_future::spawn_blocking(move || child.wait_with_output());
     tokio::pin!(wait);
     let deadline = tokio::time::sleep(limit);
     tokio::pin!(deadline);
@@ -815,7 +815,7 @@ fn fail_line(hub: &Arc<Hub>, id: &str, to: &str, reason: &str, move_id: &str) {
 /// nothing until the holder registry can say which processes a chat owns.
 async fn gather(cwd: &std::path::Path) -> Vec<LeftBehind> {
     let dir = cwd.to_path_buf();
-    let in_repo = tokio::task::spawn_blocking(move || {
+    let in_repo = crate::heap_future::spawn_blocking(move || {
         cmux_process::Command::new("git")
             .args(["rev-parse", "--is-inside-work-tree"])
             .current_dir(&dir)

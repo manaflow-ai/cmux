@@ -155,7 +155,7 @@ async fn identity() -> Result<HostIdentity, RpcError> {
     }
     #[cfg(target_os = "linux")]
     {
-        tokio::task::spawn_blocking(cmux_host::identity::query)
+        crate::heap_future::spawn_blocking(cmux_host::identity::query)
             .await
             .map_err(|_| RpcError::new(-32001, "host identity unavailable"))?
             .map_err(|_| RpcError::new(-32001, "host identity unavailable"))

@@ -40,7 +40,7 @@ impl Hub {
         // so it runs only when it serves this head (a pool refill asking for a CLI that is not
         // installed reloads nothing).
         let probe = self.config.read().await.clone();
-        let found = tokio::task::spawn_blocking(move || {
+        let found = crate::heap_future::spawn_blocking(move || {
             let mut probe = probe;
             probe.join_discovered(crate::config::discover_harnesses());
             probe

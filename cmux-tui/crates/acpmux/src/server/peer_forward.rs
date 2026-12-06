@@ -424,7 +424,7 @@ pub(super) async fn forward(
     {
         let (hub, params) = (Arc::clone(hub), params.clone());
         if let Ok(Some(kept)) =
-            tokio::task::spawn_blocking(move || hub.peer_history_kept(&params)).await
+            crate::heap_future::spawn_blocking(move || hub.peer_history_kept(&params)).await
         {
             return Some(Ok(kept));
         }

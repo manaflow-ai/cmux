@@ -872,7 +872,7 @@ impl Hub {
             };
             uploads.push(path);
         }
-        let held = tokio::task::spawn_blocking(move || {
+        let held = crate::heap_future::spawn_blocking(move || {
             wanted.iter().all(|(path, hash)| {
                 std::fs::read(path).is_ok_and(|b| crate::attach::sha256(&b) == *hash)
             }) && uploads.iter().all(|path| super::file_uploads::open_finished(path).is_ok())
@@ -947,7 +947,7 @@ fn hold_for_next_try(hub: &Arc<Hub>, session: &Arc<Session>) {
             return;
         }
         let (h, s) = (hub.clone(), session.clone());
-        let recovered = tokio::task::spawn_blocking(move || {
+        let recovered = crate::heap_future::spawn_blocking(move || {
             let _writer = super::restore_writer::RestoreWriter::hold(&s);
             let _loaded = s.log_load.lock().unwrap_or_else(|e| e.into_inner());
             h.recover_pending(&s, None);

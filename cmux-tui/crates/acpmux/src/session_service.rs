@@ -226,7 +226,7 @@ impl SessionGate for ConfiguredSessionGate {
                  listed it",
             ));
         };
-        tokio::task::spawn_blocking(move || {
+        crate::heap_future::spawn_blocking(move || {
             let consent = crate::cli::cloud_join::consent_status_for(&json!({}));
             let account = crate::cli::cloud_join::machine_user_id();
             let joined_elsewhere = crate::machine_record::joined_from_another_device();

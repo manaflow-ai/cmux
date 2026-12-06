@@ -1375,7 +1375,7 @@ impl Server {
         let child = self.child.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(mut child) = child {
             // A server still running after the grace is signalled and reaped by the drop.
-            let _ = tokio::task::spawn_blocking(move || {
+            let _ = crate::heap_future::spawn_blocking(move || {
                 let _ = child.wait_timeout(STOP_GRACE);
                 drop(child);
             })

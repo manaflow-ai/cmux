@@ -212,7 +212,7 @@ impl Hub {
             if crate::config::spare_personal_enabled()
                 && let Some(home) = dirs::home_dir()
                 && super::reserved::is_home_chat_folder(&home, &entry.cwd)
-                && let Ok(Some(next)) = tokio::task::spawn_blocking(move || {
+                && let Ok(Some(next)) = crate::heap_future::spawn_blocking(move || {
                     super::reserved::ensure_folder_serial(&home)
                 })
                 .await
@@ -222,7 +222,7 @@ impl Hub {
             let harness = entry.harness.clone();
             let h = hub.clone();
             let Ok(list) =
-                tokio::task::spawn_blocking(move || h.spares_with(|l| remember(l, entry))).await
+                crate::heap_future::spawn_blocking(move || h.spares_with(|l| remember(l, entry))).await
             else {
                 return;
             };
@@ -314,7 +314,7 @@ impl Hub {
         }
         let h = self.clone();
         let (home, at) = (home.to_path_buf(), folder.to_path_buf());
-        let list = tokio::task::spawn_blocking(move || {
+        let list = crate::heap_future::spawn_blocking(move || {
             h.spares_with(|l| home_shapes(l, &home, &at, given, now_ms()))
         })
         .await
@@ -356,7 +356,7 @@ impl Hub {
         }
         let h = self.clone();
         let list =
-            tokio::task::spawn_blocking(move || h.spares_with(|_| {})).await.unwrap_or_default();
+            crate::heap_future::spawn_blocking(move || h.spares_with(|_| {})).await.unwrap_or_default();
         self.want_missing_spares(recent(&list, now_ms()), "a harness this machine used").await;
     }
 

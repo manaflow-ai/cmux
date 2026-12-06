@@ -85,7 +85,7 @@ async fn write(d: &TerminalDriver, mut params: Value) -> Result<(), String> {
     )?;
     let pid = d.pid;
     let expected =
-        tokio::task::spawn_blocking(move || cmux_tui_platform::platform::process_executable(pid))
+        crate::heap_future::spawn_blocking(move || cmux_tui_platform::platform::process_executable(pid))
             .await
             .ok()
             .flatten()
@@ -94,7 +94,7 @@ async fn write(d: &TerminalDriver, mut params: Value) -> Result<(), String> {
     let terminal = input.terminal_id.clone();
     // Through `SocketDaemon::request`, as every acpmux request to a cmux-tui daemon goes, so a
     // daemon older than `resolve-terminal` is swapped for the installed build (`daemon_skew.rs`).
-    let run = tokio::task::spawn_blocking(move || {
+    let run = crate::heap_future::spawn_blocking(move || {
         let resolved = daemon
             .request("resolve-terminal", json!({"terminal_id": terminal}))
             .map_err(|e| e.to_string())?;

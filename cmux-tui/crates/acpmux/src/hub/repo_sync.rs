@@ -103,7 +103,7 @@ async fn wait_until(
                 return Err(super::turns::stopped_before_prompt());
             }
             let path = path.clone();
-            let state = tokio::task::spawn_blocking(move || probe(&path))
+            let state = crate::heap_future::spawn_blocking(move || probe(&path))
                 .await
                 .map_err(|error| RpcError::internal(error.to_string()))?
                 .map_err(|error| refusal(format!("cannot read repository sync state: {error}")))?;

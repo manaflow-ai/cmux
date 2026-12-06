@@ -229,7 +229,7 @@ pub fn note_start_outcome(host: &str, error: Option<&crate::rpc::RpcError>) {
     let host = host.to_owned();
     let dir = crate::config::home();
     let now = crate::store::now_ms();
-    tokio::task::spawn_blocking(move || {
+    crate::heap_future::spawn_blocking(move || {
         let noted = Failures::update(&dir, |f| match &why {
             Some(why) => f.record_refused(&host, why, now),
             None => {

@@ -15,13 +15,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The marker's file in the acpmux home.
-pub(crate) const FILE: &str = "owner-relaunch.json";
+pub const FILE: &str = "owner-relaunch.json";
 
 /// The longest wait a marker can ask: a stale or hostile marker cannot keep an unused daemon.
-pub(crate) const MAX_WITHIN: Duration = Duration::from_secs(300);
+pub const MAX_WITHIN: Duration = Duration::from_secs(300);
 
 /// The marker in `home`.
-pub(crate) fn path_in(home: &Path) -> PathBuf {
+pub fn path_in(home: &Path) -> PathBuf {
     home.join(FILE)
 }
 
@@ -31,7 +31,7 @@ fn now_ms() -> u64 {
 
 /// Writes the marker in `home`: a relaunch is expected within `within` (capped at
 /// [`MAX_WITHIN`]). Atomic: a reader sees the old marker or the new one.
-pub(crate) fn expect_in(home: &Path, within: Duration, reason: &str) -> std::io::Result<()> {
+pub fn expect_in(home: &Path, within: Duration, reason: &str) -> std::io::Result<()> {
     let within = within.min(MAX_WITHIN);
     let body = serde_json::json!({
         "untilMs": now_ms().saturating_add(within.as_millis() as u64),
@@ -45,7 +45,7 @@ pub(crate) fn expect_in(home: &Path, within: Duration, reason: &str) -> std::io:
 
 /// How long the marker in `home` still asks to wait, with its reason; None without one, when it
 /// does not parse, or once its deadline passed.
-pub(crate) fn left_in(home: &Path) -> Option<(Duration, String)> {
+pub fn left_in(home: &Path) -> Option<(Duration, String)> {
     let raw = std::fs::read_to_string(path_in(home)).ok()?;
     let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
     let until = value.get("untilMs")?.as_u64()?;
@@ -55,7 +55,7 @@ pub(crate) fn left_in(home: &Path) -> Option<(Duration, String)> {
 }
 
 /// Removes the marker in `home`, if any.
-pub(crate) fn clear_in(home: &Path) {
+pub fn clear_in(home: &Path) {
     match crate::home_fs::remove_file(path_in(home)) {
         Ok(()) => tracing::info!("the relaunch marker is cleared"),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -64,12 +64,12 @@ pub(crate) fn clear_in(home: &Path) {
 }
 
 /// [`left_in`] for this daemon's home.
-pub(crate) fn left() -> Option<(Duration, String)> {
+pub fn left() -> Option<(Duration, String)> {
     left_in(&crate::config::home())
 }
 
 /// The relaunched owner arrived: the marker has done its work.
-pub(crate) fn arrived() {
+pub fn arrived() {
     clear_in(&crate::config::home());
 }
 

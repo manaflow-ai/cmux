@@ -246,7 +246,7 @@ pub(crate) async fn review_with(argv: Vec<String>, request: &Value, cwd: &Path) 
     let stdin = brief(request, cwd);
     let dir = cwd.to_path_buf();
     let start = Instant::now();
-    let text = tokio::task::spawn_blocking(move || run_blocking(&dir, &argv, &stdin, BOUND))
+    let text = crate::heap_future::spawn_blocking(move || run_blocking(&dir, &argv, &stdin, BOUND))
         .await
         .ok()
         .flatten();

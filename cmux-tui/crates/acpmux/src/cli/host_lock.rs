@@ -110,7 +110,7 @@ fn new_token() -> Result<String> {
 
 /// Why a fenced script ran nothing: its update's lease went.
 #[derive(Debug)]
-pub(crate) struct LockLost(String);
+pub struct LockLost(String);
 
 impl std::fmt::Display for LockLost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -126,8 +126,8 @@ impl std::error::Error for LockLost {}
 
 /// The script inside a [`fence`]d one, for tests that answer scripts by
 /// their text.
-#[cfg(test)]
-pub(crate) fn unfence(script: &str) -> Option<&str> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn unfence(script: &str) -> Option<&str> {
     const BODY: &str = "exit 75; }\n(exec 8>&- 9>&-\n";
     let start = script.find(BODY)? + BODY.len();
     script.strip_suffix("\n); acpmux_rc=$?; exit \"$acpmux_rc\"")?.get(start..)
@@ -136,7 +136,7 @@ pub(crate) fn unfence(script: &str) -> Option<&str> {
 /// A host whose every script is fenced for a lease ([`fence`]); a script
 /// that found the lease gone fails with [`LockLost`], so the update stops
 /// there.
-pub(crate) struct Fenced<'a> {
+pub struct Fenced<'a> {
     inner: &'a dyn Remote,
     token: &'a str,
 }
@@ -181,14 +181,14 @@ impl Remote for Fenced<'_> {
 
 /// The lease of an update from another machine, kept by [`hold_lease`]
 /// running there until this is dropped.
-pub(crate) struct HostLock {
+pub struct HostLock {
     child: Child,
     token: String,
 }
 
 impl HostLock {
     /// `r` with every script fenced for this lease.
-    pub(crate) fn fence<'a>(&'a self, r: &'a dyn Remote) -> Fenced<'a> {
+    pub fn fence<'a>(&'a self, r: &'a dyn Remote) -> Fenced<'a> {
         Fenced { inner: r, token: &self.token }
     }
 }
@@ -207,7 +207,7 @@ impl Drop for HostLock {
 /// or links the binary and while it restarts the daemon. Run their scripts
 /// through [`HostLock::fence`]. None while another update holds it; an error
 /// when the script did not run, or the host can lock nothing ([`LOCK_FN`]).
-pub(crate) fn lock_updates(r: &dyn Remote) -> Result<Option<HostLock>> {
+pub fn lock_updates(r: &dyn Remote) -> Result<Option<HostLock>> {
     let token = new_token()?;
     let mut child = r.spawn(&hold_lease(&token))?;
     // The first line the script prints of its own (a login shell may print
@@ -244,7 +244,7 @@ pub(crate) fn lock_updates(r: &dyn Remote) -> Result<Option<HostLock>> {
 
 /// [`lock_updates`] for a command that installs: an error while another
 /// update holds the lease.
-pub(crate) fn lock_to_install(r: &dyn Remote) -> Result<HostLock> {
+pub fn lock_to_install(r: &dyn Remote) -> Result<HostLock> {
     lock_updates(r)?.ok_or_else(|| {
         anyhow!(
             "another update of {} is running (its acpmux-update.timer, or a host update): run this again once it ended",
@@ -259,7 +259,7 @@ pub(crate) fn lock_to_install(r: &dyn Remote) -> Result<HostLock> {
 /// flock is held is another update's), and kept by this process holding
 /// that flock until dropped, so it is free once this process ends, however
 /// it ends.
-pub(crate) struct Lease {
+pub struct Lease {
     owner: PathBuf,
     token: String,
     _held: File,
@@ -267,7 +267,7 @@ pub(crate) struct Lease {
 
 impl Lease {
     /// The lease, or None while another update holds it or is at a step.
-    pub(crate) fn take(home: &Path) -> Result<Option<Lease>> {
+    pub fn take(home: &Path) -> Result<Option<Lease>> {
         // Owner-only whatever the umask, as the remote lock step makes it (`open_locks`).
         crate::home_fs::create_dir_all(home, 0o700)
             .with_context(|| format!("creating {}", home.display()))?;
@@ -299,7 +299,7 @@ impl Lease {
     }
 
     /// `r` with every script fenced for this lease.
-    pub(crate) fn fence<'a>(&'a self, r: &'a dyn Remote) -> Fenced<'a> {
+    pub fn fence<'a>(&'a self, r: &'a dyn Remote) -> Fenced<'a> {
         Fenced { inner: r, token: &self.token }
     }
 }

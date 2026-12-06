@@ -54,7 +54,7 @@ mod reserved;
 mod spare;
 mod spare_guard;
 mod start;
-pub(crate) use breaker::status_line as breaker_status_line;
+pub use breaker::status_line as breaker_status_line;
 use held::{TapSlot, holding_inbound, holding_tap};
 use policy::{Origin, Pool, PoolKey, Role, Take};
 pub(crate) use reaper::run_reaper;
@@ -88,7 +88,7 @@ const RSS_TICK: Duration = Duration::from_secs(60);
 // retain a forwarding request forever; the transport keepalive remains the
 // earlier failure path for a dead peer. Nine minutes leaves substantial room
 // beyond the old 90-second pooled-start cutoff.
-pub(crate) const SESSION_NEW_BUDGET: Duration = Duration::from_secs(9 * 60);
+pub const SESSION_NEW_BUDGET: Duration = Duration::from_secs(9 * 60);
 /// How long an ended entry's host gets before it is ended by nonce proof.
 // timeout: a grace for an entry already ended; past it the host is ended by nonce proof.
 const END_GRACE: Duration = Duration::from_secs(2);

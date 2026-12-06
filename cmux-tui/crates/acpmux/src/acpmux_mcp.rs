@@ -75,13 +75,13 @@ const LS_FIELDS: &[&str] =
 const LS_DETAIL_FIELDS: &[&str] = &["cwd", "updatedAt"];
 
 #[path = "acpmux_mcp_artifacts.rs"]
-pub(crate) mod artifacts;
+pub mod artifacts;
 #[path = "acpmux_mcp_bg.rs"]
 pub(crate) mod bg;
 #[path = "acpmux_mcp_bg_list.rs"]
 mod bg_list;
 #[path = "acpmux_mcp_bridge.rs"]
-pub(crate) mod bridge;
+pub mod bridge;
 #[path = "acpmux_mcp_goal.rs"]
 mod goal;
 #[path = "acpmux_mcp_guest.rs"]
@@ -89,7 +89,7 @@ mod guest;
 #[path = "acpmux_mcp_history.rs"]
 mod history;
 #[path = "acpmux_mcp_pr.rs"]
-pub(crate) mod pr;
+pub mod pr;
 /// `pr_state`'s parse of a pull request, which the daemon's poller reads too (`pr_poller.rs`).
 pub(crate) use pr::pr_state;
 #[path = "acpmux_mcp_control.rs"]
@@ -754,7 +754,7 @@ async fn inbox_tool(daemon: &Arc<Client>, session: &str, name: &str, args: &Valu
         Ok(mut v) => {
             // The text line is written from the whole answer, then the answer drops what it said.
             let more = filter_threads(&mut v, args);
-            let mut text = crate::cli::session_inbox::describe(&v);
+            let mut text = crate::cli::session_inbox_core::describe(&v);
             if more > 0 {
                 text.push_str(&format!("\n{more} more threads match; raise limit to see them."));
             }
@@ -779,7 +779,7 @@ async fn read_thread(daemon: &Arc<Client>, session: &str, thread: &str, args: &V
     let answer = |reply: anyhow::Result<Value>| match reply {
         Ok(mut v) => {
             filter_threads(&mut v, args);
-            let text = crate::cli::session_inbox::describe(&v);
+            let text = crate::cli::session_inbox_core::describe(&v);
             trim_threads(&mut v);
             ok(text, v)
         }
@@ -1029,7 +1029,7 @@ async fn ls(daemon: &Arc<Client>, args: &Value) -> Value {
 
 /// [`ls`], read `via` the v2 list (the live view's rows, or with `status: closed` the closed
 /// rows of the whole view, each fetched as the list writes it) or the v1 list.
-pub(crate) async fn ls_via(
+pub async fn ls_via(
     daemon: &Arc<Client>,
     args: &Value,
     via: crate::cli::list_read::Via,

@@ -1018,7 +1018,7 @@ pub async fn warm_codex_answer(
         return;
     }
     let (cwd, argv, env, answer) = (cwd.to_owned(), argv.to_vec(), env.clone(), answer.clone());
-    let _ = tokio::task::spawn_blocking(move || {
+    let _ = crate::heap_future::spawn_blocking(move || {
         persons_cmux_entry(CodexLaunch { cwd: &cwd, argv: &argv, answer: Some(&answer) }, &env);
     })
     .await;

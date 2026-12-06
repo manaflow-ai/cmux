@@ -296,7 +296,7 @@ pub fn ssh_hostname(program: &str, host: &str) -> Option<String> {
 }
 
 /// `hostname` in `ssh -G` output.
-pub(crate) fn hostname_of(config: &str) -> Option<String> {
+pub fn hostname_of(config: &str) -> Option<String> {
     config
         .lines()
         .find_map(|line| line.strip_prefix("hostname ").map(str::trim).map(str::to_owned))
@@ -325,7 +325,7 @@ pub fn ssh_login(program: &str, host: &str) -> Option<String> {
 pub fn owned_tailnet_node(status: &crate::tailnet::Status, host: &str) -> bool {
     let bare =
         host.rsplit_once('@').map_or(host, |(_, h)| h).trim_end_matches('.').to_ascii_lowercase();
-    super::host_candidates::candidates(status, &[]).iter().any(|c| {
+    super::host_candidates_core::candidates(status, &[]).iter().any(|c| {
         c.mine
             && (c.name.eq_ignore_ascii_case(&bare)
                 || c.dns_name.eq_ignore_ascii_case(&bare)
@@ -984,7 +984,7 @@ impl Ssh for ProcessSsh {
                 let Some(reader) = reader else { continue };
                 let tx = tx.clone();
                 // Each pipe read to its end on the blocking pool; the lines come back here.
-                tokio::task::spawn_blocking(move || {
+                crate::heap_future::spawn_blocking(move || {
                     for text in std::io::BufReader::new(reader).lines() {
                         let Ok(text) = text else { break };
                         if tx.send((is_err, text)).is_err() {

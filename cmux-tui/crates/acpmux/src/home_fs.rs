@@ -24,7 +24,7 @@ use std::path::Path;
 
 /// `std::fs::OpenOptions`, with `mode` and `custom_flags` as on Unix (ignored elsewhere).
 #[derive(Clone, Debug)]
-pub(crate) struct OpenOptions {
+pub struct OpenOptions {
     read: bool,
     write: bool,
     append: bool,
@@ -36,7 +36,7 @@ pub(crate) struct OpenOptions {
 }
 
 impl OpenOptions {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             read: false,
             write: false,
@@ -49,47 +49,47 @@ impl OpenOptions {
         }
     }
 
-    pub(crate) fn read(&mut self, read: bool) -> &mut Self {
+    pub fn read(&mut self, read: bool) -> &mut Self {
         self.read = read;
         self
     }
 
-    pub(crate) fn write(&mut self, write: bool) -> &mut Self {
+    pub fn write(&mut self, write: bool) -> &mut Self {
         self.write = write;
         self
     }
 
-    pub(crate) fn append(&mut self, append: bool) -> &mut Self {
+    pub fn append(&mut self, append: bool) -> &mut Self {
         self.append = append;
         self
     }
 
-    pub(crate) fn truncate(&mut self, truncate: bool) -> &mut Self {
+    pub fn truncate(&mut self, truncate: bool) -> &mut Self {
         self.truncate = truncate;
         self
     }
 
-    pub(crate) fn create(&mut self, create: bool) -> &mut Self {
+    pub fn create(&mut self, create: bool) -> &mut Self {
         self.create = create;
         self
     }
 
-    pub(crate) fn create_new(&mut self, create_new: bool) -> &mut Self {
+    pub fn create_new(&mut self, create_new: bool) -> &mut Self {
         self.create_new = create_new;
         self
     }
 
-    pub(crate) fn mode(&mut self, mode: u32) -> &mut Self {
+    pub fn mode(&mut self, mode: u32) -> &mut Self {
         self.mode = mode;
         self
     }
 
-    pub(crate) fn custom_flags(&mut self, flags: i32) -> &mut Self {
+    pub fn custom_flags(&mut self, flags: i32) -> &mut Self {
         self.custom_flags = flags;
         self
     }
 
-    pub(crate) fn open(&self, path: impl AsRef<Path>) -> io::Result<File> {
+    pub fn open(&self, path: impl AsRef<Path>) -> io::Result<File> {
         let path = path.as_ref();
         #[cfg(unix)]
         {
@@ -111,7 +111,7 @@ impl OpenOptions {
 }
 
 /// `std::fs::DirBuilder::new().recursive(true).mode(mode).create(dir)`.
-pub(crate) fn create_dir_all(dir: impl AsRef<Path>, mode: u32) -> io::Result<()> {
+pub fn create_dir_all(dir: impl AsRef<Path>, mode: u32) -> io::Result<()> {
     let dir = dir.as_ref();
     #[cfg(unix)]
     {
@@ -141,7 +141,7 @@ fn held(path: &Path) -> io::Result<()> {
 /// `NotFound`, which `LocalStore::load` reads as "no session") is the lost home's error too
 /// (#41915 review F1).
 #[cfg(any(not(unix), test))]
-pub(crate) fn held_read<T, E: From<io::Error>>(
+pub fn held_read<T, E: From<io::Error>>(
     path: &Path,
     read: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, E> {
@@ -153,7 +153,7 @@ pub(crate) fn held_read<T, E: From<io::Error>>(
 
 /// [`create_dir_all`] with 0700, and an existing folder of this user narrowed to 0700 (one an
 /// older build made under a wider umask); a symlink or another user's folder is left as it is.
-pub(crate) fn private_dir(dir: &Path) -> io::Result<()> {
+pub fn private_dir(dir: &Path) -> io::Result<()> {
     create_dir_all(dir, 0o700)?;
     #[cfg(unix)]
     {
@@ -176,13 +176,13 @@ pub(crate) fn private_dir(dir: &Path) -> io::Result<()> {
 
 /// `std::fs::set_permissions(path, Permissions::from_mode(mode))`.
 #[cfg(unix)]
-pub(crate) fn set_mode(path: impl AsRef<Path>, mode: u32) -> io::Result<()> {
+pub fn set_mode(path: impl AsRef<Path>, mode: u32) -> io::Result<()> {
     let path = path.as_ref();
     unix::set_mode(path, mode)
 }
 
 /// `std::fs::rename(from, to)`.
-pub(crate) fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     let (from, to) = (from.as_ref(), to.as_ref());
     #[cfg(unix)]
     {
@@ -197,7 +197,7 @@ pub(crate) fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result
 }
 
 /// `std::fs::remove_file(path)`.
-pub(crate) fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
+pub fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
     #[cfg(unix)]
     {
@@ -214,7 +214,7 @@ pub(crate) fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
 /// held home when `path` is below it: a writer that decides by what is there reads the folder it
 /// writes, not a replacement made at the same path. Any error is "not there", a lost home's too:
 /// a read that decides what a writer keeps or removes takes [`try_exists_nofollow`].
-pub(crate) fn exists_nofollow(path: impl AsRef<Path>) -> bool {
+pub fn exists_nofollow(path: impl AsRef<Path>) -> bool {
     try_exists_nofollow(path).unwrap_or(false)
 }
 
@@ -222,7 +222,7 @@ pub(crate) fn exists_nofollow(path: impl AsRef<Path>) -> bool {
 /// platform: `Ok(false)` only when nothing is there. Off Unix a home that is no longer the held
 /// one ([`held_read`]) is an error, never `Ok(false)`: a replacement home without the file must
 /// not hide the held home's (#41721 review F1: a cold rehydrate read "not archived" there).
-pub(crate) fn try_exists_nofollow(path: impl AsRef<Path>) -> io::Result<bool> {
+pub fn try_exists_nofollow(path: impl AsRef<Path>) -> io::Result<bool> {
     let path = path.as_ref();
     #[cfg(unix)]
     {
@@ -237,7 +237,7 @@ pub(crate) fn try_exists_nofollow(path: impl AsRef<Path>) -> io::Result<bool> {
 /// `std::fs::symlink_metadata(path)`, read in the held home when `path` is below it, on every
 /// platform: the final name is never followed. Off Unix the read is made between two checks of
 /// the home ([`held_read`]), so a home replaced before or during it is an error.
-pub(crate) fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<std::fs::Metadata> {
+pub fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<std::fs::Metadata> {
     let path = path.as_ref();
     #[cfg(unix)]
     {
@@ -260,17 +260,17 @@ fn found<T>(read: io::Result<T>) -> io::Result<bool> {
 
 /// A name in a folder [`read_dir`] listed, and whether it is a regular file itself (a symlink
 /// is not).
-pub(crate) struct DirEntry {
-    pub(crate) name: std::ffi::OsString,
-    pub(crate) is_file: bool,
-    pub(crate) is_dir: bool,
-    pub(crate) is_symlink: bool,
+pub struct DirEntry {
+    pub name: std::ffi::OsString,
+    pub is_file: bool,
+    pub is_dir: bool,
+    pub is_symlink: bool,
 }
 
 /// `std::fs::read_dir(path)`, read in the held home when `path` is below it: a writer that
 /// removes or renames by what a folder holds reads the folder it changes, not a replacement made
 /// at the same path (#41462 review F1).
-pub(crate) fn read_dir(path: impl AsRef<Path>) -> io::Result<Vec<DirEntry>> {
+pub fn read_dir(path: impl AsRef<Path>) -> io::Result<Vec<DirEntry>> {
     let path = path.as_ref();
     #[cfg(unix)]
     {
@@ -297,7 +297,7 @@ pub(crate) fn read_dir(path: impl AsRef<Path>) -> io::Result<Vec<DirEntry>> {
 
 /// The names of at most `limit` entries of the folder `path` (no `.` or `..`, nothing stat'ed),
 /// read in the held home when `path` is below it, as [`read_dir`]: a bounded look at one folder.
-pub(crate) fn read_dir_names(
+pub fn read_dir_names(
     path: impl AsRef<Path>,
     limit: usize,
 ) -> io::Result<Vec<std::ffi::OsString>> {
@@ -317,7 +317,7 @@ pub(crate) fn read_dir_names(
 /// `config::private_state_file(path)` (an existing regular file of this user, its final
 /// symlink never followed, opened to read), opened in the held home when `path` is below it:
 /// what a removal decides by is read from the folder it removes from (#41462 review F1).
-pub(crate) fn private_state_file(path: impl AsRef<Path>) -> anyhow::Result<File> {
+pub fn private_state_file(path: impl AsRef<Path>) -> anyhow::Result<File> {
     let path = path.as_ref();
     #[cfg(unix)]
     {
@@ -340,14 +340,14 @@ pub(crate) fn private_state_file(path: impl AsRef<Path>) -> anyhow::Result<File>
 /// A private store folder held for one read pass. On Unix children are reached from its
 /// descriptor, so replacing an ancestor cannot redirect a later chat read. Elsewhere each
 /// operation checks the held home before and after its path read.
-pub(crate) struct PrivateDir {
+pub struct PrivateDir {
     path: std::path::PathBuf,
     #[cfg(unix)]
     file: File,
 }
 
 impl PrivateDir {
-    pub(crate) fn open(path: &Path) -> anyhow::Result<Self> {
+    pub fn open(path: &Path) -> anyhow::Result<Self> {
         crate::config::refuse_lost_home(path)?;
         #[cfg(unix)]
         {
@@ -372,11 +372,11 @@ impl PrivateDir {
         }
     }
 
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.path
     }
 
-    pub(crate) fn names(&self) -> io::Result<Vec<std::ffi::OsString>> {
+    pub fn names(&self) -> io::Result<Vec<std::ffi::OsString>> {
         #[cfg(unix)]
         {
             use std::os::fd::AsFd as _;
@@ -392,7 +392,7 @@ impl PrivateDir {
         }
     }
 
-    pub(crate) fn entry(&self, name: &std::ffi::OsStr) -> io::Result<DirEntry> {
+    pub fn entry(&self, name: &std::ffi::OsStr) -> io::Result<DirEntry> {
         Self::check_name(name)?;
         #[cfg(unix)]
         {
@@ -414,7 +414,7 @@ impl PrivateDir {
         }
     }
 
-    pub(crate) fn child(&self, name: &std::ffi::OsStr) -> anyhow::Result<Self> {
+    pub fn child(&self, name: &std::ffi::OsStr) -> anyhow::Result<Self> {
         Self::check_name(name)?;
         let path = self.path.join(name);
         #[cfg(unix)]
@@ -429,7 +429,7 @@ impl PrivateDir {
         }
     }
 
-    pub(crate) fn private_file(&self, name: &std::ffi::OsStr) -> anyhow::Result<File> {
+    pub fn private_file(&self, name: &std::ffi::OsStr) -> anyhow::Result<File> {
         Self::check_name(name)?;
         #[cfg(unix)]
         {
@@ -482,7 +482,7 @@ impl PrivateDir {
 }
 
 /// `std::fs::remove_dir(path)`: an empty folder.
-pub(crate) fn remove_dir(path: impl AsRef<Path>) -> io::Result<()> {
+pub fn remove_dir(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
     #[cfg(unix)]
     {
@@ -499,7 +499,7 @@ pub(crate) fn remove_dir(path: impl AsRef<Path>) -> io::Result<()> {
 /// reached from the held home when they are below it (`linkat`, never following a symlink at
 /// `original`). The link is the same file as `original` (one inode, one mode), so it never
 /// shows its bytes under wider permissions than `original` has.
-pub(crate) fn hard_link(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
+pub fn hard_link(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     let (original, link) = (original.as_ref(), link.as_ref());
     #[cfg(unix)]
     {
@@ -515,7 +515,7 @@ pub(crate) fn hard_link(original: impl AsRef<Path>, link: impl AsRef<Path>) -> i
 
 /// `std::fs::remove_dir_all(path)`: a symlink at `path` is removed, never followed, and any other
 /// file that is not a folder is refused (`NotADirectory`) and left in place, as `std::fs` does.
-pub(crate) fn remove_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
+pub fn remove_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
     #[cfg(unix)]
     {
@@ -530,7 +530,7 @@ pub(crate) fn remove_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
 
 /// `std::fs::create_dir_all(dir)`: missing folders made with the default mode (0777, less the
 /// umask).
-pub(crate) fn create_dirs(dir: impl AsRef<Path>) -> io::Result<()> {
+pub fn create_dirs(dir: impl AsRef<Path>) -> io::Result<()> {
     create_dir_all(dir, 0o777)
 }
 
@@ -550,7 +550,7 @@ const PERMISSION_BITS: u32 = 0o777;
 
 /// `std::fs::create_dir(dir)`, made 0700 at most (`mode` as `DirBuilder::mode`, narrowed to the
 /// owner's bits): one folder, its parent there already; an existing one is `AlreadyExists`.
-pub(crate) fn create_dir(dir: impl AsRef<Path>, mode: u32) -> io::Result<()> {
+pub fn create_dir(dir: impl AsRef<Path>, mode: u32) -> io::Result<()> {
     let dir = dir.as_ref();
     #[cfg(unix)]
     {
@@ -674,7 +674,7 @@ fn rewritten_mode(path: &Path) -> u32 {
 /// `std::fs::write(path, contents)`, made whole: a new copy beside it (0600, or an existing
 /// file's mode narrowed to the owner's bits) filled, then renamed over it. A failed write leaves
 /// `path` as it was and no copy behind.
-pub(crate) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
+pub fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
     let path = path.as_ref();
     replace_with(path, rewritten_mode(path), |file, tmp| fill(file, tmp, contents.as_ref()))
 }
@@ -683,7 +683,7 @@ pub(crate) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::R
 /// copy's name is the file's and this process's (`.<name>.tmp-<pid>`), the same on every write,
 /// where a random name (`tempfile::NamedTempFile`) is one more path fseventsd keeps per write
 /// (`dead_temps`).
-pub(crate) fn write_durable(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
+pub fn write_durable(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
     let path = path.as_ref();
     replace_with(path, rewritten_mode(path), |file, tmp| {
         fill(file, tmp, contents.as_ref())?;
@@ -697,7 +697,7 @@ pub(crate) fn write_durable(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) 
 
 /// `std::fs::File::create(path)`: made 0600 (an existing file narrowed to the owner's bits on
 /// the open descriptor) before it is cut to nothing and handed back to be written.
-pub(crate) fn create_file(path: impl AsRef<Path>) -> io::Result<File> {
+pub fn create_file(path: impl AsRef<Path>) -> io::Result<File> {
     open_private(path.as_ref(), true)
 }
 
@@ -736,7 +736,7 @@ fn open_private(path: &Path, truncate: bool) -> io::Result<File> {
 /// `std::fs::copy(from, to)`: `to` replaced whole by a new copy of `from`'s bytes with `from`'s
 /// permissions ([`replace_with`]: made 0600 at most, given `from`'s mode before any byte goes
 /// in); the bytes copied. A failed copy leaves `to` as it was and no partial copy behind.
-pub(crate) fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
+pub fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
     let mut source = OpenOptions::new().read(true).mode(0o600).open(from)?;
     let permissions = source.metadata()?.permissions();
     #[cfg(unix)]
@@ -764,7 +764,7 @@ pub(crate) fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u
 }
 
 /// `std::fs::set_permissions(path, permissions)`.
-pub(crate) fn set_permissions(
+pub fn set_permissions(
     path: impl AsRef<Path>,
     permissions: std::fs::Permissions,
 ) -> io::Result<()> {
@@ -785,14 +785,14 @@ pub(crate) fn set_permissions(
 /// it is written. A symlink's own mode is never read (opening it reads its target's), so it
 /// shows no bytes of its own.
 #[cfg(unix)]
-pub(crate) fn symlink(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
+pub fn symlink(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     unix::symlink(original.as_ref(), link.as_ref())
 }
 
 /// `std::fs::write(path, bytes)`, then synced: a copy written aside before a rename puts it in
 /// place. Made 0600 (an existing file narrowed to the owner's bits) before any byte goes in
 /// ([`open_private`]).
-pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
     let mut file = open_private(path, true)?;
     file.write_all(bytes)?;
@@ -800,7 +800,7 @@ pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Syncs the folder `dir` itself (a rename in it is durable once it is synced).
-pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
+pub fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         OpenOptions::new()
@@ -819,7 +819,7 @@ pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
 
 /// Called once a file's temporary copy is written and synced, before it is renamed over the
 /// file: a test may end the process there (`config::seams::on_before_rename`).
-pub(crate) fn before_rename(path: &Path) {
+pub fn before_rename(path: &Path) {
     #[cfg(test)]
     crate::config::seams::before_rename(path);
     let _ = path;
@@ -829,7 +829,7 @@ pub(crate) fn before_rename(path: &Path) {
 /// extension `tmp-<pid>`), synced, then renamed over it, then the folder synced; the folder and
 /// any missing parent are made owner-only first ([`private_dir`]). The chat index's own files
 /// (`cmux_chat_index::write_json_private` writes the same, by path).
-pub(crate) fn write_json_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_json_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
     let dir = path.parent().ok_or_else(|| io::Error::other("no parent folder"))?;
     private_dir(dir)?;
@@ -860,7 +860,7 @@ pub(crate) fn write_json_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// The chat index's own files (its cache, its recorded roots, the chat text): [`write_json_private`]
 /// on every platform, a synced temporary copy renamed over the file (off Unix by path, the home
 /// checked again before each step).
-pub(crate) fn write_index_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_index_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_json_private(path, bytes)
 }
 

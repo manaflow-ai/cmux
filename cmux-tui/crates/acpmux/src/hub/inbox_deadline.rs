@@ -292,7 +292,7 @@ impl Hub {
                         // Reads logs (a lazy inbox) and the journal: off the runtime's threads.
                         let pass = hub.clone();
                         let swept =
-                            tokio::task::spawn_blocking(move || pass.inbox_deadline_sweep());
+                            crate::heap_future::spawn_blocking(move || pass.inbox_deadline_sweep());
                         if let Err(e) = swept.await {
                             tracing::warn!("inbox deadline sweep: {e}");
                         }

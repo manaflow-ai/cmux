@@ -8,7 +8,7 @@ use crate::config::Config;
 /// (detail, fix) for a program that `resolve_program` did not accept.
 /// `workdir` is a folder profile's folder (relative paths start there).
 /// `profile_file` is the folder profile's file when it is one.
-pub(crate) fn problem(
+pub fn problem(
     cfg: &Config,
     id: &str,
     program: &str,

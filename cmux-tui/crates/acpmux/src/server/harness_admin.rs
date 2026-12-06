@@ -97,7 +97,7 @@ pub(super) async fn handle(
         .map_err(|_| RpcError::invalid_params("harness_update_plan.bad_request"))?;
         return if m == method::MUX_HARNESS_UPDATE_PREPARE {
             let hub = hub.clone();
-            tokio::task::spawn_blocking(move || hub.health.prepare_update(&params.cli))
+            crate::heap_future::spawn_blocking(move || hub.health.prepare_update(&params.cli))
                 .await
                 .map_err(joined)?
         } else {
@@ -229,7 +229,7 @@ pub(super) async fn handle(
             .map_err(rpc_error)?;
             if endpoint.is_some() {
                 let cfg = hub.config.read().await.clone();
-                let added = tokio::task::spawn_blocking(move || {
+                let added = crate::heap_future::spawn_blocking(move || {
                     admin::add_endpoint_keyed(
                         &p,
                         &sources,
@@ -264,7 +264,7 @@ pub(super) async fn handle(
                 }
                 None => None,
             };
-            let added = tokio::task::spawn_blocking(move || {
+            let added = crate::heap_future::spawn_blocking(move || {
                 admin::add(&p, &sources, registry.as_ref(), &crate::config::which)
             })
             .await
@@ -281,7 +281,7 @@ pub(super) async fn handle(
             let forget_key = params.get("forgetKey").and_then(Value::as_bool).unwrap_or(false);
             let revision = text("endpointRevision").map(str::to_owned);
             let cfg = hub.config.read().await.clone();
-            let removed = tokio::task::spawn_blocking(move || {
+            let removed = crate::heap_future::spawn_blocking(move || {
                 let forget: &dyn Fn(&_) -> _ = &crate::cli::harness_secret::run_delete;
                 admin::remove_checked(
                     &id,
@@ -306,7 +306,7 @@ pub(super) async fn handle(
                 .ok_or_else(|| RpcError::invalid_params("backup is required"))?
                 .to_owned();
             let restored =
-                tokio::task::spawn_blocking(move || admin::restore(&backup, &sources, &home))
+                crate::heap_future::spawn_blocking(move || admin::restore(&backup, &sources, &home))
                     .await
                     .map_err(joined)?
                     .map_err(rpc_error)?;
@@ -368,7 +368,7 @@ pub(super) async fn handle(
                 .map(|v| zeroize::Zeroizing::new(v.to_owned()))
                 .ok_or_else(|| RpcError::invalid_params("value is required"))?;
             let cfg = hub.config.read().await.clone();
-            let stored = tokio::task::spawn_blocking(move || {
+            let stored = crate::heap_future::spawn_blocking(move || {
                 admin::secret_set(&id, &key, value.as_str(), &cfg, &|cmd| {
                     crate::cli::harness_secret::run_store(cmd)
                 })
@@ -406,7 +406,7 @@ pub(super) async fn handle(
             } else {
                 return Err(RpcError::invalid_params("give icon, data or clear"));
             };
-            let set = tokio::task::spawn_blocking(move || set_icon(&id, change, &sources))
+            let set = crate::heap_future::spawn_blocking(move || set_icon(&id, change, &sources))
                 .await
                 .map_err(joined)?
                 .map_err(rpc_error)?;

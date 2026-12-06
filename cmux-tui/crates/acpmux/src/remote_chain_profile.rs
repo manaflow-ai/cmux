@@ -2,4 +2,4 @@
 //! in Seatbelt (`hub/remote_sandbox.rs`), Linux parses it (`linux_sandbox/rules.rs`).
 
 /// The checked-in Seatbelt profile.
-pub(crate) const PROFILE: &str = include_str!("../sandbox/remote-chain.sb");
+pub(crate) const PROFILE: &str = acpmux_sandbox::PROFILE;

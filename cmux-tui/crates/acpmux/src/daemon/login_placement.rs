@@ -5,7 +5,7 @@ use std::path::Path;
 
 /// Where [`placement`] starts the daemon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Placement {
+pub enum Placement {
     /// Here: this command is in the login session already, or the home is not the person's own
     /// (a test's or a CI runner's temporary home).
     InPlace,
@@ -21,17 +21,17 @@ pub(crate) enum Placement {
 }
 
 /// The reason [`Placement::NoGuiLogin`] names.
-pub(crate) const NO_GUI_LOGIN: &str = "login_session.no_gui_login";
+pub const NO_GUI_LOGIN: &str = "login_session.no_gui_login";
 /// The reason [`Placement::KeyedInPlace`] names.
-pub(crate) const KEYED_IN_PLACE: &str = "login_session.keyed_in_place";
+pub const KEYED_IN_PLACE: &str = "login_session.keyed_in_place";
 /// The reason a start that should have gone to the login session but could not names.
-pub(crate) const START_FAILED: &str = "login_session.start_failed";
+pub const START_FAILED: &str = "login_session.start_failed";
 
 /// The `ACPMUX_HOME` and `ACPMUX_SOCKET` a daemon this command starts is handed, as a detached
 /// child or a login-session job, against `cwd` (this command's folder). Both are absolute: the
 /// daemon changes into its home (launchd starts it in `/`), so a relative one would name
 /// another file there. An empty `ACPMUX_SOCKET` is unset (`config::socket_path`).
-pub(crate) fn daemon_env(
+pub fn daemon_env(
     home: &Path,
     socket: Option<&std::ffi::OsStr>,
     cwd: &Path,
@@ -45,7 +45,7 @@ pub(crate) fn daemon_env(
 
 /// The launchd job label for the daemon of `home`: one per home, however it is spelled (it is
 /// resolved first: `..`, links, a relative path), so one home never gets two jobs.
-pub(crate) fn job_label(home: &Path) -> String {
+pub fn job_label(home: &Path) -> String {
     let home = canonical(home);
     // The path's own bytes on Unix (the only place launchd runs it); any fixed bytes elsewhere.
     #[cfg(unix)]
@@ -56,11 +56,11 @@ pub(crate) fn job_label(home: &Path) -> String {
 }
 
 /// Every daemon job's label starts so: the sweep ([`stale_daemon_labels`]) knows them by it.
-pub(crate) const LABEL_PREFIX: &str = "com.cmux.acpmux.daemon.";
+pub const LABEL_PREFIX: &str = "com.cmux.acpmux.daemon.";
 
 /// The label of a canonical home's bytes: FNV-1a 64, fixed by this code, so a toolchain bump
 /// never gives one home a second label (std's `DefaultHasher` may change between releases).
-pub(crate) fn label_for_bytes(bytes: &[u8]) -> String {
+pub fn label_for_bytes(bytes: &[u8]) -> String {
     let h = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
     });
@@ -69,7 +69,7 @@ pub(crate) fn label_for_bytes(bytes: &[u8]) -> String {
 
 /// The label builds before the FNV one gave `home` (std's `DefaultHasher`), so a start finds
 /// the job such a build left: running, it is the daemon; ended, it is booted out.
-pub(crate) fn legacy_job_label(home: &Path) -> String {
+pub fn legacy_job_label(home: &Path) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     canonical(home).hash(&mut h);
@@ -81,12 +81,12 @@ fn canonical(home: &Path) -> std::path::PathBuf {
 }
 
 /// At most this many stale jobs are looked at per start: each costs two `launchctl` calls.
-pub(crate) const STALE_SWEEP_MAX: usize = 16;
+pub const STALE_SWEEP_MAX: usize = 16;
 
 /// From `launchctl print gui/<uid>`: the daemon jobs listed with no process (pid 0 or `-`),
 /// at most [`STALE_SWEEP_MAX`]. Only candidates: each one's own print decides
 /// ([`stale_job_program`]).
-pub(crate) fn stale_daemon_labels(domain_print: &str) -> Vec<String> {
+pub fn stale_daemon_labels(domain_print: &str) -> Vec<String> {
     let mut lines = domain_print.lines();
     // The `services = {` block only: other blocks name labels too (endpoints, disabled).
     lines.by_ref().find(|l| l.trim() == "services = {");
@@ -106,7 +106,7 @@ pub(crate) fn stale_daemon_labels(domain_print: &str) -> Vec<String> {
 /// not running`) and whose program no longer exists (`exists`), the app copy it ran from
 /// deleted. Such a job never runs again and only sits loaded. None for any other job: one
 /// running, one whose program is there, one whose program cannot be read.
-pub(crate) fn stale_job_program(
+pub fn stale_job_program(
     job_print: &str,
     exists: impl Fn(&Path) -> bool,
 ) -> Option<std::path::PathBuf> {
@@ -124,7 +124,7 @@ pub(crate) fn stale_job_program(
 
 /// What a `launchctl bootstrap` left: the job, or nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Bootstrap {
+pub enum Bootstrap {
     Job,
     Failed,
 }
@@ -132,7 +132,7 @@ pub(crate) enum Bootstrap {
 /// `answered`: the bootstrap's exit (true: it loaded the job), None when it did not answer in
 /// time. One that did not answer may still have loaded the job, so `loaded` (launchd asked
 /// again) decides then: a loaded job is waited for, never raced by a second daemon here.
-pub(crate) fn bootstrap_outcome(
+pub fn bootstrap_outcome(
     answered: Option<bool>,
     loaded: impl FnOnce() -> bool,
 ) -> Bootstrap {
@@ -146,7 +146,7 @@ pub(crate) fn bootstrap_outcome(
 
 /// The one line the starting command prints when the login-session start failed (`error`)
 /// and the daemon starts here instead.
-pub(crate) fn start_failed_warning(error: &str) -> String {
+pub fn start_failed_warning(error: &str) -> String {
     format!(
         "acpmux: {START_FAILED}: the daemon could not start in the login session ({error}), so \
          it starts in this ssh session and its agents cannot read the login keychain (gh, \
@@ -157,7 +157,7 @@ pub(crate) fn start_failed_warning(error: &str) -> String {
 
 /// `daemon status`'s line for `loginSessionEnded` (`hub/views.rs`): None unless the last health
 /// check found this daemon's macOS login ended.
-pub(crate) fn ended_login_line(ended: &serde_json::Value) -> Option<String> {
+pub fn ended_login_line(ended: &serde_json::Value) -> Option<String> {
     let daemon = ended.get("daemonSession")?.as_u64()?;
     let now = match ended.get("loginSession").and_then(serde_json::Value::as_u64) {
         Some(login) => format!("the login now is session {login}"),
@@ -175,7 +175,7 @@ pub(crate) fn ended_login_line(ended: &serde_json::Value) -> Option<String> {
 /// could not read its session), `own_home` whether its home is the person's own (only such
 /// a daemon moves to the login session, so only it is told how). None when there is nothing
 /// to say.
-pub(crate) fn keychain_line(in_login_session: Option<bool>, own_home: bool) -> Option<String> {
+pub fn keychain_line(in_login_session: Option<bool>, own_home: bool) -> Option<String> {
     match in_login_session {
         Some(true) => None,
         Some(false) if !own_home => Some(
@@ -204,7 +204,7 @@ pub(crate) fn keychain_line(in_login_session: Option<bool>, own_home: bool) -> O
 /// None when it could not be read), `own_home` ([`own_home`]), `gui_login` (the user's
 /// `gui/<uid>` launchd domain exists: someone is logged in at the screen), `keyed` (the start
 /// carries a person key).
-pub(crate) fn placement(
+pub fn placement(
     in_login_session: Option<bool>,
     own_home: bool,
     gui_login: bool,
@@ -226,7 +226,7 @@ pub(crate) fn placement(
 /// Whether `home` is the person's own acpmux home (`default`, or a per-build home under it).
 /// Both are resolved first (`..`, links): a home that leads elsewhere is not the person's own.
 /// Either one unreadable: not.
-pub(crate) fn own_home(home: &Path, default: &Path) -> bool {
+pub fn own_home(home: &Path, default: &Path) -> bool {
     match (std::fs::canonicalize(home), std::fs::canonicalize(default)) {
         (Ok(home), Ok(default)) => home.starts_with(default),
         _ => false,
@@ -234,7 +234,7 @@ pub(crate) fn own_home(home: &Path, default: &Path) -> bool {
 }
 
 /// The one line the starting command prints for [`Placement::NoGuiLogin`].
-pub(crate) fn no_gui_login_warning() -> String {
+pub fn no_gui_login_warning() -> String {
     format!(
         "acpmux: {NO_GUI_LOGIN}: no one is logged in at this Mac's screen, so the daemon starts \
          in this ssh session and its agents cannot read the login keychain (gh, codex, claude \
@@ -245,7 +245,7 @@ pub(crate) fn no_gui_login_warning() -> String {
 }
 
 /// The one line the starting command prints for [`Placement::KeyedInPlace`].
-pub(crate) fn keyed_in_place_warning() -> String {
+pub fn keyed_in_place_warning() -> String {
     format!(
         "acpmux: {KEYED_IN_PLACE}: this keyed daemon (the app's restart over ssh) starts in this \
          ssh session: a person key cannot be handed to a login-session job yet, so its agents \
@@ -256,7 +256,7 @@ pub(crate) fn keyed_in_place_warning() -> String {
 
 /// The home of a daemon job from its `launchctl print`: the folder of its plist (`path = `),
 /// which a start writes as `<home>/daemon-login-session.plist`. None for any other plist.
-pub(crate) fn job_home(job_print: &str) -> Option<std::path::PathBuf> {
+pub fn job_home(job_print: &str) -> Option<std::path::PathBuf> {
     let plist = job_print.lines().find_map(|l| l.trim().strip_prefix("path = "))?;
     let plist = Path::new(plist);
     (plist.is_absolute() && plist.file_name()? == "daemon-login-session.plist")

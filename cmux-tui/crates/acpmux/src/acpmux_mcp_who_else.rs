@@ -78,7 +78,7 @@ pub(super) fn params(session: &str, args: &Value) -> Result<Value, String> {
         p.insert("topic".into(), json!(topic));
     }
     if let Some(since) = arg(args, "since") {
-        let ms = crate::cli::who_else::duration_ms(since).map_err(|e| e.to_string())?;
+        let ms = crate::cli::who_else_core::duration_ms(since).map_err(|e| e.to_string())?;
         p.insert("sinceMs".into(), json!(ms));
     }
     Ok(Value::Object(p))
@@ -199,7 +199,7 @@ pub(super) fn brief(answer: &Value) -> Value {
 /// an agent does not read a quiet peer as no one working there. A bounded answer (`brief`) ends
 /// with what it left out, stated, never silently.
 pub(super) fn text(answer: &Value) -> String {
-    let mut out = crate::cli::who_else::text(answer).trim_end().to_owned();
+    let mut out = crate::cli::who_else_core::text(answer).trim_end().to_owned();
     if let Some(o) = answer.get("omitted") {
         let n = |k: &str| o.get(k).and_then(Value::as_u64).unwrap_or(0);
         let (sessions, entries, whole) = (n("sessions"), n("listEntries"), n("charactersOfWhole"));

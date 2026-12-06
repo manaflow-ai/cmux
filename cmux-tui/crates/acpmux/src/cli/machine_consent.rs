@@ -9,7 +9,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-pub(crate) struct Authority {
+pub struct Authority {
     root: PathBuf,
     legacy: PathBuf,
 }
@@ -29,7 +29,7 @@ impl Authority {
     /// The authority kept in `root`, with `legacy` as the daemon's own state: a test's, or a
     /// carrier test's machine (`consent_grant_service.rs`), never the OS account's.
     #[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))] // the carrier tests' gate
-    pub(crate) fn at(root: PathBuf, legacy: PathBuf) -> Self {
+    pub fn at(root: PathBuf, legacy: PathBuf) -> Self {
         Self { root, legacy }
     }
 
@@ -348,7 +348,7 @@ impl Authority {
         crate::config::write_atomic(&self.root.join("refusal.json"), &serde_json::to_vec(&record)?)
     }
 
-    pub(crate) fn lock(&self) -> Result<HeldLock> {
+    pub fn lock(&self) -> Result<HeldLock> {
         let file = crate::config::private_state_rw(&self.root.join("write.lock"))?;
         // Nonblocking avoids stalling the daemon; the local person may retry a racing settings
         // write.
@@ -363,7 +363,7 @@ impl Authority {
 /// `signedInMachinesUser` is left as written. Screen or control the owner's app turned on from
 /// elsewhere (`controlGrantedBy`, `screenGrantedBy`, `consent_grant.rs`) for another account reads
 /// `none`; one granted here is unchanged.
-pub(crate) fn for_account(mut status: Value, account: Option<&str>) -> Value {
+pub fn for_account(mut status: Value, account: Option<&str>) -> Value {
     let sim = crate::machine_record::SIGNED_IN_MACHINES;
     let mine = |user: Option<&Value>| account.is_some() && user.and_then(Value::as_str) == account;
     if let Some(consent) = status.get_mut("consent").and_then(Value::as_object_mut) {
@@ -416,7 +416,7 @@ fn exists(path: &Path) -> Result<bool> {
 }
 
 #[cfg(unix)]
-pub(crate) fn account_home() -> Result<PathBuf> {
+pub fn account_home() -> Result<PathBuf> {
     // The kernel uid, never HOME or a tag's env.
     // SAFETY: geteuid has no preconditions.
     home_of_uid(unsafe { libc::geteuid() })
@@ -424,7 +424,7 @@ pub(crate) fn account_home() -> Result<PathBuf> {
 
 /// The OS account home of `uid`, from the account database.
 #[cfg(unix)]
-pub(super) fn home_of_uid(uid: libc::uid_t) -> Result<PathBuf> {
+pub fn home_of_uid(uid: libc::uid_t) -> Result<PathBuf> {
     use std::ffi::{CStr, OsStr};
     use std::os::unix::ffi::OsStrExt;
     let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
@@ -453,7 +453,7 @@ pub(super) fn home_of_uid(uid: libc::uid_t) -> Result<PathBuf> {
 /// (`SHGetKnownFolderPath(FOLDERID_Profile)`, what `dirs::home_dir` reads on Windows), never
 /// `USERPROFILE` or a tag's env.
 #[cfg(windows)]
-pub(crate) fn account_home() -> Result<PathBuf> {
+pub fn account_home() -> Result<PathBuf> {
     let path = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("OS account home unavailable"))?;
     anyhow::ensure!(path.is_absolute(), "OS account home unavailable");
     Ok(path)

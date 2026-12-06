@@ -305,7 +305,7 @@ impl Hub {
         let codex = family == "codex";
         let start = file.clone();
         let (offset, codex_items) = if crate::adopt::reads_transcript(family) {
-            tokio::task::spawn_blocking(move || transcript_end(&start, codex))
+            crate::heap_future::spawn_blocking(move || transcript_end(&start, codex))
                 .await
                 .map_err(|e| RpcError::internal(e.to_string()))?
         } else {
@@ -532,7 +532,7 @@ impl Hub {
         let homes = self.harness_homes().with_env(&[&env]);
         let others: Vec<_> = meta.chat_store.clone().into_iter().collect();
         let (fam, sid) = (family.to_owned(), id.to_owned());
-        let found = tokio::task::spawn_blocking(move || {
+        let found = crate::heap_future::spawn_blocking(move || {
             crate::adopt::find_any(&fam, &sid, &homes, &others)
                 .map(|(found, store)| (found.file, store.unwrap_or_else(|| homes.of(&fam))))
         })
@@ -558,7 +558,7 @@ impl Hub {
             Err(_) => return Ok(None),
         };
         let (fam, sid) = (family.to_owned(), id.to_owned());
-        tokio::task::spawn_blocking(move || crate::adopt_live::live_use(&fam, &sid, &root))
+        crate::heap_future::spawn_blocking(move || crate::adopt_live::live_use(&fam, &sid, &root))
             .await
             .map_err(|e| RpcError::internal(e.to_string()))
     }

@@ -1684,7 +1684,7 @@ async fn forward_moved(
     // it ran or queued here and moved with the chat, so it is acked, never posted again.
     let (ledger_hub, ledger_session, id) = (hub.clone(), session.clone(), prompt_id.to_owned());
     let known =
-        tokio::task::spawn_blocking(move || ledger_hub.knows_prompt(&ledger_session, &id, true));
+        crate::heap_future::spawn_blocking(move || ledger_hub.knows_prompt(&ledger_session, &id, true));
     if known.await.unwrap_or(false) {
         return Some(Ack::delivered(
             prompt_id,

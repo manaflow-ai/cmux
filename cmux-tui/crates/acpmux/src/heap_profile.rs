@@ -52,7 +52,7 @@ pub fn request(params: &serde_json::Value) -> serde_json::Value {
 /// `_acpmux/heap_profile` for the server: [`request`] off the runtime's threads, as symbolizing
 /// the sampled stacks reads the binary's debug info.
 pub async fn serve(params: serde_json::Value) -> Result<serde_json::Value, crate::rpc::RpcError> {
-    tokio::task::spawn_blocking(move || request(&params))
+    crate::heap_future::spawn_blocking(move || request(&params))
         .await
         .map_err(|e| crate::rpc::RpcError::internal(e.to_string()))
 }

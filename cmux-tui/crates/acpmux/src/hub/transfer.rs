@@ -338,7 +338,7 @@ impl Hub {
         // into the same linked worktree reads the same record back, so its folder can still be
         // recreated if it goes. A read that is inconclusive keeps the bundle's record only for
         // the folder it names.
-        let read = tokio::task::spawn_blocking({
+        let read = crate::heap_future::spawn_blocking({
             let cwd = meta.cwd.clone();
             move || {
                 super::worktree_care::revive::origin_of(

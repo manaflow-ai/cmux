@@ -629,7 +629,7 @@ impl Hub {
             let family = family.clone();
             let env = env.clone();
             let home = home.clone();
-            let changed = tokio::task::spawn_blocking(move || {
+            let changed = crate::heap_future::spawn_blocking(move || {
                 credential_file_changed(&family, &env, home.as_deref(), after)
             })
             .await
@@ -701,7 +701,7 @@ impl Hub {
                 profile.env.insert(var.to_owned(), home.display().to_string());
             }
             let id = harness.clone();
-            let check = tokio::task::spawn_blocking(move || match cwd.as_deref() {
+            let check = crate::heap_future::spawn_blocking(move || match cwd.as_deref() {
                 Some(cwd) => {
                     crate::harness_health::fresh_auth_in(&id, &profile, notes.as_ref(), Some(cwd))
                 }

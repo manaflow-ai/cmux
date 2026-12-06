@@ -55,7 +55,7 @@ impl Hub {
         }
         let (hub, original, prompt_id) = (self.clone(), source.clone(), prompt.to_owned());
         let mut boundary =
-            tokio::task::spawn_blocking(move || hub.prompt_boundary(&original, &prompt_id))
+            crate::heap_future::spawn_blocking(move || hub.prompt_boundary(&original, &prompt_id))
                 .await
                 .map_err(|e| RpcError::internal(e.to_string()))??;
         boundary.request_id = request.to_owned();

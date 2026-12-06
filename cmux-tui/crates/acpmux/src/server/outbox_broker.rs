@@ -83,7 +83,7 @@ async fn listed(relay: &send_relay::SendRelay, cache: std::path::PathBuf, target
                 .map_or(p.clone(), |n| n.to_string_lossy().into_owned())
         },
     );
-    let found = tokio::task::spawn_blocking(move || {
+    let found = crate::heap_future::spawn_blocking(move || {
         send_relay::lookup(&target, &cache, &source, crate::store::now_ms(), || {
             send_relay::relay_ls(&relay, Some(tokio::time::Instant::now() + LIST_DEADLINE))
         })
@@ -126,7 +126,7 @@ pub(super) async fn hand_over(hub: &Arc<Hub>, d: &Delivery) -> Broker {
     }
     let from = RelayMetadata::new(sender(hub, d), None, None);
     let target = d.target.clone();
-    let ran = tokio::task::spawn_blocking(move || {
+    let ran = crate::heap_future::spawn_blocking(move || {
         let deadline = Some(tokio::time::Instant::now() + SEND_DEADLINE);
         let done = send_relay::relay_with_deadline(&relay, &target, &text, &from, true, deadline);
         if let Ok(done) = &done {

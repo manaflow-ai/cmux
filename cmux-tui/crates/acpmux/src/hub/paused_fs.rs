@@ -58,7 +58,7 @@ impl Hub {
         };
         let (machine, root, resumes) =
             (machine.to_owned(), root.to_path_buf(), self.resume_count());
-        tokio::task::spawn_blocking(move || fs.pause(&machine, &root, resumer, resumes))
+        crate::heap_future::spawn_blocking(move || fs.pause(&machine, &root, resumer, resumes))
             .await
             .map_err(std::io::Error::other)?
     }
@@ -67,7 +67,7 @@ impl Hub {
     pub async fn machine_resumed_fs(&self, machine: &str) -> std::io::Result<Option<FlushReport>> {
         let Some(fs) = self.paused_fs.clone() else { return Ok(None) };
         let machine = machine.to_owned();
-        tokio::task::spawn_blocking(move || fs.resumed(&machine))
+        crate::heap_future::spawn_blocking(move || fs.resumed(&machine))
             .await
             .map_err(std::io::Error::other)?
     }
@@ -82,7 +82,7 @@ impl Hub {
     ) -> std::io::Result<Routed<crate::write_journal::browse::ListOutcome>> {
         let Some(fs) = self.paused_fs.clone() else { return Ok(Routed::NotPaused) };
         let (machine, dir, resumes) = (machine.to_owned(), dir.to_path_buf(), self.resume_count());
-        tokio::task::spawn_blocking(move || fs.list_dir(&machine, &dir, resumes))
+        crate::heap_future::spawn_blocking(move || fs.list_dir(&machine, &dir, resumes))
             .await
             .map_err(std::io::Error::other)?
     }
@@ -98,7 +98,7 @@ impl Hub {
         let Some(fs) = self.paused_fs.clone() else { return Ok(Routed::NotPaused) };
         let (machine, root, query, resumes) =
             (machine.to_owned(), root.to_path_buf(), query.to_owned(), self.resume_count());
-        tokio::task::spawn_blocking(move || fs.search(&machine, &root, &query, max_hits, resumes))
+        crate::heap_future::spawn_blocking(move || fs.search(&machine, &root, &query, max_hits, resumes))
             .await
             .map_err(std::io::Error::other)?
     }
@@ -113,7 +113,7 @@ impl Hub {
         let Some(fs) = self.paused_fs.clone() else { return Ok(Routed::NotPaused) };
         let (machine, path, resumes) =
             (machine.to_owned(), path.to_path_buf(), self.resume_count());
-        tokio::task::spawn_blocking(move || fs.open(&machine, &path, resumes))
+        crate::heap_future::spawn_blocking(move || fs.open(&machine, &path, resumes))
             .await
             .map_err(std::io::Error::other)?
             .map_err(std::io::Error::other)
@@ -128,7 +128,7 @@ impl Hub {
         let Some(fs) = self.paused_fs.clone() else { return Ok(Routed::NotPaused) };
         let (machine, root, resumes) =
             (machine.to_owned(), root.to_path_buf(), self.resume_count());
-        tokio::task::spawn_blocking(move || fs.diff(&machine, &root, resumes))
+        crate::heap_future::spawn_blocking(move || fs.diff(&machine, &root, resumes))
             .await
             .map_err(std::io::Error::other)?
     }
@@ -181,7 +181,7 @@ impl Hub {
     ) -> Result<Option<String>, RpcError> {
         let Some((fs, machine)) = self.fs_machine(session) else { return Ok(None) };
         let (m, p, resumes) = (machine.clone(), path.to_path_buf(), self.resume_count());
-        let routed = tokio::task::spawn_blocking(move || fs.read(&m, &p, resumes))
+        let routed = crate::heap_future::spawn_blocking(move || fs.read(&m, &p, resumes))
             .await
             .map_err(|e| io_rpc("read", e))?
             .map_err(|e| io_rpc(&format!("read {}", path.display()), e))?;
@@ -208,7 +208,7 @@ impl Hub {
         let Some((fs, machine)) = self.fs_machine(session) else { return Ok(false) };
         let (m, p, c) = (machine.clone(), path.to_path_buf(), content.to_owned());
         let (resumes, at) = (self.resume_count(), crate::store::now_ms());
-        let routed = tokio::task::spawn_blocking(move || fs.write(&m, &p, &c, resumes, at))
+        let routed = crate::heap_future::spawn_blocking(move || fs.write(&m, &p, &c, resumes, at))
             .await
             .map_err(|e| io_rpc("write", e))?
             .map_err(|e| io_rpc(&format!("write {}", path.display()), e))?;

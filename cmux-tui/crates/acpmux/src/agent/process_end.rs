@@ -29,7 +29,7 @@ impl Drop for KillGroupOnDrop {
 #[cfg(unix)]
 pub(super) async fn under_unreaped(child: Option<&Child>) -> Vec<crate::agent_host::tree::Started> {
     let Some(pid) = child.and_then(Child::id) else { return Vec::new() };
-    tokio::task::spawn_blocking(move || crate::agent_host::tree::descendants(&[pid]))
+    crate::heap_future::spawn_blocking(move || crate::agent_host::tree::descendants(&[pid]))
         .await
         .unwrap_or_default()
 }
@@ -42,7 +42,7 @@ pub(super) async fn end_still_running(procs: Vec<crate::agent_host::tree::Starte
         return;
     }
     let _ =
-        tokio::task::spawn_blocking(move || crate::agent_host::tree::kill_still_running(&procs))
+        crate::heap_future::spawn_blocking(move || crate::agent_host::tree::kill_still_running(&procs))
             .await;
 }
 

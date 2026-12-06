@@ -188,7 +188,7 @@ pub(super) async fn turn_checkpoint(session: &Session, turn_id: &str) -> Map<Str
     }
     let cwd = session.meta.lock().unwrap_or_else(|e| e.into_inner()).cwd.clone();
     let (id, turn) = (session.id.clone(), turn_id.to_owned());
-    let run = tokio::task::spawn_blocking(move || take_blocking(&cwd, &id, &turn));
+    let run = crate::heap_future::spawn_blocking(move || take_blocking(&cwd, &id, &turn));
     match tokio::time::timeout(LIMIT, run).await {
         Ok(Ok(taken)) => field(Some(&taken)),
         Ok(Err(_)) => field(Some(&Taken::Skipped)),
