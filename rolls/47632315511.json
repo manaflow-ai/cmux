@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47632315511",
+  "recorded_at": "2026-12-06T09:36:26Z",
+  "reason": "cmux-tui 6ba80968c4c3 changes the image's cmux-tui (pinned 3f1555d4e439)",
+  "dry_run": false,
+  "cmux_tui": "6ba80968c4c3f289fb015503def0c9aef4c358a7",
+  "fixes": [
+    {
+      "sha": "bdf865b4ccc3f00223d3a7eb8d80fb7550cd2e1f",
+      "mergedAt": "2026-12-06T06:41:43Z",
+      "subject": "cmux-process: output_within and status_within, the bounded child call (#75391)"
+    },
+    {
+      "sha": "f9c6a9b1bfb37492a56cf199134421b0e11f5428",
+      "mergedAt": "2026-12-05T22:17:17-08:00",
+      "subject": "cmux-tui-hooks: wire only the Claude and Gemini hook events cmux reads (#74327)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T09:36:26Z",
+    "snapshot_id": "sh-9dc64b969d454b15b90a69d837e92dad",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47632315511): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3a4148196d168154c6083963d066d0b9d4084cc1",
+    "image": "cloud-native-auto-6ba80968-47632315511-1",
+    "revision": "ci-47632315511-1",
+    "at": "2026-12-06T09:36:26Z"
+  },
+  "rolled_back": false
+}
