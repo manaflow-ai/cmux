@@ -181,9 +181,12 @@ struct PageFactory {
         var returnFromModelSignIn: [String: @MainActor () -> Void] = [:]
         let opened: AppServices.ModelSignInOpened = { owner, back in returnFromModelSignIn.updateValue(back, forKey: owner)?() }
         let anchor: @MainActor () -> NSView? = { [weak native] in native?.anchor() }
+        // The host's lookup starts the daemon; when it does not answer (no host of that kind, a lookup that
+        // failed) the card still asks this build's own acpmux, as the Agents card's reads do.
         let modelEnvironment: @MainActor () async -> AcpmuxEnvironment? = { [weak services] in
-            guard let host = services?.agentTabs.host as? AcpmuxHost else { return nil }
-            return try? await host.readyEnvironment()
+            guard let services else { return nil }
+            if let host = services.agentTabs.host as? AcpmuxHost, let ready = try? await host.readyEnvironment() { return ready }
+            return QuitAgents.environment(services)
         }
         provider.loadSignInAccounts = { await harnesses.loadSignInAccounts(ready: modelEnvironment) }
         let models = SettingsModels.live(environment: modelEnvironment,

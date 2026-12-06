@@ -147,6 +147,7 @@ import { useSendAfterCheckout } from "./sendAfterCheckout";
 import { composerPlace } from "./composerPlace.experiment";
 import { useSessionCommands } from "./newtab/useSessionCommands";
 import { shownTemplate } from "./newtab/templates";
+import { dismissNewTabBoot, markDocumentBecameChat } from "./newtab/bootHandoff";
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
 import { PendingPaneDraw } from "./paneSnapshotLane";
@@ -8319,6 +8320,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const adoptSession = useCallback(
     (adoption: SessionAdoption) => {
+      markDocumentBecameChat();
+      dismissNewTabBoot();
       // The tail the host sent with the event: the switch draws it with no round trip.
       keepAdoptedTail(adoption);
       directClient.current?.bindToSession(adoption.sessionId);
@@ -10168,6 +10171,22 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (newTabStartPage === newTabGeneration ||
       ((sessionSelection?.state === "pending" || !snapshot.sessionId) && snapshot.rows.length === 0)) &&
     (handshaken || hostError === undefined);
+  // If `#nt-boot` was shown at parse time but this page ended up rendering a chat, host error,
+  // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it
+  // never covers `#root`.
+  useLayoutEffect(() => {
+    if (!showsWhatItIs) return;
+    const rendersMinimalNewTab =
+      showNewTab &&
+      !harnessesOpen &&
+      !contextOpen &&
+      newTab !== undefined &&
+      !newTab.history &&
+      !newTab.app &&
+      !newTab.clock &&
+      shownTemplate(newTab) !== "classic";
+    if (!rendersMinimalNewTab) dismissNewTabBoot();
+  }, [showsWhatItIs, showNewTab, newTab, harnessesOpen, contextOpen]);
   // The extension picked to draw over the composer (`tabs.newTabApp`), until it could not show.
   const newTabApp = showNewTab ? pickedNewTabApp(newTab, newTabAppGone, newTabAdoptions) : undefined;
   /// The chat view (header, transcript, dock, composer) shows: no page or screen stands in.
