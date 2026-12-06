@@ -1,6 +1,6 @@
 // cmux-web-test-timeout: 300
 // Opening a Session Info list costs the same at any length (Leo, 2026-11-06: "If I open up this 5,427
-// finished, it'll lag. And there's probably more places like that where shit will lag if I open things
+// finished, it'll lag. And there's probably more places like that where stuff will lag if I open things
 // up"). Each expandable list (test/browser/session-info-expand.harness.tsx) at N = 10, 100 and 5000:
 // the press's frame draws only the rows the panel can show and a few past them, never all N, and the
 // list takes its whole height at once (the rest's room is held). Prints the press-to-paint ms

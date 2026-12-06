@@ -54,6 +54,8 @@ struct ChatRow: Equatable, Identifiable, Sendable {
         /// An acpmux "who else is working on these files" call (`toolCallID`) as its card
         /// (`WhoElseCard`), in place of the tool row.
         case whoElse(String, WhoElseCall)
+        /// A note acpmux wrote where it happened (``AgentNotice``): an icon and its words, one quiet line.
+        case notice(AgentNotice)
         /// A subagent transcript's first row: "Subagent of <its parent>".
         case subagentOf(String)
         /// A subagent transcript's last row: its state, or the Mac being offline.
@@ -304,6 +306,8 @@ final class ChatTranscriptBuilder {
                                     ?? .prompt(text: prompt, attachments: turn.attachments, at: turn.promptAt, isLast: chat && context.isLast),
                                 gap: gap))
         }
+        // Notes written before the prompt (a policy the harness can't keep) sit above it.
+        for notice in turn.leadNotices { add("n-\(notice.id)", .notice(notice), gap: context.isFirst ? 8 : nil) }
         if !promptFolds { addPrompt() }
         // A turn's rows as the source keeps them (a subagent's long transcript, `SubagentRowsMemo`),
         // else grouped here.
@@ -390,6 +394,10 @@ final class ChatTranscriptBuilder {
             case .steer(var message):
                 message.incoming = message.incoming.map { Self.toned($0, context.senderTones) }
                 add(row.id, .steer(message))
+            case .notice(let notice):
+                // A compaction still running in the running turn is its live line's words, not a row
+                // (the Mac's `Thinking.tsx` folds it into the line).
+                if !(running && notice.isRunningCompaction) { add(row.id, .notice(notice)) }
             }
         }
         if folds {
@@ -420,8 +428,9 @@ final class ChatTranscriptBuilder {
             rowsMade += rows.count - reused
             return (rows, waits)
         }
-        if running, turnRows.needsWorkingIndicator, !context.askOpen {
-            add("w-\(turnID)", .working(label: context.startLabel ?? turn.retry?.label ?? "Working", since: turn.startedAt))
+        let compacting = running ? turn.liveCompaction.map(AgentNotice.runningText) : nil
+        if running, turnRows.needsWorkingIndicator || compacting != nil, !context.askOpen {
+            add("w-\(turnID)", .working(label: context.startLabel ?? compacting ?? turn.retry?.label ?? "Working", since: turn.startedAt))
         }
         if !running {
             switch diffs.changeSet(for: turn) {
@@ -455,6 +464,15 @@ final class ChatTranscriptBuilder {
             if said || ran { add("a-\(turnID)", .actions(turn, isLast: context.isLast), gap: actionsGap) }
         case .running:
             break
+        }
+        // Notes after the turn's end (an idle chat's compaction, a host's line) sit under its
+        // footer; a compaction still running there is the live line, its words and its time.
+        for notice in turn.trailNotices {
+            if case .compaction(let compaction) = notice.kind, compaction.state == .running {
+                add("wn-\(notice.id)", .working(label: AgentNotice.runningText(compaction), since: notice.at))
+            } else {
+                add("n-\(notice.id)", .notice(notice))
+            }
         }
         rowsMade += rows.count - reused
         return (rows, waits)

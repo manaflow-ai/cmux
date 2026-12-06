@@ -225,7 +225,7 @@ public final class ScreenSession {
     /// The clock both notice waits run on; tests give it one they control.
     @ObservationIgnored public var noticeClock: any Clock<Duration> = ContinuousClock()
     /// Whether the connecting card says anything yet (Leo, 2026-11-14: "i also want all our
-    /// connectivity stuff to shut the f*** up"): a reconnect only past ``reconnectNoticeDelay``,
+    /// connectivity stuff to be quiet"): a reconnect only past ``reconnectNoticeDelay``,
     /// a first connect only past ``connectNoticeDelay``. Under them the view draws no card, over
     /// the last frame on a reconnect. A failure is its own phase and is never held.
     public var connectingNoticeShown: Bool {

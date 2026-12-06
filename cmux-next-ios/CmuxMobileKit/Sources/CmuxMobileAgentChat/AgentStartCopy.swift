@@ -13,7 +13,8 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.waiting \(mac)", bundle: .module)
     }
 
-    /// A message that came back because its folder isn't trusted for agents on the Mac.
+    /// A message that came back because its folder isn't trusted for agents (the person chose
+    /// Not Now, or the Mac refused the trust answer).
     public static func notTrusted(_ folder: String) -> String {
         String(localized: "mobile.agentChat.start.notTrusted \(folder)", bundle: .module)
     }
@@ -24,11 +25,29 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.notTrustedWorkspaceFolder", bundle: .module)
     }
 
+    /// A message that came back because the person marked its folder Don't Trust: the phone asks
+    /// no trust question over that answer; it changes on the Mac.
+    public static func markedUntrusted(_ folder: String) -> String {
+        String(localized: "mobile.agentChat.start.markedUntrusted \(folder)", bundle: .module)
+    }
+
+    /// ``markedUntrusted(_:)`` for the workspace's own agent-home folder (see
+    /// ``notTrustedWorkspaceFolder``): never the id.
+    public static var markedUntrustedWorkspaceFolder: String {
+        String(localized: "mobile.agentChat.start.markedUntrustedWorkspaceFolder", bundle: .module)
+    }
+
     /// The Mac's own question before a chat starts in the home folder itself.
     public static var homeTitle: String { String(localized: "mobile.agentChat.start.homeTitle", bundle: .module) }
     public static var homeBody: String { String(localized: "mobile.agentChat.start.homeBody", bundle: .module) }
     public static var useHome: String { String(localized: "mobile.agentChat.start.useHome", bundle: .module) }
     public static var dontStart: String { String(localized: "mobile.agentChat.start.dontStart", bundle: .module) }
+    /// The Mac's own folder trust question before an agent starts in a folder nobody trusted yet,
+    /// answered here as on the Mac (T45: the phone answers it itself, no trip to the Mac).
+    public static var trustTitle: String { String(localized: "mobile.agentChat.start.trustTitle", bundle: .module) }
+    public static var trustBody: String { String(localized: "mobile.agentChat.start.trustBody", bundle: .module) }
+    public static var trustFolder: String { String(localized: "mobile.agentChat.start.trustFolder", bundle: .module) }
+    public static var notNow: String { String(localized: "mobile.agentChat.start.notNow", bundle: .module) }
     /// A message that came back because the person chose not to start in the home folder.
     public static var homeDeclined: String { String(localized: "mobile.agentChat.start.homeDeclined", bundle: .module) }
 

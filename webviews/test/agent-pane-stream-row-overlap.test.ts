@@ -198,7 +198,7 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
   }
 
   /// A turn another agent's message opens, as a coordinator's chat gets them one after another
-  /// (Leo, 2026-11-18: "not sure if we've fixed this doubled up looking ass text fixed yet"): the
+  /// (Leo, 2026-11-18: "not sure if we've fixed this doubled up looking bad text fixed yet"): the
   /// message's line, a think, then a reply of a few lines, under the last turn's finished reply.
   async function messageTurn(id: string) {
     status = "running";

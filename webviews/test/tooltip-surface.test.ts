@@ -321,7 +321,7 @@ await requireBrowserLane("tooltip-surface.test.ts", async () => {
   // Lawrence 2026-11-20: one tooltip everywhere, on the composer's "Select effort ⌃⇧M". The page's
   // tooltip has the native one's shape (TooltipMetrics.swift): regular text at the detail size, one
   // height with or without keys, the keys as plain glyphs (ui/KeyHint, no plate; Leo 2026-11-22: "a
-  // bullshit looking fucking command icon") ending at the inline padding, below its control.
+  // nonsense looking command icon") ending at the inline padding, below its control.
   test("the tooltip's shape is TooltipMetrics.swift's: regular text, plain keys at the end, one height, below its control", async () => {
     const swift = fs.readFileSync(
       path.resolve(
