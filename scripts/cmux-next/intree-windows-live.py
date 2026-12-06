@@ -493,11 +493,16 @@ try:
                 subprocess.run([opts.ax, str(app.pid), "dump"], stdout=f, stderr=subprocess.STDOUT, timeout=120)
 
         seen["trusted"] = subprocess.run([opts.ax, str(app.pid), "trusted"], capture_output=True, text=True).stdout.strip()
-        seen["new_tab"] = rpc("debug.key", {"key": "t", "modifiers": ["command"]})
-        seen["location"] = rpc("action.run", {"action": "focusLocation"})
+        # A blank tab of its own (Cmd-T's New Tab page holds typed keys for its own field), then its address bar.
+        opened = rpc("action.run", {"action": "openBrowser.chromium", "args": {"url": "about:blank"}, "focus": True}) or {}
+        seen["blank_tab"] = (opened.get("created") or [None])[0] if isinstance(opened.get("created"), list) else opened
+        wait(lambda: js("location.href") == "about:blank", 10)
+        seen["location"] = (rpc("action.run", {"action": "focusLocation"}) or {}).get("ran")
+        wait(lambda: "Text" in str(focus().get("first_responder")), 5)
+        seen["responder"] = focus().get("first_responder")
         for c in f"chrome-extension://{extension}/popup/index.html#/login":
             rpc("debug.key", {"key": c})
-        seen["go"] = rpc("debug.key", {"key": "return"})
+        seen["go"] = (rpc("debug.key", {"key": "return"}) or {}).get("trace")
         seen["login_shown"] = bool(wait(lambda: ax("has", "Email"), 30))
         dump("1-login")
         # The region picker ("bitwarden.com"), then Self-hosted, then the server URL.
@@ -517,7 +522,7 @@ try:
         ax("set", "", "Master password", value=account["password"], name="password")
         ax("click", "Master password", "Log in with master password", name="submit")
         # Signed in: the master password field is gone (the vault, or a page after it, shows).
-        seen["signed_in"] = bool(wait(lambda: not ax("has", "Master password") and not ax("has", "Log in with master password"), 60))
+        seen["signed_in"] = seen["login_shown"] and seen["password_shown"] and bool(wait(lambda: not ax("has", "Master password") and not ax("has", "Log in with master password"), 60))
         dump("5-after")
         return seen
 
