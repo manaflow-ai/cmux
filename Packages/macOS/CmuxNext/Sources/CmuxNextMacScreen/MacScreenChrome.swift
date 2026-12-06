@@ -68,6 +68,25 @@ final class MacScreenChromeActions {
     var requestScope: (SessionScope) -> Void = { _ in }
     /// A device hub tab: stop waiting for the host.
     var cancelRequest: () -> Void = {}
+    var openGrant: (MacScreenGrantRoute) -> Void = { _ in }
+}
+
+struct MacScreenGrantRoute: Equatable {
+    let daemonID: String
+    let grant: HubScreenShare.Grant
+
+    static func reported(by platform: DevicePlatform?, screenShare: HubScreenShare?) -> Self? {
+        guard platform == .macos, screenShare?.state == .needsGrant,
+              let daemonID = screenShare?.daemonId, !daemonID.isEmpty,
+              let grant = MacScreenHomeView.firstMacGrant(screenShare) else { return nil }
+        return Self(daemonID: daemonID, grant: grant)
+    }
+}
+
+struct MacScreenHostReadiness: Equatable {
+    var title: String
+    var detail: String?
+    var grantRoute: MacScreenGrantRoute?
 }
 
 /// The card shown over the screen, if any.
@@ -80,6 +99,7 @@ enum MacScreenCard: Equatable {
     case ended
     /// A device hub tab before a session: Connect with View Only or Full Control.
     case hubConnect
+    case hubReadiness(MacScreenHostReadiness)
     /// The request is out, or approved and the ticket is coming.
     case hubRequesting(SessionScope)
     /// The host's person decides.
@@ -196,7 +216,12 @@ extension MacScreenPaneModel {
         case .unsupported: return .unsupported
         case .open: break
         }
-        if let hub, let card = Self.hubCard(hub.phase, access: hub.accessToHost) { return card }
+        if let hub {
+            if !hub.phase.isPending, hub.phase.sessionID == nil, let readiness = hub.hostReadiness {
+                return .hubReadiness(readiness)
+            }
+            if let card = Self.hubCard(hub.phase, access: hub.accessToHost) { return card }
+        }
         guard let session else { return .unsupported }
         switch session.phase {
         case .connecting: return Self.connectingCard(isReconnecting: session.isReconnecting, everConnected: everConnected)
