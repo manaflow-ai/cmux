@@ -167,6 +167,7 @@ pub mod github_rest_op;
 #[cfg(unix)]
 pub mod github_session_env;
 pub mod god_fixture;
+pub mod hook_providers;
 pub mod hypervisor;
 pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.

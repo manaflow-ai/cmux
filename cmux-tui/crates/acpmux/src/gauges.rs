@@ -106,6 +106,7 @@ impl Gauges {
             "workerLag": worker_lag().status(),
             "carrier": carrier::global().status(),
             "hookAnswers": hook_answers().status(),
+            "hookProviders": hook_providers().status(),
             "promptLegs": prompt_legs().status(),
         })
     }
@@ -499,6 +500,43 @@ impl HookAnswers {
         let mut status = self.latency.status();
         if let Some(fields) = status.as_object_mut() {
             fields.insert("misses".into(), json!(self.misses()));
+        }
+        status
+    }
+}
+
+/// `gauges.hookProviders`: the callbacks the daemon relays to the person's registered hook
+/// providers (`hook_providers.rs`): each answer's wall time, and `failures`, the calls whose
+/// provider could not be reached, answered late or answered with an error (each then answered
+/// as the provider's `on_error` says).
+pub fn hook_providers() -> &'static HookProviders {
+    static PROVIDERS: OnceLock<HookProviders> = OnceLock::new();
+    PROVIDERS.get_or_init(HookProviders::default)
+}
+
+#[derive(Default)]
+pub struct HookProviders {
+    latency: Latencies,
+    failures: AtomicU64,
+}
+
+impl HookProviders {
+    pub fn answered(&self, took: Duration) {
+        self.latency.record(took);
+    }
+
+    pub fn failed(&self) {
+        self.failures.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn failures(&self) -> u64 {
+        self.failures.load(Ordering::Relaxed)
+    }
+
+    fn status(&self) -> Value {
+        let mut status = self.latency.status();
+        if let Some(fields) = status.as_object_mut() {
+            fields.insert("failures".into(), json!(self.failures()));
         }
         status
     }

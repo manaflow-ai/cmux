@@ -978,6 +978,8 @@ struct Spawned {
     /// Its command line carries the repository hook (`codex_repo_gate::in_args`).
     repo_gated: bool,
     plugin_hook_home: Option<std::path::PathBuf>,
+    /// The harness's own env, for the person's hook providers' headers (`hook_providers.rs`).
+    hook_env: Vec<(String, String)>,
     local_launch_key: Option<Arc<str>>,
     #[cfg(windows)]
     job: Option<crate::job::Job>,
@@ -1096,6 +1098,7 @@ impl Spawned {
             run_class: std::sync::OnceLock::from(run_class),
             repo_gated,
             plugin_hook_home,
+            hook_env: env,
             local_launch_key,
             #[cfg(windows)]
             job,
@@ -1122,6 +1125,7 @@ impl Spawned {
             run_class: std::sync::OnceLock::new(),
             repo_gated: false,
             plugin_hook_home: None,
+            hook_env: Vec::new(),
             local_launch_key: None,
             #[cfg(windows)]
             job: None,
@@ -1244,6 +1248,7 @@ impl ChildAgent {
             run_class,
             repo_gated,
             plugin_hook_home,
+            hook_env,
             local_launch_key,
             #[cfg(windows)]
             job,
@@ -1254,6 +1259,9 @@ impl ChildAgent {
         } = spawned;
         if let (Some(translator), Some(home)) = (&translator, plugin_hook_home) {
             let _ = translator.plugin_hook_home.set(home);
+        }
+        if let Some(translator) = &translator {
+            let _ = translator.hook_env.set(hook_env);
         }
 
         let (stdin_tx, stdin_rx) = mpsc::channel::<(String, Option<Fence>)>(256);
