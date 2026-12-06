@@ -245,8 +245,8 @@ const CASES: Case[] = [
     query: "sonnet 5.5 fast",
     harness: /^claude$/,
     model: /^claude-sonnet-5-5$/,
-    effort: null,
-    why: "Claude Code's own Sonnet 5.5 leads; the catalog lists no Fast for it, so none lands",
+    effort: "medium",
+    why: "Claude Code's own Sonnet 5.5 leads; the catalog lists no Fast for it, so none lands; the chat's level carries (its default, Medium)",
   },
   {
     query: "gpt 6.2 sol medium fast",
@@ -268,8 +268,16 @@ const CASES: Case[] = [
     effort: null,
     why: "harness word picks that harness",
   },
-  { query: "claude opus", harness: /^claude$/, model: /^claude-opus-5-5$/, effort: null, why: "harness and model" },
-  { query: "pi opus 5.5", harness: /^pi$/, model: /claude-opus-5-5$/, effort: null, why: "router named by its harness" },
+  // Not "claude opus": the chat already runs Claude Code's Opus 5.5, so Return on it changes nothing.
+  {
+    query: "claude sonnet",
+    harness: /^claude$/,
+    model: /^claude-sonnet-5-5$/,
+    effort: "medium",
+    why: "harness and model; the chat's level carries",
+  },
+  // Pi serves Opus 5.5 under several ids (direct and through other routes): any of them.
+  { query: "pi opus 5.5", harness: /^pi$/, model: /claude-opus-5[.-]5$/, effort: null, why: "router named by its harness" },
   // A level the model does not list: listed at its nearest level rather than an empty list.
   {
     query: "opus 4.5 max",
