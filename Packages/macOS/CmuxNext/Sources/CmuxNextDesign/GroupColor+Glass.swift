@@ -7,7 +7,8 @@ public import CmuxTheme
 /// this type: a layer-backed row or tab paints a `CAGradientLayer` (``paint(_:color:alpha:top:)``), a list drawn in
 /// `draw(_:)` fills a path (``draw(color:alpha:in:radius:flipped:)``), and both take their stops, strength and states
 /// from here. tests/test_glass_tint_one_source.py refuses a source that builds the wash itself.
-public enum GlassTint {
+public struct GlassTint {
+    public init() {}
     /// The wash's opacity at rest; hover, a soft selection and a selection step it up (``alpha(selected:softSelected:hovered:dim:)``).
     nonisolated public static let restAlpha: CGFloat = 0.16
 
