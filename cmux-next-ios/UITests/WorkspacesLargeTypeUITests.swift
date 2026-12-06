@@ -144,8 +144,8 @@ final class WorkspacesLargeTypeUITests: XCTestCase {
                 }
                 // A word is whole when one line, in any of its readings, holds it: a word split across
                 // two lines is in no line's reading.
-                let read = lines.flatMap { $0 }.map { $0.lowercased().replacingOccurrences(of: " ", with: "") }
-                let broken = Self.wrapWords(title).filter { word in !read.contains { $0.contains(word.lowercased()) } }
+                let read = lines.flatMap { $0 }.map { Self.latin($0).replacingOccurrences(of: " ", with: "") }
+                let broken = Self.wrapWords(title).filter { word in !read.contains { $0.contains(Self.latin(word)) } }
                 attachImage(crop, "\(name)-row-\(title.replacingOccurrences(of: ".", with: "_"))")
                 if !broken.isEmpty {
                     XCTFail("\(name): \"\(title)\" is split inside \(broken); its row reads \(lines.compactMap(\.first))")
@@ -238,8 +238,19 @@ final class WorkspacesLargeTypeUITests: XCTestCase {
         return UIImage(cgImage: try XCTUnwrap(cg.cropping(to: pixels)), scale: image.scale, orientation: .up)
     }
 
+    /// Vision reads SF's semibold "cmux" as the Cyrillic "стих" (iOS 27.2, with English asked for):
+    /// lowercased, each Cyrillic letter it takes for a Latin one reads as that letter. A split stays a
+    /// split: "cmu" and "x" are still two lines.
+    static let lookalikes: [Character: Character] = [
+        "а": "a", "с": "c", "е": "e", "и": "u", "к": "k", "м": "m", "о": "o", "п": "n", "р": "p", "т": "m",
+        "у": "y", "х": "x",
+    ]
+
+    static func latin(_ text: String) -> String {
+        String(text.lowercased().map { lookalikes[$0] ?? $0 })
+    }
+
     /// Text in an image, one string per line Vision reads, with its other readings of that line.
-    /// English only: left to guess, Vision read the bold "cmux" as the Cyrillic "стих".
     private static func text(in image: UIImage) throws -> [[String]] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
