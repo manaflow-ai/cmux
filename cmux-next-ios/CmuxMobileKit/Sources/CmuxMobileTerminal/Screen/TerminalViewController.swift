@@ -1749,6 +1749,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 // The Mac's grid changed: a resize the phone sent before is answered.
                 if TerminalResizeSettle.Size(columns: columns, rows: rows) != sentGridBefore { sentGridBefore = nil }
                 syncHostGrid()
+                #if DEBUG
+                probeGrids()
+                #endif
             case .hostGridOwner(let name):
                 hostGridOwner = name
             case .bytes(let data):
@@ -2509,7 +2512,28 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             }
         }
         applyHostGridNote()
+        #if DEBUG
+        probeGrids()
+        #endif
     }
+
+    #if DEBUG
+    /// `-cmux-edge-probe`: the grids of the page on screen (TerminalNarrowGridUITests): the
+    /// mirror's columns (`termMirror`, Ghostty's own `termGhostty`), the phone's grid
+    /// (`termPhone`), the Mac's grid drawn (`termHost`), the last size sent (`termSent`) and
+    /// the mirror's share of the page's width in percent (`termWidthPct`).
+    func probeGrids() {
+        guard EdgeSwipeProbe.enabled, view.window != nil, model.pageShown else { return }
+        let layout = hostLayout
+        EdgeSwipeProbe.set("termMirror", "\(layout.columns)")
+        EdgeSwipeProbe.set("termGhostty", "\(surface.grid.columns)x\(surface.grid.rows)")
+        EdgeSwipeProbe.set("termPhone", "\(layout.phoneColumns)x\(tuiRows)")
+        EdgeSwipeProbe.set("termHost", "\(appliedHostColumns.map(String.init) ?? "-")x\(appliedHostRows.map(String.init) ?? "-")")
+        EdgeSwipeProbe.set("termSent", sentGrid.map { "\($0.columns)x\($0.rows)" } ?? "-")
+        let width = view.bounds.width - 2 * Self.sidePadding
+        EdgeSwipeProbe.set("termWidthPct", width > 0 ? "\(Int((layout.surfaceWidth / width * 100).rounded()))" : "-")
+    }
+    #endif
 
     private var maxOffsetY: CGFloat {
         TerminalDocumentLayout.bottomOffset(contentHeight: scrollView.contentSize.height, viewportHeight: scrollView.bounds.height,
