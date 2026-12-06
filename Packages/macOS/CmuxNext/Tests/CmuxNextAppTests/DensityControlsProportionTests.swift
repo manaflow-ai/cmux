@@ -110,8 +110,6 @@ struct DensityControlsProportionTests {
 
     @Test(arguments: DensityPreset.allCases)
     func browserControlsAndAddressTextFit(_ preset: DensityPreset) throws {
-        HeliumChromeParityTests.showNavigation(true) // Back, Forward and Reload: a debug switch, off by default
-        defer { HeliumChromeParityTests.showNavigation(nil) }
         try at(preset) {
             let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration())
             let pane = BrowserPaneChrome()
