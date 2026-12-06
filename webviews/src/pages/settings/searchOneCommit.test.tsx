@@ -12,22 +12,16 @@ import type { Rendered } from "./testing";
 const restore = installDom();
 afterAll(() => restore());
 const { renderPage, changeValue, settle } = await import("./testing");
-const { searchTextBuilds } = await import("./search");
-const { preparedSearchOptions } = await import("./preparedSearch");
+const { preparedSearchOptions, searchPreparationRunning } = await import("./preparedSearch");
 const restMs = preparedSearchOptions.restMs;
 preparedSearchOptions.restMs = 0;
 afterAll(() => {
   preparedSearchOptions.restMs = restMs;
 });
 
-/** Lets the page's idle work run to its end: until three turns in a row build no more text. */
+/** Lets the page's idle work run to its end. */
 async function idle(): Promise<void> {
-  let quiet = 0;
-  for (let turn = 0; turn < 2000 && quiet < 3; turn += 1) {
-    const last = searchTextBuilds();
-    await settle();
-    quiet = searchTextBuilds() === last ? quiet + 1 : 0;
-  }
+  for (let turn = 0; turn < 2000 && searchPreparationRunning(); turn += 1) await settle();
 }
 
 let page: Rendered | null = null;

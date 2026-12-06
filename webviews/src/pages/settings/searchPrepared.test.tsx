@@ -12,7 +12,7 @@ const restore = installDom();
 afterAll(() => restore());
 const { renderPage, settle, changeValue, run } = await import("./testing");
 const { searchTextBuilds } = await import("./search");
-const { preparedSearchOptions } = await import("./preparedSearch");
+const { preparedSearchOptions, searchPreparationRunning } = await import("./preparedSearch");
 const restMs = preparedSearchOptions.restMs;
 preparedSearchOptions.restMs = 0;
 afterAll(() => {
@@ -28,14 +28,9 @@ afterEach(() => {
   undoIdle = null;
 });
 
-/** Lets the page's idle work run to its end: until three turns in a row build no more text. */
+/** Lets the page's idle work run to its end. */
 async function idle(): Promise<void> {
-  let quiet = 0;
-  for (let turn = 0; turn < 2000 && quiet < 3; turn += 1) {
-    const last = searchTextBuilds();
-    await settle();
-    quiet = searchTextBuilds() === last ? quiet + 1 : 0;
-  }
+  for (let turn = 0; turn < 2000 && searchPreparationRunning(); turn += 1) await settle();
 }
 
 /** Gives the page idle callbacks (the test DOM has none, as WebKit by default): each runs on a
@@ -121,11 +116,14 @@ test("with idle callbacks, idle time prepares the text", async () => {
   expect(searchTextBuilds()).toBe(before);
 });
 
-test("a page that is never idle still prepares the text, a slice per timed-out callback", async () => {
+test("a page that is never idle still prepares the text: after a timed-out callback, in timer slices", async () => {
   installIdle(0);
   page = await renderPage({ path: "/settings/general" });
   await run(() => page!.store.set("appearance.backgroundOpacity", 0.75));
+  const requests = idleRequests;
   await idle();
+  // One idle callback for the pass, not one per slice (each would wait out the idle timeout).
+  expect(idleRequests - requests).toBeLessThanOrEqual(1);
   const before = searchTextBuilds();
   await changeValue(field(), "n");
   expect(results()).toBeGreaterThan(0);

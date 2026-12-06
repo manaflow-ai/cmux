@@ -2,8 +2,7 @@ import { useEffect, useState } from "react";
 import { useStableCallback } from "../../agent-session/acpmux/stableCallback";
 import { whenPageShown } from "../shared/paintGate";
 import { searchTextPreparation } from "./search";
-import { rowsByKey } from "./schema";
-import type { SettingsState } from "./store";
+import { valueOfRows, type SettingsState } from "./store";
 import { locale } from "./strings";
 
 /** Rows prepared per slice: a few tenths of a millisecond, so a key never waits long behind one. */
@@ -31,14 +30,22 @@ export const preparedSearchOptions: {
   whenShown: (listener: () => void) => () => void;
 } = { restMs: 200, holdBoundMs: 250, rehearse: true, whenShown: whenPageShown };
 
+/** Passes started and not yet ended or cancelled, on every page of this module. */
+let running = 0;
+/** Whether a preparation is under way: the tests wait for its end, not for a count of quiet turns. */
+export function searchPreparationRunning(): boolean {
+  return running > 0;
+}
+
 /**
  * Prepares the search text for the page's rows in idle moments, after the page loads and after each
  * change, so the search keys only score it (searchPrepared.test). Before, the session's first search
  * built every row's text on its first letter, and the first key after a change formatted every
  * value again. `onPrepared` runs after each pass that ends. The work restarts only when what the text
  * reads changes: the rows and their revision, the DEV build flag and the page's language, not the host
- * lists or the model retries. Returns whether a pass has ended: from then on a search key finds the
- * text built (a later change leaves one row's text to build, not every row's).
+ * lists or the model retries. Returns whether a pass has ended: from then on a key's results draw with
+ * it (SettingsApp). A write ends in a new revision, whose pass formats every value again in idle time;
+ * a key in the moment before that pass ends formats them itself, as every first key did before.
  */
 export function usePreparedSearch(state: SettingsState, onPrepared?: () => void): boolean {
   const { loaded, rows, revision } = state;
@@ -55,41 +62,54 @@ export function usePreparedSearch(state: SettingsState, onPrepared?: () => void)
     // Before the first read the rows are defaults; their text would be built again for the read's.
     if (!view || !loaded) return;
     const step = searchTextPreparation({
-      // store.ts valueOf, from the rows alone.
-      valueOf: (key) => {
-        const row = rows.get(key);
-        return row ? row.value : rowsByKey.get(key)?.default;
-      },
+      valueOf: (key) => valueOfRows(rows, key),
       devBuild,
       scope: "user",
       revision,
     });
     let cancel: () => void = () => {};
+    running += 1;
+    let open = true;
+    const end = () => {
+      if (open) running -= 1;
+      open = false;
+    };
     const idle = typeof view.requestIdleCallback === "function";
-    const schedule = (delay: number) => {
-      if (idle) {
+    // After a callback that timed out (a page that is never idle), the slices go on in timer tasks: one
+    // slice per idle timeout would take minutes, and a write would start it over.
+    const schedule = (delay: number, timer = !idle) => {
+      if (!timer) {
         const id = view.requestIdleCallback(
           (deadline) => {
-            // A timed-out callback still does one slice, so a page that is never idle gets there.
+            // A timed-out callback still does one slice.
             let more = step(ROWS_PER_SLICE);
             while (more && !deadline.didTimeout && deadline.timeRemaining() > IDLE_RESERVE_MS)
               more = step(ROWS_PER_SLICE);
-            if (more) schedule(0);
-            else prepared();
+            if (more) schedule(0, deadline.didTimeout);
+            else {
+              end();
+              prepared();
+            }
           },
           { timeout: IDLE_TIMEOUT_MS },
         );
         cancel = () => view.cancelIdleCallback(id);
       } else {
         const id = view.setTimeout(() => {
-          if (step(ROWS_PER_SLICE)) schedule(0);
-          else prepared();
+          if (step(ROWS_PER_SLICE)) schedule(0, true);
+          else {
+            end();
+            prepared();
+          }
         }, delay);
         cancel = () => view.clearTimeout(id);
       }
     };
     schedule(preparedSearchOptions.restMs);
-    return () => cancel();
+    return () => {
+      cancel();
+      end();
+    };
   }, [loaded, rows, revision, devBuild, activeLocale, prepared]);
   return ready;
 }
