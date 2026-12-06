@@ -134,8 +134,14 @@ final class WorkspacesScrollKnob: NSObject {
     /// place nearer than this gets its own pages.
     static let margin: CGFloat = 30
 
-    private static var switchedOn: Bool {
-        UserDefaults.standard.string(forKey: DevSwitches.keyPrefix + "workspaces.knob") != "system"
+    /// Another indicator sends the list to places through this one (`WorkspacesIndicatorProxy`):
+    /// `seek` works though the app draws nothing.
+    private(set) var seeksForProxy = false
+
+    /// Where the bar is drawn in the list's content, how long, and how opaque (the stress bench).
+    var drawn: (y: CGFloat, length: CGFloat, alpha: CGFloat)? {
+        guard isOn, isShown else { return nil }
+        return (view.frame.minY + bar.frame.minY, bar.frame.height, view.alpha)
     }
 
     func attach(to list: UICollectionView) {
@@ -164,13 +170,17 @@ final class WorkspacesScrollKnob: NSObject {
     /// is given, so the switch and VoiceOver take effect with the list's next change.
     func refreshMode() {
         guard let list else { return }
-        let on = Self.switchedOn && !UIAccessibility.isVoiceOverRunning
-        guard on != isOn || list.showsVerticalScrollIndicator == on else { return }
+        let mode = WorkspacesIndicatorMode.current
+        let on = mode == .app
+        // The list's own indicator shows unless the app's or the proxy's stands in for it.
+        let own = mode == .length || mode == .system
+        guard on != isOn || seeksForProxy != (mode == .proxy) || list.showsVerticalScrollIndicator != own else { return }
         isOn = on
-        list.showsVerticalScrollIndicator = !on
+        seeksForProxy = mode == .proxy
+        list.showsVerticalScrollIndicator = own
         if !on {
             drag = nil
-            seeking = nil
+            if !seeksForProxy { seeking = nil }
             hide(animated: false)
         }
     }
@@ -329,7 +339,7 @@ final class WorkspacesScrollKnob: NSObject {
     /// at once. Outside them the pages there are asked for, and the list goes there when they
     /// are in (`applied`); the rows on screen stay until then.
     func seek(_ place: CGFloat) {
-        guard isOn, let geometry = geometry(), geometry.scrolls else { return }
+        guard isOn || seeksForProxy, let geometry = geometry(), geometry.scrolls else { return }
         let place = min(max(place, 0), 1)
         let top = geometry.rowAtTop(place)
         let screen = geometry.row > 0 ? geometry.visible / geometry.row : 0
