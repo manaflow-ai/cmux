@@ -368,6 +368,9 @@ async fn the_owners_phone_uses_what_the_app_uses() {
         let r = f.phone.call(m, params.clone()).await;
         assert!(!message(&r).contains(refused), "the phone, {m}: {r}");
     }
+    // Past the guard, the handler counts the phone as the person too (`agent_messages.rs`).
+    let r = f.phone.call(method::MUX_AGENT_PAIR_RESUME, json!({"sessionId": s})).await;
+    assert!(!message(&r).contains("only the person resumes"), "{r}");
     for (who, c) in [("the dashboard token", &mut f.web), ("Full access off", &mut f.off)] {
         for (m, params, refused) in &by_reason {
             let r = c.call(m, params.clone()).await;
