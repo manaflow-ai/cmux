@@ -27,6 +27,7 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import shutil
 import socket
 import subprocess
@@ -200,6 +201,9 @@ def make_folder(root: Path, name: str, kind: str) -> Path:
 
 
 # ---------------------------------------------------------------- steps
+
+# A start that failed on the agent's sign-in, not on the move: the harness's later rows can't start either.
+SIGNED_OUT = re.compile(r"authentication_error|not signed in|refused the agent's sign-in", re.I)
 
 # The harness id the claude rows start on (--claude-profile); empty: claude itself.
 CLAUDE_PROFILE = ""
@@ -593,6 +597,8 @@ def main() -> int:
     ap.add_argument("--out", default="", help="results folder (default: WORK/out)")
     ap.add_argument("--projection", choices=["as-is", "on", "off"], default="as-is",
                     help="moves of projected folders (`cmux-tui link project moves on|off`); restored after the run")
+    ap.add_argument("--harness-down", action="append", default=[], metavar="HARNESS=WHY",
+                    help="a harness whose preflight prompt failed: its rows are reported not started, with WHY")
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
     if args.list:
@@ -640,6 +646,11 @@ def main() -> int:
             print(f"CMM machine {made} made in {receipt['new_machine_ms']} ms", flush=True)
         global CLAUDE_PROFILE
         CLAUDE_PROFILE = args.claude_profile
+        signed_out: dict[str, str] = {}  # harness -> why its later rows are not started
+        for down in args.harness_down:  # the rig's preflight (cloud-move-matrix.sh): the agent answered no prompt
+            h, _, why = down.partition("=")
+            signed_out[h] = f"the preflight prompt failed: {why}"
+        failed_starts: dict[str, list[str]] = {}
         for harness in args.harness.split(","):
             for name in names:
                 kind, only, fn, _ = SCENARIOS[name]
@@ -653,8 +664,23 @@ def main() -> int:
                 s = Scenario(cli, harness, name, folder, sdir, machine)
                 t0 = time.monotonic()
                 try:
-                    if s.start():
+                    if harness in signed_out:
+                        # The model API already refused this harness's sign-in this run: every later start would
+                        # wait out its retries (up to SEND_S each) and starve the other harness of the step's time.
+                        s.step("start here", False, 0, why=f"not started: {harness} could not answer earlier "
+                               f"this run ({signed_out[harness]})")
+                    elif s.start():
+                        failed_starts[harness] = []
                         fn(s)
+                    elif SIGNED_OUT.search(s.row.get("why", "")):
+                        signed_out[harness] = f"{s.name}: the model API refused its sign-in"
+                    else:
+                        # Two starts in a row that never answered (run 47618105643: every row "the turn is still
+                        # running after 300s", 15 x 300 s, and the step's 5400 s ran out three codex rows in) say the
+                        # agent cannot answer here; the rest of its rows would only take the other harness's time.
+                        failed_starts.setdefault(harness, []).append(s.name)
+                        if len(failed_starts[harness]) >= 2:
+                            signed_out[harness] = f"{', '.join(failed_starts[harness])}: two starts in a row failed"
                 except Exception as exc:  # a scenario's own bug fails that scenario, not the run
                     s.step("scenario raised", False, why=f"{type(exc).__name__}: {exc}")
                 finally:

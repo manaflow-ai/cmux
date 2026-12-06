@@ -1064,7 +1064,7 @@ struct UserBubble: View {
             .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
             .textSelection(.enabled)
         }
-        .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in Self.maxWidth(in: width) }
+        .horizontalContainerRelativeFrame(alignment: .trailing) { Self.maxWidth(in: $0) }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
@@ -1329,7 +1329,7 @@ struct RetryModelChoice {
     static let title = "Retry with another model"
 
     var menu: some View {
-        Menu {
+        StillMenu {
             ForEach(store.retryModels) { model in
                 Button {
                     store.retry(turn, model: model.id)
@@ -1384,7 +1384,8 @@ struct AnswerActionRow: View {
             if isLast {
                 IconAction("arrow.clockwise", label: "Retry", action: retry)
             }
-            Menu {
+            // A card's picture draws its label (`StillMenu`).
+            StillMenu {
                 Section(AgentTurn.menuTimestamp(turn.endedAt ?? turn.promptAt)) {
                     Button("Copy as Markdown", systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
                     Button("Retry", systemImage: "arrow.clockwise", action: retry)
