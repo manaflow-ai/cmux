@@ -5,6 +5,8 @@ import Foundation
 nonisolated enum ArchiveStrings {
     static var archiveWorkspace: String { text("archive.archiveWorkspace", "Archive Workspace") }
     static var unarchiveWorkspace: String { text("archive.unarchiveWorkspace", "Unarchive Workspace") }
+    static var archiveWorkspaces: String { text("archive.archiveWorkspaces", "Archive Workspaces") }
+    static var unarchiveWorkspaces: String { text("archive.unarchiveWorkspaces", "Unarchive Workspaces") }
     static var archiveGroup: String { text("archive.archiveGroup", "Archive Group") }
     static var unarchiveGroup: String { text("archive.unarchiveGroup", "Unarchive Group") }
     static var archiveItem: String { text("archive.archiveItem", "Archive Item") }
