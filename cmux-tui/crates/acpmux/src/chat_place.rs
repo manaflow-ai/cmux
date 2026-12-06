@@ -91,6 +91,11 @@ impl Place {
     }
 }
 
+/// The command that makes a move (the person or any agent may run it).
+pub fn person_command(session: &str, to: Place) -> String {
+    format!("cmux chat move {session} --on {}", to.as_str())
+}
+
 /// The answer for a move that is already made.
 pub fn already(from: Place, to: Place) -> Value {
     json!({"status": "already", "from": from.as_str(), "to": to.as_str()})
