@@ -54,10 +54,12 @@ enum QuitAgents {
     final class Memo {
         var resolved: AcpmuxEnvironment??
         var warming: Task<AcpmuxEnvironment?, Never>?
-        var resolve: @concurrent @Sendable (BuildIdentity?, Bool) async -> AcpmuxEnvironment?
+        var resolve: @concurrent @Sendable (BuildIdentity?, Bool) async -> AcpmuxEnvironment? = Memo.resolveApp
 
-        init(resolve: @escaping @concurrent @Sendable (BuildIdentity?, Bool) async -> AcpmuxEnvironment? = { await AcpmuxEnvironment.resolvedApp(build: $0, mock: $1) }) {
-            self.resolve = resolve
+        /// The app's resolve, a named function rather than a default closure argument (crash class `async_closure_default_arg`).
+        @concurrent
+        nonisolated static func resolveApp(build: BuildIdentity?, mock: Bool) async -> AcpmuxEnvironment? {
+            await AcpmuxEnvironment.resolvedApp(build: build, mock: mock)
         }
     }
 
