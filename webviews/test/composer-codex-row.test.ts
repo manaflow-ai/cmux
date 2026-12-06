@@ -291,8 +291,9 @@ await requireBrowserLane("composer-codex-row.test.ts", async () => {
     }
   });
 
-  // New Tab keeps Claude's layout: + before the field, the mic and Send after it, the
-  // mode and model in the quiet row under the box; a narrow pane steps the labels down there.
+  // New Tab is one card since #57406 (0380bce741c; Lucas 2026-11-25, newtab-composer-lab "Unified
+  // Card"): the field, then the card's bar inside the box: +, the quiet row (permissions, mode and
+  // model), the mic and Send. A narrow pane steps the labels down there.
   for (const width of [1200, 720, 480, 420, 280])
     test(`New Tab ${width}: Claude's split, the chips in the quiet row`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 560 }, deviceScaleFactor: 2 });
@@ -320,7 +321,7 @@ await requireBrowserLane("composer-codex-row.test.ts", async () => {
         expect(geometry.plusSplit).toBe(true);
         expect(geometry.foot).toBe(true);
         for (const selector of [".acpmux-access-trigger", MODEL_PICKER])
-          expect(geometry.controls[selector]?.inside).toBe(false);
+          expect(geometry.controls[selector]?.inside).toBe(true);
         for (const selector of [PLUS_PICKER, ".acpmux-mic", ".acpmux-send"])
           if (geometry.controls[selector]) expect(geometry.controls[selector]!.inside).toBe(true);
         expect(geometry.unreachable).toEqual([]);
@@ -331,14 +332,10 @@ await requireBrowserLane("composer-codex-row.test.ts", async () => {
         const inset = geometry.lineHeight! / 2;
         expect(Math.abs(plus.left - inset)).toBeLessThanOrEqual(0.5);
         expect(Math.abs(geometry.box.width - send.right - inset)).toBeLessThanOrEqual(0.5);
-        expect(Math.abs(geometry.box.height - geometry.lineHeight! - 28)).toBeLessThanOrEqual(0.5);
-        for (const control of Object.values(geometry.controls)) {
-          if (control.inside) {
-            expect(control.width).toBe(28);
-            expect(control.height).toBe(28);
-            expect(Math.abs((control.top + control.bottom) / 2 - geometry.box.height / 2)).toBeLessThanOrEqual(0.5);
-          } else expect(control.top).toBeGreaterThanOrEqual(geometry.box.height);
-        }
+        // The bar is one row: + and Send share a center line, inside the card.
+        expect(Math.abs((plus.top + plus.bottom) / 2 - (send.top + send.bottom) / 2)).toBeLessThanOrEqual(0.5);
+        for (const control of Object.values(geometry.controls))
+          expect(control.bottom).toBeLessThanOrEqual(geometry.box.height);
       } finally {
         await page.close();
       }
