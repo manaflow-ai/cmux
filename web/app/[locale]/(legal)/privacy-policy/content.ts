@@ -36,12 +36,14 @@ export type PrivacyPolicySection = {
   readonly subsections?: readonly PrivacyPolicySubsection[];
 };
 
+// Per-locale page chrome (the date is in ./page.tsx). The policy body itself is English on every locale
+// (./policy.ts, ./analytics.ts, ./cmux-cloud.ts); `englishNotice` says so in
+// the reader's language.
 export type PrivacyPolicyContent = {
   readonly metadataTitle: string;
   readonly metadataDescription: string;
   readonly title: string;
-  readonly lastUpdated: string;
-  readonly sections: readonly PrivacyPolicySection[];
+  readonly englishNotice: string;
 };
 
 export const privacyPolicyContent = {
