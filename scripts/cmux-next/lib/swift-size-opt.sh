@@ -20,11 +20,8 @@ swift_size_opt_hot_targets() {
     CmuxNextTerminalFind \
     CmuxNextCopyMode \
     CmuxNextTabs \
-    CmuxNextSidebar \
     CmuxNextLayout \
     CmuxNextPalette \
-    CmuxNextDaemon \
-    CmuxNextAgentPane \
     CmuxNextBrowserCore \
     CmuxNextBrowserHost \
     CmuxNextFocus \
