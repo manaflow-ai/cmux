@@ -19,6 +19,17 @@ import {
 } from "../../i18n/locale-availability";
 import { genericCodingAgents } from "../../i18n/coding-agents";
 import { nextDocPages, nextDocPublicPath } from "../../data/next-docs/pages";
+
+/**
+ * Where anyone reads a cmux-next docs page's Markdown today: the repository's exported copy on feat-cmux-next
+ * (web/scripts/export-next-docs.ts there writes docs/cmux-next/start.md and docs/cmux-next/guide/SLUG.md).
+ * cmux.com/docs/nightly/next/* answers 404 (the nightly docs zone does not serve these pages and cmux.com/docs
+ * reaches the release zone), so llms.txt links the copy instead of that URL.
+ */
+export function nextDocRepoMarkdownUrl(slug: string): string {
+  const path = slug === "start" ? "docs/cmux-next/start.md" : `docs/cmux-next/guide/${slug}.md`;
+  return `https://raw.githubusercontent.com/manaflow-ai/cmux/feat-cmux-next/${path}`;
+}
 import {
   docsCanonicalOrigin,
   docsPathAvailableInChannel,
@@ -396,6 +407,8 @@ export function buildLlmsText(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
   const link = (path: string) => llmsLink(origin, path, env);
+  // Same rule as the page list below: a cmux.com/docs/nightly/next link 404s, the repository copy serves.
+  const startLink = link(variantPathForPage(nextDocPublicPath("start"), "md"));
   const lines = [
     "# cmux",
     "",
@@ -403,7 +416,7 @@ export function buildLlmsText(
     "",
     "## Set up cmux for a person",
     "",
-    `If a person asked you, an agent, to set up cmux or cmux Cloud for them, read ${link(variantPathForPage(nextDocPublicPath("start"), "md"))} and follow its "If you are an agent" steps: install, sign in, find or make a Cloud machine, and start an agent there. Stop for the browser sign-ins and for the card that allows a paid machine; never type a password or approve a charge for the person.`,
+    `If a person asked you, an agent, to set up cmux or cmux Cloud for them, read ${startLink.includes("/docs/nightly/next") ? nextDocRepoMarkdownUrl("start") : startLink} and follow its "If you are an agent" steps: install, sign in, find or make a Cloud machine, and start an agent there. Stop for the browser sign-ins and for the card that allows a paid machine; never type a password or approve a charge for the person.`,
     "",
     "## What cmux is",
     "",
@@ -452,10 +465,14 @@ export function buildLlmsText(
     "",
     "## Agent-readable pages",
     "",
-    ...agentReadablePages.flatMap(({ path, title }) => [
-      `- [${title}](${link(variantPathForPage(path, "md"))})`,
-      `  - Text: ${link(variantPathForPage(path, "txt"))}`,
-    ]),
+    ...agentReadablePages.flatMap(({ path, title }) => {
+      // The nightly docs zone serves these at /docs/next/*; a link to cmux.com/docs/nightly/next/* answers 404
+      // (cmux.com/docs reaches the release zone, which has none), so that link names the repository copy instead.
+      const next = nextDocPages.find((page) => nextDocPublicPath(page.slug) === path);
+      const md = link(variantPathForPage(path, "md"));
+      if (next && md.includes("/docs/nightly/next")) return [`- [${title}](${nextDocRepoMarkdownUrl(next.slug)})`];
+      return [`- [${title}](${md})`, `  - Text: ${link(variantPathForPage(path, "txt"))}`];
+    }),
     "",
     "Localized pages use the same extension pattern with the locale prefix, for example `/ja/docs/getting-started.md`.",
     "",
