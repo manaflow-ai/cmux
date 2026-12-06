@@ -9,6 +9,7 @@ fn machine(id: &str, name: &str, platform: &str) -> Machine {
         online_known: true,
         mac_screen_shared: true,
         allows_requests: true,
+        screen_share_state: None,
     }
 }
 

@@ -37,6 +37,9 @@ pub struct Machine {
     /// Whether the host lets this Mac ask (its access for this Mac is not None).
     #[serde(default = "yes")]
     pub allows_requests: bool,
+    /// The host daemon's provisioned screen-sharing state, when it reports one.
+    #[serde(default)]
+    pub screen_share_state: Option<String>,
 }
 
 fn yes() -> bool {
@@ -53,6 +56,8 @@ pub enum State {
     SharingOff,
     /// Online and sharing, and it does not let this Mac in.
     NotAllowed,
+    NeedsGrant,
+    NotInstalled,
     Offline,
 }
 
@@ -85,9 +90,11 @@ pub fn rows(machines: &[Machine]) -> Vec<Row> {
     // Stable: each state keeps the hub's order.
     rows.sort_by_key(|row| match row.state {
         State::View => 0,
-        State::SharingOff => 1,
-        State::NotAllowed => 2,
-        State::Offline => 3,
+        State::NeedsGrant => 1,
+        State::SharingOff => 2,
+        State::NotAllowed => 3,
+        State::NotInstalled => 4,
+        State::Offline => 5,
     });
     rows
 }
@@ -105,6 +112,10 @@ fn row(machine: &Machine) -> Option<Row> {
         "ios" if machine.mac_screen_shared => "iphone",
         _ => return None,
     };
+    let readiness = machine.screen_share_state.as_deref();
+    if readiness == Some("unsupported") {
+        return None;
+    }
     // Offline counts only while this Mac's hub link is up; until then the hub's word may be stale.
     let state = if !machine.online && machine.online_known {
         State::Offline
@@ -113,12 +124,16 @@ fn row(machine: &Machine) -> Option<Row> {
     } else if !machine.allows_requests {
         State::NotAllowed
     } else {
-        State::View
+        match readiness {
+            Some("needs_grant") => State::NeedsGrant,
+            Some("not_installed") => State::NotInstalled,
+            _ => State::View,
+        }
     };
-    let fix = match state {
-        State::SharingOff => Some(Fix::ShareThisMac),
-        State::NotAllowed => Some(Fix::DeviceAccess),
-        State::View | State::Offline => None,
+    let fix = match (state, readiness) {
+        (State::SharingOff, None) => Some(Fix::ShareThisMac),
+        (State::NotAllowed, None) => Some(Fix::DeviceAccess),
+        _ => None,
     };
     Some(Row {
         id: machine.id.clone(),

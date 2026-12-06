@@ -430,6 +430,20 @@ public final class MacScreenPages {
     }
 
     /// The home page opens device `id` asking for `scope` (a person's click).
+    func canOpenGrant(for device: HubDevice) -> Bool {
+        events.openGrant != nil && device.online && device.screenShare?.state == .needsGrant
+            && device.screenShare?.daemonId != nil && MacScreenHomeView.firstMacGrant(device.screenShare) != nil
+    }
+
+    func openGrant(for deviceID: String, expectedDaemonID: String? = nil) {
+        guard let hub, let device = hub.devices.first(where: { $0.id == deviceID }),
+              canOpenGrant(for: device), device.macScreenShared,
+              MacScreenAccess(hub.scope(host: deviceID, viewer: hub.identity.id)).allowsRequests,
+              let daemonID = device.screenShare?.daemonId, expectedDaemonID == nil || expectedDaemonID == daemonID,
+              let grant = MacScreenHomeView.firstMacGrant(device.screenShare) else { return }
+        events.openGrant?(daemonID, deviceID, grant)
+    }
+
     func openDeviceFromHome(_ id: String, scope: SessionScope?, in key: String) {
         if let scope { want(scope, for: id, startedBy: nil) }
         replace(key, with: MacScreenRecord(deviceID: id))
@@ -628,7 +642,9 @@ public final class MacScreenPages {
         actions.openDeviceInNewTab = { [weak self] id, scope in self?.openDeviceInNewTab(id, scope: scope, from: key) }
         actions.signIn = { [weak self] in self?.events.signIn() }
         actions.signInBackend = signInBackend
-        actions.openGrant = events.openGrant
+        if events.openGrant != nil {
+            actions.openGrant = { [weak self] daemonID, deviceID, _ in self?.openGrant(for: deviceID, expectedDaemonID: daemonID) }
+        }
         actions.shareThisMac = { [weak self] in self?.shareThisMac() }
         // In the tab's theme scope: Settings > Appearance changes show at once. The page fills the tab.
         return MacScreenHomeView(host: host, actions: actions, systemShortcuts: systemShortcuts, devices: MacScreenHomeDevices(pages: self))

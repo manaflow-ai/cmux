@@ -364,7 +364,7 @@ extension MacScreenHomeView {
             views.append(label)
             if let openGrant = actions.openGrant, let daemonId = device.screenShare?.daemonId,
                let grant = Self.firstMacGrant(device.screenShare) {
-                views.append(MacScreenButton(L.t("macScreen.home.allowOnDevice", "Allow Screen Sharing…"), compact: true,
+                views.append(MacScreenButton(Self.allowScreenSharingTitle, compact: true,
                                              id: "macScreen.home.openGrant.\(device.name)") {
                     openGrant(daemonId, device.id, grant)
                 })
@@ -444,6 +444,8 @@ extension MacScreenHomeView {
         }
         actions.openDevice(device.id, scope)
     }
+
+    static var allowScreenSharingTitle: String { L.t("macScreen.home.allowOnDevice", "Allow Screen Sharing…") }
 
     static func firstMacGrant(_ share: HubScreenShare?) -> HubScreenShare.Grant? {
         [.screenRecording, .accessibility].first { share?.missing.contains($0.rawValue) == true }

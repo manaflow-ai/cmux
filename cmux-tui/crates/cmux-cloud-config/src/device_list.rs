@@ -18,7 +18,8 @@
 //! record joins the first machine whose records carry its name key. Records of this device's
 //! machine, or (when this device has no machine id, or the record none) with this device's name
 //! key, are this device (its other builds) and are not listed as remotes. Every other device lists
-//! once, as the record a connect should reach: online, then sharing, then the newest seen.
+//! once, as the record a connect should reach. A report on a stable machine id names the screen
+//! daemon. Otherwise prefer online, then sharing, then the newest seen.
 //!
 //! What the name fallback cannot tell: two physical devices with the same Computer Name, neither
 //! with a machine id, read as one. The hub retires a renewal's leftover once the build registers
@@ -52,6 +53,8 @@ pub struct Device {
     /// without a `machineKey`.
     #[serde(default)]
     pub machine_id: Option<String>,
+    #[serde(default)]
+    pub reports_screen_share: bool,
 }
 
 /// This device: its id, and its name, platform and machine id for before the hub lists its record.
@@ -101,7 +104,10 @@ pub fn key(id: &str, name: &str, platform: Option<&str>) -> String {
 
 /// Whether `a` is the better record of one device to show and connect to.
 fn better(a: &Device, b: &Device) -> bool {
-    let rank = |d: &Device| (d.online, d.mac_screen_shared);
+    let rank = |d: &Device| {
+        let reports_for_machine = d.reports_screen_share && machine_of(d.machine_id.as_deref()).is_some();
+        (reports_for_machine, d.online, d.mac_screen_shared)
+    };
     if rank(a) != rank(b) {
         return rank(a) > rank(b);
     }
