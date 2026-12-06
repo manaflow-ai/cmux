@@ -170,7 +170,7 @@ pub(super) fn control_of(
 /// --machine HOST` arrive so. It forks a chat in the mode the chat has, as a fork on this machine
 /// does, and starts a chat as this machine's own (not a remote chain), in the harness and policy
 /// it names, so no one has to walk over and allow it here (Leo, 2026-11-22: "who's gonna walk
-/// over and click allow on a headless mac mini, or a remote macbook??? stop having that shit.").
+/// over and click allow on a headless mac mini, or a remote macbook??? stop having that stuff.").
 /// Anyone holding the peer token reads it from this user's own `ACPMUX_HOME` and could do the
 /// same over the unix socket. A Web client, a paired machine's own credential (`Device`, a
 /// phone, read-only) and a peer forwarding for either are not the owner: their rules stand. Nor

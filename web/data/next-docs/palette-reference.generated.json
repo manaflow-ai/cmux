@@ -1,8 +1,8 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1538,
-    "shortcuts": 210
+    "entries": 1539,
+    "shortcuts": 212
   },
   "sections": [
     {
@@ -3976,6 +3976,12 @@
           "command": "cmux terminal clear"
         },
         {
+          "id": "terminal.connectedDevices",
+          "title": "Connected Devices…",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "terminalCopy",
           "title": "Copy",
           "shortcut": "⌘C",
@@ -5734,12 +5740,6 @@
           "command": null
         },
         {
-          "id": "toggleReactGrab",
-          "title": "Toggle React Grab",
-          "shortcut": null,
-          "command": null
-        },
-        {
           "id": "toggleFileEditorWordWrap",
           "title": "Toggle Word Wrap",
           "shortcut": "⌥Z",
@@ -7270,6 +7270,12 @@
           "command": "cmux agent show-subagents"
         },
         {
+          "id": "agentPane.toggleVerboseTranscript",
+          "title": "Show Verbose Transcript",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "palette.quickAgentChat",
           "title": "Start Agent…",
           "shortcut": "⌃⌘\r",
@@ -7452,7 +7458,7 @@
         {
           "id": "cloudBringBack",
           "title": "Bring Back Local",
-          "shortcut": null,
+          "shortcut": "⌃⇧⌘Y",
           "command": "cmux cloud bring-back"
         },
         {
@@ -7698,7 +7704,7 @@
         {
           "id": "cloudMove",
           "title": "Move to Cloud",
-          "shortcut": null,
+          "shortcut": "⌥⇧⌘Y",
           "command": "cmux cloud move"
         },
         {
