@@ -3,7 +3,7 @@
 
 Run 47659653256 (2026-12-06): a dispatched command exported CARGO_BUILD_JOBS=4 in an 8 GiB elastic slot; that beat the
 pool hook's memory-sized cargo config and the kernel SIGKILLed the acpmux rustc. The shim lowers the count to what the
-memory holds (6 GiB a job) and never raises it.
+memory holds (16 GiB a job: the acpmux lib alone peaks at 12.9 GiB) and never raises it.
 """
 from __future__ import annotations
 
@@ -49,8 +49,15 @@ class CargoMemClamp(unittest.TestCase):
         self.assertIn("cargo-mem-clamp: CARGO_BUILD_JOBS=4 lowered to 1", err)
 
     def test_keeps_a_count_the_memory_holds(self):
-        self.assertEqual(self.run_shim(2, 24)[0], "jobs=2 args=clippy -p x")
-        self.assertEqual(self.run_shim(4, 24)[0], "jobs=4 args=clippy -p x")
+        self.assertEqual(self.run_shim(2, 32)[0], "jobs=2 args=clippy -p x")
+        self.assertEqual(self.run_shim(4, 64)[0], "jobs=4 args=clippy -p x")
+
+    def test_a_16_gib_slot_runs_one_rustc(self):
+        # Run 47685331685: CARGO_BUILD_JOBS=2 in a 16 GiB slot; the acpmux lib rustc was OOM-killed at 11.6 GB beside
+        # a second rustc.
+        out, err = self.run_shim(2, 16)
+        self.assertEqual(out, "jobs=1 args=clippy -p x")
+        self.assertIn("lowered to 1", err)
 
     def test_never_raises_and_leaves_unset(self):
         self.assertEqual(self.run_shim(1, 64)[0], "jobs=1 args=clippy -p x")

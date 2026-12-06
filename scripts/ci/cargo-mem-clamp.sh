@@ -5,7 +5,9 @@
 # host). The pool's job-start hook sizes `[build] jobs` to it (3 GiB a job), but a caller's own CARGO_BUILD_JOBS wins
 # over that config, so a dispatch of `export CARGO_BUILD_JOBS=4; cargo clippy -p cmux-tui ...` ran four rustc in 8 GiB
 # and the kernel SIGKILLed the acpmux rustc (run 47659653256, 2026-12-06). The acpmux and cmux-tui lib rustc each peak
-# past 4 GiB (scripts/ci/cargo-mem-jobs.sh), so one job per CARGO_CLAMP_GIB_PER_JOB (6) GiB, at least 1. The count is
+# past 4 GiB, and the acpmux lib alone peaks at 12.9 GiB under the dev profile; run 47685331685 lost it at
+# CARGO_BUILD_JOBS=2 in a 16 GiB slot beside a second rustc. So one job per CARGO_CLAMP_GIB_PER_JOB (16) GiB, as
+# cmux-next-member-tests sizes it, at least 1. The count is
 # only ever lowered: an unset CARGO_BUILD_JOBS stays unset (the hook's config sizes it) and a lower one is kept.
 # Detector: the `cargo-mem-clamp:` line this prints to stderr when it lowers a count.
 # CARGO_CLAMP_CGROUP_ROOT, CARGO_CLAMP_PROC_CGROUP and CARGO_CLAMP_MEMINFO move /sys/fs/cgroup, /proc/self/cgroup and
@@ -23,7 +25,7 @@ done
 [[ -n "$real" ]] || { echo "cargo-mem-clamp: no real cargo on PATH" >&2; exit 127; }
 
 if [[ "${CARGO_BUILD_JOBS:-}" =~ ^[1-9][0-9]*$ ]]; then
-  gib="${CARGO_CLAMP_GIB_PER_JOB:-6}"; [[ "$gib" =~ ^[1-9][0-9]*$ ]] || gib=6
+  gib="${CARGO_CLAMP_GIB_PER_JOB:-16}"; [[ "$gib" =~ ^[1-9][0-9]*$ ]] || gib=16
   root="${CARGO_CLAMP_CGROUP_ROOT:-/sys/fs/cgroup}"
   min=""
   rel=$(awk -F: '$1 == "0" { print $3; exit }' "${CARGO_CLAMP_PROC_CGROUP:-/proc/self/cgroup}" 2>/dev/null) || rel=""
