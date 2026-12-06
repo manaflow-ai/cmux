@@ -18,7 +18,7 @@ public struct ChiefRoute: Hashable, Sendable {
         case mac
     }
 
-    /// Home's compose button: the keyboard rises once the push settles.
+    /// Message Chief: the keyboard rises once the push settles.
     public var focusesComposer: Bool
     public var place: Place
 
@@ -29,11 +29,12 @@ public struct ChiefRoute: Hashable, Sendable {
 }
 
 /// The Chief conversation: CmuxConversation's Messages-style
-/// `ConversationViewController` over the shared `ChiefSession` store, pushed
-/// on Home's navigation stack. It draws its own glass header (back, avatar,
-/// name) and owns the bottom edge, so the SwiftUI navigation bar and the tab
-/// bar are hidden while it is up; the header's back button and the system
-/// left-edge swipe both pop it.
+/// `ConversationViewController` over the shared `ChiefSession` store. The main
+/// Chief's is the Chief tab's root (``ChiefHome``): its leading circle opens the
+/// team drawer and the tab bar stays under it. Any other is pushed on the tab's
+/// stack, with the tab bar hidden, and its back button and the system left-edge
+/// swipe both pop it. It draws its own glass header (back or Teams, avatar,
+/// name), so the SwiftUI navigation bar is hidden while it is up.
 ///
 /// The header's avatar and name push Chief's info (``ChiefSettingsView``)
 /// on the same stack, as Messages pushes contact details from the
