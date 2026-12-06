@@ -111,11 +111,12 @@ final class ComposerTallRimUITests: XCTestCase {
         }
         Thread.sleep(forTimeInterval: 1.5)
         read("18-max-kbd-down")
-        // iOS 26: the field draws one look at every height. iOS 27 keeps the system's glass, whose
-        // sides and fill stay put while its top highlight follows the shape (114 at one line, 88
-        // from ten on, iOS 27.2), so it is judged as Chief's is.
+        // iOS 26: the field draws one look at every height. iOS 27 keeps the system's glass: its
+        // fill, sides and bottom stay put, while its top highlight follows the shape (114 at one
+        // line, 132 at four, 88 from eight on, iOS 27.2, the same with or without the bottom
+        // edge's shelf). So on 27 the field is judged as Chief's is, without its top edge.
         if #available(iOS 27.0, *) {
-            judge(readings, surface: "terminal", look: look)
+            judge(readings.map { $0.withoutTopRim() }, surface: "terminal", look: look)
         } else {
             judgeSteady(readings, surface: "terminal", look: look)
         }
