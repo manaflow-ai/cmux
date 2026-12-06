@@ -30,12 +30,12 @@ extension WorkspaceTabsSource {
     /// New Tab in Group: a terminal in the group's pane on the Mac, in the group; the phone opens it.
     func newTabInGroup(_ id: String) async {
         guard let workspace, let creator, let member = members(ofGroup: id).first else { return }
-        if let pending = pendingTabTitle { return show("Still opening \(pending). Try again once it's open.") }
+        if let pending = pendingTabTitle { return show(Self.stillOpening(pending)) }
         pendingTabTitle = "New Terminal"
         defer { pendingTabTitle = nil }
         do {
             let tab = try await creator.backend.newTabInGroup(of: member, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
                 store.appendTab(tab, to: workspaceID)
             }
             activate(tab.id)
@@ -76,12 +76,12 @@ extension WorkspaceTabsSource {
     /// New Screen: a screen with a new terminal on the Mac; the phone opens its tab.
     func newScreen() async {
         guard let workspace, let creator else { return }
-        if let pending = pendingTabTitle { return show("Still opening \(pending). Try again once it's open.") }
+        if let pending = pendingTabTitle { return show(Self.stillOpening(pending)) }
         pendingTabTitle = "New Screen"
         defer { pendingTabTitle = nil }
         do {
             let tab = try await creator.backend.newScreen(in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
                 store.appendTab(tab, to: workspaceID)
             }
             activate(tab.id)
@@ -97,12 +97,12 @@ extension WorkspaceTabsSource {
     /// the phone opens its tab, as New Screen does.
     func duplicateScreen(_ screen: MacScreen) async {
         guard let workspace, let creator else { return }
-        if let pending = pendingTabTitle { return show("Still opening \(pending). Try again once it's open.") }
+        if let pending = pendingTabTitle { return show(Self.stillOpening(pending)) }
         pendingTabTitle = "Duplicate Screen"
         defer { pendingTabTitle = nil }
         do {
             let tab = try await creator.backend.duplicateScreen(screen, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
                 store.appendTab(tab, to: workspaceID)
             }
             activate(tab.id)

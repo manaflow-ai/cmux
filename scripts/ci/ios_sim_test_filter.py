@@ -7,10 +7,12 @@ tests. cmux-next-ios-sim.sh calls this after each filtered run with the result
 bundle's test tree (`xcrun xcresulttool get test-results tests --compact`, which
 keep_test_logs saves as NAME-tests.json) and the filter items it passed:
 
-  python3 -I scripts/ci/ios_sim_test_filter.py TESTS_JSON ITEM [ITEM...]
+  python3 -I scripts/ci/ios_sim_test_filter.py TESTS_JSON [--also TESTS_JSON]... ITEM [ITEM...]
 
 ITEM is TARGET, TARGET/SUITE or TARGET/SUITE/test (the -only-testing: form,
-with or without that prefix). Exit 0 when every item matched at least one test
+with or without that prefix). --also adds another run's tree of the same
+step: the measured tests' own pass (ios_kit_measured_alone.py), whose tests
+the main run skips. Exit 0 when every item matched at least one test
 case that ran (passed, failed or expected failure); exit 1 naming each item that
 matched none, and when the tree is missing or holds no test case at all.
 """
@@ -83,17 +85,27 @@ def check(tree, items):
     return problems
 
 
-def main(argv):
-    if len(argv) < 3:
-        print("usage: ios_sim_test_filter.py TESTS_JSON ITEM [ITEM...]", file=sys.stderr)
-        return 2
-    items = [a[len(PREFIX):] if a.startswith(PREFIX) else a for a in argv[2:]]
+def load(path):
     try:
-        with open(argv[1]) as f:
-            tree = json.load(f)
+        with open(path) as f:
+            return json.load(f)
     except (OSError, ValueError) as error:
-        tree = None
-        print("ios_sim_test_filter: no readable test tree at %s (%s)" % (argv[1], error), file=sys.stderr)
+        print("ios_sim_test_filter: no readable test tree at %s (%s)" % (path, error), file=sys.stderr)
+        return None
+
+
+def main(argv):
+    args = argv[2:]
+    paths = [argv[1]] if len(argv) > 1 else []
+    while len(args) >= 2 and args[0] == "--also":
+        paths.append(args[1])
+        args = args[2:]
+    if not paths or not args:
+        print("usage: ios_sim_test_filter.py TESTS_JSON [--also TESTS_JSON]... ITEM [ITEM...]", file=sys.stderr)
+        return 2
+    items = [a[len(PREFIX):] if a.startswith(PREFIX) else a for a in args]
+    trees = [t for t in (load(p) for p in paths) if t]
+    tree = {"testNodes": [n for t in trees for n in t.get("testNodes") or []]} if trees else None
     problems = check(tree, items)
     for line in problems:
         print("test filter: FAIL: " + line)

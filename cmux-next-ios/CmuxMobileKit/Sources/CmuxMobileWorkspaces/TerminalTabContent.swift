@@ -5,7 +5,8 @@ import SwiftUI
 
 /// What a terminal tab's page needs to know from the tabs chrome.
 public struct TerminalTabContext {
-    /// Status bar (top) and tab toolbar (bottom) over the page.
+    /// Status bar (top) and tab toolbar (bottom) over the page, and the screen's side insets
+    /// (`TabsKitContentContext.safeAreaInsets`): keep the rows and controls between them.
     public var safeAreaInsets: EdgeInsets
     /// The page is settled full screen and takes input.
     public var isInteractive: Bool
@@ -24,7 +25,7 @@ public struct TerminalTabContext {
     /// workspace (the Mac's Cmd-click). Nil where no workspace can open one.
     public var openLink: (@MainActor (URL) -> Void)?
     /// The Mac's live list says this tab's shell ended: the page says what the Mac's status line
-    /// says ("Process exited") by the composer, with no card over the terminal.
+    /// says ("Process exited") in the page's top toast, with no card over the terminal.
     public var shellEnded: Bool
     /// The Mac's Restart Shell Here for an ended shell (nil: this phone cannot edit tabs).
     public var restartShell: (@MainActor () async -> Void)?
@@ -89,6 +90,10 @@ public protocol TerminalTabContent: AnyObject {
     /// (design/terminal P5). Nil keeps the directory. Read during view
     /// updates: must not create a tab's host or write state.
     func statusSubtitle(for tab: WorkspaceTab) -> String?
+    /// What the tab's page says in the workspace's top toast (a send that did not go, the
+    /// connection's line with Retry, "Process exited" with Restart Shell Here), never in its dock.
+    /// Read during view updates: must not create a tab's host; observed once the host exists.
+    func pageNotice(for tab: WorkspaceTab) -> PageNotice?
     /// The terminal page's background, which TabsKit runs up under the top bar
     /// (`TabsKitTab.pageColor`). Read during view updates: must not create a tab's host.
     func pageBackground(for tab: WorkspaceTab, in workspace: Workspace) -> Color?
@@ -117,6 +122,7 @@ extension TerminalTabContent {
     public func accessory(for tab: WorkspaceTab, in workspace: Workspace, context: TerminalTabContext) -> AnyView? { nil }
     public func actions(for tab: WorkspaceTab, in workspace: Workspace) -> [TerminalTabAction] { [] }
     public func prepareCard(for tab: WorkspaceTab, in workspace: Workspace) {}
+    public func pageNotice(for tab: WorkspaceTab) -> PageNotice? { nil }
     public func overviewWillAppear(active tab: WorkspaceTab) {}
     public func overviewWillAppear(inactive tabs: [WorkspaceTab]) {}
     public func showsStaticCard(for tab: WorkspaceTab) -> Bool { false }
@@ -199,6 +205,9 @@ struct PlaceholderTerminalPage: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
+                // Inside the screen's side insets (the black still runs under them).
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
                 .padding(.bottom, insets.bottom + 8)
             }
             .ignoresSafeArea()
