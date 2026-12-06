@@ -16,6 +16,7 @@ fn provider(url: &str) -> Provider {
         on_error: OnError::Allow,
         headers: BTreeMap::from([("X-Token".into(), "t-${HOOK_TOKEN}-${SECRET}".into())]),
         env: vec!["HOOK_TOKEN".into()],
+        owns: Vec::new(),
     }
 }
 
