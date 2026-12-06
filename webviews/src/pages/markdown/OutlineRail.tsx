@@ -49,6 +49,7 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
       const value = typeof next === "function" ? next(previous.open) : next;
       return { open: value, from: value ?? previous.open ?? previous.from };
     });
+  const nav = useRef<HTMLElement | null>(null);
   const rail = useRef<HTMLButtonElement | null>(null);
   const list = useRef<HTMLOListElement | null>(null);
   // Opened by Return or Space on the rail: the card covers the rail, so the focus moves to the current heading.
@@ -57,6 +58,17 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
   // Above the first heading the reader is in the first section: its dash and row are the current ones.
   const current = Math.max(active, 0);
   useEffect(() => (show ? outline.attach() : undefined), [outline, show]);
+  // The rail's box is centered in the page (styles.css): the nav tells it how far down the page it
+  // starts, again whenever its height changes (the window, or a note above the document).
+  useLayoutEffect(() => {
+    const element = nav.current;
+    if (!show || !element) return;
+    const place = () => element.style.setProperty("--md-outline-nav-top", `${element.getBoundingClientRect().top}px`);
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [show]);
   // The rail follows the reader; the list shows the current heading each time it opens.
   useLayoutEffect(() => centerChild(rail.current, current), [current, headings]);
   useLayoutEffect(() => {
@@ -90,6 +102,7 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
     <div className="md-outline-host">
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the contents from any of its buttons, and leaving the outline closes a hover-opened panel. */}
       <nav
+        ref={nav}
         className="md-outline"
         aria-label={label}
         data-open={open ?? undefined}

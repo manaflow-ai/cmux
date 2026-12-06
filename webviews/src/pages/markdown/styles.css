@@ -1804,9 +1804,6 @@ body {
   --md-outline-spring: linear(0, 0.056, 0.182, 0.334, 0.484, 0.618, 0.73, 0.819, 0.885, 0.933, 0.966, 0.987, 1, 1.007, 1.01, 1.011, 1.01, 1.009, 1.007, 1.005, 1.004, 1.003, 1.002, 1.001, 1.001, 1);
   --md-outline-spring-duration: 270ms; /* motion-allow: the reference's spring settles in 270ms (k 1369, c 60.7) */
   --md-outline-open-delay: calc(var(--cmux-motion-quick) / 2);
-  /* A long outline stops at about 46 dashes (Linear's rail, 2026-12-05) and the card at as many
-     rows as fit the same height; an edge with more beyond it fades over 24px. */
-  --md-outline-max-height: min(calc(var(--ds-space-3) * 46), calc(100vh - var(--ds-space-6) * 4));
   --md-outline-fade: var(--ds-space-5);
   flex: 0 0 auto;
   display: flex;
@@ -1814,11 +1811,26 @@ body {
   z-index: var(--layer-raised);
 }
 
+/* Placement (Linear's heuristic, measured 2026-12-05 in three windows): the rail lives in a box of
+   one fixed height, 46 dashes and its padding, centered in the page; the dashes start at the box's
+   top, so a short outline starts where a long one does, and a long one looks centered. The box
+   never starts above 16px under the toolbar and never runs past the page. OutlineRail.tsx sets
+   `--md-outline-nav-top`, the nav's distance from the page's top. An edge with more headings
+   beyond it fades over 24px. */
 .md-outline {
+  --md-outline-nav-top: 0px;
+  --md-outline-max-height: min(
+    calc(var(--ds-space-3) * 46 + var(--ds-space-2) * 2),
+    calc(100vh - var(--md-outline-nav-top) - var(--ds-space-4) * 2)
+  );
+  --md-outline-top: max(
+    var(--ds-space-4),
+    calc((100vh - var(--md-outline-max-height)) / 2 - var(--md-outline-nav-top))
+  );
   display: flex;
   align-items: flex-start;
   height: 100%;
-  padding: var(--ds-space-4) 0;
+  padding: var(--md-outline-top) 0 var(--ds-space-4);
   position: relative;
 }
 
@@ -1905,7 +1917,8 @@ body {
    and hidden, so a close plays out and a pass of the pointer under 40ms shows nothing. */
 .md-outline-panel {
   position: absolute;
-  top: calc(var(--ds-space-2) - 1px);
+  /* 17px over the first dash's middle, as in the reference. */
+  top: calc(var(--md-outline-top) - var(--ds-space-2) - 1px);
   left: var(--ds-space-2);
   display: flex;
   flex-direction: column;
@@ -1978,7 +1991,7 @@ body {
   .md-outline[data-open="pinned"] {
     border-right: 0;
     background: transparent;
-    padding: var(--ds-space-4) 0;
+    padding: var(--md-outline-top) 0 var(--ds-space-4);
   }
 
   .md-outline[data-open="pinned"] .md-outline-rail {

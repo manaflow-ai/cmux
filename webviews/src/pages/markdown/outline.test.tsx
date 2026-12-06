@@ -30,6 +30,12 @@ const replacements = {
     return lastFrame;
   },
   cancelAnimationFrame: (id: number) => frames.delete(id),
+  // jsdom lays nothing out and has no ResizeObserver: the rail's placement never needs a second pass here.
+  ResizeObserver: class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
   IS_REACT_ACT_ENVIRONMENT: true,
 };
 const saved = Object.keys(replacements).map((key) => [key, key in globals, globals[key]] as const);
