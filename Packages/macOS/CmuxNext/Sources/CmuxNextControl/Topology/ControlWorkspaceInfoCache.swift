@@ -62,7 +62,7 @@ public final class ControlWorkspaceInfoCache {
     private nonisolated let dirtyHandler = Mutex<(@Sendable () -> Void)?>(nil)
     /// Connects this cache to `snapshots`: mutations synchronously mark it stale before `onStale`.
     public func connect(to snapshots: ControlSnapshotStore, onStale: @escaping @MainActor () -> Void) {
-        self.onStale = onStale; dirtyHandler.store { snapshots.markStale() }
+        self.onStale = onStale; dirtyHandler.store { [weak snapshots] in snapshots?.markStale() }
     }
     public func disconnect() { dirtyHandler.store(nil); onStale = {} }
     /// Search Tabs' agent chat titles, kept per workspace like the entries; a stale one schedules a publish

@@ -708,3 +708,123 @@ fn open_retries_newly_split_pane_not_found_and_annotates_persistent_failure() {
         "persistent failure must still undo its split pane"
     );
 }
+
+/// Destructive `tab_close({ pane: "current", tab: "current" })` and `pane_close({ screen: "current",
+/// pane: "current" })` must NEVER fall back to guessing another pane/screen in the workspace.
+#[test]
+fn destructive_nested_close_never_falls_back_to_workspace_list() {
+    // test-category: guard why=allowlist must block workspace fallback for tab_close and screen-scoped pane_close
+    let dead_pane = "pane_d233e51c4c9b300b147b76ee93de642e";
+    let other_pane = "pane_e8423cdb39f1aa1d044c09d2a98a9d34";
+    let backend = StaleBackend {
+        inner: Fake {
+            caller: Some(
+                json!({"agent_session": "01a249b8", "workspace": OWN_WS, "screen": OWN_SCREEN, "pane": dead_pane, "tab": "tab_1"}),
+            ),
+            ..placed()
+        },
+        callers: RefCell::default(),
+        stale_panes: vec![dead_pane.into()],
+        pane_lists: RefCell::new(
+            [json!({"items": [{"id": other_pane, "screen_id": OWN_SCREEN, "focused": true}]})]
+                .into(),
+        ),
+        action_queue: RefCell::default(),
+    };
+    let mut server = Server::new(backend, None);
+    let result = stale_call(&mut server, "tab_close", json!({"pane": "current", "tab": "current"}));
+    assert_eq!(result["isError"], true, "{result}");
+    let sent = stale_sent_resources(&server);
+    assert!(
+        sent.iter().all(|s| s["request"]["params"]["pane"] != other_pane),
+        "tab_close must never target fallback pane {other_pane}: {sent:?}"
+    );
+    assert_eq!(result["structuredContent"]["error"]["details"]["resolved_from"], "current");
+}
+
+/// `open({ where: "here" })` and `open({ where: "pane", pane: "current" })` self-heal when the
+/// app initially rejects the stale `current` pane with `not_found` and a synced `identity()`
+/// refresh returns the live pane; a missing-file `not_found` (`details.kind: "file"`) is never
+/// misclassified or retried as a stale target.
+#[test]
+fn open_here_refreshes_target_on_not_found_and_ignores_file_not_found() {
+    // test-category: guard why=open where:here/pane:current must update target from refreshed identity and ignore file not_found
+    let dead = "pane_d233e51c4c9b300b147b76ee93de642e";
+    let live = "pane_e8423cdb39f1aa1d044c09d2a98a9d34";
+    let pane_not_found = json!({
+        "code": "not_found",
+        "message": format!("No pane matches {dead}"),
+        "details": {"kind": "pane", "id": dead},
+        "retryable": false,
+    });
+    let backend = StaleBackend {
+        inner: Fake {
+            actions: file_open_actions(),
+            resource_result: Some(json!({"id": dead})),
+            ..placed()
+        },
+        callers: RefCell::new(
+            [
+                json!({"agent_session": "01a249b8", "workspace": OWN_WS, "screen": OWN_SCREEN, "pane": dead, "tab": "tab_1"}),
+                json!({"agent_session": "01a249b8", "workspace": OWN_WS, "screen": OWN_SCREEN, "pane": live, "tab": "tab_1"}),
+            ]
+            .into(),
+        ),
+        stale_panes: Vec::new(),
+        pane_lists: RefCell::default(),
+        action_queue: RefCell::new([Err(pane_not_found), Ok(json!({"opened": true}))].into()),
+    };
+    let mut server = Server::new(backend, None);
+    let result = stale_call(
+        &mut server,
+        "open",
+        json!({"kind": "file", "path": "/tmp/audit/index.html", "where": "pane", "pane": "current"}),
+    );
+    assert_ne!(result["isError"], true, "{result}");
+    let sent = server.backend.inner.sent.borrow();
+    let runs: Vec<&Value> = sent.iter().filter(|s| s["method"] == "action.run").collect();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_eq!(runs[0]["params"]["target"], dead);
+    assert_eq!(runs[1]["params"]["target"], live);
+    drop(sent);
+
+    // Non-container file `not_found` must NOT be retried or rewritten as a stale pane target.
+    let file_missing = json!({
+        "code": "not_found",
+        "message": "No file matches /nope/missing.html",
+        "details": {"kind": "file", "path": "/nope/missing.html"},
+        "retryable": false,
+    });
+    let backend = StaleBackend {
+        inner: Fake {
+            actions: file_open_actions(),
+            resource_result: Some(json!({"id": live})),
+            ..placed()
+        },
+        callers: RefCell::default(),
+        stale_panes: Vec::new(),
+        pane_lists: RefCell::default(),
+        action_queue: RefCell::new([Err(file_missing)].into()),
+    };
+    let mut server = Server::new(backend, None);
+    let result = stale_call(
+        &mut server,
+        "open",
+        json!({"kind": "file", "path": "/nope/missing.html", "where": "here"}),
+    );
+    assert_eq!(result["isError"], true, "{result}");
+    let runs: Vec<Value> = server
+        .backend
+        .inner
+        .sent
+        .borrow()
+        .iter()
+        .filter(|s| s["method"] == "action.run")
+        .cloned()
+        .collect();
+    assert_eq!(runs.len(), 1, "file not_found must not trigger stale-target retry: {runs:?}");
+    assert_eq!(
+        result["structuredContent"]["error"]["message"],
+        "No file matches /nope/missing.html"
+    );
+}
