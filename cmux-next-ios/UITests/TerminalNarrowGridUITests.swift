@@ -274,7 +274,7 @@ final class TerminalNarrowGridUITests: XCTestCase {
     }
 
     private func record(_ step: String, _ probe: [String: String], _ ok: Bool) {
-        let keys = ["termMirror", "termPhone", "termHost", "termSent", "termGhostty", "termGrid", "termContent", "termRules", "termFreeze", "termWidthPct", "macPTY", "macScript"]
+        let keys = ["termMirror", "termPhone", "termHost", "termSent", "termGhostty", "termGrid", "termEarly", "termContent", "termRules", "termFreeze", "termWidthPct", "macPTY", "macScript"]
         print("CMUX_NARROW_GRID \(step) \(keys.map { "\($0)=\(probe[$0] ?? "-")" }.joined(separator: " ")): \(ok ? "ok" : "FAIL")")
     }
 

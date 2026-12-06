@@ -69,6 +69,10 @@ final class TerminalSurfaceView: UIView {
     /// 36 x 12 cells on a phone) and a page makes its view at no size; bytes parsed there stay
     /// wrapped at that grid, because a mirror's resize keeps the rows as they are.
     private var pendingOutput: [Data] = []
+    #if DEBUG
+    /// DEBUG: batches that reached the surface before Ghostty had the view's size (they waited).
+    private(set) var debugFeedsBeforeSize = 0
+    #endif
     private(set) var draws = 0
     /// The last row given to `scroll(toRow:)`.
     private var pinnedRow: Int?
@@ -264,8 +268,14 @@ final class TerminalSurfaceView: UIView {
     }
 
     /// Gives the surface its Mac's terminal theme: the app config with every theme key reset and
-    /// the Mac's lines over it, applied on the output queue (Ghostty's manual-IO surfaces take a
-    /// config change in order with the output they parse).
+    /// the Mac's lines over it.
+    ///
+    /// On the main thread, like every surface call but the output ones (ghostty.h, "Threading
+    /// contract for a surface in a manual mode"). Ghostty applies a config change by setting the
+    /// cell size again and resizing the terminal to the size it reads then. On the output queue
+    /// that read could come before the page's `ghostty_surface_set_size` on the main thread and the
+    /// resize after it: the terminal went back to the unsized 36 x 12 grid while the surface
+    /// reported the page's, and the Mac's screen was parsed there.
     func applyHostTheme() {
         guard let theme = CmuxMobileTerminalThemes.shared.theme(for: themeMacID) else { return }
         if theme != hostTheme {
@@ -277,12 +287,8 @@ final class TerminalSurfaceView: UIView {
         guard theme != surfaceTheme, let surface, let app,
               let config = app.themedConfig(theme, fontSize: Double(fontSize)) else { return }
         surfaceTheme = theme
-        let ref = SurfaceRef(surface)
-        let themed = ConfigRef(config)
-        outputQueue.async {
-            ghostty_surface_update_config(ref.surface, themed.config)
-            ghostty_config_free(themed.config)
-        }
+        ghostty_surface_update_config(surface, config)
+        ghostty_config_free(config)
     }
 
     private func observeFontSize() {
@@ -304,7 +310,7 @@ final class TerminalSurfaceView: UIView {
         let action = "set_font_size:\(size)"
         _ = action.withCString { ghostty_surface_binding_action(surface, $0, UInt(strlen($0))) }
         ghostty_surface_refresh(surface)
-        // A theme update still queued carries the old size: queue one with the new size after it.
+        // The theme's config carries a font size too: give it the new one.
         if hostTheme != nil {
             surfaceTheme = nil
             applyHostTheme()
@@ -585,6 +591,9 @@ final class TerminalSurfaceView: UIView {
     /// runs at once.
     func feed(_ data: Data, transform: (@Sendable (Data) -> Data)? = nil, completion: (@MainActor () -> Void)? = nil) {
         guard let surface, hasSize else {
+            #if DEBUG
+            if self.surface != nil { debugFeedsBeforeSize += 1 }
+            #endif
             pendingOutput.append(transform?(data) ?? data)
             completion?()
             return
@@ -967,12 +976,6 @@ private struct MainCallback: @unchecked Sendable {
 struct SurfaceRef: @unchecked Sendable {
     let surface: ghostty_surface_t
     init(_ surface: ghostty_surface_t) { self.surface = surface }
-}
-
-/// A config handed to the output queue, which frees it after the surface took it.
-struct ConfigRef: @unchecked Sendable {
-    let config: ghostty_config_t
-    init(_ config: ghostty_config_t) { self.config = config }
 }
 
 @MainActor

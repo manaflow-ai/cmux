@@ -18,6 +18,12 @@ import UIKit
 /// then resized the terminal, and a mirror's resize keeps the rows as they are (the Mac's
 /// terminal reflows, not the phone's), so the screen stayed wrapped in that block until the app
 /// drew its screen again, which an idle agent does not do.
+///
+/// The surface's Mac theme was a second way back to that grid: its config change ran on the
+/// output queue and resized the terminal to the size it read, which could be the unsized one
+/// read just before the page's first size and applied just after it. It runs on the main thread
+/// now, in order with the size (`aThemeArrivingDuringResizesEndsAtTheLastSize` guards it; that
+/// interleaving never showed in a simulator).
 @MainActor
 @Suite(.serialized) struct TerminalSurfaceFirstSizeTests {
     static let pageFrame = CGRect(x: 0, y: 0, width: 428, height: 880)

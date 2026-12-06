@@ -2525,8 +2525,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// mirror's share of the page's width in percent (`termWidthPct`), a held still over the
     /// screen (`termFreeze`), the grid the screen's last frame says it was laid out at
     /// (`termContent`, the mock Mac's "laid out at CxR" line) and the lengths of the rules on
-    /// the screen's rows (`termRules`: one, the mirror's width, when the screen is whole). Read
-    /// every 0.5 s while the probe is on, so a reading is never older than that.
+    /// the screen's rows (`termRules`: one, the mirror's width, when the screen is whole), and
+    /// the output batches that reached the surface before Ghostty had its size (`termEarly`).
+    /// Read every 0.5 s while the probe is on, so a reading is never older than that.
     func probeGrids() {
         guard EdgeSwipeProbe.enabled else { return }
         if probeTimer == nil {
@@ -2547,6 +2548,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let layout = hostLayout
         EdgeSwipeProbe.set("termMirror", "\(layout.columns)")
         EdgeSwipeProbe.set("termGhostty", "\(surface.grid.columns)x\(surface.grid.rows)")
+        EdgeSwipeProbe.set("termEarly", "\(surface.debugFeedsBeforeSize)")
         EdgeSwipeProbe.set("termGrid", "\(surface.terminalGrid.columns)x\(surface.terminalGrid.rows)")
         EdgeSwipeProbe.set("termPhone", "\(layout.phoneColumns)x\(tuiRows)")
         EdgeSwipeProbe.set("termHost", "\(appliedHostColumns.map(String.init) ?? "-")x\(appliedHostRows.map(String.init) ?? "-")")
