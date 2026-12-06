@@ -76,7 +76,7 @@ jobs:
             curl -fsS --max-time 30 -o "$dir/$ring.published.json" "https://files.cmux.com/$object" || true
             rc=0
             python3 scripts/ci/cmux-config-ring.py newer --published "$dir/$ring.published.json" \
-              --payload "$dir/$ring.payload.json" || rc=$?
+              --payload "$dir/$ring.payload.json" --keys "$keys" || rc=$?
             [[ $rc == 3 ]] && continue
             [[ $rc == 0 ]] || exit "$rc"
             python3 scripts/cmux-next/web-ota-pointer.py sign --payload "$dir/$ring.payload.json" \
