@@ -435,6 +435,13 @@ pub(crate) async fn start_joined_at_start(hub: &Arc<Hub>, carrier: Option<std::n
     }
     let join = Arc::clone(&hub.join_transition).lock_owned().await;
     let pending = crate::cli::cloud_join::leave_pending();
+    eprintln!(
+        "HG5T {} daemon pid={} join lock pending={pending}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis()),
+        std::process::id()
+    );
     let hub_for_disk = Arc::clone(hub);
     let task = at_start(
         hub,
@@ -463,7 +470,21 @@ async fn at_start<D: Future<Output = Option<MeshRelayConfig>> + Send + 'static>(
     carrier: impl FnOnce(Arc<Hub>) -> BoxFuture<'static, ()> + Send + 'static,
 ) -> Option<tokio::task::JoinHandle<()>> {
     if !pending {
+        eprintln!(
+            "HG5T {} daemon pid={} at_start before relay",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis()),
+            std::process::id()
+        );
         reconcile_relay(hub, on_disk().await, false).await;
+        eprintln!(
+            "HG5T {} daemon pid={} at_start relay done",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis()),
+            std::process::id()
+        );
         carrier(Arc::clone(hub)).await;
         drop(join);
         return None;

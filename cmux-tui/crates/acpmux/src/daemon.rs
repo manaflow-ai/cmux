@@ -555,8 +555,22 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             crate::server::bind_daemon_unix(&socket_path(), ours_or_gone).await?
         }
     };
+    eprintln!(
+        "HG5T {} daemon pid={} unix listener ready",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis()),
+        std::process::id()
+    );
     #[cfg(not(unix))]
     let unix_listener = crate::server::bind_unix(&socket_path()).await?;
+    eprintln!(
+        "HG5T {} daemon pid={} after L559",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis()),
+        std::process::id()
+    );
     #[cfg(unix)]
     handoff::keep_unix(std::os::fd::AsRawFd::as_raw_fd(&unix_listener));
     // The v2 handle is created only after the listener is ready. Its empty
@@ -692,11 +706,25 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     tracing::debug!(target: HANDOFF_TIMING, "handoff timing: store open");
     #[cfg(unix)]
     hung_holder::step("store");
+    eprintln!(
+        "HG5T {} daemon pid={} before mcp_gateway",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis()),
+        std::process::id()
+    );
     crate::mcp_gateway::start(&home()).await; // before any session starts
     #[cfg(unix)]
     hung_holder::step("mcp gateway");
     #[cfg(unix)]
     crate::mcp_pool::start(&home()).await;
+    eprintln!(
+        "HG5T {} daemon pid={} after L699",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis()),
+        std::process::id()
+    );
     #[cfg(unix)]
     hung_holder::step("mcp pool");
     let mut moved_listener = false;
@@ -855,6 +883,13 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     if !memory_store {
         crate::cmux_rd::spawn_at_daemon_start(home());
     }
+    eprintln!(
+        "HG5T {} daemon pid={} before wireguard block",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis()),
+        std::process::id()
+    );
     // Start one mesh before Hub starts its saved peers. It forwards only to
     // the WebSocket listener bound above, whose existing tokens remain mandatory.
     let wireguard = if config.transport.wireguard && !clone_unsettled {
@@ -870,6 +905,13 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     if let Some(transport) = wireguard.clone() {
         tokio::spawn(async move {
             transport.yield_to_link(&home(), LINK_HANDOFF_EVERY, SHUTDOWN_BUDGET).await;
+            eprintln!(
+                "HG5T {} daemon pid={} after L872",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis()),
+                std::process::id()
+            );
         });
     }
     // Migrate legacy grants once per start, including grants without a route.
@@ -956,6 +998,13 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         .then(|| ws_listener.as_ref().and_then(|(l, _)| l.local_addr().ok()))
         .flatten();
     crate::server::machine_enroll::start_joined_at_start(&hub, carrier).await;
+    eprintln!(
+        "HG5T {} daemon pid={} after L958",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis()),
+        std::process::id()
+    );
     #[cfg(unix)]
     hung_holder::step("joined machines");
     // A machine joined before the hub recorded capabilities states them with its own credential,
