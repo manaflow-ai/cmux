@@ -25,16 +25,21 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
   sends two things: diagnostic and usage records, and crash, app-hang and out-of-memory reports. Both go out for cmux
   team accounts and TestFlight builds always. In the App Store build they go out only after the person turns on Share
   diagnostics (Settings > About > Help > Diagnostics, `diagnostics.share`); it is off until they do
-  (`TelemetryPreference.appStoreDefaultOn` is `false`), and turning it off stops collection and deletes the records
-  not yet sent. The records go to `mobile-api.cmux.dev` (`POST /v1/diagnostics/telemetry`), which exports them to
+  (`TelemetryPreference.appStoreDefaultOn` is `false`), and turning it off stops collection and Sentry reporting and
+  deletes the records not yet sent; a crash report an earlier run already wrote to the device is not deleted and is not
+  sent while the control is off. The records go to `mobile-api.cmux.dev` (`POST /v1/diagnostics/telemetry`), which exports them to
   cmux's telemetry store (Axiom); the phone never contacts Axiom. A record holds only numbers, flags, short fixed
   codes and histograms (the field catalogs in `cmux-next-ios/contract/telemetry/` are the whole vocabulary, and the
   service refuses any key they do not list): connection time up and down by cause, latency histograms, memory,
   thermal and power state, memory warnings and hangs, why the last run ended and MetricKit's daily summaries,
   per-feature foreground time and session counts, launch time, and the app version, build, iPhone model and iOS
-  version. It never holds terminal, message, file, photo or screen content, free text, a precise location or an
+  version, plus a random install id (kept until the app is deleted), a random id for that app launch, and the approximate
+  Cloudflare region (colo) that received the record. It never holds terminal, message, file, photo or screen content, free text, a precise location or an
   advertising identifier. Records carry a random per-install id; the service adds the account id only for cmux team
-  accounts. The request's address is a rate-limit key for batches with no sign-in and is not stored with a record.
+  accounts. When the app uploads while signed in it sends the account's bearer token so the server can verify the request;
+  the server looks up the account's email to decide whether it is a cmux team account (which labels the record), and for
+  anyone else keeps no account id, name or email with the record. The upload's address is a rate-limit key and is not
+  stored with a record. Sentry receives the address of the connection that delivers a report.
   Crash, hang and out-of-memory reports go to the iPhone app's own Sentry project, whose address is a build setting
   (`CMUX_SENTRY_DSN`, never in the repository), so it has no row below; the user, message, extra data and request
   are removed (`MobileSentryEventGate`) and replay, screenshots and tracing are off. The iPhone app sends no
@@ -231,7 +236,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `lh3.googleusercontent.com` | connects | images in agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
 | `linear.app` | connects | the Linear integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `mail.google.com` | connects | the Google integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
-| `mobile-api.cmux.dev` | connects | the iPhone pairing API (production), and the iPhone's diagnostic and usage records (see Telemetry) | iPhone pairing requests with your account token; diagnostic and usage records of numbers, flags and fixed codes, with no content | when you pair an iPhone; diagnostic records: always for cmux team accounts and TestFlight builds, in the App Store build only when Share diagnostics is on | don't pair an iPhone; turn Share diagnostics off (cmux team accounts and TestFlight builds: not a setting) |
+| `mobile-api.cmux.dev` | connects | the iPhone pairing API (production), and the iPhone's diagnostic and usage records (see Telemetry) | iPhone pairing requests with your account token; diagnostic and usage records of numbers, flags and fixed codes, with no content, sent with your account token when you are signed in | when you pair an iPhone; diagnostic records: always for cmux team accounts and TestFlight builds, in the App Store build only when Share diagnostics is on | don't pair an iPhone; turn Share diagnostics off (cmux team accounts and TestFlight builds: not a setting) |
 | `models.dev` | connects | the public model list the daemon's live model catalog reads (new models in the model picker) | a plain download request, no account data | when the daemon refreshes its catalog | no setting yet |
 | `monitoring.googleapis.com` | connects | only `cmux vm pool` (the CI runner pool tool, run by cmux's own CI with its own Google Cloud credential): reads the pool instances' CPU use; never run by the app | the CI pool's own requests with cmux CI's credential | only `cmux vm pool`, run by cmux's own CI | the app never runs it |
 | `o4507547940749312.ingest.us.sentry.io` | connects | crash and error reports, scrubbed (below), only when telemetry is on | crash and error reports, scrubbed | only after you turn telemetry on | `app.sendAnonymousTelemetry` off (the default) |
