@@ -209,9 +209,12 @@ await requireBrowserLane("chat-timeline-e2e-browser.test.ts", async () => {
             return Boolean(scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 80);
           });
 
-          // 5b. Click the "Worked for ..." fold toggle and verify folded tool content expands and collapses
-          const foldTrigger = page.locator("button.cv-fold-summary, .cv-worked button, button[aria-expanded]").last();
+          // 5b. Click the transcript fold toggle (`.cv-worked` / row `button[aria-expanded]`) and verify expand + collapse
+          const foldTrigger = page
+            .locator('.acpmux-thread button.cv-worked, .acpmux-thread button[aria-expanded]:not([aria-disabled="true"])')
+            .last();
           expect(await foldTrigger.count()).toBeGreaterThan(0);
+          await foldTrigger.scrollIntoViewIfNeeded();
           const wasExpanded = await foldTrigger.getAttribute("aria-expanded");
           await foldTrigger.click();
           await nextFrame(page);
