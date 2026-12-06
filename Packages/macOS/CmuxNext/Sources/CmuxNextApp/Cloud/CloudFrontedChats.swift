@@ -215,7 +215,7 @@ extension CloudFrontedChats {
         guard localhost.setProxyMachine(id, name: machine.name, port: machine.port, username: machine.username, password: machine.password) else {
             services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return
         }
-        let cef = BrowserEngineTag.cef.rawValue, focus: FocusState.Target = url == nil ? .addressBar : .content, profile = source.signInProfile()
+        services.agentTabs.cloudTerminals.noteBrowser(machine: id, chat: (chat.machine, chat.key)); let cef = BrowserEngineTag.cef.rawValue, focus: FocusState.Target = url == nil ? .addressBar : .content, profile = source.signInProfile()
         makeProxyBoundPage(machine: id, url: url, profile: profile.engine, services: services) { [weak source] page in
             guard let source else { return page.close() }
             var handed = false
@@ -238,7 +238,8 @@ extension CloudFrontedChats {
         }
     }
     static func openWebLinkIfCloud(_ url: URL, from source: PaneController?, background: Bool, revealing: Bool, adopting page: (any BrowserTab)?, prepare: (@MainActor () -> Bool)?, profile: String?, shownHere: (@MainActor (SurfaceID) -> Void)? = nil, services: AppServices?) -> Bool {
-        guard page == nil, prepare == nil, profile == nil, shownHere == nil, let source, let services, let cloud = cloudChat(shownBy: source.selectedTab, services: services), let session = services.machines.session(cloud.machine), CloudChatFocus.routesBrowserScheme(url.scheme) else { return false }
+        guard page == nil, prepare == nil, profile == nil, shownHere == nil, let source, let services, let cloud = cloudChat(shownBy: source.selectedTab, services: services), CloudChatFocus.routesBrowserScheme(url.scheme) else { return false }
+        if let v2 = services.agentTabs.views[services.agentTabs.tabKey(cloud.key, machine: cloud.machine)]?.openCloudTool(browser: true, url: url) { return v2 }; guard let session = services.machines.session(cloud.machine) else { return false } // a Cloud v2 chat's link: its machine's browser
         if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return true }
         let signIn = source.signInProfile(), localhost = services.remoteLocalhost, id = session.daemon.machineID
         makeBoundPage(for: session.daemon, url: url, profile: signIn.engine, services: services) { [weak source] made in
