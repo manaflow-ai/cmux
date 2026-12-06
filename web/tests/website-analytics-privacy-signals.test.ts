@@ -34,6 +34,7 @@ try {
 } finally {
   target.window = previousWindow;
   if (previousNavigator) Object.defineProperty(globalThis, "navigator", previousNavigator);
+  else delete (globalThis as { navigator?: unknown }).navigator;
 }
 
 test("Global Privacy Control keeps PostHog uninitialized", () => {
