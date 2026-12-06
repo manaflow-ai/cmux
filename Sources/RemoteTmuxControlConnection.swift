@@ -86,11 +86,15 @@ final class RemoteTmuxControlConnection {
     /// ``enterReceived`` it survives a respawn, which is what lets a retry tell "the
     /// session I was in went away" from "I never got in at all".
     private(set) var everReachedControlMode = false
+    /// When the current reconnect began, or nil outside one. Set before observers hear of the
+    /// state change, so the Reconnecting indicator counts its delay from the drop itself.
+    var reconnectingSince: ContinuousClock.Instant?
     /// The connection's lifecycle phase. Drives reconnect-on-transport-loss and the
     /// disconnected UI; `exited` is derived from it.
     private(set) var connectionState: ConnectionState = .connecting {
         didSet {
             guard oldValue != connectionState else { return }
+            reconnectingSince = connectionState == .reconnecting ? .now : nil
             if connectionState != .connected { paneAgentStatuses.removeAll() }
             observers.notifyStateChanged(connectionState)
             switch connectionState {
@@ -172,15 +176,21 @@ final class RemoteTmuxControlConnection {
     var paneAgentStatuses: [Int: RemoteTmuxAgentStatus] = [:]
     /// In-flight close-time activity queries by token (see
     /// ``queryWindowActivity(windowId:completion:)``). Failed with `nil` when the
-    /// control stream becomes unusable, so a pending close decision falls back to
-    /// the cached classification instead of hanging until a reconnect that may
-    /// never come.
+    /// control stream becomes unusable, or stops answering on a transport that is
+    /// left to resume it, so a pending close decision falls back to the cached
+    /// classification instead of hanging until the stream comes back.
     var activityQueryCompletions: [UUID: ([Int: PaneForegroundState]?) -> Void] = [:]
     /// In-flight raw-line queries (see ``queryWithTimeout(_:timeout:reconnectOnTimeout:)``),
     /// keyed by the token carried on their `.rawQuery` command. Flushed with
     /// `.unanswered` on any stream reset so an awaiting coordinator never hangs.
     var rawQueryCompletions: [UUID: (RemoteTmuxRawQueryOutcome) -> Void] = [:]
     var rawQueryTimeoutTasks: [UUID: Task<Void, Never>] = [:]
+    /// Waits out a raw query's timeout, given in seconds. Cancelling the waiting task ends the wait.
+    /// Tests swap in a clock they move by hand, so a stream that stays silent for minutes costs
+    /// no wall-clock time.
+    var rawQueryTimeoutWait: @MainActor (Double) async -> Void = { seconds in
+        await RemoteTmuxRetryDelay.wait(milliseconds: Int(max(0, seconds) * 1_000))
+    }
     /// `true` when this connection is the multiplexer's shared per-host view stream
     /// (a hidden `cmux-view-*` session with other sessions' windows linked in), rather
     /// than a dedicated per-session connection. Enables the host-wide session-digest
@@ -202,7 +212,7 @@ final class RemoteTmuxControlConnection {
     private var processTerminationTasks: [UUID: Task<Void, Never>] = [:]
     var stdinWriter: RemoteTmuxControlPipeWriter?
     private var stdoutReader: FileHandle?
-    private var stdoutPipeReader: RemoteTmuxProcessOutputReader?
+    var stdoutPipeReader: RemoteTmuxProcessOutputReader?
     private var stderrPipeReader: RemoteTmuxProcessOutputReader?
     /// Consumes the current spawn's stderr into `stderrBuffer`. Awaited before a
     /// failed reconnect attempt is classified, so the decision sees the complete
@@ -338,9 +348,13 @@ final class RemoteTmuxControlConnection {
     /// unreachable". Reset at the start of each spawn.
     private var stderrBuffer = ""
     private var preControlOutputBuffer = ""
-    /// When the current spawn last produced anything on stdout or stderr, or when it was
-    /// started if it has produced nothing. Read by ``attachProgress(now:)``.
-    private var lastTransportOutputAt: ContinuousClock.Instant?
+    /// When the current spawn last produced output or was started. Read by ``attachProgress(now:)``.
+    var lastTransportOutputAt: ContinuousClock.Instant?
+    var transportLiveness = RemoteTmuxTransportLivenessState()
+    /// When the stream stopped answering, for a transport that is left to resume it by itself (see
+    /// ``handleUnansweredStream(cause:)``). Nil while the stream is answering. Cleared by the next
+    /// byte the transport delivers, and by tearing the process down.
+    private(set) var unansweredSince: ContinuousClock.Instant?
     /// Set the first time the pre-control region looks like an unanswered prompt, and never unset for
     /// this process.
     ///
@@ -1081,8 +1095,11 @@ final class RemoteTmuxControlConnection {
     /// Tears down the current spawn's process and I/O handles WITHOUT changing
     /// `connectionState`, so the connection can either end (``stop()``) or re-spawn
     /// (reconnect) from a clean slate.
-    private func teardownProcessHandles() {
+    func teardownProcessHandles() {
         processGeneration &+= 1
+        // The liveness check watched this process; its probe and last output do not carry over.
+        transportLiveness.policy = RemoteTmuxTransportLiveness()
+        unansweredSince = nil
         ingestTask?.cancel()
         ingestTask = nil
         stderrTask?.cancel()
@@ -1137,20 +1154,6 @@ final class RemoteTmuxControlConnection {
                 Self.signalProcess(identity.pid, SIGKILL)
             }
         }
-    }
-
-    /// `root` and its descendants, parents before children, bounded in depth so a pathological
-    /// tree cannot make teardown expensive.
-    nonisolated static func processTree(root: pid_t, childrenOf: (pid_t) -> [pid_t] = childPIDs) -> [pid_t] {
-        var out: [pid_t] = [root]
-        var frontier = [root]
-        for _ in 0..<4 {
-            let next = frontier.flatMap(childrenOf).filter { !out.contains($0) }
-            if next.isEmpty { break }
-            out.append(contentsOf: next)
-            frontier = next
-        }
-        return out
     }
 
     /// Sends `signal` to `pid`, and to its process group when `pid` leads one. A leader's group
@@ -1284,10 +1287,11 @@ final class RemoteTmuxControlConnection {
     /// check reads the parser's unterminated tail, and a test that brings its own parser would not
     /// exercise it.
     func ingest(_ data: Data) {
-        lastTransportOutputAt = .now
+        if let since = unansweredSince { noteStreamAnsweringAgain(since: since) }
         for message in parser.feed(data) {
             handle(message)
         }
+        noteTransportStdout()
         // A prompt has no newline, so no line message ever carries it; check the unterminated
         // tail after every chunk while the transport is still talking.
         if connectionState == .connecting || connectionState == .reconnecting {
@@ -1305,10 +1309,10 @@ final class RemoteTmuxControlConnection {
             // The control stream died without `%exit`. After the checks below,
             // `RemoteTmuxStreamEndDisposition.forStreamEnd` decides: reconnect if control mode
             // was reached, otherwise treat it as a transport that failed to start.
-            // A transport that could not start will not start on the next try either, and
-            // retrying hides the reason: end-of-stream no longer implies the session is over, so
-            // without this the mirror waits out the attach timeout with nothing to explain it.
-            if RemoteTmuxSSHTransport.indicatesUnrecoverableTransportFailure(stderrBuffer) {
+            // A transport that could not start will not start on the next try either, so a first
+            // attach reports instead of retrying. Once control mode was reached the same argv worked,
+            // and a failure to start says the link is down: that freezes the mirror, never closes it.
+            if !everReachedControlMode, RemoteTmuxSSHTransport.indicatesUnrecoverableTransportFailure(stderrBuffer) {
                 record("stream-end-unrecoverable")
                 connectionState = .ended
                 cancelScheduledWork()
@@ -1360,19 +1364,18 @@ final class RemoteTmuxControlConnection {
             // stop or stderr overflow aborting this reconnect attempt).
             guard generation == processGeneration,
                   connectionState == .reconnecting else { return }
-            // Classify into four outcomes, not two. A session/server found gone is a genuine end.
-            // A transport that cannot run at all is equally terminal, and looping on it burns the
-            // backoff forever while hiding the reason. A host asking for interactive authentication
-            // is NOT transient: the reconnect runs `BatchMode=yes` on pipes with no tty, so no
-            // number of retries can satisfy a password / MFA / FIDO touch — retrying forever leaves
-            // the mirror frozen with nothing on screen to explain why. Everything else (unreachable,
-            // refused) stays transient and keeps retrying.
+            // Four outcomes. A session/server found gone is a genuine end. A transport that cannot run
+            // ends only a connection that never got in; one that has been in control mode keeps
+            // retrying, frozen, because the same argv worked before. A host asking for interactive
+            // authentication is parked for a login, since `BatchMode=yes` retries can never satisfy
+            // it. Everything else (unreachable, refused) is transient and keeps retrying.
             let disposition = RemoteTmuxReconnectDisposition.classify(
                 stderr: stderrBuffer,
                 preControlOutput: preControlOutputBuffer,
                 decoding: decoding
             )
-            let unrecoverable = RemoteTmuxSSHTransport.indicatesUnrecoverableTransportFailure(stderrBuffer)
+            let transportFailed = RemoteTmuxSSHTransport.indicatesUnrecoverableTransportFailure(stderrBuffer)
+            let unrecoverable = transportFailed && !everReachedControlMode
             teardownProcessHandles()
             if disposition == .sessionGone || unrecoverable {
                 if unrecoverable { record("reconnect-unrecoverable") }
@@ -1384,6 +1387,7 @@ final class RemoteTmuxControlConnection {
             } else if disposition == .authRequired {
                 parkForInteractiveAuth(reason: "reconnect")
             } else {
+                if transportFailed { record("reconnect-unrecoverable-kept-frozen") }
                 scheduleReconnectAttempt()
             }
         }
@@ -1485,6 +1489,56 @@ final class RemoteTmuxControlConnection {
         scheduleReconnectAttempt()
     }
 
+    /// Decides what to do about a connected stream that has stopped answering, such as a query that
+    /// asked to reconnect on timeout and timed out.
+    ///
+    /// A transport that resumes its own stream across a network outage is left alone (see
+    /// ``RemoteTmuxTransportProfile/keepsStreamAcrossNetworkOutages``). Its client is already
+    /// reconnecting, and what was sent in the meantime is replayed in order once it is back, so
+    /// the command queue stays aligned with the replies and resumes where it stopped. Replacing it
+    /// would discard that and, behind a broker that wants a security-key tap, ask for a new tap on
+    /// every attempt. The process exiting still ends the stream and starts the usual reconnect.
+    ///
+    /// Pending close-time activity queries are answered from the cache here, as a teardown would
+    /// answer them, and new ones are until the stream answers again (see
+    /// ``sendActivityQuery(_:completion:)``). A pane or tab close waits on that answer, and it
+    /// would otherwise wait out the outage. Everything else that is pending stays queued: those
+    /// are commands et delivers once it is back, and their replies still say what happened.
+    ///
+    /// Any other transport is replaced, as it always was.
+    func handleUnansweredStream(cause: String) {
+        guard connectionState == .connected else { return }
+        guard transportProfile.keepsStreamAcrossNetworkOutages else {
+            record(cause)
+            beginReconnecting()
+            return
+        }
+        record("\(cause) waiting-for-transport")
+        #if DEBUG
+        cmuxDebugLog(
+            "remote.stall.wait host=\(host.destination) cause=\(cause) pending=\(pendingCommands.count)")
+        #endif
+        if unansweredSince == nil { unansweredSince = .now }
+        releasePendingActivityQueriesToCache()
+    }
+
+    /// The transport delivered something after the stream had stopped answering, so it is back.
+    ///
+    /// A caller whose query timed out in the meantime already got `.unanswered`, and the late reply
+    /// is dropped when it reaches that query's place in line. The view stream's reconcile is the
+    /// caller that matters: its answer is gone, and the notification that started it is not sent
+    /// again, so a window made just before the outage would stay unlinked until something else
+    /// changed. Ask for a fresh reconcile instead.
+    private func noteStreamAnsweringAgain(since: ContinuousClock.Instant) {
+        unansweredSince = nil
+        let seconds = Int(since.duration(to: .now).components.seconds)
+        record("stream-answering-again after=\(seconds)s")
+        #if DEBUG
+        cmuxDebugLog("remote.stall.resumed host=\(host.destination) after=\(seconds)s")
+        #endif
+        if isSharedViewStream { observers.notifyTopologyChanged() }
+    }
+
     /// Resumes reconnecting after the user completed an interactive login.
     ///
     /// Call this once the argv handed to `onAuthRequired` has exited successfully, so
@@ -1502,7 +1556,7 @@ final class RemoteTmuxControlConnection {
     }
 
     /// Schedules the next reconnect attempt after a capped exponential backoff.
-    private func scheduleReconnectAttempt() {
+    func scheduleReconnectAttempt() {
         let attempt = reconnectAttemptCount
         reconnectAttemptCount += 1
         let delay = min(
@@ -1539,6 +1593,7 @@ final class RemoteTmuxControlConnection {
         record("reconnect-attempt")
         do {
             try spawnProcess(mode: everReachedControlMode ? .attach : attachMode)
+            armReconnectAttemptDeadline()
         } catch {
             scheduleReconnectAttempt()
         }
