@@ -1463,6 +1463,8 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 
 #[path = "holder_terminals/holder_late_start.rs"]
 mod holder_late_start;
+#[path = "holder_terminals/no_free_pty.rs"]
+mod no_free_pty;
 #[path = "holder_terminals/quick_terminal.rs"]
 mod quick_terminal;
 #[path = "holder_terminals/reboot_scrollback.rs"]

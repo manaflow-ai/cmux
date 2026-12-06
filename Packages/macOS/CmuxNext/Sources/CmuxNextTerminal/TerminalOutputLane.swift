@@ -64,6 +64,26 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
         self.queue = DispatchQueue(label: label, qos: .userInteractive)
     }
 
+    /// Set (on the main actor) once ``hideCursor()`` wrote to this surface: a later replay (a revived
+    /// terminal) goes into a new surface, with its program's own cursor state.
+    private(set) var cursorHidden = false
+
+    /// A terminal whose process ended, or that never got one (no free PTY), takes no input, so its surface
+    /// draws no cursor. Ghostty draws the cursor from the terminal's state and has no switch of its own, so
+    /// the surface takes DECTCEM off, in stream order. Straight to the surface: it is not the remote's
+    /// output, so no echo prediction and no latency marks see it.
+    func hideCursor() {
+        cursorHidden = true
+        let mode = Data("\u{1b}[?25l".utf8)
+        queue.async { [self] in
+            guard let surface, !closing.load(ordering: .relaxed) else { return }
+            mode.withUnsafeBytes { buffer in
+                guard let base = buffer.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
+                ghostty_surface_process_output(surface, base, UInt(buffer.count))
+            }
+        }
+    }
+
     /// Bytes queued but not parsed yet.
     var pendingBytes: Int { backlog.withLock { $0.bytes } }
 

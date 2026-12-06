@@ -150,7 +150,11 @@ pub(super) fn move_tab_to_new_workspace(
     transaction: Option<String>,
 ) -> anyhow::Result<Value> {
     validate_client_transaction(transaction.as_deref())?;
-    get_surface(mux, surface)?;
+    // A placed tab whose shell cannot start now (the machine has no free
+    // PTY: New Terminal in New Workspace makes it, then moves it) moves dead.
+    if get_surface(mux, surface).is_err() && !surface_has_view_placement(mux, surface) {
+        anyhow::bail!("unknown surface {surface}");
+    }
     let source_key = mux.placed_workspace_key(surface);
     let workspace =
         mux.move_tab_to_new_workspace_as(&actor, surface, group.clone(), index, name)?;

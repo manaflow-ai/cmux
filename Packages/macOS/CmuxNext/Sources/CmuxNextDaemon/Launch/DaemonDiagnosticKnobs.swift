@@ -28,6 +28,9 @@ public nonisolated struct DaemonDiagnosticKnobs: Sendable, Equatable {
         ("CMUX_NEXT_TUI_TERMINAL_HOST_MODEL", "CMUX_TUI_TERMINAL_HOST_MODEL"),
         ("CMUX_NEXT_TUI_RDS_INPUT", inputLaneDaemonName),
         ("CMUX_NEXT_TUI_CLIENT_SEND_BUFFER", "CMUX_TUI_CLIENT_SEND_BUFFER"),
+        // A full PTY table for a GUI proof: the holder refuses its first N PTY opens (cmux-holder
+        // `TEST_OPENPTY_FAILURES_ENV`), so a tagged app shows the no-free-PTY state without taking the Mac's PTYs.
+        ("CMUX_NEXT_HOLDER_TEST_OPENPTY_FAILURES", "CMUX_HOLDER_TEST_OPENPTY_FAILURES"),
     ]
 
     /// The R-DAEMON-STATE stage S1 input lane switch under the daemon's name.

@@ -172,6 +172,23 @@ impl Mux {
     /// than [`WAKE_WAIT`].
     #[cfg(unix)]
     pub(crate) fn wake_lazy_tab(&self, surface: SurfaceId) -> bool {
+        self.wake_lazy(surface, false)
+    }
+
+    /// [`Self::wake_lazy_tab`] for a client's view attaching. A view attaches
+    /// again by itself whenever its tab flips from dead to starting and back,
+    /// so it does not start a tab whose last start failed: each try would
+    /// flip the tab and bring the view back, and the view would never settle
+    /// on the end that says why (the app showed a spinner, never its
+    /// no-free-PTY notice). Restart, a shown workspace and every other need
+    /// (input, a read) still try.
+    #[cfg(unix)]
+    pub(crate) fn wake_lazy_tab_for_view(&self, surface: SurfaceId) -> bool {
+        self.wake_lazy(surface, true)
+    }
+
+    #[cfg(unix)]
+    fn wake_lazy(&self, surface: SurfaceId, view: bool) -> bool {
         if self.live_runtime_at(surface) {
             return false;
         }
@@ -194,6 +211,9 @@ impl Mux {
             (parked, registry.live_terminal_host_id(&public_id).ok().flatten())
         };
         let (true, Some(terminal_id)) = (parked, terminal_id) else { return false };
+        if view && self.wake_failed(&terminal_id) {
+            return false;
+        }
         let Some(mux) = self.exit_settles.owner() else { return false };
         // Subscribed before the start, so its install is never missed.
         let events = self.subscribe_terminal_lifecycle();
@@ -230,8 +250,51 @@ impl Mux {
         false
     }
 
+    #[cfg(not(unix))]
+    pub(crate) fn wake_lazy_tab_for_view(&self, _surface: SurfaceId) -> bool {
+        false
+    }
+
+    /// The terminals whose last start failed, until a restart is asked or
+    /// a start succeeds: a view does not start them
+    /// ([`Self::wake_lazy_tab_for_view`]).
+    #[cfg(any(unix, windows))]
+    fn failed_wakes(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.terminal_respawns.failed_wakes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[cfg(unix)]
+    fn wake_failed(&self, terminal_id: &str) -> bool {
+        self.failed_wakes().contains(terminal_id)
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(in crate::mux) fn note_failed_wake(&self, terminal_id: &str) {
+        self.failed_wakes().insert(terminal_id.to_string());
+    }
+
+    /// A restart was asked, or a start succeeded: the next need of the
+    /// terminal may start it.
+    #[cfg(any(unix, windows))]
+    pub(in crate::mux) fn forget_failed_wake(&self, terminal_id: &str) {
+        self.failed_wakes().remove(terminal_id);
+    }
+
     /// [`Self::wake_lazy_tab`] for the first tab of terminal `terminal`.
     pub(crate) fn wake_lazy_terminal(&self, terminal: &TerminalPublicId) -> bool {
+        self.wake_lazy_terminal_with(terminal, Self::wake_lazy_tab)
+    }
+
+    /// [`Self::wake_lazy_tab_for_view`] for the first tab of `terminal`.
+    pub(crate) fn wake_lazy_terminal_for_view(&self, terminal: &TerminalPublicId) -> bool {
+        self.wake_lazy_terminal_with(terminal, Self::wake_lazy_tab_for_view)
+    }
+
+    fn wake_lazy_terminal_with(
+        &self,
+        terminal: &TerminalPublicId,
+        wake: fn(&Self, SurfaceId) -> bool,
+    ) -> bool {
         let content = ContentPublicId::Terminal(terminal.clone());
         let slot = self.with_state(|state| {
             if state.terminal_catalog.get(terminal).is_some_and(|runtime| !runtime.is_dead()) {
@@ -239,7 +302,7 @@ impl Mux {
             }
             state.placements_of_content(&content).first().copied()
         });
-        slot.is_some_and(|slot| self.wake_lazy_tab(slot))
+        slot.is_some_and(|slot| wake(self, slot))
     }
 
     /// Start every parked tab (`relaunch.on_show`) of the active workspace,
@@ -323,6 +386,18 @@ pub(crate) struct LazyCreated {
     cwd: Option<String>,
     /// Parked: its kept row and exit are committed.
     parked: bool,
+    /// Its create found no free PTY ([`Mux::create_terminal_without_pty`]).
+    no_pty: Option<NoPtyCreate>,
+}
+
+/// A create that found no free PTY: the end its park commits, which names
+/// that cause, and the launch it asked for (its environment and shell
+/// arguments, which the relaunch record does not keep), which its first
+/// start uses.
+#[derive(Debug, Clone)]
+pub(crate) struct NoPtyCreate {
+    end: String,
+    launch: Arc<SurfaceOptions>,
 }
 
 thread_local! {
@@ -333,6 +408,8 @@ thread_local! {
     /// the scope ends.
     static LAZY_PENDING: std::cell::RefCell<Vec<Arc<Surface>>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// How many [`LazyCreateScope`]s this thread is in.
+    static LAZY_SCOPES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// A line of the lazy-start trace (`CMUX_TUI_LAZY_TRACE`, a file the
@@ -343,6 +420,13 @@ fn lazy_trace(line: impl FnOnce() -> String) {
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "{}", line());
     }
+}
+
+/// Whether this thread is in a [`LazyCreateScope`], which parks a tab its
+/// request made without a PTY once the request placed it.
+#[cfg(unix)]
+pub(in crate::mux) fn in_lazy_scope() -> bool {
+    LAZY_SCOPES.with(std::cell::Cell::get) > 0
 }
 
 /// While it lives, a terminal this thread creates may start lazily
@@ -357,6 +441,7 @@ pub(crate) struct LazyCreateScope {
 }
 
 pub(crate) fn lazy_create_scope(mux: &Arc<Mux>, allow: bool) -> LazyCreateScope {
+    LAZY_SCOPES.with(|scopes| scopes.set(scopes.get() + 1));
     LazyCreateScope {
         previous: LAZY_CREATE.with(|cell| cell.replace(allow)),
         pending_from: LAZY_PENDING.with(|pending| pending.borrow().len()),
@@ -366,6 +451,7 @@ pub(crate) fn lazy_create_scope(mux: &Arc<Mux>, allow: bool) -> LazyCreateScope 
 
 impl Drop for LazyCreateScope {
     fn drop(&mut self) {
+        LAZY_SCOPES.with(|scopes| scopes.set(scopes.get().saturating_sub(1)));
         LAZY_CREATE.with(|cell| cell.set(self.previous));
         let made = LAZY_PENDING.with(|pending| {
             let mut pending = pending.borrow_mut();
@@ -391,6 +477,14 @@ pub(crate) fn actor_shows_what_it_creates(actor: &Actor) -> bool {
 }
 
 impl Mux {
+    /// A scope around one request (`server/command_dispatch.rs`) that leaves
+    /// the lazy start choice as it is: a tab the request made without a PTY
+    /// (any verb that creates one) is parked when it ends
+    /// ([`LazyCreateScope`]).
+    pub(crate) fn lazy_request_scope(self: &Arc<Self>) -> LazyCreateScope {
+        lazy_create_scope(self, LAZY_CREATE.with(std::cell::Cell::get))
+    }
+
     /// Whether a `new-tab` in `pane` may start lazily, so its creation
     /// launches no host ahead of its commit (`server/terminal_create.rs`):
     /// lazy start is on and no client shows the pane's workspace. The
@@ -451,6 +545,15 @@ impl Mux {
             .contains_key(terminal_id)
     }
 
+    /// The launch a never-started tab's create asked for when it found no
+    /// free PTY ([`NoPtyCreate`]), for its first start.
+    pub(in crate::mux) fn no_pty_launch(&self, terminal_id: &str) -> Option<SurfaceOptions> {
+        let created =
+            self.terminal_respawns.lazy_created.lock().unwrap_or_else(PoisonError::into_inner);
+        let no_pty = created.get(terminal_id)?.no_pty.as_ref()?;
+        Some(SurfaceOptions::clone(&no_pty.launch))
+    }
+
     pub(in crate::mux) fn forget_lazy_created(&self, terminal_id: &str) {
         self.terminal_respawns
             .lazy_created
@@ -472,6 +575,50 @@ impl Mux {
         tab_id: Option<TabPublicId>,
         terminal_hex: &str,
         workspace_key: &str,
+    ) -> anyhow::Result<Arc<Surface>> {
+        self.create_unstarted_terminal(id, opts, tab_id, terminal_hex, workspace_key, None)
+    }
+
+    /// The plain shell whose create found no free PTY (`error`), kept as a
+    /// never-started tab: a dead tab whose end says the machine is out of
+    /// PTYs (`restart_failed`, `launch_failure: pty_capacity_exhausted`, as a
+    /// respawn that found none), parked so its next need (a show, a line
+    /// typed, Restart) starts it once one is free, with a clean screen.
+    /// Ghostty keeps such a surface and prints why in it
+    /// (ghostty-org/ghostty b87bbd55c546, src/termio/Thread.zig).
+    #[cfg(unix)]
+    pub(in crate::mux) fn create_terminal_without_pty(
+        self: &Arc<Self>,
+        id: SurfaceId,
+        opts: SurfaceOptions,
+        tab_id: Option<TabPublicId>,
+        terminal_hex: &str,
+        workspace_key: &str,
+        error: &anyhow::Error,
+    ) -> anyhow::Result<Arc<Surface>> {
+        eprintln!("cmux-tui: terminal {terminal_hex} found no free PTY: {error:#}");
+        // As a failed start: the app's view of the new tab shows why at once,
+        // and does not try a PTY again on its attach.
+        self.note_failed_wake(terminal_hex);
+        let no_pty = NoPtyCreate {
+            end: crate::terminal_end::respawn_failed_detail(error, true),
+            launch: Arc::new(opts.clone()),
+        };
+        // Parked when the request's scope ends (the caller checked it is in
+        // one, [`in_lazy_scope`]), after the create bound its tab: an exit
+        // committed before that binding fails the create.
+        self.create_unstarted_terminal(id, opts, tab_id, terminal_hex, workspace_key, Some(no_pty))
+    }
+
+    #[cfg(unix)]
+    fn create_unstarted_terminal(
+        self: &Arc<Self>,
+        id: SurfaceId,
+        opts: SurfaceOptions,
+        tab_id: Option<TabPublicId>,
+        terminal_hex: &str,
+        workspace_key: &str,
+        no_pty: Option<NoPtyCreate>,
     ) -> anyhow::Result<Arc<Surface>> {
         let failed = |reason: &str, incarnation: Option<&str>| {
             let _ = self.persist_terminal_exit(
@@ -520,10 +667,13 @@ impl Mux {
         }
         self.terminal_respawns.lazy_created.lock().unwrap_or_else(PoisonError::into_inner).insert(
             terminal_hex.to_string(),
-            LazyCreated { incarnation: incarnation.clone(), cwd, parked: false },
+            LazyCreated { incarnation: incarnation.clone(), cwd, parked: false, no_pty },
         );
         lazy_trace(|| format!("create: surface {id} terminal {terminal_hex}"));
-        LAZY_PENDING.with(|pending| pending.borrow_mut().push(surface.clone()));
+        // Only a request's scope drains the list ([`LazyCreateScope`]).
+        if LAZY_SCOPES.with(std::cell::Cell::get) > 0 {
+            LAZY_PENDING.with(|pending| pending.borrow_mut().push(surface.clone()));
+        }
         if let Err(error) = self.insert_created_terminal(surface.clone(), workspace_key) {
             self.forget_lazy_created(terminal_hex);
             failed("surface-insert-failed", Some(&incarnation));
@@ -586,7 +736,9 @@ impl Mux {
                 .collect::<Vec<_>>()
         });
         lazy_trace(|| format!("finish {}: tabs {tab_ids:?}", surface.id));
-        if tab_ids.is_empty() {
+        // A no-PTY create's end is committed with no tab to park too, so
+        // its row never reads running with nothing to start it.
+        if tab_ids.is_empty() && pending.no_pty.is_none() {
             return true;
         }
         let rows = tab_ids
@@ -599,16 +751,23 @@ impl Mux {
                 last_command: None,
             })
             .collect::<Vec<_>>();
-        if let Err(error) = self.commit_kept_tabs(&rows) {
+        if !rows.is_empty()
+            && let Err(error) = self.commit_kept_tabs(&rows)
+        {
             lazy_trace(|| format!("finish {}: kept rows failed: {error:#}", surface.id));
             eprintln!("cmux-tui: could not park new terminal {public_id}: {error:#}");
             return true;
         }
-        if let Err(error) = self.persist_terminal_exit(
-            &host.terminal_id,
-            Some(&host.incarnation),
-            &TerminalEnd::launch_failed("not-started-until-shown"),
-        ) {
+        let end = pending.no_pty.as_ref().map_or_else(
+            || TerminalEnd::launch_failed("not-started-until-shown"),
+            |no_pty| TerminalEnd::host_lost(no_pty.end.clone()),
+        );
+        if pending.no_pty.is_some() {
+            surface.record_unstarted_end(end.clone());
+        }
+        if let Err(error) =
+            self.persist_terminal_exit(&host.terminal_id, Some(&host.incarnation), &end)
+        {
             lazy_trace(|| format!("finish {}: exit commit failed: {error:#}", surface.id));
             eprintln!("cmux-tui: could not park new terminal {public_id}: {error:#}");
             return true;

@@ -13,6 +13,15 @@ impl Surface {
         self.as_pty().and_then(|pty| pty.exit.lock().unwrap().clone())
     }
 
+    /// Record why a never-started runtime ended (a create that found no free
+    /// PTY, `mux/terminal_respawn/lazy.rs`): it had no host to report one,
+    /// and the tree reads a dead tab's end from its runtime.
+    pub(crate) fn record_unstarted_end(&self, end: TerminalEnd) {
+        if let Some(pty) = self.as_pty() {
+            pty.exit.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert(end);
+        }
+    }
+
     /// Record a process end on a test runtime, as a host's Exit frame does.
     #[cfg(test)]
     pub(crate) fn record_process_end_for_test(&self, exit: TerminalExit) {
