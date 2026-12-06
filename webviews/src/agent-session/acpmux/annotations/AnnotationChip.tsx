@@ -1,6 +1,6 @@
 // One chip for all of a draft's annotations ("3 annotations"), in the composer's attachment strip
-// and, read-only, over a sent message. Hovering it lists them; a click goes to the only one, or opens
-// the list when there are more. The composer's × drops them all.
+// and, read-only, over a sent message. Hovering it lists them (a click or keyboard press shows the list
+// too, never opening an annotation). The composer's × drops them all.
 // The list is Codex's (Lucas, 2026-12-06: "match codex more, we should be able to select text inside
 // the menu"): each row's pin number, crop and tag, edit and delete, and the comment under them. A
 // pointer down in the list keeps it open, so its text can be selected; a click outside or Escape
@@ -85,7 +85,7 @@ export function AnnotationChip({
 }) {
   const t = useT();
   const [chip, setChip] = useState<HTMLDivElement | null>(null);
-  const { open, setOpen, show, hideSoon, keep, close, card } = useKeptHover(chip);
+  const { open, show, hideSoon, keep, close, card } = useKeptHover(chip);
   const editable = !readOnly && sessionId !== undefined;
   const count = annotations.length;
   const label = t(count === 1 ? "annotation.count.one" : "annotation.count.other", { count });
@@ -114,7 +114,9 @@ export function AnnotationChip({
           bare
           className="cv-annotation-chip__main"
           aria-expanded={open}
-          onClick={() => (count === 1 ? go(annotations[0]!) : setOpen((current) => !current))}
+          // Hover shows the list; a click only shows it too, it never opens an annotation (Lucas,
+          // 2026-12-06: "it should simply just be a hover state to show the annotations").
+          onClick={show}
         >
           <Icon name="agent.chat" size={14} className="cv-annotation-chip__icon" />
           <span className="cv-annotation-chip__label">{label}</span>
@@ -229,17 +231,23 @@ export function AnnotationList({
         {annotations.map((annotation, index) => {
           const number = index + start;
           const tag = annotationTag(annotation);
+          // With no crop or tag, the quote takes the number's line (Lucas, 2026-12-06: "align our (1) with the quote").
+          const inline = !tag && !annotation.image;
+          const quote = <blockquote className="cv-annotation-list__quote">{annotation.text}</blockquote>;
           return (
             <li key={annotation.id} className="cv-annotation-list__row">
-              <div className="cv-annotation-list__head">
-                <Button
-                  bare
-                  className="cv-annotation-list__number"
-                  aria-label={t("annotation.markerLabel", { number })}
-                  onClick={() => onGo(annotation)}
-                >
-                  {number}
-                </Button>
+              <div className="cv-annotation-list__head" data-inline={inline ? "" : undefined}>
+                <span className="cv-annotation-list__lead">
+                  <Button
+                    bare
+                    className="cv-annotation-list__number"
+                    aria-label={t("annotation.markerLabel", { number })}
+                    onClick={() => onGo(annotation)}
+                  >
+                    {number}
+                  </Button>
+                </span>
+                {inline ? quote : null}
                 {annotation.image ? (
                   <img
                     className="cv-annotation-list__shot"
@@ -276,9 +284,7 @@ export function AnnotationList({
                   </span>
                 ) : null}
               </div>
-              {annotation.image ? null : (
-                <blockquote className="cv-annotation-list__quote">{annotation.text}</blockquote>
-              )}
+              {annotation.image || inline ? null : quote}
               {annotation.annotation ? <p className="cv-annotation-list__comment">{annotation.annotation}</p> : null}
             </li>
           );

@@ -3,21 +3,20 @@
 // that opened the file (the host's `cmux.markdown.annotate`), and the chat's draft comes back as the
 // `annotations` page command, so this page's markers are always the chat's: sent or removed there,
 // they leave here. The shared overlay (annotations/AnnotationOverlay.tsx) draws it all.
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnnotationOverlay, type AnnotationLabels, type AnnotationSurface } from "../../annotations/AnnotationOverlay";
-import {
-  annotationElementOf,
-  annotationOffset,
-  annotationRange,
-  annotationText,
-  unionOf,
-  visibleRects,
-} from "../../annotations/annotationAnchor";
+import { annotationElementOf, annotationOffset, unionOf, visibleRects } from "../../annotations/annotationAnchor";
 import type { Strings } from "../shared/i18n";
 import { newViewerAnnotationId, useViewerOverlayStore } from "../../annotations/viewerAnnotationStore";
-import { type FileAnnotation, fileAnnotations } from "./fileAnnotationStore";
+import { ViewerSendDock } from "../../annotations/ViewerSendDock";
+import type { SendTargets } from "../../annotations/sendTargets";
+import { changeFileAnnotation, type FileAnnotation, fileAnnotations } from "./fileAnnotationStore";
 import { L } from "./strings";
+import { SKIP, findRange } from "./markdownAnchor";
 import "../../annotations/viewerAnnotations.css";
+
+/** The dock's distance from the first annotation's words. */
+const DOCK_GAP = 12;
 
 type Candidate = { rect: DOMRect; text: string; startOffset: number; endOffset: number; lines?: [number, number] };
 
@@ -38,40 +37,11 @@ export type MarkdownAnnotationHost = {
       | { op: "remove"; id: string }
       | { op: "send"; annotation: FileAnnotation },
   ): void;
+  /** The send dock's targets; null with no host. */
+  sendTargets(): Promise<SendTargets | null>;
+  /** Sends `annotations` to target `id` (undefined: the routing's) as one message; true when it went. */
+  sendAll(id: string | undefined, annotations: readonly FileAnnotation[]): Promise<boolean>;
 };
-
-/** Text inside the document that is the viewer's chrome, never counted. */
-const SKIP = '[contenteditable="false"], button, .cmux-comment-marker';
-
-/** The annotation's words now: at its offsets when they still read the same, else the same words
- *  nearest those offsets (an edit above moved them), else nothing. Whitespace does not count: a
- *  selection over two paragraphs reads "git.\n\ncmux", while the document's text nodes join them
- *  as "git.cmux" (Lucas, 2026-12-06: "Add to chat" on such a selection opened nothing). */
-export function findRange(root: Element, annotation: Pick<FileAnnotation, "text" | "source">): Range | undefined {
-  const { startOffset, endOffset } = annotation.source;
-  const wanted = bare(annotation.text);
-  if (!wanted) return undefined;
-  const at = annotationRange(root, SKIP, startOffset, endOffset);
-  if (at && bare(at.toString()) === wanted) return at;
-  // The document's text without whitespace, and where each of its characters is in the full text.
-  const text = annotationText(root, SKIP);
-  const places: number[] = [];
-  let flat = "";
-  for (let index = 0; index < text.length; index++) {
-    if (/\s/.test(text[index]!)) continue;
-    places.push(index);
-    flat += text[index];
-  }
-  let best: [number, number] | undefined;
-  for (let index = flat.indexOf(wanted); index !== -1; index = flat.indexOf(wanted, index + 1)) {
-    const start = places[index]!;
-    if (!best || Math.abs(start - startOffset) < Math.abs(best[0] - startOffset))
-      best = [start, places[index + wanted.length - 1]! + 1];
-  }
-  return best ? annotationRange(root, SKIP, best[0], best[1]) : undefined;
-}
-
-const bare = (text: string) => text.replace(/\s+/g, "");
 
 function markdownSurface(host: MarkdownAnnotationHost): AnnotationSurface<FileAnnotation, Candidate> {
   return {
@@ -147,5 +117,65 @@ export function MarkdownAnnotations({ host, strings }: { host: MarkdownAnnotatio
     cancel: strings.t(L.annotationCancel),
     save: strings.t(L.annotationSave),
   };
-  return <AnnotationOverlay enabled surface={surface} store={store} labels={labels} />;
+  const annotations = store.draft.annotations;
+  // One annotation's Send (the editor's button and ⌘Return) goes where the dock's Send goes.
+  const target = useRef<string | undefined>(undefined);
+  const onTarget = useCallback((id: string | undefined) => void (target.current = id), []);
+  const [failedTick, setFailedTick] = useState(0);
+  // The dock first shows when the first annotation's editor closes, under that annotation, so the
+  // person sees the Send it waits for (Lucas, 2026-12-06: "spawn this a bit closer to where the user's
+  // first annotation is"); then it stays while any annotation is left.
+  const editing = store.draft.editing !== undefined;
+  const [docked, setDocked] = useState(false);
+  useEffect(() => {
+    if (!annotations.length) setDocked(false);
+    else if (!editing) setDocked(true);
+  }, [annotations.length, editing]);
+  const spawn = (size: { width: number; height: number }) => {
+    const first = annotations[0];
+    const range = first && surface.range(document, first);
+    const rects = range ? visibleRects(range) : [];
+    if (!rects.length) return null;
+    const words = unionOf(rects);
+    const box = host.scroller()?.getBoundingClientRect();
+    const roomBelow = words.bottom + DOCK_GAP + size.height <= (box?.bottom ?? window.innerHeight) - DOCK_GAP;
+    return { left: words.left, top: roomBelow ? words.bottom + DOCK_GAP : words.top - DOCK_GAP - size.height };
+  };
+  const overlayStore: typeof store = {
+    ...store,
+    send: (annotation, comment) => {
+      const { annotation: _, number: __, ...rest } = annotation;
+      const item = (comment ? { ...rest, annotation: comment } : rest) as FileAnnotation;
+      void host.sendAll(target.current, [item]).then((ok) => {
+        if (ok) changeFileAnnotation(annotation.id, null);
+        else setFailedTick((tick) => tick + 1);
+      });
+    },
+  };
+  return (
+    <>
+      <AnnotationOverlay enabled surface={surface} store={overlayStore} labels={labels} />
+      <ViewerSendDock
+        count={docked ? annotations.length : 0}
+        spawn={spawn}
+        labels={{
+          send: strings.t(L.annotationSend),
+          sendTo: strings.t(L.annotationSendTo),
+          count: (count) => strings.format(L.annotationCount, String(count)),
+          move: strings.t(L.annotationMove),
+          failed: strings.t(L.annotationSendFailed),
+        }}
+        loadTargets={host.sendTargets}
+        onTarget={onTarget}
+        failedTick={failedTick}
+        send={async (id) => {
+          const sent = [...annotations];
+          if (!(await host.sendAll(id, sent))) return false;
+          // Gone from this page at once; the chats' echo agrees.
+          for (const item of sent) changeFileAnnotation(item.id, null);
+          return true;
+        }}
+      />
+    </>
+  );
 }

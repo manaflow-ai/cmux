@@ -41,7 +41,7 @@ final class BrowserDesignModeController {
 
     /// Per tab key: the targets the dock last got (by id), the routing's pick, and their JSON, so an
     /// unchanged list is not sent again.
-    var sendTargets: [String: (byID: [String: BrowserSendTarget], fallback: String, json: String)] = [:]
+    var sendTargets: [String: (byID: [String: PaneSendTarget], fallback: String, json: String)] = [:]
 
     init(services: AppServices) { self.services = services }
 

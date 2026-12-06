@@ -239,14 +239,15 @@
 .cv-annotation-editor__save:hover {
   background: color-mix(in srgb, var(--agent-text) 80%, transparent);
 }
-/* The reference's tray: 28 px buttons 44 px down the 88 px editor, 16 px under them. */
+/* The tray: 28 px buttons 44 px down the 80 px editor, 8 px from its left, right and bottom edges, so
+   their 14 px ends sit concentric in its 22 px corners (Lucas, 2026-12-06: "less padding but remain concentric"). */
 .cv-annotation-editor__footer {
   display: flex;
   flex: 1;
   margin-top: -8px;
   align-items: flex-start;
   gap: 8px;
-  padding: 8px 12px 0 8px;
+  padding: 8px 8px 0;
   box-sizing: border-box;
 }
 .cv-annotation-editor__spacer {
@@ -269,7 +270,8 @@
   color: var(--agent-text);
 }
 .cv-annotation-editor__cancel,
-.cv-annotation-editor__save {
+.cv-annotation-editor__save,
+.cv-annotation-editor__send {
   height: 28px;
   padding: 0 8px;
   border-radius: 999px;
@@ -285,10 +287,23 @@
 .cv-annotation-editor__cancel:hover {
   background: var(--cv-annotation-hover);
 }
-.cv-annotation-editor__save {
+.cv-annotation-editor__save,
+.cv-annotation-editor__send {
   border: 1px solid transparent;
   background: var(--agent-text);
   color: var(--cmux-surface-solid, Canvas);
+}
+/* With Send beside it, Save steps back to Cancel's outline: Send is the one filled button. */
+.cv-annotation-editor__footer[data-sends] .cv-annotation-editor__save {
+  border-color: var(--cv-annotation-edge);
+  background: transparent;
+  color: var(--agent-text);
+}
+.cv-annotation-editor__footer[data-sends] .cv-annotation-editor__save:hover {
+  background: var(--cv-annotation-hover);
+}
+.cv-annotation-editor__send:hover {
+  background: color-mix(in srgb, var(--agent-text) 80%, transparent);
 }
 
 /* ---- Chip (composer strip and sent message) ---- */
@@ -414,6 +429,28 @@
   min-height: calc(28 * var(--ui-px, 1px));
   align-items: center;
   gap: calc(8 * var(--ui-px, 1px));
+}
+/* The number's box: one quote line tall, so the number centres on the quote's first line. */
+.cv-annotation-list__lead {
+  display: flex;
+  height: 1lh;
+  flex-shrink: 0;
+  align-items: center;
+}
+/* No crop or tag: number, quote, then edit and delete, all on the quote's first line. */
+.cv-annotation-list__head[data-inline] {
+  min-height: 0;
+  align-items: flex-start;
+}
+.cv-annotation-list__head[data-inline] .cv-annotation-list__quote {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.cv-annotation-list__head[data-inline] .cv-annotation-list__actions {
+  /* One line tall too: the 28 px buttons centre on that line and stand out of it equally. */
+  height: 1lh;
+  align-items: center;
 }
 /* The number the reply's marker and the page's pin show; a click goes to it. */
 .cv-annotation-list__number {

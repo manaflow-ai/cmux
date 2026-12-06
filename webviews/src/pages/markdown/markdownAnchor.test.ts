@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { findRange } from "./MarkdownAnnotations";
+import { findRange } from "./markdownAnchor";
 
 // The rich editor's document: paragraphs with no whitespace text between them, as the editor draws it.
 function doc() {

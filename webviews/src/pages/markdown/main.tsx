@@ -25,6 +25,8 @@ import {
   MARKDOWN_RUN_BLOCK_OP,
   MARKDOWN_SELECTION_OP,
   MARKDOWN_ANNOTATE_OP,
+  MARKDOWN_SEND_ALL_OP,
+  MARKDOWN_SEND_TARGETS_OP,
   MARKDOWN_ANNOTATIONS_STREAM,
   MARKDOWN_SET_TABLE_WIDTHS_OP,
   resolveImageURL,
@@ -35,6 +37,7 @@ import { LinkResolver, type ResolvedLink } from "./links";
 import { htmlPreview } from "./htmlPreview";
 import { MarkdownPage } from "./MarkdownPage";
 import { MarkdownAnnotations, type MarkdownAnnotationHost } from "./MarkdownAnnotations";
+import { sendTargetsOf } from "../../annotations/sendTargets";
 import { receiveFileAnnotations, refuseFileAnnotation } from "./fileAnnotationStore";
 import { LinkOverlays } from "./overlays";
 import { Outline } from "./outline";
@@ -545,6 +548,22 @@ function markdownAnnotationHost(
           ? local.map((item) => (item.id === change.annotation.id ? change.annotation : item))
           : [...local, change.annotation];
       queueMicrotask(() => receiveFileAnnotations({ annotations: local }, path()));
+    },
+    async sendTargets() {
+      if (!client) return null;
+      return sendTargetsOf(await client.call(MARKDOWN_SEND_TARGETS_OP, {}));
+    },
+    async sendAll(target, annotations) {
+      if (!client) {
+        const sent = new Set(annotations.map((item) => item.id));
+        local = local.filter((item) => !sent.has(item.id));
+        queueMicrotask(() => receiveFileAnnotations({ annotations: local }, path()));
+        return true;
+      }
+      return client.call(MARKDOWN_SEND_ALL_OP, { ...(target ? { target } : {}), annotations }).then(
+        () => true,
+        () => false,
+      );
     },
   };
 }
