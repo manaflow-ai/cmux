@@ -12,7 +12,9 @@ TICK_COMMIT_SECONDS and the walk at most TICK_WALK_BUDGET_SECONDS.
 """
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -266,6 +268,49 @@ class RequestStepBoundsTests(unittest.TestCase):
                     self.assertNotIn("filter", step["with"], name)
                     self.assertEqual(step["with"].get("fetch-depth"), 1, name)
         self.assertEqual(found, 4)  # a try and its retry in each of request and unstick (#58127)
+
+
+def stall_verdict_filter() -> str:
+    """The jq filter the stall alarm runs on a commit's statuses (the fake gh above does not run it)."""
+    run = request_step()["run"]
+    match = re.search(r"/statuses\?per_page=100\" --jq '([^']+)'", run)
+    if match is None:
+        raise AssertionError("the stall alarm's statuses read is gone from the step")
+    return match.group(1)
+
+
+def status(context: str, state: str, description: str, url: str = "https://ci/x") -> dict:
+    return {"context": context, "state": state, "description": description, "target_url": url}
+
+
+@unittest.skipUnless(shutil.which("jq"), "needs jq")
+class StallVerdictFilterTests(unittest.TestCase):
+    """Statuses newest first, as the API lists them."""
+
+    def verdict(self, statuses: list[dict]) -> str:
+        result = subprocess.run(["jq", "-r", stall_verdict_filter()], input=json.dumps(statuses),
+                                capture_output=True, text=True, check=True)
+        return result.stdout.strip()
+
+    def test_a_superseded_compile_is_no_verdict_not_a_failure(self) -> None:
+        # 2026-12-06: the compile check posted `failure` "[no-verdict] A newer head ... superseded this one"
+        # on every feat-cmux-next commit for 2 h, and the alarm said "does not compile since 62e0d21cb497".
+        self.assertEqual(self.verdict([
+            status("cmux-next/compile", "failure", "[no-verdict] A newer head of this pull request or branch superseded this one; its compile check stopped"),
+            status("cmux-next/compile", "pending", "The Release compile (-Onone) of this head is running"),
+        ]), "none")
+
+    def test_a_real_compile_failure_is_still_a_failure(self) -> None:
+        self.assertEqual(self.verdict([
+            status("nightly-golden/compile", "failure", "FileTreePageProvider.swift:64:62: error", "https://ci/red"),
+            status("nightly-golden/compile", "pending", "Release compile running"),
+        ]), "failure https://ci/red")
+
+    def test_a_superseded_check_beside_a_green_one_is_green(self) -> None:
+        self.assertEqual(self.verdict([
+            status("cmux-next/compile", "failure", "[no-verdict] superseded"),
+            status("nightly-golden/compile", "success", "Release compile passed"),
+        ]), "success")
 
 
 if __name__ == "__main__":
