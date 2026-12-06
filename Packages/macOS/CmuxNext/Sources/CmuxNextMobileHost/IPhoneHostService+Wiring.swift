@@ -76,6 +76,7 @@ extension IPhoneHostService {
         followingSwitches?.cancel()
         // task-owner: lives as long as the app (stop() cancels it); the supervisor replays both switches to each hostd launch
         followingSwitches = supervisor.followSwitches(of: settings)
+        standby.follow({ settings()?.snapshot.mobile.startFromPhone ?? false }, host: self)
         followingAutoApprove?.cancel()
         // task-owner: lives as long as the app (stop() cancels it); one pass each time the setting turns on
         followingAutoApprove = Task { [weak self] in
@@ -147,6 +148,7 @@ extension IPhoneHostService {
             browserHosts: browserHosts,
             surfaceHosts: surfaceHosts,
             siteData: siteData,
+            standby: .app(bundleID: bundleID),
             cloudLinks: cloudLinks ?? { MobileHostCloudLinks() },
             pairingSeed: IPhonePairingSeed.fromEnvironment(processEnvironment),
             devAutoApprove: IPhoneDevAutoApprove.fromLaunch(environment: processEnvironment),
