@@ -54,6 +54,7 @@ jobs:
       contents: write # refs/golden/compile
       statuses: write # nightly-golden/compile
       issues: write # the nightly-fail-fast issue
+      actions: write # cmux-tui-tree-request.yml for this commit's tree (below)
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
@@ -79,6 +80,17 @@ jobs:
           echo "SDKROOT=$SDKROOT" | tee -a "$GITHUB_ENV"
       - name: Pending status
         run: gh api "repos/$GITHUB_REPOSITORY/statuses/$BUILD_SHA" -f state=pending -f context=nightly-golden/compile -f description="Release compile running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null || true
+      # The tick promotes a commit only with both its cmux-tui tree published and this compile green
+      # (request-nightly-next.sh). Both workflows keep one run and one pending and a newer push replaces the pending
+      # one, so on a busy branch they settled on different commits and no commit got both: nightly-next stayed at
+      # 5e1a0f8d from 2026-12-06 10:03Z while 168 commits waited (162 refused, 154 for their tree). So this compile's
+      # commit asks for its own tree, in cmux-tui-tree-request.yml's per-commit group, which no push replaces: once
+      # here, while it compiles, and once after a green verdict, when the commit's own push run has ended and can be
+      # re-run. A request for a published tree or one already building starts nothing.
+      - name: Ask for this commit's cmux-tui tree
+        if: github.ref == 'refs/heads/feat-cmux-next'
+        continue-on-error: true
+        run: gh workflow run cmux-tui-tree-request.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$BUILD_SHA"
       - name: Release compile (the nightly's Xcode, defines and settings)
         id: compile
         run: bash scripts/ci/nightly-golden-compile.sh "$RUNNER_TEMP/golden-compile.log"
@@ -89,6 +101,10 @@ jobs:
         env:
           RESULT: ${{ steps.compile.outcome }}
         run: python3 -I scripts/ci/nightly_golden.py record --sha "$BUILD_SHA" --result "$RESULT" --log "$RUNNER_TEMP/golden-compile.log"
+      - name: Ask again for the green commit's cmux-tui tree
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' }}
+        continue-on-error: true
+        run: gh workflow run cmux-tui-tree-request.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$BUILD_SHA"
 
       # CI v2 warm affinity (cmuxterm-hq sched/warm.go, RFD 0106): this Mac's asker reports the marker, and the
       # controller prefers the Mac whose kept golden tree is nearest the next job's commit (12 s at most).
