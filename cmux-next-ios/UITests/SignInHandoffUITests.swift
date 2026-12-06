@@ -234,18 +234,21 @@ struct HandoffReads {
         guard let end = Thumb(settled), let after = Thumb(later) else { return nil }
         let thumbs = reads.compactMap { Thumb($0.shot.image) }
         guard thumbs.count == reads.count, !thumbs.isEmpty else { return nil }
-        times = reads.map(\.time)
-        distances = thumbs.map { $0.distance(end) }
-        span = distances.max() ?? 0
+        let times = reads.map(\.time)
+        let distances = thumbs.map { $0.distance(end) }
+        let span = distances.max() ?? 0
         let scale = max(span, 0.001)
         var biggest = (index: 0, fraction: 0.0, gap: 0.0)
         for index in distances.indices.dropFirst() {
             let fraction = abs(distances[index] - distances[index - 1]) / scale
             if fraction > biggest.fraction { biggest = (index, fraction, times[index] - times[index - 1]) }
         }
+        let arrived = distances.firstIndex { $0 <= 0.04 * scale }
+        self.times = times
+        self.distances = distances
+        self.span = span
         biggestStep = biggest
         betweenReads = distances.filter { $0 > 0.1 * scale && $0 < 0.9 * scale }.count
-        let arrived = distances.firstIndex { $0 <= 0.04 * scale }
         arrivedAt = arrived
         leftAt = distances.indices.last { $0 < (arrived ?? distances.count) && distances[$0] >= 0.9 * scale }
         blankReads = thumbs.indices.filter { thumbs[$0].isBlank }
