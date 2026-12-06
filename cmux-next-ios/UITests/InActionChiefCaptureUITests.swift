@@ -75,19 +75,19 @@ final class InActionChiefCaptureUITests: InActionCaptureCase {
         return nil
     }
 
-    /// The permission row's swipe Allow (the row's leading swipe action), as a person allows from the Feed.
+    /// The permission row's swipe Allow, as a person allows from the Feed (FeedSwipeActionsUITests' reveal).
     @MainActor static func swipeAllow(_ app: XCUIApplication) -> String? {
         let list = app.tables["feed.list"]
-        if let miss = C.wait(list, "Feed list") { return miss }
+        if let miss = C.wait(list, "Feed list", timeout: 30) { return miss }
         let row = list.cells["feed.row.f-permission"]
-        for _ in 0..<8 {
-            if row.exists, row.isHittable { break }
-            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-                .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
-            C.pause(0.4)
+        if let miss = C.wait(row, "permission row", timeout: 10) { return miss }
+        for _ in 0..<12 {
+            let top = list.frame.minY + 100, limit = list.frame.minY + list.frame.height * 0.6
+            if row.exists, row.frame.minY >= top, row.frame.minY <= limit { break }
+            if row.exists, row.frame.minY < top { list.swipeDown(velocity: .slow) } else { list.swipeUp(velocity: .slow) }
         }
-        C.pause(1.0)
-        return C.steps([{ C.swipeLeft(row, "permission row") }, { C.tap(list.buttons["Allow"].firstMatch, "Allow action") }])
+        row.swipeLeft()
+        return C.tap(list.buttons["Allow"].firstMatch, "Allow action", timeout: 5)
     }
 
     /// A menu row by its label (UIKit menus do not carry SwiftUI identifiers).
