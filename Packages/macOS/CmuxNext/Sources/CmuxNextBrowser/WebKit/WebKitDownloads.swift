@@ -27,6 +27,11 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     func register(_ download: WKDownload, source: URL?, chosen: URL? = nil) {
         guard let tab else { return download.cancel(nil) }
         let item = BrowserDownload(sourceURL: source, filename: source?.lastPathComponent ?? "download", named: false)
+        if let source, let engine = tab.engine {
+            if let danger = engine.httpsFirstMode.insecureDownloadDanger(for: source, fromPage: tab.state.url) {
+                item.flagSecurityWarning(danger)
+            }
+        }
         if let chosen { chosenDestinations[ObjectIdentifier(download)] = chosen }
         if let source, ["http", "https"].contains(source.scheme?.lowercased()) {
             // Retry starts it again from this tab, to the file the person chose if they chose one.
@@ -127,6 +132,23 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
         guard let item = items[ObjectIdentifier(download)] else {
             placement.discard()
             return nil
+        }
+        // Safe Browsing & insecure/mixed-content check on the final response URL before landing (CMUX-2524/2530).
+        let finalURL = response.url ?? item.sourceURL
+        let pageURL = tab?.state.url
+        let insecureDanger = finalURL.flatMap { tab?.engine?.httpsFirstMode.insecureDownloadDanger(for: $0, fromPage: pageURL) }
+        var safeBrowsingDanger: BrowserDownloadDanger?
+        if let finalURL, let service = tab?.engine?.safeBrowsing, service.covers(finalURL),
+           case .unsafe(let threat) = await service.verdict(finalURL, isMainFrame: false) {
+            safeBrowsingDanger = .fromSafeBrowsing(threat)
+        }
+        // Re-check after awaiting Safe Browsing: the download may have been cancelled while waiting.
+        guard let item = items[ObjectIdentifier(download)], item.status == .inProgress else {
+            placement.discard()
+            return nil
+        }
+        if let danger = safeBrowsingDanger ?? insecureDanger {
+            item.flagSecurityWarning(danger)
         }
         item.suggestedFilename = DownloadDestination.sanitizedFilename(suggestedFilename)
         item.filename = placement.finalURL.lastPathComponent

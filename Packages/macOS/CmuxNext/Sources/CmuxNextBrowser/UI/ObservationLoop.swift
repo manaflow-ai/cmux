@@ -5,7 +5,7 @@ import Observation
 
 /// Re-runs `render` whenever any observable property it read changes.
 /// Changes made in one main-actor turn coalesce into one render.
-final class ObservationLoop {
+public final class ObservationLoop {
     private let render: () -> Void
     private var isActive = true
     private let site: ObservationSite
@@ -16,13 +16,13 @@ final class ObservationLoop {
     /// changes kept the main thread busy for minutes.
     private var armedTracking = 0
 
-    init(_ render: @escaping () -> Void, fileID: StaticString = #fileID, line: UInt = #line) {
+    public init(_ render: @escaping () -> Void, fileID: StaticString = #fileID, line: UInt = #line) {
         self.render = render
         site = ObservationSite(fileID: fileID, line: line)
         arm()
     }
 
-    func cancel() {
+    public func cancel() {
         isActive = false
     }
 

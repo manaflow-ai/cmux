@@ -91,10 +91,17 @@ extension CEFTab {
             runtime.extensionActionReads.refresh(self)
         case .loadError(_, let code, let text, let url, let chromiumInterstitial):
             clearTitleBeforeCommit()
-            let error = Self.loadError(code: code, text: text, url: url, chromiumInterstitial: chromiumInterstitial)
+            let threat = code == -3 ? runtime.safeBrowsingGate?.service.refusedThreat(for: url) : nil
+            let error = Self.loadError(code: code, text: text, url: url, chromiumInterstitial: chromiumInterstitial,
+                                       safeBrowsingThreat: threat)
             if !error.isBenignInterruption { (documentLoaded, committedIsErrorPage) = (true, true) } // an error page; an aborted load (replaced) is none
             if !hasDocument { host.lifecycleTrace.record(id, "cef-load-error code=\(code) page=\(!error.isBenignInterruption)") }
             documentMayTakeKeys()
+            if navigation == nil, threat != nil {
+                let id = makeNavigationID()
+                navigation = id
+                machine.apply(.started(id, url: URL(string: url)))
+            }
             guard let navigation else { return }
             machine.apply(.failed(navigation, error))
             if !error.isBenignInterruption, let failing = error.failingURL, PageBackground.isRealPage(failing) {
@@ -181,7 +188,11 @@ extension CEFTab {
     /// page shows for a failure whose Chromium page is empty, and for a
     /// certificate error Chromium shows no interstitial for (the shim
     /// cancels it in an agent-driven tab, so only a person can Proceed).
-    static func loadError(code: Int, text: String, url: String, chromiumInterstitial: Bool = false) -> BrowserLoadError {
+    static func loadError(code: Int, text: String, url: String, chromiumInterstitial: Bool = false,
+                          safeBrowsingThreat: SafeBrowsingThreat? = nil) -> BrowserLoadError {
+        if let safeBrowsingThreat {
+            return BrowserLoadError.safeBrowsing(threat: safeBrowsingThreat, failingURL: URL(string: url))
+        }
         if code == -3 {
             return BrowserLoadError(domain: NSURLErrorDomain, code: NSURLErrorCancelled, message: text, failingURL: URL(string: url))
         }

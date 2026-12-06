@@ -303,6 +303,7 @@
           "symbol": "globe",
           "groups": [
             {"group": "settings.group.engine"},
+            {"group": "settings.group.security"},
             {"group": "settings.group.addressBar"},
             {"group": "settings.group.toolbar"},
             {"group": "settings.group.media"},

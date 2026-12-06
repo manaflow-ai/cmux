@@ -34,8 +34,8 @@ public final class WebKitEngine: BrowserEngine {
     /// Low Power Mode keeps every open and new tab near 60 fps.
     public let lowPowerMode: LowPowerMode
     private var lowPowerModeObservation: LowPowerModeObservation?
-    /// Open tabs, which follow a Low Power Mode change.
-    private let openTabs = NSHashTable<WebKitTab>.weakObjects()
+    /// Open tabs, which follow Low Power Mode and Safe Browsing setting changes.
+    let openTabs = NSHashTable<WebKitTab>.weakObjects()
     /// The default profile's next new tab, made at an idle moment (``WebKitSpareTab``).
     public let spareTab: WebKitSpareTab
     /// The highest rate of a window's display (tests replace it).
@@ -61,6 +61,18 @@ public final class WebKitEngine: BrowserEngine {
     /// The organization's URL blocklist and allowlist (Chrome's `URLBlocklist`
     /// and `URLAllowlist` policies); the App sets it from the managed policy.
     public var urlFilter: BrowserURLFilter = .none
+    /// Safe Browsing service injected by the App (CMUX-2524/2530).
+    public var safeBrowsing: SafeBrowsingService?
+    /// HTTPS-First mode (`browser.httpsFirst`, CMUX-2526); balanced by default.
+    public var httpsFirstMode: BrowserHTTPSFirstMode = .balanced
+    /// Hosts allowed over plain HTTP after clicking "Continue to HTTP site", per profile.
+    var insecureHTTPExceptions: [BrowserProfileID: Set<String>] = [:]
+    /// Pending HTTPS-First upgraded navigations, by tab id (`WebKitEngine+HTTPSFirst`).
+    var pendingHTTPSUpgrades: [BrowserTabID: (upgraded: URL, originalHTTP: URL)] = [:]
+    /// ClickFix clipboard warning observer for WebKit tabs (CMUX-2524).
+    let clickFixObserver = ClickFixClipboardObserver()
+    /// Retains engine-lifetime preference observation handles (`BrowserLinkClickPreference`).
+    public var preferenceObservers: [AnyObject] = []
     /// Answers every tab's `<input type="file">` (the tab's `runOpenPanelWith`): the App's one
     /// made-ahead panel (`AppServices.openPanel`, passed through `TabContentCache`), which agent
     /// composer pages share, so a browser tab's file input gets the panel made ahead when one is,
@@ -195,7 +207,8 @@ public final class WebKitEngine: BrowserEngine {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = profileStore.dataStore(for: profile)
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        configuration.preferences.isFraudulentWebsiteWarningEnabled = true
+        configuration.preferences.isFraudulentWebsiteWarningEnabled = safeBrowsing?.isEnabled ?? true
+        configuration.upgradeKnownHostsToHTTPS = httpsFirstMode != .off
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.allowsAirPlayForMediaPlayback = true

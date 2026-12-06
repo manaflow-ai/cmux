@@ -68,6 +68,8 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var chiefReactions = ChiefReactionSettings.fallback
     /// `browser.builtInAdBlocker`; on when unset.
     public var browserBuiltInAdBlocker = BuiltInAdBlockerSetting.fallback
+    /// `browser.safeBrowsing` and `browser.httpsFirst` (CMUX-2524, CMUX-2526).
+    public var browserSecurity = BrowserSecuritySetting.fallback
     /// `browser.showAgentCursor`; on when unset.
     public var browserShowAgentCursor = AgentCursorSetting.fallback
     /// `browser.agentMouse.*`: how an agent's pointer moves; human motion,
@@ -426,6 +428,9 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         snapshot.take(BrowserCookieSyncSetting.parse(root), \.browserImportCookieSync)
         snapshot.take(HomeChiefBubbleStyleSetting.parse(root), \.homeChiefBubbleStyle)
         snapshot.take(BuiltInAdBlockerSetting.parse(root), \.browserBuiltInAdBlocker)
+        let parsedSecurity = BrowserSecuritySetting.parse(root)
+        snapshot.browserSecurity = parsedSecurity.0
+        snapshot.diagnostics += parsedSecurity.1
         snapshot.take(AgentCursorSetting.parse(root), \.browserShowAgentCursor)
         snapshot.take(AgentMouseSetting.parse(root), \.browserAgentMouse)
         snapshot.takeHome(root)

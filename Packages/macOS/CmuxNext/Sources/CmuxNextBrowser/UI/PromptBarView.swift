@@ -234,6 +234,10 @@ final class PromptBarView: NSView {
             addButton(Strings.verificationNotNow, prominent: false, response: .cancel)
             if offer.link != nil { addButton(Strings.verificationOpenLink, prominent: offer.code == nil, response: .allowOnce) }
             if offer.code != nil { addButton(Strings.verificationFillCode, prominent: true, response: .accept) }
+        case .clickFixWarning(let preview):
+            messageLabel.stringValue = Strings.clickFixWarning(origin: prompt.origin, preview: preview)
+            addButton(Strings.clickFixKeepAnyway, prominent: false, response: .cancel)
+            addButton(Strings.clickFixClearClipboard, prominent: true, response: .accept)
         }
         if !inputField.isHidden {
             FocusRoute(.system, "a page's prompt").moveKeyboard(in: window, to: inputField)

@@ -5,6 +5,7 @@ import CmuxNextAgentIntegrations
 import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextBrowser
+import CmuxNextBrowserTabs
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextControl

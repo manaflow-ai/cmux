@@ -1,0 +1,137 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "settings.browser.httpsFirst.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upgrades sites to HTTPS and warns before loading unencrypted HTTP pages."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يرقي المواقع إلى HTTPS ويحذر قبل تحميل صفحات HTTP غير المشفرة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nadograđuje stranice na HTTPS i upozorava prije učitavanja nešifriranih HTTP stranica."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opgraderer websteder til HTTPS og advarer før indlæsning af ukrypterede HTTP-sider."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stuft Websites auf HTTPS hoch und warnt vor dem Laden unverschlüsselter HTTP-Seiten."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actualiza los sitios a HTTPS y advierte antes de cargar páginas HTTP sin cifrar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Met à niveau les sites vers HTTPS et avertit avant de charger des pages HTTP non chiffrées."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiorna i siti a HTTPS e avvisa prima di caricare pagine HTTP non crittografate."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイトを HTTPS にアップグレードし、暗号化されていない HTTP ページを読み込む前に警告します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ដំឡើងគេហទំព័រទៅ HTTPS និងព្រមានមុនពេលផ្ទុកទំព័រ HTTP ដែលមិនបានអ៊ិនគ្រីប។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사이트를 HTTPS로 업그레이드하고 암호화되지 않은 HTTP 페이지를 로드하기 전에 경고합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppgraderer nettsteder til HTTPS og advarer før ukrypterte HTTP-sider lastes inn."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przełącza witryny na HTTPS i ostrzega przed wczytaniem nieszyfrowanych stron HTTP."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atualiza sites para HTTPS e avisa antes de carregar páginas HTTP sem criptografia."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переводит сайты на HTTPS и предупреждает перед загрузкой незашифрованных страниц HTTP."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อัปเกรดเว็บไซต์เป็น HTTPS และเตือนก่อนโหลดหน้า HTTP ที่ไม่เข้ารหัส"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siteleri HTTPS'ye yükseltir ve şifrelenmemiş HTTP sayfalarını yüklemeden önce uyarır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переводить сайти на HTTPS і попереджає перед завантаженням незашифрованих сторінок HTTP."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nâng cấp trang web lên HTTPS và cảnh báo trước khi tải các trang HTTP không mã hóa."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将网站升级为 HTTPS，并在加载未加密的 HTTP 页面前发出警告。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將網站升級為 HTTPS，並在載入未加密的 HTTP 頁面之前發出警告。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

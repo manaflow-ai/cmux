@@ -266,6 +266,7 @@ private struct BrowserDownloadPopupRow: View {
     private var hovered: Bool { overContent || overRow }
 
     private var failed: Bool {
+        if download.securityWarning != nil { return true }
         if case .failed = download.status { return true }
         return false
     }
@@ -300,23 +301,36 @@ private struct BrowserDownloadPopupRow: View {
                     if inside { model.pointerEntered() }
                 }
             ))
-            // Show in Finder on the hovered row (Chrome's folder button). Its
-            // slot is always there, so the name does not shift on hover.
-            ZStack {
-                if hovered, let file = BrowserDownloadsMenu.draggableFile(download) {
-                    Button { model.onReveal(file) } label: {
-                        Image(systemName: "folder")
-                            .font(Font(Typography.body))
-                            .foregroundStyle(model.colors.secondary)
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.cmuxPressFill)
-                    .themedHelp(BrowserHitStrings.downloadShowInFinder)
-                    .accessibilityLabel(BrowserHitStrings.downloadShowInFinder)
+            // Show Discard / Keep for dangerous or insecure downloads (CMUX-2530),
+            // otherwise Show in Finder on the hovered row (Chrome's folder button).
+            if download.canKeepOrDiscardWarning {
+                HStack(spacing: 4) {
+                    Button(BrowserHitStrings.downloadDiscard) { download.discardWarning() }
+                        .buttonStyle(.cmuxPressFill)
+                        .font(Font(Typography.caption))
+                        .foregroundStyle(model.colors.danger)
+                    Button(BrowserHitStrings.downloadKeepAnyway) { download.keepAnyway() }
+                        .buttonStyle(.cmuxPressFill)
+                        .font(Font(Typography.caption))
+                        .foregroundStyle(model.colors.secondary)
                 }
+            } else {
+                ZStack {
+                    if hovered, let file = BrowserDownloadsMenu.draggableFile(download) {
+                        Button { model.onReveal(file) } label: {
+                            Image(systemName: "folder")
+                                .font(Font(Typography.body))
+                                .foregroundStyle(model.colors.secondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.cmuxPressFill)
+                        .themedHelp(BrowserHitStrings.downloadShowInFinder)
+                        .accessibilityLabel(BrowserHitStrings.downloadShowInFinder)
+                    }
+                }
+                .frame(width: 24, height: 24)
             }
-            .frame(width: 24, height: 24)
         }
         .padding(.horizontal, 8)
         .frame(maxHeight: .infinity)

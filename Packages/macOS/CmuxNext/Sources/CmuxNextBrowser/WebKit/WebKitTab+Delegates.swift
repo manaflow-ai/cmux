@@ -77,6 +77,13 @@ extension WebKitTab: WKNavigationDelegate {
             mainFramePlayableVideo = get && navigationAction.navigationType != .backForward && RemoteVideoPage.plays(url) ? url : nil
         }
         guard navigationAction.targetFrame?.isMainFrame ?? true, let engine else { return decisionHandler(.allow, preferences) }
+        // HTTPS-First (CMUX-2526): upgrade public http:// navigations to https:// before connecting.
+        if navigationAction.navigationType != .backForward,
+           let upgraded = engine.upgradeHTTPNavigationIfNeeded(url, in: self) {
+            decisionHandler(.cancel, preferences)
+            load(upgraded)
+            return
+        }
         navigationSourceSite = pageSite
         engine.admitMainFrameLoad(url, in: self) { decisionHandler($0 ? .allow : .cancel, preferences) }
     }
@@ -126,6 +133,7 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
+        engine?.clearPendingHTTPSUpgrade(for: self)
         restored.navigationCommitted(url: webView.url)
         formResubmissionCommitted()
         pageDidCommit()
@@ -166,6 +174,11 @@ extension WebKitTab: WKNavigationDelegate {
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: any Error) {
         restored.navigationCommitted(url: nil)  // a saved entry that failed to load is no longer loading
         var failure = BrowserLoadError(error)
+        // HTTPS-First (CMUX-2526): an upgraded https:// load that fails to connect shows
+        // cmux's HTTPS-First interstitial instead of a generic network/TLS error.
+        if let originalHTTP = engine?.consumeFailedHTTPSUpgrade(for: self, error: failure) {
+            failure = BrowserLoadError.httpsFirstWarning(for: originalHTTP)
+        }
         // Only this navigation's own POST: a retry loads the failed address, not the document still shown.
         failure.sentForm = formResubmission.pendingPost
         formResubmissionFailed()

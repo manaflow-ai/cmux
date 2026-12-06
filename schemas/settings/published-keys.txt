@@ -1,7 +1,7 @@
-# Every settings key cmux has published, one per line, sorted. It only grows: a key
-# that is no longer a row needs an entry in retired-keys.json (cmux-config
-# tests/published_keys.rs). Add new rows with:
 # CMUX_PUBLISHED_KEYS_WRITE=1 cargo test -p cmux-config --test published_keys
+# Every settings key cmux has published, one per line, sorted. It only grows: a key
+# tests/published_keys.rs). Add new rows with:
+# that is no longer a row needs an entry in retired-keys.json (cmux-config
 agentPane.attachmentView
 agentPane.composerLook
 agentPane.composerPlaceholder
@@ -371,6 +371,7 @@ browser.hibernatePinnedTabs
 browser.hibernation
 browser.hibernationExclusions
 browser.hostsToOpenInEmbeddedBrowser
+browser.httpsFirst
 browser.import.cookieBanner
 browser.import.cookieSync
 browser.import.enabled
@@ -407,6 +408,7 @@ browser.passwords.allowExport
 browser.passwords.generate
 browser.passwords.offerToSave
 browser.remoteLocalhost
+browser.safeBrowsing
 browser.searchEngine
 browser.showAgentCursor
 browser.showBookmarksBar

@@ -168,6 +168,12 @@ extension CEFRuntime {
             signInCallbacks.stopped(browser: browser, url: url)
         case .bookmarks(let json, let path):
             CEFBookmarkBridge.shared.arrived(json: json, cachePath: path)
+        case .safeBrowsingCheck(_, let token, let mainFrame, let url):
+            if let gate = safeBrowsingGate {
+                gate.check(token: token, mainFrame: mainFrame, url: url)
+            } else {
+                _ = shim?.safeBrowsingAnswer(token, 0)
+            }
         case .unknown:
             break
         default:
@@ -231,10 +237,11 @@ extension CEFRuntime {
 
     func register(_ tab: CEFTab, browser: Int32) {
         windowRequests.linkClicks.onGesture = { [weak self] browser, press in
-            guard let tab = self?.tabsByBrowser[browser] else { return }
+            guard let self, let tab = self.tabsByBrowser[browser] else { return }
             tab.automaticDownloads.userGesture()
             tab.refusesDownloadsUntilGesture = false
             tab.pageUserInput?(ProcessInfo.processInfo.systemUptime, press)
+            self.scheduleClickFixCheck(on: tab)
         }
         windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
         windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
@@ -469,7 +476,7 @@ extension CEFShimEvent {
              .devToolsMessage(let b, _), .authCallback(let b, _), .permissionPrompt(let b, _, _, _), .permissionDismissed(let b, _), .passwordPrompt(let b, _, _), .authPrompt(let b, _, _, _, _),
              .beforeUnloadDialog(let b, _, _), .beforeUnloadDismissed(let b), .pageResource(let b, _, _, _), .pageDragEnter(let b, _),
              .fileDialog(let b, _, _, _, _), .jsDialog(let b, _, _, _, _), .jsDialogDismissed(let b),
-             .pageMessage(let b, _, _, _), .statusMessage(let b, _):
+             .pageMessage(let b, _, _, _), .statusMessage(let b, _), .safeBrowsingCheck(let b, _, _, _):
             b
         case .contextInitialized, .omniboxSuggestions, .preferenceChanged, .bookmarks, .download, .evaluateResult, .unknown:
             nil

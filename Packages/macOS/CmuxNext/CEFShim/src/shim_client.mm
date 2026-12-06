@@ -359,7 +359,7 @@ class Client : public CefClient,
     return true;
   }
 
-  // MARK: Chrome Web Store, local file scope
+  // MARK: Chrome Web Store, local file scope, Safe Browsing
 
   CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                                                                  CefRefPtr<CefRequest> request, bool, bool,
@@ -381,7 +381,9 @@ class Client : public CefClient,
     // The page that asks: its top document (the Google bar's promo API gets the store's
     // headers only from a store page, webstore_headers.h).
     CefRefPtr<CefFrame> top = browser ? browser->GetMainFrame() : nullptr;
-    return WebStoreRequestHandler(url, top ? top->GetURL().ToString() : (frame ? frame->GetURL().ToString() : std::string()));
+    return SafeBrowsingRequestHandler(
+        browser, request,
+        WebStoreRequestHandler(url, top ? top->GetURL().ToString() : (frame ? frame->GetURL().ToString() : std::string())));
   }
 
   // MARK: Certificate errors

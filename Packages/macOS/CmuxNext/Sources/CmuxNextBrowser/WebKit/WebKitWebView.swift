@@ -22,6 +22,7 @@ final class WebKitWebView: WKWebView {
         suppressesNextMenu = false
         lastUserInput = .now
         owner?.automaticDownloads.userGesture()
+        if let owner { owner.engine?.scheduleClickFixCheck(on: owner) }
         super.mouseDown(with: event)
     }
 

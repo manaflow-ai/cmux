@@ -102,6 +102,10 @@ public nonisolated enum BrowserPromptKind: Hashable, Sendable {
     /// site?", "Reload site?" with `isReload`). Answered `.accept` (Leave or
     /// Reload) or `.cancel` (Cancel: the page stays). Never answered for an agent.
     case beforeUnload(isReload: Bool)
+    /// ClickFix clipboard warning (CMUX-2524): a public web page placed a
+    /// suspicious shell command on the clipboard. Answered `.accept` (Clear
+    /// Clipboard, default prominent) or `.cancel` (Keep Anyway).
+    case clickFixWarning(preview: String)
 
     /// A beforeunload question (`beforeUnload`).
     public var isBeforeUnload: Bool {

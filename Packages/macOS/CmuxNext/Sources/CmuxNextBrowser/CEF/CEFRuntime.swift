@@ -218,6 +218,12 @@ final class CEFRuntime {
     private(set) var loadsUnpackedExtensions = false
     /// `browser.builtInAdBlocker`, asked at start (the App supplies it).
     var builtInAdBlockerSetting: @MainActor () -> Bool = { true }
+    /// Safe Browsing request gate injected from the composition root (`CEFRuntime+Security`).
+    var safeBrowsingGate: CEFSafeBrowsingGate?
+    /// HTTPS-First mode applied to every Chromium profile (`CEFRuntime+Security`).
+    var httpsFirstMode: BrowserHTTPSFirstMode = .balanced
+    /// ClickFix clipboard warning observer (CMUX-2524).
+    let clickFixObserver = ClickFixClipboardObserver()
     /// The managed preference domain Chromium reads Chrome enterprise policies
     /// from, asked at start (the App supplies it); nil reads none.
     var chromePolicyIDSetting: @MainActor () -> String? = { nil }
@@ -525,6 +531,7 @@ final class CEFRuntime {
             library.shim.setJSDialogs(InTreePages.shared.isActive ? 1 : 0)
             // In tree every chooser goes to the app from the start (`choosersGoToApp`); with the mode off nothing changes here.
             if InTreePages.shared.isActive { library.shim.setFileDialogs(1); fileDialogTrace.routedToApp = true }
+            applySecuritySettings()
             CEFStartSteps.shared.timed("ready_hooks") {
                 startChildMonitor(); windowGuard.start(); ChromiumPageWindowMain.install()
                 observeDisplays()

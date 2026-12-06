@@ -49,11 +49,12 @@ class DownloadTable {
   // download still running asks again when Chromium resumes it after an
   // interruption: it keeps its token (the host's row and file), with the
   // new callback waiting for the host's answer.
-  int Begin(const Context& context, uint32_t id, Before before) {
+  int Begin(const Context& context, uint32_t id, Before before, int browser_id = 0) {
     for (Entry& entry : entries_) {
       if (entry.id == id && same_(entry.context, context)) {
         entry.before = before;
         entry.has_before = true;
+        if (browser_id != 0) entry.browser_id = browser_id;
         return entry.token;
       }
     }
@@ -63,9 +64,36 @@ class DownloadTable {
     entry.token = token;
     entry.context = context;
     entry.id = id;
+    entry.browser_id = browser_id;
     entry.before = before;
     entries_.push_back(entry);
     return token;
+  }
+
+  // Looks up the Chromium browser and download id for a live token.
+  bool Lookup(int token, int* browser_id, uint32_t* chromium_id) const {
+    for (const Entry& entry : entries_) {
+      if (entry.token == token) {
+        if (browser_id) *browser_id = entry.browser_id;
+        if (chromium_id) *chromium_id = entry.id;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Records a danger_type / insecure_status observation for a live token.
+  // Returns true only when either value changed from the last recorded state,
+  // so progress updates do not spam duplicate DOWNLOAD_SECURITY events.
+  bool NoteSecurity(int token, int danger_type, int insecure_status) {
+    Entry* entry = Find(token);
+    if (!entry) return false;
+    if (entry->last_danger_type == danger_type && entry->last_insecure_status == insecure_status) {
+      return false;
+    }
+    entry->last_danger_type = danger_type;
+    entry->last_insecure_status = insecure_status;
+    return true;
   }
 
   // The token of an update of `id` in `context`; 0 when the download has
@@ -134,11 +162,14 @@ class DownloadTable {
     int token = 0;
     Context context{};
     uint32_t id = 0;
+    int browser_id = 0;
     Before before{};
     bool has_before = true;
     Item item{};
     bool has_item = false;
     bool cancel_held = false;
+    int last_danger_type = 0;
+    int last_insecure_status = 0;
   };
 
   Entry* Find(int token) {
