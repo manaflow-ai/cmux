@@ -893,10 +893,6 @@ def fork_excluded_job_lines(text: str) -> set[int]:
 # Any other picker read ahead of the fork branch fails, so a new picker must do one or the other.
 PICKER_OUTPUT = re.compile(r"needs\.([A-Za-z0-9_-]+)\.outputs\.[A-Za-z0-9_]+", re.IGNORECASE)
 FORK_SAFE_PICKER_OUTPUTS = {
-    ("ci-macos.yml", "macos-compile-admission"): (
-        "its `runner` output is CMUX_PRODUCT_RUNNER, which restates admission's own runs-on; that runs-on reads "
-        "inputs.pr_runner, so the gate above already holds it to the fork branch first (Blacksmith for a fork)"
-    ),
 }
 
 
@@ -1424,7 +1420,6 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             if "needs." in workflow_jobs.runs_on(job)
             for picker in picker_reads_before_fork_branch(workflow_jobs.runs_on(job))
         }
-        self.assertIn(("ci-macos.yml", "late-placement"), reads)
         self.assertIn(("cmux-next-media.yml", "route"), reads)
 
     def test_picker_output_rule_reads_the_producer_gate(self) -> None:

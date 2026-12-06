@@ -83,14 +83,7 @@ jobs:
     if: ${{ contains(fromJSON(needs.gate.outputs.missing || '[]'), 'ci.yml') }}
     uses: ./.github/workflows/ci.yml
     permissions:
-      actions: read
-      attestations: read
-      checks: read
       contents: read
-      id-token: write
-      pull-requests: write
-      # ci.yml's changes job: head_tier.py's land carry rule reads cmux/land-tier.
-      statuses: read
 
   cmux-next-pr-autofix:
     name: cmux-next-pr-autofix (fallback)

@@ -129,42 +129,6 @@ class LinuxGuardRoutingTests(unittest.TestCase):
         self.assertFalse(actual.web)
         self.assertFalse(actual.release_build)
 
-    def test_candidate_router_cannot_disable_its_own_guards(self):
-        script = workflow_job_step_script("changes", "Route Linux guard suites")
-        cases = {
-            "scripts/ci/detect_linux_guard_changes.py": ("ci",),
-            "scripts/ci/workflow_guard_groups.py": ("ci",),
-            ".github/workflows/ci.yml": ("ci",),
-            ".github/workflows/ci-guards.yml": GROUPS,
-        }
-        for changed, expected_groups in cases.items():
-            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                changed_file = root / "changed.txt"
-                changed_file.write_text(changed + "\n")
-                output = root / "output"
-                helper = root / "scripts/ci/detect_linux_guard_changes.py"
-                helper.parent.mkdir(parents=True)
-                helper.write_text('raise SystemExit("candidate helper must not run")\n')
-                # The step reads the changed-file list from $RUNNER_TEMP (#52813).
-                (root / "cmux-ci-changed-files.txt").write_text(changed + "\n")
-                actual_script = script.replace("/tmp/cmux-ci-changed-files.txt", str(changed_file))
-                result = subprocess.run(
-                    ["bash", "-c", actual_script], cwd=root, capture_output=True, text=True,
-                    env={**os.environ, "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(root),
-                         "EVENT_NAME": "pull_request", "MACOS": "false"},
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                routed = dict(line.split("=", 1) for line in output.read_text().splitlines())
-                groups = tuple(json.loads(routed.pop("linux_guard_test_groups")))
-                self.assertEqual(routed, {
-                    "linux_guard_tests": "true",
-                    "linux_guard_history": "false",
-                    "linux_guard_cli": "false",
-                    "linux_guard_source": "false",
-                    "ghosttykit_release": "false",
-                })
-                self.assertEqual(groups, expected_groups)
 
     def test_testflight_change_routes_only_observing_test_groups(self):
         outputs, groups = route_decision([
@@ -325,43 +289,6 @@ class LinuxGuardRoutingTests(unittest.TestCase):
                 workflow_guard_groups.GUARD_WORKFLOW = original
                 workflow_guard_groups._workflow_path_owners.cache_clear()
 
-    def test_linux_preflight_skips_when_macos_route_is_false(self):
-        block = workflow_job_block("linux-preflight")
-        self.assertIn(
-            "if: ${{ ((!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && "
-            + LABEL_EVENT_GUARD
-            # A failed router skips its jobs on a PR (#58306).
-            + ") && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped') }}",
-            block,
-        )
-
-        no_macos = platform_gate_needs(macos="false", macos_result="skipped")
-        no_macos["linux-preflight"]["result"] = "skipped"
-        result = run_platform_gate(no_macos)
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-        macos = platform_gate_needs()
-        macos["linux-preflight"]["result"] = "skipped"
-        result = run_platform_gate(macos)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("linux preflight did not pass: skipped", result.stderr)
-
-    def test_docs_skip_all_five_guards_and_gate_succeeds(self):
-        for path in ("CLAUDE.md", "AGENTS.md", "Packages/macOS/AGENTS.md",
-                     "README.md", "README.ja.md", "docs/build.md", "plans/cache.md"):
-            with self.subTest(path=path):
-                outputs = route([path])
-                self.assertEqual(outputs, dict.fromkeys(JOBS, "false"))
-                guard_result = run_guard_status(
-                    inputs={route_name: outputs[route_name] for route_name in REUSABLE_GUARDS},
-                    results=dict.fromkeys(REUSABLE_GUARDS.values(), "skipped"),
-                )
-                self.assertEqual(guard_result.returncode, 0, guard_result.stderr)
-                result = run_linux_preflight(linux_preflight_needs(
-                    outputs=outputs,
-                    results={"guards": "skipped", "ghosttykit-release-check": "skipped"},
-                ))
-                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_reusable_workflow_policy_edits_skip_unrelated_guard_jobs(self):
         outputs, groups = route_decision([".github/workflows/ci-macos.yml"], macos="true")
@@ -401,44 +328,6 @@ class LinuxGuardRoutingTests(unittest.TestCase):
             "submodule_forward_only": "false",
         })
 
-    def test_cloud_skill_and_its_known_test_keep_only_the_owning_guard(self):
-        paths = [
-            "skills/cmux-cloud-vm/SKILL.md",
-            "skills/cmux-cloud-vm/references/agent-workflows.md",
-            "skills/cmux-cloud-vm/references/commands.md",
-            "skills/cmux-cloud-vm/references/guest.md",
-        ]
-        expected = {name: "true" if name == "linux_guard_tests" else "false"
-                    for name in JOBS}
-        for changed in [[path] for path in paths] + [paths]:
-            with self.subTest(changed=changed):
-                outputs = route(changed)
-                self.assertEqual(outputs, expected)
-                guard_results = {
-                    job: "success" if outputs[route_name] == "true" else "skipped"
-                    for route_name, job in REUSABLE_GUARDS.items()
-                }
-                guard_result = run_guard_status(
-                    inputs={route_name: outputs[route_name] for route_name in REUSABLE_GUARDS},
-                    results=guard_results,
-                )
-                self.assertEqual(guard_result.returncode, 0, guard_result.stderr)
-                result = run_linux_preflight(linux_preflight_needs(
-                    outputs=outputs,
-                    results={"guards": "success", "ghosttykit-release-check": "skipped"},
-                ))
-                self.assertEqual(result.returncode, 0, result.stderr)
-        for unknown in ("tests/test_new_cloud_contract.py",
-                        "skills/cmux-cloud-vm/references/new-contract.md",
-                        "skills/cmux-cloud-vm/scripts/check.py"):
-            with self.subTest(unknown=unknown):
-                self.assertEqual(route(paths + [unknown]), all_guards_no_release())
-        self.assertEqual(route(paths + ["Packages/macOS/CmuxNext/Sources/CmuxNextPalette/PaletteContentView.swift"], macos="true"), {
-            "linux_guard_tests": "true", "linux_guard_history": "false",
-            "linux_guard_cli": "false", "linux_guard_source": "true",
-            "ghosttykit_release": "false",
-            "submodule_forward_only": "false",
-        })
 
     def test_owned_mac_control_plane_runs_only_its_own_guard_lane(self):
         expected = {
@@ -537,12 +426,6 @@ class LinuxGuardRoutingTests(unittest.TestCase):
         self.assertEqual(route(None)["ghosttykit_release"], "true")
         self.assertEqual(route(["web/app/page.tsx"], macos="")["ghosttykit_release"], "true")
 
-    def test_release_inputs_match_the_provenance_only_route(self):
-        """ci.yml's provenance-only case lists the check's inputs too; the two lists cannot drift apart."""
-        text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        listed = re.search(r"^\s*(ghostty\|scripts/download-prebuilt-ghosttykit\.sh\|[^)]*)\)", text, re.M)
-        self.assertIsNotNone(listed)
-        self.assertLessEqual(set(listed.group(1).split("|")), detect_linux_guard_changes.GHOSTTYKIT_RELEASE_INPUTS)
 
     def test_unknown_ci_helper_still_runs_every_guard(self):
         self.assertEqual(
@@ -597,122 +480,6 @@ class LinuxGuardRoutingTests(unittest.TestCase):
         for event in ("merge_group", "workflow_dispatch", "push", ""):
             self.assertEqual(route(["README.md"], event=event), dict.fromkeys(JOBS, "true"))
         self.assertEqual(route(["README.md"], macos=""), dict.fromkeys(JOBS, "true"))
-
-    def test_gate_rejects_selected_guard_skip_failure_or_cancellation(self):
-        for outcome in ("skipped", "failure", "cancelled"):
-            with self.subTest(job=JOBS["submodule_forward_only"], outcome=outcome):
-                result = run_guard_status(results={JOBS["submodule_forward_only"]: outcome})
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(f"{JOBS['submodule_forward_only']}: {outcome}", result.stderr)
-        # A feat-cmux-next pull request runs it as the ci/steps.toml step: only there is its skip fine.
-        job = JOBS["submodule_forward_only"]
-        self.assertEqual(run_guard_status(results={job: "skipped"}, event="pull_request",
-                                          base_ref="feat-cmux-next").returncode, 0)
-        for event, base_ref in (("pull_request", "main"), ("push", ""), ("workflow_dispatch", "")):
-            with self.subTest(event=event, base_ref=base_ref):
-                self.assertNotEqual(run_guard_status(results={job: "skipped"}, event=event,
-                                                     base_ref=base_ref).returncode, 0)
-        self.assertNotEqual(run_guard_status(results={job: "failure"}, event="pull_request",
-                                             base_ref="feat-cmux-next").returncode, 0)
-
-        for route_name, job in REUSABLE_GUARDS.items():
-            for outcome in ("skipped", "failure", "cancelled"):
-                with self.subTest(job=job, outcome=outcome):
-                    result = run_guard_status(results={job: outcome})
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(f"{job}: {outcome} (route {route_name}=true)", result.stderr)
-
-        # The direct CI fast-guards job owns the only `ci` matrix group on a
-        # pull request. The reusable call therefore has no surviving matrix
-        # leg for that route, and its skipped aggregate is valid only when
-        # the input proves that `ci` was the sole requested group.
-        ci_only = dict.fromkeys(REUSABLE_GUARDS, "true")
-        ci_only["linux_guard_test_groups"] = json.dumps(["ci"])
-        self.assertEqual(
-            run_guard_status(
-                inputs=ci_only,
-                results={"workflow-guard-tests": "skipped"},
-            ).returncode,
-            0,
-        )
-        mixed = dict(ci_only)
-        mixed["linux_guard_test_groups"] = json.dumps(["ci", "quality-determinism"])
-        mixed_result = run_guard_status(
-            inputs=mixed,
-            results={"workflow-guard-tests": "skipped"},
-        )
-        self.assertNotEqual(mixed_result.returncode, 0)
-        self.assertIn("workflow-guard-tests: skipped (route linux_guard_tests=true)", mixed_result.stderr)
-        malformed = dict(ci_only)
-        malformed["linux_guard_test_groups"] = "not-json"
-        malformed_result = run_guard_status(inputs=malformed)
-        self.assertNotEqual(malformed_result.returncode, 0)
-        self.assertIn("invalid linux_guard_test_groups", malformed_result.stderr)
-
-        for outcome in ("skipped", "failure", "cancelled"):
-            with self.subTest(job="ghosttykit-release-check", outcome=outcome):
-                result = run_linux_preflight(linux_preflight_needs(
-                    results={"ghosttykit-release-check": outcome},
-                ))
-                self.assertNotEqual(result.returncode, 0)
-
-    def test_gate_rejects_bad_or_missing_route_even_if_job_succeeded(self):
-        valid_guard_inputs = dict.fromkeys(REUSABLE_GUARDS, "true")
-        for route_name in REUSABLE_GUARDS:
-            missing = dict(valid_guard_inputs)
-            del missing[route_name]
-            self.assertNotEqual(run_guard_status(inputs=missing).returncode, 0)
-            for value in ("", "False", "invalid"):
-                invalid = dict(valid_guard_inputs)
-                invalid[route_name] = value
-                self.assertNotEqual(run_guard_status(inputs=invalid).returncode, 0)
-
-        needs = linux_preflight_needs()
-        del needs["changes"]["outputs"]["ghosttykit_release"]
-        self.assertNotEqual(run_linux_preflight(needs).returncode, 0)
-        for value in ("", "False", "invalid"):
-            needs["changes"]["outputs"]["ghosttykit_release"] = value
-            self.assertNotEqual(run_linux_preflight(needs).returncode, 0)
-
-
-class InlineGuardGroupLiteralTests(unittest.TestCase):
-    """.github/workflows/ci.yml retypes GROUPS as JSON instead of deriving it.
-
-    The inline shell fallback in ci.yml emits linux_guard_test_groups directly,
-    bypassing detect_linux_guard_changes.py. Nothing else compares those
-    literals to GROUPS, so a group added to the tuple but not to the literal
-    never reaches `fromJSON(inputs.linux_guard_test_groups)` -- the lane
-    reports green having never run.
-    """
-
-    LITERAL_RE = re.compile(r"linux_guard_test_groups=(\[[^\]]*\])")
-
-    def literals(self):
-        text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        found = [json.loads(m) for m in self.LITERAL_RE.findall(text)]
-        self.assertTrue(found, "ci.yml no longer emits linux_guard_test_groups inline")
-        return found
-
-    def test_the_full_matrix_literal_matches_GROUPS_exactly(self):
-        full = max(self.literals(), key=len)
-        self.assertEqual(
-            tuple(full),
-            GROUPS,
-            "ci.yml's full guard matrix has drifted from GROUPS in "
-            "scripts/ci/workflow_guard_groups.py; a group missing here silently "
-            "never runs",
-        )
-
-    def test_every_literal_only_names_known_groups(self):
-        for literal in self.literals():
-            with self.subTest(literal=literal):
-                unknown = sorted(set(literal) - set(GROUPS))
-                self.assertEqual(
-                    unknown, [], "ci.yml names guard groups that do not exist in GROUPS"
-                )
-                self.assertEqual(
-                    len(literal), len(set(literal)), "duplicate group in ci.yml literal"
-                )
 
 
 class GuardLegBalanceTests(unittest.TestCase):

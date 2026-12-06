@@ -272,10 +272,6 @@ path = "tests/test_ci_degenerate_lab_once_a_day.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_delta_since_green.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_display_suites.py"
 lane = "linux-guard"
 
@@ -440,10 +436,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_gh_wait_within_job_timeout.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_ghosttykit_digest_routing.py"
 lane = "linux-guard"
 
 [[test]]

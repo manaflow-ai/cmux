@@ -705,39 +705,6 @@ class OwnedPools(unittest.TestCase):
             self.assertEqual(pool.main([], env), 0)
             self.assertIn("using the snapshot", stdout.getvalue())
 
-    def test_the_route_token_is_minted_for_same_repository_pull_requests_only(self):
-        steps = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]["changes"]["steps"]
-        ids = [step.get("id") for step in steps]
-        mint = steps[ids.index("route-token")]
-        self.assertLess(ids.index("route-token"), ids.index("macos-pool"))
-        self.assertIn("contains(fromJSON(env.CI_OWNED_HEAD_REPOS)", mint["if"])
-        self.assertIn("teamleaderleo/cmux", yaml.safe_load((WORKFLOWS / "ci.yml").read_text()).get("env", {}).get("CI_OWNED_HEAD_REPOS", ""))
-        self.assertIs(mint["continue-on-error"], True)
-        self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
-        self.assertEqual(mint["with"]["permission-administration"], "read")
-        # The minis are org runners (glaeda-minis), listed with the org permission.
-        self.assertEqual(mint["with"]["permission-organization-self-hosted-runners"], "read")
-        # e4491c9598b2: cmux-bot mints it when its App is set, the controller's App only otherwise.
-        self.assertEqual(mint["with"]["private-key"],
-                         "${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}")
-        self.assertEqual(steps[ids.index("macos-pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
-        self.assert_repo_fallback_mint(steps, "read")
-        late = yaml.safe_load((WORKFLOWS / "ci-macos.yml").read_text())
-        late_jobs = [job["steps"] for job in late["jobs"].values()
-                     if any(step.get("id") == "route-token" for step in job.get("steps") or [])]
-        self.assertTrue(late_jobs)
-        for late_steps in late_jobs:
-            late_ids = [step.get("id") for step in late_steps]
-            self.assertEqual(late_steps[late_ids.index("route-token")]["with"]
-                             ["permission-organization-self-hosted-runners"], "read")
-            self.assert_repo_fallback_mint(late_steps, "read")
-            self.assertEqual(late_steps[late_ids.index("place")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
-        ios = yaml.safe_load((WORKFLOWS / "test-ios.yml").read_text())["jobs"]["runner"]["steps"]
-        ios_ids = [step.get("id") for step in ios]
-        self.assertEqual(ios[ios_ids.index("route-token")]["with"]
-                         ["permission-organization-self-hosted-runners"], "read")
-        self.assert_repo_fallback_mint(ios, "read")
-        self.assertEqual(ios[ios_ids.index("pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
 
     def assert_repo_fallback_mint(self, steps, level):
         """A second mint, only when the first failed, with the repository permission alone."""
@@ -1096,10 +1063,6 @@ class OwnedPools(unittest.TestCase):
         # One unfiltered page per lookup: main's dispatches cost no extra request.
         runs_since.assert_called_with(pool.CI_WORKFLOW, "2026-09-24T00:00:00Z")
 
-    def test_marker_step_and_routing_job_names_match_ci_yml(self):
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
-        self.assertIn(f"      - name: {pool.MARKER_STEP}\n", workflow)
-        self.assertIn(f"\n  {pool.ROUTING_JOB}:\n", workflow)
 
     def test_route_lookups_stop_at_the_cap(self):
         same = {"head_repository": {"id": 5}, "repository": {"id": 5}, "run_attempt": 1, "status": "queued",
@@ -1734,13 +1697,6 @@ class QueueBehindBusyRunners(unittest.TestCase):
             outputs = dict(line.split("=", 1) for line in out.read_text().splitlines())
         self.assertEqual((outputs["runner"], outputs["owned_jobs"]), (MINI, " admission "))
         self.assertNotIn("queued", outputs)
-
-    def test_workflows_pass_the_variable(self):
-        ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())
-        step = next(step for step in ci["jobs"]["changes"]["steps"] if step.get("id") == "macos-pool")
-        self.assertEqual(step["env"]["POOL_QUEUE_ROUNDS"], "${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}")
-        janitor_doc = (WORKFLOWS / "ci-queue-janitor.yml").read_text()
-        self.assertIn("PR_POOL_QUEUE_ROUNDS: ${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}", janitor_doc)
 
 
 # What upstream main's picker (2d844cb43f8, with CI_PR_POOL_QUEUE_ROUNDS unset,
@@ -2542,37 +2498,6 @@ class Wiring(unittest.TestCase):
     def workflow(self, name):
         return yaml.safe_load((WORKFLOWS / name).read_text())
 
-    def test_changes_job_chooses_once(self):
-        changes = self.workflow("ci.yml")["jobs"]["changes"]
-        self.assertEqual(changes["outputs"]["macos_pr_runner"], "${{ steps.macos-pool.outputs.runner }}")
-        self.assertEqual(changes["outputs"]["macos_pr_xcode_app"], "${{ steps.macos-pool.outputs.xcode_app }}")
-        self.assertEqual(changes["permissions"]["actions"], "read")
-        step = next(step for step in changes["steps"] if step.get("id") == "macos-pool")
-        self.assertIs(step["continue-on-error"], True)
-        self.assertEqual(step["run"], "python3 scripts/ci/simple_pool_picker.py")
-        self.assertEqual(step["env"]["DEFAULT_RUNNER"], "${{ vars.MACOS_RUNNER_PR }}")
-
-    def test_a_persistent_choice_publishes_the_rescue_marker(self):
-        steps = self.workflow("ci.yml")["jobs"]["changes"]["steps"]
-        mark = next(step for step in steps if step.get("id") == "macos-pool-marker")
-        self.assertEqual(mark["if"], "${{ steps.macos-pool.outputs.persistent == 'true' }}")
-        upload = next(step for step in steps if step.get("name") == "Upload the persistent pool marker")
-        self.assertEqual(upload["with"]["name"], "macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}"
-                                                 "-${{ steps.macos-pool.outputs.jobs }}p${{ steps.macos-pool.outputs.placed }}"
-                                                 "-${{ steps.macos-pool.outputs.runner }}")
-
-    def test_the_picker_reads_the_runs_routing(self):
-        changes = self.workflow("ci.yml")["jobs"]["changes"]
-        ids = [step.get("id") for step in changes["steps"]]
-        for step_id in ("detect", "standalone", "suite", "next-route"):
-            self.assertLess(ids.index(step_id), ids.index("macos-pool"), step_id)
-        env = changes["steps"][ids.index("macos-pool")]["env"]
-        # A feat-cmux-next pull request's routing (next-route) wins, as in the job's outputs.
-        self.assertEqual(env["RUN_FULL_SUITE"], "${{ steps.next-route.outputs.full_suite || steps.suite.outputs.full_suite }}")
-        self.assertNotIn("RUN_CLI", env)
-        self.assertNotIn("RUN_CLAUDE_WRAPPER", env)
-        self.assertNotIn("OWNED_JOBS_PER_RUN", env)
-        self.assertEqual(changes["outputs"]["macos_pr_retry_runner"], "${{ steps.macos-pool.outputs.retry_runner }}")
 
     def lanes(self, name):
         # The fork-safety branch may be wrapped around the route and its
@@ -2613,37 +2538,6 @@ class Wiring(unittest.TestCase):
         # The Claude wrapper lane went with the wrapper; ci.yml runs no Mac job of its own.
         self.assertNotIn("claude-wrapper", self.workflow("ci.yml")["jobs"])
 
-    def test_callers_pass_the_choice(self):
-        jobs = self.workflow("ci.yml")["jobs"]
-        runner = "${{ needs.changes.outputs.macos_pr_runner }}"
-        xcode = "${{ needs.changes.outputs.macos_pr_xcode_app }}"
-        self.assertEqual(jobs["macos"]["with"]["pr_runner"], runner)
-        self.assertEqual(jobs["macos"]["with"]["pr_xcode_app"], xcode)
-        self.assertEqual(jobs["remote-daemon"]["with"]["pr_runner"], runner)
-        retry = "${{ needs.changes.outputs.macos_pr_retry_runner }}"
-        for name in ("macos", "remote-daemon"):
-            self.assertEqual(jobs[name]["with"]["pr_retry_runner"], retry, name)
-        # Only ci-macos.yml runs root jobs; the side lanes (swift-package-tests
-        # among them) take the side label.
-        self.assertEqual(jobs["macos"]["with"]["pr_root_runner"], "${{ needs.changes.outputs.macos_pr_root_runner }}")
-        self.assertNotIn("pr_root_runner", jobs["remote-daemon"]["with"])
-        # Each side lane: the light side label when the picker put that lane there, else the side label.
-        self.assertEqual(jobs["remote-daemon"]["with"]["pr_side_runner"], "${{ contains(needs.changes.outputs.macos_pr_light_side_jobs, ' remote-daemon ') && needs.changes.outputs.macos_pr_light_side_runner || needs.changes.outputs.macos_pr_side_runner }}")
-        self.assertEqual(jobs["macos"]["with"]["pr_side_runner"], "${{ contains(needs.changes.outputs.macos_pr_light_side_jobs, ' swift-package ') && needs.changes.outputs.macos_pr_light_side_runner || needs.changes.outputs.macos_pr_side_runner }}")
-        # In ci-macos.yml only the side lanes read it (swift-package-tests and
-        # release-build); its root jobs never do. release-build never shares a
-        # run with an owned swift-package-tests, so the light label never reaches it.
-        macos_jobs = self.workflow("ci-macos.yml")["jobs"]
-        readers = sorted(name for name, job in macos_jobs.items() if "pr_side_runner" in yaml.safe_dump(job))
-        self.assertEqual(readers, ["release-build", "swift-package-tests"])
-        self.assertEqual(self.workflow("ci.yml")["jobs"]["changes"]["outputs"]["macos_pr_side_runner"],
-                         "${{ steps.macos-pool.outputs.side_runner }}")
-        self.assertEqual(jobs["macos"]["with"]["pr_admission_runner"],
-                         "${{ needs.changes.outputs.macos_pr_admission_runner }}")
-        self.assertNotIn("pr_admission_runner", jobs["remote-daemon"]["with"])
-        for name in ("macos", "remote-daemon"):
-            needs = jobs[name]["needs"]
-            self.assertIn("changes", [needs] if isinstance(needs, str) else needs, name)
 
     def test_xcode_pins_follow_the_chosen_pool(self):
         # A fork pull request never reads the lane's pin (see
@@ -2660,18 +2554,6 @@ class Wiring(unittest.TestCase):
         for job in ("macos-compile-admission",):
             self.assertEqual(macos[job]["env"]["CMUX_CI_XCODE_APP"], main_dispatch, job)
 
-    def test_build_input_fingerprint_keys_on_the_chosen_xcode(self):
-        # A run moved to the macOS 15 pool compiles under another Xcode, so it
-        # must not skip its compile on a fingerprint taken under the lane's.
-        steps = self.workflow("ci.yml")["jobs"]["changes"]["steps"]
-        ids = [step.get("id") for step in steps]
-        for step_id in ("inputs", "unchanged_inputs"):
-            self.assertLess(ids.index("macos-pool"), ids.index(step_id))
-            step = steps[ids.index(step_id)]
-            self.assertEqual(step["env"]["XCODE_APP"],
-                             "${{ steps.macos-pool.outputs.xcode_app || "
-                             "contains(fromJSON(env.CI_OWNED_HEAD_REPOS), github.event.pull_request.head.repo.full_name) && vars.CMUX_CI_XCODE_APP_PR "
-                             f"|| {MACOS_15_POOL_XCODE} }}}}", step_id)
 
     def test_reusable_inputs_default_to_todays_route(self):
         for name, keys in (("ci-macos.yml", ("pr_runner", "pr_retry_runner", "pr_xcode_app")),
@@ -2682,27 +2564,6 @@ class Wiring(unittest.TestCase):
                 self.assertEqual((inputs[key]["required"], inputs[key]["default"], inputs[key]["type"]),
                                  (False, "", "string"), (name, key))
 
-    def test_warm_admission_is_attempt_one_only_and_reads_the_merge_base(self):
-        changes = self.workflow("ci.yml")["jobs"]["changes"]
-        self.assertEqual(changes["outputs"]["macos_pr_admission_runner"],
-                         "${{ steps.macos-pool.outputs.admission_runner }}")
-        step = next(step for step in changes["steps"] if step.get("id") == "macos-pool")
-        self.assertEqual(step["env"]["MERGED_ONTO"],
-                         "${{ steps.source-identity.outputs.parent1 || github.event.pull_request.base.sha }}")
-        inputs = self.workflow("ci-macos.yml")[True]["workflow_call"]["inputs"]["pr_admission_runner"]
-        self.assertEqual((inputs["required"], inputs["default"], inputs["type"]), (False, "", "string"))
-        admission = self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]
-        # The picker's warm pin on attempt 1 only; admission-placement's only in the attempt that made it
-        # (a re-run of failed jobs keeps the earlier attempt's outputs, whose pin may name the failed mini).
-        self.assertIn("needs.admission-placement.outputs.attempt == github.run_attempt && "
-                      "needs.admission-placement.outputs.runner && fromJSON(needs.admission-placement.outputs.runner) "
-                      "|| github.run_attempt == 1 && inputs.pr_admission_runner && "
-                      "fromJSON(inputs.pr_admission_runner) ||", runs_on_of(admission))
-        # Only admission reads it (warm pin and overflow borrow, in runs-on and
-        # CMUX_PRODUCT_RUNNER); its consumers follow its root label.
-        text = (WORKFLOWS / "ci-macos.yml").read_text()
-        self.assertEqual(text.count("fromJSON(inputs.pr_admission_runner)"), 4)
-        self.assertEqual(text.count("fromJSON(needs.admission-placement.outputs.runner)"), 2)
 
     def test_admission_uploads_its_warm_keys(self):
         steps = self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]["steps"]
@@ -2727,29 +2588,6 @@ class Wiring(unittest.TestCase):
         self.assertIs(upload["with"]["overwrite"], True)
         self.assertIn("steps.owned-warm-keys.outputs.path != ''", upload["if"])
 
-    def test_warm_state_is_read_never_written_as_labels(self):
-        self.assertFalse((WORKFLOWS / "ci-owned-warm-labels.yml").exists())
-        step = next(step for step in self.workflow("ci.yml")["jobs"]["changes"]["steps"]
-                    if step.get("id") == "macos-pool")
-        self.assertEqual(step["env"]["OWNED_WARM"], "${{ vars.CI_OWNED_WARM }}")
-        self.assertEqual(step["env"]["OWNED_WARM_DISTANCE"], "${{ vars.CI_OWNED_WARM_DISTANCE }}")
-        self.assertEqual(step["env"]["PR_NUMBER"], "${{ github.event.pull_request.number }}")
-        # The picker's route costs reach admission's record, attempt 1 only (the attempt it placed).
-        ci = self.workflow("ci.yml")
-        self.assertEqual(ci["jobs"]["changes"]["outputs"]["macos_pr_admission_route"],
-                         "${{ steps.macos-pool.outputs.admission_route }}")
-        self.assertEqual(ci["jobs"]["macos"]["with"]["pr_admission_route"],
-                         "${{ needs.changes.outputs.macos_pr_admission_route }}")
-        record = next(step for step in self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]["steps"]
-                      if step.get("name") == "Record warm-state distance")
-        self.assertEqual(record["env"]["PICKER_ROUTE"], "${{ github.run_attempt == 1 && inputs.pr_admission_route || '' }}")
-        sweep = next(step for step in self.workflow("ci-queue-janitor.yml")["jobs"]["sweep"]["steps"]
-                     if step.get("name") == "Cancel wasted macOS runs")
-        self.assertEqual(sweep["env"]["OWNED_WARM"], "${{ vars.CI_OWNED_WARM }}")
-        # No workflow asks the routing App for more than reading runners.
-        for path in WORKFLOWS.glob("*.yml"):
-            text = path.read_text()
-            self.assertNotIn("permission-organization-self-hosted-runners: write", text, path.name)
 
     def test_package_tests_take_an_owned_mac_only_where_the_picker_placed_them(self):
         # swift-package-tests builds the SDK 15 helper on a full suite with
@@ -2827,14 +2665,6 @@ class Wiring(unittest.TestCase):
                        key=pool.priority)
         self.assertEqual(order, ["admission", "cli-product", "release-build", "remote-daemon", "swift-package"])
         self.assertIn("release-build", pool.SIDE_LANE_JOBS)
-
-    def test_the_picker_reads_the_package_lane_routing(self):
-        env = next(step for step in self.workflow("ci.yml")["jobs"]["changes"]["steps"]
-                   if step.get("id") == "macos-pool")["env"]
-        self.assertEqual(env["RUN_SWIFT_PACKAGES"],
-                         "${{ steps.next-route.outputs.swift_packages || steps.detect.outputs.swift_packages }}")
-        self.assertEqual(env["RUN_RELEASE_BUILD"],
-                         "${{ steps.next-route.outputs.release_build || steps.detect.outputs.release_build }}")
 
 
 IOS_SIM = "glaeda-ios-sim"
@@ -3017,15 +2847,6 @@ class MainFullSuite(unittest.TestCase):
         self.assertTrue(janitor.may_hold_owned_pool({**run, "run_attempt": 2}, []))
         for change in ({"head_branch": "topic"}, {"run_attempt": 3}, {"path": ".github/workflows/nightly.yml"}):
             self.assertFalse(janitor.may_hold_owned_pool({**run, **change}, []), change)
-
-    def test_ci_yml_routes_main_dispatch_through_the_picker(self):
-        steps = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]["changes"]["steps"]
-        ids = [step.get("id") for step in steps]
-        mint, picker = steps[ids.index("route-token")], steps[ids.index("macos-pool")]
-        self.assertNotIn("if", picker)
-        self.assertIn("github.event_name == 'workflow_dispatch'", mint["if"])
-        self.assertIn("github.event_name == 'workflow_dispatch'",
-                      picker["env"]["CMUX_CI_XCODE_APP_PR"])
 
 
 class PullRequestAdmissionRootQueue(unittest.TestCase):

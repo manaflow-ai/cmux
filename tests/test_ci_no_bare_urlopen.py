@@ -134,7 +134,6 @@ DIRECT_GITHUB = {
     "ci_receipt.py": 1,
     "cmux_next_tree_notify.py": 2,
     "cmux_tui_feat_supersede.py": 1,
-    "delta_since_green.py": 1,
     "dev_release_product_reuse.py": 1,
     "docs_only_paths.py": 1,
     "download-run-artifact.py": 1,

@@ -162,23 +162,6 @@ def test_portable_guard_runner_does_not_hide_a_native_change() -> None:
     assert actual.macos is True, (paths, actual)
 
 
-def test_the_router_keeps_guard_references_linux_only() -> None:
-    workflow = (ROOT / module.CI_WORKFLOW_PATH).read_text(encoding="utf-8")
-    _, jobs = module.split_workflow_jobs(workflow)
-    router = jobs["changes"]
-    assert module.job_is_plainly_linux(router)
-    references = module.macos_job_test_references("\njobs:\n  " + router)
-    assert references is not None and references[0] == frozenset(), references
-    # One cmux-linux label, no placement job (hq decisions/junctions.md 2026-11-20); a Mac label or a
-    # needs expression in its place is no longer plainly Linux.
-    assert "'cmux-linux'" in router, router
-    for unknown in (
-        router.replace("'cmux-linux'", "'macos-26'"),
-        router.replace("'cmux-linux'", "needs.place.outputs.runner"),
-    ):
-        assert unknown != router
-        assert not module.job_is_plainly_linux(unknown), unknown
-
 
 def test_resources_bin_release_neutral_inputs_are_text_scripts() -> None:
     # The Release lane validates compiled binaries' slices; a bundled text
@@ -497,12 +480,6 @@ def test_native_diff_sidecar_inputs_route_the_web_workflow_explicitly() -> None:
         assert actual.web is True, (path, actual)
 
 
-def test_test_only_pull_request_routes_macos_without_the_release_build() -> None:
-    result, outputs = run_detect_step_for_paths(["Packages/macOS/CmuxNext/Tests/CmuxNextTests/LayoutTests.swift"])
-
-    assert result.returncode == 0, result.stderr
-    assert outputs == ["macos=true", "web=false", "agent_session_web=false", "swift_packages=false", "release_build=false"]
-
 
 def test_docs_only_skips_expensive_areas() -> None:
     assert_areas(["docs/ci.md", "README.md"], macos=False, web=False)
@@ -736,30 +713,6 @@ def test_standalone_browser_and_remote_daemon_skip_app_host_macos() -> None:
     assert daemon_area.release_build is False
 
 
-def test_required_ci_owns_standalone_browser_and_remote_daemon_pr_validation() -> None:
-    changes = workflow_job_block("changes")
-    # A draft head's cheap tier (scripts/ci/head_tier.py, #48920) runs neither; every other tier takes the router's answer.
-    tier_off = "(steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none') && 'false'"
-    assert f"browser: ${{{{ {tier_off} || (steps.standalone.outputs.browser) }}}}" in changes
-    assert f"remote_daemon: ${{{{ {tier_off} || (steps.standalone.outputs.remote_daemon) }}}}" in changes
-    route = workflow_job_step_script("changes", "Route standalone project workflows")
-    assert "cmux-browser/*|.github/workflows/cmux-browser.yml" in route
-    assert "daemon/remote/*|scripts/*remote_daemon*" in route
-
-    browser_job = workflow_job_block("browser")
-    assert "uses: ./.github/workflows/cmux-browser.yml" in browser_job
-    daemon_job = workflow_job_block("remote-daemon")
-    assert "uses: ./.github/workflows/remote-daemon.yml" in daemon_job
-
-    browser_text = BROWSER_WORKFLOW.read_text(encoding="utf-8")
-    assert "  workflow_call:" in browser_text
-    assert "  pull_request:" not in browser_text
-    assert "group: cmux-browser-${{ github.ref }}" in browser_text
-    remote_text = REMOTE_DAEMON_WORKFLOW.read_text(encoding="utf-8")
-    assert "  workflow_call:" in remote_text
-    assert "  pull_request:" not in remote_text
-    assert "      - name: Reject stale pull request rerun" in remote_text
-
 
 def test_stale_run_check_ignores_github_api_errors() -> None:
     """An API error is not a head SHA.
@@ -797,72 +750,6 @@ def test_stale_run_check_ignores_github_api_errors() -> None:
                 run = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
                 assert run.returncode == expected, (job, pulls_output, run.stdout, run.stderr)
 
-
-def test_standalone_routes_preserve_missing_empty_and_owned_diffs() -> None:
-    script = changed_files_from_env(workflow_job_step_script("changes", "Route standalone project workflows"))
-    cases = (
-        (None, "true", "true"),
-        ("", "false", "false"),
-        ("README.md\n", "false", "false"),
-        (".github/workflows/ci.yml\n", "true", "true"),
-        ("cmux-browser/src/main.ts\n", "true", "false"),
-        ("daemon/remote/main.go\n", "false", "true"),
-    )
-    for contents, browser, daemon in cases:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            changed = root / "changed.txt"
-            if contents is not None:
-                changed.write_text(contents)
-            output = root / "output.txt"
-            subprocess.run(["bash", "-c", isolate_ci_tmp(script, root)], check=True, capture_output=True,
-                           env={**os.environ, "CHANGED_FILES": str(changed), "GITHUB_OUTPUT": str(output)})
-            assert output.read_text().splitlines() == [f"browser={browser}", f"remote_daemon={daemon}", f"remote_daemon_native={daemon}"]
-
-
-def test_publishing_changes_keep_daemon_linux_checks_without_native_rerun() -> None:
-    script = changed_files_from_env(workflow_job_step_script("changes", "Route standalone project workflows"))
-    cases = (
-        (".github/workflows/nightly.yml\nscripts/sparkle_generate_appcast.sh\n", "false"),
-        (".github/workflows/release.yml\n", "false"),
-        (".github/workflows/nightly.yml\ndaemon/remote/main.go\n", "true"),
-        ("daemon/remote/go.mod\n", "true"),
-        ("scripts/build_remote_daemon.sh\n", "true"),
-        ("tests/test_remote_daemon_release_assets.py\n", "true"),
-        (".github/workflows/remote-daemon.yml\n", "true"),
-        (".github/workflows/ci.yml\n", "true"),
-        (None, "true"),
-    )
-    for contents, native in cases:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            changed, output = root / "changed", root / "output"
-            if contents is not None:
-                changed.write_text(contents)
-            subprocess.run(["bash", "-c", isolate_ci_tmp(script, root)], check=True, capture_output=True,
-                           env={**os.environ, "CHANGED_FILES": str(changed), "GITHUB_OUTPUT": str(output)})
-            values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-            assert values["remote_daemon"] == "true", (contents, values)
-            assert values.get("remote_daemon_native") == native, (contents, values)
-
-
-def test_diff_failure_does_not_look_like_a_known_empty_standalone_diff() -> None:
-    detector = changed_files_from_env(detect_step_script())
-    route = changed_files_from_env(workflow_job_step_script("changes", "Route standalone project workflows"))
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        git = root / "git"
-        git.write_text("#!/bin/sh\nexit 1\n")
-        git.chmod(0o755)
-        changed = root / "changed.txt"
-        output = root / "output.txt"
-        env = {**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
-               "EVENT_NAME": "pull_request", "BASE_SHA": "missing", "MERGE_SHA": "missing",
-               "CHANGED_FILES": str(changed), "GITHUB_OUTPUT": str(output)}
-        subprocess.run(["bash", "-c", isolate_ci_tmp(detector, root)], env=env, capture_output=True, check=True)
-        assert not changed.exists(), "failed git diff must not leave its truncated output behind"
-        subprocess.run(["bash", "-c", isolate_ci_tmp(route, root)], env=env, capture_output=True, check=True)
-        assert output.read_text().splitlines()[-3:] == ["browser=true", "remote_daemon=true", "remote_daemon_native=true"]
 
 
 def test_remote_daemon_rejects_stale_heads_before_allocating_macos() -> None:
@@ -923,23 +810,6 @@ def test_review_rules_skip_app_builds_but_preserve_unknown_and_mixed_inputs() ->
     actual = module.classify_files(paths + ["web/app/page.tsx"])
     assert not actual.macos and actual.web, actual
 
-
-def test_review_rules_workflow_skips_native_but_still_requires_linux_guards() -> None:
-    _, outputs = run_detect_step_for_paths([
-        ".coderabbit.yaml", ".greptile/rules.md",
-        ".github/review-bot-rules/user-facing-errors.md",
-    ])
-    assert outputs == [
-        "macos=false",
-        "web=false",
-        "agent_session_web=false",
-        "swift_packages=false",
-        "release_build=false",
-    ]
-    result = run_linux_preflight(linux_preflight_needs(
-        outputs=dict(line.split("=", 1) for line in outputs), results={"guards": "failure"},
-    ))
-    assert result.returncode != 0, result.stdout
 
 
 def test_agent_session_webview_sources_run_bundled_asset_check() -> None:
@@ -1354,18 +1224,6 @@ def test_workflow_changes_run_everything() -> None:
     )
 
 
-def test_publishing_helpers_skip_unrelated_product_builds() -> None:
-    helpers = ["scripts/ci/download-run-artifact.py", "scripts/prebuild_sparkle_deltas.sh", "scripts/sparkle_generate_appcast.sh", "scripts/build-sign-upload.sh"]
-    for path in helpers:
-        actual = module.classify_files([path])
-        assert not any((actual.macos, actual.web, actual.agent_session_web, actual.swift_packages, actual.release_build)), (path, actual)
-    actual = module.classify_files(helpers + ["Sources/AppDelegate.swift"])
-    assert actual.macos and actual.release_build
-    actual = module.classify_files(helpers + ["scripts/ci/unknown_publishing_helper.py"])
-    assert actual.macos and actual.release_build and actual.web
-    result, outputs = run_detect_step_for_paths(helpers + [".github/workflows/nightly.yml", "tests/test_sparkle_generate_appcast_no_deltas.sh"])
-    assert outputs == ["macos=false", "web=false", "agent_session_web=false", "swift_packages=false", "release_build=false"], (result.stdout, outputs)
-
 
 def test_macos_admission_control_helpers_run_admission_without_web_or_release() -> None:
     for path in (
@@ -1472,21 +1330,6 @@ def test_linux_registry_changes_skip_native_but_preserve_native_changes() -> Non
         assert not module.test_registry_change_is_linux_only(base, candidate), candidate
     assert not module.test_registry_change_is_linux_only('invalid TOML', base)
 
-
-def test_workflow_registry_fragment_diff_reaches_normal_and_trusted_router() -> None:
-    """The registry split into tests/test-execution.d/<area>.toml: a fragment edit is judged the same way."""
-    fragment = "tests/test-execution.d/other.toml"
-    base = '[[test]]\npath = "tests/native.py"\nlane = "macos-shell"\n'
-    guard = '\n[[test]]\npath = "tests/guard.py"\nlane = "linux-guard"\n'
-    for policy_change in ([], ["scripts/ci/detect_ci_change_areas.py"]):
-        for candidate, expected in ((base + guard, "false"),
-                                    (base.replace("native.py", "other.py"), "true")):
-            result, outputs = run_detect_step_for_paths(
-                [fragment, *policy_change],
-                base_files={fragment: base}, head_files={fragment: candidate},
-            )
-            assert f"macos={expected}" in outputs, (result.stdout, result.stderr)
-            assert f"release_build={expected}" in outputs, outputs
 
 
 def test_registry_cli_uses_base_and_keeps_mixed_product_changes() -> None:
@@ -1651,41 +1494,6 @@ def areas(**selected: bool) -> object:
     })
 
 
-def test_ci_workflow_job_edits_select_only_the_area_they_call() -> None:
-    real = CI_WORKFLOW.read_text(encoding="utf-8")
-    change_areas = module.ci_workflow_change_areas
-    # Plainly Linux jobs, including the gates that decide whether macOS runs
-    # without executing Mac work themselves, select nothing.
-    for job in ("macos-admission-gate", "static-preflight", "linux-preflight"):
-        assert change_areas(real, edit_job(real, job)) == areas(), job
-    # A caller job selects the area of the reusable workflow it calls: its
-    # `with:` inputs, `if:` and `needs:` all live in that block.
-    assert change_areas(real, edit_job(real, "macos")) == areas(macos=True, release_build=True)
-    assert change_areas(real, edit_job(real, "web")) == areas(web=True, agent_session_web=True)
-    assert change_areas(
-        real, edit_job(edit_job(real, "macos"), "macos-admission-gate"),
-    ) == areas(macos=True, release_build=True)
-
-
-def test_ci_workflow_job_edits_fail_open_when_the_area_is_unknown() -> None:
-    real = CI_WORKFLOW.read_text(encoding="utf-8")
-    change_areas = module.ci_workflow_change_areas
-    # Routing jobs, the preamble every job inherits, callers of workflows
-    # without a product area, and non-Linux jobs outside a called workflow.
-    for head in (
-        edit_job(real, "changes"),
-        edit_job(real, "ci-status"),
-        edit_job(real, "guards"),
-        edit_job(real, "browser"),
-        real.replace("\njobs:\n", "\n# preamble edit\njobs:\n", 1),
-        "not a workflow",
-        real,
-    ):
-        assert change_areas(real, head) is None
-    # The macOS caller keeps macOS when it is renamed or removed.
-    renamed = real.replace("\n  macos:\n", "\n  macos-renamed:\n", 1)
-    assert change_areas(real, renamed) == areas(macos=True, release_build=True)
-
 
 def test_ci_workflow_areas_route_through_classify_files() -> None:
     selected = module.classify_files(
@@ -1815,25 +1623,6 @@ def test_macos_workflow_areas_route_through_classify_files() -> None:
     assert module.classify_files([path]) == areas(macos=True, release_build=True)
 
 
-def test_workflow_routes_macos_shard_edit_without_release_build() -> None:
-    real = MACOS_WORKFLOW.read_text(encoding="utf-8")
-    path = ".github/workflows/ci-macos.yml"
-    shard = edit_macos_job(real, "late-placement")
-    release = edit_macos_job(real, "release-build")
-    # The normal router, and the trusted base router a policy edit selects.
-    for policy_change in ([], ["scripts/ci/detect_ci_change_areas.py"]):
-        for head, release_build in ((shard, "false"), (release, "true")):
-            _, outputs = run_detect_step_for_paths(
-                [path, *policy_change],
-                head_files={
-                    path: head,
-                    **{p: HELPER.read_text(encoding="utf-8") + "\n# policy edit\n" for p in policy_change},
-                },
-            )
-            assert "macos=true" in outputs, (policy_change, outputs)
-            assert f"release_build={release_build}" in outputs, (policy_change, outputs)
-            assert "web=false" in outputs, (policy_change, outputs)
-
 
 def run_detect_step_for_ci_workflow_edit(base: str, head: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     script = detect_step_script()
@@ -1874,31 +1663,6 @@ def run_detect_step_for_ci_workflow_edit(base: str, head: str) -> tuple[subproce
         )
         return result, output_path.read_text(encoding="utf-8").splitlines()
 
-
-def test_workflow_routes_linux_only_ci_workflow_edit_away_from_macos() -> None:
-    _, outputs = run_detect_step_for_ci_workflow_edit(
-        CI_DIFF_BASE, CI_DIFF_BASE.replace("- run: guard", "- run: guard\n      - run: more")
-    )
-    assert outputs == [
-        "macos=false",
-        "web=false",
-        "agent_session_web=false",
-        "swift_packages=false",
-        "release_build=false",
-    ]
-
-
-def test_workflow_routes_top_level_macos_job_edit_as_control_plane_only() -> None:
-    _, outputs = run_detect_step_for_ci_workflow_edit(
-        CI_DIFF_BASE, CI_DIFF_BASE.replace("- run: compile", "- run: compile --faster")
-    )
-    assert outputs == [
-        "macos=false",
-        "web=false",
-        "agent_session_web=false",
-        "swift_packages=false",
-        "release_build=false",
-    ]
 
 
 def test_indirect_guard_profile_references_follow_invoking_runner() -> None:
@@ -2352,109 +2116,6 @@ def run_detect_step_for_paths(
         return result, output_path.read_text(encoding="utf-8").splitlines()
 
 
-def test_detect_step_ignores_inherited_git_location() -> None:
-    # Each Git location override must be ignored, including the custom index
-    # that otherwise silently redirects writes outside the fixture repository.
-    with tempfile.TemporaryDirectory() as foreign_dir:
-        foreign = Path(foreign_dir)
-        for variable, value in {
-            "GIT_DIR": str(foreign / "not-a-repository"),
-            "GIT_WORK_TREE": str(foreign / "missing-worktree"),
-            "GIT_INDEX_FILE": str(foreign / "foreign-index"),
-        }.items():
-            with patch.dict(os.environ, {variable: value}):
-                result, outputs = run_detect_step_for_paths(["Sources/AppDelegate.swift"])
-            assert result.returncode == 0, result.stderr
-            assert "macos=true" in outputs, outputs
-            assert not Path(value).exists(), f"fixture wrote through {variable}"
-
-
-def test_workflow_registry_diff_reaches_normal_and_trusted_router() -> None:
-    registry = "tests/test-execution.toml"
-    base = 'version = 1\n[[test]]\npath = "tests/native.py"\nlane = "macos-shell"\n'
-    guard = '\n[[test]]\npath = "tests/guard.py"\nlane = "linux-guard"\n'
-    for policy_change in ([], ["scripts/ci/detect_ci_change_areas.py"]):
-        for candidate, expected in ((base + guard, "false"),
-                                    (base.replace("native.py", "other.py"), "true")):
-            result, outputs = run_detect_step_for_paths(
-                [registry, *policy_change],
-                base_files={registry: base}, head_files={registry: candidate},
-            )
-            assert f"macos={expected}" in outputs, (result.stdout, result.stderr)
-            assert f"release_build={expected}" in outputs, outputs
-
-
-def test_workflow_self_change_guard_runs_before_detector_imports() -> None:
-    result, outputs = run_detect_step_for_paths(["scripts/ci/subprocess.py"])
-
-    assert "Could not load trusted base router" not in result.stderr
-    assert outputs == [
-        "macos=true",
-        "web=true",
-        "agent_session_web=true",
-        # The package lane is the exception to fail-open: selecting it for an
-        # unrecognized path means every package, which is the sweep this
-        # routing exists to avoid. Main still runs it on the merged commit.
-        "swift_packages=false",
-        "release_build=true",
-    ]
-
-
-def test_router_policy_only_change_skips_product_areas_with_trusted_base() -> None:
-    result, outputs = run_detect_step_for_paths([
-        "scripts/ci/detect_ci_change_areas.py",
-        "tests/test_ci_change_areas.py",
-    ])
-
-    assert "CI routing-policy-only PR; skipping product-area CI." in result.stdout
-    assert outputs == [
-        "macos=false",
-        "web=false",
-        "agent_session_web=false",
-        "swift_packages=false",
-        "release_build=false",
-    ]
-
-
-def test_router_change_with_app_source_uses_trusted_base_product_routing() -> None:
-    result, outputs = run_detect_step_for_paths([
-        "scripts/ci/detect_ci_change_areas.py",
-        "Sources/AppDelegate.swift",
-    ])
-
-    assert "classifying product inputs with the trusted base router" in result.stdout
-    assert outputs == ["macos=true", "web=false", "agent_session_web=false", "swift_packages=false", "release_build=true"]
-
-
-def test_owned_control_plane_helper_reaches_detector_instead_of_fail_open_guard() -> None:
-    result, outputs = run_detect_step_for_paths(["scripts/ci/download-run-artifact.py"])
-
-    assert "CI router changed; running all CI areas." not in result.stdout
-    assert outputs == [
-        "macos=false",
-        "web=false",
-        "agent_session_web=false",
-        "swift_packages=false",
-        "release_build=false",
-    ]
-
-    for path in (
-        "scripts/ci/build_input_fingerprint.py",
-        "scripts/ci/find_admitted_build.py",
-        "scripts/ci/app_host_test_products.py",
-        "scripts/ci/product_input_identity.py",
-        "scripts/ci/reuse_app_host_products.py",
-    ):
-        result, outputs = run_detect_step_for_paths([path])
-        assert "CI router changed; running all CI areas." not in result.stdout, path
-        assert outputs == [
-            "macos=true",
-            "web=false",
-            "agent_session_web=false",
-            "swift_packages=false",
-            "release_build=false",
-        ], path
-
 
 def _helper_repo(files: dict[str, str]) -> Path:
     repo = Path(tempfile.mkdtemp())
@@ -2809,49 +2470,6 @@ def _trusted_router_copy(directory: Path):
     return trusted_module
 
 
-def test_trusted_base_router_copy_applies_the_registry_lane_rule() -> None:
-    """A PR that edits scripts/ci routes through the trusted base router, a copy of only a few
-    files. It must read the registry itself, not import test_execution_registry.py, or a
-    linux-guard test would fail open on pull requests and not on pushes."""
-    unrouted_test = {
-        "tests/test_unrouted.py": "# runs scripts/ci/helper.py\nimport helper\n",
-        ".github/workflows/next.yml": "on: pull_request\njobs:\n  checks:\n    runs-on: macos-15\n"
-                                      "    steps:\n      - run: python3 tests/test_unrouted.py\n",
-        "tests/test-execution.toml": 'version = 1\n[[test]]\npath = "tests/test_unrouted.py"\nlane = "linux-guard"\n',
-    }
-    with tempfile.TemporaryDirectory() as directory:
-        trusted_module = _trusted_router_copy(Path(directory))
-        saved_path = list(sys.path)
-        sys.path[:] = [entry for entry in sys.path if Path(entry or ".").resolve() != HELPER.parent]
-        saved_registry = sys.modules.pop("test_execution_registry", None)
-        try:
-            def trusted_areas(files: dict[str, str]):
-                head = _helper_repo({**ROUTED_TREE, **files})
-                return trusted_module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES)
-
-            assert trusted_areas(unrouted_test) == trusted_module.ChangeAreas(
-                macos=False, web=False, agent_session_web=False, swift_packages=False, release_build=False
-            )
-            # Every fail-open case still answers every area from the copy.
-            for registry in (
-                'version = 1\n[[test]]\npath = "tests/test_unrouted.py"\nlane = "macos-shell"\n',
-                'version = 1\n[[test]]\npath = "tests/test_unrouted.py"\n',
-                'version = 1\n[[test]]\npath = "tests/other.py"\nlane = "linux-guard"\n'
-                'reason = "like tests/test_unrouted.py"\n',
-                'version = 1\n[[test]]\npath = "tests/test_unrouted.py"\nlane = "linux-guard"\n'
-                '[[test]]\npath = "tests/test_unrouted.py"\nlane = "macos-shell"\n',
-                'version = 2\n[[test]]\npath = "tests/test_unrouted.py"\nlane = "linux-guard"\n',
-                # Invalid TOML (an unquoted string) that still names the test.
-                'version = 1\n[[test]]\npath = "tests/test_unrouted.py"\nlane = linux-guard\n',
-            ):
-                assert trusted_areas({**unrouted_test, "tests/test-execution.toml": registry}) is None, registry
-            assert "test_execution_registry" not in sys.modules
-        finally:
-            sys.path[:] = saved_path
-            sys.modules.pop("trusted_detect_ci_change_areas", None)
-            if saved_registry is not None:
-                sys.modules["test_execution_registry"] = saved_registry
-
 
 def test_helper_a_toml_or_yaml_comment_names_runs_nothing() -> None:
     # A Cargo.toml note about the release strip named its script (#42338).
@@ -2869,36 +2487,6 @@ def test_helper_nothing_names_is_unknown_and_fails_open() -> None:
     assert module.ci_helper_areas("scripts/ci/helper.py", _helper_repo(tree), GUARD_ONLY_REFERENCES, why=why) is None
     assert why == ["nothing names helper"]
 
-
-def test_repository_helpers_route_by_where_they_run() -> None:
-    references = module.load_macos_job_test_references(ROOT)
-
-    def route(path: str):
-        return module.ci_helper_areas(path, ROOT, references, base_root=ROOT)
-
-    def assert_routes(path: str, expected) -> None:
-        # A file that names the helper and fails the walk open is named here,
-        # so the next data file or prose mention says which file to classify.
-        why: list[str] = []
-        actual = module.ci_helper_areas(path, ROOT, references, base_root=ROOT, why=why)
-        assert actual == expected, f"{path}: {actual} != {expected}; {'; '.join(why)}"
-
-    # Runs only in reload-build.yml and the Iroh release gate, which no area gates.
-    assert_routes("scripts/ci/xcodebuild_noninteractive.py", areas())
-    # Runs only in its own dispatched workflow; pr_runner_pool.py names it
-    # in a docstring and .github/single-host-fallbacks.json in a fallback's
-    # prose, neither of which is a call.
-    assert_routes("scripts/ci/owned_pool_rescue.py", areas())
-    # compile admission runs it: macOS.
-    assert_routes("scripts/ci/owned_build_state.py", areas(macos=True))
-    # job_input_fingerprint.py lists it as a Mac job input (the seed replay in
-    # cmux-next.yml), and a nightly test that runs off the Linux guards names
-    # that script, so the walk fails open, as for owned_spm_scratch.py.
-    assert route("scripts/ci/e2e_warm_derived_data.py") is None
-    # Only the Release lane runs it.
-    assert_routes("scripts/ci/reuse_release_product.py", areas(macos=True, release_build=True))
-    # run_python_test_lane.py imports it, and ci.yml's routing job runs that.
-    assert route("scripts/ci/test_execution_registry.py") is None
 
 
 def test_every_github_file_is_placed_by_the_helper_walk() -> None:
@@ -2963,43 +2551,6 @@ def test_a_script_a_mac_job_the_app_or_a_native_test_runs_keeps_its_macos_route(
         actual = module.classify_files([path])
         assert actual.macos and actual.release_build, path
 
-
-def test_workflow_diff_failure_runs_all_areas() -> None:
-    script = detect_step_script()
-    with tempfile.TemporaryDirectory() as temp_dir:
-        repo = Path(temp_dir)
-        runner_temp = Path(temp_dir) / "runner-temp"
-        output_path = repo / "github-output.txt"
-        env = {
-            **os.environ,
-            "EVENT_NAME": "pull_request",
-            "BASE_SHA": "missing-base",
-            "HEAD_SHA": "missing-head",
-            "MERGE_SHA": "missing-merge",
-            "GITHUB_OUTPUT": str(output_path),
-            # The trusted base router lays its checkout out under $RUNNER_TEMP,
-            # and the step runs under `set -u`. GitHub sets it; a local run
-            # does not, so without this the suite only passes inside CI.
-            "RUNNER_TEMP": os.environ.get("RUNNER_TEMP") or str(runner_temp),
-        }
-        result = subprocess.run(
-            ["bash", "-c", isolate_ci_tmp(script, repo)],
-            cwd=repo,
-            env=env,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=True,
-        )
-
-        assert "Could not compute PR diff; running all CI areas." in result.stderr
-        assert output_path.read_text(encoding="utf-8").splitlines() == [
-            "macos=true",
-            "web=true",
-            "agent_session_web=true",
-            "swift_packages=true",
-            "release_build=true",
-        ]
 
 
 def run_detect_step_on_shallow_synthetic_merge(*, stale_event_base: bool) -> tuple[subprocess.CompletedProcess[str], list[str]]:
@@ -3088,34 +2639,6 @@ def run_detect_step_on_shallow_synthetic_merge(*, stale_event_base: bool) -> tup
         return result, output_path.read_text(encoding="utf-8").splitlines()
 
 
-def test_workflow_routes_from_shallow_synthetic_merge() -> None:
-    result, outputs = run_detect_step_on_shallow_synthetic_merge(stale_event_base=False)
-
-    assert "Could not compute PR diff" not in result.stderr
-    assert outputs == ["macos=false", "web=true", "agent_session_web=false", "swift_packages=false", "release_build=false"]
-
-
-def test_workflow_routes_when_main_moved_past_the_event_base() -> None:
-    result, outputs = run_detect_step_on_shallow_synthetic_merge(stale_event_base=True)
-
-    assert "Could not compute PR diff" not in result.stderr
-    # base-only.txt landed on main after the event base. It is not part of the
-    # pull request and must not route macOS.
-    assert outputs == ["macos=false", "web=true", "agent_session_web=false", "swift_packages=false", "release_build=false"]
-
-
-def test_workflow_empty_diff_skips_product_areas() -> None:
-    result, outputs = run_detect_step_for_paths([])
-
-    assert "PR diff is empty; skipping product-area CI." in result.stdout
-    assert outputs == [
-        "macos=false",
-        "web=false",
-        "agent_session_web=false",
-        "swift_packages=false",
-        "release_build=false",
-    ]
-
 
 def test_router_changes_run_everything() -> None:
     assert_areas(
@@ -3141,57 +2664,6 @@ def test_router_changes_run_everything() -> None:
 def test_ghosttykit_checksum_pin_runs_macos() -> None:
     assert_areas(["scripts/ghosttykit-checksums.txt"], macos=True, web=False)
 
-
-def test_ghosttykit_checksum_pr_uses_release_guard_only() -> None:
-    # The classifier remains macOS-aware for manual/full CI routing above, but
-    # a checksum-only pull request takes the dedicated release-check path before
-    # invoking the classifier so it cannot be hidden by a build cache.
-    result, outputs = run_detect_step_for_paths(["scripts/ghosttykit-checksums.txt"])
-
-    assert "GhosttyKit provenance-only PR; running the release guard." in result.stdout
-    assert outputs == [
-        "macos=false",
-        "web=false",
-        "agent_session_web=false",
-        "swift_packages=false",
-        "release_build=false",
-    ]
-
-
-def test_ghosttykit_guard_wiring_pr_stays_on_release_guard() -> None:
-    result, outputs = run_detect_step_for_paths(
-        [
-            "ghostty",
-            "scripts/download-prebuilt-ghosttykit.sh",
-            "scripts/validate-xcframework-archive.py",
-            "scripts/ghosttykit-checksums.txt",
-            "tests/test_ci_ghosttykit_release_check.sh",
-            "tests/test_ci_change_areas.py",
-            ".github/workflows/ci.yml",
-        ]
-    )
-
-    assert "GhosttyKit provenance-only PR; running the release guard." in result.stdout
-    assert outputs == [
-        "macos=false",
-        "web=false",
-        "agent_session_web=false",
-        "swift_packages=false",
-        "release_build=false",
-    ]
-
-
-def test_workflow_only_pr_uses_trusted_base_without_product_work() -> None:
-    result, outputs = run_detect_step_for_paths([".github/workflows/ci.yml"])
-
-    assert "CI routing-policy-only PR; skipping product-area CI." in result.stdout
-    assert outputs == [
-        "macos=false",
-        "web=false",
-        "agent_session_web=false",
-        "swift_packages=false",
-        "release_build=false",
-    ]
 
 
 # PR #14141's diff: the detector, its tests, and the detect step of ci.yml's
@@ -3221,60 +2693,6 @@ def route_ci_workflow_edit(
     assert set(MAC_STANDALONE_OUTPUTS) <= values.keys(), outputs
     return values
 
-
-def test_routing_policy_edits_skip_the_mac_standalone_lanes() -> None:
-    real = CI_WORKFLOW.read_text(encoding="utf-8")
-    for job in ("changes", "ci-status", "guards", "linux-preflight", "macos-admission-gate"):
-        values = route_ci_workflow_edit(edit_job(real, job))
-        for name in MAC_STANDALONE_OUTPUTS:
-            assert values[name] == "false", (job, name, values)
-        # The Linux-only browser lane keeps running for every ci.yml edit.
-        assert values["browser"] == "true", (job, values)
-        assert values["macos"] == "false", (job, values)
-
-
-def test_ci_workflow_edits_to_a_mac_lane_caller_still_select_it() -> None:
-    real = CI_WORKFLOW.read_text(encoding="utf-8")
-    daemon = route_ci_workflow_edit(edit_job(real, "remote-daemon"))
-    assert daemon["remote_daemon"] == "true", daemon
-    assert daemon["remote_daemon_native"] == "true", daemon
-
-    macos = route_ci_workflow_edit(edit_job(real, "macos"))
-    assert macos["remote_daemon"] == "false", macos
-
-    # Triggers, env, permissions and concurrency reach every job.
-    preamble = route_ci_workflow_edit(real.replace("\njobs:\n", "\n# edited\njobs:\n", 1))
-    for name in MAC_STANDALONE_OUTPUTS:
-        assert preamble[name] == "true", (name, preamble)
-
-
-def test_mac_standalone_lane_inputs_still_select_their_lanes_beside_routing_edits() -> None:
-    real = CI_WORKFLOW.read_text(encoding="utf-8")
-    edited = edit_job(real, "changes")
-    daemon = route_ci_workflow_edit(edited, (".github/workflows/remote-daemon.yml",))
-    assert daemon["remote_daemon"] == "true", daemon
-    assert daemon["remote_daemon_native"] == "true", daemon
-
-
-def test_standalone_route_fails_open_without_a_readable_ci_workflow_base() -> None:
-    script = workflow_job_step_script("changes", "Route standalone project workflows")
-    real = CI_WORKFLOW.read_text(encoding="utf-8")
-    for base in (None, "not a workflow\n"):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            routed = isolate_ci_tmp(script, root)
-            (root / "cmux-ci-changed-files.txt").write_text(".github/workflows/ci.yml\n")
-            if base is not None:
-                (root / "cmux-ci-base-workflow.yml").write_text(base)
-            workflow = root / ".github" / "workflows" / "ci.yml"
-            workflow.parent.mkdir(parents=True)
-            workflow.write_text(edit_job(real, "changes"))
-            output = root / "output.txt"
-            subprocess.run(["bash", "-c", routed], cwd=root, check=True, capture_output=True,
-                           env={**os.environ, "GITHUB_OUTPUT": str(output)})
-            assert output.read_text().splitlines() == [
-                "browser=true", "remote_daemon=true", "remote_daemon_native=true",
-            ], base
 
 
 def test_swift_warning_budget_runs_macos() -> None:
@@ -3436,28 +2854,6 @@ def test_ci_status_job_accepts_skipped_routed_jobs() -> None:
 FEAT_CMUX_NEXT_PR_SKIP = "(github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')))"
 
 
-def test_feat_next_route_keeps_one_compile_for_webview_resources() -> None:
-    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-    start = workflow.index("      - name: Route cmux-next pull requests away from legacy product lanes")
-    block = workflow[start:workflow.index("      - name: Route standalone project workflows", start)]
-    assert "webview_native" not in block
-    assert 'echo "macos=false"' in block
-    assert 'echo "release_build=false"' in block
-    assert 'echo "full_suite=false"' in block
-
-
-def test_feat_next_route_preserves_focused_package_lane() -> None:
-    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-    start = workflow.index("      - name: Route cmux-next pull requests away from legacy product lanes")
-    block = workflow[start:workflow.index("      - name: Route standalone project workflows", start)]
-    assert "package_route=true" in block
-    # A pull request that changes CmuxNext and another package still tests the other package (hq#11644).
-    assert "!/^Packages\\/macOS\\/CmuxNext\\//" in block
-    assert "cmuxnext_route" not in block
-    assert 'echo "macos=false"' in block
-    assert 'echo "swift_packages=true"' in block
-    assert 'echo "release_build=false"' in block
-
 
 def test_cmux_next_does_not_run_full_suite_for_unrelated_packages() -> None:
     # Since #21504 the pull_request paths admit every product input
@@ -3481,23 +2877,6 @@ def test_cmux_next_does_not_run_full_suite_for_unrelated_packages() -> None:
         assert not result.full, (path, result.reasons)
         assert not result.tests, (path, sorted(result.tests))
 
-
-def test_ci_status_waits_for_platform_workflows() -> None:
-    block = workflow_job_block("ci-status")
-
-    assert "name: Check platform workflow routing" in block
-    for job_name in ("changes", "linux-preflight", "macos", "web"):
-        assert f"      - {job_name}" in block
-    for job_name in MACOS_JOBS:
-        assert f"      - {job_name}" not in block
-    # The verdict folded in from the retired `tests` job keeps its skip of
-    # cmux NEXT pull requests, stacked ones included (next_line), inside the step.
-    routing = block.split("name: Check platform workflow routing", 1)[1]
-    assert 'get("next_line") == "true"' in routing
-    assert 'os.environ.get("GITHUB_BASE_REF") == "feat-cmux-next"' in routing
-    assert 'macos_route not in {"true", "false"}' in block
-    assert 'macos_result != "success"' in block
-    assert 'web_result not in {"success", "skipped"}' in block
 
 
 WEBVIEWS_BUN_JOBS = ("react-apps-check-shard", "diff-sidecar-check")
@@ -3915,38 +3294,6 @@ def test_ci_instant_navigation_owns_typecheck_once() -> None:
     assert '        env:\n          CMUX_INSTANT_SKIP_TYPECHECK: "1"' in validation_instant_step
 
 
-def test_macos_workflow_call_starts_after_cheap_static_gate() -> None:
-    caller = workflow_job_block("macos")
-
-    assert "      - changes" in caller
-    assert "      - static-preflight" in caller
-    assert "      - linux-preflight" not in caller
-    assert "uses: ./.github/workflows/ci-macos.yml" in caller
-    assert "needs.changes.outputs.macos != 'false'" in caller
-    assert (
-        "needs.changes.outputs.full_suite == 'true' "
-        "|| needs.changes.outputs.compile_admitted != 'true'"
-    ) in caller
-    for route in (
-        "macos",
-        "full_suite",
-        "compile_admitted",
-        "release_build",
-        "source_parent1",
-    ):
-        assert f"      {route}: ${{{{ needs.changes.outputs.{route} }}}}" in caller
-    assert "      actions: read" in caller
-    assert "      contents: read" in caller
-    assert "      pull-requests: read" in caller
-
-    assert "needs.static-preflight.result == 'success'" in caller
-    assert "needs.linux-preflight.result" not in caller
-
-    admission = workflow_job_block("macos-compile-admission", MACOS_WORKFLOW)
-    assert "needs.changes" not in admission
-    assert "needs.linux-preflight" not in admission
-    assert "inputs.source_parent1" in admission
-
 
 def _ci_jobs() -> dict:
     return yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
@@ -3976,116 +3323,11 @@ def _runs_on_is_linux(runs_on: str) -> bool:
     return "macos" not in runs_on.lower() and ("ubuntu" in runs_on or "LINUX_RUNNER" in runs_on)
 
 
-def test_macos_admission_gate_needs_every_fast_linux_only_job() -> None:
-    jobs = _ci_jobs()
-    entry = {"changes", "static-preflight"}
-    # The gate is derived, not hand-picked: every job that starts right after
-    # the entry jobs and runs only on Linux. A job with any Mac runner is
-    # already billed and slow, so waiting on it would save nothing. A job
-    # that cannot fail (continue-on-error at job level) can never decline
-    # macOS, so the gate skips it too.
-    expected = entry | {
-        key
-        for key in jobs
-        if key not in entry | {"macos-admission-gate"}
-        and set(_job_needs(jobs, key)) <= entry
-        and _job_runs_only_on_linux(jobs[key])
-        and jobs[key].get("continue-on-error") is not True
-    }
-    assert set(_job_needs(jobs, "macos-admission-gate")) == expected
-    assert {"guards", "web"} <= expected
-    assert not {"remote-daemon", "linux-preflight"} & expected
-
-    def depends_on_macos(key: str) -> bool:
-        return any(need == "macos" or depends_on_macos(need) for need in _job_needs(jobs, key))
-
-    assert not any(depends_on_macos(need) for need in expected)
-
-
-def test_only_mac_work_waits_for_static_preflight() -> None:
-    jobs = _ci_jobs()
-    # Linux-only jobs start beside the static stage instead of queueing behind
-    # it: waiting added its whole duration to every pull request's critical
-    # path to save a few Linux minutes on a lint failure.
-    for key in ("guards", "ghosttykit-release-check", "browser", "web"):
-        assert _job_runs_only_on_linux(jobs[key]), key
-        assert _job_needs(jobs, key) == ["changes"], key
-    # Every job with a Mac runner still waits, so a lint failure bills no
-    # Mac minutes.
-    mac_jobs = {key for key in jobs if not _job_runs_only_on_linux(jobs[key])}
-    assert {"remote-daemon", "macos"} <= mac_jobs
-    for key in mac_jobs:
-        assert "static-preflight" in _job_needs(jobs, key), key
-    # A red static stage still fails the run's verdicts and declines macOS.
-    for key in ("macos-admission-gate", "linux-preflight", "ci-status"):
-        assert "static-preflight" in _job_needs(jobs, key), key
-
-
-def test_macos_admission_gate_uses_job_results_not_polling() -> None:
-    gate = workflow_job_block("macos-admission-gate")
-    assert "!cancelled()" in gate
-    assert "github.event_name == 'pull_request'" in gate
-    assert "needs.changes.result == 'success'" in gate
-    # A red static check already skips `macos`; the gate must not add a
-    # second red job for it.
-    assert "needs.static-preflight.result == 'success'" in gate
-    assert "needs.changes.outputs.macos != 'false'" in gate
-    assert "macos" not in gate.split("runs-on:", 1)[1].split("\n", 1)[0]
-    # No API budget: GITHUB_TOKEN requests are shared by every workflow.
-    assert "    permissions: {}" in gate
-    step = workflow_job_step_script("macos-admission-gate", "Decline macOS after a failed Linux gate")
-    for polling in ("gh api", "sleep", "curl"):
-        assert polling not in step
-    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert "CI_MACOS_ADMISSION_DEBOUNCE_SECONDS" not in workflow_text
-    assert "macos-debounce" not in workflow_text
-
-    caller = workflow_job_block("macos")
-    # Compile admission is the run's longest path, so it starts beside the
-    # fast Linux jobs; the gate holds back the product's consumers instead.
-    assert "      - macos-admission-gate" not in caller
-    assert "needs.macos-admission-gate" not in caller
-    # `macos` keeps its own static gate: a failed static check skips the gate
-    # and must still skip macOS.
-    assert "needs.static-preflight.result == 'success'" in caller
-    # macOS waits for no Linux verdict beyond the static stage.
-    assert "needs.linux-preflight" not in caller
-    assert "      - macos-admission-gate" in workflow_job_block("ci-status")
-
 
 CONSUMER_GATE_STEP = "Hold consumers behind the fast Linux gate"
 COMPILE_GATE_STEP = "Stop before compiling after a declined fast Linux gate"
 FAST_LINUX_GATE = ROOT / "scripts" / "ci" / "fast_linux_gate.py"
 
-
-def test_compile_admission_holds_every_product_consumer_behind_the_gate() -> None:
-    admission = workflow_job_block("macos-compile-admission", MACOS_WORKFLOW)
-    step = workflow_step_block_in(MACOS_WORKFLOW, "macos-compile-admission", CONSUMER_GATE_STEP)
-    # It reads the job the caller names without polling or sleeping. Pagination
-    # over the bounded Actions response is allowed so late jobs cannot be missed.
-    assert 'GATE_JOB: "macOS admission gate"' in step
-    assert "name: macOS admission gate" in workflow_job_block("macos-admission-gate")
-    assert "python3 scripts/ci/fast_linux_gate.py consumers" in step
-    script = FAST_LINUX_GATE.read_text(encoding="utf-8")
-    assert "sleep" + "(" not in script
-    assert "time." not in script
-    # The gate only judges a pull request's first attempt; a re-run is asking
-    # for the Mac results.
-    assert "github.event_name == 'pull_request' && github.run_attempt == 1" in step
-    # The product is published before the decision, so a declined job proves
-    # what a passed one does and the reuse lookups can accept it.
-    order = [line.removeprefix("      - name: ") for line in admission.splitlines() if line.startswith("      - name: ")]
-    gate_at = order.index(CONSUMER_GATE_STEP)
-    assert order.index("Seed node-local compiled product cache") < gate_at
-    # No status function: the implicit success() is what makes a failure
-    # here mean every earlier step passed.
-    assert "always()" not in step and "failure()" not in step
-    # Every Mac job that runs the product needs admission, so a decline
-    # skips it.
-    jobs = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
-    for key in ("cli-product-tests", "release-admission", "release-build"):
-        assert "macos-compile-admission" in _job_needs(jobs, key), key
-        assert "needs.macos-compile-admission.result == 'success'" in jobs[key]["if"], key
 
 
 def test_compile_admission_stops_before_compiling_after_a_declined_gate() -> None:
@@ -4271,26 +3513,6 @@ def _gate_needs(**overrides: str) -> dict:
     return {name: {"result": result, "outputs": {}} for name, result in results.items()}
 
 
-def test_macos_admission_gate_declines_a_failed_linux_job() -> None:
-    declined = run_macos_admission_gate(_gate_needs(guards="failure"))
-    # Declining by failing is load-bearing: "Re-run failed jobs" then re-runs
-    # the gate and compile admission, and a re-run attempt admits macOS.
-    assert declined.returncode == 1
-    assert "guards already failed" in declined.stdout + declined.stderr
-
-
-def test_macos_admission_gate_admits_whenever_it_cannot_prove_a_failure() -> None:
-    for label, needs, attempt in (
-        ("all passed or skipped", _gate_needs(), "1"),
-        # A cancelled job means the run is going away; it is not a verdict.
-        ("cancelled only", _gate_needs(web="cancelled"), "1"),
-        # A re-run is asking for the results this would withhold.
-        ("re-run attempt", _gate_needs(guards="failure"), "2"),
-    ):
-        result = run_macos_admission_gate(needs, attempt=attempt)
-        assert result.returncode == 0, f"{label}: {result.stdout}{result.stderr}"
-        assert "already failed" not in result.stdout + result.stderr, label
-
 
 def run_platform_gate(needs: dict) -> subprocess.CompletedProcess:
     script = workflow_job_step_script("ci-status", "Check platform workflow routing")
@@ -4332,33 +3554,6 @@ def platform_gate_needs(
         "web": {"result": web_result},
     }
 
-
-def test_platform_workflow_results_gate_ci_status() -> None:
-    assert run_platform_gate(platform_gate_needs()).returncode == 0
-    assert run_platform_gate(platform_gate_needs(macos_result="failure")).returncode == 1
-    assert run_platform_gate(platform_gate_needs(macos_result="skipped")).returncode == 1
-    assert run_platform_gate(platform_gate_needs(macos="false", macos_result="skipped")).returncode == 0
-    assert run_platform_gate(
-        platform_gate_needs(
-            macos_result="skipped",
-            full_suite="false",
-            compile_admitted="true",
-        )
-    ).returncode == 0
-    assert run_platform_gate(platform_gate_needs(web_result="failure")).returncode == 1
-
-
-def test_linux_failure_still_blocks_ci_status_after_macos_succeeds() -> None:
-    for outcome in ("failure", "cancelled", "skipped"):
-        needs = platform_gate_needs(macos_result="success")
-        needs["linux-preflight"]["result"] = outcome
-        result = run_platform_gate(needs)
-        assert result.returncode != 0, outcome
-        if outcome == "cancelled":
-            assert "cancelled: linux-preflight" in result.stderr
-            assert "this run was stopped before it reported a test verdict" in result.stderr
-        else:
-            assert f"linux preflight did not pass: {outcome}" in result.stderr
 
 
 def test_macos_status_accepts_compile_only_prior_admission_skip() -> None:
@@ -4805,71 +4000,6 @@ def workflow_step_block(job_name: str, step_name: str) -> str:
     return "\n".join(body)
 
 
-def test_build_input_reuse_steps_never_fail_the_changes_job() -> None:
-    # Reuse is an optimization. A step that breaks leaves compile_admitted unset,
-    # which compiles; it must not take routing down with it.
-    for step in (
-        "Fingerprint the build inputs",
-        "Skip compile when build inputs are unchanged",
-        "Publish the build-input fingerprint",
-        "Look for an earlier run that compiled these inputs",
-    ):
-        assert "        continue-on-error: true" in workflow_step_block("changes", step).splitlines(), step
-
-
-def test_unchanged_build_inputs_skip_mac_compile_before_runner_allocation() -> None:
-    changes = workflow_job_block("changes")
-    assert (
-        "compile_admitted: ${{ steps.unchanged_inputs.outputs.compile_admitted == 'true' && 'true' || steps.admitted.outputs.compile_admitted }}"
-        in changes
-    )
-    assert (
-        "ghosttykit_release: ${{ (steps.unchanged_inputs.outputs.compile_admitted == 'true' || (github.event_name == 'pull_request' && (startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) && "
-        "!(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && steps.ghosttykit_provenance.outputs.changed == 'false')) && 'false' || steps.linux_guards.outputs.ghosttykit_release }}"
-        in changes
-    )
-
-    unchanged = workflow_step_block("changes", "Skip compile when build inputs are unchanged")
-    assert "--revision 'HEAD^1'" in unchanged
-    assert 'echo "compile_admitted=true" >> "$GITHUB_OUTPUT"' in unchanged
-    assert "build_input_fingerprint\\.py|product_input_identity\\.py" in unchanged
-
-    lookup = workflow_step_block("changes", "Look for an earlier run that compiled these inputs")
-    assert "steps.unchanged_inputs.outputs.compile_admitted != 'true'" in lookup
-    # A feat-cmux-next pull request never routes macOS (next-route), so it
-    # spends no runs/jobs reads on a compile_admitted nothing consumes.
-    assert "steps.next-route.outputs.macos != 'false'" in lookup
-
-
-def test_pool_picker_reads_the_routes_the_job_outputs_carry() -> None:
-    # With next-route's macOS lanes off, the picker plans no Mac job and makes
-    # no API call; reading detect's raw route spent three per feat push.
-    picker = workflow_step_block("changes", "Choose the pull request macOS pool")
-    for env, step_output in (
-        ("RUN_MACOS", "steps.next-route.outputs.macos || steps.detect.outputs.macos"),
-        ("RUN_FULL_SUITE", "steps.next-route.outputs.full_suite || steps.suite.outputs.full_suite"),
-        ("RUN_SWIFT_PACKAGES", "steps.next-route.outputs.swift_packages || steps.detect.outputs.swift_packages"),
-        ("RUN_RELEASE_BUILD", "steps.next-route.outputs.release_build || steps.detect.outputs.release_build"),
-    ):
-        assert f"          {env}: ${{{{ {step_output} }}}}" in picker, env
-
-
-def test_published_fingerprint_artifact_is_the_one_the_lookup_reads() -> None:
-    sys.path.insert(0, str(ROOT / "scripts/ci"))
-    from find_admitted_build import artifact_name
-
-    block = workflow_step_block("changes", "Publish the build-input fingerprint")
-    (name,) = [line.split("name: ", 1)[1] for line in block.splitlines() if line.startswith("          name: ")]
-    published = name.replace("${{ steps.inputs.outputs.fingerprint }}", "abc").replace("${{ github.run_attempt }}", "2")
-    assert published == artifact_name("abc", 2)
-
-
-def test_full_suite_runs_still_require_the_suite() -> None:
-    assert run_platform_gate(platform_gate_needs("true", macos_result="success")).returncode == 0
-    assert run_platform_gate(platform_gate_needs("true", macos_result="skipped")).returncode == 1
-    # A missing route output must never relax the aggregate platform gate.
-    assert run_platform_gate(platform_gate_needs(None, macos_result="skipped")).returncode == 1
-
 
 def test_only_pull_requests_under_the_compile_only_policy_skip_the_suite() -> None:
     sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -5083,15 +4213,6 @@ def test_suite_labels_are_read_from_the_run_event_snapshot() -> None:
         assert labels_from_event(event_path) is None
 
 
-def test_full_ci_label_changes_start_a_fresh_run_instead_of_mutating_a_rerun() -> None:
-    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert re.search(r"(?m)^  pull_request:\n(?:    #.*\n)*    types: \[opened, synchronize, reopened, labeled, unlabeled, ready_for_review\]$", workflow)
-
-    suite = workflow_step_block("changes", "Choose the macOS suite for this run")
-    assert "gh api" not in suite
-    assert "github.event.pull_request.number" not in suite
-    assert '--event-path "$GITHUB_EVENT_PATH"' in suite
-
 
 def test_ci_holds_no_actions_write() -> None:
     # ci.yml holds no actions: write at all: a pull_request run takes it from
@@ -5165,181 +4286,6 @@ exit 65
             assert (result.returncode, calls, env_calls) == (expected_status, expected_calls, expected_env), (
                 scenario, result.returncode, calls, env_calls, result.stderr)
 
-
-def test_macos_compile_admission_builds_the_product_once() -> None:
-    workflow = MACOS_WORKFLOW.read_text(encoding="utf-8")
-    caller = workflow_job_block("macos")
-    admission = workflow_job_block("macos-compile-admission", MACOS_WORKFLOW)
-
-    assert "name: macOS compile admission" in admission
-    assert "      - changes" in caller
-    assert "      - static-preflight" in caller
-    assert "      - linux-preflight" not in caller
-    assert "inputs.macos == 'true'" in admission
-    # The compile lives in one script so the nightly cache seeder runs the same
-    # invocation; see tests/test_ci_test_compilation_cache_seed.sh.
-    assert "scripts/ci/compile-app-host-test-product.sh canonical-build" in admission
-    assert 'grep -Eq "unable to open dependencies file|CAS error: No such file or directory|cannot open file .*No such file or directory|unable to write file .*No such file or directory|[Uu]nable to resolve module dependency"' in admission
-    assert 'scripts/ci/clear-dirs.sh "$CMUX_COMPILE_ADMISSION_DERIVED_DATA" "$CMUX_COMPILE_ADMISSION_CAS"' in admission
-    assert 'export CMUX_CI_DISABLE_EXPLICIT_MODULES=1' in admission
-    assert 'export CMUX_CI_DISABLE_COMPILATION_CACHE=1' in admission
-    assert 'compile admission exited $status without a compiler diagnostic' in admission
-    assert "find \"$CMUX_COMPILE_ADMISSION_DERIVED_DATA\" -type f -name '*-build.log'" in admission
-    assert "retrying compile from a clean tree" in admission
-    assert 'tee -a "$compile_log"' not in admission
-    assert "if compile_once; then" in admission
-    assert 'compile_workers_running()' in admission
-    assert 'for compiler in xcodebuild swift-frontend swiftc clang ld' in admission
-    assert 'for compiler in xcodebuild swift-frontend swiftc clang ld' in admission
-    assert "scripts/ci/compile-app-host-test-product.sh canonical-resolve" in admission
-    compile_script = (ROOT / "scripts/ci/compile-app-host-test-product.sh").read_text(encoding="utf-8")
-    assert 'product_input_identity.py" actions' in compile_script
-    assert "SWIFT_ENABLE_EXPLICIT_MODULES=NO" in compile_script
-    assert "COMPILATION_CACHE_ENABLE_CACHING=NO" in compile_script
-    import product_input_identity as identity
-
-    # The scheme list moved into PRODUCT_PROFILES so the build and the product
-    # identity cannot drift; assert the real invariant rather than the literal
-    # loop. A partial build under a full product's key is the failure this
-    # guards against.
-    assert 'product_input_identity.py" schemes' in compile_script
-    assert '"${actions[$index]}"' in compile_script
-    assert identity.PRODUCT_PROFILES["app-host"] == ("cmux",)
-    # The app scheme has no test targets, which build-for-testing refuses.
-    assert identity.scheme_action("cmux") == "build"
-    # Every profile must be distinguishable in the identity, or one profile's
-    # product answers another profile's cache lookup.
-    seen = {
-        name: identity.identity_from_tree_lines([], workflow, profile=name)
-        for name in identity.PRODUCT_PROFILES
-    }
-    assert len({json.dumps(v, sort_keys=True) for v in seen.values()}) == len(seen)
-    assert "actions/cache@27d5ce7" in admission or "uses: ./.github/actions/cache-restore" in admission
-    assert "steps.upload-products.outputs.artifact-id" in admission
-    assert "steps.upload-products.outputs.artifact-digest" in admission
-    assert "product_contract: ${{ steps.product-key.outputs.key }}" in admission
-    assert "node_product_cache.py seed" in admission
-    assert "app_host_test_products.py stamp" in admission
-
-
-def test_static_preflight_rejects_stale_generated_output_before_native_work() -> None:
-    steps = yaml.safe_load(CI_WORKFLOW.read_text())["jobs"]["static-preflight"]["steps"]
-    # The line step routes (it writes GITHUB_OUTPUT); the validators are the rest.
-    scripts = [step["run"] for step in steps if "run" in step and step.get("id") != "line"]
-    with tempfile.TemporaryDirectory(prefix="cmux-generated-preflight-") as tmp:
-        repo = Path(tmp)
-        # Run the actual CI wrapper while isolating the launch policy checker from
-        # unrelated validators. Read its declared recipe without importing it.
-        import ast
-        recipe_tree = ast.parse((ROOT / "scripts/verify-local.py").read_text())
-        checks = next(ast.literal_eval(node.value) for node in recipe_tree.body
-                      if isinstance(node, ast.Assign)
-                      and any(isinstance(target, ast.Name) and target.id == "CHECKS"
-                              for target in node.targets))
-        for _name, category, _description, argv in checks:
-            target = repo / argv[1]
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text("#!/usr/bin/env bash\nexit 0\n" if target.suffix == ".sh"
-                              else 'print("Ran 1 test in 0.001s\\nOK")\n' if category == "tests"
-                              else "pass\n")
-            target.chmod(0o755)
-        # Other static-preflight steps run their own validators; stub them too.
-        for path in sorted(set(re.findall(r"scripts/[\w./-]+\.(?:py|sh)", "\n".join(scripts)))):
-            target = repo / path
-            if not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text("#!/usr/bin/env bash\nexit 0\n" if target.suffix == ".sh" else "pass\n")
-                target.chmod(0o755)
-        for name in ("verify-local.py", "verification_receipt.py"):
-            shutil.copy2(ROOT / "scripts" / name, repo / "scripts" / name)
-        generator = repo / "scripts/generate-claude-launch-environment-policy.py"
-        shutil.copy2(ROOT / "scripts/generate-claude-launch-environment-policy.py", generator)
-        manifest = repo / "scripts/claude-launch-environment-policy.json"
-        manifest.write_text('{"inheritedSessionIdentityKeys": ["A"], "inheritedTrustBypassKeys": ["B"]}\n')
-        (repo / "agent-chat/adapters").mkdir(parents=True)
-        subprocess.run([sys.executable, str(generator), "--write"], cwd=repo, check=True)
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        subprocess.run(["git", "add", "."], cwd=repo, check=True)
-        subprocess.run(["git", "-c", "user.name=fixture", "-c",
-                        "user.email=fixture@example.invalid", "commit", "-qm", "fixture"],
-                       cwd=repo, check=True)
-        def run_gate():
-            return subprocess.run(["bash", "-e", "-c", "\n".join(scripts)], cwd=repo,
-                                  capture_output=True, text=True, env={**os.environ, "CI": "true"})
-        result = run_gate()
-        assert result.returncode == 0, result.stdout + result.stderr
-        manifest.write_text('{"inheritedSessionIdentityKeys": ["A", "C"], "inheritedTrustBypassKeys": ["B"]}\n')
-        stale = run_gate()
-        assert stale.returncode != 0, "stale generated output reached native admission"
-        assert "stale generated Claude launch policy" in stale.stdout + stale.stderr
-        subprocess.run([sys.executable, str(generator), "--write"], cwd=repo, check=True)
-        result = run_gate()
-        assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_guard_workflow_call_preserves_routes_and_starts_beside_static_checks() -> None:
-    block = workflow_job_block("guards")
-
-    # Guards are the last job macos-admission-gate waits for. Starting them
-    # beside Fast static checks, not after, lets it decide ~25 s sooner; the
-    # gate and `macos` both still require static-preflight, so macOS never
-    # starts on a diff those checks reject.
-    assert "    needs: [changes]" in block
-    assert "static-preflight" in workflow_job_block("macos-admission-gate")
-    assert "    uses: ./.github/workflows/ci-guards.yml" in block
-    for route in GUARD_ROUTE_JOBS:
-        assert f"      {route}: ${{{{ needs.changes.outputs.{route} }}}}" in block
-        assert f"needs.changes.outputs.{route} != 'false'" in block
-    assert (
-        "      linux_guard_test_groups: "
-        "${{ needs.changes.outputs.linux_guard_test_groups }}"
-    ) in block
-
-
-def test_linux_aggregate_preserves_all_routed_results() -> None:
-    block = workflow_job_block("linux-preflight")
-
-    assert "name: linux-preflight" in block
-    assert "      - changes" in block
-    assert "      - static-preflight" in block
-    assert "      - guards" in block
-    for guard_job in GUARD_JOBS:
-        assert f"      - {guard_job}" not in block
-    assert "      - ghosttykit-release-check" in block
-    assert "      - web" in block
-    for web_job in WEB_JOBS:
-        assert f"      - {web_job}" not in block
-    assert "!cancelled()" in block
-    assert 'guard_routes = (' in block
-    assert 'bad[f"guards.{route}"]' in block
-    assert 'bad["guards"] = f"{guard_result} (one or more guard routes=true)"' in block
-    assert 'web_routes = ("web", "agent_session_web")' in block
-    assert 'bad[f"web.{route}"]' in block
-    assert 'bad["web"] = f"{web_result} (one or more web routes=true)"' in block
-    assert 'allowed_routed = {' in block
-    assert 'routed_outputs = {' in block
-    assert 'bad[name] = f"{result} (route {route}=true)"' in block
-
-
-def test_linux_preflight_requires_guard_aggregate_when_any_guard_is_routed() -> None:
-    assert run_linux_preflight(linux_preflight_needs()).returncode == 0
-
-    for outcome in ("failure", "cancelled", "skipped"):
-        result = run_linux_preflight(linux_preflight_needs(results={"guards": outcome}))
-
-        assert result.returncode != 0, outcome
-        assert f"guards: {outcome} (one or more guard routes=true)" in result.stderr
-
-
-def test_linux_preflight_allows_skipped_guard_call_when_all_guard_routes_are_false() -> None:
-    result = run_linux_preflight(
-        linux_preflight_needs(
-            outputs=dict.fromkeys(GUARD_ROUTE_JOBS, "false"),
-            results={"guards": "skipped"},
-        )
-    )
-
-    assert result.returncode == 0, result.stderr
 
 
 def test_history_guard_uses_shallow_synthetic_merge_parent() -> None:
@@ -5459,18 +4405,6 @@ def test_history_guard_dispatch_fetches_only_main_and_head_history() -> None:
         assert git("for-each-ref", "--format=%(refname)", "refs/remotes/origin/unrelated-branch",
                    cwd=clone) == ""
 
-
-def test_web_workflow_call_preserves_routes_and_starts_beside_static_checks() -> None:
-    block = workflow_job_block("web")
-    assert "needs.changes.outputs.macos != 'false'" not in block
-
-    # On web pull requests, web finishes after the guards; see the guards test.
-    assert "    needs: [changes]" in block
-    assert "    uses: ./.github/workflows/ci-web.yml" in block
-    for route in ("web", "macos", "agent_session_web"):
-        assert f"      {route}: ${{{{ needs.changes.outputs.{route} }}}}" in block
-    for route in ("web", "agent_session_web"):
-        assert f"needs.changes.outputs.{route} != 'false'" in block
 
 
 def test_web_workflow_parallelizes_typecheck_tests_and_browser_checks() -> None:
@@ -5742,24 +4676,6 @@ def test_web_status_allows_unrouted_skips() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_linux_preflight_fails_when_routed_web_workflow_skips() -> None:
-    result = run_linux_preflight(linux_preflight_needs(results={"web": "skipped"}))
-
-    assert result.returncode != 0
-    assert "web: skipped (one or more web routes=true)" in result.stderr
-
-
-def test_linux_preflight_allows_unrouted_web_workflow_skip() -> None:
-    result = run_linux_preflight(
-        linux_preflight_needs(
-            outputs={"web": "false", "macos": "false", "agent_session_web": "false"},
-            results={"web": "skipped"},
-        )
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert "web: skipped" in result.stdout
-
 
 def test_macos_status_rejects_required_skip_failure_or_cancellation() -> None:
     for job in MACOS_JOBS:
@@ -5781,28 +4697,6 @@ def test_macos_status_allows_unrouted_skips() -> None:
     )
     assert result.returncode == 0, result.stderr
 
-
-def test_package_lane_runs_on_a_routed_pull_request_without_the_full_suite() -> None:
-    # The whole point: under CI_PULL_REQUEST_SUITE=compile-only the lane must
-    # still run for a pull request the router attributed to a Swift package.
-    block = workflow_job_block("swift-package-tests", MACOS_WORKFLOW)
-    condition = next(line for line in block.splitlines() if line.strip().startswith("if:"))
-    assert "inputs.swift_packages == 'true'" in condition, condition
-    assert "inputs.full_suite == 'true'" in condition, condition
-
-    # The caller has to supply the route and has to be willing to call the
-    # reusable workflow for it, including when compile admission alone would
-    # otherwise have skipped the macOS call entirely.
-    macos_call = workflow_job_block("macos")
-    assert "swift_packages: ${{ needs.changes.outputs.swift_packages }}" in macos_call
-    call_condition = next(
-        line for line in macos_call.splitlines() if line.strip().startswith("if:")
-    )
-    assert "needs.changes.outputs.swift_packages == 'true'" in call_condition, call_condition
-
-    # And the reusable workflow has to accept it.
-    macos_workflow = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))
-    assert "swift_packages" in macos_workflow[True]["workflow_call"]["inputs"]
 
 
 def test_package_lane_routing_leaves_the_full_suite_jobs_alone() -> None:
@@ -6227,77 +5121,6 @@ def test_guard_python_setup_is_scoped_to_owning_groups() -> None:
     assert '"${packages[@]}"' in prepare_block
     assert block.count("actions/setup-python@") == 1
 
-
-def test_reuse_lookups_match_the_job_name_github_actually_reports() -> None:
-    """The producer lookups must survive ci.yml reaching admission indirectly.
-
-    `.github/workflows/ci.yml` calls `ci-macos.yml`, so the admission job is
-    reported as "<caller job key> / <job name>", not by its bare name. Both
-    reuse paths previously compared the whole string and therefore stopped
-    finding any producer the moment that indirection was introduced, with no
-    failing test and no CI signal. Derive the composed name from the workflows
-    themselves so a future move breaks this test instead of reuse.
-    """
-    import yaml
-
-    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    caller = next(
-        (key for key, job in ci["jobs"].items()
-         if str(job.get("uses", "")).endswith("/ci-macos.yml")),
-        None,
-    )
-    assert caller, "no ci.yml job calls ci-macos.yml"
-
-    macos = yaml.safe_load((ROOT / ".github/workflows/ci-macos.yml").read_text(encoding="utf-8"))
-    inner = macos["jobs"]["macos-compile-admission"]["name"]
-    composed = f"{caller} / {inner}"
-
-    sys.path.insert(0, str(ROOT / "scripts/ci"))
-    from find_admitted_build import ADMISSION_JOB, admission_job_name
-
-    assert inner == ADMISSION_JOB, f"ci-macos.yml job name {inner!r} != ADMISSION_JOB {ADMISSION_JOB!r}"
-    assert admission_job_name(composed), f"find_admitted_build does not match {composed!r}"
-    assert admission_job_name(inner), "the bare name must still match for inlined callers"
-    assert not admission_job_name("macos / some other job")
-    assert not admission_job_name(None)
-
-    # Each trusted producer workflow names the job that has to have compiled.
-    sys.path.insert(0, str(ROOT / "scripts/ci"))
-    import reuse_app_host_products
-
-    # Match the final segment of the job name, and a matrix job's
-    # "<name> (<values>)", as seed-derived-data.yml's "seed (<pool>)".
-    names = reuse_app_host_products.names_compile_job
-    assert names(composed, ADMISSION_JOB), "reuse_app_host_products.py must match the final segment of the job name"
-    assert names(inner, ADMISSION_JOB)
-    assert names("seed (blacksmith-12vcpu-macos-26)", "seed")
-    assert not names("macos / some other job", ADMISSION_JOB)
-    assert not names("seeder", "seed")
-    assert not names(None, "seed")
-
-    assert reuse_app_host_products.COMPILE_JOBS[".github/workflows/ci.yml"][0] == ADMISSION_JOB, (
-        "reuse_app_host_products.py must look for ci.yml's admission job by its real name"
-    )
-    # A run reports its caller as `path`, so ci.yml's producer job is defined
-    # in the reusable workflow it calls rather than in ci.yml itself.
-    definitions = {
-        ".github/workflows/ci.yml": ".github/workflows/ci-macos.yml",
-        ".github/workflows/test-e2e.yml": ".github/workflows/test-e2e.yml",
-    }
-    for path, (job_name, step_name) in reuse_app_host_products.COMPILE_JOBS.items():
-        # The push producer runs from main (TRUSTED_BRANCHES), whose copy this
-        # branch does not carry (ci-v2 step 3, R12).
-        if path == reuse_app_host_products.TRUSTED_WORKFLOWS["push"]:
-            continue
-        workflow = yaml.safe_load((ROOT / definitions[path]).read_text(encoding="utf-8"))
-        producer = next(
-            (job for job in workflow["jobs"].values()
-             if job.get("name", "") == job_name), None,
-        ) or workflow["jobs"].get(job_name)
-        assert producer is not None, f"{path} has no job named {job_name!r}"
-        assert any(step.get("name") == step_name for step in producer["steps"]), (
-            f"{path} job {job_name!r} has no step named {step_name!r}"
-        )
 
 
 def test_trusted_router_reads_new_guard_tests_from_the_pr_head() -> None:

@@ -807,12 +807,6 @@ class ExpectedWaitAdmissionTests(unittest.TestCase):
                                    fallback=picker.BLACKSMITH[1], owned_enabled=True)
         self.assertEqual(no_env.saturated, frozenset())
 
-    def test_ci_passes_runner_pools_to_the_picker(self):
-        text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        step = text[:text.index("run: python3 scripts/ci/simple_pool_picker.py")]
-        step = step[step.rindex("env:"):]
-        self.assertIn("RUNNER_POOLS: ${{ vars.RUNNER_POOLS }}", step)
-
 
 if __name__ == "__main__":
     unittest.main()

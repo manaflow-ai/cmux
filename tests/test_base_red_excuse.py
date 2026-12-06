@@ -2528,6 +2528,7 @@ class Excusing(unittest.TestCase):
         self.gh.json = json_with_checks
 
     def red_ci_status(self):
+        with_ci_status_rollup(self)
         self.gh.jobs[3] = {"id": 3, "run_id": 10, "head_sha": HEAD, "name": "ci-status", "status": "completed",
                            "conclusion": "failure", "steps": [{"name": "Check routed CI jobs", "conclusion": "failure"}]}
         self.with_checks([{"id": 3, "name": "ci-status", "status": "completed", "conclusion": "failure",
@@ -2567,6 +2568,7 @@ class Excusing(unittest.TestCase):
             excuse.judge(REPO, "feat-cmux-next", HEAD, [10], self.gh)
 
     def test_a_red_ci_status_with_no_other_failed_job_blocks(self):
+        with_ci_status_rollup(self)
         self.gh.jobs[1]["conclusion"] = "success"
         self.gh.jobs[3] = {"id": 3, "run_id": 10, "head_sha": HEAD, "name": "ci-status", "status": "completed",
                            "conclusion": "failure", "steps": [{"name": "Check routed CI jobs", "conclusion": "failure"}]}
@@ -3859,6 +3861,35 @@ def crashed(job, signal, unfinished, frames, *extra):
                f"##[error]the test helper died on signal {signal}; crashed thread: {frames}")
 
 
+# ci.yml's ci-status was the cmux rollup these tests judge until feat-cmux-next's ci.yml lost every job a run reached
+# (ci-v2 R9): the fixtures still declare it, and CI_STATUS_ROLLUP is the contract it derived, patched in by
+# with_ci_status_rollup where a test judges a red ci-status.
+FIXTURE_RUN_ROLLUPS = (("ci.yml", "ci-status"), ("ci-web.yml", "web-status", ("ci.yml", "web")),
+                       ("ios-e2e.yml", "ios-e2e-status"))
+CI_STATUS_ROLLUP = {
+    "job": "ci-status", "workflow": "ci.yml", "reports": ["Check platform workflow routing", "Check routed CI jobs"],
+    "under": {
+        "browser": {"exact": [], "prefixes": ["browser / "]},
+        "changes": {"exact": ["changes"], "prefixes": []},
+        "fast-guards": {"exact": ["CI fast guards"], "prefixes": []},
+        "ghosttykit-release-check": {"exact": ["GhosttyKit release check"], "prefixes": []},
+        "guards": {"exact": [], "prefixes": ["guards / "]},
+        "linux-preflight": {"exact": ["linux-preflight"], "prefixes": []},
+        "macos": {"exact": [], "prefixes": ["macos / "]},
+        "macos-admission-gate": {"exact": ["macOS admission gate"], "prefixes": []},
+        "remote-daemon": {"exact": [], "prefixes": ["remote-daemon / "]},
+        "static-preflight": {"exact": ["Fast static checks"], "prefixes": []},
+        "web": {"exact": [], "prefixes": ["web / "]}}}
+
+
+def with_ci_status_rollup(case):
+    contract = copy.deepcopy(excuse.rollups())
+    contract["run"]["ci-status"] = copy.deepcopy(CI_STATUS_ROLLUP)
+    patch = unittest.mock.patch.object(excuse, "_ROLLUPS", contract)
+    patch.start()
+    case.addCleanup(patch.stop)
+
+
 CI_YML = """
 on: {pull_request: {}}
 jobs:
@@ -4235,34 +4266,6 @@ class WebShardBaseVerdict(unittest.TestCase):
         gh.json = answer
         with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next verdict at or after this PR's merge-base yet"):
             self.judge(gh)
-
-    def test_each_base_caller_runs_the_same_called_job_on_base_pushes(self):
-        yaml = excuse.yaml_module()
-        self.assertTrue(excuse.BASE_WORKFLOW_FOR)
-        for (branch, pr_file, job_id), base_file in excuse.BASE_WORKFLOW_FOR.items():
-            pr = yaml.safe_load((excuse.WORKFLOWS / pr_file).read_text())
-            pushed = yaml.safe_load((excuse.WORKFLOWS / base_file).read_text())
-            pr_job, pushed_job = pr["jobs"][job_id], pushed["jobs"][job_id]
-            # The same reusable workflow, so the same job names under the same '<id> / ' prefix.
-            self.assertTrue(str(pr_job.get("uses", "")).startswith("./.github/workflows/"), pr_job)
-            self.assertEqual(pr_job["uses"], pushed_job.get("uses"))
-            for where, job in ((pr_file, pr_job), (base_file, pushed_job)):
-                self.assertEqual(excuse._check_matcher(job_id, job, where), {"exact": [], "prefixes": [f"{job_id} / "]})
-            # The base caller runs on pushes to the base, unless a post-merge batch suite of the checked-in manifest
-            # calls the same reusable workflow (cmux#48846's `web`): batch_check then gives the base verdict first.
-            # The PR caller never runs on base pushes (else its own runs would be read).
-            suites = json.loads((excuse.WORKFLOWS.parent / "post-merge-batch.json").read_text())["suites"]
-            batched = [key for key, suite in suites.items() if pr_job["uses"] == f"./.github/workflows/{suite['workflow']}"]
-            batch_manifest(self, suites)  # setUp pinned one without them
-            if batched:
-                self.assertEqual(excuse.base_caller(REPO, branch, {"path": f".github/workflows/{pr_file}"},
-                                                    f"{job_id} / x"),
-                                 (excuse.POST_MERGE_WORKFLOW, f"{batched[0]} / x"))
-            else:
-                pushes = (pushed.get(True, pushed.get("on")) or {}).get("push") or {}
-                self.assertIn(branch, pushes.get("branches") or [])
-            pr_pushes = (pr.get(True, pr.get("on")) or {}).get("push") or {}
-            self.assertNotIn(branch, pr_pushes.get("branches") or [] if isinstance(pr_pushes, dict) else [])
 
 
 PIPELINE_LINUX = "pr pipeline / linux"
@@ -4688,16 +4691,6 @@ class BatchSuiteBaseVerdict(unittest.TestCase):
         self.assertIsNone(excuse.base_caller("manaflow-ai/cmuxterm-hq", "feat-cmux-next",
                                              {"path": ".github/workflows/cmux-tui-sdks.yml"}, BATCH_JOB))
 
-    def test_a_pull_request_caller_of_a_suite_workflow_maps_to_the_suites_check(self):
-        # ci.yml's `web` job calls ci-web.yml on pull requests; the batch calls it as suite `web` (cmux#48846), so the
-        # check names match; under another suite key the check is renamed to it.
-        ci = {"path": ".github/workflows/ci.yml"}
-        for key in ("web", "web-batch"):
-            batch_manifest(self, {key: {"workflow": "ci-web.yml", "paths": [], "jobs": {}}})
-            self.assertEqual(excuse.base_caller(REPO, "feat-cmux-next", ci, WEB_SHARD),
-                             (excuse.POST_MERGE_WORKFLOW, WEB_SHARD.replace("web / ", f"{key} / ", 1)))
-        # A ci.yml job outside the caller job is not the suite's.
-        self.assertIsNone(excuse.base_caller(REPO, "feat-cmux-next", ci, SWIFT))
 
     def test_with_no_web_suite_yet_a_web_shard_reads_the_push_caller(self):
         ci = {"path": ".github/workflows/ci.yml"}
@@ -5176,7 +5169,7 @@ class RollupsFromNeeds(unittest.TestCase):
                                ("ios-e2e.yml", ios)):
                 if text is not None:
                     (Path(root) / file).write_text(text)
-            return excuse.derive_rollups(Path(root))
+            return excuse.derive_rollups(Path(root), run=FIXTURE_RUN_ROLLUPS)
 
     def test_the_committed_contract_is_the_workflows(self):
         import yaml  # noqa: F401,PLC0415 - deriving reads YAML; a host without it must not pass this silently
@@ -5207,9 +5200,10 @@ class RollupsFromNeeds(unittest.TestCase):
                 "spec = importlib.util.spec_from_file_location('bre', sys.argv[1])\n"
                 "m = importlib.util.module_from_spec(spec)\n"
                 "spec.loader.exec_module(m)\n"
-                "print(json.dumps(m.derive_rollups(Path(sys.argv[2]))))\n"
+                "print(json.dumps(m.derive_rollups(Path(sys.argv[2]), run=json.loads(sys.argv[3]))))\n"
                 "print(m.yaml_module().__file__)\n")
-            done = subprocess.run([sys.executable, "-I", "-c", probe, str(ROOT / "scripts/ci/base_red_excuse.py"), root],
+            done = subprocess.run([sys.executable, "-I", "-c", probe, str(ROOT / "scripts/ci/base_red_excuse.py"), root,
+                                   json.dumps(FIXTURE_RUN_ROLLUPS)],
                                   capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         derived, where = done.stdout.strip().splitlines()
@@ -5467,6 +5461,7 @@ class OtherRepoRollups(unittest.TestCase):
 
     def test_this_checkouts_rollups_are_not_another_repos(self):
         # ci-status is a cmux rollup, not an HQ one: an HQ job of that name is judged as itself.
+        with_ci_status_rollup(self)
         self.judge()
         self.assertFalse(excuse.is_aggregate("ci-status", HQ))
         self.assertTrue(excuse.is_aggregate("ci-status"))
@@ -18057,6 +18052,7 @@ class DerivedStatusByParts(StepFixture, unittest.TestCase):
     def test_f2_a_red_aggregate_part_carries_its_own_judgement(self):
         # ci-status, red for its one failed job under its needs ('macos / ...'), is excused when judged alone; as a
         # part of the derived status it was refused for having no line of its own.
+        with_ci_status_rollup(self)
         child = "macos / cmux-next checks"
         github = self.parts([(child, self.FIXED)], self.own("ci-status", 1))
         github.jobs[50] = {"id": 50, "run_id": 10, "head_sha": HEAD, "name": "ci-status", "status": "completed",
