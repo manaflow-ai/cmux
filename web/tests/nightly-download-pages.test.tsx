@@ -21,6 +21,11 @@ mock.module("next-intl", () => ({
     }),
 }));
 
+mock.module("next-intl/server", () => ({
+  getTranslations: async ({ locale, namespace }: { locale: Locale; namespace: string }) =>
+    createTranslator({ locale, messages: messagesByLocale[locale], namespace: namespace as never }),
+}));
+
 // The header is a client component with its own navigation hooks; the page
 // contract under test is the body (icon, copy, download link).
 mock.module("../app/[locale]/components/site-header", () => ({
@@ -36,7 +41,9 @@ mock.module("../i18n/navigation", () => ({
 }));
 
 const { default: NightlyPage } = await import("../app/[locale]/(landing)/nightly/page");
-const { default: NextNightlyPage } = await import("../app/[locale]/(landing)/next/page");
+const { default: NextNightlyPage, generateMetadata: nextMetadata } = await import(
+  "../app/[locale]/(landing)/next/page"
+);
 const { sitemapEntries } = await import("../app/sitemap");
 
 function render(page: () => React.ReactElement, locale: Locale): string {
@@ -122,6 +129,15 @@ describe("nightly download pages", () => {
         expect(text).not.toContain(word);
       }
     }
+  });
+
+  test("/next titles itself with its own copy and stays out of search", async () => {
+    const meta = await nextMetadata({ params: Promise.resolve({ locale: "ja" }) });
+    expect(meta.title).toBe(messagesByLocale.ja.next.metaTitle);
+    expect(meta.description).toBe(messagesByLocale.ja.next.metaDescription);
+    expect(meta.openGraph.title).toBe(messagesByLocale.ja.next.metaTitle);
+    expect(meta.alternates.canonical).toBe("https://cmux.com/ja/next");
+    expect(meta.robots).toEqual({ index: false, follow: true });
   });
 
   test("/next is kept out of the sitemap until cmux NEXT ships", () => {

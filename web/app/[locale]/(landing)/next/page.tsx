@@ -5,6 +5,7 @@ import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
 import { nextEditionHref } from "@/app/lib/next-edition";
 import { Link } from "@/i18n/navigation";
+import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { AppleMark } from "@/app/[locale]/components/apple-mark";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
@@ -13,7 +14,6 @@ import {
   ctaButtonDefaultSize,
   ctaButtonStyle,
 } from "@/app/[locale]/components/cta-styles";
-import { nightlyDownloadMetadata } from "../nightly-download-page";
 import { NextShot } from "./next-shot";
 
 export async function generateMetadata({
@@ -22,14 +22,24 @@ export async function generateMetadata({
   params: Promise<{ locale: string }>;
 }) {
   const { locale } = await params;
-  const meta = await nightlyDownloadMetadata(locale, "next", "/next");
   const t = await getTranslations({ locale, namespace: "next" });
-  const images = [
-    { url: "/next/hero-dark.webp", width: 1100, height: 720, alt: t("landing.heroAlt") },
-  ];
+  const alternates = buildAlternates(locale, "/next");
+  const title = t("metaTitle");
+  const description = t("metaDescription");
   return {
-    ...meta,
-    openGraph: { ...meta.openGraph, images },
+    title,
+    description,
+    alternates,
+    openGraph: {
+      ...openGraphDefaults(locale, "website"),
+      title,
+      description,
+      url: alternates.canonical,
+      images: [
+        { url: "/next/hero-dark.webp", width: 1100, height: 720, alt: t("landing.heroAlt") },
+      ],
+    },
+    twitter: twitterSummary(locale, title, description),
     // The cmux NEXT copy of the site stays out of search until it ships
     // (app/lib/next-edition.ts).
     robots: { index: false, follow: true },
