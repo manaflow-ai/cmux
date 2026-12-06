@@ -53,26 +53,37 @@ export function InferenceConsentDialog({
       className="ui-glass ui-glass-floats acpmux-inference-consent"
     >
       <DialogTitle>
-        {warn ? t("inferenceConsent.warnTitle") : t("inferenceConsent.title", { provider: view.provider })}
+        {warn
+          ? t("inferenceConsent.warnTitle")
+          : view.multiplier !== null
+            ? t("inferenceConsent.titleMore", { times: view.multiplier })
+            : t("inferenceConsent.title", { provider: view.provider })}
       </DialogTitle>
-      <DialogDescription>{t("inferenceConsent.lead", { provider: view.provider })}</DialogDescription>
-      <ul data-testid="inference-consent-points">
-        <li>{t("inferenceConsent.sent", { provider: view.provider, models: view.models.join(", ") })}</li>
-        {view.multiplier !== null && (
-          <li data-testid="inference-consent-more">
-            {view.prompts !== null
-              ? t("inferenceConsent.moreWithPrompts", { times: view.multiplier, prompts: view.prompts })
-              : t("inferenceConsent.more", { times: view.multiplier })}
-          </li>
-        )}
-        {warn && view.prompts !== null && view.promptsZdr !== null && (
-          <li data-testid="inference-consent-quotas">
-            {t("inferenceConsent.quotas", { zdr: view.promptsZdr, shared: view.prompts })}
-          </li>
-        )}
-        <li>{t("inferenceConsent.zdrStays")}</li>
-        <li>{t("inferenceConsent.revoke")}</li>
-      </ul>
+      {/* The ask is one short paragraph: who may keep the data, and where it is turned off. The warning from
+          Settings' switch keeps the full list, with the two modes' usage side by side. */}
+      <DialogDescription>
+        {t("inferenceConsent.lead", { provider: view.provider })}
+        {!warn && ` ${t("inferenceConsent.revoke")}`}
+      </DialogDescription>
+      {warn && (
+        <ul data-testid="inference-consent-points">
+          <li>{t("inferenceConsent.sent", { provider: view.provider, models: view.models.join(", ") })}</li>
+          {view.multiplier !== null && (
+            <li data-testid="inference-consent-more">
+              {view.prompts !== null
+                ? t("inferenceConsent.moreWithPrompts", { times: view.multiplier, prompts: view.prompts })
+                : t("inferenceConsent.more", { times: view.multiplier })}
+            </li>
+          )}
+          {view.prompts !== null && view.promptsZdr !== null && (
+            <li data-testid="inference-consent-quotas">
+              {t("inferenceConsent.quotas", { zdr: view.promptsZdr, shared: view.prompts })}
+            </li>
+          )}
+          <li>{t("inferenceConsent.zdrStays")}</li>
+          <li>{t("inferenceConsent.revoke")}</li>
+        </ul>
+      )}
       {view.team === "ask_admin" && <p data-testid="inference-consent-team">{t("inferenceConsent.teamAsk")}</p>}
       {view.team === "admin_enables" && <p data-testid="inference-consent-team">{t("inferenceConsent.teamAdmin")}</p>}
       {failed && <p role="alert">{t("inferenceConsent.failed")}</p>}
