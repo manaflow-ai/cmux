@@ -59,6 +59,7 @@
 74432  # Ctrl-Shift-HJKL resize one edge
 74284  # spaces per window
 75064  # pane motion: one picture at each point (draft)
+75368  # screens bulk select: Shift/Cmd-click, act on all selected (a1493)
 
 # --- browser
 74406  # browser host after relaunch

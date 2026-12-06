@@ -93,6 +93,7 @@ see in the app.
 | [#74609](https://github.com/manaflow-ai/cmux/pull/74609) | Zoom hides panes but keeps focus history (draft) | Zoom a pane (Toggle Pane Zoom), Cmd-W it | Focus goes to the pane you used last, not the first pane | not checked |
 | [#75064](https://github.com/manaflow-ai/cmux/pull/75064) | Pane motion: one picture at each point during close, split, unzoom (draft) | Close a pane beside a page; split; unzoom | No double picture, no jump to the end place | not checked |
 | [#74284](https://github.com/manaflow-ai/cmux/pull/74284) | Spaces per window; New Space only in the palette | Open 2 windows; Cmd-Shift-P "New Space" in one | Each window keeps its own spaces; no Spaces UI in the sidebar | not checked |
+| [#75368](https://github.com/manaflow-ai/cmux/pull/75368) | Screens bulk select | In a workspace with 4+ screens: click one, Shift-click another, Cmd-click a third; right-click a selected one; try Close, Pin, Color, Move to New Workspace; drag one selected screen; press Esc | Selected screens get the soft selected fill; the menu says Close Screens, Pin Screens, Move Screens to New Workspace; Close closes exactly the selected ones; Pin, Color and Move act on all; dragging one moves all; Esc clears the selection | not checked |
 
 ## Menus and palette
 
