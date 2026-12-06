@@ -53,4 +53,47 @@ set -e
 [ "$x86_ver_fail" = 1 ] || fail "x86_64 without chromium field two milestones behind must fail (got $x86_ver_fail)"
 [ "$x86_patch_fail" = 1 ] || fail "x86_64 same-milestone patch lag with --fail-on-patch-lag must fail (got $x86_patch_fail)"
 [ "$x86_empty" = 2 ] || fail "empty x86_64.chromium must be exit 2 (got $x86_empty)"
+
+# CMUX-2529: 70-day CT log list expiry cliff & 2027 MTC milestone tracking.
+printf '{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"2026-12-06","x86_64":{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"2026-12-06"}}' > "$work/m159-fresh.json"
+printf '{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"2026-09-20"}' > "$work/m159-ct-expired.json"
+printf '{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"2026-12-06","x86_64":{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"2026-09-20"}}' > "$work/m159-x86-ct-expired.json"
+printf '{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"not-a-date"}' > "$work/m159-bad-date.json"
+
+fresh_out="$(python3 "$check" --manifest "$work/m159-fresh.json" --stable 159.0.8154.59 --today 2027-02-13)"
+echo "$fresh_out" | grep -q "CT log list age: 69 day(s)" || fail "69-day build must report age (got: $fresh_out)"
+echo "$fresh_out" | grep -q "MTC) readiness: on-track" || fail "M159 must report MTC on-track (got: $fresh_out)"
+
+set +e
+python3 "$check" --manifest "$work/m159-fresh.json" --stable 159.0.8154.59 --today 2027-02-14 >/dev/null 2>&1; ct_70=$?
+python3 "$check" --manifest "$work/m159-ct-expired.json" --stable 159.0.8154.59 --today 2026-12-06 >/dev/null 2>&1; ct_old=$?
+python3 "$check" --manifest "$work/m159-x86-ct-expired.json" --stable 159.0.8154.59 --today 2026-12-06 >/dev/null 2>&1; ct_x86=$?
+python3 "$check" --manifest "$work/m159-bad-date.json" --stable 159.0.8154.59 --today 2026-12-06 >/dev/null 2>&1; ct_bad=$?
+set -e
+[ "$ct_70" = 1 ] || fail "exact 70-day CT log list cliff must fail (got $ct_70)"
+[ "$ct_old" = 1 ] || fail "expired arm64 CT log list must fail (got $ct_old)"
+[ "$ct_x86" = 1 ] || fail "expired x86_64 CT log list must fail (got $ct_x86)"
+[ "$ct_bad" = 2 ] || fail "invalid built_at date must exit 2 (got $ct_bad)"
+
+# Timezone offset UTC normalization, ct_log_list_timestamp precedence, empty string, future date, missing timestamp.
+printf '{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","ct_log_list_timestamp":"2026-12-05t23:30:00-08:00","built_at":"2026-01-01"}' > "$work/m159-tz.json"
+printf '{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","ct_log_list_timestamp":"","built_at":"2026-12-06"}' > "$work/m159-empty-ts.json"
+printf '{"version":"cef-159.0.0-cmux.1","chromium":"159.0.8154.59","built_at":"2027-12-06"}' > "$work/m159-future.json"
+printf '{"version":"cef-158.0.0-cmux.62","chromium":"158.0.8127.89","x86_64":{"version":"cef-158.0.0-cmux.62","chromium":"158.0.8127.89"}}' > "$work/m158-mtc.json"
+
+tz_out="$(python3 "$check" --manifest "$work/m159-tz.json" --stable 159.0.8154.59 --today 2026-12-06)"
+echo "$tz_out" | grep -q "CT log list age: 0 day(s) (built_at=2026-12-06" || fail "UTC conversion failed (got: $tz_out)"
+mtc_behind="$(python3 "$check" --manifest "$work/m158-mtc.json" --stable 159.0.8154.59 --today 2026-12-06)"
+echo "$mtc_behind" | grep -q "behind MTC tracking floor M159" || fail "MTC behind floor not reported (got: $mtc_behind)"
+
+set +e
+python3 "$check" --manifest "$work/m159-empty-ts.json" --stable 159.0.8154.59 --today 2026-12-06 >/dev/null 2>&1; ct_empty=$?
+python3 "$check" --manifest "$work/m159-future.json" --stable 159.0.8154.59 --today 2026-12-06 >/dev/null 2>&1; ct_future=$?
+python3 "$check" --manifest "$work/m158-mtc.json" --stable 159.0.8154.59 --require-ct-timestamp >/dev/null 2>&1; ct_req=$?
+python3 "$check" --manifest "$work/m159-fresh.json" --stable 159.0.8154.59 --max-ct-age-days 0 >/dev/null 2>&1; ct_zero=$?
+set -e
+[ "$ct_empty" = 2 ] || fail "empty ct_log_list_timestamp must exit 2 (got $ct_empty)"
+[ "$ct_future" = 1 ] || fail "future built_at must fail with exit 1 (got $ct_future)"
+[ "$ct_req" = 1 ] || fail "--require-ct-timestamp with missing built_at must fail (got $ct_req)"
+[ "$ct_zero" = 2 ] || fail "--max-ct-age-days 0 must exit 2 (got $ct_zero)"
 echo "chromium-currency: ok"
