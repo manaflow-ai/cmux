@@ -1,0 +1,10 @@
+/* Links in chat replies show the pointing hand (Lucas, 2026-12-05): a web link, a GitHub
+   reference, a cmux:// link, an image link, a session link, a "Needs you" link and a file chip
+   that opens. They are links in the agent's text, not app controls, so they are the exception to
+   desktop.css's arrow (scripts/cmux-next/pointer-cursor-allowlist.txt). Their icon and label take
+   the hand by inheritance. A chip with no click (.is-elsewhere, a <span>), the hover card's
+   buttons and the app's own rows and buttons keep the arrow. :is() takes its most specific
+   argument (0,3,1), so this beats `.cv-chip`'s arrow (chips.css) and the shared `:link` rule. */
+:is(a[href].cv-link, button.cv-link:enabled, button.cv-chip.is-path:enabled) {
+  cursor: pointer;
+}
