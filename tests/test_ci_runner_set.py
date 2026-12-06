@@ -82,6 +82,9 @@ class RunnerSetTests(unittest.TestCase):
             # #70563 moved this Python-only rollup to the owned lane-host pool (a pool runner takes the label
             # once it has queued a while): docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md.
             ("ci-guards.yml", "guard-status"): "|| 'cmux-lane-host-linux' }}",
+            # Leo, 2026-12-05: "never accept these waits at face value": ci-status waited an hour on cmux-linux behind heavy jobs.
+            ("ci.yml", "ci-status"): "|| 'cmux-lane-host-linux' }}",
+            ("ci-macos.yml", "macos-status"): "|| 'cmux-lane-host-linux' }}",
         }
         for (workflow, name), tail in cases.items():
             with self.subTest(job=f"{workflow}#{name}"):
