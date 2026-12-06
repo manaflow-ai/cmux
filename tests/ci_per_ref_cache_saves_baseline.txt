@@ -20,7 +20,6 @@ nightly.yml: build-nightly-app: Save Xcode compilation cache
 nightly.yml: build-nightly-app: Save the OptChat Chief cache
 nightly.yml: build-nightly-ghostty-cli-helper: Cache Zig packages
 nightly.yml: build-nightly-ghostty-cli-helper: Cache the Ghostty CLI helper
-nightly.yml: nightly-next-one: Cache Zig packages
 nightly.yml: nightly-next-one: Cache the Ghostty CLI helper
 nightly.yml: nightly-next-one: Save the OptChat Chief cache
 nightly-compilation-cache.yml: refresh-compilation-cache: Save Swift packages

@@ -66,10 +66,17 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     var columnCap: CGFloat? {
         didSet { if columnCap != oldValue { invalidateLayout() } }
     }
+    /// The screen's side safe-area insets over the transcript (physical left and right: iPhone
+    /// Duo's vertical bar on one side, 0 on other iPhones): the column keeps between them, each
+    /// side its own; the collection view (and its background) still spans the screen.
+    var sideInsets = UIEdgeInsets.zero {
+        didSet { if sideInsets != oldValue { invalidateLayout() } }
+    }
     /// The column's width in a collection view `boundsWidth` wide.
     func columnWidth(in boundsWidth: CGFloat) -> CGFloat {
-        guard let columnCap else { return boundsWidth }
-        return min(boundsWidth, columnCap + 40)
+        let band = max(0, boundsWidth - sideInsets.left - sideInsets.right)
+        guard let columnCap else { return band }
+        return min(band, columnCap + 40)
     }
     /// The column's width now (rows lay out at it less their margins).
     var columnWidth: CGFloat { columnWidth(in: collectionView?.bounds.width ?? 0) }
@@ -344,8 +351,9 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
 
     private func attributes(_ row: Int) -> UICollectionViewLayoutAttributes {
         let attributes = ChatRowAttributes(forCellWith: IndexPath(item: row, section: 0))
-        // A capped column sits in the middle of a wider screen.
-        attributes.frame = CGRect(x: ((boundsWidth - width) / 2).rounded(), y: tops[row], width: width, height: heights[row])
+        // A capped column sits in the middle of a wider screen (between its side insets).
+        let band = max(0, boundsWidth - sideInsets.left - sideInsets.right)
+        attributes.frame = CGRect(x: sideInsets.left + ((band - width) / 2).rounded(), y: tops[row], width: width, height: heights[row])
         attributes.held = holdsHeights
         return attributes
     }
@@ -1081,6 +1089,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// view's `layoutSubviews`, where a snapshot apply would re-enter its layout.
     func boundsMayHaveChanged() {
         environmentChanged()
+    }
+
+    /// The screen's side insets over the transcript (`ChatTranscriptLayout.sideInsets`, left and
+    /// right only): a new band lays the rows out again at its width, as a new screen width does.
+    func setSideInsets(left: CGFloat, right: CGFloat) {
+        let insets = UIEdgeInsets(top: 0, left: left, bottom: 0, right: right)
+        guard layout.sideInsets != insets else { return }
+        let width = layout.columnWidth
+        layout.sideInsets = insets
+        if layout.columnWidth != width { environmentChanged() }
     }
 
     /// Text and Width's width: the column's cap (nil: the whole screen).

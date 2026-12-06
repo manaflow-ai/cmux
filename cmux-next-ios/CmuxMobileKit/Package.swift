@@ -104,10 +104,11 @@ let package = Package(
             // CFNetwork: the system's proxy settings and PAC (cmux-mobile-link egress/apple.rs).
             linkerSettings: [.linkedFramework("Security"), .linkedFramework("SystemConfiguration"), .linkedFramework("CFNetwork")]
         ),
+        // Resources: the link errors' standalone lines (LinkError.displayLine) in every locale.
         .target(name: "CmuxMobileTransport", dependencies: [
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"),
-        ]),
+        ], resources: [.process("Resources")]),
         // Markdown: native block renderer for transcripts, WKWebView renderer (pooled) for the Feed and math.
         .target(name: "CmuxMobileMarkdown", dependencies: ["CmuxMobileDesign", "CmuxMobileModel"], resources: [.copy("Resources/web")]),
         // Diff model (line + word diff, unified parser) and the GitHub-mobile-style viewer.
@@ -316,7 +317,7 @@ let package = Package(
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
         ]),
         .testTarget(name: "CmuxMobileScreenSharingTests", dependencies: [
-            "CmuxMobileScreenSharing",
+            "CmuxMobileScreenSharing", "CmuxMobileDesign",
             .product(name: "CmuxDeviceHub", package: "CmuxDeviceHub"),
             .product(name: "CmuxScreenKit", package: "CmuxScreenKit", condition: .when(platforms: [.iOS])),
             // The tip CmuxScreenKit is a C ABI over Rust whose symbols ship in the link FFI.
@@ -363,6 +364,8 @@ let package = Package(
         .testTarget(name: "CmuxMobileOnboardingTests", dependencies: ["CmuxMobileOnboarding", "CmuxMobileDesign"]),
         .testTarget(name: "CmuxMobileChiefTests", dependencies: [
             "CmuxMobileChief", "CmuxMobileTransport", "CmuxMobileModel", "CmuxMobileAgentChat",
+            // HomePullToastTests: the pull's wheel (`ListPullToRefresh`) beside Home's toast.
+            "CmuxMobileDesign",
             // ChiefSendLinkDropTests: the send outbox's Rust core, linked on iOS only.
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxChiefList", package: "CmuxChiefList"),
