@@ -40,8 +40,6 @@ GATED = {
     "cloud-fork-placement.yml": ["measure"],
     "tailnet-stable-node-move.yml": ["move"],
     "repro-capsule-journey.yml": ["replay"],
-    "cloud-chief-start.yml": ["check"],
-    "cloud-chief-turn-proof.yml": ["proof"],
     "runnable-link.yml": ["measure"],
     "vm-hassle.yml": ["hassle"],
     "zero-to-going.yml": ["measure"],

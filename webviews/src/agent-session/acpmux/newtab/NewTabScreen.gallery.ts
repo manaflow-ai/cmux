@@ -924,7 +924,7 @@ export default agentPaneEntry({
           throw new Error("the New Tab + offers Search files, which it cannot run");
       },
     },
-    // Leo, 2026-10-31: "our + button is ass" / "inside chat and in the composer it's ass". New Tab's
+    // Leo, 2026-10-31: "our + button is bad" / "inside chat and in the composer it's bad". New Tab's
     // + is the chat composer's (ComposerPlusMenu): it opens over the project and machine pills above
     // the box, and its glass hides them (it draws outside the box's backdrop root).
     "attachment-menu-pills": {

@@ -121,7 +121,7 @@ async fn pool_evict_harness_drops_only_that_harness_and_blocks_in_flight_starts(
         answer: crate::agent_tools::CodexAnswer::default(),
     };
     assert!(
-        !hub.pool_want_checked(Role::Hinted, stale_spec, Some(claude_epoch_before)).await,
+        !hub.pool_want_checked(Role::Hinted, stale_spec, Some(claude_epoch_before), false).await,
         "stale prewarm must be dropped instead of re-warming an evicted harness"
     );
     let after: Vec<String> =

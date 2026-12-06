@@ -212,6 +212,36 @@ class PickTests(unittest.TestCase):
         self.assertEqual((host, pin), ("cmux15", LABEL_ONLY), why)
 
 
+class SignerOrderTests(unittest.TestCase):
+    """SIGNER_ORDER: the repository variable NIGHTLY_NEXT_SIGNER_ORDER puts the fastest signer first."""
+
+    def test_the_variable_s_hosts_go_first_then_the_rest(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        self.assertEqual(pick_mod.host_order(second), (second, first))
+        self.assertEqual(pick_mod.host_order(f" {second} , {first} "), (second, first))
+        self.assertEqual(pick_mod.host_order("other-mac"), ("other-mac", first, second))
+
+    def test_unset_or_malformed_keeps_hosts_as_written(self):
+        for raw in (None, "", " , ", "Bad Name", "a;b", "-x"):
+            with self.subTest(raw=raw):
+                self.assertEqual(pick_mod.host_order(raw), pick_mod.DEFAULT_HOSTS)
+
+    def test_the_pick_follows_the_order(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order(second)):
+            host, pin, why = pick_mod.pick(fleet(), [])
+            self.assertEqual(host, second, why)
+            self.assertEqual(json.loads(pin)[0], SIGNER)
+            # the order's first host building: the next free signer takes it, as before
+            runners = fleet(**{f"{second}_glaeda": runner(f"{second}-glaeda", busy=True)})
+            host, _, why = pick_mod.pick(runners, [one("in_progress", f"{second}-glaeda")])
+            self.assertEqual(host, first, why)
+
+    def test_the_workflow_passes_the_variable_to_the_pick(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("NIGHTLY_NEXT_SIGNER_ORDER: ${{ vars.NIGHTLY_NEXT_SIGNER_ORDER }}", text)
+
+
 class EvaluateTests(unittest.TestCase):
     def test_reads_one_listing_and_each_open_loop_run_s_jobs(self):
         runs = [loop_run(1), loop_run(2, event="workflow_dispatch", title="Retry nightly-next (1 of 2)"),

@@ -196,3 +196,20 @@ fn global_scan_keeps_multiple_sessions_before_move_switches() {
     assert_eq!(global.machine.as_deref(), Some("auto"));
     assert_eq!(command, vec!["agent", "move", "first", "second", "--interrupt"]);
 }
+
+#[test]
+fn via_is_read_and_never_reaches_acpmux() {
+    let request =
+        request(&["move", "chat", "--via", "handoff", "--to", "gcp-3", "--dry-run"]).unwrap();
+    assert_eq!(request.options, strings(&["--via", "handoff", "--dry-run"]));
+    assert_eq!(
+        acpmux_words(request),
+        strings(&["session", "move", "chat", "--machine", "gcp-3", "--dry-run", "--json"])
+    );
+    let inline = request_of_via(&["move", "chat", "--via=app", "--to", "cloud"]);
+    assert_eq!(handoff::via_of(&inline).unwrap(), handoff::Via::App);
+}
+
+fn request_of_via(words: &[&str]) -> Vec<String> {
+    request(words).unwrap().options
+}

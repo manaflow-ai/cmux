@@ -4,7 +4,7 @@
     hot-verify.py plan --source dir:PATH|pr:N|sha:SHA [--repo CMUX_CLONE] [--app APP | --base COMMIT] [--json]
     hot-verify.py look --source dir:PATH|pr:N|sha:SHA --app APP --out DIR [--repo CMUX_CLONE] [--side NAME]
                        [--kit DIR] [--state STEPS.json] [--no-video] [--watch] [--pr N --record [--no-post]]
-                       [--head-app APP] [--readback]
+                       [--head-app APP | --prebuilt-fleet-app APP] [--readback]
     hot-verify.py run --source dir:PATH|pr:N|sha:SHA --app APP --side NAME [--repo CMUX_CLONE] [--label TEXT]
     hot-verify.py extract --side NAME [--out FILE.patch]
     hot-verify.py stop --side NAME [--remove]
@@ -43,6 +43,10 @@ default hot-verify, under $CMUX_SIDE_ROOT), and writes into --out:
                                       --no-video: with --kit, CuaDriver's recording of the display (its
                                       Screen Recording grant) cut to the window (ffmpeg, else AVFoundation);
                                       else media/record-window.swift
+  flow/before.mp4, flow/after.mp4     with --kit and no --state, when the change touches a look-flows/*.json flow's
+  flow/before.gif, flow/after.gif     paths (look_flow.py): the flow's steps on NIGHTLY's copy and on the copy with the
+  flow/before-NAME.png, after-NAME.png  change in, each as window-cut video, a GIF and its shots; receipt.flow says
+                                      which flow, which paths matched, and what failed (receipt.errors too)
   steps.json, receipt.json
   proof-record.md                     with --pr N --record: the proof record posted on the PR (every after and
                                       step shot with its sha256 and its pixel diff against the before shot of
@@ -112,6 +116,7 @@ from xml.etree import ElementTree
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from state_wait import StateWaitTimeout, wait_stable, wait_until  # noqa: E402
+import look_flow  # noqa: E402
 import look_page_log  # noqa: E402
 import control_settings  # noqa: E402
 ROOT = HERE.parents[1]
@@ -778,7 +783,7 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
         # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
         # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
         out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
-               "layers": [], "needs_build": False, "build": {},
+               "layers": [], "needs_build": False, "build": {}, "changed": [],
                "notes": src["notes"] + ["the app already contains SHA"]}
         if src.get("pr"):
             out["pr"] = src["pr"]
@@ -832,7 +837,10 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     # The web checks' router decides the web layer too: a change it routes the webview suite on (land-judge's
     # webview_routes) is a change to what the web bundles show, wherever its path lies (the settings schema,
     # the model catalog, the acpmux protocol IR ...).
-    web += [path for path in webview_routed(rules, changed_paths(repo, fork, head)) if path not in web]
+    changed = changed_paths(repo, fork, head)
+    # The change's own paths, for the look's flow (look_flow.select): what the PR touches picks what the look drives.
+    out["changed"] = list(changed)
+    web += [path for path in webview_routed(rules, changed) if path not in web]
     helpers = left.pop(LEFT_HELPERS, [])
     for kind, paths in left.items():
         out["build"][REASONS.get(kind, kind)] = list(paths)
@@ -1400,9 +1408,11 @@ class Video:
     held the grant on the same minis. Without a kit (a person's Mac, whose terminal holds the grant),
     media/record-window.swift records the window alone (ScreenCaptureKit), remuxed to video.mp4."""
 
-    def __init__(self, out: Path, kit=None):
+    def __init__(self, out: Path, kit=None, stem: str = "video"):
         self.out = out
-        self.mov = out / ".video.mov"
+        self.stem = stem
+        self.clip = LOOK_CLIP if stem == "video" else f"{LOOK_CLIP}_{stem}"
+        self.mov = out / f".{stem}.mov"
         self.process = None
         self.kit = kit if kit is not None and hasattr(kit, "Recorder") else None
         self.recorder = self.kit.Recorder() if self.kit is not None else None
@@ -1421,7 +1431,7 @@ class Video:
         self.pid = pid
         if self.recorder is not None:
             try:
-                self.recorder.start(self.out, LOOK_CLIP)
+                self.recorder.start(self.out, self.clip)
             except (OSError, ValueError, RuntimeError) as error:
                 raise LookError(f"CuaDriver's recording did not start: {str(error)[:300]}") from error
             return self.recorder.process.pid
@@ -1463,7 +1473,7 @@ class Video:
         said = self.stop_process()
         if not self.mov.is_file() or self.mov.stat().st_size == 0:
             raise LookError(f"the window recording wrote nothing: {said}")
-        mp4 = self.out / "video.mp4"
+        mp4 = self.out / f"{self.stem}.mp4"
         ffmpeg = shutil.which("ffmpeg")
         tries = []
         if ffmpeg:
@@ -1497,7 +1507,7 @@ class Video:
             if capped is not None:
                 kit.MAX_CLIP_BYTES = capped
         clip = self.out / made["clip"]
-        mp4 = self.out / "video.mp4"
+        mp4 = self.out / f"{self.stem}.mp4"
         try:
             os.replace(clip, mp4)
             with contextlib.suppress(OSError):
@@ -1980,6 +1990,40 @@ def refresh_packages(tree: Path, before: str, head: str) -> None:
     shutil.rmtree(modules, ignore_errors=True)
 
 
+# How long `git ls-remote` may ask origin for its heads before the local refs answer instead: a loaded machine or
+# a slow link held `cmux app try` for GIT_SECONDS (600 s) on this one check.
+LS_REMOTE_SECONDS = 20
+
+
+def origin_heads(repo: Path, head: str, pr: int | None = None) -> list[str]:
+    """The commits origin's branches point at: `git ls-remote` within LS_REMOTE_SECONDS, else the local
+    `refs/remotes/origin/*`, plus a pull request's head when GitHub says it is on origin (not a fork)."""
+    try:
+        return git(repo, "ls-remote", "--heads", "origin", check=False, timeout=LS_REMOTE_SECONDS).split()
+    except subprocess.TimeoutExpired:
+        pass
+    tips = git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin", check=False).split()
+    if head not in tips and pr and shutil.which("gh"):
+        try:
+            done = subprocess.run(["gh", "pr", "view", str(pr), "--repo", "manaflow-ai/cmux", "--json",
+                                   "isCrossRepository,headRefOid"], capture_output=True, text=True,
+                                  timeout=LS_REMOTE_SECONDS)
+            view = json.loads(done.stdout) if done.returncode == 0 else {}
+            if view.get("isCrossRepository") is False and view.get("headRefOid") == head:
+                tips.append(head)
+        except (subprocess.TimeoutExpired, ValueError):
+            pass
+    return tips
+
+
+def inputs_script(tree: Path) -> Path:
+    """The web-bundle-key.py that names TREE's web inputs for its sparse patterns: this engine's own (the base
+    branch's, which resolves an import a sparse tree leaves off the disk), else the tree's. A head branched before
+    that fix named `web/services/upstreamError` with no .ts, so its look's tree had no such file (cmux#72893)."""
+    mine = HERE / "web-bundle-key.py"
+    return mine if mine.is_file() else tree / "scripts/cmux-next/web-bundle-key.py"
+
+
 def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None, state: dict | None = None) -> Path:
     """A sparse checkout of HEAD with its webviews and every input its bundles import. POOL (a side's): the tree
     there, moved to HEAD, unless STATE (the side's) says its dev server still serves from it (a run's kept one, a
@@ -2011,12 +2055,32 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
         git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
         git(tree, "checkout", "-q", head)
-    named = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
-                           capture_output=True, text=True, timeout=120).stdout.split()
+    done = subprocess.run([sys.executable, str(inputs_script(tree)), str(tree), "--inputs"],
+                          capture_output=True, text=True, timeout=120)
+    if done.returncode != 0:
+        raise LookError(f"web-bundle-key.py --inputs: {why_exited(done)}")
+    named = done.stdout.split()
     extra = [f"/{p.rstrip('/')}" for p in named if not p.startswith(":")]
     # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
     git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
+    missing_inputs(tree, named)
     return tree
+
+
+def missing_inputs(tree: Path, named: list[str]) -> None:
+    """A LookError when an input web-bundle-key.py names is on no disk path of TREE after its sparse patterns: the
+    head's dev server would draw Vite's "Failed to resolve import" overlay, and the look shot it as the after
+    (cmux#72893, 2026-12-02: `web/services/upstreamError` named without its .ts matched no file, and the PR's
+    before/after showed a build error instead of the change). Globs (":(glob)...") and paths git does not track at
+    HEAD (a path the key names that no commit has: nothing a sparse pattern could add) are skipped."""
+    off_disk = [p for p in (p.rstrip("/") for p in named if not p.startswith(":")) if not (tree / p).exists()]
+    if not off_disk:
+        return
+    tracked = git(tree, "ls-files", "--cached", "--", *off_disk, check=False).splitlines()
+    absent = [p for p in off_disk if any(t == p or t.startswith(p + "/") for t in tracked)]
+    if absent:
+        raise LookError(f"the look's web tree lacks {len(absent)} input(s) its webviews import "
+                        f"({', '.join(absent[:4])}): its dev server would show a build error, not the change")
 
 
 # Besides the bundles' inputs, what webviews/dev-server and vite.config.ts read at start: the markdown viewer's
@@ -2236,7 +2300,7 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         widen_sparse(tree)
     if tree is None:
         # A dev server runs the head's own code here: only a head on a branch of origin or already merged.
-        tips = git(repo, "ls-remote", "--heads", "origin", check=False).split()
+        tips = origin_heads(repo, head, planned.get("pr"))
         merged = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", head, base_tip(repo)],
                                 capture_output=True).returncode == 0
         if head not in tips and not merged:
@@ -2355,17 +2419,19 @@ RESTART_ACPMUX = ("--restart-acpmux",)
 
 
 def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
-               given: Path | None = None, head_binary: Path | None = None) -> dict:
+               given: Path | None = None, head_binary: Path | None = None,
+               restart_acpmux: bool = True) -> dict:
     """The change's daemon into the copy (hot-apply.py apply --branch --parts rust): the published build of the
     head's cmux-tui tree, else a local cargo build of a dir: source. A plan with daemon_from (the change applied
     onto the app's commit) takes that commit's published build, else GIVEN (look --rust-binary), never the
     head's: the head's daemon is the skew the plan stepped around. HEAD_BINARY (look --rust-binary-head) is a cmux-tui
     the caller built from the head itself: it goes in only when the head's tree has no published build (a sha:
     source of a lane head, whose tree CI never publishes), the published build otherwise."""
+    restart = RESTART_ACPMUX if restart_acpmux else ()
     onto = planned.get("daemon_from")
     if onto:
         argv = [sys.executable, str(rules / "scripts/cmux-next/hot-apply.py"), "apply", onto, "--branch",
-                "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *RESTART_ACPMUX]
+                "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *restart]
         if given is None and not hot().published(planned["tree_key"]):
             raise LookError(f"the daemon of the change applied onto the app's commit ({onto[:12]}) is not "
                             "published: build that commit's cmux-tui and pass it as --rust-binary")
@@ -2375,7 +2441,7 @@ def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, sc
                else "published tree build of the change applied onto the app's commit")
         return run_hot_apply_rust(argv, side, how)
     argv = [sys.executable, str(rules / "scripts/cmux-next/hot-apply.py"), "apply", planned["head"], "--branch",
-            "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *RESTART_ACPMUX]
+            "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *restart]
     if given is not None:
         # The look's own plan has no daemon_from, so a binary built for one (the worker's plan) is not this change's
         # daemon: swapping it in would label another daemon as the head's.
@@ -2653,15 +2719,151 @@ def stop_video(video: Video, receipt: dict, side, phases) -> None:
     return None
 
 
+
+# ---------------------------------------------------------------- the look's flow (look-flows/NAME.json)
+
+
+def make_flow_gif(mp4: Path, gif: Path) -> str | None:
+    """GIF from MP4 within look_flow.GIF_MAX_BYTES: ffmpeg when it is here, else media/make-gif.swift (AVFoundation and
+    ImageIO, on every Mac: no display worker has ffmpeg). None when GIF was written; else why not."""
+    if shutil.which("ffmpeg"):
+        return look_flow.make_gif(mp4, gif)
+    why = "no GIF made"
+    for fps, width in ((look_flow.GIF_FPS, look_flow.GIF_WIDTH), (10, 560), (8, 440), (6, 320)):
+        try:
+            tool = swift_tool(HERE / "media/make-gif.swift")
+            done = subprocess.run([str(tool), str(mp4), str(gif), str(fps), str(width)], capture_output=True, text=True,
+                                  timeout=300)
+        except LookError as error:
+            return f"no ffmpeg, and {error}"
+        except (OSError, subprocess.SubprocessError) as error:
+            return f"make-gif: {error}"
+        if done.returncode != 0 or not gif.is_file() or gif.stat().st_size == 0:
+            why = why_failed(done.stderr or done.stdout, 200) or f"make-gif exited {done.returncode}"
+            continue
+        if gif.stat().st_size <= look_flow.GIF_MAX_BYTES:
+            return None
+        why = f"the GIF was {gif.stat().st_size >> 10} KiB at {width} px, over {look_flow.GIF_MAX_BYTES >> 10}"
+    gif.unlink(missing_ok=True)
+    return why
+
+
+def choose_flow(args, planned: dict, kit, scratch: Path):
+    """The look's flow and steps: (flow or None, steps, info), info being the receipt's `flow` record
+    {name, matched_paths, steps_source, gif, errors}. --state's steps win; else the flow whose paths match what the
+    change touches (look_flow.select); else the generic walk. A broken flow file, or a flow the capture kit's
+    validator refuses, is an error in the record (and the walk runs): never a quiet fallback."""
+    info = {"name": None, "matched_paths": [], "steps_source": "generic walk", "gif": False, "errors": []}
+    if args.state:
+        info["steps_source"] = "--state"
+        return None, load_steps(args.state, kit), info
+    try:
+        flows = look_flow.load_flows()
+    except look_flow.FlowError as error:
+        info["errors"].append(f"look-flows: {error}")
+        return None, load_steps(None, kit), info
+    flow, paths = look_flow.select(flows, list(planned.get("changed") or []))
+    if flow is None:
+        return None, load_steps(None, kit), info
+    steps = look_flow.materialize(flow["steps"], scratch / "look-fixture.png")
+    if kit is None:
+        needs = sorted({next((k for k in step if k not in ("name", "record")), "?") for step in steps}
+                       - set(STEP_KINDS))
+        if needs:
+            info["name"], info["matched_paths"] = flow["name"], paths
+            info["steps_source"] = (f"generic walk: flow {flow['name']} needs the capture kit for its "
+                                    f"{', '.join(needs)} steps")
+            return None, load_steps(None, kit), info
+    else:
+        try:
+            steps = kit.validate({"steps": steps, **({"engine": flow["engine"]} if flow.get("engine") else {})})
+        except (ValueError, KeyError, TypeError) as error:
+            info["name"], info["matched_paths"] = flow["name"], paths
+            info["errors"].append(f"flow {flow['name']}: the capture kit refused its steps: {str(error)[:300]}")
+            return None, load_steps(None, kit), info
+    look_flow.fixture_png(scratch / "look-fixture.png")
+    info.update(name=flow["name"], matched_paths=paths, steps_source=f"look-flows/{flow['name']}.json")
+    return flow, steps, info
+
+
+def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> list[dict]:
+    """The flow's STEPS once on the copy (STAGE "before" or "after"), recorded as out/flow/STAGE.mp4 (the copy's window)
+    and STAGE.gif, its shots as out/flow/STAGE-NAME.png, then the flow's cleanup steps (the copy as the next pass
+    needs it). Returns the steps' results; what went wrong goes in info["errors"]."""
+    out, kit, pid = ctx["out"], ctx["kit"], ctx["pid"]
+    work = ctx["scratch"] / f"flow-{stage}"
+    folder = out / "flow"
+    folder.mkdir(parents=True, exist_ok=True)
+    video = None
+    if not ctx["no_video"]:
+        video = Video(folder, kit, stage)
+        try:
+            video.start(pid)
+        except LookError as error:
+            info["errors"].append(f"flow {stage} video: {error}")
+            video = None
+    results: list[dict] = []
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+        results = run_kit_steps(kit, steps, pid, ctx["sock"], ctx["app"], work, env=ctx["env"],
+                                prepared=ctx["prepared"])
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        info["errors"].append(f"flow {stage} steps: {type(error).__name__}: {str(error)[:300]}")
+    finally:
+        mp4 = None
+        if video is not None:
+            try:
+                mp4 = video.stop()
+            except LookError as error:
+                info["errors"].append(f"flow {stage} video: {error}")
+            if video.running:
+                video.abandon()
+            info.setdefault("video", {})[stage] = video.facts
+            if mp4 is not None and not video.facts.get("window"):
+                # A clip that is still the whole display shows what else runs on that Mac: never shipped.
+                mp4.unlink(missing_ok=True)
+                mp4 = None
+                info["errors"].append(f"flow {stage} video: withheld, it is not the copy's window alone "
+                                      f"({video.facts.get('display', 'unknown')})")
+        if mp4 is not None:
+            why = make_flow_gif(mp4, folder / f"{stage}.gif")
+            if why is not None:
+                info["errors"].append(f"flow {stage} gif: {why}")
+            else:
+                info["gif"] = True
+        elif video is None and ctx["no_video"]:
+            info["errors"].append(f"flow {stage}: no video and no GIF (--no-video)")
+    for index, entry in enumerate(results):
+        if entry.get("ok") is False:
+            info["errors"].append(f"flow {stage} step {index} ({entry.get('name')}): "
+                                  f"{str(entry.get('answer') or 'failed')[:200]}")
+    if len(results) < len(steps):
+        info["errors"].append(f"flow {stage}: {len(results)} of {len(steps)} steps ran")
+    shots = work / "steps"
+    for png in sorted(shots.glob("*.png")) if shots.is_dir() else []:
+        os.replace(png, folder / f"{stage}-{png.name}")
+    for entry in results:
+        if entry.get("shot"):
+            entry["shot"] = f"flow/{stage}-{Path(entry['shot']).name}"
+    if flow.get("cleanup"):
+        try:
+            run_kit_steps(kit, kit.validate({"steps": flow["cleanup"]}), pid, ctx["sock"], ctx["app"],
+                          work / "cleanup", env=ctx["env"], prepared=ctx["prepared"])
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            info["errors"].append(f"flow {stage} cleanup: {str(error)[:300]}")
+    return results
+
+
 def look(args, repo, planned, side, the_app, out, receipt, phases, began, built: bool = False) -> int:
     kit = load_kit(args.kit)
-    steps = load_steps(args.state, kit)
+    scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
+    flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
+    receipt["flow"] = flow_info
     engine = steps_engine(args.state)
     receipt["app"]["engine"] = engine
     shoot = Shooter(kit)
     rules = rules_for(repo)
     src_tree = resolve_tree(planned, args.source)
-    scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     video = None
     prepared = None
     step_env = None
@@ -2711,6 +2913,11 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             built_app = real_app(args.head_app)
             if built_app is None:
                 raise LookError(f"--head-app {args.head_app} is not an app")
+        elif built and getattr(args, "prebuilt_fleet_app", None):
+            # A caller (cmuxterm-hq's hot-verify kit) built the head's fleet app already, outside its cache lock.
+            built_app = real_app(args.prebuilt_fleet_app)
+            if built_app is None:
+                raise LookError(f"--prebuilt-fleet-app {args.prebuilt_fleet_app} is not an app")
         elif built:
             # First, so a build that fails or times out costs no copy and no shots.
             with phases("app-build"):
@@ -2724,6 +2931,14 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0)
                 shoot(pid, out / "before" / f"{mode}.png")
                 repaint.saw(out / "before" / f"{mode}.png")
+        def flow_ctx() -> dict:
+            return {"out": out, "kit": kit, "pid": pid, "sock": sock, "app": side.app(), "env": step_env,
+                    "prepared": prepared, "scratch": scratch, "no_video": args.no_video}
+
+        if flow is not None:
+            # The flow's steps on the NIGHTLY copy, before the change goes in: the motion the change moves from.
+            with phases("flow-before"):
+                flow_pass("before", flow, steps, flow_info, flow_ctx())
         def start_video():
             with phases("video"):
                 started = Video(out, kit)
@@ -2774,14 +2989,18 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                     pushed = commit_time(repo, planned["head"])
                     if pushed is not None:
                         receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
-        if video is not None and video.recorder is not None and any("recording" in s for s in steps):
+        if video is not None and video.recorder is not None and (flow is not None
+                                                                 or any("recording" in s for s in steps)):
             # The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
             # video ends here, with the change in and the after shots, and the clips show the steps.
             video = stop_video(video, receipt, side, phases)
         with phases("steps"):
-            receipt["steps"] = (run_kit_steps(kit, steps, pid, sock, side.app(), out,
-                                              env=step_env, prepared=prepared) if kit is not None
-                                else run_steps(steps, pid, sock, side.app(), out, shoot))
+            if flow is not None:
+                receipt["steps"] = flow_pass("after", flow, steps, flow_info, flow_ctx())
+            else:
+                receipt["steps"] = (run_kit_steps(kit, steps, pid, sock, side.app(), out,
+                                                  env=step_env, prepared=prepared) if kit is not None
+                                    else run_steps(steps, pid, sock, side.app(), out, shoot))
         if video is not None:
             video = stop_video(video, receipt, side, phases)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
@@ -2810,6 +3029,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             shutil.rmtree(scratch, ignore_errors=True)
         else:
             log(f"watching: {side.name} keeps running; hot-verify.py stop --side {side.name} ends it")
+    if flow is not None and "steps" not in receipt:
+        flow_info["errors"].append(f"flow {flow['name']}: its steps never ran on the copy with the change in")
+    receipt["errors"] += [f"flow: {error}" for error in flow_info["errors"]]
     looked = all((out / "after" / f"{mode}.png").is_file() for mode in ("light", "dark")) and "applied" in receipt
     return finish(out, receipt, phases, began, EXIT_LOOKED if looked else EXIT_FAILED)
 
@@ -3432,19 +3654,28 @@ def command_run(args) -> int:
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
                           try_app=app_info(the_app) if built_app is None else {"built": planned["head"]},
                           try_label=label, try_layers=layers)
-            launched = side.run("launch", timeout=launch_seconds())
-            found = re.search(r"pid (\d+)", launched)
-            if not found:
-                raise LookError(f"side-instance.sh launch said no pid: {launched[-200:]}")
-            pid = int(found.group(1))
-            named = side.socket()
-            sock = copy_socket(side, pid, named)
-        result.update(copy=str(side.app()), socket=sock, pid=pid)
         try:
-            handed = time.monotonic()
+            handed = None
+            # Swap Rust into the stopped copy before launch: the app boots cmux-tui and acpmux
+            # directly on the new build with no post-launch handoff, acpmux restart race, or SSH
+            # outside_login_session() skip leaving acpmux on the old build.
+            if built_app is None and "rust" in planned["layers"]:
+                handed = time.monotonic()
+                with phases("apply"):
+                    result["applied"]["rust"] = apply_rust(rules, planned, src_tree, side, scratch,
+                                                           restart_acpmux=False)
+            with phases("side"):
+                launched = side.run("launch", timeout=launch_seconds())
+                found = re.search(r"pid (\d+)", launched)
+                if not found:
+                    raise LookError(f"side-instance.sh launch said no pid: {launched[-200:]}")
+                pid = int(found.group(1))
+                named = side.socket()
+                sock = copy_socket(side, pid, named)
+            result.update(copy=str(side.app()), socket=sock, pid=pid)
+            if handed is None:
+                handed = time.monotonic()
             with phases("apply"):
-                if built_app is None and "rust" in planned["layers"]:
-                    result["applied"]["rust"] = apply_rust(rules, planned, src_tree, side, scratch)
                 if built_app is None and "web" in planned["layers"]:
                     kept = side.state().get("web_applied") if result.get("copy_reused") else None
                     result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,
@@ -3530,6 +3761,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--head-app", help="the head's Swift swapped into a copy of --app (scripts/measure/"
                    "ui-proof-look.sh): the look's after copy for a plan whose build only a swap needs, instead of "
                    "a fleet app build")
+    p.add_argument("--prebuilt-fleet-app", help="the head's fleet app a caller built (build_swift_app's result) "
+                   "before this look: used as the after app for a Swift-only plan instead of building one here")
     p.set_defaults(func=command_look_recorded)
     p = sub.add_parser("run")
     p.add_argument("--source", required=True)

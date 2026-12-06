@@ -21,6 +21,6 @@ extension AppServices: BrowserDRMFallbackHost {
     func drmWebKitPage(id: BrowserTabID, profile: BrowserProfileID, url: URL, zoom: Double) -> any BrowserTab { cache.webKit.makeWebKitTab(id: id, profile: profile, initialURL: url, zoom: zoom) }
     func drmShows(_ page: any BrowserTab, in key: String) -> Bool { cache.existingBrowser(key)?.tab === page }
     func drmSwap(_ key: String, to page: any BrowserTab) { cache.swapPage(key, with: page) }
-    func drmNotice(_ notice: String, in key: String) { cache.existingBrowser(key)?.state.showNotice(notice) }
-    func drmReopen(_ key: String, url: URL, background: Bool, notice: String) { cache.pageRequests.reopenInWebKit(key, url: url, background: background, notice: notice) }
+    func drmNotice(_ notice: BrowserProtectedMedia.Notice, in key: String) { cache.existingBrowser(key)?.state.showNotice(notice.text, action: notice.settingsTitle.map { title -> (title: String, run: () -> Void) in (title: title, run: { [weak self] () -> Void in _ = try? self?.settingsWindow.show(section: nil, setting: BrowserSiteEngines.learnedPath.joined(separator: ".")) }) }) } // the learned note's button: Settings at the learned sites row
+    func drmReopen(_ key: String, url: URL, background: Bool, notice: BrowserProtectedMedia.Notice) { cache.pageRequests.reopenInWebKit(key, url: url, background: background, notice: notice.text) }
 }

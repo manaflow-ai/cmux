@@ -892,13 +892,24 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn("caller", row["log"])
         self.assertNotIn(VM, json.dumps(row))
 
-    def test_a_behind_ledger_wake_keeps_how_long_it_was_paused(self):
-        # cmux-platform CloudDO reconcileWokenPaused: how soon after its pause an inbound wake landed tells a client's
-        # redial (seconds) from a person's return (hours), the census's inbound_soon share.
-        row = logs.line(event({"msg": "cloud.machine.woken_behind_ledger", "team": TEAM, "machine": VM,
-                               "paused_for_ms": 4200}))
-        self.assertEqual(row["log"]["paused_for_ms"], 4200)
-        self.assertNotIn(VM, json.dumps(row))
+    def test_a_behind_ledger_wake_keeps_pause_and_hold_timing(self):
+        for extra, expected in (
+            ({}, {}),
+            ({"quick_wakes": 1, "held_ms": 0}, {"quick_wakes": 1, "held_ms": 0}),
+            ({"quick_wakes": 6, "held_ms": 900000}, {"quick_wakes": 6, "held_ms": 900000}),
+            ({"quick_wakes": True, "held_ms": "900000"}, {}),
+        ):
+            with self.subTest(extra=extra):
+                row = logs.line(event({"msg": "cloud.machine.woken_behind_ledger", "team": TEAM, "machine": VM,
+                                       "paused_for_ms": 4200, **extra}))
+                self.assertEqual(row["log"], {"msg": "cloud.machine.woken_behind_ledger",
+                                              "team": logs.base.tag(TEAM), "machine": logs.base.tag(VM),
+                                              "paused_for_ms": 4200, **expected})
+                for identifier in (TEAM, VM):
+                    self.assertNotIn(identifier, json.dumps(row))
+
+        row = logs.line(event({"msg": "cloud.machine.person_pause_rewoken", "quick_wakes": 6, "held_ms": 900000}))
+        self.assertEqual(row["log"], {"msg": "cloud.machine.person_pause_rewoken"})
 
     def test_a_work_machine_line_keeps_its_size_policy_and_why(self):
         # RFD agent-work-placement (cmux-platform#2099 start size, #2108 turn_end pause): worker-log-read.yml gets 403
@@ -1563,7 +1574,7 @@ class CountTests(unittest.TestCase):
             self.assertNotIn(secret, text)
 
     def test_count_splits_carrier_and_reaper_deletes_by_owner_kind_with_no_ids(self):
-        # Leo, 2026-11-29: "damn we cant be having machines vanish esp from users..."; reapOne's machine.reaped and the
+        # Leo, 2026-11-29: "we cant be having machines vanish esp from users..."; reapOne's machine.reaped and the
         # carrier's delete lines carry owner_kind too (cmux-platform lane/reap-carrier-owner-kind).
         def line(msg, kind, machine, site=None):
             return event({"msg": msg, "team": TEAM, "machine": machine, "expiresAt": 1,

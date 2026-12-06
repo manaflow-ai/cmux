@@ -199,3 +199,64 @@ fn a_resume_on_a_restored_prompt_erases_the_line_first() {
     rebuilt.vt_write(b"\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
     assert_eq!(prefill.input(&mut rebuilt, true).as_deref(), Some("claude --resume a\r"));
 }
+
+/// agy resumes as `agy --conversation <id>` with its flags; a conversation
+/// whose model is known resumes on it, in place of any `--model`/`--effort`
+/// it started with (a1420, 2026-12-02).
+#[test]
+fn an_agy_session_resumes_its_conversation_on_its_own_model() {
+    let id = "a12907f0-4506-48bd-abec-f72c05ac2b51";
+    assert_eq!(
+        resume_command("antigravity", id, None).as_deref(),
+        Some(format!("agy --conversation {id}").as_str())
+    );
+    let launch = AgentLaunch {
+        args: strings(&["--model", "Claude Opus 5.5 (Medium)", "--effort=low", "--sandbox"]),
+        env: vec![],
+        wrapper: vec![],
+    };
+    assert_eq!(
+        resume_command("antigravity", id, Some(&launch)).as_deref(),
+        Some(
+            format!(
+                "agy --conversation {id} --model 'Claude Opus 5.5 (Medium)' --effort=low --sandbox"
+            )
+            .as_str()
+        ),
+        "without a known model the flags it started with stay"
+    );
+}
+
+#[test]
+fn an_agy_model_from_its_conversation_replaces_the_started_model_and_effort() {
+    let launch = AgentLaunch {
+        args: strings(&[
+            "--model",
+            "Claude Opus 5.5 (Medium)",
+            "--dangerously-skip-permissions",
+            "--effort=low",
+            "--effort",
+            "max",
+            "--sandbox",
+        ]),
+        env: vec![],
+        wrapper: strings(&["sr2"]),
+    };
+    assert_eq!(
+        resume_command_on("antigravity", "c1", Some(&launch), Some("Gemini 4 Neon (High)"))
+            .as_deref(),
+        Some(
+            "sr2 agy --conversation c1 --model 'Gemini 4 Neon (High)' \
+             --dangerously-skip-permissions --sandbox"
+        )
+    );
+    assert_eq!(
+        resume_command_on("antigravity", "c1", None, Some("Gemini 4 Neon (High)")).as_deref(),
+        Some("agy --conversation c1 --model 'Gemini 4 Neon (High)'")
+    );
+    // The model never reaches another harness.
+    assert_eq!(
+        resume_command_on("claude", "c1", None, Some("Gemini 4 Neon (High)")).as_deref(),
+        Some("claude --resume c1")
+    );
+}

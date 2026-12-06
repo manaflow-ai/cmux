@@ -48,34 +48,23 @@ extension PaneCommitMotionTests {
         init(_ description: String) { self.description = description }
     }
 
-    /// Checks that `host`'s moving clip has a mask whose rounded part is its content area, rounded as its content rounds
-    /// it, at the clip's moving rect less the strip, at the start, each quarter and the end; that the strip's part is
-    /// the strip at the clip's moving width; and that each layer of the outline is that rounded area.
+    /// Checks that `host`'s moving clip rounds directly with `cornerRadius` + `.circular` + `masksToBounds` (zero
+    /// offscreen `CALayer.mask` pass) matching its content's radius, and that each outline layer tracks the clip's
+    /// moving rect less its strip at the start, each quarter and the end.
     static func expectRoundedMovingClip(of host: PaneHostView, _ name: String) throws {
         let content = try #require(host.content as? Commit.Chrome, "SETUP: \(name)'s content does not round itself")
         try #require(content.radius > 0.5, "SETUP: \(name)'s content rounds its area with \(content.radius)")
         let clip = try #require(host.clipView.layer)
-        try #require(clip.cornerRadius == 0, "SETUP: \(name)'s clip rounds itself: \(clip.cornerRadius)")
         let inner = Self.move(of: clip)
         #expect(inner.moves, "\(name)'s clip has no move: its content's edge is not its outline's")
-        let mask = try #require(clip.mask, "\(name)'s moving clip has no mask: its square corners cut the content past the outline's rounded corners")
-        let parts = (mask.sublayers ?? []).filter { !$0.isHidden }
-        let area = try #require(parts.first { $0.cornerRadius > 0 }, "no part of \(name)'s clip mask is rounded")
-        #expect(abs(area.cornerRadius - content.radius) < 0.01, "\(name)'s mask rounds with \(area.cornerRadius), its content with \(content.radius)")
-        let strip = parts.first { $0 !== area && abs($0.bounds.height - stripHeight) < 0.01 }
-        #expect(strip != nil, "\(name)'s clip mask has no square part for its strip: \(parts.map(\.frame))")
-        let rounded = Self.move(of: area), band = strip.map { Self.move(of: $0) }
+        #expect(clip.mask == nil, "\(name)'s moving clip must not install an offscreen CALayer.mask: \(String(describing: clip.mask))")
+        #expect(abs(clip.cornerRadius - content.radius) < 0.01, "\(name)'s clip rounds with \(clip.cornerRadius), its content with \(content.radius)")
+        #expect(clip.cornerCurve == .circular, "\(name)'s clip cornerCurve is \(clip.cornerCurve), expected .circular")
+        #expect(clip.masksToBounds, "\(name)'s moving clip does not mask to bounds")
         let outline = Self.outline(of: host).map { Self.move(of: $0) }
         for part in [0, 0.25, 0.5, 0.75, 1] as [CGFloat] {
             let cut = inner.rect(at: part)
-            let want = CGRect(x: 0, y: stripHeight, width: cut.size.width, height: cut.size.height - stripHeight)
-            let got = rounded.rect(at: part)
-            #expect(Commit.near(got, want), "at \(part) of the move \(name)'s rounded mask is \(got), not its clip's rect \(cut) less its strip: \(want)")
-            if let band {
-                let row = CGRect(x: 0, y: 0, width: cut.size.width, height: stripHeight)
-                #expect(Commit.near(band.rect(at: part), row), "at \(part) of the move \(name)'s strip in the mask is \(band.rect(at: part)), not \(row)")
-            }
-            let inHost = got.offsetBy(dx: cut.origin.x, dy: cut.origin.y)
+            let inHost = CGRect(x: cut.origin.x, y: cut.origin.y + stripHeight, width: cut.size.width, height: cut.size.height - stripHeight)
             for (index, ring) in outline.enumerated() {
                 #expect(Commit.near(ring.rect(at: part), inHost),
                         "at \(part) of the move \(name)'s outline layer \(index) is \(ring.rect(at: part)), its rounded content edge \(inHost)")
@@ -94,6 +83,7 @@ extension PaneCommitMotionTests {
         try Self.expectRoundedMovingClip(of: host, name)
         _ = Self.toTheEnd(harness, screen)
         let clip = try #require(host.clipView.layer)
+        #expect(clip.cornerRadius == 0, "the motion ended and \(name)'s clip still rounds directly: \(clip.cornerRadius)")
         #expect(clip.mask == nil, "the motion ended and \(name)'s clip still has a mask: \(String(describing: clip.mask))")
         #expect((clip.animationKeys() ?? []).isEmpty, "the motion ended and \(name)'s clip still moves: \(clip.animationKeys() ?? [])")
     }
@@ -106,6 +96,7 @@ extension PaneCommitMotionTests {
         try #require(Commit.near(host.clipView.frame, host.bounds), "SETUP: an unpadded pane's clip is not its rect: \(host.clipView.frame)")
         try Self.expectRoundedMovingClip(of: host, "the unpadded pane that zooms")
         _ = Self.toTheEnd(harness, screen)
+        #expect(host.clipView.layer?.cornerRadius == 0, "the motion ended and the clip still rounds directly")
         #expect(host.clipView.layer?.mask == nil, "the motion ended and the clip still has a mask")
     }
 
@@ -164,5 +155,6 @@ extension PaneCommitMotionTests {
         _ = Self.toTheEnd(harness, screen)
         #expect(Self.lastFrames(on: screen).isEmpty && last.superview == nil, "the motion ended and the last frame still shows")
         #expect(clip.mask == nil && (clip.animationKeys() ?? []).isEmpty, "the motion ended and the clip still has a mask or a move")
+        if header > 0 { #expect(clip.cornerRadius == 0, "the motion ended and the self-rounding clip kept a temporary cornerRadius") }
     }
 }

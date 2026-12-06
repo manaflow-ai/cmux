@@ -25,8 +25,17 @@ final class MacSession {
     /// Workspace and tab changes on this Mac.
     let creation: LiveWorkspaceCreationBackend
 
-    /// The last tree this Mac sent.
-    var tree: DaemonTree?
+    /// The last tree this Mac sent. The chats its rows are bound to stay in the hub (MEM-CAP).
+    var tree: DaemonTree? {
+        didSet { if let tree { acpmux.pin(Self.boundChats(tree), for: .workspaceRows) } }
+    }
+    /// The acpmux sessions' open asks go to the workspace rows at the next display frame
+    /// (`LiveCoordinator.wire`): one mapping per frame, not per watch event.
+    var pendingSyncScheduled = false
+    /// Runs the pending sync at the next display frame (tests run it by hand).
+    var nextFrame: @MainActor (@escaping @MainActor () -> Void) -> Void = NextDisplayFrame.schedule
+    /// Pending syncs run (tests: one a frame, however many watch events the frame brought).
+    private(set) var pendingSyncs = 0
     /// The link to this Mac (identity: a newer link replaces it).
     var currentLink: (any MacLink)?
     /// `currentLink` once its `auth` channel opened (at once without pairing keys): what
@@ -40,6 +49,8 @@ final class MacSession {
     /// The phone's own next pairing attempt after a refusal (``LinkPairing/retryDelay(after:attempt:)``),
     /// and how many ran since this Mac last paired.
     var pairingRetry: Task<Void, Never>?
+    /// Reopens this Mac's agents channel after it failed or closed under a live link (I62).
+    let agentsKeeper = AgentsChannelKeeper()
     var pairingRetries = 0
     /// Terminal tabs of this Mac handed out, reattached on every new link.
     var terminals: [WeakTerminal] = []
@@ -77,6 +88,9 @@ final class MacSession {
     var workspacesRebindHeldSince: ContinuousClock.Instant?
     /// The link fed this Mac's data and connection state (cleared when it closes).
     var fedData = false
+    /// The Mac's first list is being drawn page by page (`WorkspaceSync.onFirstRows`): set when its
+    /// first rows went into a store that held none of this Mac, cleared by the whole tree.
+    var showsFirstRows = false
     /// The Mac's host predates the `version` service (link protocol 1).
     var outdated = false
 
@@ -84,27 +98,61 @@ final class MacSession {
         weak var session: DaemonTerminalSession?
     }
 
-    init(macID: String, name: String, link: LinkController, deviceID: String, deviceName: String, feedStore: FeedStore) {
+    init(macID: String, name: String, link: LinkController, deviceID: String, deviceName: String, feedStore: FeedStore,
+         feedOverride: Bool? = nil) {
         self.macID = macID
         self.name = name
         self.link = link
         workspaces = WorkspaceSync(deviceID: deviceID, deviceName: deviceName)
         feed = LiveFeed(store: feedStore, hub: nil, place: { _ in nil })
         feed.macID = macID.isEmpty ? nil : macID
+        feed.cardsOverride = feedOverride
         terminalFeed = TerminalFeed(store: feedStore)
         needsYou = MacNeedsYouFeed(store: feedStore)
         creation = LiveWorkspaceCreationBackend(sync: workspaces, link: link, acpmux: nil)
         feed.hub = acpmux
         feed.terminal = terminalFeed
         creation.attach(acpmux: acpmux)
+        workspaces.onLineGoing = { [weak self] in self?.runPendingSync() }
+    }
+
+    /// Maps the sessions' asks and titles into the workspace rows at the next display frame,
+    /// once however many watch events the frame brought (each one mapped them, on the main
+    /// thread, while a busy Mac's agents streamed).
+    func schedulePendingSync() {
+        guard !pendingSyncScheduled else { return }
+        pendingSyncScheduled = true
+        nextFrame { [weak self] in self?.runPendingSync() }
+    }
+
+    /// The pending sync now: at its frame, or as the daemon line goes (`WorkspaceSync.onLineGoing`),
+    /// so the asks a watch event brought in the last frame reach the rows on that line.
+    func runPendingSync() {
+        guard pendingSyncScheduled else { return }
+        pendingSyncScheduled = false
+        pendingSyncs += 1
+        workspaces.setPending(acpmux.sessions.mapValues { $0.pendingPermissions > 0 },
+                              waitingFor: feed.waitingFor,
+                              chatTitles: acpmux.sessions.compactMapValues(\.title))
+    }
+
+    /// The chats the workspace rows the phone holds are bound to (their agent tabs'
+    /// `agent_session`), in the rows' order: an unnamed chat tab and its row read as the chat's
+    /// title (`chatTitles`), which the hub's row of it carries, so the hub keeps them however many
+    /// chats the Mac has (``AcpmuxHub/pin(_:for:)``; past its 256, the first rows').
+    static func boundChats(_ tree: DaemonTree) -> [String] {
+        (tree.workspaces + tree.homeWorkspaces).flatMap { workspace in
+            workspace.tabStubs.compactMap { tree.agentTabs[$0.id]?.session }
+        }
     }
 
     /// Where an acpmux session of this Mac lives (workspace and tab).
     func place(sessionID: String) -> LiveFeed.Place? {
         guard let tree else { return nil }
         for workspace in tree.workspaces + tree.homeWorkspaces {
-            for tab in workspace.tabs where tree.agentTabs[tab.id]?.session == sessionID {
-                return LiveFeed.Place(workspaceID: workspace.id, tabID: tab.id, workspaceTitle: workspace.title, tabTitle: tab.title)
+            for stub in workspace.tabStubs where tree.agentTabs[stub.id]?.session == sessionID {
+                let title = workspace.tabs.first { $0.id == stub.id }?.title ?? ""
+                return LiveFeed.Place(workspaceID: workspace.id, tabID: stub.id, workspaceTitle: workspace.title, tabTitle: title)
             }
         }
         return nil

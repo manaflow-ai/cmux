@@ -11,7 +11,99 @@ pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
     let mut found = discover_harnesses_from(acpx.as_deref(), &which);
     add_uniichat(&mut found, self_argv());
     add_chief(&mut found, self_exe(), &|path| path.is_file());
+    // Cloud is cloud-ts: the bridge is offered whenever it is here. The `cloud.backend` setting and
+    // the `CMUX_CLOUD_V2` switch that chose the Cloud before it are gone (2026-12-04).
+    {
+        let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        let beside =
+            self_exe().and_then(|(exe, _)| exe.parent().map(|d| d.join(CLOUD_V2_BRIDGE_BIN)));
+        let bridge = cloud_v2_bridge(env(CLOUD_V2_BRIDGE_ENV), beside, &which, &|p| p.is_file());
+        let cli = crate::login_env::cmux_cli().to_string_lossy().into_owned();
+        add_cloud_v2(&mut found, bridge, &cli, env(CLOUD_V2_TOKEN_ENV).is_some());
+    }
     found
+}
+
+/// The profile name of the built-in Cloud v2 bridge harness (cloud-ts/apps/cmux-bridge
+/// `HARNESS_ID`). The chat page starts a Cloud pick on it when the catalog lists it
+/// (webviews acpmux `cloudV2.ts`), so listing it is what turns Cloud v2 on.
+pub const CLOUD_V2_PROFILE: &str = "cloud-v2";
+
+/// The bridge to run: a program, or a `.ts`/`.js` entry run with `bun`.
+pub const CLOUD_V2_BRIDGE_ENV: &str = "CMUX_CLOUD_V2_BRIDGE";
+
+/// A token for the control plane, given outright. The bridge inherits it (and
+/// `CMUX_CLOUD_V2_URL`) from this daemon's environment; with none it signs in as the cmux account.
+pub const CLOUD_V2_TOKEN_ENV: &str = "CMUX_CLOUD_V2_TOKEN";
+
+/// The bridge's program name, beside this binary or on PATH.
+pub const CLOUD_V2_BRIDGE_BIN: &str = "cmux-cloud-v2-bridge";
+
+/// The bridge's argv: what [`CLOUD_V2_BRIDGE_ENV`] names (a script runs with `bun`), else
+/// `cmux-cloud-v2-bridge` beside this binary, else that name on PATH. None: no bridge here.
+pub fn cloud_v2_bridge(
+    named: Option<String>,
+    beside: Option<std::path::PathBuf>,
+    which: &dyn Fn(&str) -> Option<String>,
+    is_file: &dyn Fn(&std::path::Path) -> bool,
+) -> Option<Vec<String>> {
+    if let Some(path) = named {
+        let script = [".ts", ".js", ".mjs"].iter().any(|ext| path.ends_with(*ext));
+        return if script { Some(vec![which("bun")?, path]) } else { Some(vec![path]) };
+    }
+    if let Some(beside) = beside.filter(|p| is_file(p)) {
+        return Some(vec![beside.to_string_lossy().into_owned()]);
+    }
+    which(CLOUD_V2_BRIDGE_BIN).map(|bin| vec![bin])
+}
+
+/// Adds `cloud-v2`: the Cloud v2 bridge (cloud-ts/apps/cmux-bridge), an ACP harness whose
+/// chats run on a Cloud v2 machine. With no token given it signs in as the cmux account, by the
+/// path this daemon uses for Cloud v1: `cmux --json auth token` through `cmux_cli`, which the
+/// bridge runs itself so a token is never kept in a profile. A profile file named `cloud-v2`
+/// (`cmux-cloud-v2 enable`) still wins, and no bridge on this computer offers nothing.
+pub fn add_cloud_v2(
+    found: &mut BTreeMap<String, HarnessProfile>,
+    bridge: Option<Vec<String>>,
+    cmux_cli: &str,
+    token_given: bool,
+) {
+    if found.contains_key(CLOUD_V2_PROFILE) {
+        return;
+    }
+    let Some(argv) = bridge else { return };
+    // Bun reads BUN_OPTIONS as arguments: a person's value must not reach the bridge.
+    let mut env = BTreeMap::from([("BUN_OPTIONS".to_owned(), String::new())]);
+    if !token_given {
+        let command = serde_json::json!([cmux_cli, "--json", "auth", "token"]);
+        env.insert("CMUX_CLOUD_V2_TOKEN_COMMAND".to_owned(), command.to_string());
+    }
+    found.insert(
+        CLOUD_V2_PROFILE.to_owned(),
+        HarnessProfile {
+            kind: HarnessKind::Acp,
+            argv,
+            env,
+            description: Some("Chats on cmux Cloud v2 (experimental)".into()),
+            fallback: None,
+            family: Some(CLOUD_V2_PROFILE.into()),
+            models: vec![],
+            model: None,
+            effort: None,
+            policy: None,
+        },
+    );
+}
+
+/// Whether `argv` is the Cloud v2 bridge that ships beside this binary, and nothing else: the one
+/// harness this daemon reads a connection's credential for (`hub/permissions.rs`). A bridge
+/// named by [`CLOUD_V2_BRIDGE_ENV`], found on PATH, or set in a profile file is not it.
+pub fn bundled_cloud_v2(argv: &[String]) -> bool {
+    let beside = self_exe().and_then(|(exe, _)| exe.parent().map(|d| d.join(CLOUD_V2_BRIDGE_BIN)));
+    match (argv, beside) {
+        ([program], Some(beside)) => program.as_str() == beside.to_string_lossy().as_ref(),
+        _ => false,
+    }
 }
 
 /// Whether PATH discovery adds a harness `head` names (a profile or a family) once its program is
@@ -409,6 +501,10 @@ mod uniichat_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_chief_tests.rs"]
 mod chief_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_cloud_v2_tests.rs"]
+mod cloud_v2_tests;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_acpx_codex_tests.rs"]

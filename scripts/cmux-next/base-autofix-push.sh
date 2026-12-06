@@ -124,6 +124,9 @@ output_areas() {
       # Undeclared jobs recorded as runs-always (base-autofix.sh 6, job_inputs.py fix).
       scripts/ci/job-inputs-always.json) echo jobinputs ;;
       cmux-tui/* | Native/OptChat/*) echo fmt ;;
+      # The probe's answers are per key (base-autofix-repair.sh OBJC_PROBE_ANSWERS): only a tip that wrote the table
+      # itself holds it, and the round on that tip records the answers again.
+      scripts/cmux-next/objc-selector-table.json) echo objcprobe ;;
       *) echo unknown ;;
     esac
   done | sort -u
@@ -254,7 +257,7 @@ remake_locks() {
   }
   untracked="$(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard | LC_ALL=C sort)"
   out="$(
-    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN COMPILE_GATE_PUSH_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
     for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
       [[ -z "$auth_var" ]] || unset "$auth_var"
     done
@@ -282,7 +285,7 @@ held_everything() {
 }
 action_parity() { # <dir>
   (
-    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN COMPILE_GATE_PUSH_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
     for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
       [[ -z "$auth_var" ]] || unset "$auth_var"
     done

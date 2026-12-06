@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import subprocess
 import sys
 import time
@@ -45,6 +46,24 @@ class NoChat(Exception):
 FOREIGN_KEYS = ("CMUX_CI_SIGNIN_FILE", "ACPMUX_HOME", "ACPMUX_SOCKET", "ACPMUX_SESSION_ID")
 
 
+# A side copy's bundle id: side-instance.sh's <original>.side-NAME-<hash> (`cmux app try` makes one too).
+SIDE_BUNDLE = re.compile(r"\.side[-.]")
+
+
+def refuse_own_app(app: Path, info: dict) -> None:
+    """Refuse to drive an app that is not a side copy: the person's own cmux.
+
+    2026-12-05: a copy of cloud-move-latency.py run with --app "/Applications/cmux NIGHTLY.app" made its chats and
+    Cloud machines (move-latency-*) in Leo's own app and account, and each Bring Back that failed raised a toast in
+    his window ("Couldn't copy the folder back from move-latency-15055: ..."). Leo: "what on earth is happening here".
+    A measurement's chats, machines and failures stay in its own copy (side-instance.sh make, or `cmux app try`).
+    """
+    bundle = str(info.get("CFBundleIdentifier") or "")
+    if not SIDE_BUNDLE.search(bundle):
+        raise Rig(f"{app} (bundle id {bundle or 'none'}) is not a side copy: a measurement never drives the person's "
+                  "own cmux. Make one with scripts/cmux-next/side-instance.sh make NAME --from APP, or `cmux app try`")
+
+
 def cli_of(app: Path, control_socket: str = "") -> tuple[str, dict]:
     """The copy's bundled `cmux` and the environment a terminal inside the copy would give it.
 
@@ -57,6 +76,7 @@ def cli_of(app: Path, control_socket: str = "") -> tuple[str, dict]:
         raise Rig(f"no bundled CLI at {cli}")
     with open(app / "Contents" / "Info.plist", "rb") as handle:
         info = plistlib.load(handle)
+    refuse_own_app(app, info)
     env = {k: v for k, v in os.environ.items() if k not in FOREIGN_KEYS}
     lsenv = {k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()}
     env.update({k: v for k, v in lsenv.items() if k not in FOREIGN_KEYS})
@@ -90,6 +110,40 @@ def call(cli: str, env: dict, words: list, timeout: float = 660) -> tuple[int, d
     except ValueError:
         value = {}
     return done.returncode, value if isinstance(value, dict) else {"value": value}, (text or done.stderr.strip())[-2000:]
+
+
+def error_of(answer: dict, text: str = "") -> dict:
+    """The error a failed `--json` CLI step answered, with its code, message and details, or {}.
+
+    The CLI's one `--json` error shape (wire.rs json_error_envelope, docs/cli-conventions) is the flat
+    `{"code", "message", "details", "retryable"}`, written to stderr, so `call` finds stdout empty and its `answer` is
+    {}; `text` then holds stderr, whose last JSON line is that envelope. An app verb's `{"error": {...}}` is read too.
+    A reader that looks only at `answer["error"]` records every start failure as code None and message ''.
+    """
+    def shaped(value) -> dict:
+        if not isinstance(value, dict):
+            return {}
+        if isinstance(value.get("error"), dict):
+            return shaped(value["error"])
+        return value if value.get("code") or value.get("message") else {}
+
+    found = shaped(answer)
+    if not found:
+        for line in reversed((text or "").splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                found = shaped(json.loads(line))
+            except ValueError:
+                continue
+            if found:
+                break
+    if not found:
+        return {}
+    details = found.get("details") if isinstance(found.get("details"), dict) else {}
+    return {"code": found.get("code"), "message": str(found.get("message") or ""), "details": details,
+            "retryable": found.get("retryable")}
 
 
 def payload(answer: dict) -> dict:
@@ -129,10 +183,17 @@ def attempt_line(receipt: dict) -> str:
     return ", ".join(f"attempt {a['attempt']} {a['ms']} ms exit {a['exit']}" for a in tries) or "no attempt"
 
 
+# The refusal acpmux gives a CLI start only the person may make (hub/start_gate.rs mode_person_required).
+PERSON_ONLY = "so only the person starts a session in it"
+
+
 def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> str:
     """Start the journey's chat here. Every attempt is saved (start-N.json) and timed (receipt start_attempts)."""
+    # No --mode: a CLI start that names a mode which does not ask is the person's alone (acpmux hub/start_gate.rs),
+    # so NIGHTLY 4702213182301 refused `--mode bypassPermissions` on all 97 tries (run 47037385976). With no mode
+    # asked the chat starts in the person's default, full access (hub/start_mode.rs), the level the shell step needs.
     words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
-             "--mode", "bypassPermissions", "--prompt", "Reply with only the word ready."]
+             "--prompt", "Reply with only the word ready."]
     deadline = time.monotonic() + START_DEADLINE_S
     attempts = receipt.setdefault("start_attempts", [])
     last = first_text = ""
@@ -155,6 +216,9 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
         if code == 0 and answer.get("action") == "chat.new":
             # A chat started and its answer names no id: another try only starts another chat.
             raise NoChat(f"chat.new answered with no chat id: {text[-500:]}")
+        if PERSON_ONLY in text:
+            # Only the person may start it: another try is refused the same way (run 47037385976, 97 tries, 10 min).
+            raise NoChat(f"the copy refused the start as the person's alone: {text[-500:]}")
         if "is taken" in text:
             # An earlier attempt timed out on our side while the copy went on to make the chat.
             sid = session_named(cli, env, CHAT_NAME, out)
@@ -167,6 +231,12 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
             # one), so a plain `chat` refuses (run 46490762267, 96 tries). Chief is built into the copy: name it.
             words += ["--harness", "chief"]
             print("CMV start: the copy has no default harness (no Claude/Codex on this Mac); starting with --harness chief")
+        if "or start without --mode" in text and "--mode" in words:
+            # The app lets only the person start a session in a mode that acts without asking (run 47229558704,
+            # 96 tries refused): start in the person's own start mode instead.
+            i = words.index("--mode")
+            del words[i:i + 2]
+            print("CMV start: the copy refuses an agent-started bypassPermissions session; starting without --mode")
         first_text = first_text or text
         last = text if n == 1 else f"try 1: {first_text[-280:]} | try {n}: {text[-280:]}"
         time.sleep(3)  # the copy's daemon may still be starting
