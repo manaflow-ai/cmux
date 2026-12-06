@@ -92,6 +92,17 @@ CLA_ACTION_RUNNER_SUCCESSOR_PINS = [
     317432cd2145726daadec61cd3a6d84674197374ac92bf66ba09c8f6761853cc
     6ef80bb2ccae3cc83aef8dc345ae7a5774ea2b81e4c941397ceaba244508e391
   ].freeze,
+  # The bot-allowlist successor of the owned one-job cla.yml (2026-12-06:
+  # agent commits are authored by quota-goblin-9000[bot] and the lander App,
+  # and a Bot account cannot post the signature comment, so CLA Assistant
+  # failed every such pull request, #74992 and #74407): the same action,
+  # runner and steps; allowlist-ids adds 13091533, 358218193 and 359434647,
+  # plus the comment that names them.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    532f40478fe6adb8dcc91fd4728a58a7b1a7c21037ac48629fdbf396eb015945
+    62c030e733ce0ad0ae8d7132333c363b2fefdf607f5ab80c57f68f56837a4082
+  ].freeze,
   # The owned one-job successor of the variable-free gate cla.yml
   # (2026-12-04: GCP CI is at zero, so cmux-gcp-gate-jit-x64 has no one-job VM
   # left; owned elastic one-job runners (<box>-el-<n>) took the label and the
@@ -345,7 +356,7 @@ EXPECTED_GUARD_WORKFLOW_DIGEST = "cf76988e8189c87443815d582bc00dea25f469e3b43864
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "0a4cb519a405d8de0bcf46e911f0a4a584232215ece69ce8f4e8c5adc4c6be78"
+EXPECTED_GUARD_SCRIPT_DIGEST = "c73f2dffce4170321bcb375e7504bd9ca5c2ae6afc2eef53e4a04a55a12ba3bd"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.
