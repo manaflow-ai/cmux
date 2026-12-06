@@ -235,7 +235,11 @@ impl Controller for Bbr {
             let startup_cap = self.bdp().map_or(cap, |bdp| {
                 (bdp.saturating_mul(STARTUP_GAIN_MILLI) / 1000).max(self.floor())
             });
-            self.cwnd = self.cwnd.saturating_add(len).min(startup_cap.max(self.cwnd)).min(cap);
+            self.cwnd = self
+                .cwnd
+                .saturating_add(len)
+                .min(startup_cap.max(self.cwnd))
+                .min(cap);
             return;
         }
         let target = self
@@ -277,6 +281,22 @@ impl Controller for Bbr {
         }
         // Resend one segment at a time until an ACK of new data comes back.
         self.cwnd = self.mss;
+    }
+
+    /// The model was the old route's. Its minimum RTT would otherwise stand
+    /// for [`MIN_RTT_WINDOW`]: after a move from a 6 ms LAN to a 60 ms relay
+    /// the bandwidth-delay product read a tenth of the new route's, the
+    /// window sat on its floor, and a stream that needed a little more than
+    /// the floor carried each round trip fell further behind for ten seconds.
+    /// The window starts over at the initial one, in startup, as a new
+    /// connection's does: one sized for the old route (megabytes on a LAN) is
+    /// not put on the new one, and startup doubles it back in a few rounds
+    /// when the route did not change after all.
+    fn on_path_change(&mut self) {
+        self.min_rtt_ms = None;
+        self.restart();
+        self.saved_cwnd = None;
+        self.cwnd = self.cwnd.min(self.floor());
     }
 
     fn set_mss(&mut self, mss: usize) {
@@ -361,7 +381,10 @@ mod test {
             drive(&mut bbr, &mut now, 1, 50, 1_250_000, MSS);
         }
         let bounded = bbr.window();
-        assert!(bounded >= bdp && bounded < window, "{bounded} bdp {bdp} window {window}");
+        assert!(
+            bounded >= bdp && bounded < window,
+            "{bounded} bdp {bdp} window {window}"
+        );
         // With no more loss the bound grows a segment a round.
         drive(&mut bbr, &mut now, 5, 50, 1_250_000, MSS);
         assert!(bbr.window() > bounded && bbr.window() <= bounded + 6 * MSS);
@@ -384,7 +407,11 @@ mod test {
         let window = bbr.window();
         bbr.on_loss(now, window);
         assert!(!bbr.startup);
-        assert!(bbr.window() <= window * 7 / 10 + MSS, "{} of {window}", bbr.window());
+        assert!(
+            bbr.window() <= window * 7 / 10 + MSS,
+            "{} of {window}",
+            bbr.window()
+        );
     }
 
     #[test]
@@ -416,6 +443,82 @@ mod test {
         // Nothing to restore: the next ACK grows from one segment in startup.
         bbr.on_ack(now, MSS, 0, &rtte(50));
         assert_eq!(bbr.window(), 2 * MSS);
+    }
+
+    /// A stream of `rate` bytes a second (less than the path carries) over a
+    /// path of `rtt_ms`, for `rounds` round trips: the sender keeps
+    /// `min(window, rate * rtt)` in flight, and each round's ACKs cover it.
+    /// Returns the bytes left unsent because the window was too small.
+    fn stream(bbr: &mut Bbr, now: &mut Instant, rounds: usize, rtt_ms: u32, rate: usize) -> usize {
+        let rtt = rtte(rtt_ms);
+        let wanted = rate * rtt_ms as usize / 1000;
+        let mut backlog = 0;
+        for _ in 0..rounds {
+            let flight = bbr.window().min(wanted + backlog);
+            backlog = wanted + backlog - flight;
+            let acks = (flight / MSS).max(1);
+            let step = Duration::from_micros(rtt_ms as u64 * 1000 / acks as u64);
+            for acked in 0..acks {
+                *now += step;
+                bbr.on_ack(*now, MSS, flight - acked * MSS, &rtt);
+            }
+        }
+        backlog
+    }
+
+    #[test]
+    fn a_longer_route_holds_the_window_at_its_floor_until_the_path_change() {
+        // A 60 fps stream of 3.5 KB frames: 210 KB/s.
+        let rate = 210_000;
+        let mut bbr = bbr();
+        let mut now = Instant::from_millis(0);
+        assert_eq!(
+            stream(&mut bbr, &mut now, 200, 6, rate),
+            0,
+            "the LAN carries it"
+        );
+        // The LAN is gone; a 60 ms relay carries the session. The stream needs
+        // 12.6 KB in flight there, a little more than the floor.
+        let floor = initial_window(MSS);
+        let needed = rate * 60 / 1000;
+        assert!(needed > floor);
+        let behind = stream(&mut bbr, &mut now, 50, 60, rate);
+        assert_eq!(
+            bbr.window(),
+            floor,
+            "the LAN's minimum RTT holds the window down"
+        );
+        assert!(behind > 20_000, "and the stream falls behind: {behind}");
+        // Told of the change, the controller measures the relay.
+        bbr.on_path_change();
+        assert_eq!(bbr.window(), floor);
+        assert!(bbr.startup);
+        assert_eq!(bbr.bdp(), None);
+        assert_eq!(
+            stream(&mut bbr, &mut now, 50, 60, rate),
+            0,
+            "the backlog drains"
+        );
+        assert!(bbr.window() > needed, "window {}", bbr.window());
+        assert_eq!(bbr.min_rtt_ms, Some(60));
+    }
+
+    #[test]
+    fn a_path_change_does_not_put_the_old_window_on_the_new_route() {
+        let mut bbr = bbr();
+        let mut now = Instant::from_millis(0);
+        // 12.5 MB/s on a 6 ms LAN: a window of a few hundred KB.
+        drive(&mut bbr, &mut now, 60, 6, 12_500_000, MSS);
+        assert!(bbr.window() > 100_000, "window {}", bbr.window());
+        bbr.on_rto(now, bbr.window());
+        bbr.on_path_change();
+        // Not restored by the next ACK either.
+        bbr.on_ack(now + Duration::from_millis(60), MSS, 0, &rtte(60));
+        assert!(
+            bbr.window() <= initial_window(MSS) + MSS,
+            "window {}",
+            bbr.window()
+        );
     }
 
     #[test]

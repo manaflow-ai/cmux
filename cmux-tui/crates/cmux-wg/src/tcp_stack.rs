@@ -406,11 +406,20 @@ impl TcpStack {
         self.iface.poll(now, &mut self.device, &mut self.sockets);
     }
 
-    /// The tunnel moved to another route: every connection with data in
-    /// flight resends it at once, with its RTO back at the RTT estimate.
-    pub(crate) fn path_changed(&mut self) {
+    /// The path carries traffic again after a silence, or (`route`) the
+    /// tunnel moved to another route: every connection with data in flight
+    /// resends it at once, with its RTO back at the RTT estimate. On another
+    /// route each connection also forgets what the old one taught it (its
+    /// RTT estimate and its congestion controller's model of the path); a
+    /// silence that ended on the same route keeps both.
+    pub(crate) fn path_changed(&mut self, route: bool) {
         for conn in &self.conns {
-            self.sockets.get_mut::<tcp::Socket>(conn.handle).path_changed();
+            let socket = self.sockets.get_mut::<tcp::Socket>(conn.handle);
+            if route {
+                socket.route_changed();
+            } else {
+                socket.path_changed();
+            }
         }
     }
 
