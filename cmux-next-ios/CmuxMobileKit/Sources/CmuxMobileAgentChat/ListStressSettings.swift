@@ -90,6 +90,9 @@ public struct ListStressSettings: Equatable, Sendable {
     public var giant: Bool
     /// `CMUX_MOBILE_LIST_TALL_ANSWER=1` (chat): the newest answer is the 240-line log.
     public var tallAnswer: Bool
+    /// `CMUX_MOBILE_LIST_LONG_CODE=1` (chat): the newest answer carries an 80-line code block, a card
+    /// capped with "Show all 80 lines".
+    public var longCode: Bool
     /// `CMUX_MOBILE_LIST_REFRESH_SECONDS=S`: a mock pull to refresh lasting S seconds.
     public var refreshSeconds: Double?
     /// `CMUX_MOBILE_LIST_PULL_TRACE=1`: the per-frame pull-to-refresh trace.
@@ -148,6 +151,7 @@ public struct ListStressSettings: Equatable, Sendable {
         noCardPictures = environment["CMUX_MOBILE_LIST_NO_CARD_PICTURES"] == "1"
         giant = environment["CMUX_MOBILE_LIST_GIANT"] == "1"
         tallAnswer = environment["CMUX_MOBILE_LIST_TALL_ANSWER"] == "1"
+        longCode = environment["CMUX_MOBILE_LIST_LONG_CODE"] == "1"
         refreshSeconds = environment["CMUX_MOBILE_LIST_REFRESH_SECONDS"].flatMap(Double.init)
         pullTrace = environment["CMUX_MOBILE_LIST_PULL_TRACE"] == "1"
         flood = environment["CMUX_MOBILE_LIST_FLOOD"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
@@ -231,6 +235,12 @@ enum MockStressContent {
     /// serves each by its name).
     static func artifacts(_ index: Int) -> String {
         "Wrote `build/run\(index)/terminal.png`, `build/run\(index)/report.html` and `build/run\(index)/summary.pdf`."
+    }
+
+    /// An answer whose code block is 80 lines: its card is capped with "Show all 80 lines".
+    static func longCodeAnswer(_ index: Int) -> String {
+        "**Done (#\(index)).** The whole dialer, as it is now:\n\n```swift\n" + code(lines: 80, seed: index)
+            + "\n```\n\nThe cap keeps a phone that lost its Mac from dialing more than twice a minute."
     }
 
     static func answer(_ index: Int) -> String {
