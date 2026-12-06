@@ -179,7 +179,7 @@ async fn an_idle_app_pane_gets_no_frame_in_three_minutes() {
 }
 
 async fn idle_app_pane(window: Duration) {
-    let d = Daemon::start("idle");
+    let d = Daemon::start(&format!("idle{}", window.as_secs()));
     let mut req = d.ws.as_str().into_client_request().unwrap();
     let h = req.headers_mut();
     h.insert("authorization", format!("Bearer {}", d.listener_token).parse().unwrap());
