@@ -10,8 +10,9 @@ import { afterEach, expect, jest, test } from "bun:test";
 /// (a slow daemon's long read); every other method is answered as before. Like the app's bridge
 /// (`AgentPaneTransport+Check.swift`), it answers `_acpmux/status` itself, from the daemon's Unix
 /// socket: with no daemon, a "status unavailable" error frame still comes back. The mock daemon
-/// has no machines, so `_acpmux/peers` gets an empty list from it. A `remote` socket stands for a
-/// chat on another machine (`RemoteAcpmuxWire`): it refuses `_acpmux/peers` itself as
+/// answers the liveness ping (`_acpmux/ping`) with `{}` and, having no machines, `_acpmux/peers`
+/// with an empty list. A `remote` socket stands for a
+/// chat on another machine (`RemoteAcpmuxWire`): it refuses the probe itself as
 /// `remote.unsupported`, with no daemon involved. `release()` lets the held frames reach the daemon.
 class SilenceableSocket {
   readyState = 0;
@@ -20,6 +21,8 @@ class SilenceableSocket {
   onclose: ((event?: { code: number; reason: string; wasClean: boolean }) => void) | null = null;
   onmessage: ((message: { data: string }) => void) | null = null;
   silent = false;
+  /// An older app's relay, which does not relay `_acpmux/ping`: it refuses it itself.
+  refusePing = false;
   sent: string[] = [];
   private held: string[] = [];
   constructor(
@@ -59,8 +62,12 @@ class SilenceableSocket {
       const error = { code: -32000, message: "status unavailable" };
       return this.reply({ jsonrpc: "2.0", id, error });
     }
-    if (method === "_acpmux/peers" && this.remote) {
-      const message = "_acpmux/peers is not available for a chat on another machine";
+    if (method === "_acpmux/ping" && this.refusePing) {
+      const error = { code: -32601, message: "refused", data: { code: "transport.method_refused", origin: "native" } };
+      return this.reply({ jsonrpc: "2.0", id, error });
+    }
+    if ((method === "_acpmux/peers" || method === "_acpmux/ping") && this.remote) {
+      const message = `${method} is not available for a chat on another machine`;
       const error = { code: -32601, message, data: { code: "remote.unsupported" } };
       return this.reply({ jsonrpc: "2.0", id, error });
     }
@@ -70,6 +77,7 @@ class SilenceableSocket {
       return;
     }
     if (method === "_acpmux/peers") return this.reply({ jsonrpc: "2.0", id, result: { peers: [] } });
+    if (method === "_acpmux/ping") return this.reply({ jsonrpc: "2.0", id, result: {} });
     this.daemon.send(raw);
   }
   private reply(frame: unknown): void {
@@ -173,8 +181,33 @@ test("a slow daemon that still answers keeps its socket and its long read", asyn
   }
 });
 
+test("a relay that refuses the ping gets the peers probe at once, and the slow daemon keeps its socket", async () => {
+  const { client, socket, request, lost, mockHost } = await connected(["_acpmux/events"]);
+  try {
+    socket.refusePing = true;
+    jest.useFakeTimers();
+    void request("_acpmux/events", { sessionId: mockHost.sessionId, afterSeq: 0, limit: 1 }, 1_000).catch(() => {});
+    let saidWaiting = 0;
+    for (let second = 0; second < 60; second++) {
+      jest.advanceTimersByTime(1_000);
+      await settle();
+      if ((client as unknown as { daemonWaitingSince?: number }).daemonWaitingSince !== undefined) saidWaiting++;
+    }
+    const methods = socket.sent.map((raw) => JSON.parse(raw).method);
+    expect(methods.indexOf("_acpmux/ping")).toBeGreaterThanOrEqual(0);
+    expect(methods.indexOf("_acpmux/peers")).toBeGreaterThan(methods.indexOf("_acpmux/ping"));
+    // Refused once: never asked again.
+    expect(methods.filter((method) => method === "_acpmux/ping")).toHaveLength(1);
+    expect(saidWaiting).toBe(0);
+    expect(lost()).toBe(0);
+    expect(socket.readyState).toBe(1);
+  } finally {
+    client.close();
+  }
+});
+
 test("busy replies prove liveness even while a probe is held, then silence still reconnects", async () => {
-  const { client, socket, request, lost, mockHost } = await connected(["_acpmux/events", "_acpmux/peers"]);
+  const { client, socket, request, lost, mockHost } = await connected(["_acpmux/events", "_acpmux/ping"]);
   try {
     jest.useFakeTimers();
     const read = request("_acpmux/events", { sessionId: mockHost.sessionId, afterSeq: 0, limit: 1 }, 1_000);
@@ -184,7 +217,7 @@ test("busy replies prove liveness even while a probe is held, then silence still
         jest.advanceTimersByTime(1_000);
         await settle();
       }
-      expect(socket.sent.some((raw) => JSON.parse(raw).method === "_acpmux/peers")).toBe(true);
+      expect(socket.sent.some((raw) => JSON.parse(raw).method === "_acpmux/ping")).toBe(true);
       socket.refuseBusy("_acpmux/events");
       await settle();
       expect((client as unknown as { daemonWaitingSince?: number }).daemonWaitingSince).toBeUndefined();
@@ -239,7 +272,7 @@ test("a chat on another machine whose handshake answers at 25 s is not cut off",
       jest.advanceTimersByTime(1_000);
       await settle();
     }
-    expect(socket.sent.some((raw) => raw.includes('"_acpmux/peers"'))).toBe(true);
+    expect(socket.sent.some((raw) => raw.includes('"_acpmux/ping"'))).toBe(true);
     expect(failed).toBeUndefined();
     expect(lost()).toBe(0);
     socket.release();
@@ -268,7 +301,7 @@ test("the bridge's own answers every 4 s do not put off the probe of a silent da
       jest.advanceTimersByTime(1_000);
       await settle();
     }
-    expect(socket.sent.some((raw) => raw.includes('"_acpmux/peers"'))).toBe(true);
+    expect(socket.sent.some((raw) => raw.includes('"_acpmux/ping"'))).toBe(true);
     expect(lost()).toBe(1);
     await expect(read).rejects.toMatchObject({ interrupted: true });
   } finally {
@@ -328,7 +361,7 @@ test("a turn's session/prompt, which stays open while the agent works, never cou
 // late probe as a dead daemon, ended the socket and paid a full re-attach (up to 99 s on a loaded
 // Mac), again and again: the GUI coordinators "dying" (ask-0e0d5a479b). Starved is slow, never dead.
 test("a daemon that streams events while its probe answer is late keeps its socket and clears the waiting state", async () => {
-  const { client, socket, request, lost, mockHost, snapshot } = await connected(["_acpmux/events", "_acpmux/peers"]);
+  const { client, socket, request, lost, mockHost, snapshot } = await connected(["_acpmux/events", "_acpmux/ping"]);
   try {
     jest.useFakeTimers();
     const read = request("_acpmux/events", { sessionId: mockHost.sessionId, afterSeq: 0, limit: 1 }, 1_000);
@@ -357,7 +390,7 @@ test("a daemon that streams events while its probe answer is late keeps its sock
       }
     }
     expect(retired).toBeGreaterThan(0);
-    expect(socket.sent.some((raw) => raw.includes('"_acpmux/peers"'))).toBe(true);
+    expect(socket.sent.some((raw) => raw.includes('"_acpmux/ping"'))).toBe(true);
     expect(lost()).toBe(0);
     expect(socket.readyState).toBe(1);
   } finally {
@@ -366,7 +399,7 @@ test("a daemon that streams events while its probe answer is late keeps its sock
 });
 
 test("a daemon that sends nothing while its probe is out is still given up within 25 s", async () => {
-  const { client, request, lost, mockHost } = await connected(["_acpmux/events", "_acpmux/peers"]);
+  const { client, request, lost, mockHost } = await connected(["_acpmux/events", "_acpmux/ping"]);
   try {
     jest.useFakeTimers();
     const read = request("_acpmux/events", { sessionId: mockHost.sessionId, afterSeq: 0, limit: 1 }, 1_000);
@@ -385,7 +418,7 @@ test("a daemon that sends nothing while its probe is out is still given up withi
 // fills, and its question key requests. Neither is the daemon speaking, so a dead daemon behind a
 // busy host must still be given up, not kept open by the host's own frames.
 test("notifications the app's host makes itself do not keep a silent daemon's socket", async () => {
-  const { client, request, lost, mockHost, socket } = await connected(["_acpmux/events", "_acpmux/peers"]);
+  const { client, request, lost, mockHost, socket } = await connected(["_acpmux/events", "_acpmux/ping"]);
   try {
     jest.useFakeTimers();
     const read = request("_acpmux/events", { sessionId: mockHost.sessionId, afterSeq: 0, limit: 1 }, 1_000);

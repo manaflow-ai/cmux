@@ -139,6 +139,9 @@ fn the_allowlist_is_what_the_page_sends() {
     // A request direct.ts writes on the socket itself (`const method = "..."`, then
     // `JSON.stringify({ jsonrpc, id, method, params })`): `_acpmux/request_state`, `_acpmux/peers`.
     sent.extend(quoted_after(&direct, "const method ="));
+    // The liveness probe direct.ts writes the same way (`probeDaemon`), and its fallback.
+    sent.insert(constant(&direct, "DAEMON_PING_METHOD"));
+    sent.insert(constant(&direct, "DAEMON_PEERS_PROBE_METHOD"));
     // The action trace's status ask and span upload (actionTrace.ts, cmux#55505).
     sent.extend(quoted_after(&read(&dir, "actionTrace.ts"), "this.request("));
     let p = policy();
