@@ -8070,6 +8070,16 @@
       "title" : "Agent Working",
       "type" : "boolean"
     },
+    "sidebar.workspaceRow.unreadDot" : {
+      "default" : "blue",
+      "description" : "The color of the dot a row shows when its work finished unseen: the status blue, or a quiet gray in the theme's secondary text color.",
+      "enum" : [
+        "blue",
+        "neutral"
+      ],
+      "title" : "Unread Dot",
+      "type" : "string"
+    },
     "sidebar.workspaceRow.working" : {
       "default" : true,
       "description" : "A mark while an agent works in the workspace.",

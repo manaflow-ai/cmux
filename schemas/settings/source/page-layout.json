@@ -199,7 +199,7 @@
             ]},
             {"group": "settings.group.workspaceRows"},
             {"title": {"key": "settings.pageGroup.workspaceRowLayout", "text": "Row Layout"}, "note": "The row layout editor (#52536) and the line order get their own card so Workspace Rows stays under max_rows_per_card.", "keys": [
-              "sidebar.workspaceRow.secondLineOrder", "sidebar.workspaceRow.statusPlacement", "sidebar.workspaceRow.lines", "sidebar.workspaceRow.linesByKind", "sidebar.workspaceRow.linesByAgent"
+              "sidebar.workspaceRow.secondLineOrder", "sidebar.workspaceRow.statusPlacement", "sidebar.workspaceRow.unreadDot", "sidebar.workspaceRow.lines", "sidebar.workspaceRow.linesByKind", "sidebar.workspaceRow.linesByAgent"
             ]},
             {"title": {"key": "settings.pageGroup.sidebarExtras", "text": "Sidebar Buttons and Spaces"}, "keys": [
               "sidebar.showSpaces", "sidebar.spacesPosition", "sidebar.spacesVisibility", "appearance.metrics.spaceButtonSpacing",
