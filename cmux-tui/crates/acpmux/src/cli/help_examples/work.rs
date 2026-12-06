@@ -289,6 +289,31 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "worktree add",
+        &[
+            ("A second checkout on its own branch", "acpmux worktree add fix-login"),
+            (
+                "Start it from main, sharing nothing",
+                "acpmux worktree add fix-login --base main --no-share",
+            ),
+        ],
+    ),
+    (
+        "mac",
+        &[
+            ("The folders your other machines may read here", "acpmux mac grants"),
+            ("Stop a read grant at once", "acpmux mac revoke g-3f9a"),
+        ],
+    ),
+    (
+        "mac grants",
+        &[
+            ("The grants, and the asks waiting in the app", "acpmux mac grants"),
+            ("The same as JSON", "acpmux --json mac grants"),
+        ],
+    ),
+    ("mac revoke", &[("Stop a read grant, or drop a pending ask", "acpmux mac revoke g-3f9a")]),
+    (
         "worktree list",
         &[
             ("List worktrees a cleanup would touch", "acpmux worktree list"),
