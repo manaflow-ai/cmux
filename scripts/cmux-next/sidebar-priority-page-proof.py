@@ -110,6 +110,7 @@ def shot(label):
     capture = os.environ.get("NX_CAPTURE")
     done = subprocess.run(["bash", capture, "shot", "--pid", str(app.pid), "--out", path], capture_output=True, text=True, timeout=120) if capture else None
     if not done or done.returncode != 0:
+        print("shot", label, "screen capture failed:", ((done.stdout + done.stderr).strip()[-200:] if done else "no $NX_CAPTURE"), flush=True)
         # The app's own render of its window (no blur, no terminal text) when the host cannot shoot it.
         reply = rpc("debug.window_snapshot", {"path": path})
         print("shot", label, "window_snapshot", json.dumps(reply)[:160], flush=True)
@@ -204,6 +205,11 @@ try:
     rest(False, "two presses, the second while the pages slide")
 
     # Frame intervals: the swipe in and the swipe out with their settles, `rounds` times.
+    idle = [measured(f"idle-{index}", lambda: time.sleep(0.35)) for index in range(opts.rounds)]  # sleep-ok: the host's own missed refreshes, for reference
+    summary["frames"] = []
+    summary["frames_idle"] = {"frames": sum(r.get("frames") or 0 for r in idle), "missed": sum(r.get("missed") or 0 for r in idle),
+                              "max_ms": max(r.get("max_ms") or 0 for r in idle)}
+    print("frames idle", json.dumps(summary["frames_idle"]), flush=True)
     for index in range(opts.rounds):
         measured(f"swipe-in-{index}", lambda: swipe(width * 0.7, 40))
         rest(True, f"measured swipe in {index}")
@@ -215,11 +221,13 @@ try:
         refresh = rows[0].get("refresh_ms") or 0
         worst = {"refresh_ms": refresh, "hz": round(1000 / refresh) if refresh else None, "frames": sum(r["frames"] for r in rows),
                  "missed": sum(r.get("missed") or 0 for r in rows), "p99_ms": max(r.get("p99_ms") or 0 for r in rows),
-                 "max_ms": max(r.get("max_ms") or 0 for r in rows)}
+                 "max_ms": max(r.get("max_ms") or 0 for r in rows),
+                 "app_late": sum((r.get("missed_split") or {}).get(k) or 0 for r in rows for k in ("main_late", "commit_late"))}
         summary["frames_total"] = worst
         print("frames total", json.dumps(worst), flush=True)
-        check(worst["missed"] == 0, f"no missed refresh over {worst['frames']} frames at {worst['hz']} Hz (missed {worst['missed']}, "
-              f"p99 {worst['p99_ms']:.2f} ms, max {worst['max_ms']:.2f} ms)")
+        check(worst["app_late"] == 0, f"no refresh missed by the app over {worst['frames']} frames at {worst['hz']} Hz (main or commit late "
+              f"{worst['app_late']}; missed in all {worst['missed']}, idle reference {summary['frames_idle']['missed']} of "
+              f"{summary['frames_idle']['frames']}; p99 {worst['p99_ms']:.2f} ms, max {worst['max_ms']:.2f} ms)")
 
     # The recording: the app's own window, a frame a refresh, over one of each move.
     frames = os.path.join(opts.out, "recording")

@@ -51,6 +51,7 @@ final class SidebarPriorityPage {
         for page in [view, rows] { page.autoresizingMask = [.width, .height] }
         view.addSubview(rows)
         view.scroll = rows.scroll
+        view.atRest = { [weak paging] in paging?.showsPriorityPage ?? false }
         // The first swipe starts the feed: until its rows come the page shows its title, not nothing.
         rows.show(panel ?? SidebarPriorityPanel(entries: []))
         return (view, rows)
@@ -100,7 +101,13 @@ final class SidebarPriorityPage {
     /// reset), and a swipe over its header or chips pages as one over its rows does.
     final class PageView: NSView {
         weak var scroll: SidebarScrollView?
+        /// The page is the one at rest in the list's place.
+        var atRest: () -> Bool = { false }
         private var forwards = false
+
+        /// On its way in the page is drawn only, as a space's page: it lies over the list before its layer's shift,
+        /// and every event of the swipe that brings it in stays with the list the swipe began on.
+        override func hitTest(_ point: NSPoint) -> NSView? { atRest() ? super.hitTest(point) : nil }
 
         nonisolated override var isFlipped: Bool { true }
         override func makeBackingLayer() -> CALayer { SpacePageLayer() }
