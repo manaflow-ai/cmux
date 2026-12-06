@@ -438,6 +438,8 @@ export type PaneComposerDeps = {
   setComputerUseAsked: React.Dispatch<React.SetStateAction<ComputerUsePlace | undefined>>;
   /// Whether a send of `text` from `place` waits for Computer Use (App.tsx, #48541).
   holdsForComputerUseSetup: (text: string, toast?: boolean, place?: ComputerUsePlace, opensSetup?: boolean) => boolean;
+  /// The person's own status line under the composer (ComposerStatusLine.tsx); unset draws nothing.
+  statusLine: string | undefined;
 };
 
 /// The pane's composer tree: a subagent pane's relayed Composer, or (unless reviewing) the bottom
@@ -672,6 +674,7 @@ export function drawPaneComposer({
   setUpComputerUse,
   setComputerUseAsked,
   holdsForComputerUseSetup,
+  statusLine,
 }: PaneComposerDeps) {
   // Where the send runs, for `@computer-use` (CMUX-682): a chat off this Mac (Cloud VM, Sandboxed, peer, SSH)
   // has no Computer Use tools (#48541), so its send is held and the chat says so.
@@ -1058,6 +1061,7 @@ export function drawPaneComposer({
             headerCwd={snapshot.summary?.cwd ?? ""}
             turnQueue={composerTurnQueue}
             sessionId={snapshot.sessionId ?? snapshot.summary?.sessionId}
+            statusLine={statusLine}
             placeholder={isSideSession ? t("sideSession.placeholder") : undefined}
             switching={Boolean(switchView.intent)}
             // A chat being restored or opened (no handshake yet, or session not attached) draws no new-chat
