@@ -780,11 +780,11 @@ public struct WorkspaceInbox: Hashable, Sendable {
         return at
     }
 
-    /// The rows Move Up / Down moves among: the unpinned rows of the workspace's
-    /// Mac, in its order. None for a pinned workspace: the Mac orders its pinned
-    /// tiles with a layout move a phone may not send.
+    /// The rows Move Up / Down moves among: a pinned workspace's Mac's pinned tiles in
+    /// their order (T45, Aziz: "Everything should be allowed by default."), else the
+    /// unpinned rows of the workspace's Mac, in its order.
     public func macOrder(of workspace: Workspace) -> [Workspace] {
-        guard !workspace.isPinned else { return [] }
+        if workspace.isPinned { return pinned.filter { $0.macID == workspace.macID } }
         // Within its own group (or among the loose rows): Move Up / Down never changes the group.
         return recent.filter { $0.macID == workspace.macID && $0.group?.id == workspace.group?.id && status($0) != .needsYou }
     }
@@ -806,9 +806,15 @@ public struct WorkspaceInbox: Hashable, Sendable {
     public func workspace(_ id: String) -> Workspace? { rowsByID[id] }
 
     /// Whether Move Workspace Up / Down apply (`macOrder(of:)` has another row
-    /// before / after it), from the precomputed runs: O(1) per row.
+    /// before / after it), from the precomputed runs: O(1) per unpinned row.
     public func moves(of workspace: Workspace) -> (up: Bool, down: Bool) {
-        guard !workspace.isPinned, let run = moveRuns[MoveRunKey(macID: workspace.macID, groupID: workspace.group?.id)],
+        if workspace.isPinned {
+            // Pinned tiles are few: their run is read from the list.
+            let order = macOrder(of: workspace)
+            guard order.count > 1, order.contains(where: { $0.id == workspace.id }) else { return (false, false) }
+            return (order.first?.id != workspace.id, order.last?.id != workspace.id)
+        }
+        guard let run = moveRuns[MoveRunKey(macID: workspace.macID, groupID: workspace.group?.id)],
               run.count > 1 else { return (false, false) }
         return (run.firstID != workspace.id, run.lastID != workspace.id)
     }
