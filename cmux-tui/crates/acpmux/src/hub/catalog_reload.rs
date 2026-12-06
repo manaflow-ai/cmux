@@ -93,6 +93,7 @@ impl Hub {
                 queue_max_bytes,
                 stalled_turn_ms,
                 stalled_turn_end_ms,
+                idle_census_v2,
                 usage_warnings,
                 auto_evacuate,
                 default_permission_mode,
@@ -195,6 +196,8 @@ impl Hub {
             current.queue_max_bytes = queue_max_bytes;
             current.stalled_turn_ms = stalled_turn_ms;
             current.stalled_turn_end_ms = stalled_turn_end_ms;
+            // The next idle census reads it (`hub/idle_census.rs`).
+            current.idle_census_v2 = idle_census_v2;
             // The next circuit asking for the cmux-tui remote daemon reads it
             // (`cmux_tui_service.rs`): `acpmux config --set remote_daemon=...` serves it at once.
             current.remote_daemon = remote_daemon;

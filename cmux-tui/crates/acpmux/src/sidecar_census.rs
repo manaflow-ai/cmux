@@ -87,6 +87,36 @@ pub(crate) const CENSUS_BUDGET: std::time::Duration = std::time::Duration::from_
 /// harnesses stayed up another idle period, and the harnesses kept up kept the load up.
 pub(crate) const IDLE_CENSUS_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// Whether the idle census's fixes are on (config `idleCensusV2`, or `ACPMUX_IDLE_CENSUS_V2=1`):
+/// [`IDLE_CENSUS_BUDGET`] for the idle pass, and a moved-away binary judged by its exec path
+/// (`agent_host::tree::identity`). Off by default while our machines dogfood them.
+static CENSUS_V2: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// [`CENSUS_V2`] as the config says now (`Hub::idle_census` sets it before each census).
+pub(crate) fn set_census_v2(config: Option<bool>) {
+    let on = config.unwrap_or(false) || env_census_v2();
+    CENSUS_V2.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the idle census's fixes are on: the config's last word, or the environment's (an
+/// agent host has no config).
+pub(crate) fn census_v2() -> bool {
+    CENSUS_V2.load(std::sync::atomic::Ordering::Relaxed) || env_census_v2()
+}
+
+fn env_census_v2() -> bool {
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENV.get_or_init(|| {
+        std::env::var("ACPMUX_IDLE_CENSUS_V2").is_ok_and(|v| matches!(v.as_str(), "1" | "true"))
+    })
+}
+
+/// The idle pass's census budget: [`IDLE_CENSUS_BUDGET`] with [`census_v2`], else
+/// [`CENSUS_BUDGET`], as before.
+pub(crate) fn idle_census_budget() -> std::time::Duration {
+    if census_v2() { IDLE_CENSUS_BUDGET } else { CENSUS_BUDGET }
+}
+
 /// Interpreters that run a server as a script (its `#!` line): `node /usr/local/bin/npx`.
 const INTERPRETERS: &[&str] =
     &["node", "nodejs", "bun", "deno", "python", "ruby", "perl", "sh", "bash", "zsh", "dash"];
@@ -228,7 +258,7 @@ impl LaunchServers {
         // The idle pass waits on nobody: the same read gets the idle census's budget. With a
         // start's 3 s, a loaded Mac missed it at every pass and the harness never slept.
         let (launch, family) = (&read.launch, read.family.clone());
-        match Self::read_marked(launch, family, read.kind, running, IDLE_CENSUS_BUDGET).await {
+        match Self::read_marked(launch, family, read.kind, running, idle_census_budget()).await {
             known @ Self::Known { .. } => Some(known),
             Self::Unknown(_) => None,
         }

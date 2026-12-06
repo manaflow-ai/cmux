@@ -353,8 +353,12 @@ pub struct Identity {
 /// [`exe`], [`argv`] and [`cwd`] of `pid`; `None` when the executable or argv cannot be read.
 /// The executable is the one the census judges by ([`census_exe`]): the path the process was
 /// started as, once an install moved the running file away from it.
+/// Off `idleCensusV2` (`sidecar_census::census_v2`), as before: the running file.
 #[cfg(target_os = "macos")]
 pub fn identity(pid: u32) -> Option<Identity> {
+    if !crate::sidecar_census::census_v2() {
+        return Some(Identity { exe: exe(pid)?, argv: argv(pid)?, cwd: cwd(pid) });
+    }
     let args = procargs2(pid)?;
     let running = exe(pid)?;
     let exe = census_exe(running, procargs2_exec_path(&args), |p| std::fs::canonicalize(p).ok());
