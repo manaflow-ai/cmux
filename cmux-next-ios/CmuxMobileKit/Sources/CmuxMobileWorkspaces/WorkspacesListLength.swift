@@ -12,8 +12,6 @@ enum WorkspacesIndicatorMode: String, CaseIterable {
     /// in the whole list, and a finger on it scrolls the whole list, with nothing of the app's
     /// between the finger and the system's gesture.
     case length
-    /// Drawn by the app (`WorkspacesScrollKnob`).
-    case app
     /// The system's, of an empty scroll view over the list that is as long as all the list's
     /// rows (`WorkspacesIndicatorProxy`): the system draws it and drags it, and the list keeps
     /// its pages and its length.
@@ -21,7 +19,7 @@ enum WorkspacesIndicatorMode: String, CaseIterable {
     /// The system's, on the list as long as its pages: the place in the pages held.
     case system
 
-    static let standard: Self = .app
+    static let standard: Self = .system
 
     /// The switch, whatever VoiceOver says.
     static var chosen: Self {
@@ -32,7 +30,7 @@ enum WorkspacesIndicatorMode: String, CaseIterable {
     /// the list's own: VoiceOver reads and adjusts that one.
     @MainActor static var current: Self {
         let mode = chosen
-        if UIAccessibility.isVoiceOverRunning, mode == .app || mode == .proxy { return .system }
+        if UIAccessibility.isVoiceOverRunning, mode == .proxy { return .system }
         return mode
     }
 }

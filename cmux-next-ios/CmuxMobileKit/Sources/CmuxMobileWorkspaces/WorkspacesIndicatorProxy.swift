@@ -20,8 +20,8 @@ final class WorkspacesIndicatorProxyView: UIScrollView {
 /// The list keeps its pages and its length. The empty scroll view is kept at the list's place in
 /// the whole list (`sync`), so its indicator, which the system draws and the system drags, is
 /// where the screen is among all the rows. A finger on that indicator scrolls the empty view (the
-/// system's own gesture), and the list goes to the place it reached (`seek`, as the app's
-/// indicator does: the pages there are asked for, and the rows on screen stay until they are in).
+/// system's own gesture), and the list goes to the place it reached (`seek`: the pages there are
+/// asked for, and the rows on screen stay until they are in).
 ///
 /// The system shows an indicator while a finger scrolls its own scroll view. The list is
 /// scrolled, not this view, so the indicator is flashed while the list moves.
@@ -29,8 +29,8 @@ final class WorkspacesIndicatorProxyView: UIScrollView {
 final class WorkspacesIndicatorProxy: NSObject, UIScrollViewDelegate {
     private weak var list: UICollectionView?
     let view = WorkspacesIndicatorProxyView()
-    /// The list's place among all its rows (`WorkspacesScrollKnob.geometry`).
-    var geometry: (() -> WorkspacesKnobGeometry?)?
+    /// The list's place among all its rows (`WorkspacesListPlace.geometry`).
+    var geometry: (() -> WorkspacesListGeometry?)?
     /// Sends the list to a place of the whole list (0 its top, 1 its end).
     var seek: ((CGFloat) -> Void)?
     /// A finger took the indicator.
@@ -54,6 +54,8 @@ final class WorkspacesIndicatorProxy: NSObject, UIScrollViewDelegate {
     static let flashEvery: CFTimeInterval = 0.2
     static let shownFor: CFTimeInterval = 1.2
     static let fingerFor: CFTimeInterval = 0.2
+    /// The strip of the list around the indicator that takes the finger.
+    static let reach = CGSize(width: 28, height: 10)
 
     func attach(to list: UICollectionView) {
         self.list = list
@@ -141,7 +143,7 @@ final class WorkspacesIndicatorProxy: NSObject, UIScrollViewDelegate {
     private func strip() -> CGRect? {
         guard isOn, let list, let geometry = geometry?(), geometry.scrolls else { return nil }
         guard isFingers || CACurrentMediaTime() - flashedAt < Self.shownFor else { return nil }
-        let reach = WorkspacesScrollKnob.reach
+        let reach = Self.reach
         let safe = list.safeAreaInsets, bounds = view.bounds
         let bar = geometry.bar
         let leftToRight = list.effectiveUserInterfaceLayoutDirection == .leftToRight
