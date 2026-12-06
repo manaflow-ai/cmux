@@ -5335,7 +5335,9 @@ export class AcpmuxDirectClient {
         (done) => {
           if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
             this.shownToAcpmux = { sessionId, visible, attending, cutoverSeq };
-            if (visible && attending) this.takeReturn(sessionId, done?.lastReturn, stayed, readTo);
+            // A chat picked while hidden has no cursor until its attach: read it now, from the attach.
+            if (visible && attending)
+              this.takeReturn(sessionId, done?.lastReturn, stayed, readTo ?? this.readThrough(sessionId));
             // `_acpmux/lagged {reason: "hidden"}` is queued before this reply (server/view.rs), so
             // any missed events are already tracked by `gapReads` / `lagRead`.
             if (visible) {
@@ -5356,7 +5358,8 @@ export class AcpmuxDirectClient {
   /// but a page Chromium froze while hidden has not read those turns yet at that moment, found nothing
   /// after its cursor, and then marked them seen as they arrived: no line. acpmux's count is the one the
   /// daemon kept while the page could not run, so a return the page drew no line for takes it. acpmux
-  /// keeps a return while anyone attends the chat: one from before what the page read (`readTo`) is old.
+  /// keeps a return while anyone attends the chat: one from before what the page read (`readTo`) is old,
+  /// and a chat never read (no cursor) draws no line, as in `markSeen`.
   private takeReturn(
     sessionId: string,
     back: LastReturn | null | undefined,
@@ -5364,7 +5367,7 @@ export class AcpmuxDirectClient {
     readTo: number | null | undefined,
   ): void {
     if (!back || back.turns <= 0 || this.since?.sessionId === sessionId || !pageShown()) return;
-    if (typeof readTo === "number" && back.since < readTo) return;
+    if (typeof readTo !== "number" || back.since < readTo) return;
     const { since: seq, turns } = back;
     this.since = { sessionId, seq, turns, ...(stayed ? { inPlace: true as const } : { lands: true as const }) };
     this.placeSince();

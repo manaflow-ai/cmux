@@ -99,10 +99,12 @@ async function paneOnReturn(lastReturn: (readThrough: number) => { since: number
     daemon!.emit(a, { mux: "turn_result", msg: { status: "completed" } });
   };
   const done = () => {
+    shown = "visible";
     client.close?.();
     resetChatRowsReceiver();
   };
-  return { a, client, views, readThrough, turnEnds, done };
+  const lastSeq = () => client.lastSeq as number;
+  return { a, client, views, readThrough, turnEnds, lastSeq, done };
 }
 
 test("a return whose turn ended while the page was frozen draws the line from acpmux's count", async () => {
@@ -118,10 +120,14 @@ test("a return whose turn ended while the page was frozen draws the line from ac
     expect(await settle(() => run.views.some((view) => view.visible && view.cutoverSeq === run.readThrough))).toBe(
       true,
     );
-    // The turn's records arrive, now on screen: the line stays where the person left off.
+    // The turn's records arrive and the person sees them: the line stays where they left off.
     run.turnEnds();
     await turns();
+    run.client.markSeenThrough(run.a, run.lastSeq());
+    await turns();
+    expect(await settle(() => run.client.cursor?.seq > run.readThrough)).toBe(true);
     expect(run.client.since).toMatchObject({ sessionId: run.a, seq: run.readThrough });
+    expect(run.client.rows.has("sinceDivider")).toBe(true);
   } finally {
     run.done();
   }
@@ -129,7 +135,7 @@ test("a return whose turn ended while the page was frozen draws the line from ac
 
 test("a return the page counted itself keeps the page's line", async () => {
   // Not frozen: the page read the turn while hidden, and its own line wins over acpmux's answer.
-  const run = await paneOnReturn((readThrough) => ({ since: readThrough - 1, turns: 3 }));
+  const run = await paneOnReturn((readThrough) => ({ since: readThrough, turns: 3 }));
   try {
     show("hidden");
     run.turnEnds();
