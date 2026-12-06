@@ -217,6 +217,10 @@ impl Daemon {
     }
 
     fn take_over(&mut self) {
+        eprintln!(
+            "HG5T {} harness take_over",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+        );
         let mut old = self.child.take().expect("a daemon runs");
         self.start_with(&["--take-over"]);
         let status = old.wait().unwrap();

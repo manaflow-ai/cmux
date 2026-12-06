@@ -1682,6 +1682,7 @@ pub fn begin_handover(hub: &crate::hub::Hub) -> bool {
     let mut kept = hub.hub_carrier_serve.lock_or_recover();
     let Some(serving) = kept.as_mut() else { return false };
     carrier.handover.begin();
+    eprintln!("HG5T {} carrier pid={} begin_handover", cmux_relay::hg5_ms(), std::process::id());
     drop(serving.lease.take());
     for task in [serving.direct.take(), serving.iroh.take()].into_iter().flatten() {
         task.abort();
@@ -1704,6 +1705,11 @@ pub async fn end_handover(hub: &crate::hub::Hub) -> bool {
     };
     let started = tokio::time::Instant::now();
     let replaced = carrier.handover.ended_within(handover::HANDOVER_BOUND).await;
+    eprintln!(
+        "HG5T {} carrier pid={} end_handover replaced={replaced}",
+        cmux_relay::hg5_ms(),
+        std::process::id()
+    );
     stop_kept(hub);
     if replaced {
         tracing::info!(
