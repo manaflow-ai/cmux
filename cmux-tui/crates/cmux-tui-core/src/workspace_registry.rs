@@ -73,6 +73,7 @@ use crate::resource::{
     ScreenPublicId, SessionPublicId, SplitPublicId, TabPublicId, TerminalPublicId,
     WorkspacePublicId,
 };
+pub use crate::server_protocol::LAUNCH_SNAPSHOT_FILE;
 #[cfg(unix)]
 use crate::terminal_host_runtime::TerminalHostLiveness;
 pub use open_guard::RegistryQuarantined;
