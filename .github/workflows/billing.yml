@@ -207,7 +207,7 @@ jobs:
           POSTGRES_PASSWORD: cmux
           POSTGRES_USER: cmux
         ports:
-          - 5432:5432
+          - 127.0.0.1:5432:5432
         options: >-
           --health-cmd "pg_isready -U cmux -d cmux_test"
           --health-interval 1s
