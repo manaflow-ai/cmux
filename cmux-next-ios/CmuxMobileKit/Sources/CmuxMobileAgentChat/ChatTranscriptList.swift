@@ -518,7 +518,12 @@ final class ChatTranscriptCollectionView: UICollectionView {
     // Every move of the offset that the reader's finger does not drive, with its callers, in the
     // motion log (`ChatMotionLog`, written by `-cmux-mobile-kbd-pin-trace`): what moved a chat
     // that was meant to stand still (I36).
-    override var contentOffset: CGPoint {
+    //
+    // `dynamic`, as the bounds below: a Swift write to a plain override of a final class calls it
+    // directly, past the Objective-C setter that key-value observing replaces, so an observer of
+    // the offset heard none of the controller's writes (JumpReduceMotionTests' jump read no path
+    // from #74389 on). Through `objc_msgSend` every write reaches observers, as before the override.
+    override dynamic var contentOffset: CGPoint {
         willSet { settingOffset = true }
         didSet {
             settingOffset = false
@@ -533,7 +538,7 @@ final class ChatTranscriptCollectionView: UICollectionView {
     /// setting the bounds itself) is logged on its own.
     private var settingOffset = false
 
-    override var bounds: CGRect {
+    override dynamic var bounds: CGRect {
         didSet {
             guard ChatMotionLog.isOn, !settingOffset, !isTracking, abs(bounds.minY - oldValue.minY) > 0.01 else { return }
             let head = String(format: "agent bounds %.2f->%.2f dec=%d inh=%.3f by ", oldValue.minY, bounds.minY,
