@@ -193,12 +193,8 @@ impl HubCarrier {
                     return Ok(stream);
                 }
                 match self.kept_open(daemon, lane, hello, &[], &mut report, Path::Relay).await {
-                    KeptOpen::Stream(stream) => {
-                        super::p5diag(format_args!("dialer kept stream"));
-                        return Ok(stream);
-                    }
+                    KeptOpen::Stream(stream) => return Ok(stream),
                     KeptOpen::Refused(refusal) => {
-                        super::p5diag(format_args!("dialer kept refused: {refusal}"));
                         tracing::debug!(
                             "hub carrier: the machine takes no acpmux streams: {refusal}"
                         );
@@ -210,8 +206,7 @@ impl HubCarrier {
                             // hand-over's bound passed.
                             let live = slot.lock().await.live.clone();
                             if let Some(live) = live {
-                                let closed = live.closed_within(handover::HANDOVER_BOUND).await;
-                                super::p5diag(format_args!("dialer waited closed={closed}"));
+                                live.closed_within(handover::HANDOVER_BOUND).await;
                             }
                         }
                         if refusal.reason == "service.unknown" {
@@ -221,13 +216,9 @@ impl HubCarrier {
                     }
                     // The circuit did not open: a plain one would not either, and a second
                     // dial here would double the dials of a host whose links all dropped.
-                    KeptOpen::Failed(e) | KeptOpen::Lost(e) => {
-                        super::p5diag(format_args!("dialer kept failed: {e}"));
-                        return Err(e);
-                    }
+                    KeptOpen::Failed(e) | KeptOpen::Lost(e) => return Err(e),
                     KeptOpen::Plain(why) => {
                         tracing::debug!("hub carrier: a plain circuit for this acpmux dial: {why}");
-                        super::p5diag(format_args!("dialer plain: {why}"));
                     }
                 }
             }
