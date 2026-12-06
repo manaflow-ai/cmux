@@ -3449,21 +3449,26 @@ export const GUEST_CARRIER_TIMELINE = [
   "true",
 ].join("\n");
 
-/** Samples the guest's processes for 180 s; each `daemon restart|shutdown` with its parents goes to /tmp/restart-watch. */
-const GUEST_RESTART_WATCH = [
-  "cat >/tmp/restart-watch.sh <<'W'",
+/** Samples the guest's restart processes for 180 s, recording their ancestry by process name. */
+const guestRestartWatch = (dir: string) => [
+  "set -e",
+  "umask 077",
+  "mkdir " + dir,
+  "touch " + dir + "/events",
+  "cat >" + dir + "/watch.sh <<'W'",
+  'out=$1',
   "end=$(( $(date +%s) + 180 ))",
   "while [ $(date +%s) -lt $end ]; do",
   "  for p in $(pgrep -f '^[^ ]*(acpmux|cmux)[^ ]* (acp )?daemon (restart|shutdown)' 2>/dev/null); do",
-  "    grep -q \"^$p \" /tmp/restart-watch 2>/dev/null && continue",
-  "    { printf '%s %s' \"$p\" \"$(date +%s%3N)\"; q=$p; while [ \"$q\" -gt 1 ] 2>/dev/null; do",
-  "        printf ' <- %s:%s:%s' \"$q\" \"$(stat -c %U /proc/$q 2>/dev/null)\" \"$(tr '\\0\\n' '  ' </proc/$q/cmdline 2>/dev/null | cut -c1-3000)\"",
-  "        q=$(awk '{print $4}' /proc/$q/stat 2>/dev/null); done; echo; } >>/tmp/restart-watch",
+  '    grep -q "^$p " "$out" && continue',
+  '    { printf "%s %s" "$p" "$(date +%s%3N)"; q=$p; while [ "$q" -gt 1 ] 2>/dev/null; do',
+  '        name=$(tr -cd "[:alnum:]_.-" 2>/dev/null </proc/$q/comm)',
+  '        printf " <- %s:%s" "$q" "$name"',
+  '        q=$(awk \'/^PPid:/ {print $2; exit}\' /proc/$q/status 2>/dev/null); done; echo; } >>"$out"',
   "  done; sleep 0.1",
   "done",
   "W",
-  "setsid nohup sh /tmp/restart-watch.sh >/dev/null 2>&1 </dev/null &",
-  "true",
+  "setsid nohup sh " + dir + "/watch.sh " + dir + "/events >/dev/null 2>&1 </dev/null &",
 ].join("\n");
 
 /**
@@ -7324,6 +7329,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   let createSentAt: number | null = null;
   // The chat machine's exec once the run has one, for the failure facts below.
   let machineExec: Exec | null = null;
+  let readRestartWatch: (() => Promise<void>) | undefined;
   let guestFinalRead = false;
   const guestDiagnosticsAbort = new AbortController();
   const readGuestDiagnostics = async (phase: "journey-facts" | "before-cleanup") => {
@@ -7431,6 +7437,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   // Delete what this run made, pass, fail or cancel. A create whose reply was lost leaves `machine`
   // null, so the run's own machine is also found by its name (`cloud journey <tag>`).
   const cleanup = sharedCleanup(async () => {
+    await readRestartWatch?.();
     await readGuestDiagnostics("before-cleanup");
     await readFailureFacts();
     if (preclaimStateDir) {
@@ -8051,15 +8058,33 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       J.firstText.mark("running");
       return { value: m, detail: `host ${m.host}, daemon ${m.image?.daemon_version ?? "?"}` };
     });
-    const exec = namesUnavailableFirstExec(cmux ? cliExec(cmux, api, created.id) : direct);
+    const journeyExec = cmux ? cliExec(cmux, api, created.id) : direct;
+    const exec = namesUnavailableFirstExec(journeyExec);
     // The agent's start and the first-text observer: one session minted beside the wait for running and kept, not a
     // CLI process and a mint per call. No person's first send pays the exec route, so the window that times it
     // carries as little of it as the journey can. Every other exec still drives the real CLI.
     const firstTextExec = cmux ? namesUnavailableFirstExec(direct) : exec;
     machineExec = exec;
-    // CMUX_JOURNEY_RESTART_WATCH=1: who on the guest runs `acpmux daemon restart|shutdown` in the first minutes (its
-    // log names only "cli: daemon restart"): a detached sampler records each such process with its parent chain.
-    if (process.env.CMUX_JOURNEY_RESTART_WATCH === "1") void exec(GUEST_RESTART_WATCH, 15_000).catch(() => {});
+    // Start alongside the chat, outside its first-exec check. Read the evidence at both exits, before deleting the VM.
+    const restartWatch = process.env.CMUX_JOURNEY_RESTART_WATCH;
+    if (restartWatch === "names" || restartWatch === "1") {
+      const dir = "/tmp/cmux-restart-watch-" + randomUUID();
+      const timeoutMs = 15_000;
+      const setup = bounded(journeyExec(guestRestartWatch(dir), timeoutMs), timeoutMs, "restart watcher setup").then(
+        (r) => r.code === 0 ? null : "watcher setup exited with " + r.code,
+        () => "watcher setup could not be confirmed",
+      );
+      readRestartWatch = sharedCleanup(async () => {
+        let detail = await setup;
+        if (detail === null) {
+          const listing = await bounded(journeyExec("head -n 8 " + dir + "/events", timeoutMs), timeoutMs, "restart watcher read").catch(() => null);
+          detail = listing?.code === 0
+            ? listing.stdout.trim().slice(0, 8000) || "no daemon restart or shutdown process seen"
+            : "watcher results could not be read";
+        }
+        J.skip("guest restart watch", detail);
+      });
+    }
     if (wakeEchoN > 0) {
       const row = async (timeoutMs = 30_000) => (await api.read("cloud.machine.get", { machine: created.id }, timeoutMs).catch(() => null)) as Record<string, any> | null;
       const log = (line: string) => console.log(scrub(line, J.secrets));
@@ -9609,13 +9634,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
     }
 
-    if (process.env.CMUX_JOURNEY_RESTART_WATCH === "1") {
-      await J.step("guest restart watch", async () => {
-        const r = await exec("cat /tmp/restart-watch 2>/dev/null | head -n 8; true");
-        return { value: null, detail: r.stdout.trim().slice(0, 8000) || "no daemon restart or shutdown process seen" };
-      });
-    }
-
     // Leo, 2026-11-29: "what's our time until useful work can exist without your computer being up?" From the sign-in
     // to the first tool call the chat ran on the VM, by the VM's own journal (the stub's turn makes one tool round).
     const replied = J.steps.some((s) => s.step === "reply" && s.status === "pass");
@@ -9940,6 +9958,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }).catch(() => undefined);
     await saveSendTraceOnce();
     // A step that failed without ending the run (the key probe, a chaos fault, the handoff record): its facts first.
+    await readRestartWatch?.();
     await readGuestDiagnostics("before-cleanup");
     await readFailureFacts();
     if (!keep) {
