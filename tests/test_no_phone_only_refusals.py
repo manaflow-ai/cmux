@@ -212,8 +212,6 @@ EXCEPTIONS: tuple[Exempt, ...] = (
     # The phone-to-Cloud-VM path: out of T45's scope. (hostd's cloud_acp.rs, the relay to it, has no hit today.)
     Exempt("cmux-tui/crates/cmux-tui-core/src/server/phone_carrier.rs", ("*",),
                "the Cloud carrier's phone channel on a Cloud VM, out of T45's scope"),
-    Exempt("cmux-tui/crates/cmux-tui-core/src/server/agent_session_start.rs", ("phone-mode-filter",),
-               "the Cloud mobile asking floor for a start through the Cloud carrier, out of T45's scope"),
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCloudChats.swift", ("forced-ask-policy",),
                "a chat the phone starts on a Cloud machine (the Cloud VM path), out of T45's scope"),
     # Identity and the approval step: kept exactly ("except for the act of approving a phone").
