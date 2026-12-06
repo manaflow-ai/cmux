@@ -211,8 +211,11 @@ private final class Run {
     /// UIKit's keyboard placeholder can keep the emoji keyboard's frame after the switch back to
     /// letters. On iOS 27.2 at XXL text it stayed 60 pt higher while the screen and the keyboard
     /// notification had the letters' (the 50-round loop, 2026-12-06). Until it agrees with the
-    /// notified keyboard again, the field is judged against the notified one.
+    /// notified keyboard again, the field is judged against the notified one, and the screenshot
+    /// must show the keyboard and the field where the notified keyboard and the probe put them.
     var placeholderMayLag = false
+    /// The current lag's screenshot is attached (one per lag).
+    var lagShotAttached = false
 
     init(test: XCTestCase, look: String, appearance: XCUIDevice.Appearance, size: String) {
         XCUIDevice.shared.orientation = .portrait
@@ -392,6 +395,7 @@ private final class Run {
                 key.tap()
                 onEmoji = false
                 placeholderMayLag = true
+                lagShotAttached = false
             } else {
                 print("T58 NOTE \(look) | no letters key; keyboard buttons: \(keyboard.buttons.allElementsBoundByIndex.map(\.label))")
             }
@@ -439,6 +443,37 @@ private final class Run {
         return last
     }
 
+    /// While the placeholder lags: the screenshot's own keyboard top and field bottom, which must be
+    /// the notified keyboard's top, the probe's field bottom and 16 pt apart. A composer that
+    /// followed the stale placeholder, or a keyboard that is not where the notification put it,
+    /// fails here.
+    func screenAgrees(notifiedTop: CGFloat, reading r: Reading, lag: inout String) -> [String] {
+        let shot = app.screenshot()
+        if !lagShotAttached {
+            lagShotAttached = true
+            let attachment = XCTAttachment(screenshot: shot)
+            attachment.name = "\(look)-\(steps.count + 1)-keyboard placeholder lag"
+            attachment.lifetime = .keepAlways
+            test.add(attachment)
+        }
+        guard let glass = r.glass, let edges = ScreenPixels(shot, pointWidth: app.frame.width)?.edges(keyboardTop: notifiedTop) else {
+            return ["the screenshot could not be read for the keyboard's and the field's edges"]
+        }
+        lag += String(format: " scr=%.2f,%.2f", edges.keyboardTop, edges.fieldBottom)
+        var problems: [String] = []
+        if abs(edges.keyboardTop - notifiedTop) > 2 {
+            problems.append(String(format: "on screen the keyboard's top is %.2f, not the notified %.2f", edges.keyboardTop, notifiedTop))
+        }
+        if abs(edges.fieldBottom - glass.1) > 2 {
+            problems.append(String(format: "on screen the field's bottom is %.2f, not the probe's %.2f", edges.fieldBottom, glass.1))
+        }
+        let gap = edges.keyboardTop - edges.fieldBottom
+        if abs(gap - ChiefComposerCaretUITests.dockedGap) > 2 {
+            problems.append(String(format: "on screen the field's bottom is %.2f pt above the keyboard's top, not %.0f", gap, ChiefComposerCaretUITests.dockedGap))
+        }
+        return problems
+    }
+
     func check(_ name: String, menuWait: TimeInterval = 0.25) {
         Thread.sleep(forTimeInterval: menuWait)
         let r = stable()
@@ -449,6 +484,7 @@ private final class Run {
             if abs(placeholder - notified) > 1 {
                 keyboardTop = notified
                 lag = String(format: " kbLag=%.2f", placeholder)
+                problems += screenAgrees(notifiedTop: notified, reading: r, lag: &lag)
             } else {
                 placeholderMayLag = false
             }
@@ -564,6 +600,72 @@ private struct Reading {
         ["kb", "kbw", "kbh", "fy", "fb", "fr", "cr", "crn", "crk", "crp", "crm", "vis", "gl", "cv", "cc", "ct", "tvo", "tvc", "tvh",
          "tvs", "sel", "tl", "ln", "lp", "dg", "kg"]
             .map { "\($0)=\(values[$0] ?? "-")" }.joined(separator: " ")
+    }
+}
+
+/// A screenshot's pixels, for the keyboard's and the field's edges as drawn.
+private struct ScreenPixels {
+    let width: Int
+    let height: Int
+    /// Pixels per point.
+    let scale: CGFloat
+    private let bytes: [UInt8]
+
+    init?(_ screenshot: XCUIScreenshot, pointWidth: CGFloat) {
+        guard let image = screenshot.image.cgImage, pointWidth > 0 else { return nil }
+        let width = image.width, height = image.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        self.width = width
+        self.height = height
+        self.scale = CGFloat(width) / pointWidth
+        self.bytes = bytes
+    }
+
+    /// Red, green and blue averaged at pixel column `x`, row `y` from the top.
+    func level(_ x: Int, _ y: Int) -> Int {
+        let i = (y * width + x) * 4
+        return (Int(bytes[i]) + Int(bytes[i + 1]) + Int(bytes[i + 2])) / 3
+    }
+
+    /// From row `y` up while each row is within 4 levels of the row under it and 24 of row `y`'s:
+    /// the top row of the colour (or gentle gradient) row `y` is in.
+    func runTop(x: Int, from y: Int) -> Int {
+        let first = level(x, y)
+        var y = y
+        while y > 0 {
+            let above = level(x, y - 1)
+            if abs(above - level(x, y)) > 4 || abs(above - first) > 24 { break }
+            y -= 1
+        }
+        return y
+    }
+
+    /// The keyboard's top edge and the field's bottom edge as drawn, in points. At 40, 50 and 60 %
+    /// of the width (clear of the "+", the send button and the suggestion bar's dividers): the
+    /// keyboard's fill from 4 pt under `keyboardTop` up to where it ends, then the gap above that up
+    /// to where it ends (the field's edge). The middle reading of the three of each.
+    /// Checked against frames of these runs: iOS 27.2 and 26.5, light and dark, within 1 pt.
+    func edges(keyboardTop: CGFloat) -> (keyboardTop: CGFloat, fieldBottom: CGFloat)? {
+        let start = Int((keyboardTop + 4) * scale)
+        guard start > 0, start < height else { return nil }
+        var tops: [CGFloat] = [], bottoms: [CGFloat] = []
+        for fraction in [0.4, 0.5, 0.6] {
+            let x = Int(Double(width) * fraction)
+            let top = runTop(x: x, from: start)
+            let gap = top - Int(4 * scale)
+            guard gap > 0 else { return nil }
+            tops.append(CGFloat(top) / scale)
+            bottoms.append(CGFloat(runTop(x: x, from: gap)) / scale)
+        }
+        return (tops.sorted()[1], bottoms.sorted()[1])
     }
 }
 
