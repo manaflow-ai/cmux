@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# The Swift it scans, its rows and rules, and the pinned ast-grep it runs (check_pool_affected.py).
+# guard-inputs: Packages/macOS/CmuxNext/Sources/**/*.swift Packages/Shared/**/*.swift Packages/iOS/**/*.swift
+# guard-inputs: cmux-next-ios/**/*.swift scripts/cmux-next/visible-only-baseline.tsv scripts/cmux-next/lint/**
+# guard-inputs: scripts/cmux-next/lint-tools.lock scripts/cmux-next/prepush-gate.py
 """VISIBLE-ONLY ratchet: lists draw only the rows in view.
 
 Leo 2026-11-18: "It's just text. ... we draw the visible area, right? ... there are so many places where I'm pretty
@@ -24,9 +28,14 @@ check-swift-type-scale.py do; the pre-push gate reads the push's own lower row, 
 baseline only shrinks.
 A hit that is right as written carries `// visible-only: <reason>` on its line or in the comment lines directly above.
 
-It runs through prepush-gate.py (the pre-push hook, the checks job's "Pushed commits add no violations" step, the fast
-gates on the merge and the train's car guards), which judges only what a push adds. Its rules and the ratchet are
-tested by scripts/cmux-next/tests/check-visible-only.test.sh, which tests/test_cmux_next_prepush_gate.py runs.
+It runs twice. On the whole tree: the checks job's "Lists draw only the visible rows" step (blocking, not on the
+warn-only style list), which the fast gates' "checks job" gate runs on every pull request that touches its inputs
+(scripts/ci/cmux-next-pr-checks.txt) and every push to the base runs. And through prepush-gate.py (the pre-push hook,
+the "Pushed commits add no violations" step, the fast gates on the merge and the train's car guards), which judges
+only what a push adds. Until 2026-12-01 it ran only the second way: #45106 and #46112 each merged with a hit in a new
+file before a gate had judged that head on the tip, and with no whole-tree run nothing said the base was red (12
+days). Its rules and the ratchet are tested by scripts/cmux-next/tests/check-visible-only.test.sh, which
+tests/test_cmux_next_prepush_gate.py runs.
 
 The ast-grep binary: $CMUX_AST_GREP (the gate sets it), else the pinned build of scripts/cmux-next/lint-tools.lock in
 the lint tools cache, downloaded through prepush-gate.py's ensure_tool when missing.
