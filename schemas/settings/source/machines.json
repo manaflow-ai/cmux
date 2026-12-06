@@ -1083,6 +1083,31 @@
           ]
         },
         {
+          "key": "mobile.phoneFolderAccess",
+          "title": {
+            "key": "settings.mobile.phoneFolderAccess",
+            "text": "Let iPhones Browse Folders"
+          },
+          "help": {
+            "key": "settings.mobile.phoneFolderAccess.help",
+            "text": "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones."
+          },
+          "summary": {
+            "key": "settings.mobile.phoneFolderAccess.summary",
+            "text": "iPhones can browse this Mac's folders"
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "folders",
+            "files",
+            "browse"
+          ]
+        },
+        {
           "key": "mobile.autoApprovePhones",
           "title": {
             "key": "settings.mobile.autoApprovePhones",
