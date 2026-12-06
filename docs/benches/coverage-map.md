@@ -135,6 +135,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `bytes-path` | cloud | per folder kind | no |
 | `chat-size` | chat index | 1 MB-4 GB | no |
 | `chief-latency` | Chief | 15 asks | no |
+| `chief-startup` | Chief/composer ACP starts | interleaved real-model probes | no |
 | `ci-vm-idle` | CI | 24 h inventory | no |
 | `claude-vs-acpmux` | acpmux daemon | real model | no |
 | `cloud-first-byte` | cloud | Cloud Git active | no |

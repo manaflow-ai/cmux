@@ -9,12 +9,14 @@
                                the time they waited, `exit status 143` lines, prompt and context
                                size, whether it took a warm agent (`pool_taken`).
   ab [--runs N] [--paths ...]  Start the same small chat both ways through the acpmux socket and
-                               time it: `chief` is an agent's create, as `cmux agents chat new`
+                               time it: `chief` is an agent's create with `openedForPerson`, as `cmux agents chat new`
                                from a Chief turn makes it (run it inside a chat: its caller token
                                is in the env); `composer` is the pane's (a `_acpmux/prewarm` hint
                                while the person types, then a person-class create);
-                               `chief-interactive` is the Chief create at the interactive class
-                               only. Runs interleave so both see the same gateway load. Prints one
+                               `chief-legacy` reproduces the old agent create without that hint.
+                               `chief-turn` and `chief-turn-interactive` simulate Chief's own
+                               script-created turn before/after asking for interactive priority.
+                               These are ACP transport probes, not UI gesture timings. Runs interleave so both see the same gateway load. Prints one
                                JSON row per run, then median and p90 per path.
 
 Nothing here clicks or reads the screen; `ab` makes real chats (named `bench74099-*`, purge them after) and
@@ -31,6 +33,7 @@ import uuid
 
 ROOT = os.path.expanduser(os.environ.get("ACPMUX_HOME", "~/.acpmux"))
 SESSIONS = os.path.join(ROOT, "sessions")
+PATHS = ("chief", "composer", "chief-legacy", "chief-turn", "chief-turn-interactive")
 SOCK = os.environ.get("ACPMUX_SOCKET", os.path.join(ROOT, "acpmux.sock"))
 CHIEF_PARTICIPANT = "cmux.chief.participant"
 CHIEF_OWNER = "cmux.chief.owner"
@@ -168,19 +171,30 @@ def cmd_logs(a):
 class Conn:
     """One ACP connection to the acpmux socket (newline-delimited JSON-RPC)."""
 
-    def __init__(self, caller):
+    def __init__(self, caller, timeout=120):
+        self.deadline = time.monotonic() + timeout
         self.s = socket.socket(socket.AF_UNIX)
+        self.s.settimeout(timeout)
         self.s.connect(SOCK)
         self.f = self.s.makefile("rb")
         self.n = 0
         meta = {"acpmux": {"callerSession": caller}} if caller else {}
-        self.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}, "_meta": meta})
+        try:
+            self.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}, "_meta": meta})
+        except Exception:
+            self.f.close()
+            self.s.close()
+            raise
 
     def call(self, method, params, on_note=None):
         self.n += 1
         i = self.n
         self.s.sendall((json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n").encode())
         while True:
+            left = self.deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError(f"{method}: probe deadline exceeded")
+            self.s.settimeout(left)
             line = self.f.readline()
             if not line:
                 raise RuntimeError("socket closed")
@@ -196,58 +210,93 @@ class Conn:
                 on_note(m)
 
 
+def launch_meta(path, a, k):
+    """Match the CLI's local session_meta and the composer's person-class start.
+
+    Keep legacy metadata explicit; omitting openedForPerson in `chief` would benchmark
+    the bug fixed by #74192 instead of the path the current CLI actually sends.
+    """
+    acp = {"harness": a.harness,
+           "name": f"bench74099-{path}-{k}-{uuid.uuid4().hex[:6]}"}
+    for key in ("model", "effort"):
+        if getattr(a, key, None):
+            acp[key] = getattr(a, key)
+    if path in ("chief", "composer"):
+        acp["openedForPerson"] = True
+    if path == "chief-turn-interactive":
+        acp["tags"] = {"priority": "interactive"}
+    return acp
+
+
 def ab_run(path, a, k):
     caller = None
-    if path.startswith("chief"):
+    if path in ("chief", "chief-legacy"):
         caller = {"sessionId": os.environ["ACPMUX_SESSION_ID"], "token": os.environ["ACPMUX_SESSION_TOKEN"]}
-    c = Conn(caller)
-    acp = {"harness": a.harness, "model": a.model, "effort": a.effort,
-           "name": f"bench74099-{path}-{k}-{uuid.uuid4().hex[:6]}"}
-    row = {"path": path, "run": k}
-    if path == "composer":
-        t = time.time()
-        c.call("_acpmux/prewarm", {"harness": a.harness, "cwd": a.cwd, "model": a.model, "wait": True, "immediate": True})
-        row["prewarm_s"] = round(time.time() - t, 2)  # while the person types: off the clock
-        acp["tags"] = {"priority": "interactive"}
-    if path == "chief-interactive":
-        acp["tags"] = {"priority": "interactive"}
-    t0 = time.time()
-    res = c.call("session/new", {"cwd": a.cwd, "mcpServers": [], "_meta": {"acpmux": acp}})
-    row["session"] = res["sessionId"]
-    row["startPool"] = (res.get("_meta") or {}).get("acpmux", {}).get("startPool")
-    row["new_ms"] = round((time.time() - t0) * 1000)
-    first = {}
+    c = Conn(caller, a.timeout)
+    try:
+        acp = launch_meta(path, a, k)
+        row = {"path": path, "run": k, "harness": a.harness, "model": a.model, "effort": a.effort}
+        if path == "composer":
+            t = time.monotonic()
+            c.call("_acpmux/prewarm", {"harness": a.harness, "cwd": a.cwd, "model": a.model,
+                                      "wait": True, "immediate": True})
+            row["prewarm_s"] = round(time.monotonic() - t, 2)  # off the create-to-output clock
+        t0 = time.monotonic()
+        res = c.call("session/new", {"cwd": a.cwd, "mcpServers": [], "_meta": {"acpmux": acp}})
+        row["session"] = res["sessionId"]
+        row["startPool"] = (res.get("_meta") or {}).get("acpmux", {}).get("startPool")
+        row["new_ms"] = round((time.monotonic() - t0) * 1000)
+        first = {}
 
-    def note(m):
-        kind = ((m.get("params") or {}).get("update") or {}).get("sessionUpdate")
-        if kind in ("agent_message_chunk", "agent_thought_chunk"):
-            first.setdefault("at", time.time())
+        def note(m):
+            params = m.get("params") or {}
+            if params.get("sessionId") != row["session"]:
+                return
+            update = params.get("update") or {}
+            kind = update.get("sessionUpdate")
+            content = update.get("content") or {}
+            if content.get("type") != "text" or not content.get("text"):
+                return
+            if kind in ("agent_message_chunk", "agent_thought_chunk"):
+                first.setdefault("output", time.monotonic())
+            if kind == "agent_message_chunk":
+                first.setdefault("text", time.monotonic())
 
-    c.call("session/prompt", {"sessionId": row["session"], "prompt": [{"type": "text", "text": a.prompt}]}, note)
-    t2 = time.time()
-    row["ttft_ms"] = round((first.get("at", t2) - t0) * 1000)  # from the create, as the person waits
-    row["turn_ms"] = round((t2 - t0) * 1000)
-    c.s.close()
-    return row
+        result = c.call("session/prompt", {"sessionId": row["session"],
+                        "prompt": [{"type": "text", "text": a.prompt}]}, note)
+        t2 = time.monotonic()
+        for key, metric in (("output", "ttft_ms"), ("text", "first_text_ms")):
+            row[metric] = round((first[key] - t0) * 1000) if key in first else None
+        row["turn_ms"] = round((t2 - t0) * 1000)
+        row["stop_reason"] = result.get("stopReason")
+        return row
+    finally:
+        c.f.close()
+        c.s.close()
 
 
 def cmd_ab(a):
     os.makedirs(a.cwd, exist_ok=True)
     rows = []
+    paths = a.paths.split(",")
     for k in range(a.runs):
-        for p in a.paths.split(","):
+        # Alternate which arm starts first, so cache warming cannot always favor one path.
+        for p in paths if k % 2 == 0 else list(reversed(paths)):
             try:
                 r = ab_run(p, a, k)
             except Exception as e:  # noqa: BLE001 - one failed run is a row, not the end
-                r = {"path": p, "run": k, "error": str(e)}
+                r = {"path": p, "run": k, "harness": a.harness, "model": a.model,
+                     "effort": a.effort, "error": str(e)}
             rows.append(r)
             print(json.dumps(r), flush=True)
     for p in a.paths.split(","):
         ok = [r for r in rows if r["path"] == p and "error" not in r]
-        summary = {"path": p, "runs": len(ok)}
-        for m in ("new_ms", "ttft_ms", "turn_ms"):
+        summary = {"path": p, "runs": len(ok), "failed": a.runs - len(ok),
+                   "missing_text": sum(r["first_text_ms"] is None for r in ok)}
+        for m in ("new_ms", "ttft_ms", "first_text_ms", "turn_ms"):
             summary[m] = {"p50": pct([r[m] for r in ok], .5), "p90": pct([r[m] for r in ok], .9)}
         print(json.dumps({"summary": summary}), flush=True)
+    return int(any("error" in r or r.get("first_text_ms") is None for r in rows))
 
 
 def main(argv=None):
@@ -260,12 +309,15 @@ def main(argv=None):
     ab.add_argument("--runs", type=int, default=6)
     ab.add_argument("--paths", default="chief,composer")
     ab.add_argument("--harness", default="claude-sr2")
-    ab.add_argument("--model", default="claude-opus-5-5")
-    ab.add_argument("--effort", default="medium")
+    ab.add_argument("--model", help="omit to use the harness default (also works with Agy)")
+    ab.add_argument("--effort", help="omit to use the harness default")
+    ab.add_argument("--timeout", type=float, default=120, help="deadline in seconds per probe, including prewarm")
     ab.add_argument("--cwd", default="/tmp/bench74099/wd")
     ab.add_argument("--prompt", default="Reply with exactly the word OK and nothing else. Do not use any tools.")
     a = ap.parse_args(argv)
-    {"logs": cmd_logs, "ab": cmd_ab}[a.cmd](a)
+    if a.cmd == "ab" and (a.runs < 1 or a.timeout <= 0 or any(p not in PATHS for p in a.paths.split(","))):
+        ap.error(f"positive runs/timeout required; paths: {', '.join(PATHS)}")
+    return {"logs": cmd_logs, "ab": cmd_ab}[a.cmd](a)
 
 
 if __name__ == "__main__":
