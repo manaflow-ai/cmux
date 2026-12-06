@@ -27,11 +27,11 @@ pub(super) struct Data {
     stage: String,
 }
 
-fn quote(s: &str) -> String {
+pub(super) fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-fn command(ssh: Option<&str>, script: &str) -> Result<Command> {
+pub(super) fn command(ssh: Option<&str>, script: &str) -> Result<Command> {
     let mut cmd = if let Some(ssh) = ssh.filter(|s| !s.is_empty()) {
         let mut cmd = Command::new("ssh");
         cmd.args(crate::cli::hosts::ssh_argv(ssh, script)?);
@@ -45,7 +45,7 @@ fn command(ssh: Option<&str>, script: &str) -> Result<Command> {
     Ok(cmd)
 }
 
-async fn output(ssh: Option<&str>, script: &str) -> Result<Vec<u8>> {
+pub(super) async fn output(ssh: Option<&str>, script: &str) -> Result<Vec<u8>> {
     let mut cmd = command(ssh, script)?;
     let out = tokio::time::timeout(Duration::from_secs(60), cmd.output())
         .await
@@ -137,7 +137,7 @@ async fn validate(ssh: Option<&str>, top: &str, roots: &[String]) -> Result<()> 
     for root in roots {
         let full = format!("{top}/{root}");
         let script = format!(
-            "set -eu; [ ! -L {p} ]; cd {p}; [ \"$(pwd -P)\" = {p} ]; find {p} -print0",
+            "set -eu; [ ! -L {p} ]; cd {p}; [ \"$(pwd -P)\" = {p} ]; find {p} \\( -type f -o -type d -o -type l \\) -print0 -o -exec printf '\\000' \\;",
             p = quote(&full)
         );
         let mut cmd = command(ssh, &script)?;
@@ -156,6 +156,11 @@ async fn validate(ssh: Option<&str>, top: &str, roots: &[String]) -> Result<()> 
                 }
                 if file.pop() != Some(0) {
                     bail!("incomplete lane-data path listing");
+                }
+                if file.is_empty() {
+                    bail!(
+                        "registered lane data contains an unsupported file type (only directories, regular files, and symlinks can move)"
+                    );
                 }
                 let relative = file
                     .strip_prefix(prefix.as_bytes())
@@ -181,7 +186,7 @@ fn endpoint(ssh: Option<&str>, path: &str, sender: bool) -> Result<Child> {
     let script = if sender {
         format!("exec rsync --server --sender --protocol=29 -rlptc . {}/", quote(path))
     } else {
-        let relay = "sh -c 'cat <&3 & cat >&4; wait' sh";
+        let relay = "sh -c 'cat <&0 >&4 & pump=$!; cat <&3; rc=$?; kill \"$pump\" 2>/dev/null || :; wait \"$pump\" 2>/dev/null || :; exit \"$rc\"' sh";
         format!(
             "exec 3<&0 4>&1; exec rsync --protocol=29 -rlptc --delete --blocking-io -e {} -- relay:/ {}/ >/dev/null",
             quote(relay),
@@ -235,7 +240,7 @@ pub(super) async fn precopy(
     let roots = parse_manifest(&bytes)?;
     validate(source_ssh, top, &roots).await?;
     output(source_ssh, "command -v rsync >/dev/null").await?;
-    let stage = output(Some(target_ssh), "set -eu; command -v rsync >/dev/null; umask 077; d=\"${ACPMUX_MOVE_STAGE_DIR:-$HOME/.cache/moves}\"; mkdir -p -- \"$d\"; mktemp -d \"$d/lane-data.XXXXXXXX\"").await?;
+    let stage = output(Some(target_ssh), "set -eu; command -v rsync >/dev/null; command -v python3 >/dev/null; umask 077; d=\"${ACPMUX_MOVE_STAGE_DIR:-$HOME/.cache/moves}\"; mkdir -p -- \"$d\"; mktemp -d \"$d/lane-data.XXXXXXXX\"").await?;
     let stage = String::from_utf8(stage)?.trim_end().to_owned();
     plain_top(Path::new(&stage))?;
     let mut data = Data { bytes_copied: 0, bytes_delta: 0, roots, manifest: bytes, stage };
@@ -254,6 +259,111 @@ pub(super) async fn precopy(
         return Err(error);
     }
     Ok(Some(data))
+}
+
+// Directory descriptors anchor every lookup so a symlink swap cannot redirect publication.
+// Both kernels provide an atomic no-replace directory rename; unsupported kernels fail closed.
+const INSTALL_SCRIPT: &str = r#"
+import ctypes, json, os, sys
+TOP, STAGE = sys.argv[1:3]
+ROOTS = json.loads(sys.argv[3])
+FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+libc = ctypes.CDLL(None, use_errno=True)
+if sys.platform.startswith('linux'):
+    rename = getattr(libc, 'renameat2', None)
+    flag = 1
+elif sys.platform == 'darwin':
+    rename = getattr(libc, 'renameatx_np', None)
+    flag = 4
+else:
+    rename = None
+if rename is None:
+    raise RuntimeError('atomic no-replace lane-data publication is unsupported on this host')
+rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+rename.restype = ctypes.c_int
+
+def move(src_fd, src, dst_fd, dst):
+    if rename(src_fd, os.fsencode(src), dst_fd, os.fsencode(dst), flag):
+        e = ctypes.get_errno()
+        raise OSError(e, os.strerror(e), dst)
+
+def descend(base, components, create=False):
+    fd = os.dup(base)
+    try:
+        for name in components:
+            if name in ('', '.', '..'):
+                raise RuntimeError('unsafe lane-data directory component')
+            if create:
+                try: os.mkdir(name, mode=0o755, dir_fd=fd)
+                except FileExistsError: pass
+            nxt = os.open(name, FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+def absolute(path):
+    if not path.startswith('/'):
+        raise RuntimeError('lane-data publication requires an absolute physical path')
+    root = os.open('/', FLAGS)
+    try: return descend(root, path.split('/')[1:])
+    finally: os.close(root)
+
+def identity(fd, name):
+    st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+    return st.st_dev, st.st_ino
+
+top, stage = absolute(TOP), absolute(STAGE)
+parents, published = [], []
+try:
+    for i, root in enumerate(ROOTS):
+        parts = root.split('/')
+        parent = descend(top, parts[:-1], create=True)
+        parents.append((parent, parts[-1], str(i)))
+        if os.fstat(stage).st_dev != os.fstat(parent).st_dev:
+            raise RuntimeError('lane-data stage and checkout are on different filesystems; set ACPMUX_MOVE_STAGE_DIR on the target to the checkout filesystem')
+        try: os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError: pass
+        else: raise RuntimeError('lane-data destination already exists: ' + root + '; source is retained; use a fresh destination checkout')
+    for parent, leaf, index in parents:
+        # Reopen the parent physically just before the atomic rename as well.
+        current = descend(top, ROOTS[int(index)].split('/')[:-1])
+        try:
+            a, b = os.fstat(current), os.fstat(parent)
+            if (a.st_dev, a.st_ino) != (b.st_dev, b.st_ino):
+                raise RuntimeError('lane-data destination parent changed during publication')
+        finally: os.close(current)
+        owned = identity(stage, index)
+        move(stage, index, parent, leaf)
+        published.append((parent, leaf, index, owned))
+except BaseException:
+    failures = []
+    for parent, leaf, index, owned in reversed(published):
+        try:
+            if identity(parent, leaf) != owned:
+                raise RuntimeError('published lane-data root changed identity')
+            move(parent, leaf, stage, index)
+        except BaseException as error:
+            failures.append(str(error))
+    if failures:
+        raise RuntimeError('lane-data rollback failed; destination recovery roots retained: ' + '; '.join(failures))
+    raise
+finally:
+    for parent, _, _ in parents: os.close(parent)
+    os.close(stage)
+    os.close(top)
+"#;
+
+fn install_script(top: &str, stage: &str, roots: &[String]) -> Result<String> {
+    Ok(format!(
+        "python3 -c {} {} {} {}",
+        quote(INSTALL_SCRIPT),
+        quote(top),
+        quote(stage),
+        quote(&serde_json::to_string(roots)?)
+    ))
 }
 
 impl Data {
@@ -283,63 +393,8 @@ impl Data {
             )
             .await?;
         }
-        // Prepare private siblings before publishing anything. Refuse a different filesystem:
-        // falling back to mv's full copy under the freeze would defeat the live pre-copy.
-        let mut script = format!(
-            "set -eu; cd {}; [ \"$(pwd -P)\" = {} ]; ",
-            quote(target_top),
-            quote(target_top)
-        );
-        let mut rollback = String::from("rollback() { rc=$?; trap - EXIT; failed=0; ");
-        for (i, root) in self.roots.iter().enumerate().rev() {
-            let to = format!("{target_top}/{root}");
-            rollback.push_str(&format!("if [ \"${{done{i}:-0}}\" = 1 ] && [ \"$rc\" != 0 ]; then mv -- {} \"$s{i}/data\" || failed=1; fi; ", quote(&to)));
-        }
-        rollback.push_str("if [ \"$failed\" != 0 ]; then echo 'lane-data rollback failed; destination recovery directories retained' >&2; exit 1; fi; ");
-        for i in 0..self.roots.len() {
-            rollback
-                .push_str(&format!("if [ -n \"${{s{i}:-}}\" ]; then rm -rf -- \"$s{i}\"; fi; "));
-        }
-        rollback.push_str("exit \"$rc\"; }; trap rollback EXIT; ");
-        script.push_str(&rollback);
-        for root in &self.roots {
-            let to = format!("{target_top}/{root}");
-            script.push_str(&format!("if [ -e {p} ] || [ -L {p} ]; then echo {why} >&2; exit 4; fi; ", p = quote(&to), why = quote(&format!("lane-data destination already exists: {to}; source is retained; choose a fresh destination checkout or preserve this recovery copy before retrying"))));
-            let mut ancestor = target_top.to_owned();
-            let parent = Path::new(root).parent().unwrap_or_else(|| Path::new(""));
-            for component in parent.components() {
-                ancestor.push('/');
-                ancestor.push_str(&component.as_os_str().to_string_lossy());
-                script.push_str(&format!("if [ -e {p} ] || [ -L {p} ]; then [ -d {p} ] && [ ! -L {p} ]; else mkdir -- {p}; fi; ", p = quote(&ancestor)));
-            }
-        }
-        script.push_str("device() { stat -c %d \"$1\" 2>/dev/null || stat -f %d \"$1\"; }; ");
-        for root in &self.roots {
-            let to = format!("{target_top}/{root}");
-            let parent = Path::new(&to)
-                .parent()
-                .ok_or_else(|| anyhow!("lane-data destination lacks a parent"))?;
-            script.push_str(&format!("[ \"$(device {})\" = \"$(device {})\" ] || {{ echo 'lane-data stage and checkout are on different filesystems; set ACPMUX_MOVE_STAGE_DIR on the target to the checkout filesystem' >&2; exit 4; }}; ", quote(&self.stage), quote(&parent.to_string_lossy())));
-        }
-        for (i, root) in self.roots.iter().enumerate() {
-            let to = format!("{target_top}/{root}");
-            let parent = Path::new(&to)
-                .parent()
-                .ok_or_else(|| anyhow!("lane-data destination lacks a parent"))?;
-            let template = format!("{}/.acpmux-lane-data.XXXXXXXX", parent.display());
-            script.push_str(&format!(
-                "s{i}=$(mktemp -d {}) || exit 1; mv -- {} \"$s{i}/data\"; ",
-                quote(&template),
-                quote(&format!("{}/{i}", self.stage))
-            ));
-        }
-        for (i, root) in self.roots.iter().enumerate() {
-            script.push_str(&format!(
-                "mv -- \"$s{i}/data\" {}; done{i}=1; ",
-                quote(&format!("{target_top}/{root}"))
-            ));
-        }
-        output(Some(target_ssh), &script).await?;
+        // Atomic no-replace publication keeps concurrent destination roots intact.
+        output(Some(target_ssh), &install_script(target_top, &self.stage, &self.roots)?).await?;
         if let Err(e) = self.cleanup(target_ssh).await {
             tracing::warn!(error = %e, "lane-data stage cleanup failed after install");
         }

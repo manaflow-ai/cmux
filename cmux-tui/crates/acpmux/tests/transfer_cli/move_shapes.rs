@@ -197,7 +197,7 @@ async fn hop(from: &Daemon, shim: &Path, scratch: &Path, id: &str, _shape: &str)
     if row["moved"] == true {
         assert_eq!(row["receipt"]["schema"], "move-receipt/1", "{row}");
         assert_eq!(row["receipt"]["outcome"], "moved", "{row}");
-        assert_eq!(row["receipt"]["source_retained"], true, "{row}");
+        assert_eq!(row["receipt"]["source_retained"], false, "{row}");
     }
     let error = if out.status.success() && row["moved"] == true {
         None

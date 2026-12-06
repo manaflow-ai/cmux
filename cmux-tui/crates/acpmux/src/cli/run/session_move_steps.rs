@@ -326,6 +326,38 @@ pub(super) async fn move_steps(
         }
         record.set("laneData", json!(o.data_paths));
     }
+    let source_top = checkout.as_ref().map(|c| c.top.clone()).unwrap_or_else(|| cwd.clone());
+    let readback = async {
+        let mut destination_top =
+            PathBuf::from(record["cwd"].as_str().context("target has no cwd")?);
+        if let Some(c) = &checkout {
+            for _ in cwd.strip_prefix(&c.top)?.components() {
+                destination_top.pop();
+            }
+        }
+        // Explicit folder overrides preserve their established behavior. Shared checkout
+        // bytes stay until its last local session moves.
+        let retire_source = args.cwd.is_none()
+            && !args.leave_dirty
+            && !same_folder
+            && cleanup::exclusive(src, &id, &source_top).await?;
+        if retire_source {
+            let stage = std::time::Instant::now();
+            o.readback =
+                Some(cleanup::readback(source, &target.ssh, &source_top, &destination_top).await?);
+            o.stages.add("readback", stage);
+        }
+        Ok::<_, anyhow::Error>(retire_source)
+    }
+    .await;
+    let retire_source = match readback {
+        Ok(retire) => retire,
+        Err(e) => {
+            super::transfer::abort_move(&mut src_end, &id, &begun).await;
+            o.stages.thawed();
+            return Err(e);
+        }
+    };
     let there = record.get("cwd").and_then(Value::as_str).map(|cwd| super::transfer::There {
         cwd: cwd.to_owned(),
         same_folder,
@@ -362,6 +394,30 @@ pub(super) async fn move_steps(
     o.there = moved.get("sessionId").and_then(Value::as_str).map(str::to_owned);
     if let Some(there) = o.there.clone() {
         o.arrival_key = Some(arrival_key(&target, &there));
+    }
+    if retire_source {
+        let stage = std::time::Instant::now();
+        let verified = async {
+            let there = o.there.as_deref().context("committed target has no session id")?;
+            let info =
+                dst_end.client().request(method::MUX_INFO, json!({"sessionId": there})).await?;
+            if info["cwd"].as_str() != o.cwd.as_deref() {
+                bail!("committed target cwd did not read back; source retained");
+            }
+            if !cleanup::exclusive(src, &id, &source_top).await? {
+                bail!("another source session now uses the checkout; source retained");
+            }
+            cleanup::retire(source, &source_top, o.readback.as_ref().context("missing readback")?)
+                .await
+        }
+        .await;
+        o.stages.add("cleanup", stage);
+        match verified {
+            Ok(()) => o.source_retained = false,
+            Err(e) => {
+                o.error = Some(format!("session moved, but source cleanup did not complete: {e:#}"))
+            }
+        }
     }
     if args.resume_there
         && let Some(there) = o.there.clone()

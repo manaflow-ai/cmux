@@ -74,6 +74,8 @@ mod interrupts;
 #[path = "session_move_preflight.rs"]
 mod preflight;
 use link::SLOW_COPY;
+#[path = "session_move_cleanup.rs"]
+mod cleanup;
 #[path = "session_move_data.rs"]
 mod data;
 #[path = "session_move_files.rs"]
@@ -447,6 +449,8 @@ struct Outcome {
     receipt: Option<Value>,
     data_bytes: Option<(u64, u64)>,
     data_paths: Vec<String>,
+    readback: Option<Value>,
+    source_retained: bool,
     error: Option<String>,
     error_code: Option<&'static str>,
     preflight: preflight::Preflight,
@@ -476,6 +480,8 @@ impl Outcome {
             receipt: None,
             data_bytes: None,
             data_paths: Vec::new(),
+            readback: None,
+            source_retained: true,
             error: None,
             error_code: None,
             preflight: preflight::Preflight::default(),

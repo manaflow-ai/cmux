@@ -110,3 +110,68 @@ async fn changed_registration_and_existing_destination_abort_without_replacing_d
     assert_eq!(std::fs::read(top.join("target/sentinel")).unwrap(), b"source");
     data.cleanup("").await.unwrap();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn registered_data_rejects_fifos_and_sockets_without_reading_them() {
+    use std::os::unix::net::UnixListener;
+    let source = tempfile::tempdir().unwrap();
+    let top = std::fs::canonicalize(source.path()).unwrap();
+    std::fs::create_dir(top.join("cache")).unwrap();
+    let roots = vec!["cache".to_owned()];
+    let fifo = top.join("cache/pipe");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let error = validate(None, top.to_str().unwrap(), &roots).await.unwrap_err();
+    assert!(error.to_string().contains("unsupported file type"), "{error:#}");
+    std::fs::remove_file(fifo).unwrap();
+    let socket = top.join("cache/socket");
+    let _listener = UnixListener::bind(&socket).unwrap();
+    let error = validate(None, top.to_str().unwrap(), &roots).await.unwrap_err();
+    assert!(error.to_string().contains("unsupported file type"), "{error:#}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn atomic_publication_creates_roots_and_refuses_existing_or_symlinked_destinations() {
+    use std::os::unix::fs::symlink;
+    let target = tempfile::tempdir().unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    let top = std::fs::canonicalize(target.path()).unwrap();
+    let staged = std::fs::canonicalize(stage.path()).unwrap();
+    let roots = vec!["nested/cache".to_owned()];
+    std::fs::create_dir(staged.join("0")).unwrap();
+    std::fs::write(staged.join("0/sentinel"), "owned").unwrap();
+    output(None, &install_script(top.to_str().unwrap(), staged.to_str().unwrap(), &roots).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(top.join("nested/cache/sentinel")).unwrap(), b"owned");
+    assert!(!staged.join("0").exists());
+
+    std::fs::create_dir(staged.join("0")).unwrap();
+    std::fs::write(staged.join("0/sentinel"), "replacement").unwrap();
+    assert!(
+        output(
+            None,
+            &install_script(top.to_str().unwrap(), staged.to_str().unwrap(), &roots).unwrap()
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(std::fs::read(top.join("nested/cache/sentinel")).unwrap(), b"owned");
+    assert_eq!(std::fs::read(staged.join("0/sentinel")).unwrap(), b"replacement");
+    assert!(!top.join("nested/cache/0").exists());
+
+    let outside = tempfile::tempdir().unwrap();
+    symlink(outside.path(), top.join("alias")).unwrap();
+    let roots = vec!["alias/cache".to_owned()];
+    assert!(
+        output(
+            None,
+            &install_script(top.to_str().unwrap(), staged.to_str().unwrap(), &roots).unwrap()
+        )
+        .await
+        .is_err()
+    );
+    assert!(!outside.path().join("cache").exists());
+    assert!(staged.join("0/sentinel").exists());
+}

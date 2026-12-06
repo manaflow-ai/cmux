@@ -18,7 +18,8 @@ pub(super) fn record(o: &Outcome, source: &Source, since: Instant, started_at: &
         "seconds": since.elapsed().as_secs_f64(), "pause_ms": o.stages.frozen_ms(),
         "mounts_carried": null, "rolled_back": null,
         "outcome": if o.moved { "moved" } else { "failed" },
-        "source_retained": true, "lane_data": o.data_paths,
+        "source_retained": o.source_retained, "lane_data": o.data_paths,
+        "readback": o.readback,
         "started_at": started_at, "error": o.error,
     })
 }

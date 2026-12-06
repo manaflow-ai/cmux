@@ -17,18 +17,24 @@ credential paths, overlapping roots and roots escaping through symlinks are
 refused. Registered data transfers automatically; no move flag enables it.
 
 The driver relays rsync between the source and destination, so they need not
-reach each other. Both need rsync installed. A live pass stages the data in a
+reach each other. Both need rsync and Python 3 installed; source cleanup also requires lsof. A live pass stages the data in a
 private destination folder; after the chat freezes, a final delta includes
 changed and deleted files. Installation precedes session commit. Failure keeps
 the source chat recoverable and its files intact. Destination data roots must
 be absent: existing data is never overwritten. If session commit fails after data
 installation, that destination copy is retained for recovery and a retry needs
-a fresh checkout or an explicit recovery of that copy. Moving back to a
-retained checkout with registered data has the same requirement.
+a fresh checkout or an explicit recovery of that copy.
 
-The source checkout and registered data stay available for recovery. The
-session transfer fences the source writer through its moved-to record.
-Physical source deletion is outside this command.
+While frozen, the command reads back every checkout entry, including registered
+lane data, with content hashes. A mismatch aborts and keeps the source intact;
+register ignored build directories so they travel too. This readback currently
+hashes the full checkout and contributes to the measured pause. After the target
+session commits and its identity/folder read back, the source checkout is retired
+and removed. A changed source or an open source file/working directory fails cleanup and stays available for recovery.
+A checkout still used by another local session stays until its last session moves.
+`--leave-dirty` and a named `--cwd` keep their existing source-retention behavior.
+A cleanup error reports that the session moved and the source cleanup is incomplete;
+`receipt.source_retained` and `receipt.readback` expose those separate outcomes.
 
 JSON output includes `moves[].receipt` with schema `move-receipt/1`. The driver
 also appends it to `~/.cache/moves/receipts.jsonl`. Lane-data byte counters
