@@ -18,6 +18,7 @@ import {
 import { stripAnsi } from "./toolOutputModel";
 import { experimentArm } from "../../../experiments/experiment";
 import { toolRowWords } from "./toolRowWords.experiment";
+import { stepForm, stepKey } from "./stepWords";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -383,10 +384,17 @@ export function mcpPlainLine(
   return !running && experimentArm(toolRowWords) === "plain" ? plainLabel(t, calls, names) : undefined;
 }
 
-/// One line for a run of calls to one MCP tool.
-export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpNames, running = false): string {
+/// One line for a run of calls to one MCP tool, in its step form (stepWords.ts): `running` while a
+/// call runs, `failed` once every call failed.
+export function mcpLabel(
+  t: Translate,
+  calls: readonly McpCall[],
+  names: McpNames,
+  running = false,
+  failed = false,
+): string {
   const first = calls[0]!;
-  const plain = mcpPlainLine(t, calls, names, running);
+  const plain = failed ? undefined : mcpPlainLine(t, calls, names, running);
   if (plain) return plain;
   const targets = new Set(calls.map((call) => mcpTarget(call, names)));
   const target = targets.size === 1 ? [...targets][0] : undefined;
@@ -405,7 +413,7 @@ export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpName
           server: serverWords(first.server),
           tool: target ? `${noun} ${target}` : noun,
         })
-      : t(`tools.mcp.${action}`, { target: object });
+      : t(stepKey(action, stepForm(running, failed)), { target: object });
   return n > 1 ? `${line} ×${n}` : line;
 }
 

@@ -55,6 +55,18 @@ import Testing
         #expect(model.phase(at: at(1000)) == .none)
     }
 
+    /// Near the page's bottom the card shows above the pointer; near its right edge it moves left; it never leaves the page.
+    @Test func theCardStaysInsideThePage() {
+        let page = CGSize(width: 1000, height: 700), card = LinkPreviewCardView.size
+        #expect(LinkPreview.anchor(pointer: CGPoint(x: 100, y: 100), page: page) == CGPoint(x: 116, y: 116))
+        let low = LinkPreview.anchor(pointer: CGPoint(x: 100, y: 600), page: page)
+        #expect(low.y == 600 - 16 - card.height, "above the pointer")
+        let right = LinkPreview.anchor(pointer: CGPoint(x: 950, y: 100), page: page)
+        #expect(right.x == page.width - card.width)
+        let small = LinkPreview.anchor(pointer: CGPoint(x: 10, y: 150), page: CGSize(width: 300, height: 200))
+        #expect(small.x == 0 && small.y == 0, "a page smaller than the card: its top left")
+    }
+
     @Test func thePreviewPageOpensNoWindowAndDownloadsNothing() {
         #expect(LinkPreviewPage.allows(targetsNewWindow: false, download: false))
         #expect(!LinkPreviewPage.allows(targetsNewWindow: true, download: false))

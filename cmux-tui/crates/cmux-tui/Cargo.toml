@@ -185,6 +185,10 @@ cmux-autocloud = { path = "../cmux-autocloud" }
 # A device row's kind and glyph (`devices/model.rs`).
 cmux-device-kind = { path = "../cmux-device-kind" }
 
+# The agent session key the `cmux computer-use` CLI shares with the agent's MCP servers
+# (`session::agent_key`, CMUX-2264): the engine only, on every platform.
+cmux-computer-use.workspace = true
+
 # The hidden `__computer-use-worker` mode (computer_use_worker.rs): the Linux
 # and Windows Computer Use worker the daemon supervises. macOS runs it in the
 # signed cmux Remote host instead.

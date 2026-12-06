@@ -51,4 +51,23 @@ struct ToastUndoStepAgentStackTests {
         #expect(ToastUndoStep.undoAgentStep())
         #expect(undone)
     }
+
+    /// An agent making changes for hours keeps at most ``ToastUndoStep/agentLimit`` steps: older ones and their
+    /// inverses are let go, so memory stays flat.
+    @Test func theAgentStackKeepsItsNewestStepsOnly() throws {
+        let window = Self.window()
+        defer { window.closeAfterTest(); ToastUndoStep.agentSteps.removeAllActions() }
+        let manager = try #require(window.undoManager)
+        var undone: [Int] = []
+        asAgent {
+            for index in 0..<(ToastUndoStep.agentLimit + 20) {
+                ToastUndoStep.attach(title: "Pin", filling: nil, undoManager: manager, handle: nil) { undone.append(index) }
+            }
+        }
+        var count = 0
+        while ToastUndoStep.undoAgentStep() { count += 1 }
+        #expect(count == ToastUndoStep.agentLimit)
+        #expect(undone.first == ToastUndoStep.agentLimit + 19, "the newest first")
+        #expect(undone.min() == 20, "the 20 oldest were let go")
+    }
 }

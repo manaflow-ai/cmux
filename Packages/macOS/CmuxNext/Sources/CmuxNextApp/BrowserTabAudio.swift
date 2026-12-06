@@ -1,6 +1,7 @@
 import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextDaemon
+import CmuxNextDesign
 import CmuxNextSidebar
 import CmuxNextTabs
 
@@ -31,7 +32,7 @@ enum BrowserTabAudio {
     /// (a breathing browser glyph while the agent drives, a dot while the person holds the tab).
     static func applyMarks(to item: inout CmuxNextTabs.TabItem, tab: String, state: BrowserTabState?, leases: BrowserAgentLeaseBoard?, store: DaemonStore?) {
         item.applyPage(audio: badge(state), unresponsive: state?.isUnresponsive == true, answering: state?.chatAnswer == .answering,
-                       answeredUnseen: state?.chatAnswer == .unseen)
+                       answeredUnseen: state?.chatAnswer == .unseen && DesignSettings.shared.attention.showsOnTab)
         if let lease = leases?.lease(for: tab) { item.presence = AgentCursorPresenceColors.shared.tabPresence(of: lease, store: store) }
     }
 

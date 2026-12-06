@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Tests for ui_states.py (CMUX-2258): the real catalog parses and passes its check."""
+"""Tests for cmux-next-ios/scripts/ui_states.py (CMUX-2258): the real catalog parses and passes its check."""
 import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "cmux-next-ios" / "scripts"))
 import ui_states  # noqa: E402
 
 

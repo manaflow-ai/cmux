@@ -172,7 +172,7 @@ final class TabHoverCardView: NSView {
                                                            scale: window?.backingScaleFactor ?? 2)
         }
         updatePlaceholder()
-        for row in [placeRow, statusRow, latestRow, detailRow, memoryRow] { row.applyColors() }
+        for row in [nowRow, placeRow, statusRow, latestRow, detailRow, memoryRow] { row.applyColors() }
     }
 
     func configure(_ content: TabHoverCardContent) {
