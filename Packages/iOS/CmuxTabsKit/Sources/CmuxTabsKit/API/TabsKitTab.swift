@@ -173,17 +173,32 @@ public struct TabsKitMenuItem: Identifiable {
     public var systemImage: String
     public var isEnabled: Bool
     public var isDestructive: Bool
+    /// The label of this row's button when it is one of the tab drawer's quick buttons, the row of
+    /// buttons under the drawer's header (`TabDrawer`); nil: an ordinary row. The page menu, which
+    /// has no buttons, lists it as a row under its title.
+    public var quickTitle: String?
+    /// A short value at the row's trailing edge: a count ("3").
+    public var detail: String?
     /// Runs after the menu starts closing.
     public var action: @MainActor () -> Void
 
     public init(id: String? = nil, title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false,
-                action: @escaping @MainActor () -> Void) {
+                quickTitle: String? = nil, detail: String? = nil, action: @escaping @MainActor () -> Void) {
         self.id = id ?? title
         self.title = title
         self.systemImage = systemImage
         self.isEnabled = isEnabled
         self.isDestructive = isDestructive
+        self.quickTitle = quickTitle
+        self.detail = detail
         self.action = action
+    }
+
+    /// This row as one of the tab drawer's quick buttons, labeled `title` (a word or two).
+    public func quick(_ title: String) -> TabsKitMenuItem {
+        var item = self
+        item.quickTitle = title
+        return item
     }
 }
 

@@ -7,6 +7,15 @@ import SwiftUI
 /// as the screen, the chip's glyph and title slide to the card's header beside a close button, and
 /// the rows come in under them; closing runs it back into the chip. The card is laid out at its
 /// width of the moment, so its buttons widen with it, and is clipped to its height.
+///
+/// Under the header: the menu's quick buttons (`TabsKitMenuItem.quickTitle`), a row of equal tiles,
+/// a glyph over a word each; then the menu's groups, a hairline between two. The rows are the body
+/// text style at the person's text size, up to the first accessibility size (larger, four tiles no
+/// longer hold their words), with a glyph column that grows with the text, and a count at the
+/// trailing edge where a row has one. The type is the system's sans serif whatever the page's own
+/// design is (never a serif; Aziz, 2026-11-18). The card is light or dark as the bar it opens out of
+/// is over the page (`TabsKitTab.glassScheme`): over a black terminal in light mode it is the bar's
+/// dark glass with white rows, not a grey card with black ones.
 struct TabDrawer: View {
     var tab: TabsKitTab?
     var groups: [[TabsKitMenuItem]]
@@ -22,17 +31,27 @@ struct TabDrawer: View {
     var onSelect: (TabsKitMenuItem) -> Void
 
     @Environment(\.tabsKitTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     @State private var measured: CGFloat?
+    /// A row's least height, its glyph column and a tile's height: with the text's size.
+    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 44
+    @ScaledMetric(relativeTo: .body) private var glyphColumn: CGFloat = 30
+    @ScaledMetric(relativeTo: .caption) private var tileHeight: CGFloat = 58
 
     private static let header: CGFloat = 52
     private static let close: CGFloat = 44
-    private static let quickHeight: CGFloat = 38
-    private static let row: CGFloat = 42
-    private static let groupGap: CGFloat = 13
+    private static let groupGap: CGFloat = 17
+    /// The card's side padding for the tiles, and a row's highlight's.
     private static let inset: CGFloat = 12
+    private static let rowInset: CGFloat = 6
+    private static let tileGap: CGFloat = 8
+    /// Under the tiles, before the first row.
+    private static let tileSpace: CGFloat = 10
+    /// The largest text size the drawer follows.
+    static let largestType = DynamicTypeSize.accessibility1
 
     private var split: (quick: [TabsKitMenuItem], rows: [[TabsKitMenuItem]]) {
-        TabDrawerLayout.split(groups, title: \.title, id: \.id)
+        TabDrawerLayout.split(groups, isQuick: { $0.quickTitle != nil }, id: \.id)
     }
 
     private var title: String { tab.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? "" }
@@ -48,8 +67,8 @@ struct TabDrawer: View {
 
     private func estimate(_ s: (quick: [TabsKitMenuItem], rows: [[TabsKitMenuItem]])) -> CGFloat {
         let rows = CGFloat(s.rows.reduce(0) { $0 + $1.count })
-        return Self.header + (s.quick.isEmpty ? 0 : Self.quickHeight + 10)
-            + rows * Self.row + CGFloat(max(0, s.rows.count - 1)) * Self.groupGap + 8
+        return Self.header + (s.quick.isEmpty ? 0 : tileHeight + Self.tileSpace)
+            + rows * rowHeight + CGFloat(max(0, s.rows.count - 1)) * Self.groupGap + 8
     }
 
     var body: some View {
@@ -71,8 +90,10 @@ struct TabDrawer: View {
                         // visible-only: a tab's menu, bounded by its builder (under 60 rows); the card's height is its rows' sum
                         ForEach(Array(s.rows.enumerated()), id: \.element.first?.id) { index, group in
                             if index > 0 {
+                                // From the rows' glyphs to their trailing edge, as the rows' own inset.
                                 Rectangle().fill(theme.colors.separator)
                                     .frame(height: 0.5)
+                                    .padding(.horizontal, Self.rowInset + 10)
                                     .frame(height: Self.groupGap)
                             }
                             // visible-only: the same bounded menu rows
@@ -87,6 +108,9 @@ struct TabDrawer: View {
                 .blur(radius: contentVisible ? 0 : 6)
             }
             .frame(width: r.width, height: r.height, alignment: .top)
+            // The system's sans serif at the person's text size, whatever the page under it uses.
+            .fontDesign(.default)
+            .dynamicTypeSize(...Self.largestType)
             .clipShape(shape)
             .glassEffect(.regular, in: shape)
             .overlay { shape.strokeBorder(theme.colors.label.opacity(expanded ? 0.12 : 0), lineWidth: 0.5) }
@@ -97,6 +121,8 @@ struct TabDrawer: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("tabs.tabDrawer")
             .accessibilityAddTraits(.isModal)
+            // The bar's own light or dark over this page, for the glass and everything on it.
+            .environment(\.colorScheme, tab?.glassScheme(in: colorScheme) ?? colorScheme)
         }
     }
 
@@ -161,58 +187,67 @@ struct TabDrawer: View {
 
     // MARK: Rows
 
-    /// The quick buttons: equal widths, a hairline outline each.
+    /// The quick buttons: equal tiles, a glyph over a word each.
     @ViewBuilder private func quickRow(_ items: [TabsKitMenuItem]) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Self.tileGap) {
             ForEach(items) { item in
                 Button {
                     onSelect(item)
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: item.systemImage).font(.system(size: 14, weight: .medium))
-                        Text(item.title).font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    VStack(spacing: 5) {
+                        Image(systemName: item.systemImage)
+                            .font(.body.weight(.medium))
+                            .frame(height: 22)
+                        Text(item.quickTitle ?? item.title)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(tint(item))
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 4)
                     .frame(maxWidth: .infinity)
-                    .frame(height: Self.quickHeight)
-                    .background(theme.colors.label.opacity(0.04), in: .rect(cornerRadius: 10, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(theme.colors.label.opacity(0.16), lineWidth: 1)
-                    }
+                    .frame(height: tileHeight)
+                    .background(theme.colors.label.opacity(0.06), in: .rect(cornerRadius: 14, style: .continuous))
                     .contentShape(.rect)
                 }
-                .buttonStyle(TabDrawerPressStyle(radius: 10))
+                .buttonStyle(TabDrawerPressStyle(radius: 14))
                 .disabled(!item.isEnabled)
+                // The row's whole title for VoiceOver, not the tile's word ("Find in Chat…", not "Find").
+                .accessibilityLabel(item.title)
                 .accessibilityIdentifier("tabs.tabMenu.\(item.id)")
             }
         }
         .padding(.horizontal, Self.inset)
-        .padding(.bottom, 10)
+        .padding(.bottom, Self.tileSpace)
     }
 
     @ViewBuilder private func row(_ item: TabsKitMenuItem) -> some View {
         Button {
             onSelect(item)
         } label: {
-            HStack(spacing: 0) {
+            HStack(spacing: 12) {
                 Image(systemName: item.systemImage)
-                    .font(.system(size: 16))
-                    .frame(width: 26)
+                    .font(.body)
+                    .frame(width: glyphColumn)
                 Text(item.title)
-                    .font(.system(size: 16))
-                    .padding(.leading, 12)
-                    .lineLimit(1)
+                    .font(.body)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
+                if let detail = item.detail {
+                    Text(detail)
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(item.isEnabled ? theme.colors.secondaryLabel : theme.colors.glyphDisabled)
+                }
             }
             .foregroundStyle(tint(item))
             .padding(.horizontal, 10)
-            .frame(height: Self.row)
+            .padding(.vertical, 6)
+            .frame(minHeight: rowHeight)
             .contentShape(.rect)
         }
-        .buttonStyle(TabDrawerPressStyle(radius: 10))
-        .padding(.horizontal, 6)
+        .buttonStyle(TabDrawerPressStyle(radius: 12))
+        .padding(.horizontal, Self.rowInset)
         .disabled(!item.isEnabled)
         .accessibilityIdentifier("tabs.tabMenu.\(item.id)")
     }

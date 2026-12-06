@@ -71,9 +71,12 @@ extension WorkspaceTabsSource {
         )
     }
 
-    /// The tab's page menu: Close Tab and All Workspaces. The Mac's tab rows (rename, move,
+    /// The tab's menu: Close Tab (Back leaves the workspace). The Mac's tab rows (rename, move,
     /// groups, copy) don't apply to a tab the Mac doesn't have.
-    var screenSharingPageMenu: [[TabsKitMenuItem]] {
+    var screenSharingPageMenu: [[TabsKitMenuItem]] { [screenSharingAllActions.last ?? []] }
+
+    /// Every action for the tab, for the command palette: All Workspaces, and Close Tab.
+    var screenSharingAllActions: [[TabsKitMenuItem]] {
         let close = TabsKitMenuItem(title: "Close Tab", systemImage: "xmark", isDestructive: true) { [weak self] in
             self?.closeScreenSharingTab()
         }
