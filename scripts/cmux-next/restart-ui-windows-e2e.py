@@ -49,10 +49,14 @@ class Run(live.Run):
         """The app's windows by registry id (`debug.windows`): open ones only, with frame, key, Dock and workspace."""
         report = self.rpc("debug.windows") or {}
         rows = {w["id"]: w for w in report.get("windows") or [] if w.get("open")}
-        names = self.workspace_names()
+        # The topology's windows: `key` is the registry id `debug.windows` uses; `workspace` the public id the CLI takes.
+        topo = self.inst.topology() or {}
+        names = {w.get("id"): w.get("name") for w in topo.get("workspaces") or []}
+        public = {w.get("key"): w.get("workspace") for w in topo.get("windows") or [] if isinstance(w, dict)}
         shown = {w.get("id"): w for w in (self.rpc("debug.window_list") or {}).get("windows") or []}
         for row in rows.values():
-            row["name"] = names.get(row.get("selected"))
+            row["workspace"] = public.get(row.get("id"))
+            row["name"] = names.get(row["workspace"])
             window = shown.get(row.get("window_number")) or {}
             frame = window.get("frame") or {}
             row["frame"] = [frame.get(k) for k in ("x", "y", "width", "height")] if frame else None
@@ -94,33 +98,49 @@ class Run(live.Run):
     # ---- the four windows -------------------------------------------------------------------------------
 
     def seed_windows(self) -> dict:
-        first = self.report()
-        if len(first["rows"]) != 1:
-            raise SystemExit(f"expected the launch's one window, got {list(first['rows'])}")
-        ids = list(first["rows"])
-        for _ in range(3):
+        """Four windows (the launch's, a restored session's, more made with New Window), each showing a workspace named
+        `win-N` (renamed in place), so the pictures and the checks tell them apart."""
+        # The launch's windows register once the daemon's first tree is in: an answering socket comes before them.
+        wait_stable(lambda: sorted(self.report()["rows"]), "the launch's windows", timeout=60, interval=0.2, reads=10,
+                    raise_on_timeout=False)
+        ids = list(self.report()["rows"])
+        while len(ids) < len(NAMES):
             self.rpc("action.run", {"action": "newWindow"}, timeout=30)
-            if not wait(lambda: len(self.report()["rows"]) > len(ids) and all(
-                    r.get("visible") for r in self.report()["rows"].values()), 30, 0.1):
+            if not wait(lambda: len(self.report()["rows"]) > len(ids), 30, 0.1):
                 raise SystemExit(f"newWindow made no window: {list(self.report()['rows'])}")
             ids = ids + [i for i in self.report()["rows"] if i not in ids]
-        # One new workspace per window, named, made while that window is key: the pictures and the checks tell the
-        # windows apart by it.
+        # A restored session may bring a window back in the Dock (an earlier run's win-4): it stays the docked one.
+        rows = self.report()["rows"]
+        ids = sorted(ids, key=lambda i: bool(rows.get(i, {}).get("miniaturized")))
+        for extra in ids[len(NAMES):]:  # a restored session with more windows: only four take part
+            self.focus(extra)
+            self.rpc("action.run", {"action": "closeWindow"})
+            wait(lambda: extra not in self.report()["rows"], 10, 0.1)
+        ids = ids[:len(NAMES)]
         for wid, name in zip(ids, NAMES):
-            self.focus(wid)
-            self.inst.cmux("workspace", "create", "--name", name, "--focus")
-            wait(lambda: self.report()["rows"][wid].get("name") == name, 15, 0.1)
+            workspace = wait(lambda: self.report()["rows"].get(wid, {}).get("workspace"), 15, 0.1)
+            if not workspace:
+                raise SystemExit(f"window {wid} shows no workspace: {json.dumps(self.report()['rows'].get(wid))[:400]}")
+            renamed = self.inst.cmux("workspace", workspace, "rename", name)
+            self.renames = getattr(self, "renames", []) + [renamed]
+            wait(lambda: self.report()["rows"].get(wid, {}).get("name") == name, 15, 0.1)
         if not wait(lambda: set(self.by_name(self.report())) >= set(NAMES), 20, 0.1):
-            raise SystemExit(f"the windows' workspaces are not named: {self.by_name(self.report())}")
+            rows = {w: {k: r.get(k) for k in ("selected", "name", "key", "visible")} for w, r in self.report()["rows"].items()}
+            topo = self.inst.topology() or {}
+            raise SystemExit(f"the windows' workspaces are not named: {json.dumps(rows)[:1500]}\n  renames {json.dumps(getattr(self, 'renames', []))[:900]}"
+                             f"\n  topology keys {sorted(topo)} workspaces {[(w.get('id'), w.get('name')) for w in topo.get('workspaces') or []][:12]}")
         named = self.by_name(self.report())
         # Each window its own frame on the window's screen, overlapping, so the order shows in the picture.
         placed = self.rpc("debug.window_frame", {"window": named["win-1"]})
         vx, vy, vw, vh = placed.get("visible_frame") or [0, 0, 1440, 900]
         width, height = round(vw * 0.55), round(vh * 0.6)
         for n, name in enumerate(NAMES):
+            if self.report()["rows"][named[name]].get("miniaturized"):
+                continue  # in the Dock: its frame is the one it had there
             frame = [vx + 40 + n * round(vw * 0.1), vy + vh - height - 40 - n * round(vh * 0.08), width - n * 20, height - n * 16]
             self.rpc("debug.window_frame", {"window": named[name], "frame": frame})
-        self.rpc("action.run", {"action": "minimizeWindow", "target": f"window:{named[DOCKED]}"})
+        if not self.report()["rows"][named[DOCKED]].get("miniaturized"):
+            self.rpc("action.run", {"action": "minimizeWindow", "target": f"window:{named[DOCKED]}"})
         wait(lambda: self.report()["rows"][named[DOCKED]].get("miniaturized"), 10, 0.1)
         self.focus(named[KEY])
         return named
