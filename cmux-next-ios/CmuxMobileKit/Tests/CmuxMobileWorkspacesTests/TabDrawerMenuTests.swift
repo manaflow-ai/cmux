@@ -94,6 +94,22 @@ import CmuxTabsKit
         #expect(titles.contains("New Tab Group") && !titles.contains("Add Tab to Group…"))
     }
 
+    /// A tab this phone just named is named at once: Rename Tab…'s question can offer Clear Tab
+    /// Name before the Mac's list says so, and clearing shows the title it had.
+    @Test func aRenamedTabCanBeClearedAtOnce() async throws {
+        let (source, kit) = try make("t-zsh")
+        #expect(source.workspaceTab(kit.id)?.hasCustomName != true)
+        await source.rename(kit.id, to: "builds")
+        #expect(source.workspaceTab(kit.id)?.title == "builds")
+        #expect(source.workspaceTab(kit.id)?.hasCustomName == true)
+        source.startRename(kit.id)
+        #expect(source.renamingTab?.hasCustomName == true)
+        source.renamingTab = nil
+        await source.clearName(kit.id)
+        #expect(source.workspaceTab(kit.id)?.title == "zsh")
+        #expect(source.workspaceTab(kit.id)?.hasCustomName == false)
+    }
+
     /// Panes and Screens are rows only where there are two or more to choose from.
     @Test func noPanesOrScreensRowForOne() throws {
         let (source, kit) = try make("t-zsh")

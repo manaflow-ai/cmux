@@ -1,3 +1,5 @@
+import UIKit
+import Vision
 import XCTest
 
 /// The tab drawer (`TabDrawer`: a tap on the current tab's chip): what it lists for each kind of tab,
@@ -18,7 +20,8 @@ import XCTest
 ///
 /// The runner's environment picks a variant (`TEST_RUNNER_…` from xcodebuild):
 /// `CMUX_DRAWER_TEXT_SIZE` (a content size category's name, e.g. `UICTContentSizeCategoryAccessibilityL`)
-/// and `CMUX_DRAWER_LANDSCAPE=1`.
+/// `CMUX_DRAWER_LANDSCAPE=1`, and `CMUX_DRAWER_APP_SHOTS=1` (pictures of the app's own display, for
+/// a phone with two).
 final class TabDrawerUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -32,6 +35,11 @@ final class TabDrawerUITests: XCTestCase {
     static let environment = ProcessInfo.processInfo.environment
     static let landscape = environment["CMUX_DRAWER_LANDSCAPE"] == "1"
     static let textSize = environment["CMUX_DRAWER_TEXT_SIZE"]
+    static let appShots = environment["CMUX_DRAWER_APP_SHOTS"] == "1"
+    /// What Paste pastes: one word the screen's text is searched for.
+    static let pasteMarker = "DRAWERPASTEOK"
+    /// Launch arguments every launch of this test adds.
+    private var launchExtras: [String] = []
 
     @MainActor func testCaptureLight() { capture("light") }
     @MainActor func testCaptureDark() { capture("dark") }
@@ -134,6 +142,12 @@ final class TabDrawerUITests: XCTestCase {
 
     @MainActor
     private func rows(_ appearance: String, _ only: String) {
+        if only == "terminal" {
+            // The demo shell at its prompt, with no commands of its own to type (it takes no input
+            // while it types them), and text on the clipboard before the app starts, for Paste.
+            launchExtras = ["-cmux-mobile-term-no-intro"]
+            UIPasteboard.general.string = "echo \(Self.pasteMarker)"
+        }
         var app = launch(appearance)
         defer { app.terminate() }
         for (id, kind) in Self.kinds where kind == only {
@@ -171,8 +185,15 @@ final class TabDrawerUITests: XCTestCase {
                     app = launch(appearance)
                     continue
                 }
-                let element = row(app, rowID)
+                var element = row(app, rowID)
                 guard element.exists else { XCTFail("\(appearance) \(kind): no row \(rowID)"); closeDrawer(app); continue }
+                // The phone remembers a muted chat across launches: start from an unmuted one.
+                if rowID == "agentChat.toggleNotificationMute", element.label.hasPrefix("Unmute") {
+                    element.tap()
+                    pause(2.5)
+                    guard openDrawer(app) else { XCTFail("\(appearance) \(kind): the drawer did not reopen after unmuting"); continue }
+                    element = row(app, rowID)
+                }
                 let title = element.label
                 guard element.isEnabled else {
                     print("CMUX_TAB_DRAWER \(appearance) \(kind) row \(rowID) [\(title)]: disabled")
@@ -233,20 +254,30 @@ final class TabDrawerUITests: XCTestCase {
         },
         "Archive": { app, _ in gone(app, "tabs.strip.chip.t-strip-wellbeing") },
         // Terminal
-        // The pasteboard's text goes to the shell (the run puts "echo pasted-from-the-drawer" there:
-        // `xcrun simctl pbcopy`); iOS asks first when the text came from another app.
-        "Paste": { _, test in
-            let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
-            if allow.waitForExistence(timeout: 2.5) {
-                test.shot(XCUIApplication(), "paste-asks")
-                allow.tap()
+        // The clipboard's text is at the shell's prompt. iOS asks first when another app (the test
+        // runner here) wrote it.
+        "Paste": { app, test in
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            for host in [springboard, app] {
+                let allow = host.buttons["Allow Paste"]
+                if allow.waitForExistence(timeout: host == springboard ? 4 : 1.5) {
+                    test.shot(app, "paste-asks")
+                    allow.tap()
+                    break
+                }
             }
-            return nil
+            return test.waitFor(6) { test.screenText(app).contains { $0.uppercased().contains(pasteMarker) } }
+                ? nil : "the pasted text is not on the terminal's screen: \(test.screenText(app))"
         },
         "Find…": { app, _ in exists(app, "terminal.find") },
         "Select Text…": { app, _ in anyText(app, ["Copy", "Done"]) },
         "Files and Links": { app, _ in anyText(app, ["Files and Links"]) },
-        "Clear": { _, _ in nil },
+        // The screen is cleared down to the prompt (the shell's first line is gone; what was typed
+        // at the prompt stays, as in a shell).
+        "Clear": { app, test in
+            test.waitFor(5) { !test.screenText(app).contains { $0.contains("Last login") } }
+                ? nil : "the shell's first line is still on screen after Clear: \(test.screenText(app))"
+        },
         // Browser
         "browser.find": { app, _ in exists(app, "browser.find.field") },
         // Nothing to see: the link is on the pasteboard (`testCopyLink` leaves it there to be read).
@@ -389,15 +420,20 @@ final class TabDrawerUITests: XCTestCase {
         XCTAssertNil(Self.gone(app, "tabs.strip.chip.\(docs)"), "\(appearance): the page moved to the other workspace")
         XCTAssertNil(Self.anyText(app, ["Moved Swift docs to"]), "\(appearance): the move's line")
         shot(app, "\(appearance)-merged-move-2-moved")
-        pause(2.5)
+        pause(3.5)
         guard select(app, zsh), openDrawer(app) else { return XCTFail("\(appearance): no drawer on zsh for the move\n\(app.debugDescription)") }
         row(app, "tab.move").tap()
         let new = app.buttons["move-to.new"]
         XCTAssertTrue(new.waitForExistence(timeout: 4), "\(appearance): the chooser's New Workspace again")
         if new.exists { new.tap() }
         XCTAssertNil(Self.gone(app, "tabs.strip.chip.\(zsh)"), "\(appearance): the terminal moved to a new workspace")
-        XCTAssertNil(Self.anyText(app, ["Moved"]), "\(appearance): the move's line")
+        XCTAssertNil(Self.anyText(app, ["Moved builds to", "Moved zsh to"]), "\(appearance): the move's line")
         shot(app, "\(appearance)-merged-move-3-new-workspace")
+        // Settled: the strip is on another tab, without the one that moved.
+        pause(2.5)
+        let selected = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex.first { $0.isSelected }
+        XCTAssertNotEqual(selected?.identifier, "tabs.strip.chip.\(zsh)", "\(appearance): the strip moved on to another tab")
+        shot(app, "\(appearance)-merged-move-4-settled")
     }
 
     // MARK: Driving the app
@@ -414,6 +450,7 @@ final class TabDrawerUITests: XCTestCase {
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-devswitch.shell.toolbarPlacement", "top"]
         if let size = Self.textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
+        app.launchArguments += launchExtras
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]
@@ -438,11 +475,15 @@ final class TabDrawerUITests: XCTestCase {
             let chips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
             let listed = order.filter { id in chips.contains { $0.identifier == "tabs.strip.chip.\(id)" } }
             let active = chips.first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
-            guard let to = listed.firstIndex(of: id) else { return false }
-            // Past the listed tabs (a duplicate, a tab of another pane): back toward them.
-            let from = active.flatMap { listed.firstIndex(of: $0) } ?? listed.count
+            // The strip lists the chips near the current one: toward `id` through the nearest listed
+            // tab on the way, until `id` itself is listed. Past the known tabs (a duplicate, a tab
+            // of another pane): back toward them.
+            guard let to = order.firstIndex(of: id) else { return false }
+            let from = active.flatMap { order.firstIndex(of: $0) } ?? order.count
             guard from != to else { return chip.isSelected }
-            let next = app.buttons["tabs.strip.chip.\(listed[from + (to > from ? 1 : -1)])"].firstMatch
+            let way = to > from ? Array(order[(from + 1)...to]) : Array(order[to..<from].reversed())
+            guard let step = way.first(where: { listed.contains($0) }) else { return false }
+            let next = app.buttons["tabs.strip.chip.\(step)"].firstMatch
             guard next.exists else { return false }
             // The middle of its visible part: a neighbor sits partly under the strip's edge fade, and
             // right of the middle it shows left of the New Tab chip held at the trailing edge.
@@ -558,8 +599,20 @@ final class TabDrawerUITests: XCTestCase {
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
     }
 
+    /// The words on the app's screen, read from a picture of it (a terminal's text is drawn, not
+    /// accessibility text).
     @MainActor
-    private func waitFor(_ seconds: TimeInterval, _ condition: @MainActor () -> Bool) -> Bool {
+    func screenText(_ app: XCUIApplication) -> [String] {
+        guard let image = app.screenshot().image.cgImage else { return [] }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try? VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+    }
+
+    @MainActor
+    func waitFor(_ seconds: TimeInterval, _ condition: @MainActor () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
             if condition() { return true }
@@ -574,7 +627,8 @@ final class TabDrawerUITests: XCTestCase {
 
     @MainActor
     func shot(_ app: XCUIApplication, _ name: String) {
-        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        // A phone with two displays (iPhone Duo): the display the app is on, not the main one.
+        let a = XCTAttachment(screenshot: Self.appShots ? app.screenshot() : XCUIScreen.main.screenshot())
         a.name = "tabdrawer-\(name)"
         a.lifetime = .keepAlways
         add(a)
