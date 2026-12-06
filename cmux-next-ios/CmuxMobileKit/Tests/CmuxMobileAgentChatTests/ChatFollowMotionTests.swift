@@ -126,7 +126,7 @@ import UIKit
     /// work took the frames the animation counts on, and the jump ended short of the newest row in two of five
     /// whole-kit runs ("40465.7 of 40478.0"); alone it lands on it (T54).
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
-                   "animates on display frames: runs alone, CMUX_KIT_MEASURED_ALONE=1")
+                   "animates on display frames: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
     func jumpToBottomFromFarUpAnimatesTheLastScreen() async throws {
         let transcript = try await transcript()
         defer { transcript.window.isHidden = true }

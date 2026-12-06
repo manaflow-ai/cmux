@@ -442,7 +442,7 @@ import UIKit
     /// main thread came back to it minutes late in two of five whole-kit runs ("the refresh ended 186.0 s after the
     /// lift"); alone it ends on time (T54).
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
-                   "times the hold on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1")
+                   "times the hold on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
     func anInstantReloadHoldsTheRowsInTheSlotForMailsHoldAfterTheLift() async throws {
         var refreshes = 0
         let (window, list, refresh) = fingerList(pacer: RefreshPacer(minimum: .zero), refresh: { refreshes += 1 })

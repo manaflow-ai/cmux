@@ -348,7 +348,7 @@ import UIKit
     /// whole-kit run still showed TeX source at two seconds (4 of 5 runs, "rest 0: 2 bodies as text"); alone it
     /// passed (T54).
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
-                   "gives each rest two seconds of the main thread and the math web views: runs alone, CMUX_KIT_MEASURED_ALONE=1")
+                   "gives each rest two seconds of the main thread and the math web views: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
     func mathScrollsInDrawnAndNoRowResizesWhileTheTranscriptMoves() async throws {
         let salt = " (\(UUID().uuidString.prefix(8)))"
         // Every math body this transcript made (weak): other suites' views in the same process are not counted.
