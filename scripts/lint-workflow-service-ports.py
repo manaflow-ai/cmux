@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Fail any workflow `services.*.ports` entry that publishes to all interfaces.
+"""Fail any workflow `services.*.ports` entry that is not loopback-bound with a random host port.
 
 A service container published as `5432:5432` listens on 0.0.0.0 of the runner host. If the runner is killed
 mid-job the container outlives the job and is reachable from the internet (2026-12-06: a leaked postgres:17
-service container on a self-hosted Linux runner was taken over and used to mine). Bind to loopback
-(`127.0.0.1:5432:5432`) or drop `ports:` and reach the service by hostname on the job network.
+service container on a self-hosted Linux runner was taken over and used to mine). Bind to loopback with a random host port
+(`127.0.0.1::5432`, then read `job.services.NAME.ports['5432']`: a fixed host port collides when two jobs share a host) or drop `ports:` and reach the service by hostname on the job network.
 
 Usage: lint-workflow-service-ports.py [WORKFLOW_DIR ...]   (default .github/workflows)
 Exit 1 and print file:line for each offender.
@@ -13,7 +13,8 @@ import re
 import sys
 from pathlib import Path
 
-LOCAL = ("127.0.0.1:", "[::1]:", "localhost:")
+# Loopback with a random host port: `127.0.0.1::5432`; read the port back with job.services.NAME.ports['5432'].
+LOCAL_RANDOM = re.compile(r"^(127\.0\.0\.1|\[::1\]|localhost)::\d+(-\d+)?(/\w+)?$")
 ENTRY = re.compile(r"""^\s*-\s*['"]?([^'"#\s]+)['"]?\s*(#.*)?$""")
 INLINE = re.compile(r"""^\s*ports:\s*\[(.*)\]\s*(#.*)?$""")
 
@@ -22,9 +23,7 @@ def bad(spec: str) -> bool:
     spec = spec.strip().strip("'\"")
     if "${{" in spec:
         return False
-    if spec.startswith(LOCAL):
-        return False
-    return bool(re.match(r"^(\d+(-\d+)?|\d+:\d+(-\d+)?|\d+:\d+/\w+|\d+/\w+)$", spec)) or spec.count(":") >= 2
+    return not LOCAL_RANDOM.match(spec)
 
 
 def scan(path: Path):
@@ -66,7 +65,7 @@ def main(argv):
     for d in dirs:
         for p in sorted(list(d.glob("*.yml")) + list(d.glob("*.yaml"))):
             for n, spec in scan(p):
-                print(f"{p}:{n}: service port '{spec}' publishes on all interfaces; use 127.0.0.1:{spec} or drop ports")
+                print(f"{p}:{n}: service port '{spec}' is not `127.0.0.1::CONTAINER_PORT` (random loopback host port); read it via job.services.NAME.ports or drop ports")
                 fails += 1
     return 1 if fails else 0
 
