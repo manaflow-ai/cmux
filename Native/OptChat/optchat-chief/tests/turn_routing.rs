@@ -69,6 +69,7 @@ fn routing_changes_each_turn_and_records_the_pick() {
             harness: None,
             machines: Vec::new(),
             taken: Vec::new(),
+            topic: None,
             reply,
         });
         let spawn = answer
