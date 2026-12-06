@@ -150,6 +150,9 @@ pub fn app(state: Arc<State>) -> axum::routing::IntoMakeService<Router> {
     router(state).into_make_service()
 }
 
+/// Longest an upstream answer may go without a byte before the cache ends it.
+pub(crate) const UPSTREAM_READ_IDLE: Duration = Duration::from_secs(10 * 60);
+
 pub struct State {
     pub cfg: Config,
     pub auth: AuthCache,
@@ -178,8 +181,12 @@ impl State {
         {
             cmux_egress::allow_named(host);
         }
+        // An upstream that goes silent mid-answer (or never answers an access check) held its
+        // caller's fetch open with no end: connect had a bound, reads had none. A read idle this
+        // long ends the request; GitHub's side-band keepalives keep a slow pack under it.
         let http = cmux_egress::client_builder("cmux_git_cache::server")
             .connect_timeout(Duration::from_secs(15))
+            .read_timeout(UPSTREAM_READ_IDLE)
             .redirect(reqwest::redirect::Policy::limited(5))
             .user_agent("git/cmux-git-cache")
             .build()
