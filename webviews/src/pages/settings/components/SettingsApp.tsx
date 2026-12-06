@@ -1,5 +1,4 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
-import type { UIEvent } from "react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { useStableCallback } from "../../../agent-session/acpmux/stableCallback";
 import { useSettingsRouter, useSettingsState, useStore, useRowState } from "../context";
@@ -197,17 +196,6 @@ export function SettingsApp() {
   const [switched, setSwitched] = useState(false);
   if (pageShown && !switched && section !== openedOn) setSwitched(true);
   const content = useRef<HTMLElement>(null);
-  // Where the sidebar's list is, kept by its scroll events: the results read it, not the layout.
-  const sidebarAtTop = useRef(true);
-  const sidebarScroll = useMemo(
-    () => ({
-      onScroll: (event: UIEvent<HTMLDivElement>) => {
-        sidebarAtTop.current = event.currentTarget.scrollTop <= 0;
-      },
-    }),
-    [],
-  );
-  const isSidebarAtTop = useCallback(() => sidebarAtTop.current, []);
   const prevSection = useRef(section);
   useEffect(() => {
     if (prevSection.current !== section) {
@@ -277,12 +265,7 @@ export function SettingsApp() {
           whole page on the key that starts a search and on the one that ends it (searchContained.test). */}
       <aside className="sidebar" data-searching={query !== "" || shownQuery !== "" ? "" : undefined}>
         <SearchField query={query} onQuery={setQuery} onSubmit={submit} onStep={handleStep} onRest={keepSearch} />
-        <ScrollArea
-          fade
-          className="sidebar-scroll"
-          viewportClassName="sidebar-scroll-viewport"
-          viewportProps={sidebarScroll}
-        >
+        <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
           {searching && (
             <SidebarSearchResults
               query={shownQuery}
@@ -291,7 +274,6 @@ export function SettingsApp() {
               selectedId={selectedId}
               onSelect={handleSelectItem}
               onHover={setActiveIndex}
-              atTop={isSidebarAtTop}
             />
           )}
           {/* Hidden, not unmounted, while the results show: the key that ends a search would

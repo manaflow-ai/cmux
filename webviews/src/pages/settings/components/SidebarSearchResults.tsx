@@ -64,8 +64,6 @@ export type SidebarSearchModel = {
 };
 
 const MAX_SECTIONS = 6;
-/** Rows a sidebar at its top always shows (Settings' smallest window shows more). */
-const ROWS_IN_VIEW_AT_TOP = 6;
 const MAX_ROWS_PER_SECTION = 5;
 const MAX_ROWS_SINGLE_SECTION = 10;
 
@@ -299,7 +297,6 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
   onSelect,
   onHover,
   rehearsal = false,
-  atTop,
 }: {
   query: string;
   model: SidebarSearchModel;
@@ -307,9 +304,6 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
   selectedId: string | null;
   onSelect: (item: SidebarSearchItem, index: number) => void;
   onHover: (index: number) => void;
-  /** Whether the list it sits in is scrolled to its top (SettingsApp): then its first rows are in view
-   * and the active one needs no scroll (searchStartScroll.test). */
-  atTop?: () => boolean;
   /** Drawn unseen by SearchRehearsal: the same boxes and classes, with none of the roles and data
    * attributes the page and its tests look results up by. */
   rehearsal?: boolean;
@@ -318,11 +312,9 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    // A scroll reads the whole sidebar's layout in the key, before its frame: none for a row in view.
-    if (activeIndex < ROWS_IN_VIEW_AT_TOP && atTop?.()) return;
     const active = listRef.current?.querySelector<HTMLElement>(`[data-search-index="${activeIndex}"]`);
     active?.scrollIntoView?.({ block: "nearest" });
-  }, [activeIndex, atTop]);
+  }, [activeIndex]);
 
   const { sections, totalCount } = model;
   const empty = sections.length === 0;
