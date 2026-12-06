@@ -259,10 +259,9 @@
 {"file":"agent-session/acpmux/Inspector.css","kind":"spacing","property":"padding","values":{"10px 16px":1,"4px 10px":1,"3px 16px":1}}
 {"file":"agent-session/acpmux/managedBanner.css","kind":"font-weight","property":"font-weight","values":{"500":1}}
 {"file":"agent-session/acpmux/markdownField.css","kind":"spacing","property":"bottom","values":{"-2px":1}}
-{"file":"agent-session/acpmux/markdownField.css","kind":"spacing","property":"left","values":{"calc(2px - 3em)":1}}
 {"file":"agent-session/acpmux/markdownField.css","kind":"spacing","property":"margin-top","values":{"6px":1}}
 {"file":"agent-session/acpmux/markdownField.css","kind":"spacing","property":"padding","values":{"calc(15px * var(--cmux-interface-scale, 1)) calc(16px * var(--cmux-interface-scale, 1)) calc(8px * var(--cmux-interface-scale, 1))":1,"1px 4px":1,"8px 10px":1}}
-{"file":"agent-session/acpmux/markdownField.css","kind":"spacing","property":"padding-left","values":{"22px":1,"10px":1}}
+{"file":"agent-session/acpmux/markdownField.css","kind":"spacing","property":"padding-left","values":{"10px":1}}
 {"file":"agent-session/acpmux/markdownField.css","kind":"spacing","property":"right","values":{"-2px":1,"3px":1}}
 {"file":"agent-session/acpmux/markdownField.css","kind":"spacing","property":"top","values":{"calc(15px * var(--cmux-interface-scale, 1))":1,"-2px":1,"6px":1,"3px":2}}
 {"file":"agent-session/acpmux/markdownField.css","kind":"token-copy","property":"outline","values":{"1.5px":2}}
