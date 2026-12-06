@@ -82,6 +82,7 @@
 .github/workflows/billing-nightly.yml
 .github/workflows/billing.yml
 .github/workflows/cas-replay.yml
+.github/workflows/changed-tests.yml
 .github/workflows/chief-evals.yml
 .github/workflows/ci-cloud-overflow-probe.yml
 .github/workflows/ci-compile-attribution.yml
@@ -330,7 +331,13 @@ Packages/iOS/CmuxMobileShellModel/Tests/CmuxMobileShellModelTests/MacSurfaceRend
 Packages/iOS/CmuxTabsKit/**
 Packages/iOS/CmuxTabsKit/Package.swift
 Packages/macOS/AGENTS.md
+Packages/macOS/CmuxNext/CEFShim/src/**
+Packages/macOS/CmuxNext/CEFShim/src/browser_host_main.mm
+Packages/macOS/CmuxNext/CEFShim/src/command_line_apply.h
+Packages/macOS/CmuxNext/CEFShim/src/helper_main.mm
+Packages/macOS/CmuxNext/CEFShim/src/rb_host_helper_main.mm
 Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm
+Packages/macOS/CmuxNext/CEFShim/src/shim_process.mm
 Packages/macOS/CmuxNext/Package.resolved
 Packages/macOS/CmuxNext/Package.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/AccountsStrings.swift
@@ -540,6 +547,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/AudioSessionRecorder.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/VoiceBuild.swift
+cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/**
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LiveTests.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/**
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/WorkspaceGroupTests.swift
@@ -756,6 +764,8 @@ cmux-tui/crates/cmux-rd-host/src/mac/cpu.rs
 cmux-tui/crates/cmux-rd-host/src/main.rs
 cmux-tui/crates/cmux-rd-proto/src/rd_doc_tests.rs
 cmux-tui/crates/cmux-rd-screen/src/stream/paste_tests.rs
+cmux-tui/crates/cmux-remote-browser-host/csrc/**
+cmux-tui/crates/cmux-remote-browser-host/csrc/rb_shim.mm
 cmux-tui/crates/cmux-remote-browser/src/lib.rs
 cmux-tui/crates/cmux-remote-protocol/src/frame.rs
 cmux-tui/crates/cmux-remote-web/Cargo.toml
