@@ -11,6 +11,7 @@ scripts/ios-live/ios-live shot                # screenshot of your slot -> ./ios
 scripts/ios-live/ios-live swift               # your Swift edits, live, no rebuild or relaunch (~2 s)
 scripts/ios-live/ios-live swap                # anything else: warm rebuild + reinstall + relaunch
 scripts/ios-live/ios-live test test only=SUITE ui=UISUITE video   # a proof run on your slot's Mac, no fleet queue
+scripts/ios-live/ios-live test --runtime 23F77 test ...   # the same on iOS 26.5 (a runtime build the host has)
 scripts/ios-live/ios-live lease release
 ```
 
@@ -69,7 +70,21 @@ whose app you never touched, without the rebuild at the base that `lease release
 
 The run is on an iPhone 17 Pro, on the newest runtime that has one (iOS 27.2), unless you pass `device=NAME`
 (`device=iPhone,16e`) or a scene that picks its own (`appstore=iphone-6.9`). `ios-live test` prints the device
-first (`ios-live: device iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=NAME for another)`). With no device
+first (`ios-live: device iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=NAME for another)`).
+
+`--runtime BUILD` runs it on that iOS runtime build instead (`xcrun simctl list runtimes`; 23F77 is iOS 26.5):
+
+```bash
+scripts/ios-live/ios-live test --runtime 23F77 test only=SUITE ui=UISUITE video
+# ios-live: device iPhone 17 Pro, iOS 26.5 (23F77) (the default; device=NAME for another) (runtime 23F77, as asked)
+```
+
+The client sends it as `CMUX_CI_IOS_SIM_RUNTIME`, which `cmux-next-ios-sim.sh` (`scripts/ci/ios_sim_runtime.py`)
+takes as the only runtime the step may boot; the step's SUMMARY.md says it (`- simulator: iPhone-17-Pro on
+iOS-26-5`). A host that lacks the build starts no run and says which runtimes it has (`ios-live: no test run here:
+iOS runtime 23F77 is not on this host; it has iOS 27.2 (24B8117)`): take a slot on a host that has it. Before, the
+client sent no runtime, and host.sh called with `CMUX_CI_IOS_SIM_RUNTIME=23F77` booted iOS 26.5 while its device
+line said iOS 27.2 (2026-12-06). With no device
 named, cmux-next-ios-sim.sh took the newest runtime's first iPhone, which on cmux10s-mac-mini was the two-display
 iPhone Duo (its iOS 27.2 iPhone19,4 runtime lists only that, 2026-12-04).
 
@@ -286,7 +301,11 @@ held (a swap in progress):
   device and never quits Simulator.
 - **App not running**: relaunch it with the slot's launch environment, then re-apply the newest
   live code patch (`swift` patches are cumulative, kept in `live-patches/`), so a crash does not
-  lose your edits. `swap`, `up` and `undo --all` clear that stack.
+  lose your edits. `swap`, `up` and `undo --all` clear that stack. "Running" is read from the host's
+  process list (the app's executable under this device's UDID folder, in about 0.1 s); the device's
+  `launchctl list` (over 20 s on some hosts) is asked only when that shows no app, and a listing
+  that times out or fails skips the relaunch for that pass (`supervise.log`: `cannot tell whether the
+  app runs (...); no relaunch this pass`).
 - It never erases a device.
 - Each restart is recorded in `state.json` `restarts` (time, cause, what it did, ms to back);
   `ios-live status` shows the last few and the device's RSS (its `launchd_sim` tree). Memory per

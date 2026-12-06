@@ -1322,6 +1322,29 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         #endif
     }
 
+    /// A tap on the status bar is Jump to top, not UIKit's own scroll to the top. UIKit's scroll is
+    /// neither a drag nor a deceleration, so a chat on its newest row went on following: each layout
+    /// pass (a streamed token, an older page landing) started the follow's chase back down while
+    /// UIKit's scroll pulled up, and the page bounced between the two for seconds and ended where it
+    /// began (Aziz on a phone, 2026-12-05; the scroll bench's `toptap` pass: 23 turns back in 7 s,
+    /// never at the top). From the middle it ran through older pages as they went in above it. The
+    /// jump stops the follow, shows the chat's first page when it is on this phone's disk, and
+    /// otherwise lands once on the first row loaded (older pages then go in above it, held).
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        guard positionedInitially, !isEmpty else { return true }
+        #if DEBUG
+        if Self.benchUIKitTop { return true }
+        #endif
+        scrollTranscript(toTop: true, animated: true)
+        return false
+    }
+
+    #if DEBUG
+    /// `CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP=1`: the status bar's tap is UIKit's own scroll again, as
+    /// before 2026-12-05 (the scroll bench's `toptap` pass, to show what it catches).
+    static let benchUIKitTop = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP"] == "1"
+    #endif
+
     #if DEBUG
     /// `-cmux-mobile-jump-mid-fling` (AgentJumpDuringMomentumUITests): a fling's release taps Jump to
     /// bottom 120 ms later, while the transcript still glides. A UI test's own tap waits for the app
@@ -1555,6 +1578,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             #if DEBUG
             noteMotion("scroll", detail: String(format: "to=%.2f distance=%.1f cut=%d", target.y, distance, abs(distance) > screen * 1.5 ? 1 : 0))
             #endif
+            // A target at the newest row means the newest row, wherever the cut's layout pass puts it.
+            let toBottom = target.y >= bottomOffset.y - 0.5
             if abs(distance) > screen * 1.5 {
                 // The cut lands with no implicit animations, and the transcript stays hidden
                 // for the frame SwiftUI needs to draw the new rows (a tile was drawn over the
@@ -1565,7 +1590,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 scrollView.layoutIfNeeded()
                 CATransaction.commit()
             }
-            UIView.animate(springDuration: 0.4, bounce: 0) { self.scrollView.contentOffset = target }
+            // The cut's layout pass measures the rows near the target and can move the content's end:
+            // 43066 -> 43052 pt in a 120-turn chat, so the spring ran 15 pt past the newest row and
+            // the list then put it back. The spring lands where the content ends now.
+            let end = max(-pinnedTop, bottomOffset.y)
+            let landing = CGPoint(x: target.x, y: toBottom ? end : min(target.y, end))
+            UIView.animate(springDuration: 0.4, bounce: 0) { self.scrollView.contentOffset = landing }
         } else {
             scrollView.contentOffset = target
         }
@@ -1639,7 +1669,24 @@ extension ChatTranscriptController {
                 guard let self else { return }
                 if toTop { self.scrollTranscript(toTop: true, animated: true) } else { self.surface.scrollToBottom() }
             },
-            animateJumps: { [weak self] in self?.reducesMotion = { false } })
+            animateJumps: { [weak self] in self?.reducesMotion = { false } },
+            statusBarTap: { [weak self] in self?.benchStatusBarTap() ?? "gone" })
+    }
+
+    /// A tap on the status bar, through UIKit's own handler for one (`-[UIScrollView _scrollToTopIfPossible:]`,
+    /// which asks the delegate and scrolls): the bench's builds only, compiled out of Release.
+    private func benchStatusBarTap() -> String {
+        let selector = NSSelectorFromString("_scrollToTopIfPossible:")
+        let before = scrollView.contentOffset.y
+        if scrollView.responds(to: selector), let method = class_getInstanceMethod(UIScrollView.self, selector) {
+            typealias Tap = @convention(c) (AnyObject, Selector, Bool) -> Bool
+            let scrolls = unsafeBitCast(method_getImplementation(method), to: Tap.self)(scrollView, selector, true)
+            return scrolls ? "uikit" : (scrollView.contentOffset.y != before || !surface.following ? "list" : "refused")
+        }
+        // No such handler in this system: what it does, by hand.
+        guard scrollView.scrollsToTop, scrollView.delegate?.scrollViewShouldScrollToTop?(scrollView) ?? true else { return "list" }
+        scrollView.setContentOffset(CGPoint(x: 0, y: -scrollView.adjustedContentInset.top), animated: true)
+        return "offset"
     }
 }
 #endif
