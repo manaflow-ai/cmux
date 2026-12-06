@@ -200,6 +200,17 @@ class StubShape(unittest.TestCase):
         journey = (ROOT / "scripts/cmux-next/cloud-journey.ts").read_text(encoding="utf-8")
         self.assertIn(f'export const GUEST_AGENT_AUTH_DIR = "{proof_model_stub.CLAUDE_CHOICE_DIR}";', journey)
 
+    def test_ci_model_stub_marker_is_acpmux_and_install_writes_it(self):
+        # The app sends the team route itself for a team account, so the machine's daemon sets it and the delivered
+        # login aside only while this marker names the loopback stub (key_check.rs CI_MODEL_STUB_FILE).
+        rs = proof_model_stub.ACPMUX_KEY_CHECK_RS.read_text(encoding="utf-8")
+        self.assertIn(f'pub const CI_MODEL_STUB_FILE: &str = "{proof_model_stub.CI_MODEL_STUB_FILE}";', rs)
+        cmd = proof_model_stub.install_command(True, "nonce", {"version": 1, "steps": []})
+        self.assertIn(proof_model_stub.ci_marker_command("$port"), cmd)
+        self.assertLess(cmd.index(proof_model_stub.CI_MODEL_STUB_FILE), cmd.index("stub-ready"))
+        self.assertIn(f"{proof_model_stub.CLAUDE_CHOICE_DIR}/{proof_model_stub.CI_MODEL_STUB_FILE}",
+                      proof_model_stub.ci_marker_command("4243"))
+
     def test_check_stub_starts_and_answers(self):
         import tempfile
         import urllib.request
