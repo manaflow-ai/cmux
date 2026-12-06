@@ -1,5 +1,5 @@
-import CmuxNextAgentPane
-import CmuxNextServer
+public import CmuxNextAgentPane
+public import CmuxNextServer
 
 /// The read grant card's line is the app's person-proof acpmux line (``ReadGrantAskLine``).
 extension AcpmuxPersonLine: ReadGrantAskLine {}

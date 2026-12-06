@@ -866,8 +866,6 @@ pub mod method {
     pub const MUX_AGENT_HOME: &str = "_acpmux/agent_home";
     /// The person's Accept or Drop of carried-memory proposals, one or a batch.
     pub const MUX_AGENT_HOME_RESOLVE: &str = "_acpmux/agent_home_resolve";
-    /// The rewrite of a chat's prompt coach offer, made once (`server/prompt_coach.rs`).
-    pub const MUX_PROMPT_COACH: &str = "_acpmux/prompt_coach";
     /// Person-facing PR chip reads, scoped to the session's checked-out branch.
     pub const MUX_PULL_REQUEST_ACTION: &str = "_acpmux/pull_request_action";
     pub const MUX_ASK: &str = "_acpmux/ask";

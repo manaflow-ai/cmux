@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "promptCoach.copy" : {
-      "comment" : "Agent pane: tooltip and accessibility label of the prompt coach card's copy button, which copies the rewritten prompt",
+    "cloudIncluded.noteSharedMore" : {
+      "comment" : "Beside the plan's included model in the Cloud model picker: the plan covers it and it runs in shared-data mode (the provider may keep prompts).",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "نسخ الطلب"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kopiraj upit"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kopiér prompt"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prompt kopieren"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copy prompt"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Copiar prompt"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Copier le prompt"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Copia prompt"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "プロンプトをコピー"
+            "state" : "translated",
+            "value" : "プランに含まれます · データ共有 · 利用量{times}倍"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ចម្លងប្រអប់បញ្ចូល"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "프롬프트 복사"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kopier ledetekst"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kopiuj prompt"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Copiar prompt"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Скопировать запрос"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "คัดลอกพรอมต์"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "İstemi kopyala"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Скопіювати запит"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sao chép lời nhắc"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "复制提示词"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "複製提示詞"
+            "value" : "Included with your plan · shared-data · {times}× usage"
           }
         }
       }
