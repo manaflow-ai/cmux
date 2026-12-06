@@ -14,7 +14,6 @@ enum AgentPaneHandshakeReply {
             model.setToastAvoidance(nil)
             model.hostGlass.pageLoaded()
             model.setTabRowTools([])
-            model.newTabViewLeft = false // the page that loaded again draws its New Tab view
         }
         model.setCheckpointAvailable(false)
         model.pageCommands = []

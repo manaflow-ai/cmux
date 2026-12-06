@@ -46,9 +46,19 @@ import Testing
     @Test func aPageThatLoadedAgainShowsItsBar() async throws {
         let (view, bar) = try Self.page()
         _ = await view.model.respond(to: .newTabViewShown(false))
-        _ = await view.model.respond(to: .ready)
+        view.pageLoadedAgain()
         view.layoutSubtreeIfNeeded()
         #expect(view.showsToolbarRow && !bar.isHidden, "the reloaded New Tab page lost its omnibar row")
+    }
+
+    /// A page that stays sends `ready` again (Retry on a host error, a refused reconnect): it still draws the chat, and
+    /// reports nothing, so the row stays away.
+    @Test func aHandshakeOfThePageThatStaysKeepsTheBarAway() async throws {
+        let (view, bar) = try Self.page()
+        _ = await view.model.respond(to: .newTabViewShown(false))
+        _ = await view.model.respond(to: .ready)
+        view.layoutSubtreeIfNeeded()
+        #expect(!view.showsToolbarRow && bar.isHidden, "a second handshake put the omnibar row back over the chat")
     }
 
     /// The session came: the pane is a chat. A report after that is about no New Tab page, and the next New Tab page
