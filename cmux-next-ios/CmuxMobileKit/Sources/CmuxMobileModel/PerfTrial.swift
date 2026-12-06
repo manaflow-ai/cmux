@@ -12,9 +12,6 @@ public enum PerfTrial {
     /// A row whose place in its Mac's order alone changed keeps its cell as it is
     /// (`WorkspacesListItem.looksLike`), instead of being drawn again.
     public static let rowLook = isOn("rowLook")
-    /// A whole inbox build copies no run of rows a row at a time (`RecentSection.runs`), and the
-    /// inbox it replaces is freed off the main thread (`WorkspaceInbox.Memo`).
-    public static let inboxBuild = isOn("inboxBuild")
 
     private static func isOn(_ name: String) -> Bool {
         #if DEBUG
