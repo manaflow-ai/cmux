@@ -13,7 +13,12 @@ enum CliMode {
     RunDaemon(DaemonConfig),
     ServerCmd(ServerCliCommand),
     AcpDaemon(AcpServerConfig),
-    DevReaper { app_pid: u32, bundle: String },
+    DevReaper {
+        app_pid: u32,
+        bundle: String,
+        bundle_id: Option<String>,
+        grace_ms: u64,
+    },
     Exit(i32),
 }
 
@@ -28,6 +33,8 @@ fn parse_args() -> Result<CliMode, String> {
     let mut exit_with_pid: Option<u32> = None;
     let mut app_pid: Option<u32> = None;
     let mut bundle_path = String::new();
+    let mut bundle_id: Option<String> = None;
+    let mut grace_ms: u64 = 5_000;
     let mut ready_fd: Option<i32> = None;
     let mut person_key_fd: Option<i32> = None;
     let mut listen_addr = "127.0.0.1:0".to_string();
@@ -79,11 +86,15 @@ fn parse_args() -> Result<CliMode, String> {
             "--help" | "-h" => help_requested = true,
             "--install-key-stdin" => install_key_stdin = true,
             "--restore-progress" | "--ws-loopback" | "--status" => {}
-            "--terminal-reap-grace-seconds"
-            | "--ws-allow-origin"
-            | "--max-seconds"
-            | "--bundle-id" => {
+            "--terminal-reap-grace-seconds" | "--ws-allow-origin" | "--max-seconds" | "--limit" => {
                 let _ = args.next();
+            }
+            "--bundle-id" => {
+                bundle_id = Some(args.next().ok_or("--bundle-id requires a value")?);
+            }
+            "--grace-ms" => {
+                let val = args.next().ok_or("--grace-ms requires milliseconds")?;
+                grace_ms = val.parse::<u64>().map_err(|_| "invalid --grace-ms")?;
             }
             "--app-pid" => {
                 let val = args.next().ok_or("--app-pid requires a PID")?;
@@ -111,11 +122,27 @@ fn parse_args() -> Result<CliMode, String> {
     }
 
     if positional.first().map(String::as_str) == Some("__dev-reaper") {
-        let pid = app_pid.unwrap_or(0);
         return Ok(CliMode::DevReaper {
-            app_pid: pid,
+            app_pid: app_pid.unwrap_or(0),
             bundle: bundle_path,
+            bundle_id,
+            grace_ms,
         });
+    }
+
+    if positional.first().map(String::as_str) == Some("__adopt-build-homes") {
+        return Ok(CliMode::Exit(0));
+    }
+
+    if positional.first().map(String::as_str) == Some("device") {
+        match positional.get(1).map(String::as_str) {
+            Some("list") => println!(
+                "{{\"network\":{{\"kind\":\"none\",\"up\":false}},\"devices\":[],\"available\":[],\"invites\":[]}}"
+            ),
+            Some("audit") => println!("{{\"entries\":[]}}"),
+            _ => println!("{{\"ok\":true}}"),
+        }
+        return Ok(CliMode::Exit(0));
     }
 
     if positional.first().map(String::as_str) == Some("acp") {
@@ -123,6 +150,8 @@ fn parse_args() -> Result<CliMode, String> {
             match positional.get(2).map(String::as_str) {
                 Some("candidates") => println!("{{\"candidates\":[]}}"),
                 Some("join") => println!("{{\"status\":\"none\",\"peers\":[]}}"),
+                Some("ls") => println!("{{\"peers\":[]}}"),
+                Some("rm") => println!("{{\"removed\":false}}"),
                 _ => println!("{{\"ok\":true}}"),
             }
             return Ok(CliMode::Exit(0));
@@ -191,6 +220,10 @@ fn parse_args() -> Result<CliMode, String> {
             install_key_stdin,
             exit_with_pid,
         }));
+    }
+
+    if !positional.is_empty() {
+        return Err(format!("unknown subcommand `{}`", positional.join(" ")));
     }
 
     let noise = if let Some(listen_addr) = noise_listen {
@@ -298,19 +331,25 @@ async fn main() {
             let code = run_server_cli(cmd).await;
             std::process::exit(code);
         }
-        CliMode::DevReaper { app_pid, bundle } => {
-            let _ = &bundle;
+        CliMode::DevReaper {
+            app_pid,
+            bundle,
+            bundle_id,
+            grace_ms,
+        } => {
+            #[cfg(unix)]
+            unsafe {
+                libc::signal(libc::SIGHUP, libc::SIG_IGN);
+                libc::signal(libc::SIGINT, libc::SIG_IGN);
+            }
             if app_pid > 1 {
                 wait_for_pid_exit(app_pid).await;
-                #[cfg(unix)]
-                if !bundle.is_empty() {
-                    let _ = std::process::Command::new("pkill")
-                        .arg("-TERM")
-                        .arg("-f")
-                        .arg(&bundle)
-                        .status();
-                }
             }
+            let _ = cmuxd::dev_reaper::reap_bundle(
+                &bundle,
+                bundle_id.as_deref(),
+                std::time::Duration::from_millis(grace_ms),
+            );
             std::process::exit(0);
         }
         CliMode::AcpDaemon(acp_cfg) => {
