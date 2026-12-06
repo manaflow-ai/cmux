@@ -29,7 +29,16 @@ const PANE: &str = "cmux-agent://pane";
 /// After the startup's replies and pushes: what follows a start is not idle traffic.
 const SETTLE: Duration = Duration::from_secs(5);
 /// The quiet window. A timer with a period up to 30 s fires in it at least once.
+/// `ACPMUX_IDLE_FRAMES_QUIET_S` makes it longer, to look for slower senders.
 const QUIET: Duration = Duration::from_secs(35);
+
+fn quiet() -> Duration {
+    std::env::var("ACPMUX_IDLE_FRAMES_QUIET_S")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map_or(QUIET, Duration::from_secs)
+        .max(QUIET)
+}
 
 struct Daemon {
     child: Option<Child>,
@@ -199,10 +208,11 @@ async fn an_idle_app_pane_gets_no_frame() {
     let _ = call(&mut ws, 5, "_acpmux/status", json!({})).await;
 
     let _startup = frames_in(&mut ws, SETTLE).await;
-    let idle = frames_in(&mut ws, QUIET).await;
+    let window = quiet();
+    let idle = frames_in(&mut ws, window).await;
     assert!(
         idle.is_empty(),
         "an idle app pane got frames in {} s (kind: count): {idle:?}",
-        QUIET.as_secs()
+        window.as_secs()
     );
 }
