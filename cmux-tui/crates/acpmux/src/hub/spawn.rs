@@ -978,8 +978,7 @@ impl Hub {
         // A wrapper launcher gets the same settings as a file named in its env instead.
         if profile.kind == crate::config::HarnessKind::ClaudeStdio && !meta.remote_origin {
             let home = crate::config::home();
-            let owns =
-                crate::hook_providers::owned_patterns(&crate::hook_providers::load(&home));
+            let owns = crate::hook_providers::owned_patterns(&crate::hook_providers::load(&home));
             if !owns.is_empty()
                 && let Some(dir) = crate::hook_owned_settings::config_dir(&p.env)
             {
