@@ -10,7 +10,11 @@
   "build": { "command": "bun scripts/gen-chief-vm-source.ts" },
   "compatibility_date": "2026-08-20",
   "compatibility_flags": ["nodejs_compat"],
-  "observability": { "enabled": true },
+  // invocation_logs off everywhere (cx-dgsp): an invocation log records every request header but Authorization, and
+  // clients send a person's access token in other headers (owner.account's x-cmux-account-token, the legacy wire
+  // `bearer.<token>`). Every env below sets its own observability, so none inherits this one
+  // (test-node/invocation-logs-off.test.ts).
+  "observability": { "enabled": true, "redact_query_string": true, "logs": { "enabled": true, "invocation_logs": false } },
   "vars": { "ENVIRONMENT": "local", "WORKER_NAME": "cmux-api-local", "AUTOMATION_CAP_CEILING_USD": "25", "DASHBOARD_ORIGIN": "http://localhost:3010", "API_VERSION": "0.1.0", "IOS_APP_ID": "7WLXT3NR37.dev.cmux.ios", "IOS_APP_ATTEST_DEVELOPMENT": "true", "STACK_PROJECT_ID": "454ecd03-1db2-4050-845e-4ce5b0cd9895" },
   "durable_objects": {
     "bindings": [
@@ -36,6 +40,10 @@
   "env": {
     "development": {
       "name": "cmux-api-development",
+      // Previews deploy with this block too (backend/scripts/deploy-worker.sh). invocation_logs off (cx-dgsp), as staging
+      // and production: until 12-06 this block inherited the top level's, so development's invocation log recorded
+      // owner.account's x-cmux-account-token (the person's access token) on every account call.
+      "observability": { "enabled": true, "redact_query_string": true, "logs": { "enabled": true, "invocation_logs": false, "persist": true } },
       // */15: the Postgres/MySQL projection compare during the dual write (projection-compare-cron.ts);
       // */5: the Cloud Home health probe and its Sentry Cron check-in (home-health.ts, secret SENTRY_DSN).
       "triggers": { "crons": ["*/15 * * * *", "*/5 * * * *"] },

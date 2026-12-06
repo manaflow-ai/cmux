@@ -1402,7 +1402,7 @@ public struct WorkspacesList: View {
             EmptyState(
                 symbol: "macwindow",
                 title: "No workspaces on \(displayName(mac))",
-                message: canCreate ? "New workspaces open right away." : "\(displayName(mac)) can't take new workspaces from this iPhone.",
+                message: canCreate ? "New workspaces open right away." : "\(displayName(mac)) can't take new workspaces yet. Update cmux on the Mac.",
                 primaryTitle: canCreate ? "New Workspace" : nil,
                 primary: canCreate ? { createTapStart(on: mac.id) } : nil
             )
@@ -1596,7 +1596,7 @@ struct WorkspacesToolbar: View, Equatable {
         var grouping: WorkspaceListGrouping
         /// New Workspace Group… can make a group on the target Mac now.
         var canNewGroup: Bool
-        /// New Agent Chat ▸: each Mac that starts agent chats from a phone, with its folders.
+        /// New Agent Chat ▸: each Mac whose agents are set up, with its folders.
         var agentDestinations: [NewAgentChatDestination] = []
         /// Browse Folders… on the target Mac (`MacFolderBrowsing.offersBrowsing`).
         var browsesFolders = false
@@ -2450,13 +2450,14 @@ struct ConnectMacEmptyState: View {
 /// other ways to start, as Safari's new-tab button and Notes' compose button
 /// do. Only options the Mac's backend supports are listed.
 /// One machine New Agent Chat on… can start on, and the places there (its workspace folders).
-/// This Mac's acpmux only: a peer or Cloud machine of that Mac is not offered from a phone.
+/// This Mac's acpmux only: the phone's link reaches its paired Mac's acpmux, not a peer's or a
+/// Cloud machine's behind it (a route the link doesn't carry yet, not a rule).
 struct NewAgentChatDestination: Equatable, Identifiable {
     var mac: MacDevice
     var folders: [String]
     var id: String { mac.id }
 
-    /// Every Mac the phone can create on whose agents a phone may start, with at least one folder.
+    /// Every Mac the phone can create on whose agents are set up, with at least one folder.
     @MainActor
     static func all(_ creator: WorkspaceCreator) -> [NewAgentChatDestination] {
         creator.availableMacs.compactMap { mac in
