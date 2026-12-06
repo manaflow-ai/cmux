@@ -184,57 +184,19 @@ impl Translator {
     }
 }
 
-/// The person's hook providers for one chat (`hook_providers.rs`): read once, at its
-/// `initialize`, with the env their headers expand from.
-#[derive(Debug, Default)]
-pub(crate) struct Providers {
-    pub(crate) list: Vec<crate::hook_providers::Provider>,
-    env: std::collections::BTreeMap<String, String>,
-}
-
-impl Providers {
-    /// The registry under `home`, with each provider's allowed env names from `harness` (the
-    /// harness's own env) over the daemon's.
-    pub(crate) fn read(home: &std::path::Path, harness: &[(String, String)]) -> Self {
-        let list = crate::hook_providers::load(home);
-        let env = Self::env_for(&list, harness);
-        Self { list, env }
-    }
-
-    fn env_for(
-        list: &[crate::hook_providers::Provider],
-        harness: &[(String, String)],
-    ) -> std::collections::BTreeMap<String, String> {
-        list.iter()
-            .flat_map(|p| p.env.iter())
-            .filter_map(|name| {
-                let value = harness
-                    .iter()
-                    .rev()
-                    .find(|(k, _)| k == name)
-                    .map(|(_, v)| v.clone())
-                    .or_else(|| std::env::var(name).ok())?;
-                Some((name.clone(), value))
-            })
-            .collect()
-    }
-}
-
 impl Translator {
-    /// This chat's providers, read from the registry the first time they are asked for.
-    pub(crate) fn providers(&self) -> Arc<Providers> {
+    /// This chat's hook providers (`hook_providers.rs`), read from the registry at its
+    /// `initialize`.
+    pub(crate) fn providers(&self) -> Arc<Vec<crate::hook_providers::Provider>> {
         self.hook_providers
-            .get_or_init(|| {
-                let harness = self.hook_env.get().cloned().unwrap_or_default();
-                Arc::new(Providers::read(&crate::config::home(), &harness))
-            })
+            .get_or_init(|| Arc::new(crate::hook_providers::load(&crate::config::home())))
             .clone()
     }
 
     /// A provider's callback: POSTed off the stdout reader, answered within four fifths of the
-    /// provider's timeout. A provider the chat does not hold (a chat a new daemon adopted, which
-    /// registered it before) is read from the registry by name; one no longer registered gives
-    /// no decision.
+    /// provider's timeout, its `${VAR}` headers from the harness's env over the daemon's. A
+    /// provider the chat does not hold (a chat a new daemon adopted) is read from the registry
+    /// by name; one no longer registered gives no decision.
     pub(super) fn provider_hook(&self, rid: &str, req: &Value) {
         let name = req
             .get("callback_id")
@@ -242,20 +204,21 @@ impl Translator {
             .and_then(|id| id.strip_prefix(crate::hook_providers::CALLBACK_PREFIX))
             .unwrap_or("")
             .to_owned();
-        let providers = self.providers();
-        let held = providers.list.iter().find(|p| p.name == name).cloned();
-        let (provider, env) = match held {
-            Some(p) => (Some(p), providers.env.clone()),
-            None => {
-                let read = crate::hook_providers::find(&crate::config::home(), &name);
-                let harness = self.hook_env.get().cloned().unwrap_or_default();
-                let env = read
-                    .as_ref()
-                    .map(|p| Providers::env_for(std::slice::from_ref(p), &harness))
-                    .unwrap_or_default();
-                (read, env)
-            }
-        };
+        let provider = self
+            .providers()
+            .iter()
+            .find(|p| p.name == name)
+            .cloned()
+            .or_else(|| crate::hook_providers::find(&crate::config::home(), &name));
+        let harness = self.hook_env.get().map(Vec::as_slice).unwrap_or_default();
+        let env: std::collections::BTreeMap<String, String> = provider
+            .iter()
+            .flat_map(|p| p.env.iter())
+            .filter_map(|var| {
+                let set = harness.iter().rev().find(|(k, _)| k == var).map(|(_, v)| v.clone());
+                Some((var.clone(), set.or_else(|| std::env::var(var).ok())?))
+            })
+            .collect();
         let input = req.get("input").cloned().unwrap_or(Value::Null);
         let (rid, replies, ready) =
             (rid.to_owned(), self.stdin_replies.clone(), self.replies_ready.clone());

@@ -686,9 +686,8 @@ pub struct Translator {
     pub(crate) stop_condition: AtomicBool,
     /// Present only when this launch included cmux's local session plugin.
     pub(crate) plugin_hook_home: std::sync::OnceLock<std::path::PathBuf>,
-    /// The person's hook providers this chat registered at `initialize`, and the chat's env for
-    /// their headers (`hook_providers.rs`, `hook_callback.rs` `provider_hook`).
-    pub(crate) hook_providers: std::sync::OnceLock<Arc<hook_callback::Providers>>,
+    /// The person's hook providers this chat registered at `initialize` (`hook_providers.rs`).
+    pub(crate) hook_providers: std::sync::OnceLock<Arc<Vec<crate::hook_providers::Provider>>>,
     /// The env the harness was started with, over the daemon's: what Claude Code would expand a
     /// provider's `${VAR}` header from.
     pub(crate) hook_env: std::sync::OnceLock<Vec<(String, String)>>,

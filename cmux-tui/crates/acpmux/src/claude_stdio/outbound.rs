@@ -29,10 +29,7 @@ impl Translator {
                             super::hook_callback::add_tool_hooks(&mut request);
                         }
                         // The person's hook providers, after the daemon's own entries.
-                        crate::hook_providers::add_to_initialize(
-                            &mut request,
-                            &self.providers().list,
-                        );
+                        crate::hook_providers::add_to_initialize(&mut request, &self.providers());
                         let mut lines = vec![json!({
                             "type": "control_request",
                             "request_id": format!("init-{}", id),
