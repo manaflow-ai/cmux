@@ -536,6 +536,10 @@ export type ClaimCheck = {
 /// The chat a fork came from, for the "Forked from" row (direct.ts `forked`): its session and title
 /// (conversation/ForkedFromLine.tsx links it).
 export type ForkedFrom = { parentId: string; chat: string };
+/// One side of a model switch: the harness and, when known, the model it ran.
+export type ModelSwitchSide = { harness: string; model?: string };
+/// A switch onto another harness's model (a fork onto it: `forked` with `harness` and `fromHarness`).
+export type ModelSwitch = { from: ModelSwitchSide; to: ModelSwitchSide };
 
 /// The person's own prompt (here or on another device), not another agent's message, task result or
 /// bookkeeping: what prompt recall and the scroll rail keep.
@@ -557,6 +561,9 @@ export type AcpmuxRow = {
   text?: string;
   /// A fork's "Forked from" notice: the chat its name links to (conversation/ForkedFromLine.tsx).
   forkedFrom?: ForkedFrom;
+  /// A model switch's line in place of "Forked from": from which model to which
+  /// (conversation/ModelSwitchLine.tsx).
+  modelSwitch?: ModelSwitch;
   /// A fork's parent harness id (`forked.fromHarness`, else the listed parent's harness), so
   /// copied historical failures above the divider still attribute to it.
   forkFromHarness?: string;
@@ -1393,8 +1400,9 @@ export type AcpmuxSnapshot = {
   /// Who else has a shared chat open and who types (multiplayer/participants.ts).
   presence?: ChatPresence;
   /// A Fork Conversation acpmux hasn't answered, since when (Unix ms): the line above the composer with
-  /// Cancel (ForkPendingLine.tsx).
-  forkPending?: { since: number };
+  /// Cancel (ForkPendingLine.tsx). `switching`: a switch onto another harness's model
+  /// (`forkTo`), which the line names as a switch, not a fork.
+  forkPending?: { since: number; switching?: true };
   /// Present only with an acpmux workflow event; Labs surface hidden otherwise.
   workflow?: AcpmuxWorkflowWire;
   /** Peer names the acpmux daemon advertises, including peers without chats. */
