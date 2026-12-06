@@ -129,8 +129,9 @@ final class PullToRefreshSlotUITests: XCTestCase {
         } else {
             attach(app, "\(name)-2-refreshing")
         }
-        // Never past the deadline, 2 s after the lift, whatever the read does.
-        let ended = waitUntil(timeout: 8) { self.ledger(app).ended - before.ended >= 1 }
+        // Never past the deadline, 2 s after the lift, whatever the read does. The wheel's own end (its
+        // trace's `E`), not the read's: a read that never answers never counts as ended.
+        let ended = waitUntil(timeout: 8) { self.ledger(app).liftToEndMs >= 0 }
         let back = waitUntil(timeout: 5) { abs(row.frame.minY - rest) < 2 }
         // At rest it stays: the slot never opens again without a new pull (a 2 s watch).
         var afterwards: [CGFloat] = []
