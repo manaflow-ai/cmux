@@ -122,7 +122,7 @@ class Run(live.Run):
             if not workspace:
                 raise SystemExit(f"window {wid} shows no workspace: {json.dumps(self.report()['rows'].get(wid))[:400]}")
             # The session's socket can still be coming up right after launch: rename once it answers.
-            renamed = wait(lambda: (r := self.inst.cmux("workspace", workspace, "rename", name)) and "socket.unreachable" not in str(r) and r,
+            renamed = wait(lambda: (r := self.inst.cmux("workspace", workspace, "rename", name)) if not (isinstance(r, dict) and r.get("error")) else None,
                            30, 0.2) or self.inst.cmux("workspace", workspace, "rename", name)
             self.renames = getattr(self, "renames", []) + [renamed]
             wait(lambda: self.report()["rows"].get(wid, {}).get("name") == name, 15, 0.1)
@@ -174,7 +174,7 @@ class Run(live.Run):
             return None
         return self.snapshot()
 
-    def timeline(self, names: dict, limit: float = 20.0) -> list:
+    def timeline(self, names: dict, label: str, limit: float = 20.0) -> list:
         """Each distinct window state of the restore, read as fast as the socket answers from the new process's first
         reply: the window server's order, the registry's, the key window, and which windows are made and on screen.
         Shows the path a window took (ordered in front, or at its place) without a picture."""
@@ -186,7 +186,7 @@ class Run(live.Run):
                 report = self.rpc("debug.windows", timeout=2) or {}
             except Exception:  # noqa: BLE001  (the socket is not up yet)
                 report = {}
-            rows = report.get("windows") or [] if isinstance(report, dict) else []
+            rows = [w for w in (report.get("windows") or [] if isinstance(report, dict) else []) if w.get("open") and w.get("id") in names]
             if rows:
                 listed = {w.get("id"): w for w in (self.rpc("debug.window_list", timeout=2) or {}).get("windows") or []}
                 key = [names.get(w["id"], w["id"]) for w in rows if (listed.get(w.get("window_number")) or {}).get("key")]
@@ -197,11 +197,12 @@ class Run(live.Run):
                 if state != last:
                     seen.append({"ms": round((time.monotonic() - start) * 1000), **state})
                     last, same = state, 0
+                    self.frame(label)  # the clip's frame of this step of the restore
                 else:
                     same += 1
-                    if same >= 40 and len(state["made"]) == len(names) and not state["awaiting"]:
+                    if same >= 10 and len(state["made"]) == len(names) and not state["awaiting"]:
                         break
-            time.sleep(0.01)
+            time.sleep(0.05)  # not faster: each read is a main-actor turn, and the deferred windows come one per turn
         return seen
 
     def restart_round(self, n: int, via: str, named: dict) -> dict:
@@ -214,7 +215,11 @@ class Run(live.Run):
         if before["key"] != [KEY] or before["z"][:1] != [KEY]:
             failures.append(f"setup: {KEY} is not the one key, front window: key {before['key']}, order {before['z']}")
         # The focus log with call stacks (a DEV build's tunable, kept across the relaunch): who made each window key.
+        # Reset at the round's end (`value: null`), so the tag's app keeps no stacks on after the test.
         self.rpc("debug.tunables", {"action": "set", "key": "diagnostics.focusLog", "value": True}, timeout=10)
+        tag = Path(self.app).stem.removeprefix("cmux DEV ").strip()  # the app writes ~/Library/Logs/cmux-next/<tag>/
+        focus_log = Path(self.home) / "Library/Logs/cmux-next" / tag / "focus-log.jsonl"
+        focus_from = focus_log.stat().st_size if focus_log.exists() else 0
         old = (self.app_pids() or [None])[0]
         if old is None:
             failures.append(f"no running app process for {self.binary}: nothing to restart")
@@ -249,7 +254,7 @@ class Run(live.Run):
         if not wait(lambda: [p for p in self.app_pids() if p != old], live.ROUND_LIMIT_S, 0.05):
             failures.append("the relaunched app did not start")
             return row
-        row["restore_timeline"] = self.timeline({wid: name for name, wid in named.items()})
+        row["restore_timeline"] = self.timeline({wid: name for name, wid in named.items()}, f"r{n}-restoring")
         if not wait(self.ready, 60, 0.05):
             failures.append("the relaunched app did not answer at its socket")
             return row
@@ -264,8 +269,13 @@ class Run(live.Run):
         row["after"] = after
         # Who moved the keys during the restore (FocusRoute's reasons; an unattributed AppKit move says so).
         row["focus_log"] = self.rpc("debug.focus_log", {}, timeout=10)
-        for log in Path(self.home).glob("Library/Logs/cmux-next/restart-ui-window*/focus-log.jsonl"):
-            (self.out / f"round{n}-focus-log.jsonl").write_bytes(log.read_bytes())
+        self.rpc("debug.tunables", {"action": "set", "key": "diagnostics.focusLog", "value": None}, timeout=10)
+        if focus_log.exists():  # this round's lines only (the log is append-only)
+            with focus_log.open("rb") as log:
+                log.seek(focus_from)
+                (self.out / f"round{n}-focus-log.jsonl").write_bytes(log.read())
+        else:
+            row["focus_log_missing"] = str(focus_log)
         row["picture_after"] = self.picture(f"round{n}-after.png")
         self.frame(f"r{n}-after")
         if sorted(after["by_name"]) != sorted(before["by_name"]):
