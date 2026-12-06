@@ -284,7 +284,8 @@ class SupervisePair(unittest.TestCase):
         body = text[text.index("supervise_one() {"):]
         body = body[:body.index("\n}\n")]
         guard = body.index('[[ -z "$pair" || -f "$root/pair.json" ]] || return 0')
-        self.assertLess(body.index("! app_running; then"), guard)
+        self.assertLess(body.index("app_running || running=$?"), body.index("(( running == 1 )); then"))
+        self.assertLess(body.index("(( running == 1 )); then"), guard)
         self.assertLess(guard, body.index('bash "$self" _launch'))
 
 
@@ -297,7 +298,8 @@ class StaleSimService(unittest.TestCase):
         body = text[text.index("sim_create() {"):]
         body = body[:body.index("\n}\n")]
         guard = body.index('grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim')
-        restart = body.index('pkill -u "$(id -u)" -f com.apple.CoreSimulator.CoreSimulatorService')
+        # By its launchd job in this user's domain, so no other process whose arguments name the service is hit.
+        restart = body.index('launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService"')
         self.assertLess(guard, restart)
         self.assertLess(restart, body.rindex('simctl create "$@"'))
         self.assertIn('udid="$(sim_create "$device_name" "$dtype" "$runtime")"', text)

@@ -3,10 +3,12 @@
 // It shows only to a person in zero data retention on the plan's included model who is offered shared-data mode;
 // the multiplier is the backend's; See how opens the consent sheet; the X closes it for the install.
 import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
+import { providerMarkId } from "../shared/harnessIcons";
 import { IncludedZdrHint } from "./IncludedZdrHint";
 import { includedZdrHint, includedZdrHintTimes, useIncludedZdrHintClosed } from "./includedZdrHintModel";
 import type { InferenceTiers } from "./inferenceConsent";
@@ -158,4 +160,47 @@ test("the X closes the hint for the install: a later page reads it closed", asyn
   root = createRoot(container);
   await act(async () => root!.render(<Row />));
   expect(container.textContent).toBe("");
+});
+
+test("the row leads with the included provider's mark, and with the cloud glyph when it knows none", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  const icon = () => container.querySelector(".acpmux-cloud-hint-icon")!;
+  await act(async () =>
+    root!.render(<IncludedZdrHint times={3} mark={providerMarkId("cmux")} onSeeHow={() => {}} onClose={() => {}} />),
+  );
+  const marked = icon().innerHTML;
+  expect(icon().querySelector("svg")).not.toBeNull();
+  await act(async () => root!.render(<IncludedZdrHint times={3} onSeeHow={() => {}} onClose={() => {}} />));
+  const cloud = icon().innerHTML;
+  expect(icon().querySelector("svg")).not.toBeNull();
+  expect(cloud).not.toBe(marked);
+  // A provider no brand draws: the cloud glyph, never a blank box or a monogram.
+  await act(async () =>
+    root!.render(
+      <IncludedZdrHint times={3} mark={providerMarkId("nobody-knows")} onSeeHow={() => {}} onClose={() => {}} />,
+    ),
+  );
+  expect(icon().innerHTML).toBe(cloud);
+});
+
+test("a narrow pane's short form is in the row, and the whole sentence is its tooltip", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  await act(async () => root!.render(<IncludedZdrHint times={3} onSeeHow={() => {}} onClose={() => {}} />));
+  expect(container.querySelector('[data-testid="included-zdr-hint-short"]')!.textContent).toBe(
+    "ZDR on · 3× more usage without it",
+  );
+  expect(container.querySelector(".acpmux-cloud-hint-text")!.getAttribute("title")).toBe(
+    "Zero data retention is on. Turn it off for 3× more included usage.",
+  );
+  // One line at every width (cloudChatHint.css): the strip asks for the one-line fit, and in a chat pane it
+  // takes the composer's column, never a width of its own.
+  expect(container.querySelector(".acpmux-cloud-hint")!.getAttribute("data-fit")).toBe("line");
+  const css = readFileSync(new URL("./cloudChatHint.css", import.meta.url), "utf8");
+  expect(css).toContain('.acpmux-cloud-hint.cv-fit[data-fit="line"] .acpmux-cloud-hint-row {\n  flex-wrap: nowrap;');
+  expect(css).toMatch(/\.acpmux-dock \.acpmux-cloud-hint-fold \{\s+margin: 0\s+calc\(var\(--cv-inset-end/);
+  expect(css).toContain(".acpmux-dock .acpmux-cloud-hint {\n  max-width: none;");
+  // The one-line rules come after the Cloud hint's narrow rule (the actions on their own line), which they undo.
+  expect(css.indexOf('.cv-fit[data-fit="line"]')).toBeGreaterThan(css.indexOf("@container (max-width: 359.98px)"));
 });
