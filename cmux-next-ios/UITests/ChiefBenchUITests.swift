@@ -140,7 +140,7 @@ final class ChiefBenchUITests: ChiefBenchCase {
         send("begin", ["name": "after-rest", "still": true])
         pause(2)
         send("end")
-        judge(try finish("streaming"), still: ["after-rest"])
+        judge(try finish("streaming"), still: ["after-rest"], following: ["stream-one", "stream-bulk"])
     }
 
     /// A reader in history while Chief streams and bursts: nothing on screen may move while they
@@ -220,7 +220,7 @@ final class ChiefBenchUITests: ChiefBenchCase {
         pause(1.5)
         send("end")
         shot("keyboard-down")
-        judge(try finish("keyboard"), still: [])
+        judge(try finish("keyboard"), still: [], following: ["keyboard-stream"])
     }
 
     /// Every state, light and dark, for the report: empty, short, a long history, a streaming
@@ -350,9 +350,11 @@ class ChiefBenchCase: XCTestCase {
     // MARK: Judging
 
     /// Holds a scenario to what no host changes: `still` phases may not move a row at all,
-    /// `reader` phases may not move one under a reader who is not scrolling, and the window and
-    /// the kept-history copies stay within their caps in every phase.
-    func judge(_ result: [String: Any], still: [String], reader: [String] = []) {
+    /// `reader` phases may not move one under a reader who is not scrolling, in `following`
+    /// phases (the reader rests on the newest message while a reply streams) the streaming
+    /// reply stays clear of the newest message, and the window and the kept-history copies stay
+    /// within their caps in every phase.
+    func judge(_ result: [String: Any], still: [String], reader: [String] = [], following: [String] = []) {
         let limits = result["limits"] as? [String: Int] ?? [:]
         let cap = limits["windowCap"] ?? limits["windowTrimThreshold"] ?? 1500
         // A page may land before the trim that follows it.
@@ -364,6 +366,12 @@ class ChiefBenchCase: XCTestCase {
                 XCTAssertLessThanOrEqual(number("stillShiftMax"), shiftBar, "\(name): a row moved \(number("stillShiftMax")) pt in one frame under a still reader")
                 XCTAssertLessThanOrEqual(number("readerShiftMax"), shiftBar, "\(name): an update moved a row \(number("readerShiftMax")) pt for a reader not at the bottom")
                 XCTAssertLessThanOrEqual(number("rigidShiftMax"), shiftBar, "\(name): rows moved \(number("rigidShiftMax")) pt against each other")
+            }
+            if following.contains(name) {
+                // The rows settle for a few frames as the reply lands; resting under the
+                // streaming reply (every frame of it, before the transcript kept room) fails.
+                XCTAssertGreaterThan(number("liveFrames"), 0, "\(name): the streaming reply showed")
+                XCTAssertLessThanOrEqual(number("liveCoverFrames") * 4, number("liveFrames"), "\(name): the streaming reply covered the newest message in \(Int(number("liveCoverFrames"))) of \(Int(number("liveFrames"))) frames (by up to \(number("liveCoverMax")) pt)")
             }
             XCTAssertLessThanOrEqual(number("messagesMax"), Double(cap + slack), "\(name): the window held \(Int(number("messagesMax"))) messages (cap \(cap))")
             let keptCap = limits["keptCap"] ?? cap + slack

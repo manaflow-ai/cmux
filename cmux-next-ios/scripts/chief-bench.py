@@ -34,6 +34,7 @@ WORST = {
     "stillShiftMax", "stillShiftSum", "stillShiftFrames", "rigidShiftMax", "rigidShiftFrames", "readerShiftMax",
     "readerShifts", "followJumps", "followJumpMax", "flightJumpMax", "flightJumpFrames", "messagesMax", "rowsMax",
     "layoutsMax", "keptMax", "memoryPeakMB", "edgeFrames", "updateMaxMs", "cpuMaxMs", "maxMs",
+    "liveCoverMax", "liveCoverFrames",
 }
 
 
@@ -141,6 +142,8 @@ COLUMNS = [
     ("flightJumpMax", "flight jump pt", 2),
     ("followJumps", "follow jumps", 0),
     ("edgeFrames", "edge frames", 0),
+    ("liveCoverMax", "reply covers row pt", 1),
+    ("liveCoverFrames", "frames", 0),
     ("messagesMax", "window max", 0),
     ("keptMax", "kept max", 0),
     ("memoryPeakMB", "peak MB", 0),

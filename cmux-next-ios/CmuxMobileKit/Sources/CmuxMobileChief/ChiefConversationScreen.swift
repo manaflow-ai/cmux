@@ -481,7 +481,9 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// The streaming reply bubble and status line (``ChiefLiveBubble``),
     /// over the end of the transcript. Only the status line and its details
     /// take touches (``ChiefLiveHitArea``); everywhere else the transcript
-    /// under it scrolls and takes long-presses as usual.
+    /// under it scrolls and takes long-presses as usual. The transcript keeps
+    /// the overlay's height clear at its end (``liveBubbleHeightChanged(_:)``),
+    /// so the newest messages sit above it, not under it.
     private let liveHitArea = ChiefLiveHitArea()
     private lazy var liveBubble: UIHostingController<ChiefLiveBubble> = {
         let host = UIHostingController(rootView: ChiefLiveBubble(session: session, hitArea: liveHitArea))
@@ -493,8 +495,29 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     private lazy var liveBubbleContainer: ChiefLivePassthroughView = {
         let container = ChiefLivePassthroughView(hitArea: liveHitArea)
         container.translatesAutoresizingMaskIntoConstraints = false
+        container.onHeight = { [weak self] height in self?.liveBubbleHeightChanged(height) }
         return container
     }()
+
+    /// How far the overlay's bottom sits above the composer's field (``anchorLiveBubble()``).
+    private static let liveBubbleGap: CGFloat = 18
+    /// The transcript's last row rests this far above the field with no overlay
+    /// (`ConversationViewController.updateInsets`).
+    private static let transcriptRestGap: CGFloat = 16.71
+    /// The space between the last row and the overlay's top.
+    private static let liveBubbleClearance: CGFloat = 6
+
+    /// The overlay grew, shrank, showed or left: the transcript ends that much higher, so its
+    /// last row rests just above the overlay. At most 45% of the screen's height (the run's
+    /// expanded details can be taller); past that the overlay covers rows, as a sheet would.
+    private func liveBubbleHeightChanged(_ height: CGFloat) {
+        guard height > 0.5 else {
+            conversation.footerAccessoryRoom = 0
+            return
+        }
+        let room = height + Self.liveBubbleGap - Self.transcriptRestGap + Self.liveBubbleClearance
+        conversation.footerAccessoryRoom = min(max(0, room), view.bounds.height * 0.45)
+    }
     /// The bubble's bottom: on the composer once it is found, else the safe area.
     private var liveBubbleBottom: NSLayoutConstraint?
     private var liveBubbleOnComposer = false

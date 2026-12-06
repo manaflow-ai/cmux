@@ -54,6 +54,10 @@ To drive it by hand, launch a DEBUG build with `CMUX_MOBILE_CHIEF_BENCH=history=
 | `testKeyboard` | `keyboard-open`, `composer-grow` (four lines typed), `keyboard-stream`, `keyboard-close` |
 | `testStates` | Screenshots only: empty, short, long, streaming, many at once, keyboard up, in history; light and dark |
 
+`ChiefConversationBoundUITests` is the short form that runs as the flow `chief-conversation-window-bounded`
+(FlowSuite): 44 pages up a 6,000 message conversation until the newest side leaves memory, bursts and
+streams under the still reader, back down through the phone's history, and the jump to the newest message.
+
 ## What is measured
 
 Per phase:
@@ -72,6 +76,8 @@ Per phase:
   - `flightJumpMax`: a step in a coasting scroll that neither neighbouring frame explains (a page landing
     off its place).
   - `followJumps`: updates that moved a following reader's rows without an animation.
+- **Streaming reply**: `liveCoverMax`, `liveCoverFrames` of `liveFrames`: how far, and for how many
+  frames, the streaming reply (drawn over the end of the transcript) covered the newest row on screen.
 - **History edge**: `edgeFrames` (frames that showed the loading row: the reader out-ran the window) and
   how long each page took to land.
 - **Memory**: `phys_footprint` at the start, the peak and the end; the most messages the store's window
@@ -87,7 +93,7 @@ A phase can also write every frame as a JSON line (`trace`): the attachment
 | What | Target | Held by |
 |---|---|---|
 | A row under a reader who is not scrolling | moves at most 0.5 pt | the test fails |
-| Messages in the window, and in the kept-history cache's memory | at most the cap, in every phase | the test fails |
+| Messages in the window, and in the kept-history cache's memory | at most the cap, in every phase (`windowCap` + `windowSlack`, `keptCap` in the result's `limits`) | the test fails |
 | Main thread past the frame budget at 60 Hz | at most 5 ms/s | `chief-bench.py --check` |
 | Open | at most 400 ms to rows in place | `chief-bench.py --check` |
 | Hitch time ratio on the host | reported | never asserted (the host's load) |

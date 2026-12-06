@@ -309,6 +309,10 @@ final class ChiefLiveHitArea {
 /// all others fall through to the transcript under it.
 final class ChiefLivePassthroughView: UIView {
     let hitArea: ChiefLiveHitArea
+    /// Told the overlay's height whenever it changes (0 while nothing runs): the screen keeps
+    /// that much of the transcript's end clear, so the overlay never covers a message.
+    var onHeight: ((CGFloat) -> Void)?
+    private var reportedHeight: CGFloat = 0
 
     init(hitArea: ChiefLiveHitArea) {
         self.hitArea = hitArea
@@ -318,6 +322,13 @@ final class ChiefLivePassthroughView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard abs(bounds.height - reportedHeight) > 0.01 else { return }
+        reportedHeight = bounds.height
+        onHeight?(bounds.height)
+    }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard !hitArea.rect.isNull else { return false }
