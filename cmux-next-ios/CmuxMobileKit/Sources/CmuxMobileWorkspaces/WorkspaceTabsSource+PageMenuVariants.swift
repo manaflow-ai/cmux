@@ -24,13 +24,10 @@ public enum PageMenuVariant: String, CaseIterable, Sendable {
     /// D: no page menu of its own: the ≡ opens the tab's drawer.
     case drawer
 
-    /// The switch's value; Release builds always use `full`.
+    /// The switch's value (`full` when unset or unknown). Builds without the Developer page remove
+    /// every stored switch at launch, so they always use `full`.
     public static func current(_ defaults: UserDefaults = .standard) -> PageMenuVariant {
-        #if DEBUG
         PageMenuVariant(rawValue: DevSwitch.tabsPageMenu.current(in: defaults)) ?? .full
-        #else
-        .full
-        #endif
     }
 }
 
