@@ -1958,7 +1958,8 @@ jobs:
           # pick's files as any pull request does. It ran shard 1's whole share instead, 406 files and 12.9 min for
           # a release-notes highlight (cmux#53546 35726b7d, run 45771042383); the post-merge batch runs every file.
           if [ -n "$BASE_REF" ] && { [ "$FULL_CI" != true ] || [ "$REACT_APPS_CLASS" = sampled ] || [ "$REACT_APPS_CLASS" = fast ]; }; then
-            CMUX_WEB_TEST_FILES="$(python3 ../scripts/ci/webviews_affected.py --base "$BASE_REF" --head HEAD)" || CMUX_WEB_TEST_FILES=""
+            affected_files="$RUNNER_TEMP/webviews-affected-files"
+            python3 ../scripts/ci/webviews_affected.py --base "$BASE_REF" --head HEAD > "$affected_files" || : > "$affected_files"
             # Shard 1 runs only the touched tests (webviews_pr_shards.py --direct-out), as one unsplit list, not its
             # share of the closure above: the touched tests in its own share and every touched test outside it that no
             # sampled shard runs (maybe none). No entry
@@ -1966,11 +1967,18 @@ jobs:
             own="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("\n".join(d[sys.argv[2]]) if sys.argv[2] in d else "-")' \
               "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" "$CMUX_WEB_TEST_SHARD" 2>/dev/null)" || own="-"
             if [ "$own" != - ] && [ -n "$own" ]; then
-              CMUX_WEB_TEST_FILES="$own"
+              printf '%s\n' "$own" > "$affected_files"
               export CMUX_WEB_TEST_SHARD=1 CMUX_WEB_TEST_SHARD_COUNT=1 CMUX_WEB_TEST_SHARD_HEAD_START=""
               echo "shard ${{ matrix.shard }} runs its $(printf '%s\n' "$own" | wc -l) touched tests"
             fi
-            export CMUX_WEB_TEST_FILES
+            # Pass via CMUX_WEB_TEST_FILES_FROM instead of an inline env var: a wide closure (>128 KiB) hits Linux's
+            # MAX_ARG_STRLEN and makes subsequent commands (including `mkdir -p`) fail with E2BIG (exit 126).
+            unset CMUX_WEB_TEST_FILES || true
+            if [ -s "$affected_files" ]; then
+              export CMUX_WEB_TEST_FILES_FROM="$affected_files"
+            else
+              unset CMUX_WEB_TEST_FILES_FROM || true
+            fi
             # A fast push (docs or comments only, webviews_pr_shards.py classify), or a pick that left shard 1 no
             # touched test, runs no test file there: shard 1's checks above were its run. An empty head map is a run
             # with no red, which react-apps-base-check passes.
@@ -2446,9 +2454,9 @@ jobs:
           started="${CMUX_WEB_TEST_JOB_STARTED:-}"
           [[ "$started" =~ ^[0-9]+$ ]] || started=$(( $(date +%s) - 180 ))
           export CMUX_WEB_TEST_STOP_AT=$(( started + 8 * 60 - 60 ))
-          CMUX_WEB_TEST_FILES="$(cat "$early/files")" \
+          CMUX_WEB_TEST_FILES_FROM="$early/files" \
             CMUX_WEB_TEST_RESULTS="$early/results.json" \
-            env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
+            env -u CMUX_WEB_TEST_FILES -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
             bash "$early/runner/run-webviews-tests.sh" || true
           mkdir -p "$early/out"
           python3 - "$(git rev-parse HEAD)" "$early/files" "$early/results.json" "$early/out/early-$SHARD.json" <<'PY'
@@ -2837,10 +2845,10 @@ jobs:
             first_started="$(cat "$RUNNER_TEMP/job-started" 2>/dev/null || echo 0)"
             stop_at="$(python3 "$RUNNER_TEMP/head-results/runner/webviews_test_results.py" --first-replay-stop-at \
               "$first_started" "${JOB_TIMEOUT_MINUTES:-55}" "${REPLAY_RESERVE:-0}" || true)"
-            CMUX_WEB_TEST_FILES="$(cat "$files")" \
+            CMUX_WEB_TEST_FILES_FROM="$files" \
               CMUX_WEB_TEST_RESULTS="$BASE_RESULTS" \
               CMUX_WEB_TEST_STOP_AT="$stop_at" \
-              env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
+              env -u CMUX_WEB_TEST_FILES -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
               bash "$RUNNER_TEMP/head-results/runner/run-webviews-tests.sh" || true
             # Shared before the unreached marks: only files this replay ran are evidence for the next pull request.
             cp "$BASE_RESULTS" "$RUNNER_TEMP/base-replayed.json" || :
@@ -2908,9 +2916,9 @@ jobs:
                 break
               fi
               echo "replaying on the base again ($n of $base_again):"; sed 's/^/  /' "$RUNNER_TEMP/base-again-files"
-              CMUX_WEB_TEST_FILES="$(cat "$RUNNER_TEMP/base-again-files")" \
+              CMUX_WEB_TEST_FILES_FROM="$RUNNER_TEMP/base-again-files" \
                 CMUX_WEB_TEST_RESULTS="$RUNNER_TEMP/base-again-$n.json" \
-                env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
+                env -u CMUX_WEB_TEST_FILES -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
                 bash "$runner/run-webviews-tests.sh" || true
               again+=(--base-again "$RUNNER_TEMP/base-again-$n.json")
             done
@@ -3009,10 +3017,10 @@ jobs:
           [[ "$started" =~ ^[0-9]+$ ]] || started=0
           stop_at=""
           if [ "$started" -gt 0 ]; then stop_at=$(( started + JOB_TIMEOUT_MINUTES * 60 - 120 )); fi
-          CMUX_WEB_TEST_FILES="$(cat "$RUNNER_TEMP/head-rerun-files")" \
+          CMUX_WEB_TEST_FILES_FROM="$RUNNER_TEMP/head-rerun-files" \
             CMUX_WEB_TEST_STOP_AT="$stop_at" \
             CMUX_WEB_TEST_RESULTS="$HEAD_RERUN" \
-            env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
+            env -u CMUX_WEB_TEST_FILES -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
             bash "$runner/run-webviews-tests.sh" || true
           again=()
           for found in "$RUNNER_TEMP"/base-again-*.json; do

@@ -20,7 +20,7 @@ import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver, MachineOwner } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
-import { Refused, refusalFields } from "./refusal.ts";
+import { refusalFields, Refused } from "./refusal.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
 
 export type Subscriber = LiveClient;
@@ -62,6 +62,12 @@ export type ControlOpts = {
    * pings stop). 0 or unset: no pings (an edge object that must be free to sleep).
    */
   linkPingMs?: number;
+  /**
+   * With a driver that pauses machines by itself (`pausesIdle`): a link quiet this long is asked (`ping`) before it
+   * is used (default 15 s), and a machine that has not answered within `linkProbeMs` (default 2.5 s) is woken.
+   */
+  linkQuietMs?: number;
+  linkProbeMs?: number;
   /** One line per machine lifecycle event (link up and down, create failures). */
   log?: (line: string) => void;
   /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
@@ -106,6 +112,8 @@ export function visibleTo(p: Principal | null | undefined, teamId: string | null
 export class Control {
   readonly machines = new Map<string, Machine>();
   private links = new Map<string, Link>();
+  /** Each machine's harnesses as it last reported them, kept while it sleeps (its link gone) until it is deleted. */
+  private lastHarnesses = new Map<string, HarnessInfo[]>();
   private linkWaiters = new Map<string, { res: (l: Link) => void; rej: (e: Error) => void }[]>();
   /**
    * The last numbered session message taken from each machine (see LinkSeq). Also in SQL (`link_seq`): a plane
@@ -127,7 +135,9 @@ export class Control {
   private globalSubs = new Set<Subscriber>();
   private clients = new Map<string, Subscriber>(); // LiveClient.id -> the connected socket (runtimes that name sockets)
   private t0= new Map<string, number>(); // threadId -> start time (performance.now)
-  private termOwners = new Map<string, { machineId: string; sub: Subscriber }>();
+  // `open`: the terminal's open as sent, kept until the machine answers with the terminal's first bytes. A link that
+  // drops before then (a machine just woken may dial twice) took the open with it, so the next link is sent it again.
+  private termOwners = new Map<string, { machineId: string; sub: Subscriber; open?: ToMachine }>();
   private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private idleTimer: (() => void) | null = null;
   private pingTimer: (() => void) | null = null;
@@ -297,6 +307,7 @@ export class Control {
       // again a little later, not in a tight loop against a provider that is failing.
       this.log(`machine ${m.id} create failed: ${(e as Error).message}`);
       this.machines.delete(m.id);
+      this.lastHarnesses.delete(m.id);
       this.setMachine(m, { state: "deleted" });
       if (m.pooled) (setTimeout(() => this.refillPool(), 10_000) as { unref?: () => void }).unref?.();
       throw e;
@@ -437,6 +448,7 @@ export class Control {
     this.linkWaiters.delete(id);
     this.links.delete(id);
     this.linkSeq.delete(id);
+    this.lastHarnesses.delete(id);
     this.o.store.sql.run("DELETE FROM link_seq WHERE machine_id = ?", id);
     for (const [tid, p] of this.pendingStart) if (p.machineId === id) this.pendingStart.delete(tid);
     this.setMachine(m, { state: "deleted" });
@@ -488,9 +500,72 @@ export class Control {
     return m;
   }
 
+  /** Machines whose quiet link is being asked now, and who waits for each one's `pong`. */
+  private probing = new Map<string, Promise<Link>>();
+  private pongWaiters = new Map<string, Array<() => void>>();
+
+  /**
+   * The link of a machine whose provider may have paused it unasked: one that spoke a moment ago is used as it
+   * is; a quiet one is asked first. A paused machine keeps its socket open and answers nothing, so whatever was
+   * sent on it (a session's start, a prompt, a command) waited for ever. One that does not answer is woken, and
+   * its agent's next dial is the link.
+   */
+  private probed(machineId: string, l: Link): Promise<Link> {
+    let p = this.probing.get(machineId);
+    if (!p) {
+      p = this.probe(machineId, l).finally(() => this.probing.delete(machineId));
+      this.probing.set(machineId, p);
+    }
+    return p;
+  }
+
+  private async probe(machineId: string, l: Link): Promise<Link> {
+    const asked = Date.now();
+    const answered = await new Promise<boolean>((res) => {
+      const timer = setTimeout(() => res(false), this.o.linkProbeMs ?? 2_500);
+      const arr = this.pongWaiters.get(machineId) ?? [];
+      arr.push(() => {
+        clearTimeout(timer);
+        res(true);
+      });
+      this.pongWaiters.set(machineId, arr);
+      try {
+        l.send({ op: "ping", at: asked });
+      } catch {
+        clearTimeout(timer);
+        res(false);
+      }
+    });
+    if (answered) return l;
+    this.pongWaiters.delete(machineId);
+    const m = this.machines.get(machineId);
+    if (!m) throw machineDeleted();
+    // It dialed in again meanwhile (it woke by itself): that link is the one.
+    const now = this.links.get(machineId);
+    if (now && now !== l) return now;
+    this.log(`machine ${machineId} did not answer on its link (quiet ${Math.round((asked - (l.lastRx ?? l.connectedAt)) / 1000)} s): waking it`);
+    if (now === l) {
+      this.links.delete(machineId);
+      this.unlinkedSince.set(machineId, Date.now());
+      l.close?.();
+    }
+    const woken = Date.now();
+    await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+    const link = await this.waitLink(machineId);
+    this.log(`machine ${machineId} woke and linked in ${Date.now() - woken} ms`);
+    return link;
+  }
+
   waitLink(machineId: string): Promise<Link> {
     const l = this.links.get(machineId);
-    if (l) return Promise.resolve(l);
+    if (l) {
+      if (!this.o.driver.capabilities.pausesIdle) return Promise.resolve(l);
+      const m = this.machines.get(machineId);
+      // A machine this plane paused or is making has its own path; one that just spoke is awake.
+      const quiet = l.lastRx === undefined || Date.now() - l.lastRx >= (this.o.linkQuietMs ?? 15_000);
+      if (!m || !quiet || m.state === "paused" || m.state === "pausing" || m.state === "creating") return Promise.resolve(l);
+      return this.probed(machineId, l);
+    }
     // A machine that is gone never dials in: whoever asks is told so, and does not wait for ever.
     if (!this.machines.has(machineId)) return Promise.reject(machineDeleted());
     return new Promise((res, rej) => {
@@ -552,19 +627,21 @@ export class Control {
     switch (msg.op) {
       case "hello": {
         link.warm = msg.warm;
-        if (msg.harnesses) link.harnesses = msg.harnesses;
+        if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
         this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
         this.links.set(machineId, link);
         link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null });
         if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
         for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
         this.linkWaiters.delete(machineId);
+        // A terminal asked for on a link that went before the machine answered: asked for again on this one.
+        for (const o of this.termOwners.values()) if (o.machineId === machineId && o.open) link.send(o.open);
         this.resendStarts(machineId, link);
         return;
       }
       case "warm":
         link.warm = msg.warm;
-        if (msg.harnesses) link.harnesses = msg.harnesses;
+        if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
         return;
       case "session.ready": {
         const tid = this.bySession.get(msg.sessionId);
@@ -572,6 +649,9 @@ export class Control {
         const t = this.threads.get(tid)!;
         // The harness's own session id: what a machine that lost the session loads it by.
         if (msg.acpSessionId) t.acpSessionId = msg.acpSessionId;
+        // Where the session works on the machine. A chat with no folder learns it here (the machine made one), so
+        // its terminal opens there and a machine that lost the session loads it in the same place.
+        if (msg.cwd && msg.cwd !== t.cwd) this.setThread(t, { cwd: msg.cwd, ...(t.cwd ? {} : { cwdOwn: true }) });
         if (msg.options) t.options = msg.options;
         this.pendingStart.delete(tid);
         if (msg.resumed) this.setThread(t, {});
@@ -598,6 +678,7 @@ export class Control {
       case "term.data":
       case "term.exit": {
         const owner = this.termOwners.get(msg.termId);
+        if (owner?.open) owner.open = undefined;
         owner?.sub.send(msg);
         if (msg.op === "term.exit") this.termOwners.delete(msg.termId);
         return;
@@ -606,8 +687,12 @@ export class Control {
         this.execWaiters.get(msg.reqId)?.(msg);
         this.execWaiters.delete(msg.reqId);
         return;
-      case "pong":
+      case "pong": {
+        const waiting = this.pongWaiters.get(machineId);
+        this.pongWaiters.delete(machineId);
+        for (const w of waiting ?? []) w();
         return;
+      }
       case "ext":
         return this.onMachineExt(machineId, msg);
     }
@@ -698,6 +783,11 @@ export class Control {
     this.setThread(t, {});
   }
 
+  /** Whether this deployment's machines can show a folder of the person's computer as it is read. */
+  linksFolders(): boolean {
+    return this.o.driver.capabilities.linksFolders === true;
+  }
+
   private setThread(t: ThreadInfo, patch: Partial<ThreadInfo>) {
     Object.assign(t, patch);
     this.o.store.putThread(t);
@@ -734,6 +824,24 @@ export class Control {
 
   getThread(id: string) {
     return this.threads.get(id);
+  }
+
+  /**
+   * Removes a chat for good: its record and its log. Not while it starts or a turn runs (stop it first): its
+   * machine would go on with a session nothing here knows. The machine stays, as it does when a chat ends.
+   */
+  deleteThread(id: string): "deleted" | "running" | "missing" {
+    const t = this.threads.get(id);
+    if (!t) return "missing";
+    if (t.status === "working" || t.status === "starting") return "running";
+    this.threads.delete(id);
+    this.bySession.delete(t.sessionId);
+    this.t0.delete(id);
+    this.pendingStart.delete(id);
+    this.cancelledStart.delete(id);
+    this.subs.delete(id);
+    this.o.store.deleteThread(id);
+    return "deleted";
   }
 
   /**
@@ -836,6 +944,8 @@ export class Control {
       if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === "string" && v.length <= 32_768) env = { ...env, [k]: v };
     }
     const context: string[] = [];
+    // The caller's own (a fork's conversation so far): to the agent with the first prompt, never into the log.
+    if (typeof req.context === "string" && req.context) context.push(req.context.slice(0, 200_000));
     if (t.repo) stage("clone");
     for (const f of this.features) {
       const r = await f.beforeSessionStart?.({ thread: t, machine: this.machineInfo(m), req }, this.ctx);
@@ -1015,15 +1125,24 @@ export class Control {
   harnesses(machineId?: string, principal: Principal | null = null): HarnessInfo[] {
     const out = new Map<string, HarnessInfo>();
     const score = (h: HarnessInfo) => (h.options ? 2 : 0) + (h.available ? 1 : 0);
-    for (const [id, link] of this.links) {
-      if (machineId && id !== machineId) continue;
-      if (!this.harnessVisible(id, principal)) continue;
-      for (const h of link.harnesses ?? []) {
+    const take = (id: string, list: HarnessInfo[] | undefined) => {
+      if (machineId && id !== machineId) return;
+      if (!this.harnessVisible(id, principal)) return;
+      for (const h of list ?? []) {
         const have = out.get(h.id);
         if (!have || score(h) > score(have)) out.set(h.id, h);
       }
-    }
+    };
+    for (const [id, link] of this.links) take(id, link.harnesses);
+    // A machine that is asleep still has what it last said: the pickers do not empty when the last link goes.
+    for (const [id, list] of this.lastHarnesses) if (!this.links.has(id)) take(id, list);
     return [...out.values()];
+  }
+
+  /** What a machine says of its harnesses, on its link and kept past it (`lastHarnesses`). */
+  private heardHarnesses(machineId: string, link: Link, list: HarnessInfo[]) {
+    link.harnesses = list;
+    this.lastHarnesses.set(machineId, list);
   }
 
   /** A team sees its own machines' harnesses and the shared pool's (pool machines belong to no team yet). */
@@ -1092,10 +1211,19 @@ export class Control {
   termOwner(termId: string): Subscriber | undefined {
     return this.termOwners.get(termId)?.sub;
   }
-  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber) {
+  /**
+   * Opens a terminal on a machine. With `threadId`, a chat on that machine, it opens where the chat's agent works:
+   * the folder brought for it, its clone, or its own folder. Without, or for a chat of another machine, at home.
+   */
+  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string) {
+    // A machine asleep wakes for its terminal, as it does for a prompt: waiting for its link alone never ends.
+    if (this.machines.get(machineId)?.state === "paused") await this.resumeMachine(machineId);
     const link = await this.waitLink(machineId);
-    this.termOwners.set(termId, { machineId, sub });
-    link.send({ op: "term.open", termId, cols, rows });
+    const t = threadId ? this.threads.get(threadId) : undefined;
+    const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
+    const open: ToMachine = { op: "term.open", termId, cols, rows, ...place };
+    this.termOwners.set(termId, { machineId, sub, open });
+    link.send(open);
   }
   termInput(termId: string, data: string) {
     const o = this.termOwners.get(termId);
