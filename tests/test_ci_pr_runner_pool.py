@@ -5082,7 +5082,7 @@ class SharedRunnerStateTests(unittest.TestCase):
     def test_all_requested_picker_workflows_receive_repository_context(self):
         expected = {
             "cmux-next.yml": ("side_lane_placement.py", "dev_landing_place.py"),
-            "ios-internal-nightly.yml": ("ios_internal_runner.py",),
+            "ios-internal-nightly.yml": (),
             "cmux-next-guards.yml": (),
             "cmux-tui-artifacts.yml": (),
             "nightly.yml": ("nightly_build_runner.py", "signing_runner.py", "nightly_runner_preflight.py",
@@ -5135,7 +5135,7 @@ class SharedRunnerStateTests(unittest.TestCase):
             "e2e_runner_pool.py", "ios_runner_pool.py", "owned_pool_rescue.py",
             "signing_runner.py", "nightly_build_runner.py", "nightly_sign_runner.py",
             "cmux_next_media_runner.py",
-            "dev_landing_place.py", "ios_internal_runner.py",
+            "dev_landing_place.py",
             # Reads the census to fail a nightly whose routing label has no online runner (#40992).
             "nightly_runner_preflight.py",
             # Picks the signer Mac for nightly-next-one, one build per Mac (#49139).

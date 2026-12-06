@@ -31,6 +31,14 @@ struct AgentPaneOpenTabMachineTests {
         #expect(try #require(Self.open(["kind": "terminal", "text": "ls", "machine": Self.machine()])).machine == nil)
     }
 
+    @Test func aProxyThatCarriesEveryHostMakesTheTabTheCloudsBrowser() throws {
+        // `egress: true`: every page of the tab loads through the machine. Anything else: only its localhost.
+        let every = try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine { _, proxy in proxy["egress"] = true }]))
+        #expect(every.machine?.everyHost == true)
+        #expect(try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine()])).machine?.everyHost == false)
+        #expect(try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine { _, proxy in proxy["egress"] = "yes" }])).machine?.everyHost == false)
+    }
+
     @Test func aTerminalOpenThatNamesAMachineMarksItsTabAndCarriesNoProxy() throws {
         // A Cloud v2 chat's Terminal: the command reaches the machine, the name only marks the tab.
         let named = try #require(Self.open(["kind": "terminal", "text": "term --thread th_1", "run": true, "machine": ["id": "m_9b6049a826fee2fce0e3", "name": "Cloud"]]))
@@ -43,6 +51,25 @@ struct AgentPaneOpenTabMachineTests {
         #expect(try #require(Self.open(["kind": "terminal", "text": "ls", "machine": ["name": "Cloud"]])).cloudTerminal == nil)
         // A browser never takes the terminal's mark.
         #expect(try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine()])).cloudTerminal == nil)
+    }
+
+    @Test func aTerminalOpenWithAProgramRunsItAsTheTabsProgram() throws {
+        let argv = ["/usr/bin/env", "CMUX_CLOUD_V2_URL=https://api.example/v1/cloud/v2", "/Apps/cmux DEV x.app/bridge", "term", "--thread", "th_1"]
+        let machine: [String: Any] = ["id": "m_1", "name": "machine-9", "argv": argv]
+        let open = try #require(Self.open(["kind": "terminal", "text": "clear; exec env … term --clear --thread th_1", "run": true, "machine": machine]))
+        #expect(open.cloudProgram == argv)
+        #expect(open.cloudTerminal == "machine-9")
+        // No argv (an older bridge): the text is typed, as before.
+        #expect(try #require(Self.open(["kind": "terminal", "text": "term", "machine": ["id": "m_1"]])).cloudProgram == nil)
+        // An argv that is no program is dropped, never run: relative, empty, mixed types, too long, or with no machine id.
+        let bad: [Any] = [["bridge", "term"], [String](), ["/bridge", 1], Array(repeating: "/a", count: 65), "/bridge term", ["/bridge", String(repeating: "a", count: 4097)]]
+        for argv in bad {
+            #expect(try #require(Self.open(["kind": "terminal", "text": "term", "machine": ["id": "m_1", "argv": argv]])).cloudProgram == nil)
+        }
+        #expect(try #require(Self.open(["kind": "terminal", "text": "term", "machine": ["argv": argv]])).cloudProgram == nil)
+        // A plain terminal open and a browser open take none.
+        #expect(try #require(Self.open(["kind": "terminal", "text": "ls"])).cloudProgram == nil)
+        #expect(try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine { machine, _ in machine["argv"] = argv }])).cloudProgram == nil)
     }
 
     @Test func aMachineThatDoesNotParseIsRefusedNotOpenedOnThisMac() {

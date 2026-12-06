@@ -114,6 +114,10 @@ path = "tests/test_ci_bun_cache_warm.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_bun_pin.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_cache_restore_receipt.py"
 lane = "linux-guard"
 
@@ -151,6 +155,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_change_areas.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_changed_test_files.py"
 lane = "linux-guard"
 
 [[test]]
@@ -569,6 +577,10 @@ path = "tests/test_ci_ios_kit_base_red.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_kit_measured_alone.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_launch_tti_intent.py"
 lane = "linux-guard"
 
@@ -701,6 +713,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_linux_guard_routing.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_linux_overflow_switch_read.py"
 lane = "linux-guard"
 
 [[test]]
