@@ -39,7 +39,8 @@ struct PinnedRowDoubleClickRenameTests {
                 SidebarSection(kind: .custom(SidebarCustomSection(id: top.id.rawValue)), nodes: []),
                 SidebarSection(kind: .custom(SidebarCustomSection(id: pinned.id.rawValue)), nodes: []),
                 SidebarSection(kind: .machine(machine), nodes: zip(PinnedRowDoubleClickRenameTests.loose, titles).map { id, title in
-                    .workspace(SidebarWorkspace(id: id, title: title, unread: busy ? .count(3) : .none,
+                    // A working row draws its work only while its agent works (`sidebar_row_content` `activity`).
+                    .workspace(SidebarWorkspace(id: id, title: title, agentWorking: busy, unread: busy ? .count(3) : .none,
                                                 activity: busy ? .working(progress: nil) : .idle))
                 }),
             ])
@@ -93,9 +94,13 @@ struct PinnedRowDoubleClickRenameTests {
 
         func clearIntents() { intents = [] }
 
-        /// The pointer rests at `point` (window coordinates), as before a real click: the row under it is hovered.
-        func hover(_ point: NSPoint) {
-            PointerHover.setDebugPointer(point, in: window)
+        /// The pointer rests at `point` (window coordinates; nil: it leaves the window), as before a real click: the
+        /// row under it is hovered. The pointer moves as the window would move it (`SyntheticPointer`): every tracking
+        /// area it enters or leaves gets its event. The list's rows hover from their tracking area's `mouseMoved`, so
+        /// a pointer set only where `PointerHover` reads it (`setDebugPointer`) hovered the band rows and never a list
+        /// row: the list row checks below failed on every display host since they came in (#72523, #73059).
+        func hover(_ point: NSPoint?) {
+            _ = SyntheticPointer(window: window).move(to: point)
             settle()
         }
 
@@ -331,14 +336,16 @@ struct PinnedRowDoubleClickRenameTests {
                 "the pinned row's editor does not run to the trailing column")
         Self.expectNothingDrawnUnder(field, in: pinRow, besides: [pinRow.title, pinRow.icon, pinRow.pin])
         try harness.escape()
-        harness.hover(.zero) // the pointer leaves: a hovered row's controls replace its marks
+        harness.hover(nil) // the pointer leaves: a hovered row's controls replace its marks
         pinRow = try harness.pin(pinItem.id)
         #expect(pinRow.activity.alphaValue == 1, "the pinned row's spinner did not come back after renaming")
 
         let id = Self.loose[1]
         var row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
         row.layoutSubtreeIfNeeded()
-        let marks: [NSView] = [row.activity, row.badge].filter { row.drawnIconBox($0) != nil }
+        // The row's one trailing mark: the corner badge (`SidebarRowBadgeStyle` `corner`, the default), else the
+        // spinner and the count (`trailing`).
+        let marks: [NSView] = [row.activity, row.badge, row.rowBadge].filter { row.drawnIconBox($0) != nil }
         #expect(!marks.isEmpty, "the busy list row draws no trailing mark: \(Self.state(of: row))")
         title = row.convert(row.title.frame, to: nil)
         point = NSPoint(x: title.minX + 6, y: title.midY)
@@ -352,7 +359,7 @@ struct PinnedRowDoubleClickRenameTests {
         #expect(abs(row.convert(field.frame, from: field.superview).maxX - end) < 1, "the list row's editor does not run to the trailing column")
         Self.expectNothingDrawnUnder(field, in: row, besides: [row.title, row.icon, row.subtitle])
         try harness.escape()
-        harness.hover(.zero)
+        harness.hover(nil)
         row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
         row.layoutSubtreeIfNeeded()
         for mark in marks { #expect(row.drawnIconBox(mark) != nil, "\(type(of: mark)) did not come back after renaming") }
@@ -372,6 +379,7 @@ struct PinnedRowDoubleClickRenameTests {
         #expect(single == ["select \(id.rawValue)"], "a single click on the row asked for \(single)")
 
         harness.hover(point)
+        #expect(harness.list.hoveredKey == .workspace(id), "the pointer over the list row hovers \(String(describing: harness.list.hoveredKey))")
         row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
         row.layoutSubtreeIfNeeded()
         #expect(row.closeSlot.made.map { !$0.isHidden && $0.alphaValue > 0 } == true, "the hovered list row shows no close x: \(Self.state(of: row))")
