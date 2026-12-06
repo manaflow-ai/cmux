@@ -55,6 +55,13 @@ extension ClaudeHookSessionRecord {
         }
     }
 
+    /// The persisted generation of the record's current pid, when a hook
+    /// previously observed the process start.
+    var storedProcessIdentity: AgentPIDProcessIdentity? {
+        guard let pid else { return nil }
+        return processIdentity(for: pid)
+    }
+
     /// Returns the persisted identity for a hook's process, including a
     /// recent prior generation retained across same-session resumes.
     func processIdentity(for pid: Int) -> AgentPIDProcessIdentity? {
