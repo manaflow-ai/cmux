@@ -330,7 +330,13 @@ Packages/iOS/CmuxMobileShellModel/Tests/CmuxMobileShellModelTests/MacSurfaceRend
 Packages/iOS/CmuxTabsKit/**
 Packages/iOS/CmuxTabsKit/Package.swift
 Packages/macOS/AGENTS.md
+Packages/macOS/CmuxNext/CEFShim/src/**
+Packages/macOS/CmuxNext/CEFShim/src/browser_host_main.mm
+Packages/macOS/CmuxNext/CEFShim/src/command_line_apply.h
+Packages/macOS/CmuxNext/CEFShim/src/helper_main.mm
+Packages/macOS/CmuxNext/CEFShim/src/rb_host_helper_main.mm
 Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm
+Packages/macOS/CmuxNext/CEFShim/src/shim_process.mm
 Packages/macOS/CmuxNext/Package.resolved
 Packages/macOS/CmuxNext/Package.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/AccountsStrings.swift
@@ -757,6 +763,8 @@ cmux-tui/crates/cmux-rd-host/src/mac/cpu.rs
 cmux-tui/crates/cmux-rd-host/src/main.rs
 cmux-tui/crates/cmux-rd-proto/src/rd_doc_tests.rs
 cmux-tui/crates/cmux-rd-screen/src/stream/paste_tests.rs
+cmux-tui/crates/cmux-remote-browser-host/csrc/**
+cmux-tui/crates/cmux-remote-browser-host/csrc/rb_shim.mm
 cmux-tui/crates/cmux-remote-browser/src/lib.rs
 cmux-tui/crates/cmux-remote-protocol/src/frame.rs
 cmux-tui/crates/cmux-remote-web/Cargo.toml
