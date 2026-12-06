@@ -18,9 +18,10 @@ import Foundation
 public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Sendable {
     let core: Core
 
+    /// `movies`: reads the Mac's recordings a message names on lines of their own (``ChiefLocalVideo``); nil: they stay links.
     public init(client: DaemonClient, identity: ChiefIdentity = .standard, conversationID: String? = nil,
-                preferences: ChiefPreferences = ChiefPreferences()) {
-        core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences)
+                preferences: ChiefPreferences = ChiefPreferences(), movies: ChiefMacMovies? = nil) {
+        core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences, movies: movies)
         control = ChiefControl(client: client)
     }
 
@@ -153,12 +154,23 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         private var attachmentBytes: [String: Data] = [:]
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
+        /// Reads the Mac's recordings (``ChiefLocalVideo``); nil: they stay links.
+        private let movieSource: ChiefMacMovies?
+        /// Recordings read, by the Mac's path; every path asked for once, read or not.
+        private var movies: [String: ChiefMacMovie] = [:]
+        private var moviesAsked: Set<String> = []
+        /// Recordings being read now.
+        private var inFlight: Set<String> = []
+        /// The newest wire form of each message waiting for a recording, by id, decoded again once it is read.
+        private var waitingForMovies: [String: [String: Any]] = [:]
 
-        init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences) {
+        init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences,
+             movies: ChiefMacMovies? = nil) {
             self.client = client
             self.identity = identity
             self.conversationID = conversationID
             self.preferences = preferences
+            movieSource = movies
             wire = ChiefWire(identity: identity)
         }
 
@@ -276,13 +288,59 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             }
         }
 
-        /// A wire message, its attachments' bytes read first.
+        /// A wire message, its attachments' bytes read first. Its recordings are read after it shows (a link
+        /// until then), so a large file never holds the transcript back.
         private func decode(_ object: [String: Any]) async -> ConversationMessage? {
             await hydrate(object)
             let asked = ChiefQuestionFeed.questions(in: object)
             questionFeed.update(asked.questions, seq: asked.seq, messageID: object["id"] as? String)
             if let id = object["id"] as? String { failureLog.record(wire.failure(object), messageID: id) }
-            return wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes)
+            readMovies(for: object)
+            return wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies)
+        }
+
+        /// Starts reading the recordings `object` names that were never asked for; when one is read, the
+        /// message is drawn again with its video bubble.
+        private func readMovies(for object: [String: Any]) {
+            guard let movieSource, let id = object["id"] as? String else { return }
+            // An edit or unsend replaces what waits: an older form is never drawn again.
+            waitingForMovies[id] = nil
+            guard object["author"] as? String != identity.meID,
+                  object["retracted_at"] == nil || object["retracted_at"] is NSNull else { return }
+            let named = ChiefLocalVideo.paths(in: wire.text(parts: object["parts"] as? [[String: Any]] ?? []))
+            let paths = named.filter { !moviesAsked.contains($0) }
+            if !paths.isEmpty || named.contains(where: { movies[$0] == nil && inFlight.contains($0) }) { waitingForMovies[id] = object }
+            guard !paths.isEmpty else { return }
+            moviesAsked.formUnion(paths)
+            inFlight.formUnion(paths)
+            Task {
+                for path in paths {
+                    guard let movie = await movieSource.load(path) else { continue }
+                    await self.movieRead(movie, path: path)
+                }
+                await self.moviesSettled(paths)
+            }
+        }
+
+        private func movieRead(_ movie: ChiefMacMovie, path: String) async {
+            movies[path] = movie
+            for (id, object) in waitingForMovies {
+                let named = ChiefLocalVideo.paths(in: wire.text(parts: object["parts"] as? [[String: Any]] ?? []))
+                guard named.contains(path) else { continue }
+                if named.allSatisfy({ movies[$0] != nil }) { waitingForMovies[id] = nil }
+                if let message = wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies) {
+                    yieldMessage(message)
+                }
+            }
+        }
+
+        /// Drops the messages that wait for no recording still being read (one not read stays a link).
+        private func moviesSettled(_ paths: [String]) {
+            inFlight.subtract(paths)
+            waitingForMovies = waitingForMovies.filter { _, object in
+                ChiefLocalVideo.paths(in: wire.text(parts: object["parts"] as? [[String: Any]] ?? []))
+                    .contains { movies[$0] == nil && inFlight.contains($0) }
+            }
         }
 
         func op(_ op: sending [String: Any], idempotencyKey: String = UUID().uuidString) async throws -> ConversationMessage {

@@ -23,7 +23,7 @@ import Testing
         }
         #expect(ChiefLocalVideo.path(inLine: "/Users/me/Movies/Demo Take 2.MOV") == "/Users/me/Movies/Demo Take 2.MOV")
         #expect(ChiefLocalVideo.path(inLine: "[clip](/Users/me/Movies/Demo%20Take%202.mov)") == "/Users/me/Movies/Demo Take 2.mov")
-        #expect(ChiefLocalVideo.path(inLine: "/private/tmp/a/../b.m4v") == "/private/tmp/b.m4v")
+        #expect(ChiefLocalVideo.path(inLine: "/tmp/a/../b.m4v") == "/tmp/b.m4v")
     }
 
     /// The failing case the decision names: a non-movie and a denied path stay refused (a plain link).
@@ -109,5 +109,49 @@ import Testing
                                                 movies: ["/tmp/x.mp4": movie]))
         #expect(message.text == "/tmp/x.mp4")
         #expect(message.attachments.isEmpty)
+    }
+}
+
+/// The paths a test's reader was asked for.
+private final class AskedPaths: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paths: [String] = []
+    var all: [String] { lock.withLock { paths } }
+    func add(_ path: String) { lock.withLock { paths.append(path) } }
+}
+
+@Suite struct ChiefLocalVideoBackendTests {
+    /// The message shows at once as a link; once the Mac's recording is read, it is drawn again with its video
+    /// bubble. Each recording is asked for once, and a path that is not a movie is never asked for.
+    @Test func aRecordingIsReadOnceThenItsMessageShowsTheVideo() async throws {
+        let daemon = FakeDaemon()
+        let link = MockMacLink { _, request in daemon.respond(request) }
+        let client = DaemonClient(channel: try await link.openChannel(service: "chief", args: [:]))
+        let asked = AskedPaths()
+        let copy = URL(fileURLWithPath: "/var/tmp/copy/sidebar-fix.mp4")
+        let movies = ChiefMacMovies { path in
+            asked.add(path)
+            return path.hasSuffix(".mp4") ? ChiefMacMovie(url: copy, byteCount: 2_000, duration: 4) : nil
+        }
+        let backend = ChiefDaemonBackend(client: client, movies: movies)
+        var events = backend.events().makeAsyncIterator()
+        guard case .connected? = await events.next() else {
+            Issue.record("expected connected first")
+            return
+        }
+        daemon.queueChiefMessage("Recorded it:\n/tmp/cmux-record/sidebar-fix.mp4\n/tmp/notes.txt")
+        let first = try await backend.history(beforeSeq: nil, limit: 50)
+        _ = try await backend.history(beforeSeq: nil, limit: 50)
+        let shown = try #require(first.messages.last)
+        #expect(shown.attachments.isEmpty, "a link until the recording is read")
+        var redrawn: ConversationMessage?
+        while redrawn == nil, let event = await events.next() {
+            if case .message(let message, _) = event, message.id == shown.id, !message.attachments.isEmpty { redrawn = message }
+        }
+        let message = try #require(redrawn)
+        #expect(message.text == "Recorded it:\n/tmp/notes.txt")
+        #expect(message.attachments.map(\.url) == [copy])
+        #expect(message.attachments.first?.file?.formattedLength == "0:04")
+        #expect(asked.all == ["/tmp/cmux-record/sidebar-fix.mp4"])
     }
 }

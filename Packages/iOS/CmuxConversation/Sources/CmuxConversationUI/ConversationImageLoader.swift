@@ -56,6 +56,8 @@ final class ConversationImageLoader {
     /// The attachment's original bytes as a local file named for Quick Look
     /// (a document keeps its name; a photo is "Photo.<ext>").
     func fileURL(for attachment: ConversationAttachment) async -> URL? {
+        // A file already on this phone (a movie read from the Mac) opens where it is: no copy.
+        if attachment.localData == nil, let url = attachment.url, url.isFileURL { return url }
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("ConversationAttachments", isDirectory: true)
             .appendingPathComponent(attachment.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_"), isDirectory: true)

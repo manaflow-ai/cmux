@@ -21,10 +21,13 @@ enum ConversationFileBubbleLayout {
     static let nameFont = UIFont.systemFont(ofSize: 15, weight: .semibold)
     static let detailFont = UIFont.systemFont(ofSize: 12)
 
-    /// "PDF Document · 15 KB".
+    /// "PDF Document · 15 KB"; a movie with a known length: "MPEG-4 Movie · 0:10".
     static func detail(for file: ConversationFileInfo) -> String {
-        "\(file.typeDescription) · \(file.formattedSize)"
+        "\(file.typeDescription) · \(file.formattedLength ?? file.formattedSize)"
     }
+
+    /// The Play mark on a movie's first frame, as Messages draws one on a video.
+    static let playMarkSize: CGFloat = 22
 }
 
 /// Quick Look thumbnails for attachments, cached by attachment id.
@@ -89,6 +92,8 @@ final class ConversationFileThumbnailer {
 final class ConversationFileBubbleView: UIView {
     private let background = BubbleBackgroundView()
     let thumbnailView = UIImageView()
+    /// A movie's Play mark, over its first frame.
+    private let playMark = UIImageView(image: UIImage(systemName: "play.circle.fill"))
     private let nameLabel = UILabel()
     private let detailLabel = UILabel()
     private var task: Task<Void, Never>?
@@ -103,6 +108,10 @@ final class ConversationFileBubbleView: UIView {
         thumbnailView.layer.cornerCurve = .continuous
         thumbnailView.clipsToBounds = true
         addSubview(thumbnailView)
+        playMark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: ConversationFileBubbleLayout.playMarkSize)
+            .applying(UIImage.SymbolConfiguration(paletteColors: [.white, UIColor.black.withAlphaComponent(0.45)]))
+        playMark.isHidden = true
+        addSubview(playMark)
         nameLabel.font = ConversationFileBubbleLayout.nameFont
         nameLabel.textColor = .label
         nameLabel.textAlignment = .center
@@ -128,6 +137,7 @@ final class ConversationFileBubbleView: UIView {
         let file = attachment.file ?? ConversationFileInfo(name: attachment.id, uti: UTType.data.identifier, byteCount: 0)
         nameLabel.text = file.name
         detailLabel.text = ConversationFileBubbleLayout.detail(for: file)
+        playMark.isHidden = true
         accessibilityLabel = "\(file.name), \(ConversationFileBubbleLayout.detail(for: file))"
         let box = ConversationFileBubbleLayout.thumbnailRequestSize
         if let cached = ConversationFileThumbnailer.shared.cached(attachment, size: box) {
@@ -146,6 +156,8 @@ final class ConversationFileBubbleView: UIView {
 
     private func show(thumbnail: UIImage) {
         thumbnailView.image = thumbnail
+        // Only a real first frame gets the mark; the generic film icon does not.
+        playMark.isHidden = !(attachment?.file?.isMovie == true && thumbnail.accessibilityIdentifier == "thumbnail")
         // A page thumbnail gets a hairline edge, like ChatKit's rich icon outline.
         thumbnailView.layer.borderWidth = thumbnail.accessibilityIdentifier == "thumbnail" ? 1 / max(traitCollection.displayScale, 1) : 0
         thumbnailView.layer.borderColor = UIColor.separator.cgColor
@@ -163,6 +175,8 @@ final class ConversationFileBubbleView: UIView {
             let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
             thumbnailView.frame = CGRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height).integral
         }
+        let mark = ConversationFileBubbleLayout.playMarkSize + 4
+        playMark.frame = CGRect(x: thumbnailView.frame.midX - mark / 2, y: thumbnailView.frame.midY - mark / 2, width: mark, height: mark)
         let width = ConversationFileBubbleLayout.size.width - 24
         nameLabel.frame = CGRect(x: bodyX + 12, y: box.maxY + 8, width: width, height: ceil(nameLabel.font.lineHeight))
         detailLabel.frame = CGRect(x: bodyX + 12, y: nameLabel.frame.maxY + 2, width: width, height: ceil(detailLabel.font.lineHeight))

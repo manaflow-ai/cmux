@@ -1,5 +1,6 @@
 import CmuxAgentQuestion
 import CmuxConversationCore
+import CmuxMobileArtifacts
 import Foundation
 import ImageIO
 
@@ -147,7 +148,19 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             continuation = nil
         }
 
-        func history(beforeSeq: Int?, limit: Int) -> ConversationHistoryPage {
+        /// Whether `-cmux-mobile-chief-mac-video` added its lines yet.
+        private var addedMacVideo = false
+
+        func history(beforeSeq: Int?, limit: Int) async -> ConversationHistoryPage {
+            // `-cmux-mobile-chief-mac-video`: Chief sends a recording of the Mac's on a line of its own, through the
+            // real wire (ChiefWire.message) with the recording read as the link reads it; with
+            // `-cmux-mobile-chief-mac-video-before`, not read (a phone without the reader: a plain link).
+            let arguments = ProcessInfo.processInfo.arguments
+            if beforeSeq == nil, !addedMacVideo, arguments.contains("-cmux-mobile-chief-mac-video") {
+                addedMacVideo = true
+                messages += await ChiefMockScript.macVideo(identity: identity, after: headSeq,
+                                                           reads: !arguments.contains("-cmux-mobile-chief-mac-video-before"))
+            }
             let eligible = messages.filter { message in beforeSeq.map { (message.seq ?? 0) < $0 } ?? true }
             let page = Array(eligible.suffix(limit))
             return ConversationHistoryPage(messages: page, hasMore: eligible.count > page.count)
@@ -467,6 +480,34 @@ struct ChiefMockScript {
             ]
             if line.me { object["reply_to"] = ["message_id": "msg_local_\(count + 1)"] }
             return wire.message(object, peerReadSeq: line.me ? seq : 0)
+        }
+    }
+
+    /// My ask and Chief's reply with its screen recording (``ChiefLocalVideo``), after seq `count`.
+    static func macVideo(identity: ChiefIdentity, after count: Int, reads: Bool) async -> [ConversationMessage] {
+        let wire = ChiefWire(identity: identity)
+        let path = "/tmp/cmux-record/sidebar-fix.mp4"
+        var movies: [String: ChiefMacMovie] = [:]
+        #if os(iOS)
+        if reads, let url = try? await MockArtifactSource.recordingURL(), let movie = await ChiefMacMovie.read(url) {
+            movies[path] = movie
+        }
+        #endif
+        let now = Date()
+        let lines: [(me: Bool, secondsAgo: Double, text: String)] = [
+            (true, 50, "can you send me a recording of the sidebar fix?"),
+            (false, 20, "Recorded it on the Mac:\n![the sidebar fix](\(path))"),
+        ]
+        let formatter = ISO8601DateFormatter()
+        return lines.enumerated().compactMap { offset, line in
+            let seq = count + offset + 1
+            let object: [String: Any] = [
+                "id": "msg_local_\(seq)", "seq": seq, "client_msg_id": "seed-\(seq)",
+                "author": line.me ? identity.meID : identity.chiefID,
+                "created_at": formatter.string(from: now.addingTimeInterval(-line.secondsAgo)),
+                "parts": [["type": "text", "text": line.text]], "reactions": [],
+            ]
+            return wire.message(object, peerReadSeq: line.me ? seq : 0, movies: movies)
         }
     }
 
