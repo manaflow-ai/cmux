@@ -205,6 +205,51 @@ import Testing
         for title in ["Rename Tab…", "Move Tab to Workspace…", "Copy Tab ID"] { #expect(inside.contains(title), "\(title) in \(inside)") }
     }
 
+    /// Every variant keeps the tab menus' trim (MenuTrimTests): no Panes or Screens row at any level,
+    /// on a workspace whose Mac lists two panes and two screens, and the Chief row, wherever a variant
+    /// lists it (today's, B's More, the chip's menu D opens, C's palette), reads Mention in Chief….
+    @Test func everyVariantKeepsTheMenuTrim() throws {
+        let (store, source) = make()
+        let ids = try #require(store.workspace(id: "ws-cmux")?.tabs.map(\.id))
+        let last = try #require(ids.last)
+        store.updateWorkspace("ws-cmux") {
+            $0.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+                WorkspaceLayout.Pane(id: 1, tabIDs: Array(ids.dropLast()), activeTabID: ids[0], isFocused: true),
+                WorkspaceLayout.Pane(id: 2, tabIDs: [last], activeTabID: last),
+            ], root: .split(id: 9, axis: .horizontal, ratio: 0.5, first: .pane(1), second: .pane(2)))])
+            $0.screens = [MacScreen(id: 1, isActive: true, activePane: 1, panes: [1], tabIDs: Array(ids.dropLast())),
+                          MacScreen(id: 2, name: "logs", activePane: 2, panes: [2], tabIDs: [last])]
+        }
+        #expect(source.layout?.panes.count == 2 && source.workspace?.screens.count == 2)
+        // A signed-in shell's Chief, so the tab menus list their Chief row.
+        let compose = ChiefMessenger.shared.compose
+        ChiefMessenger.shared.compose = { _ in }
+        defer { ChiefMessenger.shared.compose = compose }
+        func trimmed(_ titles: [String]) -> Bool {
+            !titles.contains { $0.hasPrefix("Panes") || $0.hasPrefix("Screens") || $0.hasPrefix("Send Message") }
+        }
+        for (kind, id) in Self.kinds where kind != "simulator" {
+            let kit = try #require(source.tabs.first { $0.id == id })
+            source.activate(id)
+            for variant in PageMenuVariant.allCases {
+                // D's ≡ opens the chip's menu: the drawer surface's rows.
+                let menu = variant == .drawer ? source.pageMenu(for: kit, from: .tabDrawer) : source.pageMenu(for: kit, variant: variant)
+                let rows = menu.flatMap { $0 }
+                let all = rows + rows.flatMap { $0.children.flatMap { $0 } }
+                #expect(!all.contains { ["panes", "screens"].contains($0.id) }, "\(variant) \(kind): \(all.map(\.title))")
+                #expect(trimmed(all.map(\.title)), "\(variant) \(kind): \(all.map(\.title))")
+                let chief = all.filter { $0.id == "tab.messageAbout" }
+                #expect(chief.allSatisfy { $0.title == ChiefMessageAbout.menuTitle }, "\(variant) \(kind): \(chief.map(\.title))")
+                if variant != .page, variant != .palette {
+                    #expect(chief.count == 1, "\(variant) \(kind) lists Mention in Chief…: \(all.map(\.title))")
+                }
+            }
+            // C's All Actions… and A's chip menu reach Chief through the palette and the drawer surface.
+            let palette = source.paletteActions().map(\.title)
+            #expect(palette.contains(ChiefMessageAbout.menuTitle) && trimmed(palette), "\(kind): \(palette)")
+        }
+    }
+
     /// A web page's prototypes offer Share… with its link; today's menu does not.
     @Test func shareIsOfferedForAWebAddress() throws {
         let (_, source) = make()
