@@ -775,6 +775,8 @@ struct TransportDetails: View {
 }
 
 struct AcknowledgementsPage: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         List {
             ForEach(Acknowledgement.groups, id: \.id) { group in
@@ -782,10 +784,17 @@ struct AcknowledgementsPage: View {
                     ForEach(group.items, id: \.name) { item in
                         Link(destination: item.url) {
                             VStack(alignment: .leading, spacing: 2) {
-                                HStack {
-                                    Text(verbatim: item.name).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
-                                    Spacer(minLength: 8)
+                                // At accessibility sizes the license goes under the name: beside it, it
+                                // broke names mid-word ("webrtc" then "-rs" at AX5).
+                                if typeSize.isAccessibilitySize {
+                                    UnbrokenText(item.name).foregroundStyle(theme.colors.label)
                                     Text(verbatim: item.license).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                                } else {
+                                    HStack {
+                                        Text(verbatim: item.name).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
+                                        Spacer(minLength: 8)
+                                        Text(verbatim: item.license).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                                    }
                                 }
                                 Text(item.use).font(theme.type.meta).foregroundStyle(theme.colors.label2)
                             }

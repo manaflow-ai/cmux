@@ -78,6 +78,7 @@ struct DevSwitchesPage: View {
 private struct DevSwitchRow: View {
     let entry: DevSwitch
     @AppStorage private var stored: String
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(entry: DevSwitch) {
         self.entry = entry
@@ -85,8 +86,28 @@ private struct DevSwitchRow: View {
     }
 
     var body: some View {
+        // At accessibility sizes the title goes above the picker: beside it, the picker's wrapped
+        // value ran into the next row.
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                title
+                picker.labelsHidden()
+            }
+        } else {
+            picker
+        }
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: entry.title).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
+            Text(verbatim: entry.name).font(theme.type.meta.monospaced()).foregroundStyle(theme.colors.label3)
+        }
+    }
+
+    private var picker: some View {
         let current = entry.allows(stored) ? stored : entry.defaultValue
-        Picker(selection: Binding(get: { current }, set: { value in
+        return Picker(selection: Binding(get: { current }, set: { value in
             // The default is no stored value, so `reset` and picking the default agree.
             if value == entry.defaultValue { UserDefaults.standard.removeObject(forKey: entry.key) } else { stored = value }
         })) {
@@ -94,10 +115,7 @@ private struct DevSwitchRow: View {
                 Text(verbatim: option.value == entry.defaultValue ? "\(option.label) (default)" : option.label).tag(option.value)
             }
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: entry.title).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
-                Text(verbatim: entry.name).font(theme.type.meta.monospaced()).foregroundStyle(theme.colors.label3)
-            }
+            title
         }
         .pickerStyle(.menu)
         .accessibilityIdentifier("settings.devswitch.\(entry.name)")
