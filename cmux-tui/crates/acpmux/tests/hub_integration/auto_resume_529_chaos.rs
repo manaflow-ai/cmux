@@ -378,9 +378,12 @@ async fn a_529_storm_leaves_no_session_dead_or_silent_and_bounds_the_time_lost()
         STORM_MS * SCALE / 1000,
     );
 
-    // The double carried each chat's priority to the upstream.
+    // The double carried each chat's priority to the upstream: interactive, or none for a lane.
+    // No call ever says background (`subrouter_priority::is_background`).
     assert!(
-        priorities.contains("interactive") && priorities.contains("background"),
+        priorities.contains("interactive")
+            && priorities.contains("")
+            && !priorities.contains("background"),
         "the upstream saw priorities {priorities:?}"
     );
     assert!(refused > 0 && cut > 0, "the storm cut no turn: {refused} refused, {cut} cut");
