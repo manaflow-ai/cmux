@@ -56,7 +56,8 @@ export function capabilitiesFeature(o: CapabilitiesOpts = {}): Feature {
             largestSize: names.filter(allowed).at(-1) ?? null,
             harnesses: ctx.control.harnesses(undefined, rc.principal),
             caps: { folderBytes: FOLDER_MAX_BYTES, moveBytes: MOVE_MAX_BYTES },
-            features: Object.fromEntries(ctx.control.features.map((f) => [f.name, true])),
+            // `folderLink`: a folder of the person's computer is linked (read from there, live), not copied, by default.
+            features: { ...Object.fromEntries(ctx.control.features.map((f) => [f.name, true])), folderLink: ctx.control.linksFolders() },
             refusalCodes: [...PLAN_REFUSAL_CODES, ...(inference ? INFERENCE_REFUSAL_CODES : [])],
             ...(inference ? { inference } : {}),
           };
