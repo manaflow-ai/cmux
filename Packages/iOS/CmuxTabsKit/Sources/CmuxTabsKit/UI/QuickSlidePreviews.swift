@@ -40,6 +40,8 @@ import SwiftUI
 
     /// Each tab's card, watched for what it shows (made with the still, kept with it).
     @ObservationIgnored private var watches: [TabsKitTab.ID: TabsKitStillWatch] = [:]
+    /// How many watches each tab has had: a watch that fired lets go of itself, not of a later one.
+    @ObservationIgnored private var watchCount: [TabsKitTab.ID: Int] = [:]
     @ObservationIgnored private var tabs: [TabsKitTab.ID: TabsKitTab] = [:]
     /// The pane's tabs, nearest the active one first: the order stale stills are drawn in.
     @ObservationIgnored private var order: [TabsKitTab.ID] = []
@@ -241,16 +243,32 @@ import SwiftUI
         guard let tab = tabs[id], let make, let layout else { return }
         let start = CACurrentMediaTime()
         let card = make(tab)
-        let watch = watches[id] ?? TabsKitStillWatch(card, layout: layout.page) { [weak self] in
-            // What the card shows changed (its page's snapshot, the Mac's screen, a chat's last
-            // turn): drawn again on a later frame.
-            // Not the tab on screen whose page the dock copies: its card changes with every token
-            // of a streaming answer, and each drawing would stall the page the reader scrolls.
-            guard let self, self.tabs[id] != nil, !self.followsScreen(id) else { return }
-            let sinceDrawn = CACurrentMediaTime() - (self.drawnAt[id] ?? 0)
-            self.intervals[id] = Self.interval(after: sinceDrawn, current: self.intervals[id] ?? Self.minInterval)
-            self.stale.insert(id)
-            self.wake()
+        let watch: TabsKitStillWatch
+        if let kept = watches[id] {
+            watch = kept
+        } else {
+            let made = (watchCount[id] ?? 0) &+ 1
+            watchCount[id] = made
+            watch = TabsKitStillWatch(card, layout: layout.page) { [weak self] in
+                // What the card shows changed (its page's snapshot, the Mac's screen, a chat's last
+                // turn): drawn again on a later frame.
+                guard let self, self.tabs[id] != nil else { return }
+                // The watch has said what it is for, and is let go until the next drawing makes
+                // another: its graph laid the whole card out again on every later change too (a
+                // streaming chat's page of transcript with each token, 2.8 s of the main thread in
+                // a 200 s bench run, in the run loop's observers beside the reader's scroll).
+                Task { @MainActor [weak self] in
+                    guard let self, self.watchCount[id] == made else { return }
+                    self.watches[id] = nil
+                }
+                // Not the tab on screen whose page the dock copies: its card changes with every token
+                // of a streaming answer, and each drawing would stall the page the reader scrolls.
+                guard !self.followsScreen(id) else { return }
+                let sinceDrawn = CACurrentMediaTime() - (self.drawnAt[id] ?? 0)
+                self.intervals[id] = Self.interval(after: sinceDrawn, current: self.intervals[id] ?? Self.minInterval)
+                self.stale.insert(id)
+                self.wake()
+            }
         }
         watches[id] = watch
         watch.arm()
