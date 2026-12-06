@@ -18,6 +18,21 @@ import Testing
         return stats.size_in_use
     }
 
+    nonisolated(unsafe) static var diag: [String] = []
+    static let t0 = ProcessInfo.processInfo.systemUptime
+    static func note(_ what: String) {
+        let p = WorkspacePayloads.shared.stats
+        diag.append(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - t0)
+                    + " heap=\(heap()) payloads mem=\(p.memoryRows) disk=\(p.diskRows) writes=\(p.writes) \(what)")
+    }
+    /// Background churn: heap reads 20 ms apart with nothing done between them.
+    static func churn(_ label: String) {
+        var reads: [Int] = []
+        for _ in 0..<10 { reads.append(heap()); usleep(20_000) }
+        let deltas = zip(reads.dropFirst(), reads).map { $0 - $1 }
+        note("churn \(label): \(deltas)")
+    }
+
     /// The Mac's `list-workspaces` reply for `count` workspaces.
     static func reply(_ count: Int) throws -> Data {
         let rows: [[String: Any]] = (1...count).map { index in
@@ -41,8 +56,11 @@ import Testing
     /// Bytes of heap a held value costs a workspace.
     private static func cost<Held>(_ label: String, _ make: () throws -> Held) rethrows -> (held: Held, bytes: Int) {
         let before = heap()
+        note("before \(label)")
         let held = try make()
-        let bytes = (heap() - before) / count
+        let after = heap()
+        let bytes = (after - before) / count
+        note("after \(label): delta \(after - before) = \(bytes) a workspace")
         print("WSMEM \(label)=\(bytes) bytes a workspace")
         return (held, bytes)
     }
@@ -56,6 +74,9 @@ import Testing
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
                    "reads the process's whole heap: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
     func whereAWorkspacesBytesSit() async throws {
+        Self.diag = []
+        Self.churn("at start")
+        defer { Attachment.record(Self.diag.joined(separator: "\n"), named: "wsmem-diag.txt") }
         let reply = try Self.reply(Self.count)
         print("WSMEM reply=\(reply.count / Self.count) bytes a workspace on the wire")
 
@@ -83,6 +104,11 @@ import Testing
                 return copy
             }
         }
+        Self.churn("after light")
+        for i in 1...4 { _ = Self.cost("lightAgain\(i)") { rows.map { row -> Workspace in
+            Workspace(id: String(row.id), macID: "m", title: String(row.title), directory: String(row.directory),
+                      tabs: [], lastActivityAt: row.lastActivityAt) } } }
+        Self.churn("after light x4")
         // A row on disk.
         let disk = try JSONEncoder().encode(rows).count / Self.count
         print("WSMEM disk=\(disk) bytes a workspace as JSON")
