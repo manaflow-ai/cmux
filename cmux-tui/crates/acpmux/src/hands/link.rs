@@ -24,8 +24,10 @@ use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
 use crate::hub::Hub;
-use crate::rpc::{RpcError, method};
+use crate::rpc::RpcError;
 
+/// The local socket method a CLI sends a call with (`server/machine_files_relay.rs` answers).
+pub const METHOD: &str = "_acpmux/hands_call";
 /// The longest bound a call may have: the longest command a target runs (ten minutes), and the
 /// way there and back.
 pub const MAX_BOUND: Duration = Duration::from_secs(630);
@@ -85,9 +87,7 @@ pub async fn call(machine: &str, action: &str, params: Value, bound: Duration) -
         None => {
             let ask = async {
                 let client = crate::daemon::connect(true).await?;
-                client
-                    .request(method::MUX_HANDS_CALL, socket_request(machine, action, params, bound))
-                    .await
+                client.request(METHOD, socket_request(machine, action, params, bound)).await
             };
             match tokio::time::timeout(bound + WAY, ask).await {
                 Ok(answer) => answer,

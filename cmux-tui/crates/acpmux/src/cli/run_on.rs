@@ -79,6 +79,15 @@ pub async fn run(args: RunOnArgs) -> i32 {
     }
 }
 
+/// The command's entry: exits with the far command's own code.
+pub async fn main(args: RunOnArgs) -> Result<()> {
+    let code = run(args).await;
+    if code != 0 {
+        crate::cli::errors::exit_code(code);
+    }
+    Ok(())
+}
+
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "run_on_tests.rs"]
 mod tests;

@@ -704,9 +704,6 @@ pub mod method {
     /// One file or command action on another of the person's machines, from this machine's
     /// own socket only (`server/machine_files_relay.rs`).
     pub const MUX_MACHINE_FILES_CALL: &str = "_acpmux/machine_files_call";
-    /// One remote hands call (`hands.*`) on another of the person's machines, from this
-    /// machine's own socket only (`hands/link.rs`, `server/machine_files_relay.rs`).
-    pub const MUX_HANDS_CALL: &str = "_acpmux/hands_call";
     /// The TCP ports listening on another of the person's machines, from this machine's own
     /// socket only (`server/machine_ports_relay.rs`).
     pub const MUX_MACHINE_PORTS_CALL: &str = "_acpmux/machine_ports_call";

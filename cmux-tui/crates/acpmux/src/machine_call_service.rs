@@ -277,6 +277,8 @@ pub struct ConfiguredGate {
 
 impl ConfiguredGate {
     pub fn new(hub: &Arc<Hub>) -> Self {
+        // Remote hands calls from this daemon go straight to the carrier (`hands/link.rs`).
+        crate::hands::link::install(hub);
         Self { hub: Arc::downgrade(hub) }
     }
 }

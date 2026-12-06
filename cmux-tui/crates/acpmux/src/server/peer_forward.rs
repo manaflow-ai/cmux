@@ -126,7 +126,6 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_COMPUTER_USE_MACHINES,
     method::MUX_COMPUTER_USE_STATE,
     method::MUX_MACHINE_FILES_CALL,
-    method::MUX_HANDS_CALL,
     method::MUX_MACHINE_PORTS_CALL,
     method::MUX_KEYS_MINT,
     // Names a peer machine, never a session (`vm_host.rs`).
@@ -177,8 +176,7 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_COMPUTER_USE_CALL,
     method::MUX_COMPUTER_USE_MACHINES,
     method::MUX_COMPUTER_USE_STATE,
-    method::MUX_MACHINE_FILES_CALL,
-    method::MUX_HANDS_CALL,
+    crate::hands::link::METHOD,
     method::MUX_MACHINE_PORTS_CALL,
 ];
 
