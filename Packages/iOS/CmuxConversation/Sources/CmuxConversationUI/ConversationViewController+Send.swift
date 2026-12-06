@@ -91,7 +91,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             flyingRowIDs.remove(rowID)
             return
         }
-        let cellLayout = layoutCache.layout(for: model, width: collectionView.bounds.width, margin: layoutMargin)
+        let cellLayout = layoutCache.layout(for: model, width: collectionView.bounds.width, margins: transcriptMargins)
         // Final position uses the model (post-animation) scroll offset.
         let cellOrigin = CGPoint(x: cellFrame.minX, y: cellFrame.minY - collectionView.bounds.minY + collectionView.frame.minY)
         let container = UIView(frame: view.bounds)

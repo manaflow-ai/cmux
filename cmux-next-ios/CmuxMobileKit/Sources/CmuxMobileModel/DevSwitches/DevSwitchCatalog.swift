@@ -52,5 +52,6 @@ extension DevSwitches {
         .workspacesRowWindow,
         .tabsContentPaging,
         .onboardingPermissions,
+        .workspacesKnob,
     ]
 }
