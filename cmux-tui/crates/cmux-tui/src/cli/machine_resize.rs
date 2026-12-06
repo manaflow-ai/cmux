@@ -11,6 +11,11 @@
 //! shrink restarts the machine's processes, so without `--apply` it answers `confirm_restart` and
 //! changes nothing. A change is shown in every chat on the machine ("Resized to L (...) by the
 //! agent: why"), through `acpmux host notice`.
+//!
+//! Unix-only: the command chain in `cli.rs` that runs it is Unix-only, and it reads the size
+//! rules from `cmux_host`, which Windows does not build.
+
+#![cfg(unix)]
 
 use std::io::Write;
 use std::time::Duration;
@@ -124,7 +129,6 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     Some(send(&ask, global.output, &mut std::io::stdout(), &fail))
 }
 
-#[cfg(unix)]
 fn send(
     ask: &Map<String, Value>,
     output: OutputMode,
@@ -145,19 +149,8 @@ fn send(
     }
 }
 
-#[cfg(not(unix))]
-fn send(
-    _: &Map<String, Value>,
-    _: OutputMode,
-    _: &mut dyn Write,
-    fail: &dyn Fn(&str, &str, i32) -> i32,
-) -> i32 {
-    fail("machine.unavailable", "run `cmux machine resize` on a cmux Cloud machine", 1)
-}
-
 /// One muted line in every chat on this machine (`acpmux host notice`); a machine without acpmux
 /// or its daemon shows nothing, and the answer is the same.
-#[cfg(unix)]
 fn notice(text: &str) {
     let acpmux = std::env::var_os("ACPMUX_BIN")
         .map(std::path::PathBuf::from)
