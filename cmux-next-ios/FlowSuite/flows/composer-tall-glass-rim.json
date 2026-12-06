@@ -10,7 +10,8 @@
     "CmuxMobileTerminalTests/TerminalComposerScrollEdgeTests"
   ],
   "ui": [
-    "ComposerTallRimUITests"
+    "ComposerTallRimUITests",
+    "NewMessageScrollEdgeUITests"
   ],
   "paths": [
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift",
@@ -20,6 +21,7 @@
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposeViewController.swift",
     "cmux-next-ios/UITests/ComposerTallRimUITests.swift",
     "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ComposerGlassScrollEdgeTests.swift",
-    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalComposerScrollEdgeTests.swift"
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalComposerScrollEdgeTests.swift",
+    "cmux-next-ios/UITests/NewMessageScrollEdgeUITests.swift"
   ]
 }

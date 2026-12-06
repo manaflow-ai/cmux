@@ -11,8 +11,8 @@ import XCTest
 /// and 54 rim, 84 pt 46 and 82-89, 326 pt 33 and 77). Out of the container the field keeps the
 /// regular glass, as the agent chat's card does (17 fill and 55 rim at 200 pt).
 ///
-/// Grows each composer from one line to its tallest, scrolls inside it and puts the keyboard down,
-/// and reads the field's fill and its rim at the left, right, top and bottom edges (and the circle
+/// Grows each composer from one line to its tallest, scrolls inside it and puts the keyboard down
+/// (in light, dark and at the largest text size), and reads the field's fill and its rim at the left, right, top and bottom edges (and the circle
 /// beside it) in every frame. Each state's fill and rim stay within a few levels of the
 /// one-line field's. Frames, numbers and the edge probe's report (`-cmux-scroll-edge-probe`: the
 /// bottom edge's containers and UIKit's edge views) are attachments for the PR's crops. On iOS 27 the
@@ -37,6 +37,12 @@ final class ComposerTallRimUITests: XCTestCase {
     }
     @MainActor func testChiefComposerDark() throws { try chief(look: "dark", appearance: .dark) }
     @MainActor func testChiefComposerLight() throws { try chief(look: "light", appearance: .light) }
+    /// Chief's field takes Dynamic Type (the terminal's keeps its own size): at AX3 one line is
+    /// already about 68 pt tall.
+    @MainActor func testChiefComposerLargeText() throws {
+        try chief(look: "dark-ax3", appearance: .dark,
+                  extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge"])
+    }
 
     // MARK: Terminal
 
@@ -105,13 +111,13 @@ final class ComposerTallRimUITests: XCTestCase {
     // MARK: Chief
 
     @MainActor
-    private func chief(look: String, appearance: XCUIDevice.Appearance) throws {
+    private func chief(look: String, appearance: XCUIDevice.Appearance, extra: [String] = []) throws {
         XCUIDevice.shared.appearance = appearance
         defer { XCUIDevice.shared.appearance = .dark }
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
-                                "-cmux-scroll-edge-probe"]
+                                "-cmux-scroll-edge-probe"] + extra
         app.launch()
         defer { app.terminate() }
 
@@ -146,13 +152,26 @@ final class ComposerTallRimUITests: XCTestCase {
         field.typeText((7...16).map { "\nline \($0)" }.joined())
         Thread.sleep(forTimeInterval: 1.5)
         read("16-lines-max")
-        field.swipeDown(velocity: .slow)
-        Thread.sleep(forTimeInterval: 2)
-        read("17-max-scrolled")
+        // Scrolled inside the full field: a short press, then a slow drag down within it (a swipe on
+        // the field puts the keyboard down, as in Messages).
+        let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        start.press(forDuration: 0.05, thenDragTo: field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+        Thread.sleep(forTimeInterval: 1.5)
+        read(app.keyboards.firstMatch.exists ? "17-max-scrolled" : "17-max-scrolled-kbd-down")
+        if app.keyboards.firstMatch.exists {
+            field.swipeDown(velocity: .slow)
+            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+            Thread.sleep(forTimeInterval: 1.5)
+            read("18-max-kbd-down")
+        }
         judge(readings, surface: "chief", look: look)
-        // Leave no draft behind.
+        // Leave no draft behind (the keyboard is down: focus the field first).
         if let value = field.value as? String, !value.isEmpty {
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count + 2))
+            field.tap()
+            if app.keyboards.firstMatch.waitForExistence(timeout: 5) {
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count + 2))
+            }
         }
     }
 
