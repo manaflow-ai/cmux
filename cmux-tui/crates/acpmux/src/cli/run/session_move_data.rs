@@ -2,8 +2,8 @@
 //!
 //! `.cmux/lane-data.json` registers relative directory roots. The move stages their contents
 //! before freezing, sends a final rsync delta, then installs them in the new checkout. The
-//! source is retained for rollback. Neither host must reach the other: the driver relays the
-//! rsync protocol with bounded memory.
+//! caller retires the source only after verified destination readback. Neither host must reach
+//! the other: the driver relays the rsync protocol with bounded memory.
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use std::path::{Component, Path};
@@ -58,6 +58,50 @@ pub(super) async fn output(ssh: Option<&str>, script: &str) -> Result<Vec<u8>> {
         );
     }
     Ok(out.stdout)
+}
+
+/// Relay an opaque, one-way stream with bounded memory. Both process statuses must
+/// succeed: a receiver receipt alone cannot hide a sender's final consistency failure.
+pub(super) async fn stream_to(
+    source_ssh: Option<&str>,
+    target_ssh: Option<&str>,
+    source_script: &str,
+    target_script: &str,
+) -> Result<Vec<u8>> {
+    let mut sender = command(source_ssh, source_script)?;
+    sender.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut receiver = command(target_ssh, target_script)?;
+    receiver.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut sender = sender.spawn().context("start Git recovery sender")?;
+    let mut receiver = receiver.spawn().context("start Git recovery receiver")?;
+    let mut input = sender.stdout.take().context("Git recovery sender has no stdout")?;
+    let mut output = receiver.stdin.take().context("Git recovery receiver has no stdin")?;
+    let relay = async move {
+        tokio::io::copy(&mut input, &mut output).await?;
+        output.shutdown().await?;
+        drop(output);
+        Ok::<_, anyhow::Error>(())
+    };
+    let transfer = async move {
+        let (_, sent, received) = tokio::try_join!(
+            relay,
+            async { Ok::<_, anyhow::Error>(sender.wait_with_output().await?) },
+            async { Ok::<_, anyhow::Error>(receiver.wait_with_output().await?) }
+        )?;
+        if !sent.status.success() || !received.status.success() {
+            bail!(
+                "Git recovery transfer failed (sender {}, receiver {}): {} {}",
+                sent.status,
+                received.status,
+                String::from_utf8_lossy(&sent.stderr).trim(),
+                String::from_utf8_lossy(&received.stderr).trim()
+            );
+        }
+        Ok(received.stdout)
+    };
+    tokio::time::timeout(COPY_BOUND, transfer)
+        .await
+        .context("Git recovery transfer timed out; source retained")?
 }
 
 fn plain_top(top: &Path) -> Result<&str> {

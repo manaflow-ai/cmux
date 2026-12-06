@@ -618,19 +618,26 @@ fn not_moved(outcomes: &[Outcome]) -> Option<crate::cli::errors::AppError> {
         .iter()
         .map(|o| {
             json!({"session": o.session, "name": o.name, "host": o.host,
-                   "reason": o.error, "errorCode": o.error_code})
+                   "reason": o.error, "errorCode": o.error_code, "moved": o.moved,
+                   "source_retained": o.source_retained})
         })
         .collect();
+    let incomplete = failed.iter().any(|o| o.moved);
     let message = format!(
-        "{} of {} chats did not move: {}",
+        "{} of {} chats {}: {}",
         failed.len(),
         outcomes.len(),
+        if incomplete { "have incomplete moves" } else { "did not move" },
         reasons.join("; ")
     );
     let code = crate::cli::errors::Code::Runtime;
     Some(
-        crate::cli::errors::AppError::new(code, "not_moved", message)
-            .with_data(json!({"failed": rows})),
+        crate::cli::errors::AppError::new(
+            code,
+            if incomplete { "move_incomplete" } else { "not_moved" },
+            message,
+        )
+        .with_data(json!({"failed": rows})),
     )
 }
 
@@ -638,6 +645,9 @@ fn print_outcome(o: &Outcome, dry_run: bool) {
     let host = o.host.as_deref().unwrap_or("?");
     let cwd = o.cwd.as_deref().unwrap_or("?");
     match &o.error {
+        Some(e) if o.moved => {
+            eprintln!("{} ({}): moved to {host} in {cwd}; {e}", o.name, o.session)
+        }
         Some(e) => eprintln!("{} ({}): not moved: {e}", o.name, o.session),
         None if dry_run => println!("{} ({}): would move to {host} in {cwd}", o.name, o.session),
         None => println!("{} ({}): moved to {host} in {cwd}{}", o.name, o.session, carried_text(o)),

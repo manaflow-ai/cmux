@@ -28,7 +28,18 @@ a fresh checkout or an explicit recovery of that copy.
 While frozen, the command reads back every checkout entry, including registered
 lane data, with content hashes. A mismatch aborts and keeps the source intact;
 register ignored build directories so they travel too. This readback currently
-hashes the full checkout and contributes to the measured pause. After the target
+hashes the full checkout and contributes to the measured pause. Before retirement,
+Git metadata is streamed into an opaque archive in a private destination recovery
+directory outside the active checkout. Its path is in
+`receipt.readback.git_recovery`. Local branches, stashes, reflogs and repository
+config/hooks are preserved without activating source hooks/config on the
+destination. Linked worktrees include their private Git state and shared metadata
+and objects, so later source pruning cannot remove the recovery copy. This archive
+copy and its readback also contribute to pause; `git_archive_bytes` and
+`git_archive_seconds` report their measured cost. This archive is for manual
+recovery. Metadata symlink dependencies, object alternates and removing a
+standalone repository that owns other linked worktrees are refused, preserving
+their source dependencies. After the target
 session commits and its identity/folder read back, the source checkout is retired
 and removed. A changed source or an open source file/working directory fails cleanup and stays available for recovery.
 A checkout still used by another local session stays until its last session moves.
@@ -39,7 +50,7 @@ A cleanup error reports that the session moved and the source cleanup is incompl
 JSON output includes `moves[].receipt` with schema `move-receipt/1`. The driver
 also appends it to `~/.cache/moves/receipts.jsonl`. Lane-data byte counters
 measure the relayed rsync protocol, including framing, separately from history
-and checkout patches. Unmeasured counters and rollback outcomes remain null.
+and checkout patches/Git recovery metadata. Unmeasured counters and rollback outcomes remain null.
 `pause_ms` measures the frozen interval; `seconds` measures the whole move.
 This path uses existing session-transfer protocols and works with older peer
 daemons. Hub-only and snapshot moves retain their existing folder behavior.

@@ -14,7 +14,7 @@ pub(super) fn record(o: &Outcome, source: &Source, since: Instant, started_at: &
         "cwd": o.cwd, "target_session_id": o.there,
         "bytes_copied": o.data_bytes.map(|(n, _)| n),
         "bytes_delta": o.data_bytes.map(|(_, n)| n),
-        "byte_accounting": "lane-data rsync protocol; history and checkout patches excluded",
+        "byte_accounting": "lane-data rsync protocol; history, checkout patches and Git recovery metadata excluded",
         "seconds": since.elapsed().as_secs_f64(), "pause_ms": o.stages.frozen_ms(),
         "mounts_carried": null, "rolled_back": null,
         "outcome": if o.moved { "moved" } else { "failed" },
