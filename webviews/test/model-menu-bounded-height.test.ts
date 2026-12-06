@@ -239,7 +239,9 @@ await requireBrowserLane("model-menu-bounded-height.test.ts", async () => {
         expect(layout.account.current).toBe("Claude account 1");
         expect(layout.account.names.filter((name) => name.startsWith("Claude account "))).toHaveLength(47);
         expect(layout.account.lastRow).toContain("Claude account 48");
-        expect(layout.account.scrolls, "the long account list scrolls inside the card").toBe(true);
+        // The card is the scroller since #65826/#66084 (its list grows to its rows): the long list
+        // scrolls with the card, in the menu's own height, not in a box of its own.
+        expect(layout.account.cardScrolls, "the long account list scrolls inside the card").toBe(true);
         expect(layout.footerPresent, "the update footer is present").toBe(true);
         expectBounded(layout);
         await page.close();
