@@ -351,8 +351,8 @@ function Columns({
     pendingRef.current = next;
     setPendingState(next);
   };
-  // The query a level or Fast was picked by hand under: that pick, not the query's named level, shows.
-  const [handPickedUnder, setHandPickedUnder] = useState<string>();
+  // The row and query a level or Fast was picked by hand under: that pick, not the query's level or Fast, shows.
+  const [handPicked, setHandPicked] = useState<{ query: string; key: string; level?: true; fast?: true }>();
   // A shown, unpicked model whose Fast was switched off here lands without Fast, and a click on the
   // switch lands nothing (#48444: one click changed the model and left Fast on).
   const [fastOffFor, setFastOffFor] = useState<string>();
@@ -732,7 +732,7 @@ function Columns({
       setHeld(undefined);
       setPending(undefined);
       setChosenLevel(undefined);
-      setHandPickedUnder(undefined);
+      setHandPicked(undefined);
       setFastOffFor(undefined);
     }
   }
@@ -748,6 +748,8 @@ function Columns({
       setHeld(undefined);
       setPending(undefined);
       setChosenLevel(undefined);
+      setHandPicked(undefined);
+      setFastOffFor(undefined);
     }
   }
 
@@ -845,49 +847,57 @@ function Columns({
   }, [open, names, namesKey, effortLabels, effortKey, natural?.key, popupNode, tuneHasLevels]);
   const keyOf = (model: QuickModel) => `${model.family}\u0000${model.id}`;
   const focusKey = focus ? keyOf(focus) : "";
-  const mine = focusRuns && held?.key === focusKey ? held : undefined;
-  // The held pick when it is the shown model (or a provider): one picked here, else the chat's pick of another harness's model held for its next message, with effort and Fast.
-  const picked =
-    pending &&
-    focus &&
-    (keyOf(pending.model) === focusKey || focus.offers?.some((o) => keyOf(o) === keyOf(pending.model)))
-      ? pending.model
-      : !pending && focus && heldFor && isHeld(focus)
-        ? {
-            // The search row carries the typed level and Fast (`named`); the held pick has only its own.
-            ...withoutChoice(focus),
-            ...(heldFor.effort ? { effort: heldFor.effort } : {}),
-            ...(heldFor.fast ? { fast: true } : {}),
-          }
-        : undefined;
-  // A search naming a level or Fast ("opus 5.5 medium fast", Lawrence 2026-11-10: "we should communicate
-  // this better (that medium is selected)"; "codex sol high", Leo: "it should highlight the path"): the settings column shows what Enter lands, level checked and lit, Fast on.
-  // It wins over a pick held from before this query (a chat that runs or holds Gemini 4 Neon at Medium,
-  // then "neon xhigh": user report 2026-12-06, Medium stayed checked and Return left it), not over a level
-  // or Fast picked by hand under this same query.
-  const named =
-    query && focus && handPickedUnder !== typedKey(query) && (focus.effort || focus.fast) ? focus : undefined;
-  const level =
-    named?.effort ??
-    picked?.effort ??
-    mine?.effort ??
-    (focus ? (focusRuns ? effort?.current : (focus.effort ?? carriedLevel(focus))) : undefined);
-  // A level shows a check when really chosen: the session's, or picked here.
-  const levelChosen = focusRuns || !!picked?.effort || !!named?.effort;
+  type Shown = { model: QuickModel; effort?: string; fast: boolean; chosen: boolean; picked?: QuickModel; named?: QuickModel };
+  /// What the settings column shows for `row` and a pick of it lands (model or provider, level, Fast): one
+  /// set by hand on this row under this query, else the search's ("neon xhigh" over Neon held at Medium, user
+  /// report 2026-12-06), else a pick here or a held fork pick, else the session's, else the carried one.
+  const shownFor = (row: QuickModel): Shown => {
+    const key = keyOf(row);
+    const runsRow = runs(row);
+    const picked =
+      pending && (keyOf(pending.model) === key || row.offers?.some((o) => keyOf(o) === keyOf(pending.model)))
+        ? pending.model
+        : !pending && heldFor && isHeld(row)
+          ? {
+              ...withoutChoice(row),
+              ...(heldFor.effort ? { effort: heldFor.effort } : {}),
+              ...(heldFor.fast ? { fast: true } : {}),
+            }
+          : undefined;
+    const hand = handPicked?.key === key && handPicked.query === typedKey(query) ? handPicked : undefined;
+    const typed = query ? { effort: hand?.level ? undefined : row.effort, fast: !hand?.fast && !!row.fast } : undefined;
+    const named = typed && (typed.effort || typed.fast) ? { ...withoutChoice(row), ...typed } : undefined;
+    const mine = runsRow && held?.key === key ? held : undefined;
+    return {
+      model: picked ?? row,
+      effort:
+        named?.effort ??
+        picked?.effort ??
+        mine?.effort ??
+        (runsRow ? effort?.current : (row.effort ?? carriedLevel(row))),
+      fast: named?.fast
+        ? true
+        : picked
+          ? !!picked.fast
+          : (mine?.fast ?? (runsRow ? !!fast?.checked : carriedFast(row))),
+      // A level shows a check when really chosen: the session's, or picked here, or named.
+      chosen: runsRow || !!picked?.effort || !!named?.effort,
+      ...(picked ? { picked } : {}),
+      ...(named ? { named } : {}),
+    };
+  };
+  const setting = focus ? shownFor(focus) : undefined;
+  const picked = setting?.picked;
+  const named = setting?.named;
+  const level = setting?.effort;
+  const levelChosen = !!setting?.chosen;
+  const fastOn = !!setting?.fast;
   const canLandEffort = focusRuns ? !!effort : menu.inlineEffort === true;
   const offers = focus?.offers && focus.offers.length > 1 ? focus.offers : [];
   const runningOffer = picked
     ? focus?.offers?.find((offer) => keyOf(offer) === keyOf(picked))
     : focus?.offers?.find((offer) => offer.id === current && focus.family === families.current);
   const fastShown = focus ? (focusRuns ? !!fast : !!focus.canFast) : false;
-  const fastOn = named?.fast
-    ? true
-    : picked
-      ? !!picked.fast
-      : (mine?.fast ?? (focus ? (focusRuns ? !!fast?.checked : carriedFast(focus)) : false));
-  /// Whether the level or Fast a query named differs from what the held or picked row already has.
-  const namedDiffers = (typed: QuickModel, pick: QuickModel) =>
-    (!!typed.effort && typed.effort !== pick.effort) || (!!typed.fast && !pick.fast);
   // A model the harness cannot start takes no level, provider or Fast.
   const focusOff = !!focus?.disabled;
   /// The row with the check: the pick made here, else another harness's held model, else the running one.
@@ -997,7 +1007,7 @@ function Columns({
   /// Lands `model` at once with a level and Fast set exactly (never copied from a searched row). The menu stays open, showing any harness setup progress.
   const hold = (model: QuickModel, choice: { effort?: string; fast?: boolean }) => {
     if (model.disabled) return;
-    const { effort: _effort, fast: _fast, ...base } = model;
+    const base = withoutChoice(model);
     const pick: Pending = {
       model: { ...base, ...(choice.effort ? { effort: choice.effort } : {}), ...(choice.fast ? { fast: true } : {}) },
       viaSearch: !!query,
@@ -1006,74 +1016,80 @@ function Columns({
     if (pick.viaSearch && menu.search) menu.search.pick(pick.model);
     else menu.families.onPick(pick.model);
   };
-  /// The level another model lands with: the carried one; none when no level can land.
-  const inheritedLevel = (model: QuickModel) => (menu.inlineEffort === true ? carriedLevel(model) : undefined);
+  /// Lands `row` as the settings column shows it (`next`): nothing when that is what already runs or is
+  /// held. A settings click (`byHand`) on the running model goes through the session's level and Fast;
+  /// anything else lands as one pick, which on the running model drops a held fork pick or another pick here.
+  const land = (row: QuickModel, next: Shown, byHand = false) => {
+    if (row.disabled) return;
+    const target = next.model;
+    // A pick lands a level inline (`inlineEffort`); a settings click on the running model, through the session.
+    const canLand = runs(row) && byHand ? !!effort : menu.inlineEffort === true || (runs(row) && !!effort);
+    // A held pick with no level keeps none: the column's carried level is no choice.
+    const lands = canLand && (next.chosen || !next.picked) ? next.effort : undefined;
+    const pendingHere = !!pending && keyOf(target) === keyOf(pending.model);
+    const rowHeld = held?.key === keyOf(row) ? held : undefined;
+    const now = runs(target)
+      ? {
+          effort: rowHeld?.effort ?? (pendingHere ? pending?.model.effort : undefined) ?? effort?.current,
+          fast: rowHeld?.fast ?? ((pendingHere && !!pending?.model.fast) || !!fast?.checked),
+        }
+      : { effort: next.picked?.effort, fast: !!next.picked?.fast };
+    const same = (lands === undefined || lands === now.effort) && next.fast === now.fast;
+    if (runs(target) && byHand) {
+      if (same) return;
+      setHeld({ ...rowHeld, key: keyOf(row), ...(lands ? { effort: lands } : {}), fast: next.fast });
+      if (pendingHere) setPending(undefined);
+      if (lands && lands !== now.effort) effort?.onPick(lands);
+      if (fast && next.fast !== now.fast) fast.onChange(next.fast);
+      return;
+    }
+    // The running model with a fork pick held or another picked here lands back, as the column shows it.
+    if (runs(target) && (heldFor || (pending && !pendingHere))) {
+      if ((lands === undefined || lands === effort?.current) && next.fast === !!fast?.checked) {
+        setPending(undefined);
+        menu.families.onPick(withoutChoice(target));
+      } else hold(target, { ...(lands ? { effort: lands } : {}), fast: next.fast });
+      return;
+    }
+    if (same && (runs(target) || (next.picked && keyOf(next.picked) === keyOf(target)))) return;
+    if (next.fast && fastOffFor === keyOf(row)) setFastOffFor(undefined);
+    hold(target, { ...(lands ? { effort: lands } : {}), fast: next.fast });
+    // Fast switched off on this row before its pick: the chat's own Fast goes off too (a pick never turns it off).
+    if (fastOffFor === keyOf(row) && !next.fast && target.family === families.current && fast?.checked)
+      fast.onChange(false);
+  };
   const pickModel = (index: number) => {
     const model = rows[index];
     if (!model || model.disabled) return;
     setModelHl(index);
     setTuneHl(0);
-    // The model already picked in this opening: a click again keeps its level and Fast (#50998).
-    if (pending && keyOf(pending.model) === keyOf(model) && !model.effort && !model.fast) return;
-    // The running model again: nothing to land unless a search named a level or Fast. With another harness's model held, or another picked in this opening, it is a new pick: it drops the hold and lands the running model back.
-    if (isRunning(model) && !model.effort && !model.fast) {
-      const repick = heldFor || !!pending;
-      setPending(undefined);
-      if (repick) menu.families.onPick(model);
-      return;
-    }
-    hold(model, { effort: model.effort ?? inheritedLevel(model), fast: carriedFast(model) });
-    // Fast switched off on this row before its pick: the chat's own Fast goes off too.
-    if (fastOffFor === keyOf(model) && !model.fast && model.family === families.current && fast?.checked)
-      fast.onChange(false);
+    land(model, shownFor(model));
   };
+  /// The hand picks under this query on the highlighted row, kept when another setting is picked by hand.
+  const handHere = () => {
+    const at = { query: typedKey(query), key: focusKey };
+    return handPicked?.key === at.key && handPicked.query === at.query ? handPicked : at;
+  };
+  /// A carried level is no choice: only a row pick lands it, not the Fast switch or a provider.
+  const noCarried = (shown: Shown): Shown => (shown.chosen ? shown : { ...shown, effort: undefined });
   const pickLevel = (value: string) => {
-    if (!focus || focusOff || !canLandEffort) return;
+    if (!focus || !setting || focusOff || !canLandEffort) return;
     setChosenLevel(value);
-    setHandPickedUnder(typedKey(query));
-    if (focusRuns && effort && !picked) {
-      // A Fast the query named stays, as the column shows it: it lands with the level.
-      const typedFast = !!named?.fast && !!fast && !fast.checked;
-      setHeld({ ...mine, key: focusKey, effort: value, ...(typedFast ? { fast: true } : {}) });
-      effort.onPick(value);
-      if (typedFast) fast!.onChange(true);
-      return;
-    }
-    hold(picked ?? focus, { effort: value, fast: fastOn });
+    setHandPicked({ ...handHere(), level: true });
+    land(focus, { ...setting, effort: value, chosen: true }, true);
   };
   /// Fast is a switch, also when it lands another model with Fast.
   const toggleFast = () => {
-    if (!focus || focusOff) return;
-    setHandPickedUnder(typedKey(query));
-    const on = !fastOn;
-    // A pick lands Fast only on (a combo never turns it off); off on a running model goes through the session, even right after a pick here.
-    if (focusRuns && fast) {
-      // A level the query named stays: it lands with the switch, as the column shows it.
-      const typedLevel =
-        named?.effort && effort && named.effort !== effort.current && picked?.effort !== named.effort
-          ? named.effort
-          : undefined;
-      setHeld({ ...mine, key: focusKey, fast: on, ...(typedLevel ? { effort: typedLevel } : {}) });
-      if (typedLevel) effort!.onPick(typedLevel);
-      fast.onChange(on);
-      if (picked && pending) {
-        const { fast: _fast, ...rest } = picked;
-        setPending({ ...pending, model: on ? { ...rest, fast: true } : rest });
-      }
-    } else if (!picked && !on) {
-      // Off on a merely shown model: nothing lands; its pick lands without Fast.
-      setFastOffFor(focusKey);
-    } else {
-      if (!picked) setFastOffFor(undefined);
-      const shownLevel = named?.effort ?? picked?.effort;
-      hold(picked ?? focus, { ...(shownLevel ? { effort: shownLevel } : {}), fast: on });
-    }
+    if (!focus || !setting || focusOff) return;
+    setHandPicked({ ...handHere(), fast: true });
+    // Off on a merely shown model: nothing lands; its pick lands without Fast.
+    if (fastOn && !picked && !focusRuns) return setFastOffFor(focusKey);
+    land(focus, { ...noCarried(setting), fast: !fastOn }, true);
   };
-  /// A provider of the shown model keeps the level and Fast picked here.
+  /// A provider of the shown model keeps the level and Fast shown.
   const pickOffer = (offer: QuickModel) => {
-    if (focusOff) return;
-    const shownLevel = named?.effort ?? picked?.effort;
-    hold(offer, { ...(shownLevel ? { effort: shownLevel } : {}), fast: fastOn });
+    if (!focus || !setting || focusOff) return;
+    land(focus, { ...noCarried(setting), model: offer });
   };
   const runTune = (index: number) => {
     const row = tuneRows[index];
@@ -1170,18 +1186,8 @@ function Columns({
       }
       // Return commits: it lands the highlighted row and closes the menu.
       if (col === 2 && tuneKeys) runTune(tuneHl);
-      else if (col === 1 && focus && !picked) {
-        // A level or Fast set by hand under this query: the running row has it already (the session
-        // landed it); another row lands as the column shows it.
-        if (query && handPickedUnder === typedKey(query)) {
-          if (!focusRuns)
-            hold(withoutChoice(focus), { ...(canLandEffort && level ? { effort: level } : {}), fast: fastOn });
-        } else pickModel(hl);
-      }
-      // A row already picked or held lands again when the query names a level or Fast it does not have,
-      // with the level, provider and Fast the column shows (a level only when one is chosen, not carried).
-      else if (col === 1 && picked && named && namedDiffers(named, picked))
-        hold(picked, { ...(canLandEffort && levelChosen && level ? { effort: level } : {}), fast: fastOn });
+      // The highlighted row lands as the settings column shows it (`land`).
+      else if (col === 1 && focus && setting && focus !== sessionRow) land(focus, setting);
       close();
       return;
     }
