@@ -17,6 +17,8 @@ final class CEFVerificationBridge {
     private weak var tab: CEFTab?
     private var observation: ObservationLoop?
     private var boundDocument: (url: URL?, phase: BrowserLoadPhase)?
+    /// macOS's code list under this page's code field (`SystemOneTimeCodeList`).
+    private let oneTimeCodes = SystemOneTimeCodeList()
 
     init(tab: CEFTab) { self.tab = tab }
 
@@ -113,8 +115,13 @@ final class CEFVerificationBridge {
         return true
     }
 
-    /// The detector's report (a binding payload or a page channel post), untrusted.
+    /// The detector's or the code field watcher's report (a binding payload or a page channel
+    /// post), untrusted. A watcher report shows or hides macOS's code list under the field.
     func report(_ payload: String) {
+        if let report = OneTimeCodeFieldReport(body: payload) {
+            if let tab { oneTimeCodes.update(report, in: tab) }
+            return
+        }
         let waiting = VerificationPageScripts.isWaitingReport(payload)
         Self.log.debug("detector report (waiting: \(waiting, privacy: .public))")
         if waiting { tab?.emit(.verificationPageWaiting) }
