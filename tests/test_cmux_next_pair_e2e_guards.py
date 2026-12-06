@@ -112,8 +112,9 @@ class OptionsOnce(unittest.TestCase):
             while statement.count("(") > statement.count(")") and j + 1 < len(lines):
                 j += 1
                 statement += lines[j]
-            # Settings > Devices (the pairing legs) and the upload probe need no shell.
-            if '"-cmux-mobile-settings-page"' in statement or "] + args, env=phone_env, check=True" in statement:
+            # The upload probe needs no shell. Settings > Devices (the pairing legs) does: it is in the shell, and
+            # without the argument setup's intro covered it on every held pair's phone (2026-12-05).
+            if "] + args, env=phone_env, check=True" in statement:
                 continue
             if "SETUP_DONE" not in statement:
                 missing.append(f"line {i + 1}: {line.strip()}")
