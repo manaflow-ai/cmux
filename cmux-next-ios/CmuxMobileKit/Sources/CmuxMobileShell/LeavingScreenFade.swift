@@ -20,19 +20,20 @@ import UIKit
 @MainActor
 enum LeavingScreenFade {
     static func run(_ spring: CmuxMobileSpring, hidingSheet: Bool = false) {
-        guard let window = UIApplication.shared.connectedScenes
+        // The app's own window: not the keyboard's, nor the app lock's above it.
+        let windows = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .flatMap(\.windows)
-            .first(where: \.isKeyWindow),
+            .filter { $0.windowLevel == .normal && !$0.isHidden }
+        guard let window = windows.first(where: \.isKeyWindow) ?? windows.first,
               let snapshot = window.snapshotView(afterScreenUpdates: false) else { return }
         snapshot.frame = window.bounds
+        snapshot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         snapshot.isUserInteractionEnabled = false
         snapshot.accessibilityElementsHidden = true
         window.addSubview(snapshot)
         if hidingSheet {
-            var top = window.rootViewController
-            while let presented = top?.presentedViewController { top = presented }
-            top?.presentationController?.containerView?.isHidden = true
+            window.rootViewController?.presentedViewController?.presentationController?.containerView?.isHidden = true
         }
         let fade = spring.animator()
         fade.addAnimations { snapshot.alpha = 0 }

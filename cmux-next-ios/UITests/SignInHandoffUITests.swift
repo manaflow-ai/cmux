@@ -158,7 +158,7 @@ final class SignInHandoffUITests: XCTestCase {
         if !signedIn { app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1" }
         // The code's check and a provider's sign-in take as long as a network round trip would, so
         // their spinners show, and the action that starts them has returned before they end.
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH_DELAY"] = "1.2"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH_DELAY"] = String(Self.mockDelay)
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmux-mobile-handoff-meter",
                                 "-cmuxMobile.setupComplete", setupDone ? "YES" : "NO",
@@ -169,8 +169,16 @@ final class SignInHandoffUITests: XCTestCase {
         return app
     }
 
+    /// The mock account's round trip (`CMUX_MOBILE_MOCK_AUTH_DELAY`) and the meter's run (`HandoffMeter.duration`).
+    private static let mockDelay: TimeInterval = 1.2
+    private static let meterSeconds: TimeInterval = 2.0
+
     /// The meter's frames of the hand-off, once its run has ended (`HandoffMeter`'s probe says `done=1`).
+    /// The round trip and the meter's run pass first with no query to the app: a query snapshots the
+    /// app's accessibility tree on its main thread, where the meter reads its frames, and a stall over
+    /// the end of a fade would read as a cut.
     @MainActor private func meterFrames(_ app: XCUIApplication, _ name: String) -> [MeterFrame]? {
+        pause(Self.mockDelay + Self.meterSeconds + 0.5)
         let probe = app.staticTexts["debug.handoff-meter"].firstMatch
         guard probe.waitForExistence(timeout: 15) else {
             XCTFail("\(name): no hand-off meter: the screen never changed\n\(app.debugDescription)")
