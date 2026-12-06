@@ -1,5 +1,7 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextControl
+import CmuxNextResources
 import CmuxNextSettings
 
 // DEBUG and bench builds: `debug.tunables` (the Debug Settings window and tunable store, DebugTunables) and
@@ -21,6 +23,12 @@ extension AppControl {
             // The host pressure popover for captures (its level is the `hostPressure.force` tunable).
             .mainActor("debug.host_pressure") { call in
                 .value(HostPressureIndicatorView.debug(call.params))
+            },
+            // The memory pressure card now, at `level` ("warning" or "critical"), with this Mac's numbers.
+            .mainActor("debug.memory_pressure_toast") { [weak services] call in
+                let level = MemoryPressureLevel(rawValue: call.params["level"]?.stringValue ?? "") ?? .warning
+                _ = services.map { MemoryPressureToast(host: $0).show(level: level) }
+                return .value(["started": .bool(services != nil), "level": .string(level.rawValue)])
             },
         ])
         #endif
