@@ -220,3 +220,21 @@ test("a search result for the Engine row lands on it", async () => {
   expect(row.contains(document.activeElement)).toBe(true);
   page.unmount();
 });
+
+test("hides the New Chief button when the host reports can_create: false", async () => {
+  const page = await renderPage({
+    path: "/settings/chief",
+    setup: (provider) => {
+      const original = provider.chiefs;
+      provider.override("cmux.chief.profile.list", () => ({
+        chiefs: [original[0]!],
+        can_create: false,
+      }));
+    },
+  });
+  await settle();
+  const root = card(page.container);
+  expect(root.querySelector(".accounts-header button")).toBeNull();
+  expect(root.querySelectorAll("[data-chief]")).toHaveLength(1);
+  page.unmount();
+});
