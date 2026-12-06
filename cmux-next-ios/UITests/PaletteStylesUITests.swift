@@ -16,7 +16,8 @@ final class PaletteStylesUITests: XCTestCase {
     @MainActor func testStylesDark() { walk("dark") }
     @MainActor func testStylesLight() { walk("light") }
 
-    static let styles = ["sheet", "spotlight", "thumb", "grid", "detent"]
+    /// Grid first: its tiles are the ones under review.
+    static let styles = ["grid", "sheet", "spotlight", "thumb", "detent"]
 
     @MainActor
     private func walk(_ appearance: String) {
@@ -104,12 +105,13 @@ final class PaletteStylesUITests: XCTestCase {
             XCTFail("\(name): no palette list\n\(app.debugDescription)")
             return
         }
-        // Thumb's list rests at its bottom (the best match by the field): pull it down instead.
-        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: style == "thumb" ? 0.3 : 0.75))
-        let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: style == "thumb" ? 0.6 : 0.45))
-        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.6)
-        pause(0.5)
+        // A swipe, never a press: a slow press-and-drag that started on a row was read as a tap
+        // and ran it (Spotlight ran New Agent Chat). Thumb's list rests at its bottom (the best
+        // match by the field), so it is pulled down instead.
+        if style == "thumb" { list.swipeDown(velocity: .slow) } else { list.swipeUp(velocity: .slow) }
+        pause(0.6)
         shot(app, name)
+        XCTAssertTrue(app.descendants(matching: .any)["palette"].firstMatch.exists, "\(name): the swipe left the palette open")
     }
 
     @MainActor
