@@ -72,7 +72,6 @@ import { afterLatestFooter } from "./afterLatestFooter";
 import { setCloudPreviewContext, useCloudPreviewPorts } from "./cloudPreviewPorts";
 import { useChatCloudEnvironment } from "./chatCloudEnvironment";
 import { useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
-import { cloudStartEnvironment } from "./cloudEnvironmentChoice";
 import { NativeError } from "./nativeError";
 import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "./transportErrors";
 import { pageHostClient } from "./pageHost";
@@ -108,15 +107,15 @@ import {
 } from "./newtab/draftFolder";
 import { clearCloudModePick, useCloudModePick } from "./cloudModePick";
 import { refreshCloudLastPickForAdoption, useCloudLastPick } from "./cloudLastPick";
-import { refreshLastPickForAdoption, useLastModelLookup } from "./lastPick";
+import { refreshLastPickForAdoption } from "./lastPick";
 import { forgetNewChatMode, refreshNewChatModesForAdoption, useNewChatModes } from "./newChatMode";
 import { cachedStartMode } from "./startMode";
 import {
   cloudAgentPick,
   cloudPickShown,
   cloudStartPick,
-  dropCloudAgentPickForAdoption,
   holdCloudAgentPick,
+  dropCloudAgentPickForAdoption,
   localPickForCloud,
   useCloudAgentPicked,
 } from "./cloudAgentPick";
@@ -154,7 +153,7 @@ import {
 import { InferenceConsentHost } from "./InferenceConsentHost";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
 import { CLOUD_V2_PREWARM_KEEP_MS, CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
-import { cloneFolderPickKept, githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
+import { cloneFolderPickKept, githubFolder, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
 import { composerPlace } from "./composerPlace.experiment";
@@ -198,7 +197,7 @@ import {
 import { usePickerCatalog } from "./modelCatalogHost";
 import { workedProfiles } from "./modelCatalogData";
 import { isDefaultChoice } from "./defaultChoice";
-import { applySwitch, browserSwitchClock, defaultModel, HarnessSwitch } from "./harnessSwitch";
+import { applySwitch, browserSwitchClock, HarnessSwitch } from "./harnessSwitch";
 import { liveAsk } from "./liveAsk";
 import { NewChatPrewarm, type PrewarmTarget } from "./newChatPrewarm";
 import { harnessModeName, highestMode } from "./harnessModes";
@@ -210,7 +209,6 @@ import {
   sameNewChat,
 } from "./cloudTypingPrewarm";
 import { CloudWakeHint, cloudWakeHintTarget, cloudWakeShown } from "./cloudWakeHint";
-import { CloudComposeReservation, reservedCloudCall } from "./cloudComposeReservation";
 import { useComposerKeyboard } from "./composerFocus";
 import { type AutomationCompose } from "./automation";
 import { acpmuxPerf } from "./perf";
@@ -559,13 +557,11 @@ import {
   cloudStartFolder,
   cloudStartTeam,
   makeCloudSignInRetry,
-  grantedCloudStart,
   cloudStartKeys as makeCloudStartKeys,
   type CloudStart,
   type CloudStartAnswer,
   cloudSendAfterCheck,
   pageOnOtherMachine,
-  pickedChatCloudCall,
   pickOnlyNewChat,
 } from "./cloudRun";
 import { promptBeforeTyped, type CloudStartDraft } from "./cloudStartCarry";
@@ -597,16 +593,8 @@ import {
 } from "./cloudStartProgress";
 import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";
 import { type CloudSignInWait } from "./cloudSignIn";
-import { connectHeldCloudSend, retryWithSetUpPick, type CloudSetupAction, type CloudSetupNeed } from "./cloudSetup";
+import { retryWithSetUpPick, type CloudSetupAction, type CloudSetupNeed } from "./cloudSetup";
 import { ClaudeConnectContext, openClaudeCloudSettings, setupConnect } from "./claudeConnect";
-import {
-  cloudPickerMachineForDraft,
-  readyGatedCloudCall,
-  useCloudServed,
-  CloudServedContext,
-  selectFamilyOnReturn,
-  type CloudServed,
-} from "./cloudServed";
 import {
   CLOUD_V2_HARNESS,
   cloudV2Agent,
@@ -1219,7 +1207,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const paneRenderStart = acpmuxPerf.enabled ? performance.now() : 0;
   acpmuxPerf.render("pane");
   const t = useT();
-  const { scrollToBottomOnSend, newChatsIn, emptyChatComposerPosition, cloudLeaseOnOpen } = useComposerSettings();
+  const { scrollToBottomOnSend, newChatsIn, emptyChatComposerPosition } = useComposerSettings();
   const scrollToBottomOnSendRef = useRef(scrollToBottomOnSend);
   scrollToBottomOnSendRef.current = scrollToBottomOnSend;
   /// A new chat's Run as (hq#3367): Persistent is the usual chat; Sandboxed runs the first message once on a throwaway Cloud VM and shows its receipt (sandboxRun.ts SandboxTab). The host holds the tab's one Sandboxed send; a refused send's prompt returns to the composer or waits for it (`heldBack`).
@@ -1374,7 +1362,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A fresh composer can select a paused Cloud machine before it has a session. Keep only that explicit picker choice; never guess from account inventory. Null records a non-Cloud destination, suppressing the previous identity until the handshake catches up.
   const cloudDraftMachineID = useRef<string | null | undefined>(undefined);
   const cloudDraftPeer = useRef<string | null | undefined>(undefined);
-  const [cloudDraftHasPeer, setCloudDraftHasPeer] = useState(false);
+  const [, setCloudDraftHasPeer] = useState(false);
   // Whether `cloudChatIdentity` still names the shown chat (cloudIdentityKept): set by the handshake that gave it, cleared when the pane moves to another chat or New Tab page.
   const cloudIdentityBound = useRef(false);
   // Back to before this turn (TurnActions `rewind`): per chat, the checkpoint marks of its turns (`user-<n>`), first as the handshake's `cloudTurnRewind` names them. Undefined where the host serves no rewind, so no prompt draws the button. Per chat because `chat.select` switches with no new handshake (cloudTurnCheckpoints.ts `ChatMarks`).
@@ -1472,9 +1460,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           ),
       }),
   );
-  const [cloudReservation] = useState(() => new CloudComposeReservation(callNative, browserSwitchClock));
-  // Cloud v2: typing in a Cloud draft asks the bridge for a standby machine (cloudV2Prewarm.ts), as the reserve
-  // above does for the first Cloud. `catalogRef` and the client are read when a key is typed.
+  // Typing in a Cloud draft asks the bridge for a standby machine (cloudV2Prewarm.ts). `catalogRef` and the client
+  // are read when a key is typed.
   const [cloudV2Prewarm] = useState(
     () =>
       new CloudV2Prewarm({
@@ -1491,19 +1478,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// The Cloud v2 draft's start as it stands (a new machine of this size and agent), or false: not a Cloud draft,
   /// or one on a machine the person picked.
   const cloudV2DraftTarget = useRef<false | CloudV2PrewarmTarget>(false);
-  /// Whether this compose reserves a machine ahead, and the empty local chat its Send would replace (`emptyLocalChat`); `replaces` undefined: no chat.
-  const cloudComposeEligible = useRef<false | { replaces: string | undefined }>(false);
   useEffect(() => {
-    const gone = () => {
-      newChatPrewarm.abandon();
-      cloudReservation.abandon();
-    };
+    const gone = () => newChatPrewarm.abandon();
     window.addEventListener("pagehide", gone);
     return () => {
       window.removeEventListener("pagehide", gone);
       gone();
     };
-  }, [newChatPrewarm, cloudReservation]);
+  }, [newChatPrewarm]);
   const queryClient = useQueryClient();
   // Each Cmd-T adoption (newtab/adoption.ts) re-reads the folder's trust and harnesses with the tab's roots (a parked spare had none, SHORTCUT FRAMES F2).
   const [newTabAdoptions, setNewTabAdoptions] = useState(0);
@@ -5016,8 +4998,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Cloud as where this new chat runs: wherever Sandboxed is, in an empty local chat, or on a pick-only page.
   const cloudOfferable = !onOtherMachinePage && (sandboxOfferable || emptyLocalChat || pickOnlyChat);
   const cloudOffered = sandbox.checked && cloudOfferable;
-  /// The chat a Cloud reserve says its Send replaces: the empty local chat, else none.
-  const cloudReserveReplaces = emptyLocalChat ? (snapshot.sessionId ?? undefined) : undefined;
   /// The tab's Sandboxed result (sandboxRun.ts SandboxTab): its run (running, receipt, or an answer that may hide a live Run) or a refusal before any Run.
   const sandboxView = sandbox.view();
   /// The tab's run is its result while no chat started here: the chat view shows it with no composer, so nothing can start or send over it.
@@ -5076,13 +5056,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudTypingPrewarm.reset();
     runModePicked.current = true;
     sandbox.setMode(mode);
-    const eligible =
-      mode === "cloud" && cloudOffered && !cloudV2On(snapshot.catalog) ? { replaces: cloudReserveReplaces } : false;
-    cloudComposeEligible.current = eligible;
-    if (eligible) {
-      newChatPrewarm.abandon();
-      cloudReservation.selected(eligible.replaces);
-    } else cloudReservation.abandon();
   };
   /// Auto (autoWhereModel.ts), this new chat's no-place pick: Send asks this Mac's daemon where it runs (`_acpmux/place_chat`), then starts it there as the explicit pick would. Remembered like other Where picks (lastNewChatPlace.ts), reread per new chat.
   const [autoPick, setAutoPick] = useState<{ page: number; on: boolean }>();
@@ -5099,19 +5072,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // and the Where menu's Auto would start the first Cloud's hybrid chat. With Cloud v2 on it is not offered.
   const autoOffered = autoCloudLab && cloudOfferable && !onOtherMachinePage && !cloudV2On(catalog);
   const autoPicked = autoOn && autoOffered && (!snapshot.sessionId || emptyLocalChat);
-  /// Read by the Where effect (sandbox.mode): with Auto picked, a non-Cloud mode keeps Auto's lease.
-  const autoPickedNow = useRef(autoPicked);
-  autoPickedNow.current = autoPicked;
   const pickAuto = (on: boolean) => {
     setAutoArrival(undefined);
     autoDecided.current = undefined;
     setAutoPick({ page: newTabAdoptions, on });
     // Off by another row's pick, which remembers its own place.
     rememberNewChatPlace(on ? { kind: "auto" } : { kind: "local" });
-    // Picking Auto (AutoCloud) leases a warm Cloud machine now, as a Cloud pick does, so a Send waits for nothing (Leo, 2026-11-25: "the new tab page. so when you select cloud/autocloud.
-    // that's when it can start."). Local prewarm continues. Auto deciding this Mac, or another row's pick, returns the machine (effect on `autoPicked` below). Off with CLOUD_LEASE_ON_OPEN=0.
-    if (on && cloudLeaseOnOpen && cloudOffered && autoSignedIn !== false)
-      cloudReservation.selected(cloudReserveReplaces, false, true);
   };
   const pickAutoRef = useRef(pickAuto);
   pickAutoRef.current = pickAuto;
@@ -5309,7 +5275,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const startHarness = autoPicked ? cloudModeHarness : snapshot.summary?.harness;
   const cloudLast = useCloudLastPick();
   const modeFor = useNewChatModes();
-  const rememberedModelFor = useLastModelLookup();
   const rememberedMode = modeFor(startBucket ?? "local", startHarness);
   const rememberedModeApplied = useRef<string | undefined>(undefined);
   const emptySessionModes = emptyLocalChat ? snapshot.summary?.modes : undefined;
@@ -5354,10 +5319,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     sessionlessStart,
     newTabGeneration,
   ]);
-  // A warm machine is reserved wherever Cloud is offered: before a chat opens, or in an empty local chat, whose
-  // reserve names the chat its Send replaces (the host reserves for a tab with a chat only for that one).
-  cloudComposeEligible.current =
-    cloudPicked && cloudOfferable && !cloudV2On(snapshot.catalog) ? { replaces: cloudReserveReplaces } : false;
   cloudV2DraftTarget.current =
     cloudPicked && cloudOfferable && !cloudV2MachinePick()
       ? (() => {
@@ -5382,19 +5343,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     sandboxPicked: sandboxPickedNotOffered,
     cloudPicked: cloudPickedNotOffered,
   });
-  /// The Cloud picker's readiness now (`useCloudServed`, set below): the start refuses an agent it shows as not set
-  /// up at once (cloudServed.ts `readyGatedCloudCall`, cmux#69377).
-  const cloudReadiness = useRef<{ served?: CloudServed; refresh?(): void }>({});
-  const [startCloud] = useState(() =>
-    grantedCloudStart(
-      readyGatedCloudCall(
-        pickedChatCloudCall(reservedCloudCall(callNative, cloudReservation), (ms) => harnessSwitch.pickSession(ms)),
-        () => cloudReadiness.current.served,
-        () => cloudReadiness.current.refresh?.(),
-      ),
-      cloudFolderGrant,
-    ),
-  );
   /// Cloud v2 behind Add project's GitHub repository picker (cloudV2GitHub.ts): this Mac's gh login, read by the bridge.
   useEffect(() => {
     routeGitHubPicker(
@@ -5537,10 +5485,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     document.addEventListener("click", pressed, true);
     return () => document.removeEventListener("click", pressed, true);
   }, [cloudV2Picked, cloudIncluded]);
-  /// Cloud v2 (cloudV2.ts), on only while acpmux lists the `cloud-v2` harness: the start then opens a chat on that
-  /// harness through the harness switch and sends the prompt there. Off, `startCloud` is called as it was.
-  const [startCloudOrV2] = useState(() =>
-    cloudV2Start(startCloud, {
+  /// A Cloud start (cloudV2.ts): it opens a chat on the bridge harness through the harness switch and sends the
+  /// prompt there. A build whose acpmux lists no bridge has no Cloud, and the start says so.
+  const [startCloud] = useState(() =>
+    cloudV2Start({
       // The fetched catalog (`catalogRef`): the client's own snapshot never carries one, so read from it Cloud v2
       // was never on in the app.
       on: () => cloudV2On(catalogRef.current),
@@ -5790,94 +5738,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }, [cloudV2SetupFamily, cloudV2SetupKey]);
   const cloudSetupNeed = heldCloudSetup(cloudStart);
   const cloudSetupWaiting = cloudStart?.signingIn === true;
-  const cloudPickerMachine = useCallback(
-    () =>
-      cloudPickerMachineForDraft(
-        cloudDraftMachineID.current,
-        cloudDraftPeer.current,
-        snapshotRef.current?.peerCloudRegistries,
-      ),
-    [],
-  );
-  // A linked machine is a Persistent destination with its own Cloud model readiness.
-  const cloudPickerActive =
-    cloudPicked || (cloudDraftHasPeer && !onOtherMachinePage && (!snapshot.sessionId || emptyLocalChat));
   const accountMachines = useCloudMachines();
-  const pickerEnvironment = cloudPicked ? cloudStartEnvironment(undefined, cloudEnvironment.pick.current) : undefined;
-  const cloudServed = useCloudServed(callNative, cloudPickerActive, {
-    readMachine: cloudPickerMachine,
-    environment: pickerEnvironment,
-  });
-  const { openSettings: connectCloudPicker, refresh: refreshCloudPicker } = cloudServed;
-  // A linked machine's readiness is the picker's `linkedClaude`, which never gates a start.
-  cloudReadiness.current = {
-    served: cloudDraftHasPeer ? undefined : cloudServed.served,
-    refresh: refreshCloudPicker,
-  };
-  useEffect(() => {
-    if (cloudDraftHasPeer) refreshCloudPicker();
-  }, [accountMachines, cloudDraftHasPeer, refreshCloudPicker, snapshot.peerCloudRegistries]);
-  const openCloudPickerSettings = useCallback(
-    (family: string) => {
-      if (connectHeldCloudSend(family, cloudSetupNeed, cloudSetupWaiting, setUpCloudNow.current)) return;
-      const readPick = () => {
-        if (cloudStartShown || !cloudComposeEligible.current || sessionIdRef.current) return undefined;
-        const client = directClient.current;
-        const { intent, model } = harnessSwitch.view();
-        const summary = snapshotRef.current?.summary;
-        const cloudPick = cloudAgentPick() ?? cloudLast;
-        return {
-          harness: cloudPick?.harness ?? intent?.harness ?? summary?.harness,
-          revision: [
-            cloudPick,
-            client,
-            client?.selectionToken,
-            composerHandle.current,
-            sessionIdRef.current,
-            lastCloudAttempt.current,
-            cloudPickerMachine(),
-            pickerEnvironment,
-            summary?.configOptions?.map((option) => option.currentValue).join("\u0000"),
-            JSON.stringify(intent?.config.options ?? {}),
-            intent?.id,
-            intent?.config.model ?? model?.model ?? summary?.model,
-          ],
-        };
-      };
-      const select = selectFamilyOnReturn(family, readPick, () => {
-        const pickFolder = snapshotRef.current?.summary?.cwd;
-        const model = defaultModel(
-          family,
-          catalogRef.current,
-          undefined,
-          pickFolder,
-          false,
-          rememberedModelFor(family, pickFolder) ?? null,
-        );
-        holdCloudAgentPick({ harness: family, ...(model ? { model } : {}) });
-      });
-      connectCloudPicker(family, select);
-    },
-    [
-      cloudLast,
-      cloudPickerMachine,
-      connectCloudPicker,
-      cloudSetupNeed,
-      cloudSetupWaiting,
-      cloudStartShown,
-      harnessSwitch,
-      pickerEnvironment,
-      rememberedModelFor,
-    ],
-  );
-  const cloudPickerSetup = useMemo(() => {
-    const { served, ...actions } = cloudServed;
-    return {
-      ...actions,
-      ...(served ? (cloudDraftHasPeer ? { linkedClaude: served } : { served }) : {}),
-      openSettings: openCloudPickerSettings,
-    };
-  }, [cloudDraftHasPeer, cloudServed, openCloudPickerSettings]);
   const modelConnect = useMemo(
     () =>
       setupConnect(
@@ -5989,10 +5850,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudSwitchTeam,
     emptyLocalChat,
     snapshot,
-    cloudReservation,
     cloudStartKeys,
     beginCloudSend,
-    startCloud: startCloudOrV2,
+    startCloud,
     cancelCloudSignIn,
     cloudSetUpPick,
     cloudSignInWait,
@@ -6054,7 +5914,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setSandboxViewing(false);
     sandboxWake.current = undefined;
     runModePicked.current = false;
-    cloudReservation.reset();
     cloudSwitchTeam.reset();
     cloudPlanHeld.current = undefined;
     cloudPlanStore.reset();
@@ -6079,39 +5938,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (!cloudIdentityKept(cloudShownView.current, view)) cloudIdentityBound.current = false;
     cloudShownView.current = view;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the retry is made once (useState); the cancel reads only refs
-  }, [snapshot.sessionId, newTabGeneration, cloudTypingPrewarm, cloudReservation]);
-  /// A composer opening with Cloud already its target (remembered, or New Tab on a Cloud pane) leases its machine
-  /// now, not at the first key (CLOUD_LEASE_ON_OPEN, cloudComposeReservation.ts `opened`). Again per shown page: a
-  /// refused pooled lease is asked again when a tab takes that page.
-  const cloudOpenEligible = cloudPicked && cloudOfferable;
-  /// A New Tab page opening with Auto (AutoCloud) remembered leases too (Leo, 2026-11-25: "the new tab page. so
-  /// when you select cloud/autocloud. that's when it can start."); its local prewarm continues, as Auto may run here.
-  const autoOpenEligible = !cloudOpenEligible && autoPicked && cloudOffered && autoSignedIn !== false;
-  useEffect(() => {
-    if (!cloudLeaseOnOpen || runModePicked.current) return;
-    if (cloudOpenEligible) {
-      newChatPrewarm.abandon();
-      cloudReservation.opened(cloudReserveReplaces);
-    } else if (autoOpenEligible) cloudReservation.opened(cloudReserveReplaces, true);
-  }, [
-    cloudLeaseOnOpen,
-    cloudOpenEligible,
-    autoOpenEligible,
-    cloudReserveReplaces,
-    newTabGeneration,
-    newTabAdoptions,
-    cloudReservation,
-    newChatPrewarm,
-  ]);
-  /// Auto unpicked for a non-Cloud place: its lease goes back (a Cloud pick keeps the same compose key).
-  useEffect(() => {
-    if (!autoPicked && sandbox.mode !== "cloud") cloudReservation.abandon();
-  }, [autoPicked, sandbox.mode, cloudReservation]);
+  }, [snapshot.sessionId, newTabGeneration, cloudTypingPrewarm]);
   const readShownSummary = useEffectEvent(() => snapshot.summary);
   /// Another place picked after a Cloud start failed: its card goes.
   useEffect(() => {
     if (sandbox.mode !== "cloud") {
-      if (!autoPickedNow.current) cloudReservation.abandon();
       cloudSwitchTeam.reset();
       cloudPlanHeld.current = undefined;
       cloudPlanStore.reset();
@@ -6125,7 +5956,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudSignInSend.current = () => undefined;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the retry is made once (useState); the cancel reads only refs
-  }, [sandbox.mode, cloudReservation]);
+  }, [sandbox.mode]);
   /// Auto decided: the kept prompt sends once the mode matches the daemon's.
   useEffect(() => {
     const waiting = autoSend.current;
@@ -6184,8 +6015,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         if (sandbox.mode !== "cloud") applyRunMode("cloud");
         else setAutoArrival({ page, landing });
       } else {
-        // Auto runs it here: the machine leased at the pick goes back.
-        cloudReservation.abandon();
         // Start on the chips' pick (Cloud's), never this Mac's own agent and model (model-picker-local-cloud-state).
         startAutoHereOnPick();
         if (sandbox.mode !== "persistent") {
@@ -11010,17 +10839,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       newChatDraft.typed = text;
       const sent = postNewChatDraft();
       if (cloudV2DraftTarget.current) cloudV2Prewarm.typed(text, cloudV2DraftTarget.current);
-      if (cloudComposeEligible.current) {
-        cloudReservation.typed(text, cloudComposeEligible.current.replaces);
-        return sent;
-      }
       const { harness } = freshPick.current;
       const cwd = freshPick.current.cwd ?? directClient.current?.newChatCwd();
       const target: PrewarmTarget | undefined = cwd ? { ...(harness ? { harness } : {}), cwd } : undefined;
       newChatPrewarm.typed(text, target);
       return sent;
     },
-    [newChatPrewarm, cloudReservation, cloudV2Prewarm],
+    [newChatPrewarm, cloudV2Prewarm],
   );
   // Wake on intent (cloudWakeHint.ts): this Cloud chat's page becoming focused or visible hints its
   // machine before any key. The host's Rust rules decide (`cloud.wakeOnIntent`, on; `cloud.openWithoutWake`, on, skips it).
@@ -11071,10 +10896,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       );
       if (machineID && handshaken && !reconnectingRef.current) cloudTypingPrewarm.typed(text, { machineID });
       if (cloudV2DraftTarget.current) cloudV2Prewarm.typed(text, cloudV2DraftTarget.current);
-      if (cloudComposeEligible.current) {
-        cloudReservation.typed(text, cloudComposeEligible.current.replaces);
-        return;
-      }
       newChatPrewarm.typed(
         text,
         target?.cwd
@@ -11085,15 +10906,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           : undefined,
       );
     },
-    [
-      cloudChatIdentity,
-      cloudTypingPrewarm,
-      handshaken,
-      newChatPrewarm,
-      newTabFieldEdited,
-      cloudReservation,
-      cloudV2Prewarm,
-    ],
+    [cloudChatIdentity, cloudTypingPrewarm, handshaken, newChatPrewarm, newTabFieldEdited, cloudV2Prewarm],
   );
   const onCloudTyping = useCallback(
     (text: string, sessionId?: string) => {
@@ -11129,7 +10942,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudDraftMachineID.current = machine?.id ?? null;
       cloudDraftPeer.current = peer;
       setCloudDraftHasPeer(Boolean(peer));
-      refreshCloudPicker();
       // Picking a Cloud machine picks Cloud: the hint is done. It is also intent: a paused machine
       // starts resuming now, not at the first key or Send.
       if (machine) {
@@ -11137,7 +10949,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         cloudWakeHint.signal(machine.id);
       }
     },
-    [cloudHintUsed, cloudWakeHint, refreshCloudPicker],
+    [cloudHintUsed, cloudWakeHint],
   );
   const newTabSnapshot = useMemo(
     () =>
@@ -13189,14 +13001,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               <OpenBackgroundTasks.Provider value={quick ? undefined : openBackgroundTask}>
                 <ClaudeConnectContext.Provider value={modelConnect}>
                   <TranscriptRowsContext.Provider value={rowsRef}>
-                    {/* Cloud v2 on (cloudV2.ts): what this Cloud serves says nothing about v2's machines, so no picker reads it. */}
-                    <CloudServedContext.Provider
-                      value={cloudPickerActive && !cloudV2On(snapshot.catalog) ? cloudPickerSetup : undefined}
-                    >
-                      <NoticeSlot>{pane}</NoticeSlot>
-                      {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
-                      <InferenceConsentHost />
-                    </CloudServedContext.Provider>
+                    <NoticeSlot>{pane}</NoticeSlot>
+                    {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
+                    <InferenceConsentHost />
                   </TranscriptRowsContext.Provider>
                 </ClaudeConnectContext.Provider>
               </OpenBackgroundTasks.Provider>

@@ -386,6 +386,7 @@ async fn connect_once(
         .await
         .context("POST /v1/devices")?;
     tracing::info!(device = %device, "registered");
+    crate::standby_setup::mark_registered();
     let signaling = SignalingClient::connect_in(
         &config.base_url,
         &token,

@@ -1,7 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import type { CloudStart, CloudStartAnswer } from "./cloudRun";
 import {
   cloudV2Machine,
   cloudV2PendingChip,
@@ -49,28 +46,13 @@ function port(over: Partial<CloudV2Port> & { catalog?: string[] } = {}) {
   return { value, opened, sent };
 }
 
-function host() {
-  const starts: CloudStart[] = [];
-  const start = (request: CloudStart): Promise<CloudStartAnswer> => {
-    starts.push(request);
-    return Promise.resolve({ ok: true });
-  };
-  return { start, starts };
-}
-
-test("off (acpmux lists no cloud-v2 harness): the start is the host's, untouched", async () => {
-  const classic = host();
+test("a build with no bridge (acpmux lists no cloud-v2 harness) has no Cloud: the start fails, and opens nothing", async () => {
   const v2 = port({ catalog: ["claude", "codex"] });
-  const start = cloudV2Start(classic.start, v2.value);
-  const request: CloudStart = {
-    task: "fix it",
-    cwd: "/Users/me/paint",
-    harness: "claude",
-    model: "sonnet",
-    size: "md",
-  };
-  expect(await start(request, "k1")).toEqual({ ok: true });
-  expect(classic.starts).toEqual([request]);
+  const start = cloudV2Start(v2.value);
+  expect(await start({ task: "fix it", cwd: "/Users/me/paint", harness: "claude" }, "k1")).toEqual({
+    ok: false,
+    code: "cloud_start_failed",
+  });
   expect(v2.opened).toEqual([]);
   expect(v2.sent).toEqual([]);
   expect(cloudV2On(undefined)).toBe(false);
@@ -78,9 +60,8 @@ test("off (acpmux lists no cloud-v2 harness): the start is the host's, untouched
 });
 
 test("on: a Cloud send opens a chat on the bridge harness with the picks, then sends the prompt there", async () => {
-  const classic = host();
   const v2 = port();
-  const start = cloudV2Start(classic.start, v2.value);
+  const start = cloudV2Start(v2.value);
   const answer = await start(
     {
       task: "fix it",
@@ -94,7 +75,6 @@ test("on: a Cloud send opens a chat on the bridge harness with the picks, then s
     "k1",
   );
   expect(answer).toEqual({ ok: true });
-  expect(classic.starts).toEqual([]);
   expect(v2.opened).toEqual([
     [
       CLOUD_V2_HARNESS,
@@ -112,7 +92,7 @@ test("on: a Cloud send opens a chat on the bridge harness with the picks, then s
 
 test("on: a start with no folder, or a repository with no folder on this Mac, opens in no folder", async () => {
   const v2 = port();
-  const start = cloudV2Start(host().start, v2.value);
+  const start = cloudV2Start(v2.value);
   await start({ task: "a", home: true });
   await start({ task: "b", cwd: "github:acme/paint" });
   expect(v2.opened.map((call) => call[1])).toEqual([null, null]);
@@ -123,13 +103,8 @@ test("on: a start with no folder, or a repository with no folder on this Mac, op
 });
 
 test("on: a chat that does not open fails the start in the switch's words and sends nothing", async () => {
-  const v2 = port({
-    open: async () => ({
-      error: "Cloud v2 is not reachable at http://127.0.0.1:4780",
-    }),
-  });
-  const classic = host();
-  const answer = await cloudV2Start(classic.start, v2.value)({ task: "fix it", home: true });
+  const v2 = port({ open: async () => ({ error: "Cloud v2 is not reachable at http://127.0.0.1:4780" }) });
+  const answer = await cloudV2Start(v2.value)({ task: "fix it", home: true });
   expect(answer).toEqual({
     ok: false,
     code: "cloud_start_failed",
@@ -137,13 +112,12 @@ test("on: a chat that does not open fails the start in the switch's words and se
     retryable: true,
   });
   expect(v2.sent).toEqual([]);
-  expect(classic.starts).toEqual([]);
   const thrown = port({
     open: async () => {
       throw new Error("no link");
     },
   });
-  expect(await cloudV2Start(classic.start, thrown.value)({ task: "x", home: true })).toEqual({
+  expect(await cloudV2Start(thrown.value)({ task: "x", home: true })).toEqual({
     ok: false,
     code: "cloud_start_failed",
     message: "no link",
@@ -153,10 +127,8 @@ test("on: a chat that does not open fails the start in the switch's words and se
 
 test("on: one start at a time; another Return during it starts nothing", async () => {
   let release!: (value: { sessionId: string }) => void;
-  const v2 = port({
-    open: () => new Promise((resolve) => (release = resolve)),
-  });
-  const start = cloudV2Start(host().start, v2.value);
+  const v2 = port({ open: () => new Promise((resolve) => (release = resolve)) });
+  const start = cloudV2Start(v2.value);
   const first = start({ task: "one", home: true });
   expect(start({ task: "two", home: true })).toBeUndefined();
   release({ sessionId: "s1" });
@@ -174,25 +146,12 @@ test("the bridge's model id names the agent the Cloud pick shows", () => {
   expect(cloudV2Model(undefined, undefined, "sonnet")).toBeUndefined();
 });
 
-test("the pane puts Cloud v2 in front of its Cloud start and reserves no machine of the current Cloud for it", () => {
-  const source = readFileSync(join(import.meta.dir, "App.tsx"), "utf8");
-  expect(source).toMatch(/const \[startCloudOrV2\] = useState\(\(\) =>\s*cloudV2Start\(startCloud, \{/);
-  expect(source).toMatch(/startCloud: startCloudOrV2,/);
-  expect(source).toMatch(/cloudPicked && cloudOfferable && !cloudV2On\(snapshot\.catalog\)/);
-  expect(source).toMatch(/mode === "cloud" && cloudOffered && !cloudV2On\(snapshot\.catalog\)/);
-});
-
 test("on: a start that picked no mode goes in the mode the Mode chip showed, never this Mac's start mode", async () => {
   // The start names the mode the chip reads (harnessModes.ts `cloudStartMode`), so the two cannot differ. Since
   // cmux#73194 Cloud's start mode for Claude Code is Bypass permissions (before: Auto), and v2 follows it.
   const v2 = port();
-  const start = cloudV2Start(host().start, v2.value);
-  await start({
-    task: "a",
-    cwd: "/Users/me/paint",
-    harness: "claude",
-    model: "claude-opus-5-5",
-  });
+  const start = cloudV2Start(v2.value);
+  await start({ task: "a", cwd: "/Users/me/paint", harness: "claude", model: "claude-opus-5-5" });
   await start({ task: "b", cwd: "/Users/me/paint", harness: "codex" });
   await start({
     task: "c",
@@ -452,28 +411,25 @@ test("a clone failure names the GitHub repository, never the machine's loopback 
 });
 
 test("on: a start with no model login is never refused here; the included model goes to the bridge as picked", async () => {
-  // Zero setup (included inference): the first Cloud's client-side Set up Cloud pre-empt (cloudServed.ts
-  // `readyGatedCloudCall`: no connection serves the family, refuse at once) sits in the classic start only. With
-  // v2 on the start never reaches it: whether a model login is needed is the backend's answer (it runs the plan's
-  // included model when there is none), so a person with no login gets no card from the page.
-  const refusedHere: CloudStart[] = [];
-  const gated = (request: CloudStart): Promise<CloudStartAnswer> => {
-    refusedHere.push(request);
-    return Promise.resolve({ ok: false, code: "cloud_setup_required", details: { family: "claude" } });
-  };
+  // Zero setup (included inference): whether a model login is needed is the backend's answer (it runs the plan's
+  // included model when there is none). The page has no Set up Cloud pre-empt of its own: the start goes to the
+  // bridge whatever this Mac has connected, so a person with no login gets no card from the page.
   const v2 = port();
-  const answer = await cloudV2Start(gated, v2.value)(
-    { task: "fix it", home: true, harness: "claude", model: "particle-ai/particle-1" },
-    "k1",
-  );
+  const answer = await cloudV2Start(v2.value)({
+    task: "fix it",
+    home: true,
+    harness: "claude",
+    model: "particle-ai/particle-1",
+  });
   expect(answer).toEqual({ ok: true });
-  expect(refusedHere).toEqual([]);
   expect(v2.opened[0]?.[2].model).toBe("claude/particle-ai/particle-1");
   expect(v2.sent).toEqual([{ text: "fix it", chips: 0 }]);
-  // The picker with Cloud picked gates nothing either: v2's entries are each pickable (ComposerPickers.tsx), and
-  // no picker reads what the first Cloud serves while v2 is on (App.tsx).
-  const pickers = readFileSync(join(import.meta.dir, "ComposerPickers.tsx"), "utf8");
-  expect(pickers).toMatch(/const legacyCloud = onCloud && !cloudServed && !v2;/);
-  const app = readFileSync(join(import.meta.dir, "App.tsx"), "utf8");
-  expect(app).toMatch(/cloudPickerActive && !cloudV2On\(snapshot\.catalog\) \? cloudPickerSetup : undefined/);
+  // The first Cloud's client-side gate (cloudServed.ts readyGatedCloudCall: refuse at once when no connection
+  // serves the family) is in front of no start, and the Cloud picker gates no v2 entry on what this Mac serves.
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  expect(readFileSync(join(import.meta.dir, "App.tsx"), "utf8")).not.toMatch(/readyGatedCloudCall\(/);
+  expect(readFileSync(join(import.meta.dir, "ComposerPickers.tsx"), "utf8")).toMatch(
+    /const legacyCloud = onCloud && !cloudServed && !v2;/,
+  );
 });
