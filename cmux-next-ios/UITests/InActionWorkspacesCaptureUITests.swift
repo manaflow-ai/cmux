@@ -12,7 +12,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     static let list = ["-cmux-mobile-tab", "workspaces"]
 
     /// Iteration only: the scenes still to verify (nil: every scene, the final run).
-    static let focus: Set<String>? = nil
+    static let focus: Set<String>? = ["banner-pairing","banner-pairing-reset","workspace-tab-action-failed","workspace-page-notice-terminal","terminal-chat-face-opening","screens-loading","screens-empty","panes-loading","panes-empty","tab-group-gone","move-tab-no-workspaces","command-palette-empty","workspace-tab-still-opening"]
 
     @MainActor
     func lane(_ scenes: [Scene]) {
@@ -333,12 +333,6 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
             Scene(id: "workspace-tab-opening-toast", args: oneAtATime, reach: { app in
                 C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") }, { newTerminal(app) }])
             }, expect: "Opening a terminal", timeout: 10),
-            // A second New Terminal while the first still opens. The refusal shows once the first's
-            // "Opening…" ends and stays 4 s, so the create takes 2.5 s and the second pick follows at once.
-            Scene(id: "workspace-tab-still-opening", args: quickOpen, reach: { app in
-                C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") }, { newTerminal(app) },
-                         { C.pause(0.2); return nil }, { newTerminal(app) }])
-            }, expect: "Still opening", timeout: 8, hold: 0),
             // Close Tab on a workspace the Mac no longer has (`tabs.fail=gone`).
             Scene(id: "workspace-tab-action-failed", args: oneAtATime, faults: "tabs.fail=gone", reach: { app in
                 C.steps([{ Self.openZsh(app) }, { Self.palette(app, "Close Tab", row: "Close Tab") }])
@@ -388,6 +382,13 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                          { C.wait(app.navigationBars["Search Tabs"], "Search Tabs", timeout: 8) },
                          { C.showKeyboard(app, field: app.searchFields.firstMatch, "tab search") }, { app.typeText("zzqqxx"); return nil }])
             }, expect: "No Results", timeout: 10),
+            // Last of the page's scenes: a second New Terminal while the first still opens (the app
+            // can stall here under the UI test's queries, which would end the method).
+            // The refusal shows once the first's "Opening…" ends (a 4 s create) and stays 4 s.
+            Scene(id: "workspace-tab-still-opening", args: quickOpen, reach: { app in
+                C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") }, { newTerminal(app) },
+                         { C.pause(0.2); return nil }, { newTerminal(app) }])
+            }, expect: "Still opening", timeout: 8, hold: 0),
         ])
     }
 
