@@ -53,7 +53,7 @@ enum WorkspacesIndicatorMode: String, CaseIterable {
 /// points stays when a page comes or goes, but for what the rows of that page differ from
 /// `row` by. The system's drag of the indicator goes by the length the list had when the
 /// finger took it, so a length that changed under it by a share of every row not held (the
-/// mean taken again with each page) put the end of the track off the list's end. What the
+/// mean taken again with each page) left the list where the finger had not put it. What the
 /// rows held differ from `row` by moves the indicator at a page's turn by at most their share
 /// of all the rows times that difference (a page of 100 rows a point off the measure, in
 /// 10,000 rows of 61 pt: a tenth of a point of the track).

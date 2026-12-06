@@ -615,7 +615,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             guard let self else { return }
             // After every pass: the content's length is the layout's then (an apply, a row sized).
             self.askForPages()
-            self.restWithinEnd()
             self.proxy.sync()
             self.measureRoomSoon()
             guard self.isLiveStructure, self.liveCompensation == .screenSpace else { return }
@@ -1848,13 +1847,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         var travel = coastTravel()
         let carried = max(-Self.speedReach * screen, min(Self.speedReach * screen, speed * Self.speedLead))
         if abs(carried) > abs(travel) { travel = carried }
-        // `length`: past an end the list is on its way back to it (the system's bounce), not to
-        // where that speed would carry it. (A finger let go of the scroll indicator past the end
-        // of its track: the way back read as a coast of 7,400 pt, and four pages before the last
-        // came in a tenth of a second, 2026-12-06.)
-        if indicatorMode == .length, collectionView.contentOffset.y < lowest - 0.5 || collectionView.contentOffset.y > highest + 0.5 {
-            travel = 0
-        }
         // The screen now and where the coast leaves it: the nearest and the furthest it reaches.
         let top = collectionView.contentOffset.y + min(0, travel)
         let bottom = collectionView.contentOffset.y + screen + max(0, travel)
@@ -2006,9 +1998,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // each page it moved by a fraction of a point wherever rows differ in height (a large
         // text size, titles among the rows), and the list's length by that for every row not
         // held: 8,000 pt a page of 10,000 rows at a large text size. The system's drag of the
-        // indicator goes by the length the list had when it began: there a finger short of the
-        // end of the track had the list past its last row, and the list went 400 rows back when
-        // the finger let go (2026-12-06).
+        // indicator goes by the length the list had when it began. With the length changing
+        // under it, the list went 400 rows back when the finger let go at the end of the track
+        // (a large text size; 340 rows on the busiest bench at the standard one; 2026-12-06).
         let basis = RowMeasureBasis(size: heights.textSize, width: collectionView.bounds.width)
         if basis != measuredOn {
             length.forget()
@@ -2226,29 +2218,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         heightsTimer?.invalidate()
         heightsTimer = nil
     }
-
-    /// `length`: at rest the list is never past its end. Its length follows the rows it holds (a
-    /// row that sizes itself on screen, heights given at rest), so a list left at its end can be
-    /// past it a moment later (a finger that let go of the scroll indicator at the end of its
-    /// track at a large text size: the list rested 5 pt past its last row, its indicator
-    /// shortened as it is in a pull past the end, 2026-12-06). The system brings a list back
-    /// from past its end only as a finger lifts. Not under a finger or a coast: there the
-    /// system's own pull past the end, and its way back, stay.
-    private func restWithinEnd() {
-        guard indicatorMode == .length, !applyingRows, !filling, let collectionView, collectionView.window != nil,
-              !fingerMoves(collectionView) else { return }
-        let lowest = -collectionView.adjustedContentInset.top
-        let highest = max(lowest, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
-        guard collectionView.contentOffset.y > highest + 0.5 else { return }
-        collectionView.contentOffset.y = highest
-        pastEndCount += 1
-        #if DEBUG
-        ListApplyProbe.shared.count("ws.room.pastEnd")
-        #endif
-    }
-
-    /// Times the list was found at rest past its end and brought back (`restWithinEnd`; tests, the bench).
-    private(set) var pastEndCount = 0
 
     /// `length`: after other pages came with none of the rows on screen among them (Reveal in
     /// List, pages the owner chose), the list is as far into the rows held as it was, which is
@@ -2486,7 +2455,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             + " room=\(f(length.laidOut.before)),\(f(length.laidOut.after)) row=\(f(length.row))"
             + " told=\(roomToldCount) sized=\(presizedCount) fills=\(pageFillCount) jumps=\(pageJumpCount) misses=\(pageFillMissCount)"
             + " fillms=\(Int(fillMs.all)),\(Int(fillMs.model)),\(Int(fillMs.apply)),\(Int(fillMs.presize)),\(Int(fillMs.settle))"
-            + " waiting=\(heightsWaiting.count) same=\(sameModelCount) pastend=\(pastEndCount)"
+            + " waiting=\(heightsWaiting.count) same=\(sameModelCount)"
     }
     #endif
 
@@ -2849,7 +2818,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         coast = nil
         applyDeferredOrder(ended: true)
-        restWithinEnd()
     }
 
     /// The finger lifts with a speed: the list knows now how far it will coast, and prepares the
@@ -2860,7 +2828,23 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             coast = nil
             return
         }
-        coast = (velocity.y, coastClock(), scrollView.decelerationRate.rawValue)
+        var speed = velocity.y
+        let rate = scrollView.decelerationRate.rawValue
+        if indicatorMode == .length, rate > 0, rate < 1 {
+            // The list is as long as all its rows, so where the system says this coast ends is
+            // where it ends: never further than that. (A finger that lets go of the scroll
+            // indicator leaves a speed that reads as a coast of 7,400 pt; the list goes a few
+            // rows, or back to its end. The pages of a coast that does not come were four
+            // applies in a tenth of a second, 2026-12-06.)
+            let read = speed * rate / (1 - rate)
+            let real = targetContentOffset.pointee.y - scrollView.contentOffset.y
+            if abs(real) < abs(read) { speed *= max(0, real / read) }
+        }
+        guard speed != 0 else {
+            coast = nil
+            return
+        }
+        coast = (speed, coastClock(), rate)
         askForPages()
     }
 
@@ -2868,7 +2852,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         if !decelerate {
             coast = nil
             applyDeferredOrder(ended: true)
-            restWithinEnd()
         }
     }
 
