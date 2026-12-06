@@ -158,6 +158,10 @@ path = "tests/test_ios_only_files_stay_guarded.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_pair_mac_dd.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_placeholder_bounds.py"
 lane = "linux-guard"
 

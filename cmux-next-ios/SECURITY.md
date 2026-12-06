@@ -72,6 +72,30 @@ A new phone-only limit needs the owner's decision recorded in this file and a re
 allowlist of `tests/test_no_phone_only_refusals.py`, which fails on any phone-only refusal it does
 not list.
 
+## A paired phone has the Mac app's own powers (2026-12-05)
+
+Aziz, with Lawrence and Leo, 2026-12-05: a paired iPhone must not be restricted beyond the
+Mac's initial pairing approval. Pairing (the `auth` service below: the person allows the
+phone on the Mac, or the Mac's own dev auto-approve for its own tag) is the phone's only gate.
+This supersedes every "a phone may not" rule further down that the Mac app's own pane may do;
+where a section below says otherwise, this section wins.
+
+- **acpmux:** a phone's own credential (`Role::Phone`) is served as the Mac app's own pane
+  (`Origin::LocalApp` with `ConnAuth::Device`, `server/pairing.rs` `origin_of`), not as a Web
+  client. So no Web folder roots (any folder of the Mac, home included), no forced asking modes
+  or asking policy (auto and bypass modes, as on the Mac), lasting grants ("Always allow",
+  "switch to auto mode"), `acp.trust.set`, opencode and the codex-acp adapter, and every chat
+  setting the Mac's pane can set. The phone's prompt through the local relay
+  (`via: cloud-mobile`) is held to the same rules as the Mac's own.
+- **The phone app** offers what the Mac offers (#75554, "an approved phone hides, filters and
+  refuses nothing on its own").
+- **What stays the Mac app's own limit:** what the app's pane itself cannot send (MCP servers,
+  spawn env and routes in `session/new`, token rotation, peer add and remove, the GitHub broker)
+  stays unix-socket only, for the phone as for the app. The person's per-chat phone visibility
+  (Settings > Mobile, `SessionExposure`) is their own choice and stays.
+- **Taking it back:** removing the phone on the Mac (Settings > Mobile > Remove) revokes its
+  credential, as before.
+
 ## Who the peer is
 
 - **Admission.** A link starts only from a dial whose `fromUserId` is the Mac's
@@ -1085,6 +1109,14 @@ every folder above it are dropped, and paths are canonicalized (symlinks,
   turn off or the account signs out, reconnecting once to deliver it
   (`MobileHostApproverSync.rootsClearPending`); the list is memory only and goes with
   acpmux.
+- **What stayed refused until 2026-12-05** (lifted by "A paired phone has the Mac app's own
+  powers" at the top): the phone sent no `cwd` to the daemon, no
+  command, argv, env, mode or permission policy other than `ask`; opencode and the
+  codex-acp adapter were refused families (`web_modes.rs`; Codex on the app-server
+  bridge starts in its asking mode, round 2); MCP servers stay empty. On a Mac
+  older than the app tab start, the phone's own guard says why before it asks: a
+  workspace whose folder is the home folder (or above) gets "Agent chats start in
+  a project folder" instead of acpmux's refusal (`LiveWorkspaceCreationBackend.isHomeOrAbove`).
 - **New Agent Chat in any folder (2026-12-05):** on a Mac with the app tab start
   (`agent-session-start-app-tab-v1`) the phone refuses no folder. It makes the
   workspace and its unbound chat tab, and the chat's first send names the folder
@@ -1529,6 +1561,9 @@ shell. A folder that the line editor could act on is never typed
 CmuxMobileWorkspaces `duplicateWorkspace`.
 
 ### `acpmux`: opencode from a phone
+
+Superseded 2026-12-05 for a paired phone: it is served as the Mac's own pane, which starts
+opencode (see the top of this file). The analysis below still holds for a Web client.
 
 opencode v1.19.0 cannot be forced to ask from outside. Its own config sources (global, org,
 managed, MDM, agent files) merge after anything a launcher sets, or are appended after it,
