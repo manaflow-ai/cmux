@@ -21,7 +21,8 @@ A run is cancelled only when every rule holds (verdict()):
   - a lane branch (not master/release*/nightly*/gh-pages), event push, pull_request or workflow_run:
       superseded:  the branch tip is another commit,
       branch-gone: the branch no longer exists;
-  - main or feat-cmux-next, event push only, not a workflow that publishes per commit (BASE_KEEP_PATHS) or
+  - main or feat-cmux-next, event push only, not a workflow that publishes per commit (BASE_KEEP_PATHS),
+    coalesces its own pushes in one concurrency group (BASE_SELF_COALESCING_PATHS) or
     answers every push since its last success (BASE_RANGE_PATHS):
       superseded-base: the branch tip is another commit. The tip's own run is never touched, so the newest head is
       always tested. What a skipped commit loses: its own run of that workflow. Workflows that diff a push against
@@ -76,6 +77,15 @@ BASE_BRANCHES = frozenset({"main", "feat-cmux-next"})
 # cmux-tui artifacts uploads each feat-cmux-next commit's daemon and acpmux as immutable objects (hot-apply and the
 # nightly train read them by commit).
 BASE_KEEP_PATHS = frozenset({".github/workflows/cmux-tui-artifacts.yml"})
+# Base push workflows that already coalesce their own pushes: backend.yml's feat-cmux-next push runs share one
+# concurrency group (one running, the newest pending, an older pending one replaced by GitHub with no job made), so
+# the sweep saves no runner minutes there and only starves it. Its first jobs wait for a cmux-linux runner; when that
+# wait (about 9 min on 2026-12-06) is longer than the gap between pushes, every run was shed before it finished: no
+# backend push run finished from 2026-12-05T16:49Z to 03:00Z the next day (runs 47588352679 to 47598225414, each
+# cancelled by a sweep), production two days behind, and each shed run's cancelled deploy-staging job read as a red
+# staging deploy in the production promote's soak window. This sweep runs from main, so the rule lives here too
+# (feat-cmux-next: cmux#75374).
+BASE_SELF_COALESCING_PATHS = frozenset({".github/workflows/backend.yml"})
 # Base push workflows whose run answers every push since their last success, not one commit, so a newer push does
 # not replace it: cmux-next base autofix repairs all of that range and regenerates the settings and action exports at
 # the newest tip, and every other run of it defers its Mac exports to one carrier run. On 2026-11-24 the carrier's
@@ -152,6 +162,8 @@ def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
         return "keep:protected-workflow"
     if base and run.get("path") in BASE_KEEP_PATHS:
         return "keep:publishes-per-commit"
+    if base and run.get("path") in BASE_SELF_COALESCING_PATHS:
+        return "keep:coalesces-its-own-pushes"
     if base and run.get("path") in BASE_RANGE_PATHS:
         return "keep:answers-every-push-since"
     tip = tips.get(branch)
