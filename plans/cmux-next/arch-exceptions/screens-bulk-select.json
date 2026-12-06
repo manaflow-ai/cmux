@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-05",
+  "row": "app_lines",
+  "allow": 84,
+  "why": "Screen bar Cmd/Shift-click multi-select (Lawrence 2026-12-05). The screen actions' handlers (ScreenHandlers, ScreenAppearanceHandlers, ScreenGroupHandlers), ScreenCommands, ScreenTargets and the screen bar's intent handler and menu live in CmuxNextApp (the destination map's Handlers row: split by domain later against a <Domain>ActionHost), and each must now act on the bar's selection through AppActionContext. Pure parts moved out of the App: the reorder planner (TabSelectionMove.steps, CmuxNextTabs), the per-item effect (ActionRegistry.effect(on:), CmuxNextActions), the selection menu walker and action lists (NSMenu.namingSelection, screenSelectionActions, CmuxNextActions); the opt-out flag and its test were deleted. The first push was +112 App lines.",
+  "author": "claude opus 5.5 (Chief subagent a1493, screens bulk select)",
+  "owner": "a1493 / Handlers domain split",
+  "receipt": "Review (independent claude opus reviewer, 3 rounds): SHIP at e8ad8cd3877d2f4d0e3af2dfcdc7306b607b2360",
+  "expiry": "2027-01-05"
+}
