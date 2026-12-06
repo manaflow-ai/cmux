@@ -90,8 +90,10 @@ RESCUE_REPEAT = dt.timedelta(minutes=210)
 # dispatch for one of their runs would cancel that watch (perhaps between its cancel and its re-run, leaving a nightly
 # cancelled), so the alert never starts one for them. cmux-next.yml is listed there for `completed` only, whose group
 # has its own suffix. A test keeps this equal to the workflow's SOURCE_WORKFLOW_PATHS less cmux-next.yml.
-REQUEST_WATCHED_PATHS = frozenset({".github/workflows/ios-screenshots.yml", ".github/workflows/nightly.yml",
-                                   ".github/workflows/cmux-next-dev-daily.yml"})
+REQUEST_WATCHED_PATHS = frozenset({".github/workflows/ios-screenshots.yml", ".github/workflows/cmux-next-dev-daily.yml"})
+# Sources the rescue workflow's sweeper watches instead (nightly.yml since #49606: owned_pool_rescue.GitHub.nightly_runs());
+# the sweeper already rescues them, so the alert starts no second watch for them either.
+SWEEPER_WATCHED_PATHS = frozenset({".github/workflows/nightly.yml"})
 RESCUE_RUNS_PER_SWEEP = 6
 RESCUE_WORKFLOW = "ci-owned-pool-rescue.yml"
 # The runs whose rescue this alert started, and when, in the issue body: <!-- starved-rescue: RUN@ISO ... -->.
@@ -238,7 +240,7 @@ def starved(runs: Sequence[Mapping[str, Any]], jobs_by_run: Mapping[int, Sequenc
         for job, at in sorted(ready, key=lambda entry: entry[1]):
             got = run_of(job)
             if (got and got[1] == 1 and list(got) not in rescuable and now - at >= RESCUE_AFTER
-                    and path_of.get(got[0]) not in REQUEST_WATCHED_PATHS):
+                    and path_of.get(got[0]) not in REQUEST_WATCHED_PATHS | SWEEPER_WATCHED_PATHS):
                 rescuable.append(list(got))
         found.append({"label": key, "oldest_queued_minutes": int(age.total_seconds() // 60), "queued": len(entries),
                       "job": str(oldest.get("name") or ""), "job_url": str(oldest.get("html_url") or ""),
@@ -267,7 +269,8 @@ def _carrier_state(row: Mapping[str, Any]) -> str:
     return "none"
 
 
-def carriers(label: str, gates: Mapping[str, Any] | None, now: dt.datetime) -> dict[str, Any]:
+def carriers(label: str, gates: Mapping[str, Any] | None, now: dt.datetime,
+             gates_error: str | None = None) -> dict[str, Any]:
     """What the label's carriers are doing, from the fleet gates' own reading (the snapshot's `gates`).
 
     GitHub lists a runner whose gate holds its listener off as offline, the same as a dead one, so the jobs alone
@@ -280,13 +283,20 @@ def carriers(label: str, gates: Mapping[str, Any] | None, now: dt.datetime) -> d
       none       the reading lists the label with no carrier at all
       unknown    no fresh reading, the label or a part of it is not in it, or its minis' probes failed (also down
                  carriers beside unreported ones)
+    `gates_error` is the sweep's reason it carries no reading (the snapshot's `gates_error`: none set, or the janitor
+    refused it), which the unknown says instead of a bare "no reading"; a stale one says its date and age.
     """
     reading = (gates or {}).get("labels") if isinstance(gates, Mapping) else None
     as_of = parse_time(str((gates or {}).get("as_of") or "")) if isinstance(gates, Mapping) else None
     if not isinstance(reading, Mapping) or as_of is None:
+        if gates_error:
+            return {"state": "unknown", "why": f"the janitor could not read the fleet gates: {str(gates_error)[:200]}"}
         return {"state": "unknown", "why": "no fleet gate reading (CI_FLEET_GATES) in this sweep"}
-    if (now - as_of).total_seconds() > CARRIER_READING_STALE_S:
-        return {"state": "unknown", "why": f"the fleet gate reading is from {as_of.strftime('%H:%M:%SZ')}, stale"}
+    age_s = (now - as_of).total_seconds()
+    if age_s > CARRIER_READING_STALE_S:
+        return {"state": "unknown", "why": f"the fleet gate reading is from {as_of.strftime('%Y-%m-%d %H:%M:%SZ')}, "
+                                           f"{format_minutes(int(age_s // 60))} old, stale "
+                                           "(the dashboard has not written CI_FLEET_GATES since)"}
     parts = [(part, reading.get(part)) for part in label.split("+")]
     if not any(isinstance(row, Mapping) for _, row in parts):
         return {"state": "unknown", "why": "the fleet gate reading does not list this label"}
@@ -520,7 +530,8 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     generated_at = str(snapshot.get("generated_at") or "")
     # The gate reading is judged against the sweep that wrote it (the snapshot is read seconds later, same job).
     now = parse_time(generated_at) or dt.datetime.now(dt.timezone.utc)
-    found = [{**entry, "carriers": carriers(str(entry["label"]), snapshot.get("gates"), now)}
+    found = [{**entry, "carriers": carriers(str(entry["label"]), snapshot.get("gates"), now,
+                                                  snapshot.get("gates_error"))}
              for entry in snapshot["starved"]]
     lines = ["", "### Starved runner labels", ""]
     for entry in found:
