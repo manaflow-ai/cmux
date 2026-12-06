@@ -32,6 +32,7 @@ enum Strings {
                defaultValue: "cmux is not connected to \(machine). It reconnects by itself; reload when the machine is back.", bundle: .localizedModule)
     }
 
+    // retry-prompt-ok: the link starts again only from a chat message the person sends, which reaches the agent.
     static func errorLinkDown(_ machine: String) -> String {
         String(localized: "remoteLocalhost.error.linkDown",
                defaultValue: "The link from this Mac to \(machine) stopped. Send a message in the chat to start it again, then reload.",

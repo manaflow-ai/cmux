@@ -368,7 +368,7 @@
     "mobile.transport.tailscale.footerUp": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to built-in on, a Mac that isn't on your tailnet is reached the built-in way instead."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Macs are reached at their tailnet addresses; each needs Tailscale running. With Fall back to built-in on, other Macs connect the built-in way."}},
         "de": {"stringUnit": {"state": "translated", "value": "Deine Macs werden über ihre Tailnet-Adressen erreicht. Tailscale muss auch auf jedem Mac laufen. Ist „Auf integrierte Verbindung ausweichen“ an, wird ein Mac, der nicht in deinem Tailnet ist, stattdessen über die integrierte Verbindung erreicht."}},
         "fr": {"stringUnit": {"state": "translated", "value": "Vos Mac sont joints à leurs adresses tailnet. Tailscale doit aussi être ouvert sur chaque Mac. Avec « Revenir à la connexion intégrée » activé, un Mac qui n’est pas sur votre tailnet est joint par la connexion intégrée."}},
         "ar": {"stringUnit": {"state": "translated", "value": "يتم الوصول إلى أجهزة Mac الخاصة بك عبر عناوين tailnet الخاصة بها. يجب أن يعمل Tailscale أيضًا على كل جهاز Mac. عند تشغيل «الرجوع إلى الاتصال المدمج»، يتم الوصول إلى جهاز Mac غير الموجود على tailnet الخاصة بك عبر الاتصال المدمج بدلاً من ذلك."}},

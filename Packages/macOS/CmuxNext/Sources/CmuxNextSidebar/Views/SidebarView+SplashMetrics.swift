@@ -7,6 +7,9 @@ public import Foundation
 /// window-local CSS coordinates (top-left origin, points) so Splash onboarding crossfades onto
 /// the real sidebar with 0.0 px drift across every density, text size, custom font, and width.
 private nonisolated struct SidebarSplashPayload: Encodable, Sendable {
+    /// The payload as JSON, nil when it does not encode.
+    func encoded() -> Data? { try? JSONEncoder().encode(self) }
+
     var dividerX: Double
     var sidebarWidth: Double
     var toggleCenterX: Double
@@ -197,6 +200,6 @@ extension SidebarView {
             titleFontSize: Double(font.pointSize),
             titleFontFamily: familyName
         )
-        return try? JSONEncoder().encode(payload)
+        return payload.encoded()
     }
 }

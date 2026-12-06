@@ -40,6 +40,7 @@ pass "$SRC/CmuxNextBrowser/UI/AddressField.swift" "the omnibar's field styles th
 pass "$SRC/CmuxNextPopups/BrowserPopupWindow.swift" "a window that shows the omnibar" \
   $'public final class BrowserPopupWindow: NSWindow {\n  let locationBar = OmnibarToolbarView(suggestionEngine: e)\n  let t = BrowserURLDisplay.displayText(for: url)\n}'
 pass "$SRC/CmuxNextApp/X.swift" "an unrelated name" 'final class AddressBookImporter {}'
+pass "$SRC/CmuxNextOnboarding/X.swift" "a coachmark that points at the omnibar" 'private final class OmnibarCoachmarkCardNSView: NSView {}'
 
 # The real tree is clean.
 python3 -I "$CHECK" "$ROOT_DIR" >/dev/null

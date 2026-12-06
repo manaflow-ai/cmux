@@ -82,8 +82,9 @@ RETRY_WORDS = re.compile(
     r"(?i)\btry(?:ing)? (?:it |that |this )?again\b"
     # retry, reload and reconnect as something the person is told to do: a label's first word, or after a stop,
     # "then", "or", "and", "to" or "please" ("Retry", "Reload Page", "then retry the reset"); not a noun in a
-    # setting's name ("hook retry max_attempts") or a log's ("reconnect checkpoint").
-    r"|(?:^|[.;:!?\u2014(]\s*|\b(?:then|or|and|to|please)\s+)(?:re-?try|reload|reconnect)\b"
+    # setting's name ("hook retry max_attempts") or a log's ("reconnect checkpoint"), nor a hyphenated command's
+    # name ("(reload-build with release and publish)").
+    r"|(?:^|[.;:!?\u2014(]\s*|\b(?:then|or|and|to|please)\s+)(?:re-?try|reload|reconnect)\b(?!-)"
 )
 # Progress notices, diagnostic labels and configuration names use the same words. Remove only
 # the descriptive phrase so that another sentence can still ask the person to retry.

@@ -47,7 +47,7 @@ public struct ListStatusRow: View {
         // A section header would set it in capitals.
         .textCase(nil)
         .accessibilityElement(children: .combine)
-        .animation(.easeInOut(duration: 0.2), value: state)
+        .animation(.easeInOut(duration: 0.2).unlessReduceMotion, value: state)
     }
 }
 #endif

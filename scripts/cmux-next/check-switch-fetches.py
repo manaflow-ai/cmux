@@ -37,6 +37,11 @@ ACPMUX = "webviews/src/agent-session/acpmux"
 # (file, event): why this file listens. Each is a review decision; the exit plan is in
 # shared-projections.md section 6.
 ALLOWED_LISTENERS = {
+    (f"{ACPMUX}/cloudV2SetupWatch.ts", "focus"): "lives only while a refused start's Set up Cloud card "
+    "shows: the window's focus back (Settings or the Connect dialog closed) is when a connection was added; "
+    "the watch ends with the card, so a switch away and back with no card reads nothing",
+    (f"{ACPMUX}/cloudV2SetupWatch.ts", "visibilitychange"): "lives only while the Set up Cloud card "
+    "shows; the page shown again asks once whether the connection it waits for came",
     (f"{ACPMUX}/autoRetry.ts", "visibilitychange"): "asks again, as the page shows, only a read that is "
     "failing now (its retry was held while hidden); a switch away and back with nothing failing reads "
     "nothing (Leo, 2026-11-22: \"vacuous decisions like that should be just done\")",

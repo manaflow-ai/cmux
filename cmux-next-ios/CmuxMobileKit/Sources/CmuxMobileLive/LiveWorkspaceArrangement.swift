@@ -190,9 +190,19 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
         if anchor.isPinned {
             // T45 (Aziz: "Everything should be allowed by default."): a phone orders the Pinned
             // section as the Mac's sidebar does.
-            guard let arrangement = sync.arrangement, let registry = sync.tree?.registryID,
-                  let move = Self.pinMove(workspace, next: anchor, after: after, in: arrangement, registryID: registry) else {
-                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
+            let pinMove = { [sync] () -> (operation: String, params: [String: Any])? in
+                guard let arrangement = sync.arrangement, let registry = sync.tree?.registryID else { return nil }
+                return Self.pinMove(workspace, next: anchor, after: after, in: arrangement, registryID: registry)
+            }
+            var found = pinMove()
+            if found == nil {
+                // The phone's copy of the Mac's pins is behind (a pin made on the Mac a moment ago): read it once more.
+                sync.invalidateArrangement()
+                _ = try? await sync.listNow()
+                found = pinMove()
+            }
+            guard let move = found else {
+                throw WorkspaceCreationError("The Mac doesn't list this workspace's place.", isForPerson: true)
             }
             try await resource(client, move.operation, move.params, key: "cmux-next-ios-pin-move")
         } else if let arrangement = sync.arrangement, arrangement.rows != nil, let registry = sync.tree?.registryID {

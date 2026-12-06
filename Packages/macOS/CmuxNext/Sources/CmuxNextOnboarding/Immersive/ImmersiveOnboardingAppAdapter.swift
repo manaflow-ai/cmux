@@ -135,6 +135,11 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject {
 /// Exact `1.00x` window-local CSS geometry of the real macOS sidebar + titlebar toolbar band
 /// captured from the live `NSWindow` so Splash's intro sidebar aligns at 0.0 px across densities.
 public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
+    /// The metrics the sidebar encoded (`splashSidebarMetricsData`), nil when they do not decode.
+    public static func decoded(_ data: Data) -> SplashSidebarMetrics? {
+        try? JSONDecoder().decode(SplashSidebarMetrics.self, from: data)
+    }
+
     public var dividerX: Double
     public var sidebarWidth: Double
     public var toggleCenterX: Double

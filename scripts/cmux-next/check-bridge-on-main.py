@@ -311,12 +311,17 @@ def _innermost(decls: list[Decl], offset: int) -> Decl | None:
 # A call (`name(`, `name {` a trailing closure) or a subscripted read (`name[`, a computed dictionary such as
 # `chiefFaces[chief]`). A bare member read (`.isChief`) is not followed: most are stored properties.
 TOKEN = re.compile(r"(?<![\w])\.?(?P<c>[A-Za-z_]\w*)(?=\(|\[|\s+\{)")
+# An enum case pattern (`case .recipient(let item):`, `if case .contact(let c) = x`) binds a payload; it calls
+# nothing. Followed as a call it reached any function of the case's name (`recipient(for:)` -> `contact` -> a rule).
+CASE_PATTERN = re.compile(r"\bcase\s+(?:let\s+|var\s+)?$")
 
 
 def tokens(s: Source) -> tuple[list[int], list[str]]:
     """Offsets and names of every call (`name(`, `name[`, `name {`) and member read (`.name`) in S, in order."""
     offsets, names = [], []
     for m in TOKEN.finditer(s.masked):
+        if m.group(0).startswith(".") and CASE_PATTERN.search(s.masked, max(0, m.start() - 16), m.start()):
+            continue
         offsets.append(m.start())
         names.append(m.group("c"))
     return offsets, names

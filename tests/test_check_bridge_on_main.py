@@ -168,6 +168,26 @@ class BridgeOnMainTests(unittest.TestCase):
         self.assertNotIn("Hosts.swift", found)
         self.assertIn(check.ROW_RULE, found["Session.swift"])  # a qualified call still reaches Cloud's
 
+    def test_an_enum_case_pattern_is_not_a_call(self):
+        """HomeRecipientSuggestionsView's cell switches on `case .recipient(let item):`: a pattern, not a call of
+        `recipient(for:)`, which reaches a Rust rule."""
+        actions = """enum Actions {
+    static func recipient(for text: String) -> Int { welcomeRule("home.recipient", text, fallback: 0) }
+}
+"""
+        view = """final class Suggestions {
+    func cellFor(_ row: Row) -> Int {
+        switch row {
+        case .recipient(let item): return item
+        case let .other(value): return value
+        }
+    }
+    func rowFor(_ row: Row) -> Int { if case .recipient(let item) = row { return item }; return Actions.recipient(for: "") }
+}
+"""
+        found = run({"WelcomeRule.swift": RULE, "Actions.swift": actions, "View.swift": view})
+        self.assertEqual([line for line, _ in found["View.swift"][check.ROW_RULE]], [8])  # the real call only
+
     def test_subscripted_file_root_is_not_the_whole_file(self):
         services = SERVICES.replace("settings?.fileRoot)", 'settings?.fileRoot["home"])')
         found = run({"WelcomeRule.swift": RULE, "ChiefMascotPicks.swift": PICKS_BEFORE, "AppServices.swift": services})

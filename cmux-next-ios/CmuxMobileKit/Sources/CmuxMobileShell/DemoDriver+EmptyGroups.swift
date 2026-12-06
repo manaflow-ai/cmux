@@ -1,4 +1,5 @@
 #if os(iOS) && DEBUG
+import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
 
@@ -32,7 +33,7 @@ extension DemoDriver {
     private func toggleGroupFold(_ groupID: String, on macID: String) {
         let creator = shell.creator
         guard let group = creator.foldableGroups(on: macID).first(where: { $0.id == groupID }) else { return }
-        withAnimation(.smooth) { creator.setGroupCollapsed(group, on: macID, !group.isCollapsed) }
+        withAnimation(.smooth.unlessReduceMotion) { creator.setGroupCollapsed(group, on: macID, !group.isCollapsed) }
     }
 }
 #endif

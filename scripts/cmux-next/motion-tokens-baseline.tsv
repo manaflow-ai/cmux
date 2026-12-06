@@ -1,5 +1,5 @@
 # check-motion-tokens.py baseline: kind<TAB>path<TAB>count (it only shrinks: --update-baseline)
-colour	Packages/macOS/CmuxNext/Sources/CmuxNextAgentCursor/AgentCursorLayer.swift	13
+colour	Packages/macOS/CmuxNext/Sources/CmuxNextAgentCursor/AgentCursorLayer.swift	1
 colour	Packages/macOS/CmuxNext/Sources/CmuxNextAgentCursor/AgentCursorStack.swift	2
 colour	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneReplyImages.swift	1
 colour	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Focus/DebugPaletteCapture.swift	1
@@ -76,5 +76,5 @@ duration	webviews/src/agent-session/acpmux/composerAttachments.css	2
 duration	webviews/src/agent-session/acpmux/conversation/conversation.css	2
 duration	webviews/src/agent-session/acpmux/dictation.css	1
 duration	webviews/src/pages/changelog/updateSurfaces.css	1
-duration	webviews/src/pages/markdown/styles.css	2
+duration	webviews/src/pages/markdown/styles.css	1
 duration	webviews/src/ui/wave.css	1
