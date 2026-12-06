@@ -56,6 +56,8 @@
           "scripts/ci/db-expand-contract-baseline.tsv",
           "scripts/ci/settings_catalog_keys.py",
         "scripts/ci/check_huge_files.py",
+        "scripts/ci/default_render_guard.py",
+        "scripts/ci/defaults_guard.py",
           "scripts/ci/check_test_struct_literals.py",
           "scripts/ci/access_levels.py",
           "scripts/cmux-next/reexport-visibility.py",
