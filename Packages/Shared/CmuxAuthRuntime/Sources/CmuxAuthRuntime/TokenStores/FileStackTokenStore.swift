@@ -43,13 +43,21 @@ public actor FileStackTokenStore: StackAuthTokenStoreProtocol {
     public func setTokens(accessToken: String?, refreshToken: String?) async {
         log.log("file.setTokens: hasAccess=\(accessToken?.isEmpty == false) hasRefresh=\(refreshToken?.isEmpty == false)")
         var snapshot = loadIfNeeded()
+        if snapshot.refreshToken != nil, refreshToken?.isEmpty != false {
+            log.notice("auth.tokens.clear store=file op=setTokens hadRefresh=true")
+        }
         snapshot.accessToken = (accessToken?.isEmpty == false) ? accessToken : nil
         snapshot.refreshToken = (refreshToken?.isEmpty == false) ? refreshToken : nil
         write(snapshot)
     }
 
     public func clearTokens() async {
-        log.log("clearTokens called")
+        let stored = loadIfNeeded()
+        if stored.refreshToken != nil || stored.accessToken != nil {
+            log.notice("auth.tokens.clear store=file op=clearTokens hadRefresh=\(stored.refreshToken != nil)")
+        } else {
+            log.log("clearTokens called")
+        }
         write(Snapshot(accessToken: nil, refreshToken: nil))
     }
 
@@ -64,7 +72,7 @@ public actor FileStackTokenStore: StackAuthTokenStoreProtocol {
             log.log("file.clearTokensIfCurrent: skipped stale clear")
             return false
         }
-        log.log("file.clearTokensIfCurrent: cleared matching tokens")
+        log.notice("auth.tokens.clear store=file op=clearTokensIfCurrent hadRefresh=\(stored.refreshToken != nil)")
         write(Snapshot(accessToken: nil, refreshToken: nil))
         return true
     }
@@ -83,9 +91,9 @@ public actor FileStackTokenStore: StackAuthTokenStoreProtocol {
         let matches = current == compareRefreshToken
         log.log("file.compareAndSet: matches=\(matches) hasNewRefresh=\(newRefreshToken?.isEmpty == false) hasNewAccess=\(newAccessToken?.isEmpty == false) \(AccessTokenLifetime.logFields(newAccessToken))")
         guard matches else { return }
-        if newRefreshToken == nil && newAccessToken == nil {
-            log.log("file.compareAndSet: refresh failed with a definitive rejection; cleared the stored session")
-        }
+        // A double-nil replacement is a clear; setTokens logs it at notice
+        // level, and the caller (SDK rejection observer or coordinator) logs
+        // its cause.
         await setTokens(accessToken: newAccessToken, refreshToken: newRefreshToken)
     }
 

@@ -90,7 +90,8 @@ actor TokenRefreshCoordinator {
             await attempt.store.compareAndSet(compareRefreshToken: attempt.refreshToken,
                 newRefreshToken: attempt.refreshToken, newAccessToken: access)
             result = TokenPair(refreshToken: attempt.refreshToken, accessToken: access)
-        case .definitivelyRejected:
+        case .definitivelyRejected(let rejection):
+            StackAuthRefreshRejectionReporting.observer?.stackAuthRefreshTokenRejected(rejection)
             await attempt.store.compareAndSet(compareRefreshToken: attempt.refreshToken,
                 newRefreshToken: nil, newAccessToken: nil)
             result = TokenPair(refreshToken: nil, accessToken: nil)
