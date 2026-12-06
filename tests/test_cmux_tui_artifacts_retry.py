@@ -49,6 +49,20 @@ class RetryPolicyTests(unittest.TestCase):
         decision = retry.decide(run(), tree_jobs(job(1, "success"), job(2, "failure")), {2: []})
         self.assertEqual(decision.action, "rerun-failed-jobs")
 
+    def test_completed_warm_compile_red_is_not_retried(self):
+        stopper = {
+            **job(2, "failure"),
+            "name": "stop the Linux legs: the commit does not compile",
+            "steps": [{"name": "Say why the Linux legs stopped", "conclusion": "failure"}],
+        }
+        cancelled_build = {**job(3, "cancelled"), "name": "build-linux / build x86_64-unknown-linux-musl"}
+        decision = retry.decide(run(), tree_jobs(stopper, cancelled_build), {})
+        self.assertEqual(decision.action, "skip")
+        self.assertIn("warm compile", decision.reason)
+        runner_failure = {**stopper, "steps": [{"name": "Set up runner", "conclusion": "failure"}]}
+        self.assertEqual(retry.decide(run(), tree_jobs(runner_failure, cancelled_build), {}).action,
+                         "rerun-failed-jobs")
+
     def test_immutable_conflict_is_never_retried(self):
         annotations = {2: [{"title": "immutable-r2-conflict", "message": "manifest.json differs"}]}
         decision = retry.decide(run(), tree_jobs(job(2, "failure"), job(3, "failure")), {**annotations, 3: []})
