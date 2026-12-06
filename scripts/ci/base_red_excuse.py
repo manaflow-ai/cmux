@@ -791,6 +791,10 @@ class GitHub(_evidence.GitHub):
             return None
         return run if isinstance(run, int) else None
 
+    def rerun(self, repo: str, run_id: int) -> None:
+        """Rerun RUN_ID's failed and cancelled jobs (no_dispatch_fallback). Refused when this host's gh may not."""
+        self.run(["api", "-X", "POST", f"repos/{repo}/actions/runs/{int(run_id)}/rerun-failed-jobs"])
+
     @once_per_judgement("artifact", lambda self, repo, artifact, member: (repo, int(artifact), member))
     def artifact_file(self, repo: str, artifact: int, member: str) -> str | None:
         """MEMBER's text in Actions ARTIFACT's zip, or None when the zip has no such file.
@@ -10144,6 +10148,40 @@ def base_caller(repo: str, base: str, run: dict, name: str, github=None) -> tupl
     return called_push_check(repo, base, file, name, github)
 
 
+# GitHub refuses a dispatch of a workflow with no workflow_dispatch trigger: HTTP 422 "Workflow does not have
+# 'workflow_dispatch' trigger". That is no read that never happened, and no retry starts one: `gh` failing made it an
+# Unread, rate_limit_aware raised it as UnreadRead past base_dispatch's `except Refused`, the judgement exited 3, and
+# land-judge refused cmuxterm-hq#49884 at 5810728e "quota: not judged, retry after ..." (2026-12-06) on every pass,
+# over skills-tests.yml (stale=True dispatches any repo's workflow). base_dispatch answers it from the base's own runs
+# instead (no_dispatch_fallback): the judgement's refusal stands, naming what gives the newer verdict.
+NO_DISPATCH_TRIGGER = re.compile(r"does not have 'workflow_dispatch' trigger", re.I)
+# A completed base run with no verdict that a rerun can give one: rerun once (its first attempt only), never looped.
+RERUN_CONCLUSIONS = frozenset({"cancelled", "failure", "timed_out"})
+
+
+def no_dispatch_fallback(repo: str, base: str, file: str, runs: list[dict], github) -> str:
+    """What gives BASE a newer verdict for FILE, a workflow GitHub will not dispatch (NO_DISPATCH_TRIGGER), from its
+    newest base run (RUNS, newest first): waited on while it runs; rerun once (failed and cancelled jobs) when its first
+    attempt ended RERUN_CONCLUSIONS; else the next base run of it."""
+    note = f"{file} has no workflow_dispatch trigger, so no {base} dispatch of it can start"
+    newest = runs[0] if runs else None
+    if not isinstance(newest, dict) or newest.get("id") is None:
+        return f"{note}; the next {base} run of it gives the verdict"
+    if newest.get("status") != "completed":
+        return f"{note}; its newest {base} run {newest['id']} is {newest.get('status')}; re-check once it completes"
+    conclusion = newest.get("conclusion")
+    attempt = newest.get("run_attempt")
+    if conclusion in RERUN_CONCLUSIONS and (not isinstance(attempt, int) or attempt < 2) and hasattr(github, "rerun"):
+        try:
+            github.rerun(repo, newest["id"])
+        except (Refused, *unread_classes(), *broker_refused_classes()) as why:
+            return (f"{note}; its newest {base} run {newest['id']} ({conclusion}) could not be rerun from this host "
+                    f"({str(why)[:200]}); the next {base} run of it gives the verdict")
+        return f"{note}; reran its newest {base} run {newest['id']} ({conclusion}); re-check once it completes"
+    return (f"{note}; its newest {base} run {newest['id']} ({conclusion}) is the latest verdict there; the next "
+            f"{base} run of it gives a newer one")
+
+
 def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now: datetime | None = None,
                   stale: bool = False) -> str | None:
     """For RUN's workflow in BASE_DISPATCH: the state of its base dispatch, starting one when none is running and
@@ -10168,8 +10206,14 @@ def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now
     try:
         started_run = github.dispatch(repo, file, base)
     except Refused as why:
+        if NO_DISPATCH_TRIGGER.search(str(why)):
+            return no_dispatch_fallback(repo, base, file, runs, github)
         return (f"no {base} dispatch of {file} could start from this host ({str(why)[:200]}); a check from a host "
                 "whose gh may dispatch starts it")
+    except unread_classes() as why:  # rate_limit_aware's UnreadRead: a failed `gh`
+        if NO_DISPATCH_TRIGGER.search(str(why)):
+            return no_dispatch_fallback(repo, base, file, runs, github)
+        raise
     named = f" run {started_run}" if started_run is not None else ""
     return f"dispatched {file}{named} on the {base} tip for a base verdict; re-check once it completes"
 

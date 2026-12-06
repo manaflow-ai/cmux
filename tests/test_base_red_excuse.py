@@ -5186,6 +5186,69 @@ class BaseDispatchForPullRequestOnlyWorkflows(unittest.TestCase):
             self.assertIn("workflow_dispatch", triggers, file)
 
 
+class BaseDispatchOfAWorkflowWithoutTheTrigger(unittest.TestCase):
+    """cmuxterm-hq#49884 at 5810728e (2026-12-06): a stale base verdict dispatched skills-tests.yml, which had no
+    workflow_dispatch trigger; GitHub's 422 came back as UnreadRead, the judgement exited 3 and land-judge refused it
+    "quota: not judged" on every pass. Now the base's newest run is waited on, rerun once, or named."""
+    HQ = "manaflow-ai/cmuxterm-hq"
+    RUN = {"path": ".github/workflows/skills-tests.yml"}
+    SAID = ("GitHub evidence request failed: gh api -X POST repos/manaflow-ai/cmuxterm-hq/actions/workflows/"
+            "skills-tests.yml/dispatches ref=main return_run_details=true: gh: Workflow does not have "
+            "'workflow_dispatch' trigger (HTTP 422)")
+
+    class Hub:
+        def __init__(self, raised, rerun_raises=None):
+            self.raised, self.rerun_raises, self.reruns = raised, rerun_raises, []
+
+        def dispatch(self, repo, workflow, ref):
+            raise self.raised
+
+        def rerun(self, repo, run_id):
+            if self.rerun_raises is not None:
+                raise self.rerun_raises
+            self.reruns.append((repo, run_id))
+
+    def dispatch(self, runs, raised=None, rerun_raises=None):
+        hub = self.Hub(raised or excuse.UnreadRead(self.SAID), rerun_raises)
+        return excuse.base_dispatch(self.HQ, "main", self.RUN, runs, hub, stale=True), hub
+
+    def test_a_failed_newest_base_run_is_rerun_once_instead_of_exit_3(self):
+        said, hub = self.dispatch([{"id": 5, "status": "completed", "conclusion": "failure", "run_attempt": 1}])
+        self.assertIn("skills-tests.yml has no workflow_dispatch trigger", said)
+        self.assertIn("reran its newest main run 5 (failure)", said)
+        self.assertEqual(hub.reruns, [(self.HQ, 5)])
+
+    def test_the_raw_unread_from_gh_is_answered_the_same(self):
+        raised = excuse._evidence.RequestFailed(["api", "-X", "POST", "x"], "Workflow does not have "
+                                                "'workflow_dispatch' trigger (HTTP 422)")
+        said, hub = self.dispatch([{"id": 5, "status": "completed", "conclusion": "cancelled"}], raised)
+        self.assertIn("reran its newest main run 5 (cancelled)", said)
+
+    def test_a_running_base_run_is_waited_on(self):
+        said, hub = self.dispatch([{"id": 6, "status": "in_progress", "conclusion": None}])
+        self.assertIn("its newest main run 6 is in_progress; re-check once it completes", said)
+        self.assertEqual(hub.reruns, [])
+
+    def test_a_green_or_already_rerun_base_run_is_named_never_rerun(self):
+        for run in ({"id": 7, "status": "completed", "conclusion": "success"},
+                    {"id": 7, "status": "completed", "conclusion": "failure", "run_attempt": 2}):
+            said, hub = self.dispatch([run])
+            self.assertIn("its newest main run 7", said)
+            self.assertIn("the next main run of it gives a newer one", said)
+            self.assertEqual(hub.reruns, [])
+
+    def test_no_base_run_and_a_refused_rerun_still_answer(self):
+        said, _ = self.dispatch([])
+        self.assertIn("the next main run of it gives the verdict", said)
+        said, _ = self.dispatch([{"id": 8, "status": "completed", "conclusion": "failure"}],
+                                rerun_raises=excuse.Refused("lane-gh: the broker refuses POST"))
+        self.assertIn("could not be rerun from this host (lane-gh: the broker refuses POST)", said)
+
+    def test_any_other_failed_dispatch_is_still_a_read_that_never_happened(self):
+        with self.assertRaises(excuse.UnreadRead):
+            self.dispatch([], excuse.UnreadRead("GitHub evidence request failed: HTTP 502"))
+
+
 class RollupsFromNeeds(unittest.TestCase):
     """The rollups (ci-status, Guard status) and the jobs under them come from the workflows' `needs:`."""
 
