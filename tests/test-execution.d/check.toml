@@ -63,6 +63,10 @@ path = "tests/test_check_classical_crypto.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_check_pq_libraries.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_web_ota_pointer_hybrid.py"
 lane = "linux-guard"
 

@@ -37,9 +37,9 @@
    "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
   },
   "Packages/iOS/CmuxMobileSSH/Sources/CmuxMobileSSH/SSHPrivateKeyParser.swift": {
-   "count": 2,
+   "count": 4,
    "deadline": "2027-12-31",
-   "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
+   "reason": "device identity, pairing and push sealing (P-256/P-384/P-521/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
   },
   "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxMacApprover.swift": {
    "count": 9,
@@ -197,9 +197,9 @@
    "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
   "backend/apps/api/src/team-sso-login.ts": {
-   "count": 3,
+   "count": 4,
    "deadline": "2027-12-31",
-   "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
+   "reason": "Cloud tokens and grants (ES256/EdDSA/PS256/RS256 JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
   "backend/apps/api/src/team-vm-fake-guest.ts": {
    "count": 2,
@@ -252,9 +252,9 @@
    "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
   "cloud-ts/server/control/src/features/accounts-jwt.ts": {
-   "count": 5,
+   "count": 6,
    "deadline": "2027-12-31",
-   "reason": "Cloud tokens and grants (ES256/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
+   "reason": "Cloud tokens and grants (ES256/ES384/EdDSA JWTs, HMAC): hybrid ML-DSA-87 tokens once the verifiers support it"
   },
   "cloud-ts/server/control/src/features/github.ts": {
    "count": 3,
@@ -855,6 +855,11 @@
    "count": 1,
    "deadline": "2027-12-31",
    "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
+  },
+  "scripts/repo-archive/install-store.sh": {
+   "count": 1,
+   "deadline": "2027-12-31",
+   "reason": "sealed secrets (RSA-4096 sealing key): move to ML-KEM-1024 hybrid"
   },
   "server/prototype/linux/build-test-channel.sh": {
    "count": 1,

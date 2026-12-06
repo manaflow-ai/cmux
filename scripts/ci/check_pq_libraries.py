@@ -32,8 +32,11 @@ ROOT = Path(__file__).resolve().parents[2]
 USER_AGENT = "cmux-pq-library-check (https://github.com/manaflow-ai/cmux)"
 
 
-def version_tuple(text: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in re.findall(r"\d+", text)[:3])
+def version_tuple(text: str) -> tuple[int, int, int]:
+    parts = [int(part) for part in re.findall(r"\d+", text)[:3]]
+    while len(parts) < 3:
+        parts.append(0)
+    return (parts[0], parts[1], parts[2])
 
 
 def cargo_lock_versions(lock: Path, name: str) -> list[str]:
@@ -53,13 +56,17 @@ def swift_resolved_version(resolved: Path, identity: str) -> str | None:
 
 
 ROWS = [
-    # (library, ecosystem, pin reader, floor, why, fail below floor)
-    ("aws-lc-rs", "crates", lambda: cargo_lock_versions(ROOT / "cmux-tui/Cargo.lock", "aws-lc-rs")
-     + cargo_lock_versions(ROOT / "cmux-tui/crates/cmux-app-ffi/Cargo.lock", "aws-lc-rs"),
+    # (label, registry_name, ecosystem, pin reader, floor, why, fail below floor)
+    ("aws-lc-rs (cmux-tui)", "aws-lc-rs", "crates",
+     lambda: cargo_lock_versions(ROOT / "cmux-tui/Cargo.lock", "aws-lc-rs"),
      "1.18.0", "ML-DSA-87 / ML-KEM-1024 (hybrid signed envelope)", True),
-    ("rustls", "crates", lambda: cargo_lock_versions(ROOT / "cmux-tui/Cargo.lock", "rustls"),
+    ("aws-lc-rs (cmux-app-ffi)", "aws-lc-rs", "crates",
+     lambda: cargo_lock_versions(ROOT / "cmux-tui/crates/cmux-app-ffi/Cargo.lock", "aws-lc-rs"),
+     "1.18.0", "ML-DSA-87 / ML-KEM-1024 (macOS app FFI hybrid signed envelope)", True),
+    ("rustls", "rustls", "crates",
+     lambda: cargo_lock_versions(ROOT / "cmux-tui/Cargo.lock", "rustls"),
      "0.23.27", "X25519MLKEM768 TLS key exchange (with the aws-lc-rs provider)", True),
-    ("swift-crypto", "github:apple/swift-crypto",
+    ("swift-crypto", "swift-crypto", "github:apple/swift-crypto",
      lambda: [v for v in [swift_resolved_version(ROOT / "Packages/macOS/CmuxNext/Package.resolved", "swift-crypto")] if v],
      "4.0.0", "ML-DSA / ML-KEM on macOS 14 and 15 (CryptoKit has them from macOS 26)", False),
 ]
@@ -110,30 +117,42 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--openssl", nargs="?", const="", help="check this openssl (or the one on PATH) has ML-DSA")
     args = parser.parse_args(argv)
     failures, today = [], dt.date.today()
-    for name, ecosystem, pins_of, floor, why, hard in ROWS:
+    registry_cache: dict[tuple[str, str, str], tuple[str, dt.date] | None] = {}
+    online_checked = 0
+    online_answered = 0
+    for label, pkg_name, ecosystem, pins_of, floor, why, hard in ROWS:
         pins = sorted(set(pins_of()))
         if not pins:
-            line = f"{name}: not pinned anywhere ({why})"
+            line = f"{label}: not pinned anywhere ({why})"
             (failures.append(line) if hard else print(f"::warning::{line}"))
             continue
         low = [p for p in pins if version_tuple(p) < version_tuple(floor)]
         status = "ok" if not low else f"below {floor}"
-        print(f"{name} {', '.join(pins)}: {status} — {why}")
+        print(f"{label} {', '.join(pins)}: {status} — {why}")
         if low:
-            line = f"{name} {', '.join(low)} is below {floor}, the first with {why}"
+            line = f"{label} {', '.join(low)} is below {floor}, the first with {why}"
             (failures.append(line) if hard else print(f"::warning::{line}"))
         if args.online:
-            newest = latest(ecosystem, name, min(pins, key=version_tuple))
+            online_checked += 1
+            min_pin = min(pins, key=version_tuple)
+            cache_key = (ecosystem, pkg_name, min_pin)
+            if cache_key not in registry_cache:
+                registry_cache[cache_key] = latest(ecosystem, pkg_name, min_pin)
+            newest = registry_cache[cache_key]
             if newest is None:
-                print(f"::warning::{name}: the registry did not answer")
+                line = f"{label}: the registry did not answer"
+                (failures.append(line) if hard else print(f"::warning::{line}"))
                 continue
+            online_answered += 1
             version, released = newest
             behind = [p for p in pins if version_tuple(p) < version_tuple(version)]
             if behind and (today - released).days > args.grace_days:
-                failures.append(f"{name} {', '.join(behind)} is behind {version} (behind since {released}, "
+                failures.append(f"{label} {', '.join(behind)} is behind {version} (behind since {released}, "
                                 f"{(today - released).days} days, grace {args.grace_days})")
             elif behind:
-                print(f"::notice::{name} {version} is out (released {released}); within the grace period")
+                print(f"::notice::{label} {version} is out (released {released}); within the grace period")
+    if args.online and online_checked > 0 and online_answered == 0:
+        failures.append("online check failed closed: no package registry answered")
     rustls_provider = (ROOT / "cmux-tui/Cargo.toml").read_text()
     if re.search(r'^rustls = .*features = \[[^\]]*"ring"', rustls_provider, re.M):
         print("::warning::rustls builds on the ring provider, which offers no X25519MLKEM768: TLS from cmux-tui is "
