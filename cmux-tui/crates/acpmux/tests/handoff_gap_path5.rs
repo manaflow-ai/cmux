@@ -132,6 +132,28 @@ async fn platform(relay: String, dialer_key: String) -> String {
 }
 
 async fn relay() -> String {
+    // Under HG5_LOG_INFO the in-process relay's register, replace and slot-offline lines go to
+    // stderr, each marked HG5_RELAY.
+    if std::env::var_os("HG5_LOG_INFO").is_some() {
+        struct Marked;
+        impl std::io::Write for Marked {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                let text = String::from_utf8_lossy(b);
+                for line in text.lines() {
+                    eprintln!("HG5_RELAY t={} {line}", hg5_t());
+                }
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new("cmux_relay=debug"))
+            .with_ansi(false)
+            .with_writer(|| Marked)
+            .try_init();
+    }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let relay = cmux_relay::Relay::new(cmux_relay::RelayConfig {
@@ -262,13 +284,16 @@ impl Daemon {
             let pid = child.id();
             std::thread::spawn(move || {
                 let mut line = String::new();
+                let mut seen = 0u32;
                 while stdout.read_line(&mut line).unwrap_or(0) > 0 {
-                    if [
-                        "carrier", "handing", "handed", "stopp", "watchdog", "relay", "shutting",
-                        "regist", "slot", "close", "lease", "exit",
-                    ]
-                    .iter()
-                    .any(|k| line.contains(k))
+                    seen += 1;
+                    if seen <= 5
+                        || [
+                            "carrier", "handing", "handed", "stopp", "watchdog", "relay",
+                            "shutting", "regist", "slot", "close", "lease", "exit",
+                        ]
+                        .iter()
+                        .any(|k| line.contains(k))
                     {
                         eprintln!("HG5_LOG t={} pid={pid} {}", hg5_t(), line.trim_end());
                     }
