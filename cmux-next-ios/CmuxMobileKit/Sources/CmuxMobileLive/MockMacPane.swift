@@ -284,7 +284,7 @@ final class MockMacPane: @unchecked Sendable {
     private func draw(_ surface: Int, clear: Bool) {
         let (grid, tick, channels): (Grid?, Int, [FloodChannel]) = lock.withLock {
             drawn[surface] = ptys[surface]
-            return (ptys[surface], tick, viewers.values.filter { $0.surfaces.contains(surface) }.map(\.channel))
+            return (ptys[surface], self.tick, viewers.values.filter { $0.surfaces.contains(surface) }.map(\.channel))
         }
         guard let grid else { return }
         let data = Data(((clear ? "\u{1B}[2J" : "") + Self.frame(grid, tick: tick, replay: false)).utf8).base64EncodedString()
