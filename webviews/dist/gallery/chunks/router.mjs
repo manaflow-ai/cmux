@@ -1,0 +1,1 @@
+export{l as sectionHref}from"./router2.mjs";

@@ -1,0 +1,1 @@
+import{t as e}from"./focusWithRing.mjs";function t(t){t&&setTimeout(()=>{t.isConnected&&!t.closest(`[inert]`)&&e(t,{preventScroll:!0,focusVisible:!1})})}export{t};

@@ -1,0 +1,1 @@
+export{t as IllustratedEmpty}from"./IllustratedEmpty.mjs";

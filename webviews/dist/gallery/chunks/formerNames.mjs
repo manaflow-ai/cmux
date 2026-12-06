@@ -1,0 +1,1 @@
+function e(e,t){if(t)for(let n=t.length-1;n>=0;n--){let r=t[n].trim();if(r&&r!==e)return r}}export{e as t};

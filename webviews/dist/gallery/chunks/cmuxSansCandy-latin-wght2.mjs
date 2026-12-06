@@ -1,0 +1,1 @@
+var e=new URL(`../assets/cmuxSansCandy-latin-wght.woff2`,import.meta.url).href;export{e as t};

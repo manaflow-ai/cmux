@@ -1,0 +1,1 @@
+import{n as e}from"./shiki-unpack.mjs";globalThis._VSCODE_NLS_MESSAGES=e(`7cQxCQAACACwQjYSG4if/c0hbMdytjskSZIkSZIkSZIkSZIkSZL0sjo=`),globalThis._VSCODE_NLS_LANGUAGE=`pt-br`;

@@ -1,0 +1,1 @@
+import{vn as e}from"./pageShared.mjs";function t(t,n,r,i){let a=e(n),o=()=>{i&&(document.title=i(a)),t.render(r(a))};return o(),(globalThis.document?.defaultView)?.addEventListener(`languagechange`,()=>{let t=e(n);t.language!==a.language&&(a=t,o())}),a}export{t};

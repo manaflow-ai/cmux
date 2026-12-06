@@ -1,0 +1,1 @@
+var e=`.acpmux-dock, .acpmux-dock > *`,t=e=>e.ownerDocument.querySelectorAll(`.acpmux-stage > *, .acpmux-session-info`),n={owner:`hover-card`,keepUnderlayOver:t=>t.ownerDocument.querySelectorAll(e)};export{n,t as r,e as t};

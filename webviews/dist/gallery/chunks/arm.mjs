@@ -1,0 +1,1 @@
+var e=`reconvene-arm`;async function t(t,n){if(t.document.getElementById(e)?.remove(),n.css){let r=t.document.createElement(`style`);r.id=e,r.textContent=n.css,t.document.head.append(r)}n.ready&&await t.waitFor(()=>t.document.querySelector(n.ready))}var n=e=>e;export{t as n,n as t};

@@ -1,0 +1,1 @@
+export{t as UIPickDesignContext,n as UI_PICK_COLLAPSE,r as UI_PICK_HEADER,i as UI_PICK_ID_PREFIX,a as UI_PICK_LABEL,o as UI_PICK_SNIPPET_CHARS,s as isUIPick,c as parseUIPick,l as pickSnippet,u as uiPickRows}from"./uiPickModel2.mjs";

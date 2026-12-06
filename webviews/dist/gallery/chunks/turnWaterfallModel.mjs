@@ -1,0 +1,1 @@
+import{_n as e}from"./model2.mjs";function t(t,n){return n<1e3?t(`duration.ms`,{n:Math.round(n)}):e(n)}export{t};

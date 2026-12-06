@@ -1,0 +1,1 @@
+export{t as PeerCopyBanner}from"./PeerCopyBanner2.mjs";

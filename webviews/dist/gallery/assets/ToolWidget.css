@@ -1,0 +1,1 @@
+.cv-tool-widget-looks[data-look=flat] .cv-tool-widget{box-shadow:none;padding:0}.cv-tool-widget-looks[data-look=titled] .cv-tool-widget:before{content:attr(aria-label);margin-bottom:var(--ds-space-1);color:var(--cv-text-dim);font-size:var(--text-detail);display:block}

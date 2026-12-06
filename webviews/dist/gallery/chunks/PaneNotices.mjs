@@ -1,0 +1,1 @@
+export{t as PaneNoticeCard}from"./PaneNotices2.mjs";

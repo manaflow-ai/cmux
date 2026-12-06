@@ -1,0 +1,1 @@
+export{t as RESUME_CAPABILITY}from"./resumeState2.mjs";

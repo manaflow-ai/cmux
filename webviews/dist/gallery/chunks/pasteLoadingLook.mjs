@@ -1,0 +1,1 @@
+export{t as PASTE_LOADING_CLASS,n as usePasteLoadingLook}from"./pasteLoadingLook2.mjs";

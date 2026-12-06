@@ -1,0 +1,1 @@
+var e=`labs.autoCloud`,t=!1,n=()=>t;function r(e){t=e}function i(e,n=t){if(n)return[...e];let r=e.filter(e=>e!==`auto`);return r.length===e.length||r.some(e=>e!==`local`)?r:[]}export{r as i,n,i as r,e as t};

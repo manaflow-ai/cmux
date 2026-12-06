@@ -1,0 +1,2 @@
+import{T as e}from"./slashCommands.mjs";import{n as t}from"./nextStepAsk.mjs";import{C as n}from"./annotationModel.mjs";function r(r,i,a){let o=r.retry;if(!o){let i=n(r.prompt),o=t(i);return o?`${e(o.answer,a)}\n${o.question}`:e(i,a)}return[`${i(`composer.queuedSubagentRetry`)} ${o.name??o.agentId??``}`.trim(),o.error].filter(Boolean).join(`
+`)}function i(e){if(e.held)return e.waking?`wait`:`trust`}function a(e){let t=new Set;return e.filter(e=>!t.has(e.id)&&t.add(e.id))}export{r as n,a as r,i as t};

@@ -1,0 +1,1 @@
+export{t as TOP_RIGHT_LAYOUTS,n as dockSections,r as morphFace,i as notePaneOpened,a as openTools,o as readTopRightLayout,s as recentPanes,c as resetRecentPanes,l as subscribeRecentPanes}from"./topRightLayout2.mjs";

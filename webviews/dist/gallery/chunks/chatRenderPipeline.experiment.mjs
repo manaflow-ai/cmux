@@ -1,0 +1,1 @@
+import{Un as e}from"./pageShared.mjs";var t=e({id:`chat-render-pipeline`,title:`Chat render pipeline`,description:`Whether offscreen rows from completed turns skip browser rendering.`,arms:{off:{label:`Off`,description:`Render every mounted row.`},on:{label:`On`,description:`Let the browser skip settled rows using their indexed height.`}},defaultArm:`off`});export{t};

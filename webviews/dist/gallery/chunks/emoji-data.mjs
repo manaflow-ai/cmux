@@ -1,0 +1,1 @@
+export{t as default,n as groups,r as rows,i as unicode}from"./emoji-data2.mjs";

@@ -1,0 +1,1 @@
+import{E as e}from"./vendor.mjs";import{o as t,u as n}from"./AnnotationChip.mjs";var r=e();function i(e,i,a=e=>e,o){return n(e,i,o).map((e,n)=>typeof e==`string`?a(e,`p${n}`):(0,r.jsx)(t,{...e},`s${n}`))}export{i as t};

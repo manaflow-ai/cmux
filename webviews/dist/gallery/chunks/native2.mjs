@@ -1,0 +1,1 @@
+export{r as postNative}from"./native.mjs";

@@ -1,0 +1,1 @@
+.ui-stable-label{white-space:nowrap;display:inline-grid}.ui-stable-label>span{grid-area:1/1}.ui-stable-label__size{visibility:hidden;-webkit-user-select:none;user-select:none;pointer-events:none}.ui-stable-label__size:after{content:attr(data-label)}

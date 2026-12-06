@@ -1,0 +1,1 @@
+export{t as SHORTCUT_ACTIONS,n as ShortcutsContext,r as readShortcuts,i as tooltipProps,a as useShortcut,o as withShortcut}from"./shortcuts2.mjs";

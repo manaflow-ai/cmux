@@ -1,0 +1,1 @@
+.ui-surface-stage{gap:var(--ds-space-4);padding:var(--ds-space-4);grid-template-columns:repeat(auto-fill,minmax(320px,1fr));align-items:start;display:grid}.ui-surface-cell{gap:var(--ds-space-2);flex-direction:column;margin:0;display:flex}.ui-surface-cell>figcaption{color:var(--ds-color-muted);font:var(--text-caption) / var(--text-caption--line-height) var(--font-ui)}

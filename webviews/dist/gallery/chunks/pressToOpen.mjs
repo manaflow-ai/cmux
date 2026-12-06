@@ -1,0 +1,1 @@
+var e=new WeakSet;function t(e){return e.button===0&&!e.metaKey&&!e.shiftKey&&!e.ctrlKey&&!e.altKey}function n(n,r={}){let{onClick:i=()=>n(),deferPress:a}=r;return{onMouseDown(r){e.delete(r.currentTarget),t(r)&&!a?.()&&(e.add(r.currentTarget),n())},onClick(t){e.delete(t.currentTarget)&&t.detail!==0||i(t)}}}export{n as t};

@@ -1,0 +1,1 @@
+export{t as default}from"./composer2.gallery.mjs";

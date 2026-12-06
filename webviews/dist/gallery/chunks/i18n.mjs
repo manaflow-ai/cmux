@@ -1,0 +1,1 @@
+export{vn as createStrings,yn as formatString,bn as isRtlLanguage,xn as resolveLanguage,Sn as setDocumentLanguage}from"./pageShared.mjs";

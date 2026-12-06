@@ -1,0 +1,1 @@
+export{n as DoctorNoticeSlot}from"./DoctorNotice2.mjs";

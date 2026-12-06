@@ -1,0 +1,1 @@
+export{t as LABEL_SEPARATOR,n as PASTE_CHIP_DESIGN,r as PASTE_CHIP_PREVIEW_CHARS,i as PasteChipDesignContext,a as pastedSizeParts}from"./pastedTextChipModel2.mjs";

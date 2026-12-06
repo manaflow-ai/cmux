@@ -1,0 +1,1 @@
+export{t as default}from"./FontStudy2.gallery.mjs";

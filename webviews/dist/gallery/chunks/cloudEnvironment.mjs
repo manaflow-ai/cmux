@@ -1,0 +1,1 @@
+var e,t=0,n=new Set;function r(r={}){e={...r,request:++t};for(let e of n)e()}var i=()=>e;function a(e){return n.add(e),()=>n.delete(e)}function o(t){if(e?.request===t){e=void 0;for(let e of n)e()}}export{a as i,i as n,r,o as t};

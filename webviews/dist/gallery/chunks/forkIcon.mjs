@@ -1,0 +1,1 @@
+var e=`agent.fork`;export{e as t};

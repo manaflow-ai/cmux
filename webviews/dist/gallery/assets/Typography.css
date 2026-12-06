@@ -1,0 +1,1 @@
+.ui-sign{display:inline-block;translate:0 calc(.5ex - .5cap)}.ui-clock{font-variant-numeric:tabular-nums;white-space:nowrap;display:inline-grid}.ui-clock:after{content:attr(data-clock-size);visibility:hidden;height:0;display:block;overflow:hidden}

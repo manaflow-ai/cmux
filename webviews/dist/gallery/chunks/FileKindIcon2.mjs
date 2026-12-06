@@ -1,0 +1,1 @@
+export{t as FileKindIcon}from"./FileKindIcon.mjs";

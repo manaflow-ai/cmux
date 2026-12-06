@@ -1,0 +1,1 @@
+export{t as TourCard}from"./TourCard.mjs";

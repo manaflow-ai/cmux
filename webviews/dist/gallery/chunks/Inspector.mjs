@@ -1,0 +1,1 @@
+export{t as Inspector}from"./Inspector2.mjs";

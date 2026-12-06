@@ -1,0 +1,1 @@
+var e=e=>e.map(e=>typeof e==`string`?e:e.label).join(` · `),t=(...e)=>e.filter(e=>e!==!1&&e!==void 0),n=(e,t)=>e>0&&{live:e,label:t};export{e as n,n as r,t};

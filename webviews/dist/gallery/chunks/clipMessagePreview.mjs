@@ -1,0 +1,1 @@
+import{An as e}from"./pageShared.mjs";var t,n=240;function r(r){let i=r.replace(/\s+/g,` `).trim();if(i.length<=n)return i;let a=(t??=e.Segmenter(void 0,{granularity:`grapheme`})).segment(i).containing(n).index;return i.slice(0,a)}export{r as t};

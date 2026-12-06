@@ -1,0 +1,1 @@
+import{i as e}from"./agentRuns.mjs";function t(e){return!!e&&/^(?:sub[ -]?agent|sub[ -]?session|agent)$/iu.test(e.trim())}var n=`task.ai`;function r(t,n,r){let i=t??n;if(i)return r===`none`&&n&&e(i)===e(n)?void 0:i}export{r as n,t as r,n as t};

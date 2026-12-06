@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime.mjs";import{A as t}from"./vendor.mjs";var n=e(t(),1),r=[`kind`,`pencil`,`quiet`,`quiet-pencil`],i=`kind`,a=new Set;function o(e){let t=r.find(t=>t===e)??`kind`;if(t!==i){i=t;for(let e of a)e()}}var s=e=>(a.add(e),()=>void a.delete(e)),c=()=>i,l=()=>(0,n.useSyncExternalStore)(s,c,c);export{l as n,o as t};

@@ -1,0 +1,1 @@
+function e(e,t){return{tabIndex:e?0:-1,...t?{onKeyDown:t}:{}}}export{e as t};

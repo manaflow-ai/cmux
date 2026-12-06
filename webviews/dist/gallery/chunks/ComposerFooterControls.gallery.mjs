@@ -1,0 +1,1 @@
+import{t as e}from"./footerControls.experiment.mjs";import{t}from"./climbEntry.mjs";var n=t({id:`agent-pane.composer-footer-controls`,title:`Composer controls look`,definition:e});export{n as default};

@@ -1,0 +1,1 @@
+var e=new URL(`../assets/ChiefMascotMoon.png`,import.meta.url).href;export{e as t};

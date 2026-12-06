@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime.mjs";import{A as t}from"./vendor.mjs";import{t as n}from"./useRenderElement.mjs";var r=e(t(),1).forwardRef(function(e,t){let{className:r,render:i,orientation:a=`horizontal`,style:o,...s}=e;return n(`div`,e,{state:{orientation:a},ref:t,props:[{role:`separator`,"aria-orientation":a},s]})});export{r as t};

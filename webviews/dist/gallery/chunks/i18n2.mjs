@@ -1,0 +1,1 @@
+export{t as currentLanguage,r as paneLanguage,a as setPaneLanguage,u as usePaneLanguage,d as useT}from"./i18n3.mjs";

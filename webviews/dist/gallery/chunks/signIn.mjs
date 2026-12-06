@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime.mjs";import{A as t}from"./vendor.mjs";var n=e(t(),1),r=(0,n.createContext)(void 0),i=()=>(0,n.useContext)(r);function a(e){let t={};for(let n of e){let e=n;typeof e?.id!=`string`||e.auth!==`signedOut`&&e.auth!==`expired`||(t[e.id]=typeof e.login==`string`?e.login:``)}return t}export{a as n,i as r,r as t};

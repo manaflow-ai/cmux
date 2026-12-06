@@ -1,0 +1,1 @@
+export{t as OnNewTab}from"./newTabComposer2.mjs";

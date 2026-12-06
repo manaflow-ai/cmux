@@ -1,0 +1,1 @@
+var e=[`prompts`,`mine`,`received`,`replies`,`everything`,`errors`,`edits`,`tools`,`subagents`],t=`prompts`,n=t=>e.includes(t),r=`agentPane.display.rail.show`,i=`agentPane.display.rail.control`;export{n as a,r as i,i as n,e as r,t};

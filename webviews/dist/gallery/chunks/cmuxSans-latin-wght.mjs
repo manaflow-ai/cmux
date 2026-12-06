@@ -1,0 +1,1 @@
+export{t as default}from"./cmuxSans-latin-wght2.mjs";

@@ -1,0 +1,3 @@
+var e=/(?:^|\n)(?:[ \t]*(?:>(?:[ \t]|$)|[-*+][ \t]+\S|\d+[.)][ \t]+\S|```)|#{1,6}[ \t]+\S)/,t=/`[^`\n]+`|\*\*[^*\s](?:[^*\n]*[^*\s])?\*\*|!?\[[^[\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+\)|!\[\]\((?:[^()\s]|\([^()\s]*\))+\)/,n=/^[ \t]*(?:\|[ \t]*)?:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)*(?:\|[ \t]*)?$/;function r(e){if(!e.includes(`|`)||!e.includes(`--`))return!1;let t=e.split(`
+`);for(let e=1;e<t.length;e++)if(t[e].includes(`|`)&&t[e-1].includes(`|`)&&n.test(t[e]))return!0;return!1}function i(n){let i=n.includes(`\r`)?n.replace(/\r\n?/g,`
+`):n;return e.test(i)||t.test(i)||r(i)}export{i as t};

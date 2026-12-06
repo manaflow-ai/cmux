@@ -1,0 +1,1 @@
+function e(e,n){return t(e,n)}function t(e,t){let n=t(e.current);return e.current=n,n}export{e as t};

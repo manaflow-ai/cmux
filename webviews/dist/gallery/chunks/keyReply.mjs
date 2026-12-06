@@ -1,0 +1,1 @@
+var e=`cmux.question.key-request`;function t(e){if(!e||typeof e!=`object`)return!1;let t=e;return typeof t.id==`string`&&t.id.startsWith(`question-key-`)&&typeof t.sessionId==`string`&&typeof t.permissionId==`string`}function n(t,n){n.catch(()=>void 0),window.dispatchEvent(new window.CustomEvent(e,{detail:{...t,result:n}}))}export{n,t as r,e as t};

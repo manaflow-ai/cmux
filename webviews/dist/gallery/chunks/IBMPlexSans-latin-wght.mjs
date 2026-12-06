@@ -1,0 +1,1 @@
+export{t as default}from"./IBMPlexSans-latin-wght2.mjs";

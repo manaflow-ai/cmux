@@ -1,0 +1,1 @@
+import{t as e}from"./shellLook.experiment.mjs";import{t}from"./climbEntry.mjs";var n=t({id:`agent-pane.composer-shell-look`,title:`Composer box look`,definition:e});export{n as default};

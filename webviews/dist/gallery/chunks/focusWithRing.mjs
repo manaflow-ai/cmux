@@ -1,0 +1,1 @@
+function e(e,t){e?.focus(t)}export{e as t};

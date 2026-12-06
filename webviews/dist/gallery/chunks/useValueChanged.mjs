@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime.mjs";import{A as t}from"./vendor.mjs";import{k as n,s as r}from"./useRenderElement.mjs";var i=e(t(),1);function a(e,t){let a=i.useRef(e),o=r(t);n(()=>{a.current!==e&&o(a.current),a.current=e},[e,o])}export{a as t};

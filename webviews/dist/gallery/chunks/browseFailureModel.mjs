@@ -1,0 +1,1 @@
+import{s as e}from"./i18n3.mjs";import{t}from"./transportErrors.mjs";function n(n){return(typeof n==`object`&&n?n.code:void 0)===`unsupported`?e(`project.unavailable`):t(n).trim()||e(`project.unavailable`)}export{n as t};

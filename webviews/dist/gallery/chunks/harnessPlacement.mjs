@@ -1,0 +1,1 @@
+var e=`agentPane.display.harnessPlacement`;function t(e){return e===`symbols`||e===`left`||e===`top`||e===`compact`?e:null}function n(e,n,r){return t(r)??t(e)??t(n)??`symbols`}export{t as n,n as r,e as t};

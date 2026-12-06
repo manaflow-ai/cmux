@@ -1,0 +1,1 @@
+var e=`#3982f5`;export{e as t};

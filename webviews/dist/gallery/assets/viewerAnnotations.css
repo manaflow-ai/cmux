@@ -1,0 +1,1 @@
+:root:is([data-cmux-page=markdown],[data-cmux-page=diff]) .cv-annotation-layer{--agent-text:var(--cmux-text,#ececec);--agent-muted:var(--cmux-text-secondary,color-mix(in srgb, var(--agent-text) 58%, transparent))}

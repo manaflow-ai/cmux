@@ -1,0 +1,1 @@
+export{i as setTabRow}from"./tabRow2.mjs";

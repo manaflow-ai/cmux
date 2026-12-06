@@ -1,0 +1,1 @@
+import{r as e}from"./native.mjs";import{a as t,u as n}from"./sendWhenReady.mjs";var r=new Set([`chat.send`]);function i(a,o={}){let s=window.cmuxAcpmuxActions?.[a];return s?s(o):r.has(a)&&t.away()?n(()=>i(a,o)):e(a,o)}export{i as t};

@@ -1,0 +1,1 @@
+export{g as JavaScriptScanner,p as createJavaScriptRawEngine,m as createJavaScriptRegexEngine,h as defaultJavaScriptRegexConstructor}from"./shiki-core.mjs";

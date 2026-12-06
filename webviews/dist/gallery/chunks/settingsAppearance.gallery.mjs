@@ -1,0 +1,1 @@
+import{m as e}from"./entry.mjs";import"./format.mjs";import{t}from"./settings.mjs";var n=e({id:`looks.golden.settings.appearance`,title:`Golden Settings: Appearance (every look)`,...t(`appearance`)});export{n as default};

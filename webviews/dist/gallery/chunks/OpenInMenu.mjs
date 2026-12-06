@@ -1,0 +1,1 @@
+export{t as OpenInMenu}from"./OpenInMenu2.mjs";

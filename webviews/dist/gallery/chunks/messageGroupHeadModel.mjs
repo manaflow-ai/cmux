@@ -1,0 +1,1 @@
+function e(e){let t=e.filter(e=>!!e);if(new Set(t.map(e=>e.sessionId?`session:${e.sessionId}`:e.lookup?`lookup:${e.lookup}`:`name:${e.name}`)).size===1&&!(new Set(t.flatMap(e=>e.harness?[e.harness]:[])).size>1))return[...t].reverse().find(e=>e.harness)??[...t].reverse().find(e=>e.sessionId)??t.at(-1)}export{e as t};

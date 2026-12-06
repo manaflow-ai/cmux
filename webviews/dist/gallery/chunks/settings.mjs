@@ -1,0 +1,1 @@
+import{t as e}from"./looks.mjs";var t=(e,t)=>({note:`${e.title}: ${e.note} (${e.source})`,section:t,look:e,allThemes:!0}),n=n=>({area:`Settings`,height:1100,covers:[`page:cmux.settings`,`gallery/golden/look.ts`],keywords:[`look`,`golden`,`theme`,`setup`],variants:Object.fromEntries(e.looks.map(e=>[e.id,t(e,n)]))});export{n as t};

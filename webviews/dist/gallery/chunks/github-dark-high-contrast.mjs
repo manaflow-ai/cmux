@@ -1,0 +1,1 @@
+export{t as default}from"./shiki-theme-github-dark-high-contrast.mjs";

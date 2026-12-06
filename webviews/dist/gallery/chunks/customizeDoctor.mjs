@@ -1,0 +1,1 @@
+export{d as setDoctorTreatment}from"./customizeDoctor2.mjs";

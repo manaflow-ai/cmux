@@ -1,0 +1,1 @@
+import{m as e}from"./entry.mjs";import"./format.mjs";import{t}from"./settings.mjs";var n=e({id:`looks.golden.settings.chat`,title:`Golden Settings: Chat (every look)`,...t(`chat`)});export{n as default};

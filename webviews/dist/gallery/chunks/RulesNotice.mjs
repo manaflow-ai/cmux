@@ -1,0 +1,1 @@
+export{t as RulesNotice}from"./RulesNotice2.mjs";

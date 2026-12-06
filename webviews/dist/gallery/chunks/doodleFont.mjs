@@ -1,0 +1,1 @@
+var e=new URL(`../assets/caveat.woff2`,import.meta.url).href,t=`cmux-doodle`,n=null;function r(){return n??=(async()=>{if(typeof FontFace<`u`&&globalThis.document?.fonts)try{let n=new FontFace(t,`url(${e}) format("woff2")`,{weight:`400 700`});document.fonts.add(await n.load())}catch{}})(),n}export{r as loadDoodleFont};

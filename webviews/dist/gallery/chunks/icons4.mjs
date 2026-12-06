@@ -1,0 +1,1 @@
+export{t as Icon,n as hasIcon}from"./icons5.mjs";

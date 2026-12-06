@@ -1,0 +1,1 @@
+import{t as e}from"./overlayLayout.mjs";var t=e.sessionInfo.className,n=`aside.${t}`;`${n}`;var r=`button.${t}-toggle`,i=`${r}[aria-pressed="false"]`;export{r as n,i as r,n as t};

@@ -1,0 +1,1 @@
+export{t as resolveSenderIdentity}from"./senderIdentity3.mjs";

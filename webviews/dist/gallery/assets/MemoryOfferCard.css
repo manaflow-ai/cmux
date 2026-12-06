@@ -1,0 +1,1 @@
+.cv-memory[data-look=hover] .cv-memory__actions{opacity:0}.cv-memory[data-look=hover] .cv-memory__line:hover .cv-memory__actions{opacity:1}.cv-memory[data-look=hover] .cv-memory__line:has([data-popup-open]) .cv-memory__actions{opacity:1}.cv-memory[data-look=hover] .cv-memory__line:focus-within .cv-memory__actions{opacity:1}

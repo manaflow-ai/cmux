@@ -1,0 +1,1 @@
+function e(e){let t=new Set(e.map(e=>e.id)),n=new Map;for(let r of e){let e=r.parent!==null&&t.has(r.parent)?r.parent:null,i=n.get(e);i?i.push(r):n.set(e,[r])}let r=[],i=new Set,a=(e,t)=>{for(let o of n.get(e)??[])i.has(o.id)||(i.add(o.id),r.push({agent:o,depth:t}),a(o.id,t+1))};a(null,0);for(let t of e)i.has(t.id)||r.push({agent:t,depth:0});return r}export{e as t};

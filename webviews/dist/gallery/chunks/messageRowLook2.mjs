@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime.mjs";import{A as t}from"./vendor.mjs";var n=e(t(),1),r=(0,n.createContext)(`card`),i=()=>(0,n.useContext)(r);export{i as n,r as t};

@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime.mjs";import{A as t}from"./vendor.mjs";import{t as n}from"./hoverIntent.mjs";var r=e(t(),1),i=n.cardDwell,a=(0,r.createContext)(null);function o(e){let t=e.closest(`p, li, blockquote, td, th, h1, h2, h3, h4, h5, h6`);return t&&t.getBoundingClientRect().bottom-e.getBoundingClientRect().bottom>2?`top`:`bottom`}export{a as n,o as r,i as t};

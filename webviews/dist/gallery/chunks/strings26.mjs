@@ -1,0 +1,1 @@
+export{t as connectStrings}from"./strings25.mjs";

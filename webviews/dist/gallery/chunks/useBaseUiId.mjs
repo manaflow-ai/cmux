@@ -1,0 +1,1 @@
+import{t as e}from"./useId.mjs";function t(t){return e(t,`base-ui`)}export{t};

@@ -1,0 +1,1 @@
+export{t as default}from"./SourceSans3-latin-wght2.mjs";

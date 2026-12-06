@@ -1,0 +1,1 @@
+import{t as e}from"./nativeError2.mjs";function t(t){if(!(t instanceof e)||t.code!==`unavailable`)return;let n=t.details?.reason;return typeof n==`string`&&n.trim()?n:void 0}function n(e,n){return r=>{let i=t(r)??n?.();i&&e(i)}}export{n,t};

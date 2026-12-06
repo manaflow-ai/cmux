@@ -1,0 +1,1 @@
+export{t as default}from"./Geist-latin-wght2.mjs";

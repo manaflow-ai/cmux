@@ -1,0 +1,1 @@
+import{t as e}from"./current-families.mjs";var t=Object.fromEntries(Object.entries(e).map(([e,t])=>[e,t.map(e=>e.id)]));function n(e){let n=t[e];return n&&n.length>0?n:void 0}export{n as t};

@@ -1,0 +1,1 @@
+function e(e,t){let n=globalThis.window?.cmuxAcpmuxActions?.[`chat.fork`];return n?n({throughSeq:e}).then(e=>{if(e==null||e===!1)throw Error(`fork failed`);return e}):t()}export{e as t};

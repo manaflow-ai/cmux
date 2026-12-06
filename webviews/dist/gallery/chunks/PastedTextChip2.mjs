@@ -1,0 +1,1 @@
+export{t as PastedTextChip}from"./PastedTextChip.mjs";

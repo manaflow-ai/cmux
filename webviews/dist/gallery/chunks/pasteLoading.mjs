@@ -1,0 +1,1 @@
+export{t as PasteLoadingMark}from"./pasteLoading2.mjs";

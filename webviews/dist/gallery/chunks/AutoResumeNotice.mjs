@@ -1,0 +1,1 @@
+export{t as AutoResumeNotice}from"./AutoResumeNotice2.mjs";

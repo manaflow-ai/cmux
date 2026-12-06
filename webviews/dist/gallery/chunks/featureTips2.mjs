@@ -1,0 +1,1 @@
+export{t as PaneFeatureTips}from"./featureTips.mjs";

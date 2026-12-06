@@ -1,0 +1,1 @@
+import{E as e,d as t}from"./vendor.mjs";var n=t(),r=e();function i(e){let t=(0,n.c)(5),{children:i,handleKeyDown:a,className:o,popupSettle:s}=e,c;return t[0]!==i||t[1]!==o||t[2]!==a||t[3]!==s?(c=(0,r.jsx)(`div`,{className:o,"data-popup-settle":s,onKeyDownCapture:a,children:i}),t[0]=i,t[1]=o,t[2]=a,t[3]=s,t[4]=c):c=t[4],c}export{i as t};

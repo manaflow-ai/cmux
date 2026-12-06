@@ -1,0 +1,1 @@
+import{n as e}from"./subagentPanes.mjs";var t=`cmux:background-tasks`,n=e=>e===t,r=(n,r)=>e(n,t,!0,r);function i(e,t,n){if(e&&e.sessionId===t)return e;if(n&&t)return{sessionId:t,expanded:!1,dismissed:new Set}}export{r as i,i as n,n as r,t};

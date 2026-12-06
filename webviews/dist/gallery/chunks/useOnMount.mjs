@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime.mjs";import{A as t}from"./vendor.mjs";import{r as n}from"./createBaseUIEventDetails.mjs";var r=e(t(),1);function i(e){r.useEffect(e,n)}export{i as t};

@@ -1,0 +1,1 @@
+export{t as ComposerCopyStatusLine}from"./ComposerCopyStatus.mjs";

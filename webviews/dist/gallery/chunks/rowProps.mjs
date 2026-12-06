@@ -1,0 +1,1 @@
+import{t as e}from"./sameJson.mjs";function t(t,n){for(let e in n)if(e!==`item`&&!Object.is(t[e],n[e]))return!1;for(let e in t)if(!(e in n))return!1;return e(t.item,n.item)}export{t};

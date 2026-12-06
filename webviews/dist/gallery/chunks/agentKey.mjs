@@ -1,0 +1,1 @@
+function e(e){let t=e?.split(/[-_\s]+/).find(Boolean);return t?t.toLowerCase():void 0}export{e as t};

@@ -1,0 +1,1 @@
+import{i as e}from"./store3.mjs";var t=`appearance.glassControls`;function n(n){return e(n,t)===!0}export{n,t};

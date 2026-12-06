@@ -1,0 +1,1 @@
+export{t as CHROME_DIVIDER_STRENGTH,n as FLUSH_CORNER_SHADE,r as FOLDER_TAB_MINIMUM_SHADE,i as SUBTLE_TONE_SHARE,a as agentPaneTheme,o as chromeDivider,s as chromeShade,c as diffAppearance,l as themeInput,u as themeTokens,d as webThemePayload}from"./web.mjs";

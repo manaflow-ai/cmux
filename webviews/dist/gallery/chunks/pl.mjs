@@ -1,0 +1,1 @@
+import"./monaco-nls-pl.mjs";

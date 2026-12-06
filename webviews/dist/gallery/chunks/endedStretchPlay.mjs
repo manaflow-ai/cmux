@@ -1,0 +1,1 @@
+var e=`button.cv-worked.is-toggle`;async function t(t){await t.waitFor(()=>t.document.querySelector(e),{capMs:1e4});let n=()=>[...t.document.querySelectorAll(e)].at(-1);n().getAttribute(`aria-expanded`)!==`true`&&(n().click(),await t.waitFor(()=>n().getAttribute(`aria-expanded`)===`true`,{capMs:1e4}))}export{t};

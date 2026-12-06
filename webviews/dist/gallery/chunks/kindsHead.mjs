@@ -1,0 +1,1 @@
+function e(e){let t=Object.fromEntries(Object.entries(e.variants).map(([e,t])=>[e,{...t,experiments:{"subagent-tray-fold-head":`kinds`,...t.experiments}}]));return{...e,variants:t}}export{e as t};

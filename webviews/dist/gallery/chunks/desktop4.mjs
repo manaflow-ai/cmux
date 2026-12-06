@@ -1,0 +1,1 @@
+export{t as DESKTOP_LAYER_ATTRIBUTE,n as FLOATING_MATERIAL_ATTRIBUTE,r as GLASS_UNDERLAY_ATTRIBUTE,i as SEE_THROUGH_ATTRIBUTE,a as TITLE_BAR_DOUBLE_CLICK,o as installDesktopLayer,s as isTitleBar,c as updateHairline,l as updateSeeThrough}from"./desktop5.mjs";

@@ -1,0 +1,1 @@
+function e(e){let t;try{t=JSON.parse(e)}catch{return null}return typeof t==`object`&&t&&!Array.isArray(t)?t:null}export{e as t};

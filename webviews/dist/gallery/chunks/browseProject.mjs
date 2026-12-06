@@ -1,0 +1,1 @@
+var e={status:`busy`},t=e=>typeof e==`object`&&!!e&&e.status===`busy`;export{t as n,e as t};

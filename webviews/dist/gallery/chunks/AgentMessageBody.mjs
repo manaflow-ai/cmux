@@ -1,0 +1,1 @@
+import{E as e,d as t}from"./vendor.mjs";import{t as n}from"./Markdown3.mjs";var r=t(),i=e();function a(e){let t=(0,r.c)(6),a,o;t[0]===e?(a=t[1],o=t[2]):({text:o,...a}=e,t[0]=e,t[1]=a,t[2]=o);let s;return t[3]!==a||t[4]!==o?(s=(0,i.jsx)(n,{...a,children:o}),t[3]=a,t[4]=o,t[5]=s):s=t[5],s}export{a as t};

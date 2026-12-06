@@ -1,0 +1,1 @@
+import{a as e}from"./cloudPlans.mjs";function t(t,n){return t===!0?e(n)?`plan`:`open`:`signIn`}export{t};

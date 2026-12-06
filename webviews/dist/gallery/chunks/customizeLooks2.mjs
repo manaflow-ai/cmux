@@ -1,0 +1,1 @@
+export{t as shippedLooks}from"./customizeLooks.mjs";

@@ -1,0 +1,1 @@
+import{An as e}from"./pageShared.mjs";import{s as t,t as n}from"./i18n3.mjs";var r=10080;function i(i,a=Date.now(),o,s=t){if(!i)return``;let c=Math.max(0,a-i),l=Math.floor(c/6e4);if(l>=r){let t=n()||globalThis.navigator?.language||`en`;return e.DateTimeFormat(t,{dateStyle:`medium`}).format(new Date(i))}return o(l,s,c)}export{i as t};

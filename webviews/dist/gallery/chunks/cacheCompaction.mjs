@@ -1,0 +1,1 @@
+var e=`cache_expiry`;function t(e){return e?._meta?.provenance?.kind===`cache_compact`}export{t as n,e as t};

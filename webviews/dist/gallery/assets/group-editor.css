@@ -1,0 +1,1 @@
+.group-editor-gallery{padding:var(--ds-space-5);justify-content:center;display:flex}.group-editor-gallery-card{--glass-tint:color-mix(in srgb, var(--glass-surface) var(--ds-glass-menu-tint), transparent);--glass-backdrop:var(--ds-glass-menu-blur);width:calc(240px * var(--cmux-interface-scale,1));border-radius:var(--ds-radius-popup)}

@@ -1,0 +1,1 @@
+function e(e,t){let n=e.current;e.current=!0;try{return t()}finally{e.current=n}}var t={current:!1};function n(n){return e(t,n)}function r(){return t.current}export{n,r,e as t};

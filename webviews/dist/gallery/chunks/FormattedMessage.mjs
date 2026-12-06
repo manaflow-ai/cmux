@@ -1,0 +1,1 @@
+import{E as e,d as t}from"./vendor.mjs";import{t as n}from"./AgentMessageBody.mjs";import{t as r}from"./GuestActionsBoundary.mjs";var i=t(),a=e();function o(e){let t=(0,i.c)(3),{text:o,at:s}=e,c;return t[0]!==s||t[1]!==o?(c=(0,a.jsx)(r,{children:(0,a.jsx)(n,{text:o,messageAt:s,plainCode:!0})}),t[0]=s,t[1]=o,t[2]=c):c=t[2],c}export{o as default};

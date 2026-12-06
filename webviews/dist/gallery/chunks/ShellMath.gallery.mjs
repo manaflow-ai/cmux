@@ -1,0 +1,3 @@
+import{t as e}from"./entry.mjs";import"./format.mjs";import{g as t,o as n,s as r}from"./acpmux.mjs";var i=[`key="$(hybrid_ref_capture.py key .)", then gh api name=hybrid-ref-capture-$key`,"$PATH and $HOME; cost $5 and $10; $(cmd); ${HOME}",`Real math still typesets: $x^2$ and $\\alpha$ and \\(E=mc^2\\).`,"Code stays literal: `$x^2$` and `echo $PATH`."].join(`
+
+`),a=e({id:`agent-pane.shell-math`,title:`Shell dollar signs beside math`,area:`Agent pane`,height:520,covers:[`agent-session/acpmux/conversation/Markdown.tsx`],variants:{transcript:{note:`Shell substitution, variables and currency remain text; explicit equations still use KaTeX.`,snapshot:r([t(`Keep this shell command readable beside the equations.`,4),n(i,2)])}}});export{a as default};

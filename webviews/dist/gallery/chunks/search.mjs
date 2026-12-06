@@ -1,0 +1,4 @@
+import{p as e}from"./recents.mjs";function t(t){return e(t).split(/[\s:,]+/u).filter(Boolean)}var n=e=>!!e&&/[\p{L}\p{N}]/u.test(e)&&e!==`
+`,r=[100,90,80,75,70],i=[50,48,46,44,40];function a(e,t,r){let i=0;for(let a=e.indexOf(t);a>=0;a=e.indexOf(t,a+1)){let o=e[a-1],s=e[a+t.length],c=o===`
+`;if(!c&&n(o))continue;let l=s===void 0||s===`
+`,u=!n(s),d;d=c&&l?r[0]:u?c?r[1]:r[2]:c?r[3]:r[4],i=Math.max(i,d)}return i}function o(e,t){return a(e.nameText,t,r)||a(e.searchText,t,i)||((t.length>=2||!/[a-z0-9]/.test(t))&&e.searchText.includes(t)?10:0)}function s(e,n,r=new Map,i=1/0){let a=t(n);if(a.length===0)return e.slice(0,i);let s=[];outer:for(let t of e){let e=0;for(let n of a){let r=o(t,n);if(r===0)continue outer;e+=r}s.push({item:t,score:(e+(r.get(t.index)??0))*1e3-Math.min(999,t.nameText.length)})}s.sort((e,t)=>t.score-e.score||e.item.index-t.item.index);let c=[];for(let{item:e}of s){if(c.length>=i)break;c.push(e)}return c}export{s as t};

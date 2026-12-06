@@ -1,0 +1,1 @@
+export{r as inboxNotice}from"./inboxNotice2.mjs";

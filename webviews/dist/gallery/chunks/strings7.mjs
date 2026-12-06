@@ -1,0 +1,1 @@
+export{r as installCatalog,l as t}from"./strings8.mjs";

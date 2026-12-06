@@ -1,0 +1,1 @@
+export{t as UIPickChip}from"./UIPickChip2.mjs";

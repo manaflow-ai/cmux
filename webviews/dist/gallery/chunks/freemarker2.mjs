@@ -1,0 +1,1 @@
+export{t as TagAngleInterpolationBracket,n as TagAngleInterpolationDollar,r as TagAutoInterpolationBracket,i as TagAutoInterpolationDollar,a as TagBracketInterpolationBracket,o as TagBracketInterpolationDollar}from"./monaco-lang-freemarker2.mjs";

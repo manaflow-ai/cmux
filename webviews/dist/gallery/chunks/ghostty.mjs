@@ -1,0 +1,1 @@
+function e(e){let t=e=>{let t=parseInt(e.slice(1),16),n=e=>e<=.04045?e/12.92:((e+.055)/1.055)**2.4;return .2126*n((t>>16&255)/255)+.7152*n((t>>8&255)/255)+.0722*n((t&255)/255)};return t(e.background)<t(e.foreground)}var t=`Apple System Colors`,n=`Apple System Colors Light`;export{n,e as r,t};

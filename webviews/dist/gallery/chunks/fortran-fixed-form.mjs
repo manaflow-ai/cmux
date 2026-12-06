@@ -1,0 +1,1 @@
+export{t as default}from"./shiki-lang-fortran-fixed-form.mjs";

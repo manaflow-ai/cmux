@@ -1,0 +1,1 @@
+import{xt as e}from"./pageShared.mjs";import{t}from"./popupHost.mjs";var n=new WeakMap;function r(e){let r=n.get(e);if(r)return r;let i=new Set;e.subscribe(`cmux.page.popup`,e=>i.forEach(t=>t(e))).catch(()=>void 0);let a=t((t,n)=>e.call(`cmux.app.popup.${t}`,n),e=>(i.add(e),()=>i.delete(e)));return n.set(e,a),a}function i(t){return t&&e()?r(t):null}export{i as t};

@@ -1,0 +1,1 @@
+export{n as createMockClient,o as mockDomains}from"./mockProvider7.mjs";

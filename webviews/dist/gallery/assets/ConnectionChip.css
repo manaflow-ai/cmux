@@ -1,0 +1,1 @@
+.ui-connection-chip{z-index:var(--layer-overlay);aspect-ratio:1;pointer-events:auto;width:8px;display:block;position:fixed;top:8px;right:12px}.ui-connection-chip__dot{aspect-ratio:1;border-radius:var(--ds-radius-full,999px);background:var(--ds-color-attention,var(--warning,currentColor));width:8px;display:block}

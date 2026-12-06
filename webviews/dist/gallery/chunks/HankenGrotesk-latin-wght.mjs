@@ -1,0 +1,1 @@
+var e=new URL(`../assets/hanken-grotesk.woff2`,import.meta.url).href;export{e as default};

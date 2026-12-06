@@ -1,0 +1,1 @@
+export{t as NativeError,n as nativeTimedOut}from"./nativeError2.mjs";

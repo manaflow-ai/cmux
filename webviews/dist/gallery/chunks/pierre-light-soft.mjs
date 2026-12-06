@@ -1,0 +1,1 @@
+export{t as default}from"./pierre-theme-pierre-light-soft.mjs";

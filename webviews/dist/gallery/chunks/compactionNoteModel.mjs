@@ -1,0 +1,1 @@
+function e(e){if(e<1e3)return String(e);let t=e/1e3;return`${t<10?t.toFixed(1).replace(/\.0$/,``):Math.round(t)}k`}export{e as t};

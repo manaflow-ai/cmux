@@ -1,0 +1,7 @@
+import{t as e}from"./entry.mjs";import"./format.mjs";import{a as t,g as n,h as r,o as i,p as a,s as o}from"./acpmux.mjs";import{n as s}from"./highContrastLook.experiment.mjs";var c=o([n(`Review the fetch helper and explain how to handle failures.`,4),t([r(`Read src/fetch.ts`,`read`,`completed`,{output:`export const fetchText = async (url) => (await fetch(url)).text();`})],3.9),i(`The helper returns response text.
+
+\`\`\`ts
+const text = await fetchText(url);
+\`\`\`
+
+See the [Fetch documentation](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API) for error handling.`,3.8),a(3.8,{status:`completed`,toolCount:1})]),l=e({id:`agent-pane.high-contrast-look`,title:`High contrast chat`,area:`Agent pane`,experimental:!0,height:700,covers:[`agent-session/acpmux/chatDisplay.ts`,`agent-session/acpmux/highContrastLook.experiment.ts`],variants:{standard:{snapshot:c,display:{},note:`Current theme and saved type; compare the default-off arm.`},custom:{snapshot:c,display:{"agentPane.display.width":640,"agentPane.display.font.size":12},note:`Small saved type and narrow column; High contrast changes only the disposable experiment view.`}},experiment:{definition:s,script:[{name:`Open the tool output`,run:async e=>{let t=`.cv-worked.is-toggle[aria-expanded=false]`;e.document.querySelector(t)&&await e.click({selector:t});let n=`.cv-tool.is-toggle[aria-expanded=false]`;await e.waitFor(()=>e.document.querySelector(n),{capMs:1e4}),await e.click({selector:n})}}]}});export{l as default};

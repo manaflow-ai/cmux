@@ -1,0 +1,1 @@
+export{t as default,t as getWasmInstance,n as wasmBinary}from"./shiki-wasm.mjs";

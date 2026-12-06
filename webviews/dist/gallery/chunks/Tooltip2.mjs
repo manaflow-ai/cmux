@@ -1,0 +1,1 @@
+export{t as AnchoredCard}from"./Tooltip.mjs";

@@ -1,0 +1,1 @@
+var e=`claude setup-token`,t=/^sk-ant-oat\d{2}-[A-Za-z0-9_-]+$/,n=/[\s\u200B-\u200D\u2060\uFEFF]+/g;function r(e){return e.replace(n,``)}function i(e){return t.test(r(e))}export{i as n,r,e as t};

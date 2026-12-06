@@ -1,0 +1,1 @@
+function e(e,t){let n=e.querySelector(t);return n?(n.focus(),n.select(),!0):!1}export{e as t};

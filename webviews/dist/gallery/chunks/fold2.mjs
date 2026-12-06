@@ -1,0 +1,1 @@
+var e=e=>e.replace(/\u0130/g,`i`).toLowerCase();export{e as t};

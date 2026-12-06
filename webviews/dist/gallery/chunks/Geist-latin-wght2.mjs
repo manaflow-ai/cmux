@@ -1,0 +1,1 @@
+var e=new URL(`../assets/Geist-latin-wght.woff2`,import.meta.url).href;export{e as t};

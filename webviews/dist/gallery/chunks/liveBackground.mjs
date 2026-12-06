@@ -1,0 +1,1 @@
+export{r as installLiveBackground}from"./liveBackground2.mjs";

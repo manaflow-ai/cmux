@@ -1,0 +1,1 @@
+export{i as bundledLanguages,a as bundledLanguagesAlias}from"./shiki-core.mjs";

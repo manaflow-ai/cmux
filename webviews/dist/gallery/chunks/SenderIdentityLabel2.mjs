@@ -1,0 +1,1 @@
+export{t as SenderIdentityLabel}from"./SenderIdentityLabel.mjs";

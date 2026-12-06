@@ -1,0 +1,1 @@
+export{t as WatchBanner}from"./WatchBanner2.mjs";

@@ -1,0 +1,1 @@
+:root[data-new-tab]{--ui-popup-open:0s;--ui-dialog-open:0s;--ui-enter-duration:0s}:root[data-new-tab] .acpmux-drop-refusal,:root[data-new-tab] .acpmux-drop-overlay:not([data-phase=landing]) .acpmux-drop-sheet{animation:none}

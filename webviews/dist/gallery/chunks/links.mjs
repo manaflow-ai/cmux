@@ -1,0 +1,1 @@
+import{t as e}from"./host.mjs";function t(e){try{let t=new URL(e);return t.protocol!==`http:`&&t.protocol!==`https:`||!t.hostname||t.username||t.password?void 0:t.toString()}catch{return}}function n(n){return r=>{let i=t(r);i&&(n?n(r):e(`browser.openIn`,{url:i,browserId:`cmux`}))}}export{t as n,n as t};

@@ -1,0 +1,1 @@
+export{t as MockPasswordsProvider}from"./mockProvider6.mjs";

@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime.mjs";import{A as t,d as n}from"./vendor.mjs";var r=n(),i=e(t(),1);function a(e){let t=(0,r.c)(3),n=(0,i.useRef)(e),a;t[0]===e?a=t[1]:(a=()=>{n.current=e},t[0]=e,t[1]=a),(0,i.useInsertionEffect)(a);let o;return t[2]===Symbol.for(`react.memo_cache_sentinel`)?(o=(...e)=>{let t=e;return n.current(...t)},t[2]=o):o=t[2],o}export{a as t};

@@ -1,0 +1,1 @@
+export{t as EnvironmentStore}from"./environmentStore2.mjs";

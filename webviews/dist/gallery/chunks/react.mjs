@@ -1,0 +1,1 @@
+import{A as e}from"./vendor.mjs";export default e();

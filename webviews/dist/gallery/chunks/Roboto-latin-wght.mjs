@@ -1,0 +1,1 @@
+export{t as default}from"./Roboto-latin-wght2.mjs";

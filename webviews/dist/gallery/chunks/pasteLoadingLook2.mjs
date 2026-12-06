@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime.mjs";import{A as t}from"./vendor.mjs";import{Wn as n}from"./pageShared.mjs";import{t as r}from"./pastePlaceholder.experiment.mjs";var i=e(t(),1),a=`ui-glass ui-glass-material acpmux-paste-loading`;function o(){let[e]=(0,i.useState)(s);return e}function s(){return n(r)}export{o as n,a as t};

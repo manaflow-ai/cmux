@@ -1,0 +1,1 @@
+export{t as default}from"./AppWindow2.gallery.mjs";

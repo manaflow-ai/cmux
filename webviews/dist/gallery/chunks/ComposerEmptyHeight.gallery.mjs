@@ -1,0 +1,1 @@
+import{t as e}from"./emptyHeight.experiment.mjs";import{t}from"./climbEntry.mjs";var n=t({id:`agent-pane.composer-empty-height`,title:`Composer resting height`,definition:e});export{n as default};

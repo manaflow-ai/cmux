@@ -1,0 +1,1 @@
+.acpmux-question-ended-gallery[data-ended-look=pill] .acpmux-question-cancelled{border-color:#0000}.acpmux-question-ended-gallery[data-ended-look=rule] .acpmux-question-cancelled{padding:var(--grid-half-step) 0 var(--grid-half-step) 10px;box-shadow:inset var(--cmux-hairline,.5px) 0 0 color-mix(in srgb, var(--agent-text) 30%, transparent);background:0 0;border:0;border-radius:0}

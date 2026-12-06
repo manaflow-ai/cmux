@@ -1,0 +1,1 @@
+export{t as installUiPointer}from"./picker.mjs";
