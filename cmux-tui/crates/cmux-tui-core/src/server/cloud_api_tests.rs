@@ -263,6 +263,39 @@ fn an_owner_read_sends_only_authorization_and_the_team() {
     assert_eq!(seen[0].header("x-stack-refresh-token"), None);
 }
 
+/// The app's `CloudAccountAPI` through the daemon: the route under Cloud's mount, the session in
+/// both of its headers, and a refusal answered as its status and body (the app reads it).
+#[test]
+fn an_account_route_answers_its_status_and_body_through_the_daemon() {
+    let (origin, seen) = fake(|seen| {
+        if seen.line.starts_with("PUT ") {
+            (403, r#"{"error":{"code":"inference.team_admin_required","message":"no"}}"#.into())
+        } else {
+            (200, r#"{"state":"included"}"#.into())
+        }
+    });
+    let daemon = Daemon::start("account");
+    let api = format!("{origin}/v1/cloud/v2");
+    let read = json!({"method": "GET", "path": "v1/model-route/inference"});
+    let result = daemon.send("cloud.owner.account", params(&api, "owner", read), Some("acct-1"));
+    assert_eq!(result.unwrap()["value"], json!({"status": 200, "body": r#"{"state":"included"}"#}));
+    let write = json!({"method": "PUT", "path": "v1/model-route/retention",
+        "body_json": r#"{"team_enabled":true}"#});
+    let result = daemon.send("cloud.owner.account", params(&api, "owner", write), Some("acct-2"));
+    let refused = r#"{"error":{"code":"inference.team_admin_required","message":"no"}}"#;
+    assert_eq!(result.unwrap()["value"], json!({"status": 403, "body": refused}));
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].line.starts_with("GET /v1/cloud/v2/v1/model-route/inference "));
+    assert!(seen[1].line.starts_with("PUT /v1/cloud/v2/v1/model-route/retention "));
+    assert_eq!(seen[1].body, br#"{"team_enabled":true}"#);
+    for request in seen.iter() {
+        assert_eq!(request.header("authorization").as_deref(), Some("Bearer secret-access"));
+        assert_eq!(request.header("x-cmux-account-token").as_deref(), Some("secret-access"));
+        assert_eq!(request.header("x-cmux-team").as_deref(), Some("team_1"));
+        assert_eq!(request.header("x-stack-refresh-token"), None);
+    }
+}
+
 #[test]
 fn a_keyed_start_sends_the_decoded_key_as_the_body_only() {
     let (origin, seen) =
