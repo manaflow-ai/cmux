@@ -12,7 +12,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     static let list = ["-cmux-mobile-tab", "workspaces"]
 
     /// Iteration only: the scenes still to verify (nil: every scene, the final run).
-    static let focus: Set<String>? = ["workspace-tab-still-opening"]
+    static let focus: Set<String>? = nil
 
     @MainActor
     func lane(_ scenes: [Scene]) {
