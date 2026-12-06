@@ -135,6 +135,7 @@ import { ComposerPlusMenu } from "../ComposerPlusMenu";
 import { ChromeArea } from "../../../ui/HideableChrome";
 import { Popover } from "../../../ui/Popover";
 import { suggestionsAnchor } from "./suggestionsAnchor";
+import { useComposerLift } from "./useComposerLift";
 import { PromptFocusProvider } from "../promptFocus";
 import { tabsToComposer } from "../composerFocus";
 import { useComposerChrome } from "../composerChromeModel";
@@ -1704,15 +1705,6 @@ export function NewTabScreen(props: Props) {
   const list = useRef<HTMLDivElement>(null);
   // Rows stay in the page, not the native popup host: it draws text only, so a list with no room lost glyphs, Return hint and create strip (2026-11-16). Short of room, the list scrolls (screen.css --available-height).
   const listEdges = useScrollEdges();
-  const attachList = useCallback(
-    (node: HTMLDivElement | null) => {
-      list.current = node;
-      listEdges(node);
-      // A reopened list may sit under a moved pointer: spot unknown.
-      pointerAt.current = "";
-    },
-    [listEdges],
-  );
   // The suggestions' popover (Leo 2026-10-12) hangs under the composer box on the popup layer, floating over all sections without moving the page.
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   // Emoji table loads on first focus (idle), so a first paste converts.
@@ -1727,11 +1719,23 @@ export function NewTabScreen(props: Props) {
   useLayoutEffect(() => (box ? watchFocusVisible(box, setBoxFocused) : undefined), [box]);
   // With the split, mode/model/effort sit in the quiet row, so rows hang under the whole composer and never cover them.
   const [composer, setComposer] = useState<HTMLDivElement | null>(null);
+  const [screenEl, setScreenEl] = useState<HTMLDivElement | null>(null);
+  const composerLift = useComposerLift(screenEl, composer, minimal || template === "composer");
+  const attachList = useCallback(
+    (node: HTMLDivElement | null) => {
+      list.current = node;
+      listEdges(node);
+      composerLift.attachPopover(node ? node.closest<HTMLElement>(".nt-popover") : null);
+      // A reopened list may sit under a moved pointer: spot unknown.
+      pointerAt.current = "";
+    },
+    [listEdges, composerLift],
+  );
   // At the page's foot (stage) toasts lift above the composer card (toastAvoidance.ts); elsewhere it is clear of them.
   useEffect(() => (stage && composer ? reportToastAvoidance(composer, elementBox) : undefined), [stage, composer]);
   const anchor = useMemo(
-    () => (split && composer && box ? suggestionsAnchor(composer, box) : split ? (composer ?? box) : box),
-    [split, composer, box],
+    () => (split && composer && box ? suggestionsAnchor(composer, box, composerLift) : split ? (composer ?? box) : box),
+    [split, composer, box, composerLift],
   );
   const suggesting = rows.length > 0;
   useEffect(() => {
@@ -2090,6 +2094,7 @@ export function NewTabScreen(props: Props) {
     else input.insertTyped(event.key);
   };
   const screen = useCallback((node: HTMLDivElement | null) => {
+    setScreenEl(node);
     const document = node?.ownerDocument;
     if (!document) return;
     const listener = (event: KeyboardEvent) => typeAnywhere.current(event);
