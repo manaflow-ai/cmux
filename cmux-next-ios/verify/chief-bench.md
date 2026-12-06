@@ -1,0 +1,96 @@
+# The Chief conversation bench
+
+A repeatable measure of the Chief conversation (the iMessage-style screen: `ChiefConversationScreen`
+over `ConversationViewController`, `ConversationStore` and the phone's SQLite history). It answers four
+questions with numbers: does anything hitch, does anything on screen move that should not, does memory
+stay under a fixed cap however long the conversation is, and how fast are open, scroll and streaming.
+
+## What runs
+
+| Piece | File | Job |
+|---|---|---|
+| Bench Chief | `CmuxMobileKit/Sources/CmuxMobileChief/Bench/ChiefBenchBackend.swift` | A `ConversationBackend` with a history of any length (each message is a function of its number and a seed, so it holds nothing), replies that stream at a chosen rate, many at once, and bursts of messages in one turn |
+| Runner | `Bench/ChiefBenchRunner.swift` | Runs the UI test's commands inside the app: open, close, stream, burst, scroll, type, begin and end a phase |
+| Recorder | `Bench/ChiefBenchRecorder.swift` | Measures each phase, once per display frame |
+| Transcript hooks | `Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Bench.swift` | Where each bubble is drawn (presentation layers), and how far each update moved the bubbles on screen |
+| UI test | `UITests/ChiefBenchUITests.swift` | The scenarios; real touches for flings and the keyboard |
+| Summary | `scripts/chief-bench.py` | Pools runs, prints the before/after table, checks the targets |
+
+All of it is DEBUG only. The screen, the store, the layout and the SQLite history are the shipped ones.
+
+## Run it
+
+On a simulator slot (see [docs/ios-iterate.md](../../docs/ios-iterate.md)):
+
+```bash
+scripts/ios-live/ios-live lease take
+scripts/ios-live/ios-live test test ui=ChiefBenchUITests video        # every scenario
+scripts/ios-live/ios-live test test ui=ChiefBenchUITests/testReading  # one
+python3 cmux-next-ios/scripts/chief-bench.py --check after=artifacts/ios-live-test/ID
+```
+
+Before and after: run the same command at the base (`ios-live test --ref SHA ...`) and at the head, on
+the same slot, and give both to the script:
+
+```bash
+python3 cmux-next-ios/scripts/chief-bench.py before=artifacts/ios-live-test/BASE after=artifacts/ios-live-test/HEAD
+```
+
+`TEST_RUNNER_CMUX_CHIEF_BENCH_HISTORY=100000` changes the history's length (default 20,000).
+
+To drive it by hand, launch a DEBUG build with `CMUX_MOBILE_CHIEF_BENCH=history=20000`,
+`CMUX_MOBILE_CHIEF_BENCH_CHANNEL=/tmp/NAME` and `-cmux-mobile-demo chief-bench`, append JSON commands to
+`/tmp/NAME.cmd` (`{"id":1,"op":"open"}`) and post the Darwin notification
+`dev.cmux.mobile.chief-bench.command`.
+
+## Scenarios
+
+| Test | Phases |
+|---|---|
+| `testOpen` | `open-cold` (first open, 20,000 messages), `open-again` (popped and pushed), `open-kept` (relaunch: kept rows show, the server's page lands 1.5 s later) |
+| `testHistory` | `fling-older`, `fling-newer` (real flings), `deep-older` (200 pages up, 10,000 messages), `deep-rest`, `deep-fling`, `return-newest` |
+| `testStreaming` | `stream-one` (400 words at 200 words/s), `stream-bulk` (12 replies at once at 600 words/s), `burst-follow` (20 bursts of 50 messages, 10 a second), `after-rest` |
+| `testReading` | The reader is in history: `burst-reading`, `stream-reading` (holding still), `stream-flinging` (flinging while 8 replies stream and messages burst) |
+| `testKeyboard` | `keyboard-open`, `composer-grow` (four lines typed), `keyboard-stream`, `keyboard-close` |
+| `testStates` | Screenshots only: empty, short, long, streaming, many at once, keyboard up, in history; light and dark |
+
+## What is measured
+
+Per phase:
+
+- **Frames**: display-link intervals (`p50`, `p95`, `p99`, `max`), hitches and the hitch time ratio
+  (`hitchMsPerSecond`). On a simulator these swing with the host's load.
+- **Main thread per frame**: CPU time the main thread used between frames, and the time it spent past the
+  frame's budget per second, at 60 Hz and at 120 Hz (`cpuLate60MsPerSecond`, `cpuLate120MsPerSecond`).
+  This is the app's own work, which the host's renderer does not change: the number to compare.
+- **Layout shift**, in points:
+  - `readerShiftMax`: the largest distance one transcript update moved a bubble for a reader who was not
+    following the bottom. Read from the layout before and after the update, so it is exact.
+  - `stillShiftMax`, `stillShiftSum`: movement between two frames while nothing may move (the reader is
+    in history with no finger down and no scroll in flight, or the phase is an open or a rest).
+  - `rigidShiftMax`: rows moving against each other in one frame.
+  - `flightJumpMax`: a step in a coasting scroll that neither neighbouring frame explains (a page landing
+    off its place).
+  - `followJumps`: updates that moved a following reader's rows without an animation.
+- **History edge**: `edgeFrames` (frames that showed the loading row: the reader out-ran the window) and
+  how long each page took to land.
+- **Memory**: `phys_footprint` at the start, the peak and the end; the most messages the store's window
+  held (`messagesMax`), rows, measured layouts, and messages the kept-history cache holds in memory
+  (`keptMax`).
+- **Open**: from the push to the first frame with rows in place (`openMs`).
+
+A phase can also write every frame as a JSON line (`trace`): the attachment
+`chief-bench-trace-<scenario>-<phase>`.
+
+## Targets
+
+| What | Target | Held by |
+|---|---|---|
+| A row under a reader who is not scrolling | moves at most 0.5 pt | the test fails |
+| Messages in the window, and in the kept-history cache's memory | at most the cap, in every phase | the test fails |
+| Main thread past the frame budget at 60 Hz | at most 5 ms/s | `chief-bench.py --check` |
+| Open | at most 400 ms to rows in place | `chief-bench.py --check` |
+| Hitch time ratio on the host | reported | never asserted (the host's load) |
+
+The test fails only on what no host changes. Frame times are compared by the script, same host, before
+and after.

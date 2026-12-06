@@ -207,20 +207,21 @@ final class ChiefBenchRecorder {
     }
 
     private func updated(_ update: ConversationBenchUpdate) {
-        guard open != nil else { return }
-        open?.updateMs.append(update.milliseconds)
-        open?.updatedThisFrame = true
-        open?.phase.updates += 1
+        guard var open else { return }
+        open.updateMs.append(update.milliseconds)
+        open.updatedThisFrame = true
+        open.phase.updates += 1
         let moved = Double(update.moved)
-        if update.followsBottom && open?.phase.still != true {
+        if update.followsBottom, !open.phase.still {
             if moved > 0.5, !update.animated {
-                open?.phase.followJumps += 1
-                open?.phase.followJumpMax = max(open?.phase.followJumpMax ?? 0, moved)
+                open.phase.followJumps += 1
+                open.phase.followJumpMax = max(open.phase.followJumpMax, moved)
             }
         } else {
-            open?.phase.readerShiftMax = max(open?.phase.readerShiftMax ?? 0, moved)
-            if moved > 0.5 { open?.phase.readerShifts += 1 }
+            open.phase.readerShiftMax = max(open.phase.readerShiftMax, moved)
+            if moved > 0.5 { open.phase.readerShifts += 1 }
         }
+        self.open = open
     }
 
     private func tick(_ tick: FrameClock.Tick) {
