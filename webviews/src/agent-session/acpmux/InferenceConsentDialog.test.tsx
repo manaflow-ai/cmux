@@ -142,6 +142,10 @@ test("shown when the picked model needs agreement, and never once the person agr
   expect(consentView({ state: "unavailable" })).toEqual({ show: false, reason: "unavailable" });
   expect(consentView(undefined)).toEqual({ show: false, reason: "unavailable" });
   // A multiple of one or none is not "more": the line is left out, never made up.
+  // A model the backend names with its provider is listed bare: the sheet names the provider once.
+  expect(
+    consentView(tiers({ models: [{ id: "particle-ai/glm-5.3-flash", name: "GLM 5.3 Flash (Particle)" }] })),
+  ).toMatchObject({ models: ["GLM 5.3 Flash"] });
   expect(consentView(tiers({ retained_multiplier: null }))).toMatchObject({ multiplier: null });
   expect(consentView(tiers({ retained_multiplier: 1 }))).toMatchObject({ multiplier: null });
 });
