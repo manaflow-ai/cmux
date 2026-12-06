@@ -19,7 +19,7 @@ use cmux_layout_reducer::sidebar_doc::project_delta::{self, Delta};
 use cmux_layout_reducer::sidebar_doc::view::{LiveWorkspace, ViewRequest};
 use cmux_layout_reducer::sidebar_doc::*;
 use cmux_layout_reducer_ffi::sidebar_mirror::Mirror;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const S: &str = "mini";
 const SIZES: &[usize] = &[50, 1_000, 11_000];
@@ -84,19 +84,21 @@ fn cost(workspaces: usize, op: &dyn Fn(usize) -> Value) -> Cost {
     let mut mirror = Mirror::new();
     let loaded = mirror.load(&serde_json::to_vec(&doc(workspaces)).expect("doc"));
     assert_eq!(loaded["ok"], true, "{loaded}");
-    let first = serde_json::to_vec(&ViewRequest {
+    let mut first = serde_json::to_value(&ViewRequest {
         live: live(workspaces),
         collapsed: Some(vec![]),
         ..Default::default()
     })
     .expect("request");
+    first["delta"] = json!(true);
+    let first = serde_json::to_vec(&first).expect("request");
     let drawn = mirror.project(&first);
     let generation = drawn["gen"].as_u64().expect("generation");
     let mut shown: Projection = serde_json::from_value(drawn["full"].clone()).expect("full");
-    let intent =
-        serde_json::to_vec(&json!({"idempotency_key": "k-1", "ops": [op(workspaces)]})).expect("intent");
-    let request =
-        serde_json::to_vec(&json!({"since": generation, "collapsed": []})).expect("request");
+    let intent = serde_json::to_vec(&json!({"idempotency_key": "k-1", "ops": [op(workspaces)]}))
+        .expect("intent");
+    let request = serde_json::to_vec(&json!({"delta": true, "since": generation, "collapsed": []}))
+        .expect("request");
     let started = Instant::now();
     let reply = mirror.apply_intent(&intent);
     let redraw = mirror.project(&request);
