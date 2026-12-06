@@ -26,14 +26,16 @@ test("rows keep the day, the dimensions and the two counts", () => {
     [["cmux_app_active", "posthog-ios", "1.2.3", 10, 4]],
     [["posthog-ios", "1.2.3", "macOS", "DE", 12, 5]],
   ]);
-  expect(events).toEqual<RollupRow>({
+  const expectedEvents: RollupRow = {
     day: "2026-12-04", event: "cmux_app_active", lib: "posthog-ios", appVersion: "1.2.3",
     os: "", country: "", events: 10, users: 4,
-  });
-  expect(audience).toEqual<RollupRow>({
+  };
+  const expectedAudience: RollupRow = {
     day: "2026-12-04", event: "", lib: "posthog-ios", appVersion: "1.2.3",
     os: "macOS", country: "DE", events: 12, users: 5,
-  });
+  };
+  expect(events).toEqual(expectedEvents);
+  expect(audience).toEqual(expectedAudience);
 });
 
 test("the backfill takes the oldest missing days first, then refreshes recent days", () => {
