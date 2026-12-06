@@ -158,7 +158,7 @@ test("the dock is a toolbar of File Viewer, Terminal, Browser, Diff Viewer and M
     "Diff Viewer",
     "More",
   ]);
-  for (const pill of [...toolbar.querySelectorAll("button")]) expect(pill.getAttribute("type")).toBe("button");
+  for (const pill of toolbar.querySelectorAll("button")) expect(pill.getAttribute("type")).toBe("button");
   for (const name of ["File Viewer", "Terminal", "Browser", "Diff Viewer"]) await click(button(doc, name));
   expect(ran).toEqual(["surface:files", "create:terminal", "create:browser", "surface:diff"]);
   expect(doc.querySelector('[role="menu"]')).toBeNull();

@@ -39,7 +39,7 @@ export function SplitSurfaceDock({
         <span className="nt-surface-sep" aria-hidden="true" />
         <div className="nt-surface-more">
           <Menu>
-            <MenuButton className="nt-surface-pill">
+            <MenuButton className="nt-surface-pill" aria-haspopup="menu">
               <span>More</span>
               <svg width="12" height="12" viewBox="0 0 24 24" className="nt-surface-ico" aria-hidden="true">
                 <path
