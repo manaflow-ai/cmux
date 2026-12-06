@@ -126,9 +126,11 @@ final class WorkspacesListControl {
     /// Where the list's visible area ends (above the tab bar), in the list's space.
     var visibleBottom: CGFloat { controller?.visibleBottom ?? .infinity }
 
-    /// Reveal Workspace in List: the item scrolls to the middle and flashes once.
-    func reveal(_ itemID: String) {
-        controller?.reveal(itemID)
+    /// Reveal Workspace in List: the item scrolls to the middle and flashes once. `pages`: the
+    /// pages to show for an item outside the ones shown; it is in the middle from the pass that
+    /// brings them.
+    func reveal(_ itemID: String, showing pages: Range<Int>? = nil) {
+        if let pages { controller?.reveal(itemID, showing: pages) } else { controller?.reveal(itemID) }
     }
 
     /// Where an item's content is drawn now (its cell, less the item's insets), in `view`'s
@@ -711,6 +713,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // Other pages (`askForPages`): the rows on screen stay where they are, with no animation,
         // as rows leave or come far above and below them.
         let pagesMoved = pageWindow != next.pageWindow
+        // Reveal in List for a row outside the pages shown (`reveal(_:showing:)`): this model
+        // brings it. (Other pages without it: the owner showed something else, and it is let go.)
+        let revealing = revealAfterPages.flatMap { next.items[$0] != nil ? $0 : nil }
+        if revealing != nil || pagesMoved { revealAfterPages = nil }
         // Until this model shows, the rows on screen are the last window's (`readingAnchor`).
         shownPagesStart = pageWindow?.lowerBound ?? 0
         defer { shownPagesStart = pageWindow?.lowerBound ?? 0 }
@@ -813,7 +819,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             unanimatedAboveReaderCount += 1
         }
         // Other pages: where the rows on screen were, to check after the apply that they stayed.
-        let pageAnchor = pagesMoved && !topAfterPages ? readingAnchor() : nil
+        // (Nor for the pages of a row to reveal: the list goes to that row.)
+        let pageAnchor = pagesMoved && !topAfterPages && revealing == nil ? readingAnchor() : nil
         pagesChanging = pagesMoved
         applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil, animated: animated, live: live)
         pagesChanging = false
@@ -822,6 +829,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             topAfterPages = false
             showTop(of: collectionView)
         }
+        if let revealing { showRevealed(revealing) }
         // Changed rows: the cells on screen take their new value in place (only a
         // cell whose height changes asks the layout again); every other cell is
         // filled when it is dequeued or comes on screen. A `reconfigureItems`
@@ -1943,6 +1951,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         coast = nil
+        // The person took the list: a row to reveal whose pages have not come is let go.
+        revealAfterPages = nil
         actions?.scrollBegan?()
     }
 
@@ -2133,22 +2143,60 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         return collectionView.bounds.height - collectionView.adjustedContentInset.bottom
     }
 
+    /// Reveal Workspace in List for a row outside the pages shown: the row to put in the middle
+    /// in the pass that brings its pages (`reveal(_:showing:)`, `applyPending`).
+    private var revealAfterPages: String?
+
+    /// Reveal Workspace in List for a row outside the pages shown: the owner is asked for
+    /// `pages`, and the row is in the middle from the pass that shows them (`applyPending`), so
+    /// the new pages never show at the place the list happened to be. (They did: the owner showed
+    /// the pages and scrolled to the row a turn later. The pager took the place between for the
+    /// reader's and turned a page before the scroll, so the list ended a page or two from the
+    /// row, or on it after three page turns and frames with rows missing: 10,000 rows, rows
+    /// 7,000, 20, 9,990 and 5,000 asked for in turn, 2026-12-06.)
+    func reveal(_ itemID: String, showing pages: Range<Int>) {
+        guard let page = actions?.page else { return }
+        revealAfterPages = itemID
+        // The list's own asks wait for the model that brings these pages.
+        pagesAskedAt = pageWindow
+        page(pages)
+    }
+
+    /// Puts `itemID` in the middle, in this pass with no scroll (its pages just came: there is
+    /// nothing to scroll from), and flashes it. Twice: the rows that come on screen size
+    /// themselves in the first pass, and a row's estimate is shorter than the row, which leaves
+    /// the item below the middle.
+    private func showRevealed(_ itemID: String) {
+        guard let collectionView, let indexPath = dataSource?.indexPath(for: itemID) else { return }
+        for _ in 0..<2 {
+            collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+            collectionView.layoutIfNeeded()
+        }
+        flashRevealed(indexPath)
+    }
+
+    /// A press fill that fades on the item's cell.
+    private func flashRevealed(_ indexPath: IndexPath) {
+        guard let cell = collectionView?.cellForItem(at: indexPath) else { return }
+        let fill = UIView(frame: cell.bounds)
+        fill.backgroundColor = theme.colors.fillPressed.uiColor
+        fill.isUserInteractionEnabled = false
+        fill.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        fill.accessibilityIdentifier = "workspaces.revealed"
+        cell.addSubview(fill)
+        // A fade, not motion: kept under Reduce Motion too. The fill holds a moment first.
+        UIView.animate(withDuration: 1.2, delay: 0.4, options: [.curveEaseOut], animations: { fill.alpha = 0 }) { _ in
+            fill.removeFromSuperview()
+        }
+        UIAccessibility.post(notification: .layoutChanged, argument: cell)
+    }
+
     /// The item in the middle of the list, then a press fill that fades on its cell.
     func reveal(_ itemID: String) {
         guard let collectionView, let indexPath = dataSource?.indexPath(for: itemID) else { return }
-        let flash = { [weak collectionView] in
-            guard let cell = collectionView?.cellForItem(at: indexPath) else { return }
-            let fill = UIView(frame: cell.bounds)
-            fill.backgroundColor = theme.colors.fillPressed.uiColor
-            fill.isUserInteractionEnabled = false
-            fill.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            fill.accessibilityIdentifier = "workspaces.revealed"
-            cell.addSubview(fill)
-            // A fade, not motion: kept under Reduce Motion too. The fill holds a moment first.
-            UIView.animate(withDuration: 1.2, delay: 0.4, options: [.curveEaseOut], animations: { fill.alpha = 0 }) { _ in
-                fill.removeFromSuperview()
-            }
-            UIAccessibility.post(notification: .layoutChanged, argument: cell)
+        let flash = { [weak self] in
+            guard let self else { return }
+            self.flashRevealed(indexPath)
         }
         // Reduce Motion: the list jumps there.
         guard !UIAccessibility.isReduceMotionEnabled else {
