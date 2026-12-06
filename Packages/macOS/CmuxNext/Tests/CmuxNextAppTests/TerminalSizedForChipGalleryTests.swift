@@ -182,10 +182,13 @@ import Testing
         for look in Self.looks {
             for ground in Ground.allCases {
                 for state in PointerState.allCases {
-                    let (window, root, _) = try Self.scene(look, ground)
+                    let (window, root, scope) = try Self.scene(look, ground)
                     defer {
                         PointerHover.setDebugPointer(nil, in: window)
                         window.close()
+                        // The theme registry holds scopes weakly: without this the scope goes at once and
+                        // the chip draws in the app's default theme, not the look's.
+                        withExtendedLifetime(scope) {}
                     }
                     let chip = TerminalSizedForChip()
                     root.addSubview(chip)

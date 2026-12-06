@@ -52,7 +52,8 @@ final class TerminalSizedForChip: NSView {
     static var digitsFont: NSFont { Typography.system(.monospacedDigit, size: TypeScale.caption, weight: TypeScale.emphasis) }
 
     /// The glyph: 10 pt semibold at the default text size, one point under the digits (classic's capsule's
-    /// `.font(.system(size: 10, weight: .semibold))`), following Interface Size with the digits.
+    /// `.font(.system(size: 10, weight: .semibold))`). Like the digits and the height, it is read from
+    /// Interface Size when the chip is made (as the flat chip's sizes were).
     static var glyphConfiguration: NSImage.SymbolConfiguration {
         NSImage.SymbolConfiguration(pointSize: TypeScale.caption * 10 / 11, weight: TypeScale.emphasis)
     }
