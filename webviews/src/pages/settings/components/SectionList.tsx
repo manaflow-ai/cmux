@@ -93,6 +93,28 @@ export const SectionList = memo(function SectionList({
       stopEdges?.();
     };
   }, []);
+  // The frames the list shows again in, after a search: the list kept its boxes and their styles
+  // while hidden (styles.css), so what changed meanwhile (the shown page's mark, More opening or
+  // closing as it shows) would move in a transition in the frame of the key that ends the search.
+  // Marked, it takes its new look at once, as a list drawn fresh did (searchKeepsList.test).
+  const [shownAgain, setShownAgain] = useState(false);
+  const [wasHidden, setWasHidden] = useState(hidden);
+  if (wasHidden !== hidden) {
+    setWasHidden(hidden);
+    setShownAgain(!hidden);
+  }
+  useEffect(() => {
+    if (!shownAgain) return;
+    // Two frames: the first one's style is the one the change is drawn with.
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => setShownAgain(false));
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
+  }, [shownAgain]);
   // Also as the list shows again after a search: a result may have opened another category while
   // the list was hidden, where the strip has no size to scroll in.
   useEffect(() => {
@@ -130,6 +152,7 @@ export const SectionList = memo(function SectionList({
       aria-label={t("settingsPage.sections")}
       hidden={hidden}
       inert={hidden}
+      data-shown-again={shownAgain ? "" : undefined}
     >
       {shownSidebarSections(state.host?.dev_build === true).map(({ section, categories }) =>
         section.collapsed ? (
