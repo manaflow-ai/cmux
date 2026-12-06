@@ -111,8 +111,15 @@ jobs:
           custom-pr-sign-comment: 'I have read the CLA Document v2.2 and I hereby sign the CLA'
           lock-pullrequest-aftermerge: 'false'
           # Numeric GitHub IDs of maintainers who never sign, as opener or as
-          # commit author: @lawrencecchen, @austinywang, @azooz2003-bit.
-          allowlist-ids: '54008264,38676809,67667005'
+          # commit author: @lawrencecchen, @austinywang, @azooz2003-bit, and
+          # the maintainers' own automation, which cannot sign because a Bot
+          # account cannot post the signature comment: quota-goblin-9000[bot]
+          # (359434647), the author of agent commits, and
+          # cmux-agents-lander[bot] (358218193), which authors and opens agent
+          # pull requests. 13091533 (@teamleaderleo) has signed; listing him
+          # lets a pull request he opens carry only those bots' commits. Every
+          # other commit author still signs.
+          allowlist-ids: '54008264,38676809,67667005,13091533,358218193,359434647'
           # pr-catch-up.yml's merge commits, vouched for by a status that
           # only a token with statuses write in this repository can post.
           # 41898282 is github-actions[bot], the Actions token that posts it.
