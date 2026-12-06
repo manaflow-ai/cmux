@@ -55,6 +55,15 @@ test("a waking machine: the status shows, typed keys wait, and the shell gets th
   expect(h.exits).toEqual([0]);
 });
 
+test("the machine's state learned after the open words the status line", () => {
+  const h = harness();
+  h.run.tick(600);
+  expect(h.screen()).toBe("");
+  h.run.machine("paused");
+  h.run.tick(700);
+  expect(h.screen()).toContain("Waking the Cloud machine…");
+});
+
 test("an awake machine that answers at once shows no status, and --clear wipes only before the first bytes", () => {
   const h = harness({ state: "ready", wipe: true });
   h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });

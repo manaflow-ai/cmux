@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { CloudClient } from "@cloud-ts/client";
-import type { FromControl, MachineState } from "@cloud-ts/protocol";
+import type { FromControl } from "@cloud-ts/protocol";
 import { accountAuth } from "./auth.ts";
 import { serveShared } from "./browser-shared.ts";
 import { streamDial } from "./browser.ts";
@@ -148,7 +148,6 @@ async function term(f: Record<string, string | true>) {
   const client = new CloudClient(opts);
   let machineId = typeof f.machine === "string" ? f.machine : undefined;
   let threadId = typeof f.thread === "string" ? f.thread : undefined;
-  let state: MachineState | undefined;
   // The first second shows nothing; a lookup that takes longer says it connects.
   const early = setInterval(() => {
     const line = run ? undefined : termStatus(undefined, Date.now() - started);
@@ -158,8 +157,6 @@ async function term(f: Record<string, string | true>) {
     if (typeof f.session === "string") threadId = new SessionStore(o.statePath).get(f.session)?.threadId;
     if (!machineId && threadId) machineId = (await client.thread(threadId)).machineId ?? undefined;
     if (!machineId) throw new Error("name a machine: --machine ID, --thread ID or --session CMUX_CHAT_ID (a chat that has started)");
-    // Whether the machine sleeps, to say that it wakes at once. Only a hint: the terminal opens whatever this answers.
-    state = await Promise.race([client.machines().then((all) => all.find((m) => m.id === machineId)?.state), new Promise<undefined>((r) => setTimeout(r, 1500))]).catch(() => undefined);
   } catch (e) {
     clearInterval(early);
     return refuse((e as Error).message);
@@ -173,8 +170,14 @@ async function term(f: Record<string, string | true>) {
   );
   // `--clear`: a host that types this command into a shell (twice, when the shell was still starting) has it
   // on the screen; wipe the screen and its scrollback just before the machine's first bytes, on a real terminal.
-  run = runTerm({ io, send: (m) => live.send(m), machineId, newTermId, threadId, state, wipe: termWipes(f, tty) });
+  run = runTerm({ io, send: (m) => live.send(m), machineId, newTermId, threadId, wipe: termWipes(f, tty) });
   const ticking = run;
+  // Whether the machine sleeps, to say that it wakes at once. Asked beside the open, never before it: only a hint.
+  void client
+    .machines()
+    .then((all) => ticking.machine(all.find((m) => m.id === machineId)?.state))
+    .catch(() => undefined);
+  if (process.env.CMUX_CLOUD_V2_TIMING === "1") process.stderr.write(`term: open sent ${Date.now() - started} ms\n`);
   setInterval(() => ticking.tick(Date.now() - started), 500);
   process.stdout.on("resize", () => ticking.resize());
   process.stdin.on("data", (d: Buffer) => ticking.input(d));

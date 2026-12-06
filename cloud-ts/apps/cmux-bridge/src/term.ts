@@ -51,6 +51,8 @@ export type TermRun = {
   resize(): void;
   /** Time passed: `waitedMs` since the start. Redraws the status line; gives up after `TERM_GIVE_UP_MS`. */
   tick(waitedMs: number): void;
+  /** The machine's state, learned after the open went out: only the status line's wording follows it. */
+  machine(state: MachineState | undefined): void;
   /** Ends with `message` on the screen. On a terminal it stays until a key, so a tab that closes with its program still shows it. */
   fail(message: string): void;
 };
@@ -74,6 +76,7 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
   let failed = false;
   let shown: string | undefined;
   let opened = false;
+  let state = o.state;
   let dropped = false;
   // The chat is named with it: its terminal opens where its agent works on the machine, not at home.
   const open = () => send({ op: "term.open", machineId: o.machineId, termId, ...io.size(), ...(o.threadId ? { threadId: o.threadId } : {}) });
@@ -131,7 +134,10 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
     tick(waitedMs) {
       if (answered || failed) return;
       if (waitedMs >= TERM_GIVE_UP_MS) return run.fail("the Cloud machine did not answer");
-      status(termStatus(o.state, waitedMs));
+      status(termStatus(state, waitedMs));
+    },
+    machine(known) {
+      state = known ?? state;
     },
     fail(message) {
       if (failed) return;
