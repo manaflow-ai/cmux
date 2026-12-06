@@ -213,11 +213,13 @@ class WorkflowShape(unittest.TestCase):
                 # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
                 # #69101 sizes compile-rust's compile step by crate count (25 min floor, 60 cap) plus its seed steps.
+                # 2026-12-06: the job also waits up to 15 min for the controller's Rust verdict and up to 30 min for
+                # its seed steps on a cold runner; at 70 a cold run was cancelled 38 min into a 60 min clippy (#75859).
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
-                         "compile-rust": 70, "compile-ios-rust": 30,
-                         # compile-ts installs and typechecks up to 14 workspaces, 4 at a time, each bounded at 10 min
-                         # (TS_TIMEOUT_S), and again on the base for a red.
-                         "compile-ts": 30}.get(key, 15)
+                         "compile-rust": 110, "compile-ios-rust": 30,
+                         # compile-ts installs and typechecks up to 15 workspaces, 4 at a time, each bounded at 10 min
+                         # (TS_TIMEOUT_S; webviews 15, TS_TIMEOUTS), and again on the base for a red.
+                         "compile-ts": 40}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
