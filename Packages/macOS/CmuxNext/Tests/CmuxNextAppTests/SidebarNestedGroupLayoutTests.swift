@@ -25,13 +25,13 @@ import Testing
         ])]
     }
 
-    private func rows(_ sections: [SidebarSection], filter: Set<WorkspaceID>? = nil) -> [SidebarRow] {
+    private func rows(_ sections: [SidebarSection], filter: Set<WorkspaceID>? = nil) -> SidebarLayoutRows {
         var options = SidebarLayoutOptions()
         options.filterMatches = filter
         return SidebarLayout.make(sections: sections, metrics: .standard, options: options).rows
     }
 
-    private func depth(_ rows: [SidebarRow], _ key: SidebarRowKey) -> Int? { rows.first { $0.key == key }?.depth }
+    private func depth(_ rows: SidebarLayoutRows, _ key: SidebarRowKey) -> Int? { rows.first { $0.key == key }?.depth }
 
     @Test func subgroupsIndentOneLevelPerAncestor() {
         let rows = rows(sections())
