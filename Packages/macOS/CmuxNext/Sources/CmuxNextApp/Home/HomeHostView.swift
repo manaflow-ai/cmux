@@ -177,7 +177,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 isWorking = isChief && typing
                 transcript.isWorking = isWorking
                 // A Cloud Chief's own computer, or the Cloud machine a Chief of this Mac uses.
-                let usesComputer = cloud || ChiefComputerWiring.attachedMachine(control.services, id.rawValue) != nil
+                let usesComputer = false  // was `cloud || ChiefComputerWiring.attachedMachine(control.services, id.rawValue) != nil`. Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
                 if isWorking && usesComputer || computerPopup != nil { followComputerPopup(working: isWorking && usesComputer) }
                 turnActions.update(control: control.turnControl, isChief: isChief, working: isWorking, sequence: lastSeq)
                 if cloud != showsCloud || (cloud && hosted != showsHosted) {

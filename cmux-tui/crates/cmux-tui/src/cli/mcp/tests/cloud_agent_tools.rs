@@ -48,9 +48,8 @@ fn the_cloud_tools_are_listed_with_short_descriptions() {
 }
 
 #[test]
-fn cloud_machines_lists_the_apps_machines_and_this_chiefs_computer() {
+fn cloud_machines_lists_the_apps_machines_and_no_chief_computer() {
     let fake = Fake {
-        chief_computer: Some("vm-1".into()),
         action_answers: answers(&[(
             "cloud list-machines",
             Ok(json!({"loaded": true, "account": {"signed_in": true}, "machines": [
@@ -64,7 +63,8 @@ fn cloud_machines_lists_the_apps_machines_and_this_chiefs_computer() {
     let listed = call(&mut server, "cloud_machines", json!({}));
     assert_eq!(listed["isError"], false, "{listed}");
     let content = &listed["structuredContent"];
-    assert_eq!(content["computer"], "machine:vm-1");
+    // Chief computers are out of scope for now (local chiefs only); revisit later.
+    assert!(content.get("computer").is_none(), "{content}");
     assert_eq!(content["signed_in"], true);
     assert_eq!(
         content["machines"],
@@ -79,9 +79,8 @@ fn cloud_machines_lists_the_apps_machines_and_this_chiefs_computer() {
 }
 
 #[test]
-fn an_input_op_reads_the_lease_then_drives_cmux_cua_on_the_chiefs_computer() {
+fn an_input_op_reads_the_lease_then_drives_cmux_cua_on_the_named_machine() {
     let fake = Fake {
-        chief_computer: Some("vm-1".into()),
         action_answers: answers(&[
             ("cloud.computerControl", holder("chief")),
             ("cloud exec", exec("{\"ok\":true}")),
@@ -89,7 +88,11 @@ fn an_input_op_reads_the_lease_then_drives_cmux_cua_on_the_chiefs_computer() {
         ..Fake::default()
     };
     let mut server = serve(fake);
-    let clicked = call(&mut server, "cloud_computer", json!({"op": "click", "x": 10, "y": 20}));
+    let clicked = call(
+        &mut server,
+        "cloud_computer",
+        json!({"op": "click", "machine": "machine:vm-1", "x": 10, "y": 20}),
+    );
     assert_eq!(clicked["isError"], false, "{clicked}");
     assert_eq!(clicked["structuredContent"]["machine"], "machine:vm-1");
     assert_eq!(clicked["structuredContent"]["result"], json!({"ok": true}));
@@ -151,7 +154,6 @@ fn an_input_op_reads_the_lease_then_drives_cmux_cua_on_the_chiefs_computer() {
 #[test]
 fn while_the_person_has_control_every_op_is_refused_screenshots_too() {
     let fake = Fake {
-        chief_computer: Some("vm-1".into()),
         action_answers: answers(&[
             ("cloud.computerControl", holder("human")),
             ("cloud exec", exec("")),
@@ -161,11 +163,11 @@ fn while_the_person_has_control_every_op_is_refused_screenshots_too() {
     };
     let mut server = serve(fake);
     for arguments in [
-        json!({"op": "click", "x": 1, "y": 1}),
-        json!({"op": "type", "text": "x"}),
-        json!({"op": "open_url", "url": "https://example.com"}),
-        json!({"op": "screenshot"}),
-        json!({"op": "list_windows"}),
+        json!({"op": "click", "machine": "vm-1", "x": 1, "y": 1}),
+        json!({"op": "type", "machine": "vm-1", "text": "x"}),
+        json!({"op": "open_url", "machine": "vm-1", "url": "https://example.com"}),
+        json!({"op": "screenshot", "machine": "vm-1"}),
+        json!({"op": "list_windows", "machine": "vm-1"}),
     ] {
         let refused = call(&mut server, "cloud_computer", arguments.clone());
         assert_eq!(refused["isError"], true, "{arguments}");
@@ -183,7 +185,6 @@ fn while_the_person_has_control_every_op_is_refused_screenshots_too() {
 #[test]
 fn a_screenshot_reads_the_lease_then_the_chief_holding_it_gets_the_image() {
     let fake = Fake {
-        chief_computer: Some("vm-1".into()),
         action_answers: answers(&[
             ("cloud.computerControl", holder("chief")),
             ("cloud exec", exec("")),
@@ -192,7 +193,7 @@ fn a_screenshot_reads_the_lease_then_the_chief_holding_it_gets_the_image() {
         ..Fake::default()
     };
     let mut server = serve(fake);
-    let shot = call(&mut server, "cloud_computer", json!({"op": "screenshot"}));
+    let shot = call(&mut server, "cloud_computer", json!({"op": "screenshot", "machine": "vm-1"}));
     assert_eq!(shot["isError"], false, "{shot}");
     assert_eq!(
         shot["content"][1],
@@ -238,7 +239,7 @@ fn an_app_without_the_lease_runs_input_and_another_failure_refuses_it() {
     assert_eq!(refused["isError"], true);
     assert!(app_runs(&server).iter().all(|run| run["action"] != "cloud exec"));
 
-    // No machine named and none attached: nothing runs.
+    // No machine named: nothing runs (a Chief has no computer of its own to default to).
     let mut server = serve(Fake::default());
     let unnamed = call(&mut server, "cloud_computer", json!({"op": "screenshot"}));
     assert_eq!(unnamed["structuredContent"]["error"]["code"], "validation.invalid");
@@ -248,14 +249,13 @@ fn an_app_without_the_lease_runs_input_and_another_failure_refuses_it() {
 #[test]
 fn computer_control_asks_the_person_and_hands_back_through_the_apps_lease() {
     let mut server = serve(Fake {
-        chief_computer: Some("vm-1".into()),
         action_answers: answers(&[("cloud.computerControl", holder("human"))]),
         ..Fake::default()
     });
     let asked = call(
         &mut server,
         "cloud_computer_control",
-        json!({"action": "request_human", "reason": "Sign in to Gmail"}),
+        json!({"action": "request_human", "machine": "vm-1", "reason": "Sign in to Gmail"}),
     );
     assert_eq!(asked["isError"], false, "{asked}");
     assert_eq!(asked["structuredContent"]["holder"], "human");
@@ -271,7 +271,11 @@ fn computer_control_asks_the_person_and_hands_back_through_the_apps_lease() {
         json!({"machine": "vm-1", "action": "request_human", "reason": "Sign in to Gmail"})
     );
     assert_eq!(runs[1]["args"], json!({"machine": "vm-3", "action": "hand_back"}));
-    for arguments in [json!({"action": "take_over"}), json!({"action": "status", "reason": "x"})] {
+    for arguments in [
+        json!({"action": "take_over", "machine": "vm-1"}),
+        json!({"action": "status", "machine": "vm-1", "reason": "x"}),
+        json!({"action": "status"}),
+    ] {
         let refused = call(&mut server, "cloud_computer_control", arguments.clone());
         assert_eq!(
             refused["structuredContent"]["error"]["code"], "validation.invalid",
@@ -280,114 +284,136 @@ fn computer_control_asks_the_person_and_hands_back_through_the_apps_lease() {
     }
 }
 
-/// A Chief of this Mac's own computer (engine.json `computer` `chief:<id>`): every op goes to the
-/// app's `cloud.chiefComputer`, which asks the Worker as the signed-in owner; nothing runs `cloud exec`.
+/// Chief computers are out of scope for now (local chiefs only); revisit later.
+/// A Chief reaches no computer of its own: `chief:<id>` is no machine, nothing runs, and the app's
+/// `cloud.chiefComputer` is no MCP tool.
 #[test]
-fn the_chiefs_own_computer_runs_each_op_through_the_apps_own_computer_action() {
-    let mut server = serve(Fake {
-        chief_computer: Some("chief:conv_mario".into()),
-        action_answers: answers(&[(
-            "cloud.chiefComputer",
-            Ok(
-                json!({"done": "click", "image": "/9j/4AAQ", "screen": {"width": 1280, "height": 800}, "windows": [{"title": "Chrome"}]}),
-            ),
-        )]),
-        ..Fake::default()
-    });
-    let listed = call(&mut server, "cloud_machines", json!({}));
-    assert_eq!(listed["structuredContent"]["computer"], "chief:conv_mario", "{listed}");
-    let clicked = call(&mut server, "cloud_computer", json!({"op": "click", "x": 3, "y": 4}));
-    assert_eq!(clicked["isError"], false, "{clicked}");
-    assert_eq!(clicked["structuredContent"]["machine"], "chief:conv_mario");
-    let shot = call(&mut server, "cloud_computer", json!({"op": "screenshot"}));
-    assert_eq!(
-        shot["content"][1],
-        json!({"type": "image", "data": "/9j/4AAQ", "mimeType": "image/jpeg"})
-    );
-    let windows = call(&mut server, "cloud_computer", json!({"op": "list_windows"}));
-    assert_eq!(windows["structuredContent"]["result"], json!([{"title": "Chrome"}]));
-    let opened = call(
-        &mut server,
-        "cloud_computer",
-        json!({"op": "open_url", "url": "https://example.com"}),
-    );
-    assert_eq!(opened["isError"], false, "{opened}");
-    let runs: Vec<Value> = app_runs(&server)
-        .into_iter()
-        .filter(|run| run["action"] != "cloud list-machines")
-        .collect();
-    assert!(runs.iter().all(|run| run["action"] == "cloud.chiefComputer"), "{runs:?}");
-    let args: Vec<(Value, Value)> = runs
-        .iter()
-        .map(|run| {
-            let fields: Value =
-                serde_json::from_str(run["args"]["args"].as_str().unwrap()).unwrap();
-            (run["args"]["op"].clone(), fields)
-        })
-        .collect();
-    assert_eq!(runs[0]["args"]["chief"], "chief:conv_mario");
-    assert_eq!(args[0], (json!("click"), json!({"x": 3, "y": 4, "shot": false})));
-    assert_eq!(args[1], (json!("screenshot"), json!({})));
-    assert_eq!(args[2], (json!("windows"), json!({})));
-    assert_eq!(args[3], (json!("open"), json!({"url": "https://example.com", "shot": false})));
-    // A machine named in the call still goes to that machine, not the Chief's own computer.
-    let mut server = serve(Fake {
-        chief_computer: Some("chief:conv_mario".into()),
-        action_answers: answers(&[
-            ("cloud.computerControl", holder("chief")),
-            ("cloud exec", exec("")),
-        ]),
-        ..Fake::default()
-    });
-    let moved = call(
-        &mut server,
-        "cloud_computer",
-        json!({"op": "move", "machine": "machine:vm-1", "x": 5, "y": 6}),
-    );
-    assert_eq!(moved["isError"], false, "{moved}");
-    assert!(app_runs(&server).iter().all(|run| run["action"] != "cloud.chiefComputer"));
+fn a_chief_cannot_reach_a_chief_computer() {
+    let mut server = serve(Fake::default());
+    for (tool, arguments) in [
+        ("cloud_computer", json!({"op": "screenshot", "machine": "chief:conv_mario"})),
+        ("cloud_computer", json!({"op": "click", "x": 3, "y": 4})),
+        ("cloud_computer_control", json!({"action": "status", "machine": "chief:conv_mario"})),
+    ] {
+        let refused = call(&mut server, tool, arguments.clone());
+        assert_eq!(refused["isError"], true, "{arguments}");
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"], "validation.invalid",
+            "{arguments}"
+        );
+    }
+    assert!(app_runs(&server).is_empty());
 }
 
-/// While the person holds the Chief's own computer the Worker refuses every op, and the tool says so;
-/// the lease tool asks and hands back through the same action.
-#[test]
-fn the_chiefs_own_computer_is_refused_while_the_person_holds_it_and_its_lease_goes_through_the_app()
-{
-    let held = json!({"code": "computer.human_has_control", "message": "the person is using your computer"});
-    let mut server = serve(Fake {
-        chief_computer: Some("chief:conv_mario".into()),
-        action_answers: answers(&[("cloud.chiefComputer", Err(held))]),
-        ..Fake::default()
-    });
-    let refused = call(&mut server, "cloud_computer", json!({"op": "type", "text": "x"}));
-    assert_eq!(refused["isError"], true);
-    assert_eq!(
-        refused["structuredContent"]["error"]["code"], "computer.human_has_control",
-        "{refused}"
-    );
-
-    let mut server = serve(Fake {
-        chief_computer: Some("chief:conv_mario".into()),
-        action_answers: answers(&[(
-            "cloud.chiefComputer",
-            Ok(json!({"control": {"holder": "human", "by": "chief"}})),
-        )]),
-        ..Fake::default()
-    });
-    let asked = call(
-        &mut server,
-        "cloud_computer_control",
-        json!({"action": "request_human", "reason": "Sign in"}),
-    );
-    assert_eq!(asked["isError"], false, "{asked}");
-    assert_eq!(asked["structuredContent"]["control"]["holder"], "human");
-    let status = call(&mut server, "cloud_computer_control", json!({"action": "status"}));
-    assert_eq!(status["isError"], false, "{status}");
-    let runs = app_runs(&server);
-    assert_eq!(runs[0]["args"]["op"], "request_human");
-    assert_eq!(runs[0]["args"]["args"], json!({"reason": "Sign in"}).to_string());
-    assert_eq!(runs[1]["args"]["op"], "control");
-}
+// Chief computers are out of scope for now (local chiefs only); revisit later.
+// /// A Chief of this Mac's own computer (engine.json `computer` `chief:<id>`): every op goes to the
+// /// app's `cloud.chiefComputer`, which asks the Worker as the signed-in owner; nothing runs `cloud exec`.
+// #[test]
+// fn the_chiefs_own_computer_runs_each_op_through_the_apps_own_computer_action() {
+//     let mut server = serve(Fake {
+//         chief_computer: Some("chief:conv_mario".into()),
+//         action_answers: answers(&[(
+//             "cloud.chiefComputer",
+//             Ok(
+//                 json!({"done": "click", "image": "/9j/4AAQ", "screen": {"width": 1280, "height": 800}, "windows": [{"title": "Chrome"}]}),
+//             ),
+//         )]),
+//         ..Fake::default()
+//     });
+//     let listed = call(&mut server, "cloud_machines", json!({}));
+//     assert_eq!(listed["structuredContent"]["computer"], "chief:conv_mario", "{listed}");
+//     let clicked = call(&mut server, "cloud_computer", json!({"op": "click", "x": 3, "y": 4}));
+//     assert_eq!(clicked["isError"], false, "{clicked}");
+//     assert_eq!(clicked["structuredContent"]["machine"], "chief:conv_mario");
+//     let shot = call(&mut server, "cloud_computer", json!({"op": "screenshot"}));
+//     assert_eq!(
+//         shot["content"][1],
+//         json!({"type": "image", "data": "/9j/4AAQ", "mimeType": "image/jpeg"})
+//     );
+//     let windows = call(&mut server, "cloud_computer", json!({"op": "list_windows"}));
+//     assert_eq!(windows["structuredContent"]["result"], json!([{"title": "Chrome"}]));
+//     let opened = call(
+//         &mut server,
+//         "cloud_computer",
+//         json!({"op": "open_url", "url": "https://example.com"}),
+//     );
+//     assert_eq!(opened["isError"], false, "{opened}");
+//     let runs: Vec<Value> = app_runs(&server)
+//         .into_iter()
+//         .filter(|run| run["action"] != "cloud list-machines")
+//         .collect();
+//     assert!(runs.iter().all(|run| run["action"] == "cloud.chiefComputer"), "{runs:?}");
+//     let args: Vec<(Value, Value)> = runs
+//         .iter()
+//         .map(|run| {
+//             let fields: Value =
+//                 serde_json::from_str(run["args"]["args"].as_str().unwrap()).unwrap();
+//             (run["args"]["op"].clone(), fields)
+//         })
+//         .collect();
+//     assert_eq!(runs[0]["args"]["chief"], "chief:conv_mario");
+//     assert_eq!(args[0], (json!("click"), json!({"x": 3, "y": 4, "shot": false})));
+//     assert_eq!(args[1], (json!("screenshot"), json!({})));
+//     assert_eq!(args[2], (json!("windows"), json!({})));
+//     assert_eq!(args[3], (json!("open"), json!({"url": "https://example.com", "shot": false})));
+//     // A machine named in the call still goes to that machine, not the Chief's own computer.
+//     let mut server = serve(Fake {
+//         chief_computer: Some("chief:conv_mario".into()),
+//         action_answers: answers(&[
+//             ("cloud.computerControl", holder("chief")),
+//             ("cloud exec", exec("")),
+//         ]),
+//         ..Fake::default()
+//     });
+//     let moved = call(
+//         &mut server,
+//         "cloud_computer",
+//         json!({"op": "move", "machine": "machine:vm-1", "x": 5, "y": 6}),
+//     );
+//     assert_eq!(moved["isError"], false, "{moved}");
+//     assert!(app_runs(&server).iter().all(|run| run["action"] != "cloud.chiefComputer"));
+// }
+//
+// /// While the person holds the Chief's own computer the Worker refuses every op, and the tool says so;
+// /// the lease tool asks and hands back through the same action.
+// #[test]
+// fn the_chiefs_own_computer_is_refused_while_the_person_holds_it_and_its_lease_goes_through_the_app()
+// {
+//     let held = json!({"code": "computer.human_has_control", "message": "the person is using your computer"});
+//     let mut server = serve(Fake {
+//         chief_computer: Some("chief:conv_mario".into()),
+//         action_answers: answers(&[("cloud.chiefComputer", Err(held))]),
+//         ..Fake::default()
+//     });
+//     let refused = call(&mut server, "cloud_computer", json!({"op": "type", "text": "x"}));
+//     assert_eq!(refused["isError"], true);
+//     assert_eq!(
+//         refused["structuredContent"]["error"]["code"], "computer.human_has_control",
+//         "{refused}"
+//     );
+//
+//     let mut server = serve(Fake {
+//         chief_computer: Some("chief:conv_mario".into()),
+//         action_answers: answers(&[(
+//             "cloud.chiefComputer",
+//             Ok(json!({"control": {"holder": "human", "by": "chief"}})),
+//         )]),
+//         ..Fake::default()
+//     });
+//     let asked = call(
+//         &mut server,
+//         "cloud_computer_control",
+//         json!({"action": "request_human", "reason": "Sign in"}),
+//     );
+//     assert_eq!(asked["isError"], false, "{asked}");
+//     assert_eq!(asked["structuredContent"]["control"]["holder"], "human");
+//     let status = call(&mut server, "cloud_computer_control", json!({"action": "status"}));
+//     assert_eq!(status["isError"], false, "{status}");
+//     let runs = app_runs(&server);
+//     assert_eq!(runs[0]["args"]["op"], "request_human");
+//     assert_eq!(runs[0]["args"]["args"], json!({"reason": "Sign in"}).to_string());
+//     assert_eq!(runs[1]["args"]["op"], "control");
+// }
 
 #[test]
 fn chat_send_and_status_run_acp_on_the_machine() {

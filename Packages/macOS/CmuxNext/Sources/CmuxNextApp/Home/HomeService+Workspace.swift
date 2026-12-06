@@ -69,16 +69,16 @@ extension HomeService {
     /// The signed-in user's cloud Chiefs (the Hosted Chief, made when this
     /// service runs Cloud Chief brains, and the placed one), or none: signed
     /// out, or the read failed (logged; the last read stays).
-    func readCloudChiefs() async -> HomeCloudChiefs? {
-        guard services.cloud.auth.isSignedIn, case let feed = services.feed else { return HomeCloudChiefs() }
-        do {
-            // An unknown probe keeps the last read: a Hosted Chief never drops out of the tab on one failed request.
-            guard let brains = await hostedChief.brainsAvailable() else { return nil }
-            return try await HomeCloudChiefs.read(call: { path, body in try await Self.hostedCall(feed, path, body) }, hostedBrains: brains)
-        } catch {
-            logger.error("cloud chiefs: \(String(describing: error), privacy: .public)")
-            return nil
-        }
+    func readCloudChiefs() async -> HomeCloudChiefs? { return HomeCloudChiefs()  // No Hosted or placed Chief is read or made: the Chief tab stays local. Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+        // guard services.cloud.auth.isSignedIn, case let feed = services.feed else { return HomeCloudChiefs() }
+        // do {
+            // // An unknown probe keeps the last read: a Hosted Chief never drops out of the tab on one failed request.
+            // guard let brains = await hostedChief.brainsAvailable() else { return nil }
+            // return try await HomeCloudChiefs.read(call: { path, body in try await Self.hostedCall(feed, path, body) }, hostedBrains: brains)
+        // } catch {
+            // logger.error("cloud chiefs: \(String(describing: error), privacy: .public)")
+            // return nil
+        // }
     }
 
     /// Re-checks the Chief tab now (a chief was just placed on a server).
@@ -106,7 +106,7 @@ extension HomeService {
         if let read = await readCloudChiefs() { setCloudChiefs(read); await directory.refreshChiefs() }
         guard !Task.isCancelled else { return }; DebugTimings.markLaunch("home.cloud_chiefs_read")
         // The local Chief keeps the tab until its history is in the Hosted Chief (``HostedChiefMigration/pending``).
-        hostedChief.start(cloudChiefs.hosted)
+        // hostedChief.start(cloudChiefs.hosted)  // Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
         // The default Chief is this Mac's while its optchat-chief runs (HomeService+ChiefDefault).
         await refreshLocalChiefRunning(); DebugTimings.markLaunch("home.local_chief_read")
         let cloud = tabChiefs

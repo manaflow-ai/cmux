@@ -74,7 +74,7 @@ enum ChiefMoveHandlers {
         let cloud = context.services.cloud
         let home = ChiefHome.resolve(tag: context.services.environment.tag).root.path
         return ChiefMoveTargets(localHome: home, hosts: hosts,
-                                cloud: cloud.isSignedIn ? .signedIn(api: cloud.configuration.isProductionAuth ? nil : cloud.configuration.apiBaseURL) : .signedOut).targets
+                                cloud: cloud.isSignedIn ? .signedIn(api: cloud.configuration.isProductionAuth ? nil : cloud.configuration.apiBaseURL) : .signedOut).targets.filter { $0.machineID != ChiefMoveTargets.cloudID }  // No cmux Cloud target. Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
     }
 
     private static func matches(_ target: ChiefMoveTarget, _ wanted: String) -> Bool {

@@ -19,6 +19,8 @@ public enum HomePageMenus {
         for (id, symbol) in composeItems {
             // Invite to Team needs a signed-in account with a team (its reason says why not).
             if id == "home.inviteToTeam", registry.unavailableReason(for: id) != nil { continue }
+            // New Channel is unbound while cloud Chiefs are off (AppActions+HomeGroups). Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+            if id == "home.createChannel", !registry.isBound(id) { continue }
             guard let title = registry.descriptor(for: id)?.title else { continue }
             menu.addItem(HomeMenuTarget.item(title: title, symbol: symbol) {
                 _ = registry.perform(id, invocation: ActionInvocation(origin: .user))

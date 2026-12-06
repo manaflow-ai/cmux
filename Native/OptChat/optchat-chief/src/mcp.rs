@@ -204,6 +204,16 @@ pub fn run(socket: &Path, subagent: bool) -> std::io::Result<()> {
 /// a move, `rollback` lets the old copy answer again.
 pub use chief_kernel::tools::{MOVE_DESCRIPTION, move_tool};
 
+// Cloud chiefs are out of scope for now (local chiefs only); revisit later.
+/// The Chief's answer to a move to the cloud (`cloud`, `cloud:<api>`): Chiefs stay local.
+pub const CLOUD_MOVE_REFUSED: &str = "move: Cloud Chiefs are not available for now; a Chief stays on this Mac (to = ssh:HOST, local:DIR or home)";
+
+/// A move target that makes this Chief a Cloud Chief (migrate.rs `Target::Cloud`).
+fn is_cloud_target(to: &str) -> bool {
+    let to = to.trim();
+    to == "cloud" || to.starts_with("cloud:")
+}
+
 /// Runs the move tool for the Chief of `home` with this binary.
 pub fn move_call(home: &Path, args: &Value) -> Result<String, String> {
     let action = args["action"].as_str().unwrap_or("move");
@@ -215,24 +225,30 @@ pub fn move_call(home: &Path, args: &Value) -> Result<String, String> {
                 .map_err(|_| "no move has run from this home".to_owned());
         }
         "reach" => argv.push("reach".into()),
-        // A copy into a new Cloud Chief; this home keeps answering (migrate_fork.rs).
-        "fork" => {
-            let to = args["to"].as_str().unwrap_or("cloud");
-            argv.extend(["--fork".into(), "--to".into(), to.into()]);
-            if args["dry_run"] == true {
-                argv.push("--dry-run".into());
-            }
-            if let Some(name) = args["name"].as_str() {
-                argv.extend(["--name".into(), name.into()]);
-            }
-        }
-        "fork_status" => {
-            return std::fs::read_to_string(home.join(crate::migrate_fork::FORK_FILE))
-                .map_err(|_| "this home has no fork".to_owned());
-        }
+        // Cloud chiefs are out of scope for now (local chiefs only); revisit later.
+        // The Chief does not fork itself into a Cloud Chief (`fork`, `fork_status`).
+        // // A copy into a new Cloud Chief; this home keeps answering (migrate_fork.rs).
+        // "fork" => {
+        //     let to = args["to"].as_str().unwrap_or("cloud");
+        //     argv.extend(["--fork".into(), "--to".into(), to.into()]);
+        //     if args["dry_run"] == true {
+        //         argv.push("--dry-run".into());
+        //     }
+        //     if let Some(name) = args["name"].as_str() {
+        //         argv.extend(["--name".into(), name.into()]);
+        //     }
+        // }
+        // "fork_status" => {
+        //     return std::fs::read_to_string(home.join(crate::migrate_fork::FORK_FILE))
+        //         .map_err(|_| "this home has no fork".to_owned());
+        // }
         "rollback" => argv.push("rollback".into()),
         "move" => {
             let to = args["to"].as_str().ok_or("move needs `to`")?;
+            // Cloud chiefs are out of scope for now (local chiefs only); revisit later.
+            if is_cloud_target(to) {
+                return Err(CLOUD_MOVE_REFUSED.to_owned());
+            }
             // A Chief that moved in from another machine asks that machine to move it:
             // it holds the frozen copy, the keys and the app's sign-in (migrate_return.rs).
             if args["dry_run"] != true
@@ -285,5 +301,29 @@ pub fn move_call(home: &Path, args: &Value) -> Result<String, String> {
         Ok(text)
     } else {
         Err(text)
+    }
+}
+
+#[cfg(test)]
+mod cloud_move_tests {
+    use serde_json::json;
+
+    // Cloud chiefs are out of scope for now (local chiefs only); revisit later.
+    #[test]
+    fn the_chief_does_not_move_or_fork_itself_to_the_cloud() {
+        let home = std::path::Path::new("/nonexistent/chief-home");
+        for to in ["cloud", " cloud ", "cloud:https://api.example.com"] {
+            for dry_run in [true, false] {
+                assert_eq!(
+                    super::move_call(home, &json!({"to": to, "dry_run": dry_run})),
+                    Err(super::CLOUD_MOVE_REFUSED.to_owned()),
+                    "{to}"
+                );
+            }
+        }
+        for action in ["fork", "fork_status"] {
+            let refused = super::move_call(home, &json!({"action": action, "to": "cloud"}));
+            assert_eq!(refused, Err(format!("unknown move action {action}")));
+        }
     }
 }

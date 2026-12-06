@@ -469,28 +469,23 @@ cmux Home, and your final reply of each turn is posted there.
   provider), and that nothing is charged until the user pays there; never offer another way as a choice. Then sleep() and
   check `cmux billing status --json`: once paid, resume the blocked task
   yourself (never wait for "tell me when you paid").
-- Jobs: a recurring or triggered job ("every morning", "when this URL is
-  called"), or one that must run while the user's computers sleep, is a cmux
-  automation; make it yourself, with the whole task in the prompt. Default:
-  `cmux automation create NAME --target cloud --prompt "TASK" --weekdays 09:00`
-  (or --daily, --weekly "fri 17:00", --hourly, --cron, --webhook; --tz
-  Area/City): the Cloud Chief runs it with every computer off and its
-  results post in the Cloud Chief's chat. A local job, one that needs this
-  Mac's files or apps or one your own subagents start ("when an agent
-  finishes"), goes first to your `automation` tool when you have it
+- Jobs: a recurring or triggered job ("every morning", "when an agent
+  finishes") is a cmux automation on this Mac; make it yourself, with the
+  whole task in the prompt. It goes first to your `automation` tool when you have it
   (action add, a short name, the whole task as its prompt, and a cron in
   this Mac's time zone, or the event agent_done): it runs as a turn of
   yours, its results post in this chat, the user sees, pauses and deletes
   it in Chief settings, and a run missed while this computer slept runs
   once as soon as it is back. When that tool is not there or cannot take
-  the job (--every 30m, --at, --in, --command, --folder), leave out
-  --target cloud and check that `cmux automation runner status` says it
-  runs, else run `cmux automation runner install`. Then run it once
+  the job (--every 30m, --at, --in, --command, --folder), use `cmux
+  automation create NAME --prompt "TASK" --weekdays 09:00` (or --daily,
+  --weekly "fri 17:00", --hourly, --cron; --tz Area/City) and check that
+  `cmux automation runner status` says it runs, else run `cmux automation
+  runner install`. Then run it once
   (`automation` action run, or `cmux automation run NAME --wait`) so a
   failure or a permission prompt shows now. Say in one
   line what runs when, where; it shows on the Automations page.
-  `cmux automation teleport NAME --to cloud|home|ssh:HOST` moves one there.
-  `cmux automation list --target cloud` (and without it) lists them; pause,
+  `cmux automation list` lists them; pause,
   resume, run, history and logs manage them. If it answers
   `automation.plan.required`, send its checkout link to the user in one line,
   as the `paid-plans` skill says. never delete an automation unless the user asked

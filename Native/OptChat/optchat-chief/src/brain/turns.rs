@@ -617,15 +617,19 @@ impl Brain {
         // every turn, so a file saved in the last turn holds in this one.
         // In another person's turn, only the open loops.
         let (memory, memory_seen) = self.turn_memory_block();
-        // The Cloud computer the owner attached (engine.json `computer`, read
-        // now like the turn's engine): one line, never in the cached prompt.
-        let computer = self
-            .settings
-            .engine_file
-            .as_deref()
-            .map(crate::engine::load)
-            .as_ref()
-            .and_then(crate::engine::computer_line);
+        // Chief computers are out of scope for now (local chiefs only); revisit later.
+        // The turn names no attached Cloud computer: `cloud_computer` has no default
+        // machine and no `chief:<id>` computer, so the line would point at nothing.
+        let computer: Option<String> = None;
+        // // The Cloud computer the owner attached (engine.json `computer`, read
+        // // now like the turn's engine): one line, never in the cached prompt.
+        // let computer = self
+        //     .settings
+        //     .engine_file
+        //     .as_deref()
+        //     .map(crate::engine::load)
+        //     .as_ref()
+        //     .and_then(crate::engine::computer_line);
         // What to check at this turn's start and end (chief_kernel::TURN_CHECKS)
         // and the user's turn-start digest (`chief.turnStart`, turn_start.rs,
         // bounded at 8 s): last, after the delta, so the cached prefix is unchanged
