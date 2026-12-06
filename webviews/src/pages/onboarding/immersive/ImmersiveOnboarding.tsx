@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { PageClient } from "../../shared/pageClient";
 import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
+import { Button } from "../../../ui/Button";
 import { CMUX_DARK_ICON_DATA_URI, SplashBezelBounceStage } from "./SplashBezelBounceStage";
 import realWorkflowAgentsImg from "./assets/real-workflow-agents.png";
 import realWorkflowTerminalImg from "./assets/real-workflow-terminal.png";
@@ -327,7 +328,13 @@ function LeftChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) 
   return (
     <div className="imm-left-controls">
       {canGoBack && (
-        <button type="button" className="imm-skip-btn imm-back-btn" aria-label="Back" onClick={() => send("goBack")}>
+        <Button
+          bare
+          type="button"
+          className="imm-skip-btn imm-back-btn"
+          aria-label="Back"
+          onClick={() => send("goBack")}
+        >
           <svg
             width="13"
             height="13"
@@ -342,7 +349,7 @@ function LeftChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) 
             <path d="M10.25 3.5L5.75 8L10.25 12.5" />
           </svg>
           <span>Back</span>
-        </button>
+        </Button>
       )}
       <DevBarSlot state={state} send={send} />
     </div>
@@ -352,7 +359,8 @@ function LeftChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) 
 function RightChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) {
   return (
     <div className="imm-right-controls">
-      <button
+      <Button
+        bare
         type="button"
         className="imm-icon-btn"
         data-muted={state.isMuted}
@@ -391,12 +399,12 @@ function RightChrome({ state, send }: { state: ImmersivePayload; send: SendFn })
             <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
           </svg>
         )}
-      </button>
+      </Button>
 
       {state.stageIndex !== 6 && (
-        <button type="button" className="imm-skip-btn" onClick={() => send("finish", { completed: false })}>
+        <Button bare type="button" className="imm-skip-btn" onClick={() => send("finish", { completed: false })}>
           Skip
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -405,24 +413,26 @@ function RightChrome({ state, send }: { state: ImmersivePayload; send: SendFn })
 function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) {
   if (!state.showDevBar) {
     return (
-      <button type="button" className="imm-skip-btn" onClick={() => send("toggleDevBar")}>
+      <Button bare type="button" className="imm-skip-btn" onClick={() => send("toggleDevBar")}>
         Dev
-      </button>
+      </Button>
     );
   }
   return (
     <div className="imm-dev-bar">
       <span className="imm-dev-label">DEV · HMR</span>
-      <button
+      <Button
+        bare
         type="button"
         className="imm-dev-chip"
         data-active={state.stageIndex === 0}
         onClick={() => send("goTo", { stageIndex: 0 })}
       >
         1 Splash
-      </button>
+      </Button>
       {[1, 2, 3, 4].map((b, i) => (
-        <button
+        <Button
+          bare
           key={b}
           type="button"
           className="imm-dev-chip"
@@ -430,48 +440,53 @@ function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) 
           onClick={() => send("setBeat", { beat: b })}
         >
           {`2${String.fromCharCode(97 + i)}`}
-        </button>
+        </Button>
       ))}
-      <button
+      <Button
+        bare
         type="button"
         className="imm-dev-chip"
         data-active={state.stageIndex === 2}
         onClick={() => send("goTo", { stageIndex: 2 })}
       >
         3 Agents
-      </button>
-      <button
+      </Button>
+      <Button
+        bare
         type="button"
         className="imm-dev-chip"
         data-active={state.stageIndex === 3}
         onClick={() => send("goTo", { stageIndex: 3 })}
       >
         4 Perms
-      </button>
-      <button
+      </Button>
+      <Button
+        bare
         type="button"
         className="imm-dev-chip"
         data-active={state.stageIndex === 4}
         onClick={() => send("goTo", { stageIndex: 4 })}
       >
         5 Import
-      </button>
-      <button
+      </Button>
+      <Button
+        bare
         type="button"
         className="imm-dev-chip"
         data-active={state.stageIndex === 5}
         onClick={() => send("goTo", { stageIndex: 5 })}
       >
         6 Yours
-      </button>
-      <button
+      </Button>
+      <Button
+        bare
         type="button"
         className="imm-dev-chip"
         data-active={state.stageIndex === 6}
         onClick={() => send("goTo", { stageIndex: 6 })}
       >
         7 Card
-      </button>
+      </Button>
 
       <span className="imm-dev-sep" />
 
@@ -488,19 +503,20 @@ function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) 
         Reset
       </button>
       {state.stageIndex === 3 && (
-        <button type="button" className="imm-dev-action" onClick={() => send("simGrant")}>
+        <Button bare type="button" className="imm-dev-action" onClick={() => send("simGrant")}>
           Sim Grant
-        </button>
+        </Button>
       )}
       {state.stageIndex === 1 && (
-        <button
+        <Button
+          bare
           type="button"
           className="imm-dev-chip"
           data-active={state.tourAutoAdvance}
           onClick={() => send("toggleAuto")}
         >
           {state.tourAutoAdvance ? "Auto On" : "Auto Off"}
-        </button>
+        </Button>
       )}
 
       <select
@@ -535,7 +551,8 @@ function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
   return (
     <div className="imm-dots" role="navigation" aria-label="Onboarding steps">
       {STAGE_NAMES.map((label, idx) => (
-        <button
+        <Button
+          bare
           key={label}
           type="button"
           className="imm-dot-btn"
@@ -545,7 +562,7 @@ function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
           onClick={() => send("goTo", { stageIndex: idx })}
         >
           <span className="imm-dot" />
-        </button>
+        </Button>
       ))}
     </div>
   );
@@ -723,7 +740,8 @@ function TourBottomHUD({
                 const done = completedShortcuts.has(sc.id);
                 const isNext = !done && state.nextRequiredShortcutID === sc.id;
                 return (
-                  <button
+                  <Button
+                    bare
                     key={sc.id}
                     type="button"
                     className="imm-keycap-pill"
@@ -738,13 +756,14 @@ function TourBottomHUD({
                     <span className="imm-step-num">{done ? "✓" : idx + 1}</span>
                     <span className="imm-kbd">{sc.keys}</span>
                     <span>{sc.label}</span>
-                  </button>
+                  </Button>
                 );
               })}
             </div>
           )}
 
-          <button
+          <Button
+            bare
             type="button"
             className={showNextStyle ? "imm-primary-pill imm-tour-next" : "imm-continue-pill"}
             data-gated={isGated}
@@ -775,12 +794,12 @@ function TourBottomHUD({
                 ↵
               </span>
             )}
-          </button>
+          </Button>
 
           {isGated && (
-            <button type="button" className="imm-quiet-skip" onClick={() => send("advance", { force: true })}>
+            <Button bare type="button" className="imm-quiet-skip" onClick={() => send("advance", { force: true })}>
               Skip step
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -894,23 +913,25 @@ function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                 {agent.installState === "installing" ? (
                   <span className="imm-row-detail">Installing…</span>
                 ) : !agent.installed ? (
-                  <button
+                  <Button
+                    bare
                     type="button"
                     className="imm-subtle-capsule"
                     onClick={() => send("agentInstall", { id: agent.id })}
                   >
                     Install
-                  </button>
+                  </Button>
                 ) : agent.signedIn ? (
                   <span className="imm-status-ok">✓ Ready</span>
                 ) : (
-                  <button
+                  <Button
+                    bare
                     type="button"
                     className="imm-subtle-capsule"
                     onClick={() => send("agentSignIn", { id: agent.id })}
                   >
                     Sign In
-                  </button>
+                  </Button>
                 )}
               </div>
             ))
@@ -922,7 +943,8 @@ function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn })
             <div className="imm-row-title">Launch at Login</div>
             <div className="imm-row-detail">Keep your workspaces ready when macOS starts.</div>
           </div>
-          <button
+          <Button
+            bare
             type="button"
             role="switch"
             aria-checked={state.launchAtLogin}
@@ -931,10 +953,11 @@ function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn })
             onClick={() => send("toggleLaunchAtLogin")}
           >
             <span className="imm-switch-thumb" />
-          </button>
+          </Button>
         </div>
 
-        <button
+        <Button
+          bare
           type="button"
           className="imm-primary-full"
           onMouseEnter={() => send("playCue", { cue: "hover" })}
@@ -944,7 +967,7 @@ function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn })
           <span className="imm-enter-cap" aria-hidden="true">
             ↵
           </span>
-        </button>
+        </Button>
       </div>
 
       <StepDots state={state} send={send} />
@@ -1000,14 +1023,15 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
                 </svg>
               </span>
             ) : (
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-perm-allow"
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("allowPermission", { pane: "accessibility" })}
               >
                 Allow
-              </button>
+              </Button>
             )}
           </div>
 
@@ -1057,21 +1081,23 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
                 </svg>
               </span>
             ) : (
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-perm-allow"
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("allowPermission", { pane: "screenRecording" })}
               >
                 Allow
-              </button>
+              </Button>
             )}
           </div>
         </div>
 
         <div className="imm-perms-actions">
           {state.allPermissionsGranted ? (
-            <button
+            <Button
+              bare
               type="button"
               className="imm-primary-full"
               onMouseEnter={() => send("playCue", { cue: "hover" })}
@@ -1081,20 +1107,21 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
               <span className="imm-enter-cap" aria-hidden="true">
                 ↵
               </span>
-            </button>
+            </Button>
           ) : (
             <>
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-primary-full"
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("allowNextPermission")}
               >
                 Open Settings
-              </button>
-              <button type="button" className="imm-quiet-link" onClick={() => send("goTo", { stageIndex: 4 })}>
+              </Button>
+              <Button bare type="button" className="imm-quiet-link" onClick={() => send("goTo", { stageIndex: 4 })}>
                 Not Now
-              </button>
+              </Button>
             </>
           )}
         </div>
@@ -1354,18 +1381,19 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               </div>
             )}
             <div className="imm-import-explainer-links">
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-quiet-link"
                 disabled={consent.authorizing}
                 onClick={() => send("importSkipPasswords")}
               >
                 Import without passwords
-              </button>
+              </Button>
               {imp?.offersPasswordCSV && (
-                <button type="button" className="imm-quiet-link" onClick={() => send("importPasswordsCSV")}>
+                <Button bare type="button" className="imm-quiet-link" onClick={() => send("importPasswordsCSV")}>
                   Import Passwords CSV…
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -1393,13 +1421,14 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                             <div className="imm-row-detail">Folder access needed</div>
                           </div>
                         </div>
-                        <button
+                        <Button
+                          bare
                           type="button"
                           className="imm-subtle-capsule"
                           onClick={() => send("importAskAccess", { browser: row.browser })}
                         >
                           Allow Access…
-                        </button>
+                        </Button>
                       </div>
                     );
                   }
@@ -1447,7 +1476,8 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                       </div>
 
                       {needsFDA ? (
-                        <button
+                        <Button
+                          bare
                           type="button"
                           className="imm-subtle-capsule"
                           onClick={(e) => {
@@ -1456,7 +1486,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                           }}
                         >
                           Open Settings
-                        </button>
+                        </Button>
                       ) : rowState === "done" ? (
                         <span className="imm-status-ok">✓ Done</span>
                       ) : rowState === "importing" || rowState === "waiting" ? (
@@ -1464,7 +1494,8 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                       ) : rowState === "failed" ? (
                         <span className="imm-import-err">Failed</span>
                       ) : (
-                        <button
+                        <Button
+                          bare
                           type="button"
                           role="checkbox"
                           aria-checked={checked}
@@ -1491,7 +1522,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                               <path d="M3.5 8.4L6.6 11.5L12.6 4.8" />
                             </svg>
                           )}
-                        </button>
+                        </Button>
                       )}
                     </div>
                   );
@@ -1504,7 +1535,8 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                 {kindChoices.map((kind) => {
                   const active = kinds.includes(kind);
                   return (
-                    <button
+                    <Button
+                      bare
                       key={kind}
                       type="button"
                       role="checkbox"
@@ -1531,7 +1563,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                         )}
                       </span>
                       <span>{IMPORT_KIND_LABELS[kind] ?? kind}</span>
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -1543,7 +1575,8 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                   <div className="imm-row-title">Keep history in sync</div>
                   <div className="imm-row-detail">Automatically mirror new browser history into cmux.</div>
                 </div>
-                <button
+                <Button
+                  bare
                   type="button"
                   role="switch"
                   aria-checked={Boolean(imp?.keepsHistoryInSync)}
@@ -1553,7 +1586,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                   onClick={() => send("importToggleKeepInSync")}
                 >
                   <span className="imm-switch-thumb" />
-                </button>
+                </Button>
               </div>
             )}
 
@@ -1569,7 +1602,8 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
         <div className="imm-perms-actions">
           {access ? (
             <>
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-primary-full"
                 disabled={access.requesting}
@@ -1582,19 +1616,21 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                     ↵
                   </span>
                 )}
-              </button>
-              <button
+              </Button>
+              <Button
+                bare
                 type="button"
                 className="imm-quiet-link"
                 disabled={access.requesting}
                 onClick={() => send("importBackFromExplainer")}
               >
                 Back to browsers
-              </button>
+              </Button>
             </>
           ) : consent ? (
             <>
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-primary-full"
                 disabled={consent.authorizing || !canStart}
@@ -1607,19 +1643,21 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                     ↵
                   </span>
                 )}
-              </button>
-              <button
+              </Button>
+              <Button
+                bare
                 type="button"
                 className="imm-quiet-link"
                 disabled={consent.authorizing}
                 onClick={() => send("importBackFromExplainer")}
               >
                 Back to browsers
-              </button>
+              </Button>
             </>
           ) : canStart && !isFinished ? (
             <>
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-primary-full"
                 disabled={isDetecting || isImporting}
@@ -1632,22 +1670,23 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                     ↵
                   </span>
                 )}
-              </button>
+              </Button>
               <div className="imm-import-footer-links">
-                <button type="button" className="imm-quiet-link" onClick={() => send("importFromFiles")}>
+                <Button bare type="button" className="imm-quiet-link" onClick={() => send("importFromFiles")}>
                   Import from Files…
-                </button>
+                </Button>
                 <span className="imm-import-link-sep" aria-hidden="true">
                   ·
                 </span>
-                <button type="button" className="imm-quiet-link" onClick={() => send("goTo", { stageIndex: 5 })}>
+                <Button bare type="button" className="imm-quiet-link" onClick={() => send("goTo", { stageIndex: 5 })}>
                   Skip for now
-                </button>
+                </Button>
               </div>
             </>
           ) : (
             <>
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-primary-full"
                 disabled={isDetecting}
@@ -1660,11 +1699,11 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                     ↵
                   </span>
                 )}
-              </button>
+              </Button>
               {!isFinished && (
-                <button type="button" className="imm-quiet-link" onClick={() => send("importFromFiles")}>
+                <Button bare type="button" className="imm-quiet-link" onClick={() => send("importFromFiles")}>
                   Import from Files…
-                </button>
+                </Button>
               )}
             </>
           )}
@@ -2005,7 +2044,8 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
           <div className="imm-yours-section">
             <div className="imm-yours-label">Workflow</div>
             <div className="imm-wf-grid">
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-wf-card"
                 data-active={state.workStyle === "gui"}
@@ -2016,8 +2056,9 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                   <div className="imm-wf-name">Agents First</div>
                   <div className="imm-wf-desc">⌘T starts a new chat</div>
                 </div>
-              </button>
-              <button
+              </Button>
+              <Button
+                bare
                 type="button"
                 className="imm-wf-card"
                 data-active={state.workStyle === "terminal"}
@@ -2028,7 +2069,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                   <div className="imm-wf-name">Terminal First</div>
                   <div className="imm-wf-desc">⌘T opens a terminal</div>
                 </div>
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -2039,7 +2080,8 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                 <div className="imm-yours-label">Density</div>
                 <div className="imm-seg-control" role="radiogroup" aria-label="Density">
                   {visibleDensities.map((d) => (
-                    <button
+                    <Button
+                      bare
                       key={d.id}
                       type="button"
                       role="radio"
@@ -2049,7 +2091,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                       onClick={() => send("setDensity", { value: d.id })}
                     >
                       {d.name === "Default" ? "Standard" : d.name}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </div>
@@ -2060,7 +2102,8 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
           <div className="imm-yours-inline-row">
             <div className="imm-yours-label">Text size</div>
             <div className="imm-textsize-slider-wrap">
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-textsize-a imm-textsize-a--sm"
                 aria-label="Smaller text size"
@@ -2068,7 +2111,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                 onClick={() => selectSizeByIndex(activeSizeIndex - 1)}
               >
                 A
-              </button>
+              </Button>
               <div className="imm-textsize-track">
                 <div className="imm-textsize-rail" aria-hidden="true" />
                 <div className="imm-textsize-ticks" aria-hidden="true">
@@ -2093,7 +2136,8 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                   onChange={(e) => selectSizeByIndex(Number(e.target.value))}
                 />
               </div>
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-textsize-a imm-textsize-a--lg"
                 aria-label="Larger text size"
@@ -2101,7 +2145,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                 onClick={() => selectSizeByIndex(activeSizeIndex + 1)}
               >
                 A
-              </button>
+              </Button>
               <span className="imm-textsize-pt">{displayPoints} pt</span>
             </div>
           </div>
@@ -2142,7 +2186,8 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
           </div>
 
           <div className="imm-yours-actions">
-            <button
+            <Button
+              bare
               type="button"
               className="imm-primary-full"
               onMouseEnter={() => send("playCue", { cue: "hover" })}
@@ -2152,16 +2197,17 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
               <span className="imm-enter-cap" aria-hidden="true">
                 ↵
               </span>
-            </button>
-            <button type="button" className="imm-quiet-link" onClick={() => send("resetMakeItYours")}>
+            </Button>
+            <Button bare type="button" className="imm-quiet-link" onClick={() => send("resetMakeItYours")}>
               Reset to Defaults
-            </button>
+            </Button>
           </div>
         </div>
       </div>
 
       <div className="imm-yours-bottom">
-        <button
+        <Button
+          bare
           type="button"
           className="imm-primary-pill imm-tour-next imm-yours-bottom-next"
           data-visible={panelHidden}
@@ -2174,7 +2220,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
           <span className="imm-enter-cap" aria-hidden="true">
             ↵
           </span>
-        </button>
+        </Button>
         <StepDots state={state} send={send} />
       </div>
     </div>

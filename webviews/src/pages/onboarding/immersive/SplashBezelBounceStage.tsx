@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button } from "../../../ui/Button";
 import type { ImmersivePayload, SplashSidebarMetrics } from "./ImmersiveOnboarding";
 import cmuxDarkIconImg from "./assets/cmux-dark-icon.png";
 
@@ -1541,7 +1542,8 @@ export function SplashBezelBounceStage({
         className="imm-bb-cta-dock"
         style={{ top: layout.ctaTop, opacity: 0, pointerEvents: "none" }}
       >
-        <button
+        <Button
+          bare
           ref={ctaBtnRef}
           type="button"
           className="imm-bb-hero-cta"
@@ -1551,7 +1553,7 @@ export function SplashBezelBounceStage({
         >
           <span>Get Started</span>
           <span className="imm-bb-keycap">↵</span>
-        </button>
+        </Button>
       </div>
 
       <div
@@ -1637,7 +1639,8 @@ export function SplashBezelBounceStage({
 
               <div className="imm-bb-scrubber-speeds">
                 {PLAYBACK_SPEEDS.map((spd) => (
-                  <button
+                  <Button
+                    bare
                     key={spd}
                     type="button"
                     className="imm-bb-scrubber-spd"
@@ -1645,7 +1648,7 @@ export function SplashBezelBounceStage({
                     onClick={() => setScrubberSpeed(spd)}
                   >
                     {spd}×
-                  </button>
+                  </Button>
                 ))}
               </div>
 
@@ -1660,9 +1663,9 @@ export function SplashBezelBounceStage({
             </div>
           </div>
         ) : (
-          <button type="button" className="imm-bb-scrubber-pill" onClick={() => setScrubberOpen(true)}>
+          <Button bare type="button" className="imm-bb-scrubber-pill" onClick={() => setScrubberOpen(true)}>
             Scrub
-          </button>
+          </Button>
         ))}
 
       <div
