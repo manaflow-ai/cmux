@@ -17,6 +17,7 @@ import { revealRow } from "../keyboard";
 import { CLOUD_MODELS_ADD_FOCUS, CLOUD_MODELS_FOCUS, MODELS_ADD_FOCUS, type SettingsSearch } from "../router";
 import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
+import { IncludedModelsSection } from "./IncludedModelsSection";
 import { EmptyCallout } from "./EmptyCallout";
 import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
@@ -43,7 +44,13 @@ export function ModelsCard({ focus }: { focus: string | null }) {
 }
 
 export function CloudModelsCard({ focus, reveal }: { focus: string | null; reveal: boolean }) {
-  return <ModelConnectionsCard focus={focus} cloud reveal={reveal} />;
+  return (
+    <>
+      {/* What the plan already covers comes first: a person with no login of their own needs nothing below. */}
+      <IncludedModelsSection />
+      <ModelConnectionsCard focus={focus} cloud reveal={reveal} />
+    </>
+  );
 }
 
 function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; cloud: boolean; reveal?: boolean }) {

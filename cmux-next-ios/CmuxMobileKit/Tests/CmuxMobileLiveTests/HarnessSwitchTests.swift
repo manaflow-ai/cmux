@@ -20,13 +20,6 @@ import Testing
         return (source, AgentChatStore(source: source))
     }
 
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
-    }
-
     // MARK: The list
 
     /// The choices carry every harness the Mac lists, in its order, each with the Mac's reason when a
@@ -102,7 +95,7 @@ import Testing
         let (source, store) = chat(mac, harness: "claude")
         try await waitUntil { store.newChatHarness == "claude" }
         store.setHarness("cursor", model: nil)
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50)) // test: a window for a pick of a harness a phone can't start, which must not come; load only shortens it
         #expect(store.newChatHarness == "claude")
         #expect(source.picker?.pickIntents.isEmpty == true)
     }
@@ -132,7 +125,7 @@ import Testing
         try await waitUntil { store.newChatHarness == "codex" }
         try await waitUntil { mac.answerGate != nil }
         mac.answer()
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50)) // test: a window for the late answer to undo the pick, which must not come; load only shortens it
         #expect(store.newChatHarness == "codex")
         #expect(store.currentModelID == "gpt-6-luna")
     }
@@ -145,7 +138,7 @@ import Testing
         store.send(prompt: "Go")
         try await waitUntil { source.phase != .idle }
         store.setHarness("codex", model: nil)
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50)) // test: a window for a start on the late harness, which must not come; load only shortens it
         #expect(mac.starts.allSatisfy { $0.harness != "codex" })
     }
 

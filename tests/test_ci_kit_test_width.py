@@ -7,6 +7,11 @@ waits) failed a different set each run (cmux#64037 ios-fast jobs 141226850864, 1
 141224894123, 141220344838). The cap is TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH (TEST_RUNNER_
 carries it into the simulator's test process). This test fails a new kit test invocation that forgets it.
 
+The macOS `swift test` runs of the kit (ci/steps.toml's ios-kit-macos, the kit workflow, the Mac fallback rerun) take
+the same cap without the prefix, SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: uncapped on a loaded fleet Mac, a
+thousand tests in flight made their `.timeLimit(.minutes(1))` measure their neighbours (T38: 31 issues on a
+loaded fleet Mac). A run with `--no-parallel` or a `--filter` of its own suites is exempt.
+
     python3 tests/test_ci_kit_test_width.py
 """
 
@@ -20,6 +25,10 @@ ROOT = Path(__file__).resolve().parents[1]
 CAP = "TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"
 # How far above an xcodebuild a cap set into the command's env array (kit_env+=...) may sit.
 WINDOW = 8
+# The `swift test` runs of the kit, and how far above one an `export` of the cap may sit in its script.
+SWIFT_CAP = "SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"
+SWIFT_FILES = ("ci/steps.toml", ".github/workflows/cmux-next-ios-kit.yml", "scripts/ci/swift-mac-fallback-rerun.sh")
+SWIFT_WINDOW = 20
 
 
 def commands(text: str) -> list[tuple[int, str]]:
@@ -53,6 +62,25 @@ def kit_test_runs(path: Path) -> list[tuple[int, str, bool]]:
     return runs
 
 
+def kit_swift_test_runs(path: Path) -> list[tuple[int, str, bool]]:
+    """(line, command, capped) for each parallel `swift test` of CmuxMobileKit (or of the fallback's "$package")."""
+    text = path.read_text()
+    lines = text.splitlines()
+    runs = []
+    for start, cmd in commands(text):
+        body = cmd.lstrip()
+        if body.startswith("#") or not re.search(r"\bswift test\s+--", cmd):
+            continue
+        if "CmuxMobileKit" not in cmd and '"$package"' not in cmd:
+            continue
+        if "--no-parallel" in cmd or re.search(r"--filter\s+[A-Za-z]", cmd):
+            continue
+        before = "\n".join(lines[max(0, start - SWIFT_WINDOW):start])
+        capped = SWIFT_CAP in cmd or re.search(rf"^\s*export\s+{SWIFT_CAP}=", before, re.M) is not None
+        runs.append((start + 1, cmd.strip(), capped))
+    return runs
+
+
 class KitTestWidthTest(unittest.TestCase):
     def test_every_kit_test_run_caps_swift_testing_width(self) -> None:
         found, missing = 0, []
@@ -63,6 +91,30 @@ class KitTestWidthTest(unittest.TestCase):
                     missing.append(f"{path.relative_to(ROOT)}:{line}: {cmd[:160]}")
         self.assertGreaterEqual(found, 4, "the scan found fewer kit test runs than exist; the matcher broke")
         self.assertEqual(missing, [], f"set {CAP} (the cores) on these kit test runs:\n" + "\n".join(missing))
+
+    def test_every_kit_swift_test_run_caps_swift_testing_width(self) -> None:
+        found, missing = 0, []
+        for name in SWIFT_FILES:
+            for line, cmd, capped in kit_swift_test_runs(ROOT / name):
+                found += 1
+                if not capped:
+                    missing.append(f"{name}:{line}: {cmd[:160]}")
+        self.assertGreaterEqual(found, 3, "the scan found fewer kit swift test runs than exist; the matcher broke")
+        self.assertEqual(missing, [], f"export {SWIFT_CAP} (the cores) before these kit swift test runs:\n"
+                         + "\n".join(missing))
+
+    def test_an_uncapped_swift_test_run_is_caught(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "x.sh"
+            p.write_text("swift test --package-path cmux-next-ios/CmuxMobileKit \\\n  --skip CmuxMobileInstantPerfTests\n"
+                         "swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter X\n"
+                         "swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMobileInstantPerfTests\n")
+            self.assertEqual([c for _, _, c in kit_swift_test_runs(p)], [False])
+            p.write_text(f'export {SWIFT_CAP}="$(sysctl -n hw.physicalcpu)"\n'
+                         "swift test --package-path cmux-next-ios/CmuxMobileKit --skip X\n")
+            self.assertEqual([c for _, _, c in kit_swift_test_runs(p)], [True])
 
     def test_an_uncapped_run_is_caught(self) -> None:
         import tempfile
