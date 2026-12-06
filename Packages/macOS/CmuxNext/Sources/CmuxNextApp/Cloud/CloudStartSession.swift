@@ -442,6 +442,7 @@ struct CloudStartSession {
                 machines.cloud.first { cloud.listedMachineIDs.contains($0.machineID) && $0.machine.title == name }
             }
             if let named { return (named, false) }
+            try CloudService.refuseV1Chat() // Cloud v1 is off: Cloud is cloud-ts (2026-12-04)
             return try await cloud.startSessionRuns.creatingOwn(name, account: account) { [machines] in
                 // Another ask's creation may have ended first.
                 if let named = machines.cloud.first(where: { cloud.listedMachineIDs.contains($0.machineID) && $0.machine.title == name }) { return (named, false) }

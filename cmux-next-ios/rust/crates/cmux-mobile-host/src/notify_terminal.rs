@@ -21,7 +21,9 @@
 //! A terminal push carries the program's own title and body (redacted), never
 //! the terminal's screen: until payloads are sealed (PR B) the screen, which
 //! shows the prompt's folder and whatever a command printed, stays on the Mac
-//! (review M2).
+//! (review M2). A terminal agent's finished turn carries its last reply as the
+//! hook gave it (the daemon event's `message`, redacted and cut, `finished_reply`),
+//! as an agent chat's finished turn carries its last lines; never the screen.
 //!
 //! A terminal agent's question (an agent hook's notification carrying the daemon's
 //! `question`: Claude Code AskUserQuestion, Codex `request_user_input`) pushes as kind
@@ -315,7 +317,8 @@ impl TerminalClassifier {
         if let Some(AgentEvent { kind, state }) = agent_event {
             // The phone reads `notification_id` without `session_id` as a terminal tab's: no
             // Reply, Allow or Deny (those need an agent chat), a tap opens the tab. The body the
-            // daemon gives is the tool an approval waits on ("Bash"), shown as its title.
+            // daemon gives is the tool an approval waits on ("Bash"), shown as its title. A
+            // finished turn's body is the agent's last reply, as an agent chat's push shows it.
             return Some(NotifyEvent {
                 event_id: format!("n-{id}"),
                 kind: kind.into(),
@@ -326,6 +329,7 @@ impl TerminalClassifier {
                 tab_id: place.map(|p| p.tab_id),
                 notification_id: Some(id.to_string()),
                 title: Some(body).filter(|b| !b.is_empty() && kind == "permission"),
+                body: (kind == "completed").then(|| finished_reply(event)).flatten(),
                 state: Some(state.into()),
                 replyable: Some(false),
                 ..NotifyEvent::default()
@@ -347,6 +351,22 @@ impl TerminalClassifier {
             ..NotifyEvent::default()
         })
     }
+}
+
+/// How much of a finished turn's reply its push shows: the Mac banner's cut (cmux-tui
+/// `LIVE_PROMPT_CHARS`), two or three lines on a lock screen.
+pub const REPLY_PREVIEW_CHARS: usize = 200;
+
+/// A terminal agent's finished turn as its push says it: the hook's last reply (the daemon
+/// event's memory-only `message`, else its banner `preview`), in words without Markdown syntax
+/// (`MessagePreview`, as a Chief reply), redacted and cut to [`REPLY_PREVIEW_CHARS`]. None when
+/// the hook carried no reply. The phone shows it only with Show previews on, as every content.
+fn finished_reply(event: &Value) -> Option<String> {
+    let text = |key: &str| event.get(key).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
+    let reply = text("message").or_else(|| text("preview"))?;
+    let words =
+        cmux_message_preview::MessagePreview::new(reply).text(&cmux_message_preview::Words::english());
+    Some(text_label(&words, REPLY_PREVIEW_CHARS)).filter(|t| !t.is_empty())
 }
 
 /// The questions of the daemon's `question` (`{harness, questions}`, the tool's input), read
@@ -405,6 +425,9 @@ pub async fn run(socket: PathBuf, places: Arc<Places>, reporter: Reporter) {
     let mut classifier = TerminalClassifier::default();
     let mut backoff = Duration::from_secs(2);
     loop {
+        // A cold Mac: the daemon is not up yet. Waiting for the app's word, not the backoff, means
+        // the watch starts the moment it is (a backoff grown to 30 s while it started held pushes).
+        crate::daemon_ready::ready().await;
         match watch_once(&socket, &places, &reporter, &mut classifier).await {
             Ok(()) => backoff = Duration::from_secs(2),
             Err(reason) => {
@@ -697,6 +720,48 @@ mod tests {
         // A program's own alert is still a terminal notification.
         let mut c = TerminalClassifier::default();
         assert_eq!(c.handle_at(&event(23, Some(7), "terminal"), &places(), t0).unwrap().kind, "terminal");
+    }
+
+    /// A terminal agent's finished turn says what the agent said, as an agent chat's does
+    /// (2026-12-04: "Claude finished" banners came with no line of the reply while "Claude
+    /// asks" showed its question). The daemon's event carries the hook's last reply whole as
+    /// `message` and folded as the banner's `preview`; the push's body is its words without
+    /// Markdown syntax, redacted and cut.
+    #[test]
+    fn a_terminal_agents_finished_turn_carries_its_last_reply() {
+        let t0 = Instant::now();
+        let mut c = TerminalClassifier::default();
+        let mut done = hook(30, "Claude finished", "info", "");
+        done["message"] = json!("**Fixed** the flaky test.\n\nAll 31 pass.");
+        done["preview"] = json!("**Fixed** the flaky test. All 31 pass.");
+        let pushed = c.handle_at(&done, &places(), t0).unwrap();
+        assert_eq!(
+            (pushed.kind.as_str(), pushed.title.as_deref(), pushed.body.as_deref()),
+            ("completed", None, Some("Fixed the flaky test. All 31 pass."))
+        );
+        // An event with only the banner's cut (no whole message): that.
+        let mut c = TerminalClassifier::default();
+        let mut cut = hook(31, "Claude finished", "info", "");
+        cut["preview"] = json!("Done.");
+        assert_eq!(c.handle_at(&cut, &places(), t0).unwrap().body.as_deref(), Some("Done."));
+        // A long reply is cut with "…", and a secret in it never leaves the Mac.
+        let mut c = TerminalClassifier::default();
+        let mut long = hook(32, "Claude finished", "info", "");
+        let secret = format!("ghp_{}", "a".repeat(36));
+        long["message"] = json!(format!("Pushed with {secret} and {}", "more words ".repeat(60)));
+        let body = c.handle_at(&long, &places(), t0).unwrap().body.unwrap();
+        assert!(body.chars().count() <= REPLY_PREVIEW_CHARS && body.ends_with('…'), "{body}");
+        assert!(body.starts_with("Pushed with ") && !body.contains("aaaaaaaa"), "{body}");
+        // A finished turn without a reply keeps no body.
+        let mut c = TerminalClassifier::default();
+        let mut empty = hook(33, "Claude finished", "info", "");
+        empty["message"] = json!("  ");
+        assert_eq!(c.handle_at(&empty, &places(), t0).unwrap().body, None);
+        // An approval's text is never its body.
+        let mut c = TerminalClassifier::default();
+        let mut approval = hook(34, "Claude needs approval", "warning", "Bash");
+        approval["message"] = json!("rm -rf build");
+        assert_eq!(c.handle_at(&approval, &places(), t0).unwrap().body, None);
     }
 
     /// The same hook twice on a tab (a harness that reports one approval through two hooks)

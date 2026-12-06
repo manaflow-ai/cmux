@@ -371,3 +371,62 @@ test("a leaving ask keeps its place among the waiting ones", () => {
   // It comes back (an undo): it is waiting again, not leaving.
   expect(withLeaving(drawn.asks, [a!, b!, c!, d!]).leaving.size).toBe(0);
 });
+
+test("typing in Type your answer moves the selected state off row 1 and routes ⌘↩ to the typed answer", async () => {
+  const sent: string[] = [];
+  let fireKey: (() => void) | undefined;
+  const container = await render(
+    <PendingAsks
+      asks={[asked]}
+      onAnswer={(text) => (sent.push(text), Promise.resolve())}
+      registerKey={(fire) => {
+        fireKey = fire;
+        return () => {
+          if (fireKey === fire) fireKey = undefined;
+        };
+      }}
+      onDismiss={() => undefined}
+      asker="Claude Code"
+    />,
+  );
+  const firstRow = () => container.querySelector<HTMLButtonElement>(".acpmux-next-step__answer")!;
+  const other = () => container.querySelector<HTMLElement>(".acpmux-next-step__other")!;
+  const field = () => container.querySelector<HTMLInputElement>(".acpmux-next-step__other input")!;
+  const window = dom!.window;
+  const setDraft = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(field(), value);
+      field().dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+  };
+
+  expect(firstRow().classList.contains("is-primary")).toBe(true);
+  expect(other().hasAttribute("data-selected")).toBe(false);
+  expect(other().hasAttribute("data-typed")).toBe(false);
+
+  // Focusing Type your answer moves selection off row 1.
+  await act(async () => field().focus());
+  expect(firstRow().classList.contains("is-primary")).toBe(false);
+  expect(other().hasAttribute("data-selected")).toBe(true);
+  expect(other().hasAttribute("data-typed")).toBe(false);
+
+  // Typing marks it typed, and blurring keeps the typed row selected over row 1.
+  await setDraft("why is this happening");
+  expect(other().hasAttribute("data-selected")).toBe(true);
+  expect(other().hasAttribute("data-typed")).toBe(true);
+  await act(async () => field().blur());
+  expect(firstRow().classList.contains("is-primary")).toBe(false);
+  expect(other().hasAttribute("data-selected")).toBe(true);
+
+  // Clearing the text and blurring restores row 1 as selected.
+  await act(async () => field().focus());
+  await setDraft("");
+  await act(async () => field().blur());
+  expect(firstRow().classList.contains("is-primary")).toBe(true);
+  expect(other().hasAttribute("data-selected")).toBe(false);
+
+  // With text typed, ⌘↩ (registerKey) sends the typed answer, not row 1.
+  await setDraft("why is this happening");
+  await act(async () => fireKey?.());
+  expect(sent).toEqual(["> Claude Code: Which look should ship?\n\nwhy is this happening"]);
+});

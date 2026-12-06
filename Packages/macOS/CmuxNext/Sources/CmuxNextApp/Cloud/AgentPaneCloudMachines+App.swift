@@ -8,7 +8,7 @@ extension AgentPaneCloudMachines {
     /// list), Open, Resume, Pause, Kill Machine and typing prewarm on one, run as the person's own; and each switch of team.
     func wire(_ services: AppServices) {
         let inventory: @MainActor (Duration, Bool) async -> Inventory = { [weak self, weak services] age, fresh in
-            guard let services, services.cloud.isSignedIn else { return Inventory(signedIn: false, loaded: false, machines: []) }
+            guard let services else { return Inventory(signedIn: false, loaded: false, machines: []) }; await services.cloud.auth.awaitRestored(); guard services.cloud.isSignedIn else { return Inventory(signedIn: false, loaded: false, machines: []) } // Never publish the provisional launch auth state.
             services.cloud.auth.activeTeam.refreshIfOld(age: AgentPaneCloudMachines.teamsAge)
             // A cold start shows the list last answered, marked last seen, with the read behind it (a fresh read waits for it; never the recovery list).
             if age != .zero, !services.cloud.hasLoadedCurrentMachines, let kept = await services.cloud.lastSeen.inventory(for: services.cloud.account, team: TeamRowText.paneTeam(services.cloud.auth), teams: TeamRowText.paneTeams(services.cloud.auth), fresh: fresh, refresh: { [weak services] in await services?.cloud.refresh() ?? false }) { return self?.planReads.carrying(kept, account: services.cloud.account) ?? kept }
@@ -37,8 +37,9 @@ extension AgentPaneCloudMachines {
         }
         // Whatever status the App last saw (it lags the platform's): `decide::prewarm`, AgentPaneCloudTypingPrewarm.
         let typing = AgentPaneCloudTypingPrewarm(port: .init(ask: { CloudHandlerRules().ask($0, $1) }, facts: facts,
-            resume: { [weak services] id in try await services?.cloud.resumeMachine(id, origin: .script) },
-            start: { [weak services] id in guard let cloud = services?.cloud else { return }; try await CloudMachinePower.run("cloud.machine.start", machine: id, origin: .script, ops: cloud.appOps) }))
+            // Cloud v1 is off: Cloud is cloud-ts (2026-12-04). Typing in a draft wakes no v1 machine.
+            resume: { [weak services] id in if CloudService.cloudV1Off { return }; try await services?.cloud.resumeMachine(id, origin: .script) },
+            start: { [weak services] id in guard !CloudService.cloudV1Off, let cloud = services?.cloud else { return }; try await CloudMachinePower.run("cloud.machine.start", machine: id, origin: .script, ops: cloud.appOps) }))
         let wake = AgentPaneCloudWakeOnIntent(port: .init(ask: { CloudHandlerRules().ask($0, $1) }, facts: facts,
             resume: { id in await typing.start(id) }, pause: { [weak services] id in try? await services?.cloud.pauseMachine(id) }))
         wakeHint = { id, signal, version in await wake.hint(machine: id, signal: signal, version: version) }
@@ -62,7 +63,7 @@ extension AgentPaneCloudMachines {
         delete = { [weak services] id in services.map { Self.perform("cloudKillMachine", on: id, services: $0) { _ in true } } ?? false }
         // The rule is Rust's (`cloud_handler_prewarm`, cmux-cloud-handlers `decide::prewarm`); the skip log and the start are
         // AgentPaneCloudTypingPrewarm's.
-        prewarm = { id in wake.input(machine: id); return await typing.typed(id) }
+        prewarm = { [weak services] id in guard services?.cloud.isSignedIn == true else { return false }; wake.input(machine: id); return await typing.typed(id) } // signed out: no wake, no prewarm
     }
 
     /// Runs `action` on machine `id` when it is one of the loaded list's and `allowed`; false otherwise.
