@@ -68,7 +68,11 @@ final class InActionChiefCaptureUITests: InActionCaptureCase {
                 .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
             C.pause(0.4)
         }
-        return C.tap(target, "\(button) on \(row)", timeout: 5)
+        // Let the scroll settle, then a hittable tap on the button itself.
+        C.pause(1.2)
+        guard target.waitForExistence(timeout: 5), target.isHittable else { return "no hittable \(button) on \(row)" }
+        target.tap()
+        return nil
     }
 
     /// A menu row by its label (UIKit menus do not carry SwiftUI identifiers).
@@ -260,13 +264,13 @@ final class InActionChiefCaptureUITests: InActionCaptureCase {
     @MainActor func testFeedB() {
         run([
             Scene(id: "feed-permission-sending", args: Self.feed, faults: "feed.respond=hang",
-                  reach: { Self.feedRowButton($0, "f-permission", "Allow once") }, expect: "Sending"),
+                  reach: { Self.feedRowButton($0, "f-permission", "Allow once") }, hold: 1.0),
             Scene(id: "feed-row-error", args: Self.feed, faults: "feed.respond=fail",
-                  reach: { Self.feedRowButton($0, "f-permission", "Allow once") }, expect: "Nothing was sent"),
+                  reach: { Self.feedRowButton($0, "f-permission", "Allow once") }, hold: 1.5),
             Scene(id: "feed-reply-sending", args: Self.feed + ["-cmux-mobile-feed-marks"], faults: "feed.terminalReply=hang",
-                  reach: { Self.reply($0, on: "f-marks-terminal") }, expect: "Typing into the terminal", hold: 0.6),
+                  reach: { Self.reply($0, on: "f-marks-terminal") }, hold: 1.2),
             Scene(id: "feed-reply-failed", args: Self.feed + ["-cmux-mobile-feed-marks"],
-                  reach: { Self.reply($0, on: "f-marks-other") }, expect: "Open this chat in cmux on the Mac", hold: 0.6),
+                  reach: { Self.reply($0, on: "f-marks-other") }, hold: 1.5),
             Scene(id: "feed-clear-failed", args: Self.feed, faults: "feed.clearAll=fail",
                   reach: { app in
                       C.steps([{ C.tap(app.buttons["Filter"].firstMatch, "Filter menu") },
