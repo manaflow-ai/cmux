@@ -99,9 +99,18 @@ describe("G1 with --candidate (exact SHA)", () => {
     const runs = [run(B, SOAK_MINUTES + 10), run(A, SOAK_MINUTES + 100)]
     expect(pickCandidate(candidateRuns(runs, A), now)?.sha).toBe(A)
   })
-  it("an unsoaked wanted commit holds; it never falls back to another commit", () => {
-    const runs = [run(B, SOAK_MINUTES + 10), run(A, SOAK_MINUTES - 1)]
-    expect(pickCandidate(candidateRuns(runs, A), now)).toBeUndefined()
+  it("an unsoaked wanted commit promotes at once (exact SHA, no soak); it never falls back to another commit", () => {
+    const runs = [run(B, SOAK_MINUTES + 10), run(A, 1)]
+    expect(pickCandidate(candidateRuns(runs, A), now, false)?.sha).toBe(A)
+    expect(pickCandidate(candidateRuns(runs, C), now, false)).toBeUndefined()
+  })
+  it("the automatic promote still waits SOAK_MINUTES", () => {
+    const runs = [run(A, SOAK_MINUTES - 1)]
+    expect(pickCandidate(candidateRuns(runs, undefined), now)).toBeUndefined()
+  })
+  it("an exact-SHA promote is still held by a red deploy after it", () => {
+    const runs = [run(C, 2, false), run(A, 5)]
+    expect(pickCandidate(candidateRuns(runs, A), now, false)).toBeUndefined()
   })
   it("a wanted commit with no green run holds", () => {
     const runs = [run(B, SOAK_MINUTES + 10), run(A, SOAK_MINUTES + 100, false)]

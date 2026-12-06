@@ -117,6 +117,10 @@ export const holdLapsed = (hold: string | undefined, now: number, codeDeployedAt
 }
 /** G1: a candidate's staging deploy must be this old, with no red staging deploy after it in that window. */
 export const SOAK_MINUTES = 60
+/** backend.yml events whose deploy-staging is staging evidence: a feat-cmux-next push, or a dispatched target=staging. */
+export const STAGING_EVENTS: ReadonlySet<string> = new Set(["push", "workflow_dispatch"])
+/** The source fence's skip step (old and new names): a run that skipped there touched nothing and proves nothing. */
+const FENCE_SKIP_STEPS: ReadonlySet<string> = new Set(["Newer deployment inputs already queued; skip", "Staging already serves this commit or a newer one; skip"])
 /** At most one promotion per this many hours. */
 export const SPACING_HOURS = 6
 export const STALE_HOURS = 24
@@ -358,7 +362,7 @@ export type RunVerdicts = Record<string, { sha: string; run: StagingRun | null }
 export const neverRan = (conclusion: unknown, steps: ReadonlyArray<unknown> | null | undefined): boolean => String(conclusion).toLowerCase() === "cancelled" && (steps ?? []).length === 0
 
 /** One run's verdict from its jobs (one GitHub call). */
-const runVerdict = async (run: { id: number; head_sha: string }): Promise<StagingRun | null> => {
+const runVerdict = async (run: { id: number; head_sha: string; event?: string }): Promise<StagingRun | null> => {
   const jobs = (await gh(`/actions/runs/${run.id}/jobs?per_page=100`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)).jobs as Array<any>
   const job = jobs.find((j) => j.name === "deploy-staging")
   if (!job || job.conclusion === "skipped") return null
@@ -367,11 +371,13 @@ const runVerdict = async (run: { id: number; head_sha: string }): Promise<Stagin
   // shed this way; each would have voided the soak of any green deploy within 60 min before it.
   if (neverRan(job.conclusion, job.steps)) return null
   // A source-fenced stale run made no staging mutation and contributes no soak evidence.
-  if ((job.steps as Array<any>).some((s) => s.name === "Newer deployment inputs already queued; skip" && s.conclusion === "success")) return null
+  if ((job.steps as Array<any>).some((s) => FENCE_SKIP_STEPS.has(s.name) && s.conclusion === "success")) return null
   const smoke = (job.steps as Array<any>).find((s) => String(s.name).startsWith("Smoke the API Worker"))
   // G1 proves the tests too: the run's test and migrations-push-guard jobs passed.
   const passed = (name: string) => jobs.some((j) => j.name === name && j.conclusion === "success")
-  return { sha: run.head_sha, at: Date.parse(job.completed_at), green: job.conclusion === "success" && smoke?.conclusion === "success" && passed("test") && passed("migrations-push-guard") }
+  // migrations-push-guard runs on pushes only; a dispatched staging deploy skips it.
+  const guardOk = passed("migrations-push-guard") || (run.event === "workflow_dispatch" && jobs.some((j) => j.name === "migrations-push-guard" && j.conclusion === "skipped"))
+  return { sha: run.head_sha, at: Date.parse(job.completed_at), green: job.conclusion === "success" && smoke?.conclusion === "success" && passed("test") && guardOk }
 }
 
 /**
@@ -534,17 +540,18 @@ export const stagingRunsGraphql = async (limit = 30): Promise<Array<StagingRun>>
     if (!runs) throw new Error("GitHub GraphQL: backend.yml's runs are missing")
     for (const run of runs.nodes as Array<any>) {
       const suite = run?.checkSuite
-      if (run?.event !== "push" || suite?.branch?.name !== "feat-cmux-next" || suite?.status !== "COMPLETED" || listed >= limit) continue
+      if (!STAGING_EVENTS.has(run?.event) || suite?.branch?.name !== "feat-cmux-next" || suite?.status !== "COMPLETED" || listed >= limit) continue
       listed++
       const sha = String(suite.commit?.oid ?? "")
       const job = suite.deploy?.nodes?.[0]
       if (!job || job.conclusion === "SKIPPED") continue
       const steps = (job.steps?.nodes ?? []) as Array<{ name: string; conclusion: string }>
       if (neverRan(job.conclusion, steps)) continue
-      if (steps.some((s) => s.name === "Newer deployment inputs already queued; skip" && s.conclusion === "SUCCESS")) continue
+      if (steps.some((s) => FENCE_SKIP_STEPS.has(s.name) && s.conclusion === "SUCCESS")) continue
       const smoke = steps.find((s) => String(s.name).startsWith("Smoke the API Worker"))
       const passed = (key: "test" | "guard") => suite[key]?.nodes?.[0]?.conclusion === "SUCCESS"
-      out.push({ sha, at: Date.parse(job.completedAt), green: job.conclusion === "SUCCESS" && smoke?.conclusion === "SUCCESS" && passed("test") && passed("guard") })
+      const guardOk = passed("guard") || (run.event === "workflow_dispatch" && suite.guard?.nodes?.[0]?.conclusion === "SKIPPED")
+      out.push({ sha, at: Date.parse(job.completedAt), green: job.conclusion === "SUCCESS" && smoke?.conclusion === "SUCCESS" && passed("test") && guardOk })
     }
     if (!runs.pageInfo?.hasNextPage) break
     after = runs.pageInfo.endCursor
@@ -569,7 +576,8 @@ export const stagingRuns = async (limit = 30, verdicts: RunVerdicts = {}): Promi
 }
 
 const stagingRunsRest = async (limit: number, verdicts: RunVerdicts): Promise<Array<StagingRun>> => {
-  const runs = (await gh(`/actions/workflows/backend.yml/runs?branch=feat-cmux-next&event=push&status=completed&per_page=${limit}`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)).workflow_runs as Array<any>
+  const runs = ((await gh(`/actions/workflows/backend.yml/runs?branch=feat-cmux-next&status=completed&per_page=${limit}`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)).workflow_runs as Array<any>)
+    .filter((r) => STAGING_EVENTS.has(r.event))
   const out: Array<StagingRun> = []
   const listed = new Set<string>()
   for (const run of runs) {
@@ -611,9 +619,13 @@ const cachedStagingRuns = async (path: string | undefined): Promise<Array<Stagin
   return runs
 }
 
-/** G1: the newest green staging deploy at least SOAK_MINUTES old with no red staging deploy in its soak window. */
-export const pickCandidate = (runs: ReadonlyArray<StagingRun>, now: number): StagingRun | undefined =>
-  runs.find((r) => r.green && now - r.at >= SOAK_MINUTES * 60_000 && !runs.some((x) => !x.green && x.at > r.at && x.at <= r.at + SOAK_MINUTES * 60_000))
+/**
+ * G1: the newest green staging deploy with no red staging deploy within SOAK_MINUTES after it. The automatic promote
+ * also waits until it is SOAK_MINUTES old; an exact-SHA promote (soak false) takes a green deploy of that commit at once
+ * (Leo: "No soaks: break it fast"), still refused by any red deploy after it.
+ */
+export const pickCandidate = (runs: ReadonlyArray<StagingRun>, now: number, soak = true): StagingRun | undefined =>
+  runs.find((r) => r.green && (!soak || now - r.at >= SOAK_MINUTES * 60_000) && !runs.some((x) => !x.green && x.at > r.at && x.at <= r.at + SOAK_MINUTES * 60_000))
 
 /** Exact SHA (--candidate or a one-shot hold): only that commit's green runs compete; every red run still counts against its soak window. */
 export const candidateRuns = (runs: ReadonlyArray<StagingRun>, want: string | undefined): ReadonlyArray<StagingRun> => (want ? runs.filter((r) => !r.green || r.sha === want) : runs)
@@ -730,8 +742,8 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     if (prod.codeDeployedAt && now - prod.codeDeployedAt < SPACING_HOURS * 3600_000) return hold("spacing", `production code changed less than ${SPACING_HOURS} h ago`)
     const prodSha = fullSha(prod.sourceTag)
     const runs = await cachedStagingRuns(opt("--runs-cache"))
-    const cand = pickCandidate(candidateRuns(runs, want), now)
-    if (!cand) return hold("G1", want ? `${want.slice(0, 12)} has no green staging deploy (tests, push guard, deploy and smoke) older than ${SOAK_MINUTES} min without a red one after it, among the last ${runs.length} staging runs` : `no green staging deploy older than ${SOAK_MINUTES} min without a red one after it`)
+    const cand = pickCandidate(candidateRuns(runs, want), now, want === undefined)
+    if (!cand) return hold("G1", want ? `${want.slice(0, 12)} has no green staging deploy (tests, push guard, deploy and smoke) without a red one within ${SOAK_MINUTES} min after it, among the last ${runs.length} staging runs` : `no green staging deploy older than ${SOAK_MINUTES} min without a red one after it`)
     if (cand.sha === prodSha || isAncestor(cand.sha, prodSha)) return hold("none", `production ${prodSha.slice(0, 12)} already has the staging-proven ${cand.sha.slice(0, 12)}`)
     if (prod.heldBack && asked === undefined && prod.rolledBackTag) {
       const bad = fullSha(prod.rolledBackTag)
