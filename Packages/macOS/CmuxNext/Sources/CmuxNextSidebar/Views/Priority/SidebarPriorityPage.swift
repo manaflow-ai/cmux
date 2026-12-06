@@ -51,7 +51,8 @@ final class SidebarPriorityPage {
         for page in [view, rows] { page.autoresizingMask = [.width, .height] }
         view.addSubview(rows)
         view.scroll = rows.scroll
-        if let panel { rows.show(panel) }
+        // The first swipe starts the feed: until its rows come the page shows its title, not nothing.
+        rows.show(panel ?? SidebarPriorityPanel(entries: []))
         return (view, rows)
     }
 
