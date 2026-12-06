@@ -65,6 +65,12 @@ export function expandHome(path: string, home: string | undefined): string {
   return path.startsWith("~/") ? `${home.replace(/\/+$/, "")}${path.slice(1)}` : path;
 }
 
+/// A folder as the person picked or typed it, as the path every start names: `~/…` under `home` (this Mac's, when
+/// the page knows it), anything else as it is.
+export function pickedFolderPath(cwd: string, home: string | undefined): string {
+  return cwd.startsWith("~/") ? expandHome(cwd, home) : cwd;
+}
+
 /// What the text asks to start, or undefined for text that names no agent and no folder:
 /// "claude ~/fun/cmux", "codex in cmux", "opencode" (the folders used lately), "~/fun/cmux"
 /// (a path alone starts the default agent there). Two or more words where the second is not a
