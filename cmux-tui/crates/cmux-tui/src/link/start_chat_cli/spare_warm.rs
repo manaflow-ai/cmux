@@ -696,6 +696,24 @@ fn attempted(
     answer
 }
 
+/// A reserve took `machine` for a chat (under the lock): every warm record of it is marked claimed, so a
+/// warm within the gap asks the platform again instead of answering a spare the reservation holds. No copy
+/// is given and no record is made: a machine no warm named has nothing to replay. Best effort: a lock or a
+/// file that cannot be had costs one replay, as before.
+pub(super) fn mark_reserved(state: &Path, machine: &str) {
+    let Some(_held) = lock(state) else { return };
+    let path = state.join("spare-warm.json");
+    let mut file = read(state);
+    let mut marked = false;
+    for record in file.warms.iter_mut().filter(|record| record.machine == machine) {
+        marked |= !record.claimed;
+        record.claimed = true;
+    }
+    if marked {
+        write(&path, &file);
+    }
+}
+
 /// `spare-warm.json` as last written; empty when missing or unreadable.
 fn read(state: &Path) -> State {
     std::fs::read(state.join("spare-warm.json"))
