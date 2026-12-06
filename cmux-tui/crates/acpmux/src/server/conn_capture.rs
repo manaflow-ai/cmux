@@ -215,8 +215,10 @@ pub(super) fn replay(state: &Value) -> Option<Replay> {
             "waitLogs": false,
             "limit": 2000,
         });
-        if let Some(kinds) = chat.get("kinds").filter(|k| !k.is_null()) {
-            params["kinds"] = kinds.clone();
+        if let (Some(kinds), Some(obj)) =
+            (chat.get("kinds").filter(|k| !k.is_null()), params.as_object_mut())
+        {
+            obj.insert("kinds".into(), kinds.clone());
         }
         lines.push(
             json!({"jsonrpc": "2.0", "id": id, "method": method::MUX_ATTACH, "params": params})
@@ -301,8 +303,8 @@ pub(super) fn filter(
                 result.get("events").and_then(Value::as_array).cloned().unwrap_or_default()
             {
                 let seq = event.get("seq").and_then(Value::as_u64).unwrap_or(0);
-                if prev > 0 {
-                    event["prev"] = json!(prev);
+                if let (true, Some(obj)) = (prev > 0, event.as_object_mut()) {
+                    obj.insert("prev".into(), json!(prev));
                 }
                 prev = seq;
                 if let Some(chat) = event.get("sessionId").and_then(Value::as_str) {
