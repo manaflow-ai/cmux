@@ -642,8 +642,10 @@ export class Control {
   private wakeUnlinked(machineId: string) {
     const m = this.machines.get(machineId);
     if (!this.o.driver.capabilities.pausesIdle || !m?.providerId || !(m.state === "ready" || m.state === "busy")) return;
-    if (this.waking.has(machineId)) return;
+    // One wake for each machine, and not again within ten seconds of the last ask (`wokenLink` asks too).
+    if (this.waking.has(machineId) || Date.now() - (this.wokeAt.get(machineId) ?? 0) < 10_000) return;
     const asked = Date.now();
+    this.wokeAt.set(machineId, asked);
     this.log(`machine ${machineId} has no link: waking it`);
     const wake = (async () => {
       try {
@@ -918,7 +920,6 @@ export class Control {
 
   /** When the driver was last asked to wake each machine that has no link, and the asks under way. */
   private wokeAt = new Map<string, number>();
-  private waking = new Map<string, Promise<void>>();
   private probesSeen = new WeakSet<Promise<Link>>();
 
   /**
@@ -958,8 +959,17 @@ export class Control {
       if (!p && Date.now() - (this.wokeAt.get(m.id) ?? 0) >= 10_000) {
         this.wokeAt.set(m.id, Date.now());
         this.log(`machine ${m.id} has no link and is asked for: waking it`);
-        p = (async () => this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)))().finally(() => this.waking.delete(m.id));
-        this.waking.set(m.id, p);
+        p = (async () => void (await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m))))();
+        // One wake for each machine, shared with `wakeUnlinked`: held until the wait below has seen it, so that
+        // wait does not ask for a second.
+        const held = p.then(
+          () => {},
+          () => {},
+        );
+        this.waking.set(m.id, held);
+        void held.then(() => {
+          if (this.waking.get(m.id) === held) this.waking.delete(m.id);
+        });
       }
       try {
         await p;
