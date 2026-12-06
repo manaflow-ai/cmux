@@ -497,6 +497,24 @@ export const SCENARIOS: Record<string, () => SimScenario> = {
     return b.turnEnd().build();
   },
 
+  // Lifecycle audit part 9 (offline and degraded): the store on a full disk refused the turn's
+  // entries past acpmux's bound (hub/permissions/inbound.rs BROKEN_ANSWER_BOUND), so the turn failed
+  // with the disk's own words; space was freed and the next prompt carries on.
+  "disk-full-turn": () => {
+    const b = sim(
+      "disk-full-turn",
+      "A turn fails because the disk is full; space is freed and the next prompt carries on.",
+    );
+    b.prompt("Run the build.");
+    b.tool("cargo build", { ms: 800 });
+    b.say("The build is halfway.");
+    b.fail("no space left on device (os error 28)");
+    b.prompt("Space is free now, go on.", 8_000);
+    b.tool("cargo build", { ms: 600 });
+    b.say("The build finished.");
+    return b.turnEnd().build();
+  },
+
   "retrying-turn": () => {
     const b = sim("retrying-turn", "The model cannot be reached mid-turn; acpmux retries, then the turn carries on.");
     b.prompt("Summarize the diff.");
