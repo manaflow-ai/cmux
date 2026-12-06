@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The input-tree key of a job whose inputs are its workflow's `on.pull_request.paths`, for .github/actions/tree-result.
 
-    paths_tree_key.py --workflow .github/workflows/backend.yml --job api-workerd-3 [--commit HEAD]
+    paths_tree_key.py --workflow .github/workflows/backend.yml --job api-workerd-3 [--commit HEAD] [--also-file F]
 
 A workflow whose `pull_request.paths` already decides whether it runs at all says, by that list, which files its
 jobs read. This prints one hash of the git object id of each of those paths at COMMIT (a directory's tree id covers
@@ -11,6 +11,10 @@ the same key give the job the same files, so a green result of the job for one i
 
 The workflow file is always one of the hashed paths: a change to the job's own steps, its matrix or a tool version
 pinned there is a new key.
+
+--also-file names a small list (one path per line, `#` comments) of what the job reads beyond `pull_request.paths`:
+a toolchain pin (.node-version), a fixture another tree owns. The list file and every path in it, read at COMMIT,
+are hashed too. scripts/ci/reuse_inputs_closed.py checks that the keyed paths read nothing outside them.
 
 Prints nothing (no key: the job runs, nothing is reused) when the list cannot be read whole: no `pull_request.paths`,
 a pattern this reader does not map to a path (a `*` anywhere but a trailing `/**`, a `!` exclusion), or git failing.
@@ -91,10 +95,27 @@ def object_id(commit: str, path: str, cwd: str | None = None) -> str:
     return "absent"
 
 
-def key(workflow: str, job: str, commit: str = "HEAD", cwd: str | None = None) -> str | None:
+def also_paths(text: str) -> list[str] | None:
+    """The paths of an --also-file (one per line, `#` comments); None when a line is not a plain path. `skip:` and
+    `not-read:` lines are scripts/ci/reuse_inputs_closed.py's (what no reused job runs or reads); they add no path."""
+    out = []
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line or line.startswith(("skip:", "not-read:")):
+            continue
+        if line.startswith(("/", "!")) or ".." in line.split("/") or any(c in line for c in "*?[]"):
+            return None
+        out.append(line.rstrip("/"))
+    return out
+
+
+def key(workflow: str, job: str, commit: str = "HEAD", cwd: str | None = None,
+        also_file: str | None = None) -> str | None:
     try:
         text = subprocess.run(["git", "show", f"{commit}:{workflow}"], capture_output=True, text=True, check=True,
                               cwd=cwd).stdout
+        also_text = subprocess.run(["git", "show", f"{commit}:{also_file}"], capture_output=True, text=True,
+                                   check=True, cwd=cwd).stdout if also_file else ""
     except (subprocess.CalledProcessError, OSError):
         return None
     patterns = pull_request_paths(text)
@@ -103,9 +124,14 @@ def key(workflow: str, job: str, commit: str = "HEAD", cwd: str | None = None) -
     specs = [pathspec(p) for p in patterns]
     if any(s is None for s in specs):
         return None
+    also = also_paths(also_text)
+    if also is None:
+        return None
+    if also_file:
+        also.append(also_file)
     digest = hashlib.sha256(f"{KEY_VERSION}\0{workflow}\0{job}\0".encode())
     try:
-        for path in sorted(set(specs) | {workflow}):
+        for path in sorted(set(specs) | set(also) | {workflow}):
             digest.update(f"{path}\0{object_id(commit, path, cwd)}\n".encode())
     except (subprocess.CalledProcessError, OSError):
         return None
@@ -117,8 +143,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workflow", required=True)
     parser.add_argument("--job", required=True)
     parser.add_argument("--commit", default="HEAD")
+    parser.add_argument("--also-file")
     args = parser.parse_args(argv)
-    found = key(args.workflow, args.job, args.commit)
+    found = key(args.workflow, args.job, args.commit, also_file=args.also_file)
     if found is None:
         print(f"paths_tree_key: no key for {args.workflow} {args.job}: the job runs", file=sys.stderr)
         return 0
