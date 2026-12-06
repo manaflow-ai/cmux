@@ -60,11 +60,18 @@ const stepOf = (height: number) => Math.max(ROW_GUESS, height / 2);
 const quantized = (scrollTop: number, height: number) =>
   Math.floor(Math.max(0, scrollTop) / stepOf(height)) * stepOf(height);
 
+/// The heading of the group `index` is in (itself when it is one), or -1.
+function headingOf(items: readonly WindowItem[], index: number): number {
+  let at = index;
+  while (at >= 0 && !items[at]!.group) at -= 1;
+  return at;
+}
+
 /// The items drawn: those from one overscan above the view to one below (the view being anywhere in
-/// its step), the focused row and the heading of its group, in list order.
+/// its step), the heading of the first one's group (a row always reads under its harness), and the
+/// focused row with its heading, in list order.
 function shownOf(items: readonly WindowItem[], offsets: readonly number[], view: View | undefined, focus: number) {
-  const shown: number[] = [];
-  if (items.length === 0) return shown;
+  if (items.length === 0) return [];
   let first = 0;
   let last = Math.min(items.length, FIRST_DRAW) - 1;
   if (view) {
@@ -73,17 +80,16 @@ function shownOf(items: readonly WindowItem[], offsets: readonly number[], view:
     first = itemAt(offsets, view.top - view.margin - over);
     last = itemAt(offsets, view.top - view.margin + stepOf(view.height) + view.height + over);
   }
+  const extra = new Set([headingOf(items, first)]);
   if (focus >= 0 && focus < items.length && (focus < first || focus > last)) {
-    let heading = focus;
-    while (heading >= 0 && !items[heading]!.group) heading -= 1;
-    const extra = heading >= 0 && heading !== focus ? [heading, focus] : [focus];
-    for (const index of extra) if (index < first) shown.push(index);
-    for (let index = first; index <= last; index++) shown.push(index);
-    for (const index of extra) if (index > last) shown.push(index);
-    return shown;
+    extra.add(headingOf(items, focus));
+    extra.add(focus);
   }
+  const before = [...extra].filter((index) => index >= 0 && index < first).sort((a, b) => a - b);
+  const after = [...extra].filter((index) => index > last).sort((a, b) => a - b);
+  const shown = [...before];
   for (let index = first; index <= last; index++) shown.push(index);
-  return shown;
+  return shown.concat(after);
 }
 
 /// The drawn items' heights merged into `sizes` (none: measured afresh), and the first drawn item. `next`
@@ -108,6 +114,11 @@ function measureDrawn(list: HTMLElement, sizes: Sizes | undefined) {
     if (height < ((next ?? base).get(typical) ?? Number.POSITIVE_INFINITY)) set(typical, height);
   }
   return { next, first };
+}
+
+/// Scrolls the column (a plain function: the compiler keeps the component, which may not write its props).
+function scrollListTo(list: HTMLElement, top: number) {
+  list.scrollTop = top;
 }
 
 const sameView = (a: View, b: View) =>
@@ -178,7 +189,10 @@ export function ModelRowWindow({
 
   const reset = useRef(resetKey);
   const followed = useRef<string | undefined>(undefined);
+  const settling = useRef(false);
   const marked = useRef("");
+  // The column width the kept heights were measured at.
+  const sizedAt = useRef<number | undefined>(undefined);
   // After each commit: measure the drawn items, then scroll the focused row into view. Each state set
   // keeps its value when nothing changed, so renders settle.
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- reads the layout each commit; settles as above.
@@ -186,11 +200,13 @@ export function ModelRowWindow({
     if (!list) return;
     if (reset.current !== resetKey) {
       reset.current = resetKey;
-      list.scrollTop = 0;
+      scrollListTo(list, 0);
     }
     const width = list.clientWidth;
     // Names wrap: another width is other heights, so the drawn items are measured afresh.
-    const { next, first } = measureDrawn(list, view && view.width !== width ? undefined : sizes);
+    const fresh = sizedAt.current !== undefined && sizedAt.current !== width;
+    sizedAt.current = width;
+    const { next, first } = measureDrawn(list, fresh ? undefined : sizes);
     const measured = next ? offsetsOf(items, next) : offsets;
     // Where the items start in the scroller (rows above them, its padding): the first drawn item's place
     // less the empty block drawn before it.
@@ -199,19 +215,28 @@ export function ModelRowWindow({
       first && firstIndex !== undefined ? Math.max(0, first.offsetTop - offsets[firstIndex]!) : (view?.margin ?? 0);
     // A list not laid out (a test DOM) takes the window's height, so it still draws rows.
     const height = list.clientHeight || list.ownerDocument.defaultView?.innerHeight || 0;
+    // The focused row's slot as the next layout draws it (from the heights just measured, so a glide's
+    // transform never moves it). Followed again while the window moves and the rows around it are first
+    // measured, so it ends in view; never after, or a wheel scroll that draws new rows would pull the
+    // list back to it.
     if (followed.current !== followKey) {
       followed.current = followKey;
-      if (focus >= 0 && focus < items.length) {
-        const top = margin + measured[focus]!;
-        const bottom = margin + measured[focus + 1]!;
-        const scrollTop = list.scrollTop;
-        const target = top < scrollTop ? top : bottom > scrollTop + height ? bottom - height : scrollTop;
-        if (target !== scrollTop) list.scrollTop = target;
-      }
+      settling.current = true;
+    }
+    if (settling.current && focus >= 0 && focus < items.length) {
+      const top = margin + measured[focus]!;
+      const bottom = margin + measured[focus + 1]!;
+      const scrollTop = list.scrollTop;
+      // A row taller than the view shows its top.
+      const target =
+        top < scrollTop || bottom - top > height ? top : bottom > scrollTop + height ? bottom - height : scrollTop;
+      if (target !== scrollTop) scrollListTo(list, target);
     }
     const nextView = { top: quantized(list.scrollTop, height), height, margin, width };
+    const moved = !view || !sameView(view, nextView);
+    if (!next && !moved) settling.current = false;
     if (next) setSizes(next);
-    setView((previous) => (previous && sameView(previous, nextView) ? previous : nextView));
+    if (moved) setView(nextView);
     const marks = `${shownKey}\u0001${marksKey}`;
     if (marked.current !== marks) {
       marked.current = marks;
