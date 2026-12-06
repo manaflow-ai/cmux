@@ -101,7 +101,7 @@ package struct HibernationPlanner {
         /// The acpmux turn watch is down, so no chat's turn is known: every chat counts as busy.
         case agentTurnsUnknown = "agent_turns_unknown"
         case formSubmission = "form_submission"  // the page shows a form result (BR-R1)
-        /// An agent called the page within `BrowserHibernation.agentGrace` (`cmux browser`, MCP, the REPL).
+        /// An agent called the page within 30 s (cmux-tab-discard `AGENT_GRACE`) (`cmux browser`, MCP, the REPL).
         case agentDriving = "agent_driving"
         /// Beside a pane's shown tab, or hovered (`browser.keepNeighborTabsAwake`).
         case neighbor
