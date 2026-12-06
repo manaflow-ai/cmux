@@ -409,10 +409,13 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                           {
                               // A fresh install asks for the camera: the sheet waits on the system's question.
                               let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-                              let deny = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["Don’t Allow", "Don't Allow"])).firstMatch
-                              if deny.waitForExistence(timeout: 6) {
-                                  self.extraShot("pair-scanner-camera", "asking")
-                                  deny.tap()
+                              let isDeny = NSPredicate(format: "label IN %@", ["Don’t Allow", "Don't Allow"])
+                              let inApp = app.buttons.matching(isDeny).firstMatch
+                              let inBoard = springboard.buttons.matching(isDeny).firstMatch
+                              for _ in 0..<12 {
+                                  let deny = inApp.exists ? inApp : inBoard
+                                  if deny.exists { self.extraShot("pair-scanner-camera", "asking"); deny.tap(); break }
+                                  Self.pause(0.5)
                               }
                               return nil
                           },
@@ -523,8 +526,16 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
     @MainActor
     static func longLook(_ app: XCUIApplication) -> String? {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let allow = springboard.buttons.matching(NSPredicate(format: "label == 'Allow'")).firstMatch
-        if allow.waitForExistence(timeout: 10) { allow.tap() }
+        // The permission question: iOS 27 lists it in the app's own tree (as it does the camera's), older ones in
+        // the springboard's.
+        let isAllow = NSPredicate(format: "label == 'Allow'")
+        let inApp = app.buttons.matching(isAllow).firstMatch
+        let inBoard = springboard.buttons.matching(isAllow).firstMatch
+        for _ in 0..<20 {
+            if inApp.exists { inApp.tap(); break }
+            if inBoard.exists { inBoard.tap(); break }
+            pause(0.5)
+        }
         pause(3)
         XCUIDevice.shared.press(.home)
         pause(2)
