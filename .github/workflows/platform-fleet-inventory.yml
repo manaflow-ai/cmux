@@ -77,6 +77,13 @@ jobs:
                   continue
               # The census team: cmux-platform's MACHINE_TABLE_CENSUS_TEAM default (the production team).
               body = {"team": "team_a104498f37e7f4a3327d", "provider": provider, "complete": True, "machines": machines}
+              # A list under 50% of what the platform holds is refused (fleet_inventory.shrink, HTTP 409) unless it
+              # carries shrink: true. NOW's inventory_shrink says when the smaller list is real (every missing machine
+              # accounted for: confirmed, unaccounted 0); only then is it sent. gce went 215 held to 72 listed on
+              # 2026-12-04 and every run since was red on the refusal.
+              s = ((json.load(open(now)).get("machines_table") or {}).get("inventory_shrink") or {}).get(provider) or {}
+              if s.get("confirmed") and not s.get("unaccounted"):
+                  body["shrink"] = True
               json.dump(body, open(os.path.join(out, f"inventory-{provider}.json"), "w"))
               print(f"{provider}: {len(machines)} listed")
               wrote += 1
