@@ -58,6 +58,18 @@ class BaseAutofixCarrierTests(unittest.TestCase):
                                       newest=shed.newest_base_runs([other, later])), "superseded-base")
         self.assertEqual(self.why(self.carrier(head_branch="feature", status="queued")), "superseded")
 
+    def test_backend_push_runs_are_kept_even_when_no_job_has_a_runner(self):
+        """2026-12-06 00:33Z to 02:26Z: cmux-linux wait was about 9 min, pushes landed every few minutes, and each
+        backend.yml push run on feat-cmux-next (47598225414 among them) was shed with every job still queued.
+        backend.yml's push concurrency group already keeps one running and the newest pending."""
+        queued = {"status": "queued", "runner_id": 0, "steps": []}
+        for status in ("queued", "in_progress"):
+            r = self.carrier(id=47598225414, path=".github/workflows/backend.yml", name="backend", status=status)
+            jobs = {r["id"]: [dict(queued, name="workerd-changes"), dict(queued, name="api-workerd-scope")]}
+            self.assertEqual(self.why(r, jobs), "keep:coalesces-its-own-pushes", status)
+        lane = self.carrier(path=".github/workflows/backend.yml", name="backend", head_branch="feature", status="queued")
+        self.assertEqual(self.why(lane), "superseded")
+
 
 class NewestOfWorkflowTests(unittest.TestCase):
     """2026-12-05: the scheduled sweep (it runs from main) shed every feat-cmux-next push run of the path-filtered
