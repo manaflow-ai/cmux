@@ -1198,9 +1198,14 @@ export function ComposerPickers({
   const reported = effort !== undefined && efforts.length > 1;
   const heldOption =
     !reported && effortAwaited ? harnessProfiles.get(chipHarness)?.configOptions?.find(isEffortOption) : undefined;
+  // One of the plan's included models carries its own levels (the offer's): no agent's catalog lists it, and the
+  // agent's stand-in row would lend that agent's levels instead.
   const heldModel =
     !reported && effortAwaited
-      ? (catalogModel ??
+      ? ((includedShown?.efforts?.length
+          ? { efforts: includedShown.efforts, defaultEffort: includedShown.defaultEffort }
+          : undefined) ??
+        catalogModel ??
         catalogRow(
           pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === chipHarness)?.models,
           shown ?? listedModel ?? predictedId,
