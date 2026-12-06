@@ -693,6 +693,7 @@
     "setting.cloud.agentMemory.follow": true,
     "setting.cloud.agentsStartWithoutAsking": true,
     "setting.cloud.autoCloud": false,
+    "setting.cloud.backend": "v1",
     "setting.cloud.defaultImage": "auto",
     "setting.cloud.defaultMachineSize": "auto",
     "setting.cloud.newWorkspaceFolder": "inherit",

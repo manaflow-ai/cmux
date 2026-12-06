@@ -687,10 +687,18 @@ fn build_harness_command(
             .into_iter()
             .flatten()
             .any(|p| crate::sr2_priority::is_sr2_launcher(p) || is_sr_launcher(p));
+        // Nor does a plain `claude` whose settings file names its gateway
+        // (`claude_auth::settings_base_url`): the priority passes below read that route as the
+        // base URL. Without it such a chat sent no class, which the sr2 gateway takes as
+        // background, whoever started the chat: on 2026-12-04 02:06-02:22 three Chief turns on
+        // plain `claude` each waited 300 s on "429 Background budget spent" and were cut.
+        let settings_url = (!remote_environment && get("ANTHROPIC_BASE_URL").is_none())
+            .then(|| crate::claude_auth::settings_base_url(&env.iter().cloned().collect()))
+            .flatten();
         // Interactive or background (subrouter_priority.rs), after the lines already set; only
         // on a gateway's route, never on a direct Anthropic request.
         let env = command_env_with(&cmd, !remote_environment);
-        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let get = routed(&env, settings_url.as_deref());
         if let Some(headers) = crate::subrouter_priority::custom_headers(get, launcher) {
             cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
         }
@@ -704,7 +712,7 @@ fn build_harness_command(
         // mark the daemon's own env carries.
         cmd.env_remove(crate::sr2_priority::PERSON_ENV);
         let env = command_env_with(&cmd, !remote_environment);
-        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let get = routed(&env, settings_url.as_deref());
         let sr2_launcher = crate::sr2_priority::is_sr2_launcher(program)
             || crate::sr2_priority::is_sr2_launcher(name)
             || family.is_some_and(crate::sr2_priority::is_sr2_launcher);
@@ -882,6 +890,20 @@ pub(crate) fn command_env(cmd: &Command) -> Vec<(String, String)> {
 /// inferred from profile-controlled environment edits.
 pub(crate) fn command_env_cleared(cmd: &Command) -> Vec<(String, String)> {
     command_env_with(cmd, false)
+}
+
+/// A lookup in a launch's final `env` that answers `ANTHROPIC_BASE_URL` with `settings_url`
+/// (the route Claude's settings file names, `claude_auth::settings_base_url`) when the env sets
+/// none.
+fn routed<'a>(
+    env: &'a [(String, String)],
+    settings_url: Option<&'a str>,
+) -> impl Fn(&str) -> Option<String> + 'a {
+    move |k: &str| {
+        env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).or_else(|| {
+            (k == "ANTHROPIC_BASE_URL").then(|| settings_url.map(str::to_owned)).flatten()
+        })
+    }
 }
 
 pub(super) fn command_env_with(cmd: &Command, inherit_ambient: bool) -> Vec<(String, String)> {

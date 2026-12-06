@@ -615,3 +615,50 @@ fn an_agent_never_inherits_another_harness_login() {
         Some("own")
     );
 }
+
+/// A plain `claude` whose gateway is named only in its settings file (`~/.claude/settings.json`
+/// `env.ANTHROPIC_BASE_URL`, as on a Mac signed in to sr2) has no base URL in its env, so the
+/// priority passes took it for a direct Anthropic chat and sent no class, which the sr2 gateway
+/// reads as background: on 2026-12-04 02:06-02:22 three Chief turns on plain `claude` each
+/// waited 300 s on "429 Background budget spent" and were cut. The class, and a person's sr2
+/// reserve, now go to the route the settings file names; a settings file with no gateway still
+/// sends nothing.
+#[test]
+fn a_gateway_named_only_in_claudes_settings_gets_the_class() {
+    let root = tempfile::tempdir().unwrap();
+    let store = root.path().join("claude-home");
+    std::fs::create_dir_all(&store).unwrap();
+    let launch = |settings: serde_json::Value, person: bool| -> Option<String> {
+        std::fs::write(store.join("settings.json"), settings.to_string()).unwrap();
+        let mut profile: HarnessProfile =
+            serde_json::from_value(serde_json::json!({"argv": ["claude"]})).unwrap();
+        profile.kind = crate::config::HarnessKind::ClaudeStdio;
+        for (k, v) in [
+            (crate::routes::UNSET_KEY, "ANTHROPIC_BASE_URL,ANTHROPIC_CUSTOM_HEADERS"),
+            ("HOME", root.path().to_str().unwrap()),
+            ("CLAUDE_CONFIG_DIR", store.to_str().unwrap()),
+            (crate::subrouter_priority::ENV, crate::subrouter_priority::INTERACTIVE),
+        ] {
+            profile.env.insert(k.to_owned(), v.to_owned());
+        }
+        if person {
+            profile.env.insert(crate::sr2_priority::PERSON_ENV.to_owned(), "1".to_owned());
+        }
+        let line = Some(("claude".to_owned(), vec!["-p".to_owned()]));
+        let id = "01a24124-79c3-74fb-9691-ee9eda46fc73";
+        let cmd =
+            harness_command("claude", &profile, &std::env::temp_dir(), line, Some((id, "turn")))
+                .unwrap();
+        explicit_env(cmd.as_std())
+            .into_iter()
+            .find(|(k, _)| k == crate::subrouter_session::HEADERS_ENV)
+            .and_then(|(_, v)| v)
+    };
+    let sr2 = serde_json::json!({"env": {"ANTHROPIC_BASE_URL": "http://sr2-gateway.example.ts.net:4016"}});
+    let headers = launch(sr2.clone(), false).unwrap_or_default();
+    assert!(headers.lines().any(|l| l == "X-Subrouter-Priority: interactive"), "{headers:?}");
+    let headers = launch(sr2, true).unwrap_or_default();
+    assert!(headers.lines().any(|l| l == "X-Subrouter-Priority: person"), "{headers:?}");
+    let headers = launch(serde_json::json!({"env": {}}), true).unwrap_or_default();
+    assert!(!headers.contains("X-Subrouter-Priority"), "a direct chat: {headers:?}");
+}
