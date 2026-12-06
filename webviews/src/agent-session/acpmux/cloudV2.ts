@@ -208,6 +208,9 @@ export type CloudV2Meta = {
   size?: CloudV2Size;
   /// The command that opens the machine's shell in a terminal (`cmux-cloud-v2 term --session ID`).
   terminal?: string;
+  /// The same terminal as a program and its arguments: an App that knows it runs it as the tab's own program, so
+  /// nothing is typed into a shell (no launch line on the screen or as the tab's name).
+  terminalArgv?: string[];
   /// The Cloud browser's route: the proxy on this computer that reaches the machine's localhost
   /// (cloud-ts/apps/cmux-bridge/src/browser.ts), once the thread has a machine.
   browser?: CloudV2Browser;
@@ -298,6 +301,8 @@ export type CloudV2Browser = {
   port: number;
   username: string;
   password: string;
+  /** The proxy carries every host of the tab to the machine (the Cloud's browser), not only its localhost. */
+  egress?: true;
 };
 
 function browserRoute(value: unknown): CloudV2Browser | undefined {
@@ -307,7 +312,14 @@ function browserRoute(value: unknown): CloudV2Browser | undefined {
   if (typeof machine !== "string" || !machine || typeof username !== "string" || !username) return undefined;
   if (typeof password !== "string" || password.length < 32) return undefined;
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return undefined;
-  return { machine, host: "127.0.0.1", port, username, password };
+  return {
+    machine,
+    host: "127.0.0.1",
+    port,
+    username,
+    password,
+    ...(route.egress === true ? { egress: true as const } : {}),
+  };
 }
 
 function refusalOf(value: unknown): CloudV2Refusal | undefined {
@@ -341,6 +353,9 @@ export function cloudV2Meta(meta: unknown): CloudV2Meta | undefined {
     const value = from[key];
     if (typeof value === "string" && value) out[key] = value;
   }
+  const argv = from.terminalArgv;
+  if (Array.isArray(argv) && argv.length > 0 && argv.length <= 64 && argv.every((arg) => typeof arg === "string"))
+    out.terminalArgv = argv as string[];
   const browser = browserRoute(from.browser);
   if (browser) out.browser = browser;
   const size = machineSize(from.size);
@@ -632,28 +647,46 @@ export function cloudV2Terminal(summary: { harness?: string; cloudV2?: CloudV2Me
 
 /// A v2 chat's machine shell, as `tab.open`'s params: a terminal on the chat's right that runs the bridge's command
 /// (`cloudV2Terminal`) and names its machine, so the tab wears the cloud as a Cloud machine's terminal does
-/// (AgentPaneOpenTab `cloudTerminal`). The local shell clears its login lines and becomes the command (`exec`): the
-/// screen shows only the machine's prompt, and leaving the machine's shell ends the tab. Undefined for any other chat
-/// and for a v2 chat whose machine has no shell to open yet.
+/// (AgentPaneOpenTab `cloudTerminal`). With the bridge's `terminalArgv` the App starts the tab on that program: no
+/// shell of this computer runs first, so no launch line shows, the tab is named after the machine, and it ends with
+/// the machine's shell. `text` is the same for an App that knows no `argv` (it types it: the local shell clears its
+/// login lines and becomes the command). Undefined for any other chat and for a v2 chat whose machine has no shell
+/// to open yet.
+///
+/// `command`: what the person typed to run there (a New Tab page's Run in Terminal). The bridge types it into the
+/// machine's shell once it answers (`term --run`), and the shell stays.
 export function cloudV2TerminalOpen(
   summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
   machineName: string,
+  command?: string,
 ):
   | {
       kind: "terminal";
       text: string;
       run: true;
-      machine: { id: string; name: string };
+      machine: { id: string; name: string; argv?: string[] };
     }
   | undefined {
-  const command = cloudV2Terminal(summary);
-  if (!command) return undefined;
+  const terminal = cloudV2Terminal(summary);
+  if (!terminal) return undefined;
+  const typed = command?.trim();
+  const run = typed ? ["--run", typed] : [];
+  const argv = summary?.cloudV2?.terminalArgv;
   return {
     kind: "terminal",
-    text: `clear; exec ${command}`,
+    text: `clear; exec ${terminal}${typed ? ` --run ${shellQuote(typed)}` : ""}`,
     run: true,
-    machine: { id: summary?.cloudV2?.machineId || "cloud", name: machineName },
+    machine: {
+      id: summary?.cloudV2?.machineId || "cloud",
+      name: machineName,
+      ...(argv?.length ? { argv: [...argv, ...run] } : {}),
+    },
   };
+}
+
+/// One word for a POSIX shell, whatever it holds.
+function shellQuote(word: string): string {
+  return `'${word.replaceAll("'", `'\\''`)}'`;
 }
 
 /// A v2 chat's Cloud browser, as `tab.open`'s params: a browser tab beside the chat whose localhost is the chat's
@@ -689,6 +722,7 @@ export function cloudV2BrowserOpen(
         port: route.port,
         username: route.username,
         password: route.password,
+        ...(route.egress ? { egress: true } : {}),
       },
     },
   };
@@ -749,15 +783,17 @@ export const CLOUD_V2_TOOL_COMMANDS = {
   browser: "cloudBrowser",
 } as const;
 
-/// The App's `cloudTool:terminal|<session>` or `cloudTool:browser|<session>|<url>`: the tool, the chat it is for and
-/// a browser's web address. Undefined for any other command and for a malformed one.
+/// The App's `cloudTool:terminal|<session>[|<command>]` or `cloudTool:browser|<session>[|<url>]`: the tool, the chat
+/// it is for, and a browser's web address or the command a terminal runs first (a New Tab page's Run in Terminal;
+/// it may hold `|`, and is the rest of the text). Undefined for any other command and for a malformed one.
 export function cloudV2ToolCommand(
   name: string,
-): { tool: "terminal" | "browser"; sessionId: string; url?: string } | undefined {
+): { tool: "terminal" | "browser"; sessionId: string; url?: string; run?: string } | undefined {
   const prefix = "cloudTool:";
   if (!name.startsWith(prefix)) return undefined;
   const [tool, sessionId, ...rest] = name.slice(prefix.length).split("|");
   if ((tool !== "terminal" && tool !== "browser") || !sessionId) return undefined;
   const url = rest.join("|");
-  return tool === "browser" && /^https?:\/\//i.test(url) ? { tool, sessionId, url } : { tool, sessionId };
+  if (tool === "terminal") return url.trim() ? { tool, sessionId, run: url.trim() } : { tool, sessionId };
+  return /^https?:\/\//i.test(url) ? { tool, sessionId, url } : { tool, sessionId };
 }
