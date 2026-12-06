@@ -124,9 +124,19 @@ pub async fn serve_connection_device(
     .await
 }
 
-/// The read-only gate, before any dispatcher: a refusal, or the params the
-/// request runs with.
-pub(super) fn gate(conn: &Conn, m: &str, params: Value) -> Result<Value, RpcError> {
+/// The paired-device gate, before any dispatcher: a refusal, or the params the
+/// request runs with. A phone served as the app's pane (`origin_of`) that was removed since it
+/// connected runs nothing more: removing a phone ends its access at once (T45), and the listener
+/// closes its connection as it closes any paired machine's (`server/mod.rs`). A read-only
+/// machine reads, nothing else.
+pub(super) fn gate(hub: &Hub, conn: &Conn, m: &str, params: Value) -> Result<Value, RpcError> {
+    if conn.origin == Origin::LocalApp
+        && conn.auth == ConnAuth::Device
+        && !conn.device.as_deref().is_some_and(|d| hub.pairing.paired_phone(d))
+    {
+        return Err(RpcError::new(-32003, "this phone was removed from this Mac: pair it again")
+            .with_data(json!({"reason": "device.revoked"})));
+    }
     if conn.auth != ConnAuth::ReadOnlyDevice {
         return Ok(params);
     }
