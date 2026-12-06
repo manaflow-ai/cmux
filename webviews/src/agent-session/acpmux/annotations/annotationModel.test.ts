@@ -209,6 +209,24 @@ test("a host change parses only a viewer's annotation", () => {
   expect(viewerAnnotationChange({ op: "drop", id: "file-1" })).toBeUndefined();
 });
 
+// The browser dock's Send (Lucas, 2026-12-06): every pick in one message, the last one's send
+// naming the others the host put just before.
+test("a send keeps the ids it goes with, and only strings", () => {
+  expect(viewerAnnotationChange({ op: "send", annotation: fileAnnotation, with: ["a", 3, "", "b"] })).toEqual({
+    op: "send",
+    annotation: fileAnnotation,
+    with: ["a", "b"],
+  });
+  expect(viewerAnnotationChange({ op: "send", annotation: fileAnnotation })).toEqual({
+    op: "send",
+    annotation: fileAnnotation,
+  });
+  expect(viewerAnnotationChange({ op: "put", annotation: fileAnnotation, with: ["a"] })).toEqual({
+    op: "put",
+    annotation: fileAnnotation,
+  });
+});
+
 test("the block names a file annotation's file and lines, and its parse keeps where it was made", () => {
   const block = annotationsBlock([fileAnnotation]);
   expect(block).toContain('"file":"/repo/README.md","lines":"3-4"');

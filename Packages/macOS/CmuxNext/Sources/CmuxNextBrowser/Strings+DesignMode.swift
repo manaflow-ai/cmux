@@ -87,6 +87,26 @@ public nonisolated struct BrowserDesignModeStrings: Sendable {
         String(localized: "browser.designMode.dockDone", defaultValue: "Done", bundle: .localizedModule)
     }
 
+    /// The dock's Send button: every pick goes to the chosen chat, terminal or Chief.
+    public var dockSend: String {
+        String(localized: "browser.designMode.dockSend", defaultValue: "Send", bundle: .localizedModule)
+    }
+
+    /// The tooltip of the caret beside Send, and its menu's heading ("Send to Claude" in Send's tooltip).
+    public var dockSendTo: String {
+        String(localized: "browser.designMode.dockSendTo", defaultValue: "Send to", bundle: .localizedModule)
+    }
+
+    /// The dock's drag handle.
+    public var dockMove: String {
+        String(localized: "browser.designMode.dockMove", defaultValue: "Move", bundle: .localizedModule)
+    }
+
+    /// The browser's notice when the chosen target could not take the picks.
+    public var sendTargetFailed: String {
+        String(localized: "browser.designMode.sendTargetFailed", defaultValue: "Could not send the annotations there.", bundle: .localizedModule)
+    }
+
     /// The right-click menu's row that opens the element's comment bubble.
     public var menuComment: String {
         String(localized: "browser.designMode.menuComment", defaultValue: "Comment", bundle: .localizedModule)

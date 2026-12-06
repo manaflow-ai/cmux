@@ -35,7 +35,8 @@ public nonisolated struct BrowserDesignModeScript: Sendable {
                      "saveButton": words.commentSaveButton, "select": words.modeSelect, "region": words.modeRegion,
                      "draw": words.modeDraw, "erase": words.modeErase, "done": words.dockDone, "comment": words.menuComment,
                      "copy": words.menuCopy, "copyHTML": words.menuCopyHTML, "copySelector": words.menuCopySelector,
-                     "selectParent": words.menuSelectParent, "copied": words.copied]
+                     "selectParent": words.menuSelectParent, "copied": words.copied, "sendButton": words.dockSend,
+                     "sendTo": words.dockSendTo, "move": words.dockMove]
         let configure = (try? JSONSerialization.data(withJSONObject: table, options: [.sortedKeys]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         return (chromium ? Self.chromiumPrelude : "") + "\n" + (try runtime())

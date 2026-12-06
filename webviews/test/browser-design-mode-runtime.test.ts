@@ -367,7 +367,8 @@ test("↑ outlines the parent and ↓ comes back; a click then picks the walked-
 });
 
 test("the dock: V, R, D and E pick the mode, its buttons too, it counts the chat's picks, and Done leaves", () => {
-  expect(dock().querySelectorAll("button").length).toBe(5);
+  // The handle, the four modes, Send and its caret, Done.
+  expect(dock().querySelectorAll("button").length).toBe(8);
   expect(pressedMode()).toBe(0);
   pageKey("r");
   expect(pressedMode()).toBe(1);
@@ -385,7 +386,7 @@ test("the dock: V, R, D and E pick the mode, its buttons too, it counts the chat
   expect(pressedMode()).toBe(0);
   // A click on the dock is the dock's (its rect holds the pointer).
   layout(dock(), rect(0, 0, 400, 400));
-  const region = dock().querySelectorAll("button")[1]!;
+  const region = dock().querySelectorAll("button[aria-pressed]")[1]!;
   region.dispatchEvent(
     new dom.window.MouseEvent("click", { bubbles: true, composed: true, button: 0, clientX: 10, clientY: 10 }),
   );
@@ -398,7 +399,7 @@ test("the dock: V, R, D and E pick the mode, its buttons too, it counts the chat
   key("Enter");
   expect(count()).toBe("1");
   layout(dock(), rect(0, 0, 400, 400));
-  const done = dock().querySelectorAll("button")[4]!;
+  const done = Array.from(dock().querySelectorAll("button")).at(-1)!;
   done.dispatchEvent(
     new dom.window.MouseEvent("click", { bubbles: true, composed: true, button: 0, clientX: 10, clientY: 10 }),
   );
@@ -636,4 +637,95 @@ test("the page world's probe names the element's React components, bounded", () 
   expect(selection.react_components?.[2]?.length).toBe(160);
   expect(selection.source_location).toMatchObject({ file: "src/PlanCard.tsx", line: 12 });
   expect(doc().querySelector("p")!.hasAttribute("data-cmux-annotate")).toBe(false);
+});
+
+// Send (Lucas, 2026-12-06: "a send button, which is Cmd Enter as a shortcut to send, and ... a caret
+// which allows us to decide where to send it to (which pane)"). Picks wait on the page; Send asks the
+// app to deliver them all to one target, and they leave only when the app says they went.
+type SendApi = Api & { setSendTargets(value: unknown): number; sendFinished(ok: boolean): Snapshot };
+const sendApi = () => api as unknown as SendApi;
+const targets = {
+  targets: [
+    { id: "chat:a", kind: "chat", name: "fix region scroll" },
+    { id: "terminal:b", kind: "terminal", name: "zsh", detail: "Terminal" },
+    { id: "chief", kind: "chief", name: "Chief" },
+  ],
+  default: "chat:a",
+};
+const sendButton = () => dock().querySelector(".send") as HTMLButtonElement;
+const caretButton = () => dock().querySelector(".caret") as HTMLButtonElement;
+const targetMenu = () => root().querySelector(".targets") as HTMLElement;
+const sends = () =>
+  posted.filter((message) => message.type === "send_all") as unknown as Array<{ target: string | null }>;
+/** A click on cmux's own controls: the dock's and the menu's rects hold the pointer while it lands. */
+function press(button: HTMLElement) {
+  layout(dock(), rect(0, 0, 400, 400));
+  layout(targetMenu(), rect(0, 0, 400, 400));
+  button.dispatchEvent(
+    new dom.window.MouseEvent("click", { bubbles: true, composed: true, button: 0, clientX: 10, clientY: 10 }),
+  );
+  layout(dock(), rect(0, 0, 0, 0));
+  layout(targetMenu(), rect(0, 0, 0, 0));
+}
+
+test("Send asks for the default target with every pick; the picks stay until the app says they went", () => {
+  sendApi().setSendTargets(targets);
+  expect(sendButton().getAttribute("aria-label")).toBe("Send to fix region scroll");
+  // Nothing to send: Send does nothing.
+  press(sendButton());
+  expect(sends()).toEqual([]);
+  click("h1");
+  type("Bigger");
+  key("Enter");
+  click("p.lede");
+  key("Enter");
+  press(sendButton());
+  expect(sends()).toEqual([expect.objectContaining({ target: "chat:a" })]);
+  expect(api.snapshot().selections.length).toBe(2);
+  sendApi().sendFinished(false);
+  expect(api.snapshot().selections.length).toBe(2);
+  sendApi().sendFinished(true);
+  expect(api.snapshot().selections.length).toBe(0);
+  expect(count()).toBe("0");
+});
+
+test("a page's own Command-Return never sends: only a real key or the button does", () => {
+  sendApi().setSendTargets(targets);
+  click("h1");
+  type("Bigger");
+  key("Enter", { metaKey: true });
+  // The key event is the test's (untrusted): it keeps the comment, as Return does, and sends nothing.
+  expect(api.snapshot().selections.map((selection) => selection.comment)).toEqual(["Bigger"]);
+  pageKey("Enter", { metaKey: true });
+  expect(sends()).toEqual([]);
+  press(sendButton());
+  expect(sends().length).toBe(1);
+});
+
+test("the caret's menu lists the targets by name, checks the current one at the right, and the pick sticks", () => {
+  sendApi().setSendTargets(targets);
+  press(caretButton());
+  expect(posted.some((message) => message.type === "send_targets_requested")).toBe(true);
+  const rows = Array.from(targetMenu().querySelectorAll("button"));
+  expect(rows.map((row) => row.querySelector(".name")!.textContent)).toEqual(["fix region scroll", "zsh", "Chief"]);
+  // Lucas, 2026-12-06: icon, name, then the check; no subtitle or number on the right.
+  expect(Array.from(rows[0]!.children).map((part) => part.className)).toEqual(["ico", "name", "check"]);
+  expect(rows[0]!.querySelector(".check svg")).not.toBeNull();
+  expect(rows[1]!.querySelector(".check svg")).toBeNull();
+  expect(rows[0]!.getAttribute("aria-checked")).toBe("true");
+  // Chief is set apart by a line.
+  expect(targetMenu().querySelectorAll("hr").length).toBe(1);
+  // A page's own keys pick nothing; a click on a row does.
+  pageKey("2");
+  expect(targetMenu().style.display).toBe("block");
+  press(rows[1]!);
+  expect(targetMenu().style.display).toBe("none");
+  expect(sendButton().getAttribute("aria-label")).toBe("Send to zsh");
+  click("h1");
+  key("Enter");
+  press(sendButton());
+  expect(sends().at(-1)).toEqual(expect.objectContaining({ target: "terminal:b" }));
+  // A list without it falls back to the default.
+  sendApi().setSendTargets({ ...targets, targets: [targets.targets[0], targets.targets[2]] });
+  expect(sendButton().getAttribute("aria-label")).toBe("Send to fix region scroll");
 });

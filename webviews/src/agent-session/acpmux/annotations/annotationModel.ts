@@ -270,20 +270,26 @@ export function restoreAnnotations(session: string, restored: readonly ResponseA
 // ---- Annotations made in a viewer -------------------------------------------------------------
 
 /** A viewer's change to one of its annotations (the host's `annotations` event): `put` adds it or
- *  replaces it by id, `remove` drops it, `send` sends it alone at once (⌘Return in the viewer). */
+ *  replaces it by id, `remove` drops it, `send` sends it at once (⌘Return in the viewer), alone or
+ *  with the draft's annotations `with` names (the browser dock's Send: every pick in one message). */
 export type ViewerAnnotationChange =
   | { op: "put"; annotation: ResponseAnnotation }
   | { op: "remove"; id: string }
-  | { op: "send"; annotation: ResponseAnnotation };
+  | { op: "send"; annotation: ResponseAnnotation; with?: readonly string[] };
 
 /** The change a host event carries, or undefined for a malformed one. */
 export function viewerAnnotationChange(value: unknown): ViewerAnnotationChange | undefined {
-  const raw = (value ?? {}) as { op?: unknown; id?: unknown; annotation?: unknown };
+  const raw = (value ?? {}) as { op?: unknown; id?: unknown; annotation?: unknown; with?: unknown };
   if (raw.op === "remove") return typeof raw.id === "string" && raw.id ? { op: "remove", id: raw.id } : undefined;
   if (raw.op !== "put" && raw.op !== "send") return undefined;
   const annotation = annotationOf(raw.annotation);
   // Only a viewer's annotation comes this way: a reply's is the transcript's own.
-  return annotation?.where ? { op: raw.op, annotation } : undefined;
+  if (!annotation?.where) return undefined;
+  if (raw.op === "put") return { op: "put", annotation };
+  const others = Array.isArray(raw.with)
+    ? raw.with.filter((id): id is string => typeof id === "string" && id !== "")
+    : [];
+  return others.length ? { op: "send", annotation, with: others } : { op: "send", annotation };
 }
 
 /** Applies a viewer's change to chat `session`'s draft. */
@@ -291,11 +297,19 @@ export function applyViewerAnnotation(session: string, change: ViewerAnnotationC
   const draft = annotationDraft(session);
   if (change.op === "remove") return removeAnnotation(session, change.id);
   if (change.op === "send") {
-    // Sent alone; the draft keeps it until the chat takes it, as the transcript's ⌘Return does.
+    // Sent at once, with the annotations `with` names; the draft keeps them until the chat takes
+    // them, as the transcript's ⌘Return does.
     applyViewerAnnotation(session, { op: "put", annotation: change.annotation });
     const composer = composers.get(session);
     if (!composer) return;
-    composer.send([change.annotation], () => removeAnnotation(session, change.annotation.id));
+    const named = new Set(change.with ?? []);
+    const others = annotationDraft(session).annotations.filter(
+      (item) => named.has(item.id) && item.id !== change.annotation.id,
+    );
+    const sent = [...others, change.annotation];
+    composer.send(sent, () => {
+      for (const item of sent) removeAnnotation(session, item.id);
+    });
     return;
   }
   const at = draft.annotations.findIndex((item) => item.id === change.annotation.id);

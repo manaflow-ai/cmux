@@ -36187,6 +36187,54 @@
           }
         }
       }
+    },
+    "browser.designMode.dockSend": {
+      "comment": "The browser's Annotate Page dock: sends every pick to the chosen chat, terminal or Chief.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send"
+          }
+        }
+      }
+    },
+    "browser.designMode.dockSendTo": {
+      "comment": "The caret beside Send in the Annotate Page dock, and its menu's heading.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send to"
+          }
+        }
+      }
+    },
+    "browser.designMode.dockMove": {
+      "comment": "The drag handle of the Annotate Page dock.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move"
+          }
+        }
+      }
+    },
+    "browser.designMode.sendTargetFailed": {
+      "comment": "Browser notice when the chosen Send target could not take the picks.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not send the annotations there."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
