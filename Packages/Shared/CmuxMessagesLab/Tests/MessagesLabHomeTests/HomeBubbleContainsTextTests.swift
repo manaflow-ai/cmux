@@ -90,10 +90,13 @@ import UniformTypeIdentifiers
 
     static func capture(_ rig: HomeChatRig, name: String) { capture(rig.view, name: name) }
 
-    static func capture(_ view: NSView, name: String, background: CGColor? = nil) {
+    static func capture(_ view: NSView, name: String) {
         guard let layer = view.layer else { return }
+        capture(layer, size: view.bounds.size, name: name)
+    }
+
+    static func capture(_ layer: CALayer, size: CGSize, name: String, background: CGColor? = nil) {
         let scale: CGFloat = 2
-        let size = view.bounds.size
         guard let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return }
@@ -506,7 +509,7 @@ import UniformTypeIdentifiers
             cell.configure(mine)
             RowCell.synchronousBitmaps = false
             CATransaction.flush()
-            Self.capture(cell, name: "cell-\(name)-\(tag)", background: Fixture.background.cgColor)
+            Self.capture(cell.layer, size: cell.layer.bounds.size, name: "cell-\(name)-\(tag)", background: Fixture.background.cgColor)
             #expect(Self.fillRect(cell) != nil)
         }
     }
