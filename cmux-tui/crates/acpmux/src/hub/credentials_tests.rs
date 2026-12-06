@@ -218,6 +218,42 @@ async fn automatic_restart_refresh_is_redelivered_after_daemon_handoff() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resend_of_the_adopted_agents_own_credential_is_delivered_while_it_works() {
+    // A machine whose acpmux restarted and adopted a working agent; the machine
+    // paused in memory and resumed, and the Mac resent the same credential. The agent already
+    // carries it (its host said so), so the resend is delivered, not credentials.pending.
+    let hub = hub();
+    let session = hub
+        .new_session(NewRequest {
+            cwd: Some(std::env::temp_dir()),
+            credential: Some(credential(FIRST)),
+            ..NewRequest::default()
+        })
+        .await
+        .unwrap();
+    let before = hub.child_for(&session).await.unwrap().generation;
+    let carried: Vec<_> = launched(&session).into_iter().collect();
+    let carried = crate::agent_credentials::launched_with(&carried);
+    *session.work_below_since.lock().unwrap() = 1;
+    *session.credential.lock().unwrap() = None;
+    *session.launch_env.lock().unwrap() = None;
+    assert!(hub.hold_launch_credential(&session, &carried));
+    let same = hub.update_credential(&session.id, credential(FIRST), false).await.unwrap();
+    assert_eq!(same["restart"], "none");
+    assert_eq!(
+        hub.child_for(&session).await.unwrap().generation,
+        before,
+        "the working agent stays"
+    );
+    assert_ne!(hub.session_summary(&session)["credentialOnlyHere"], true);
+    // Another credential still waits for a quiet agent.
+    let other = hub.update_credential(&session.id, credential(SECOND), false).await.unwrap_err();
+    assert_eq!(other.data.unwrap()["reason"], "credentials.pending");
+    *session.work_below_since.lock().unwrap() = 0;
+    hub.shutdown_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_credential_refresh_restarts_immediately() {
     let hub = hub();
     let req = NewRequest {
