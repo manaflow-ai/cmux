@@ -1072,6 +1072,23 @@ export function projectionChanged(id: unknown): void {
 }
 
 /** Show the projected folder `b.id` as the session's folder; the path is the session's cwd. */
+
+/**
+ * Git's settings on a machine that shows a projected folder (`git config --system`, so every repository in it).
+ * - `core.checkStat` / `core.trustctime`: the index was written on the person's computer; only size and modified
+ *   time carry over, and with these git compares those and reads no file.
+ * - `core.untrackedCache false`: the cache trusts a directory's modified time to say nothing was added, and a
+ *   projected directory's does not move when the person's computer adds a file, so `git status` left out a file
+ *   made there that `ls` showed (2026-12-06; the machine image turns the cache on).
+ * - `gc.auto` / `maintenance.auto`: no repack after a commit.
+ */
+export const PROJECTED_GIT_CONFIG: readonly (readonly [string, string])[] = [
+  ["core.checkStat", "minimal"],
+  ["core.trustctime", "false"],
+  ["core.untrackedCache", "false"],
+  ["gc.auto", "0"],
+  ["maintenance.auto", "false"],
+];
 export async function projectFolder(b: MachineFolderProjectRequest, api: MachineApi, fetcher: Fetcher = controlFetcher(b.id), o: { again?: boolean } = {}): Promise<MachineFolderRestoreResponse> {
   const t0 = performance.now();
   if (process.platform !== "linux") throw new Error("a folder this big is shown from the person's computer as it is read, which needs a Linux machine");
@@ -1113,11 +1130,8 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   // A repository in the folder has an index written on the person's computer: its inode, device, owner and
   // change-time fields can never match here, and git would read every file's bytes to compare. With these two
   // settings it compares what does carry over (size and modified time), so `git status` reads no file.
-  await root(["git", "config", "--system", "core.checkStat", "minimal"]);
-  await root(["git", "config", "--system", "core.trustctime", "false"]);
   // A commit must not set off a repack: that reads every pack, gigabytes of them, through the person's computer.
-  await root(["git", "config", "--system", "gc.auto", "0"]);
-  await root(["git", "config", "--system", "maintenance.auto", "false"]);
+  for (const [key, value] of PROJECTED_GIT_CONFIG) await root(["git", "config", "--system", key, value]);
   mounted.set(b.id, { server, tree, dest, lower, transport });
   // What it takes to show the folder again, for an agent of this machine that starts anew (`showAgain`).
   try {
