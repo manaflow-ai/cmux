@@ -47,10 +47,15 @@ public final class PerfProbes {
     private let recorders: [String: Probe]
     private let layoutCounters: Probe
     /// `perf.record`: the signpost sums and the stalls with stacks over one window.
-    private let record: PerfRecord
+    /// Internal and settable so a test gives it its own tally and log, never ``SignpostTally/shared``.
+    var record: PerfRecord
     /// The recorders a `start` reached through this gate: turning it off stops those only, never a `debug.*` bench's.
     private var started: Set<String> = []
     private let expiry = DemandTimer(owner: "perf.probes.expiry")
+    /// Settings > Privacy and Security > Record Performance Detail (`diagnostics.performanceDetail`, ``setStanding(_:)``).
+    public private(set) var isStanding = false
+    /// Follows that setting into ``setStanding(_:)`` once ``methods(following:)`` is given the Settings.
+    private var detailFollower: PerformanceDetailFollower?
     private var expiresAt: ContinuousClock.Instant?
 
     public init(watchdog: MainThreadWatchdog, frames: @escaping Probe, layoutCounters: @escaping Probe,
@@ -76,7 +81,9 @@ public final class PerfProbes {
     /// A probe this host does not build: answers `null`.
     public static func unbuilt(_: [String: JSONValue]) -> JSONValue { .null }
 
-    public func methods() -> [ControlMethod] {
+    /// `following`: the app's Settings, whose Record Performance Detail then holds the probes open (``setStanding(_:)``).
+    public func methods(following settings: SettingsController? = nil) -> [ControlMethod] {
+        if let settings, detailFollower == nil { detailFollower = PerformanceDetailFollower(settings: settings, probes: self) }
         var methods: [ControlMethod] = [.mainActor(Self.enableMethod) { [self] call in .value(try enable(call.params)) }]
         for name in Self.gatedMethods {
             if name == "perf.hangs" {
@@ -109,19 +116,40 @@ public final class PerfProbes {
         return status
     }
 
+    /// `standing`: the person's setting holds the probes open (``setStanding(_:)``), so `expires_in_s` is 0 and an off
+    /// leaves them on.
     public var status: JSONValue {
-        let left = gate.isEnabled ? expiresAt.map { max(0, Double(($0 - .now).components.seconds)) } ?? 0 : 0
-        return ["enabled": .bool(gate.isEnabled), "expires_in_s": .number(left)]
+        let left = gate.isEnabled && !isStanding ? expiresAt.map { max(0, Double(($0 - .now).components.seconds)) } ?? 0 : 0
+        return ["enabled": .bool(gate.isEnabled), "expires_in_s": .number(left), "standing": .bool(isStanding)]
     }
 
-    /// Off: the gate closes and every recording a `start` began through it stops now.
+    /// The person's Record Performance Detail setting (`diagnostics.performanceDetail`). On: the probes open with no
+    /// expiry and `perf.record` keeps a window open from now (a `--record` run takes it over and a new one opens at
+    /// its end), so `cmux app perf doctor` reads the passes and the stall stacks since then. The cost while on is
+    /// ``SignpostTally``'s clock read per interval begin and one lock per end; nothing is written or sent. Off: what
+    /// the setting opened closes, unless a script's `perf.probes.enable` still holds them (until its `ttl_s`).
+    public func setStanding(_ on: Bool) {
+        guard on != isStanding else { return }
+        isStanding = on
+        if on {
+            gate.set(true)
+            record.setStanding(true)
+        } else {
+            record.setStanding(false)
+            if expiresAt == nil { disable() }
+        }
+    }
+
+    /// Off: the gate closes and every recording a `start` began through it stops now. While the setting holds them
+    /// (``isStanding``), the gate and its `perf.record` window stay; the recorders a script started still stop.
     public func disable() {
-        gate.set(false)
         expiry.cancel()
         expiresAt = nil
-        record.stop()
         for name in started.sorted() { _ = recorders[name]?(["action": "stop"]) }
         started.removeAll()
+        guard !isStanding else { return }
+        gate.set(false)
+        record.stop()
     }
 
     /// A gated method other than `perf.hangs`: refused while off, else its probe's answer. The router answers
