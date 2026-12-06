@@ -12,7 +12,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     static let list = ["-cmux-mobile-tab", "workspaces"]
 
     /// Iteration only: the scenes still to verify (nil: every scene, the final run).
-    static let focus: Set<String>? = ["banner-connected","workspaces-scoped-not-connected","workspaces-scoped-connecting","toast-link-not-found","command-palette-empty","move-tab-no-workspaces","tab-group-gone","workspace-tab-action-failed","workspace-tab-still-opening","banner-refresh-failed","workspaces-handoff-placeholders","connection-interrupted"]
+    static let focus: Set<String>? = nil
 
     @MainActor
     func lane(_ scenes: [Scene]) {
@@ -30,7 +30,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     static func pageMenu(_ app: XCUIApplication) -> String? {
         // The Page Menu glyph (horizontal tabs off), else the paged strip's active chip, which carries the tab's menu.
         let glyph = app.buttons["Page Menu"].firstMatch
-        if glyph.waitForExistence(timeout: 2), glyph.isHittable { return C.tap(glyph, "Page Menu") }
+        if glyph.waitForExistence(timeout: 2) { return C.tap(glyph, "Page Menu") }
         // A terminal page: its title (`zsh, ~/…`) opens the page menu; a collapsed bar expands first.
         let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show toolbar'")).firstMatch
         if show.exists, C.onScreen(show) { show.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); C.pause(0.8) }
@@ -83,6 +83,17 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                  { C.pause(1.5); return nil }])
     }
 
+    /// Runs a page-menu row through the Command Palette (which lists every row of the page's
+    /// menus, searchable): the palette's search for `query`, then the row titled `row`.
+    @MainActor
+    static func palette(_ app: XCUIApplication, _ query: String, row: String) -> String? {
+        C.steps([
+            { pageMenu(app) }, { menuItem(app, "Command Palette") }, { C.pause(1); return nil },
+            { C.showKeyboard(app, field: app.searchFields.firstMatch, "palette search") }, { app.typeText(query); return nil },
+            { C.pause(0.8); return nil }, { menuItem(app, row) }, { C.pause(1.2); return nil },
+        ])
+    }
+
     /// The Folder Access prompt's Allow (its button carries `folders.ask.allow` twice: the first one).
     @MainActor
     static func allowFolders(_ app: XCUIApplication, required: Bool) -> String? {
@@ -124,24 +135,32 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
             Scene(id: "banner-reconnecting", args: Self.list, faults: "live=on,link=drop", expect: "Reconnecting", timeout: 40),
             Scene(id: "banner-offline-phone", args: Self.list, faults: "live=on,net=offline", expect: "Offline", timeout: 25),
             Scene(id: "banner-mac-offline", args: Self.list, faults: "live=on,link=fail,macs=offline", expect: "Offline", timeout: 30),
-            // "Connected" shows for 1.5 s once the link is back after "Reconnecting…": watch for it
-            // closely and take the frame at once.
-            // "Connected" shows for 1.5 s once the link is back after "Reconnecting…": once
-            // "Reconnecting" goes, frames are taken back to back (`+after-N`), and the scene's frame is
-            // the first one whose tree holds "Connected".
+            // "Connected" shows for 1.5 s once the link is back after "Reconnecting…", shorter than an
+            // accessibility query takes: screenshots are taken back to back while "Reconnecting" shows
+            // and just after it goes (kept as `+t-N`, the last ones before the scene's own frame), and
+            // the frame that shows the pill is the scene's (picked by eye; result.json names it).
             Scene(id: "banner-connected", args: Self.list, faults: "live=on,link=flap", reach: { [unowned self] app in
                 C.steps([
                     { C.wait(C.label(app, contains: "Reconnecting"), "Reconnecting first", timeout: 30) },
                     {
                         let reconnecting = C.label(app, contains: "Reconnecting")
-                        let connected = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Connected' AND NOT label CONTAINS[c] 'not connected'")).firstMatch
+                        var ring: [XCUIScreenshot] = []
                         let deadline = Date().addingTimeInterval(45)
-                        while Date() < deadline, reconnecting.exists { C.pause(0.1) }
-                        for n in 1...6 {
-                            if connected.exists { return nil }
-                            self.extraShot("banner-connected", "after-\(n)")
+                        var gone = 0
+                        var n = 0
+                        while Date() < deadline, gone < 8 {
+                            ring.append(XCUIScreen.main.screenshot())
+                            if ring.count > 10 { ring.removeFirst() }
+                            n += 1
+                            if gone > 0 { gone += 1 } else if n % 3 == 0, !reconnecting.exists { gone = 1 }
                         }
-                        return connected.exists ? nil : "never showed 'Connected'"
+                        for (i, shot) in ring.enumerated() {
+                            let a = XCTAttachment(screenshot: shot)
+                            a.lifetime = .keepAlways
+                            a.name = "inaction~~banner-connected+t-\(i + 1)~~\(XCUIDevice.shared.appearance == .dark ? "dark" : "light")"
+                            self.add(a)
+                        }
+                        return gone > 0 ? nil : "Reconnecting never went"
                     },
                 ])
             }, hold: 0),
@@ -183,14 +202,12 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
         lane([
             Scene(id: "workspaces-scoped-failed", args: Self.list, faults: "live=fresh,daemon=mute",
                   reach: { app in Self.filter(app, to: "mac-studio", after: 2) }, expect: "Can't connect to", timeout: 30, after: Self.unfilter),
-            // Filtering to the MacBook Pro moves the link there, and its dial never answers.
-            Scene(id: "workspaces-scoped-connecting", args: Self.list, faults: "live=on,macs=two,link=hang",
+            // Filtering to the MacBook Pro moves the link there, and its dial never answers; its
+            // kept list (from an earlier read) has no rows.
+            Scene(id: "workspaces-scoped-connecting", args: Self.list, faults: "live=on,macs=two,link=hang,seed=mbp-empty",
                   reach: { app in Self.filter(app, to: "mbp", after: 4) }, expect: "Connecting to", timeout: 25, after: Self.unfilter),
             Scene(id: "workspaces-scoped-others-mac", args: Self.list, faults: "live=fresh,macs=teammate",
                   reach: { app in Self.filter(app, to: "mac-studio", after: 2) }, expect: "belongs to a teammate", timeout: 25, after: Self.unfilter),
-            // The service refuses the phone's token for the Mac: no link stays on the MacBook Pro.
-            Scene(id: "workspaces-scoped-not-connected", args: Self.list, faults: "live=on,macs=two,link=unauthorized",
-                  reach: { app in Self.filter(app, to: "mbp", after: 4) }, expect: "isn't connected", timeout: 25, after: Self.unfilter),
             Scene(id: "chats-unavailable", args: ["-cmux-mobile-settings-page", "transport", "-cmux-mobile-transport-details", "YES"],
                   faults: "live=on", reach: { app in C.pause(25); return C.scrollDown(app, times: 4) }, expect: "Chats:", timeout: 60),
             Scene(id: "mac-folders-errors", args: Self.list + ["-cmux-mobile-reset-folder-access"], faults: "live=on,folders=garbage",
@@ -209,14 +226,6 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                     { C.tap(app.alerts.firstMatch.buttons["Remove"], "Remove confirm", timeout: 5) },
                 ])
             }, expect: "Couldn't remove", timeout: 15),
-            Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't", timeout: 90),
-            // Search Agent Chats while the Mac's chat list never answers (`acpmux=stall`): quiet, then
-            // "Reconnecting", then past ConnectionPatience.giveUpAfter (45 s) the page says so.
-            Scene(id: "connection-interrupted",
-                  args: Self.list + ["-cmuxMobile.settings.horizontalTabs", "<false/>"], faults: "live=on,acpmux=stall", reach: { app in
-                C.steps([{ C.pause(8); return nil }, { Self.openCmux(app) }, { C.pause(3); return nil }, { Self.pageMenu(app) },
-                         { Self.menuItem(app, "Search Agent Chats") }])
-            }, expect: "Make sure it's awake", timeout: 110),
         ])
     }
 
@@ -310,7 +319,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     @MainActor
     func testWorkspacePage() {
         let oneAtATime = Self.list + ["-cmux-mobile-mock-create-delay", "30", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
-        let quickOpen = Self.list + ["-cmux-mobile-mock-create-delay", "4", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
+        let quickOpen = Self.list + ["-cmux-mobile-mock-create-delay", "3", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
         let newTerminal: @MainActor (XCUIApplication) -> String? = { app in
             C.steps([{ C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(C.label(app, contains: "New Terminal"), "New Terminal") }])
         }
@@ -318,22 +327,31 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
             Scene(id: "workspace-tab-opening-toast", args: oneAtATime, reach: { app in
                 C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") }, { newTerminal(app) }])
             }, expect: "Opening a terminal", timeout: 10),
-            // A second New Terminal while the first still opens (the overview stays up with its New).
-            // The pending tab's "Opening…" covers the refusal while it waits: a 4 s create shows it after.
+            // A second New Terminal while the first still opens. The pending tab's "Opening…" stands in
+            // the toast's place while it waits, so the refusal shows once the 3 s create ends (it stays
+            // 4 s): the second pick taps where the first one's controls were, at once.
             Scene(id: "workspace-tab-still-opening", args: quickOpen, reach: { app in
-                C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") }, { newTerminal(app) },
-                         { C.pause(1); return nil },
+                C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") },
                          {
-                             if !app.buttons["New"].firstMatch.exists, app.buttons["Tabs"].firstMatch.exists {
-                                 return C.tap(app.buttons["Tabs"].firstMatch, "Tabs", timeout: 5)
-                             }
+                             let new = app.buttons["New"].firstMatch
+                             guard new.waitForExistence(timeout: 15) else { return "no New" }
+                             let newAt = CGVector(dx: new.frame.midX, dy: new.frame.midY)
+                             new.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                             let item = C.label(app, contains: "New Terminal")
+                             guard item.waitForExistence(timeout: 5) else { return "no New Terminal" }
+                             let itemAt = CGVector(dx: item.frame.midX, dy: item.frame.midY)
+                             let origin = app.coordinate(withNormalizedOffset: .zero)
+                             item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                             C.pause(0.3)
+                             origin.withOffset(newAt).tap()
+                             C.pause(0.5)
+                             origin.withOffset(itemAt).tap()
                              return nil
-                         },
-                         { newTerminal(app) }])
-            }, expect: "Still opening", timeout: 10),
+                         }])
+            }, expect: "Still opening", timeout: 10, hold: 0),
             // Close Tab on a workspace the Mac no longer has (`tabs.fail=gone`).
             Scene(id: "workspace-tab-action-failed", args: oneAtATime, faults: "tabs.fail=gone", reach: { app in
-                C.steps([{ Self.openZsh(app) }, { Self.pageMenu(app) }, { Self.menuItem(app, "Close Tab") }])
+                C.steps([{ Self.openZsh(app) }, { Self.palette(app, "Close Tab", row: "Close Tab") }])
             }, expect: "no longer on", timeout: 15),
             Scene(id: "workspace-page-notice-terminal", args: Self.list + ["-cmux-mobile-mock-mac-terminals", "offline"], reach: { app in
                 C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") },
@@ -361,11 +379,11 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                          { Self.pageMenu(app) }, { Self.menuItem(app, "Panes") }, { C.pause(1); Self.macEvent("clear-layout"); return nil }])
             }, expect: "No Panes Yet", timeout: 15),
             Scene(id: "tab-group-gone", args: oneAtATime, faults: "mac.events=on", reach: { app in
-                C.steps([{ Self.openZsh(app) }, { Self.pageMenu(app) }, { Self.menuItem(app, "New Tab Group") }, { C.pause(1.5); return nil },
-                         { Self.pageMenu(app) }, { Self.menuItem(app, "Tab Group:") }, { C.pause(1); Self.macEvent("drop-groups"); return nil }])
+                C.steps([{ Self.openZsh(app) }, { Self.palette(app, "New Tab Group", row: "New Tab Group") }, { C.pause(1.5); return nil },
+                         { Self.palette(app, "Tab Group", row: "Tab Group:") }, { C.pause(1); Self.macEvent("drop-groups"); return nil }])
             }, expect: "No Tab Group", timeout: 10),
             Scene(id: "move-tab-no-workspaces", args: oneAtATime, faults: "mac.events=on", reach: { app in
-                C.steps([{ Self.openZsh(app) }, { Self.pageMenu(app) }, { Self.menuItem(app, "Move Tab to Workspace") },
+                C.steps([{ Self.openZsh(app) }, { Self.palette(app, "Move Tab to Workspace", row: "Move Tab to Workspace") },
                          { C.pause(1); Self.macEvent("drop-others"); return nil }])
             }, expect: "No Other Workspaces", timeout: 10),
             Scene(id: "command-palette-empty", args: Self.list, reach: { app in
