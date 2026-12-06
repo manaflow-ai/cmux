@@ -1388,9 +1388,9 @@ pub async fn serve_unix(hub: Arc<Hub>, listener: UnixListener) -> Result<()> {
 }
 
 #[cfg(unix)]
-pub use unix_serve::serve_unix_with_v2;
+pub(crate) use unix_serve::serve_accepted_restored;
 #[cfg(unix)]
-pub(crate) use unix_serve::{serve_accepted, serve_accepted_restored};
+pub use unix_serve::serve_unix_with_v2;
 
 static INDEX_HTML: cmux_embed::PackedStr =
     cmux_embed::packed_str!(include_str!("../../web/index.html"));
