@@ -40,14 +40,27 @@ struct MobileSiteDataExporterTests {
             })
     }
 
-    @Test func privateProfilesNeverReadTheStore() async throws {
-        for (incognito, agents) in [(true, false), (false, true)] {
+    @Test func incognitoNeverReadsTheStore() async throws {
+        for agents in [false, true] {
             var read = false
-            let exporter = try makeExporter(page: page(), incognito: incognito, agentsProfile: agents,
+            let exporter = try makeExporter(page: page(), incognito: true, agentsProfile: agents,
                 isCurrent: { true }, readCookies: { read = true; return [] })
             await #expect(throws: MobileSiteDataExportError.privateProfile) { try await exporter.read(request) }
             #expect(!read)
         }
+    }
+
+    /// T45 (Aziz, 2026-12-06: "everything should be allowed by default"): a tab in the Agents profile opens on the
+    /// phone with its cookies and site storage like any other tab; it used to be refused as a private profile.
+    @Test func theAgentsProfileExportsLikeAnyOther() async throws {
+        let cookie = BrowserCookie(name: "session", value: "s1", domain: ".example.com", path: "/", expires: nil, secure: true, httpOnly: true)
+        let exporter = try makeExporter(page: page(), incognito: false, agentsProfile: true,
+            isCurrent: { true }, readCookies: { [cookie] })
+        let result = try await exporter.read(request)
+        #expect(result.agentsProfile)
+        #expect(!result.incognito)
+        #expect(result.cookies.map(\.value) == ["s1"])
+        #expect(result.localStorage.first?.items == [["theme", "dark"]])
     }
 
     @Test func sameURLReloadDuringCookieReadDiscardsTheExport() async throws {

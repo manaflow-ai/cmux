@@ -595,6 +595,7 @@ jobs:
   # base-branch scripts, no pull request code, plain ids (gallery_select.py).
   # Then the `cmux/visual-baseline` status from the measure job's numbers and the PR body.
   comment:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [capture, measure]
     # Not on a cancelled run: a newer push cancelled it, and its mark-stale
     # line must stand until the newer capture lands.
