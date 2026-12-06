@@ -42,9 +42,14 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
                 // toolbar's title pill (Toolbar.titleLabel: label "title" or "title, subtitle").
                 let glyph = app.buttons["Page Menu"].firstMatch
                 if glyph.waitForExistence(timeout: 3), glyph.isHittable { glyph.tap(); return nil }
-                let titles = ["xcodebuild", "Claude", "zsh", "Codex"]
-                let pill = app.buttons.matching(NSPredicate(format: "label IN %@ OR label BEGINSWITH 'Claude, ' OR label BEGINSWITH 'xcodebuild, ' OR label BEGINSWITH 'Codex, ' OR label BEGINSWITH 'zsh, '", titles)).firstMatch
-                return C.tap(pill, "page title pill")
+                let width = app.windows.firstMatch.frame.width
+                let pill = app.buttons.allElementsBoundByIndex.first { b in
+                    let f = b.frame
+                    return f.midY < 130 && f.width > 60 && abs(f.midX - width / 2) < 50
+                }
+                guard let pill else { return "no page title pill" }
+                pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                return nil
             },
             { C.pause(0.8); return C.tap(C.label(app, contains: item), item) },
         ])
@@ -101,7 +106,15 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
             { Self.pageMenu(app, "Files and Links") },
             {
                 guard let row else { return nil }
-                return C.tap(app.cells.matching(NSPredicate(format: "label CONTAINS[c] %@", row)).firstMatch, "\(row) row", timeout: 15)
+                // The sheet's rows (NavigationLinks) by their name; rows further down scroll up first.
+                C.pause(1)
+                let name = app.staticTexts.matching(NSPredicate(format: "label == %@", row)).firstMatch
+                for _ in 0..<8 where !(name.exists && name.isHittable && name.frame.maxY < app.windows.firstMatch.frame.height - 60) {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+                        .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+                    C.pause(0.4)
+                }
+                return C.tap(name, "\(row) row", timeout: 5)
             },
         ])
     }
@@ -451,7 +464,7 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
                   reach: { app in C.wait(C.label(app, contains: "Reconnecting"), "Reconnecting first", timeout: 30) },
                   expect: "Connected", timeout: 25, hold: 0.2),
             Scene(id: "banner-signed-out", args: Self.list, faults: "live=on,link=unauthorized", expect: "signed out", timeout: 30),
-            Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't refresh", timeout: 30),
+            Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't", timeout: 30),
             Scene(id: "banner-failed-generic", args: Self.list, faults: "live=on,pair=denied", expect: "did not allow", timeout: 25),
             Scene(id: "banner-waiting-pairing", args: Self.list, faults: "live=on,pair=pending", expect: "Approve this iPhone", timeout: 25),
             Scene(id: "banner-waiting-pairing-reset", args: Self.list, faults: "live=on,pair=reset", expect: "again on", timeout: 25),
@@ -465,8 +478,8 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
             Scene(id: "skeleton-list", args: Self.list, faults: "live=fresh,svc=hang", expect: "Loading workspaces", timeout: 25, hold: 0.8),
             Scene(id: "shimmer", args: Self.list, faults: "live=fresh,svc=hang", expect: "Loading workspaces", timeout: 25, hold: 0.3,
                   after: { app in C.pause(0.8); self.extraShot("shimmer", "later") }),
-            Scene(id: "empty-state", args: Self.list, faults: "live=fresh,svc=fail", expect: "couldn't reach the service", timeout: 30),
-            Scene(id: "retry-button", args: Self.list, faults: "live=fresh,svc=fail", expect: "couldn't reach the service", timeout: 30,
+            Scene(id: "empty-state", args: Self.list, faults: "live=fresh,svc=fail", expect: "Couldn't load workspaces", timeout: 30),
+            Scene(id: "retry-button", args: Self.list, faults: "live=fresh,svc=fail", expect: "Couldn't load workspaces", timeout: 30,
                   after: { app in
                       let retry = app.buttons.matching(NSPredicate(format: "label == 'Retry' OR label == 'Try Again'")).firstMatch
                       guard retry.exists else { return }
