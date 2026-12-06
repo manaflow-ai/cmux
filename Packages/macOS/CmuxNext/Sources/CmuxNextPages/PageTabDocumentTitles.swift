@@ -71,7 +71,8 @@ public final class PageTabDocumentTitles {
 }
 
 /// The text rules behind ``PageTabDocumentTitles``.
-public nonisolated enum DocumentTitleRule {
+public nonisolated struct DocumentTitleRule {
+    public nonisolated init() {}
     /// How much of a file is read for its title.
     public static let headLimit = 16 * 1024
     /// The longest title kept (the strip truncates sooner; the hover card shows the path).
