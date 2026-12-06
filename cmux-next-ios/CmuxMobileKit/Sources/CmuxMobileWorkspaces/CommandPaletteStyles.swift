@@ -95,7 +95,9 @@ struct PaletteStyleHost: ViewModifier {
     let source: WorkspaceTabsSource
     @AppStorage(PaletteStyle.key) private var styleName = DevSwitch.paletteStyle.defaultValue
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        #if DEBUG
         let style = PaletteStyle.named(styleName)
         content
             .overlay {
@@ -116,6 +118,11 @@ struct PaletteStyleHost: ViewModifier {
             .onChange(of: style, initial: true) { _, style in offerComposerButton(style) }
             .onAppear { offerComposerButton(style) }
             .onDisappear { CommandPaletteEntry.shared.withdraw(source) }
+        #else
+        // Release draws only today's sheet (`PaletteStyle.named` is `.sheet` there): no overlay, no
+        // two-finger recognizer on the window, no ⌘ button in the composer.
+        content
+        #endif
     }
 
     @ViewBuilder private func overlay(_ style: PaletteStyle, _ scope: PaletteScope) -> some View {
