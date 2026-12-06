@@ -95,7 +95,8 @@ async fn a_two_hour_clock_jump_past_the_tickets_expiry_registers_again_exactly_o
                             std::future::pending::<()>().await;
                         }
                         if let Message::Text(text) = message
-                            && let Ok(RelayControl::Ping { nonce }) = serde_json::from_str(&text)
+                            && let Ok(RelayControl::Ping { nonce, .. }) =
+                                serde_json::from_str(&text)
                         {
                             send_test_control(&mut socket, &RelayControl::Pong { nonce }).await;
                         }
@@ -190,4 +191,68 @@ async fn a_stalled_mint_is_credential_unavailable_after_its_bound() {
         "{unavailable:?}"
     );
     registration.shutdown().await;
+}
+
+/// Just before a VM pauses (`_acpmux/watchdog_hold`), the registration sends one Ping that says
+/// so, waits for its Pong, then sends nothing: a Ping or Pong after the freeze resumes the VM.
+/// Before, it kept probing every second (young) or 10 s (the 30 s lease's heartbeat).
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_told_its_vm_pauses_pings_once_then_goes_quiet() {
+    use crate::identity::AuthDatabase;
+    use crate::session::SessionLimits;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (pings, mut heard) = mpsc::unbounded_channel::<bool>();
+    let relay = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (mut socket, _) = accept_with_authorization(stream).await;
+        let RelayControl::Register { .. } = receive_test_control(&mut socket).await else {
+            panic!("the daemon's first control was not a Register");
+        };
+        send_test_control(&mut socket, &RelayControl::Registered { lease_seconds: 30 }).await;
+        while let Some(Ok(message)) = socket.next().await {
+            if let Message::Text(text) = message
+                && let Ok(RelayControl::Ping { nonce, pausing }) = serde_json::from_str(&text)
+            {
+                let _ = pings.send(pausing);
+                send_test_control(&mut socket, &RelayControl::Pong { nonce }).await;
+            }
+        }
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let auth = AuthDatabase::load_or_create(directory.path(), "relay-pausing", true).unwrap();
+    let (daemon, _clients) = RemoteDaemon::new(auth, SessionLimits::default());
+    let credentials = RelayCredentialSource::callback(|| async {
+        Ok::<_, ()>(signed_ticket(unix_wall(), 3_600))
+    });
+    let _registration =
+        register_relay_daemon_with_credentials(daemon, test_daemon_config(address), credentials)
+            .await
+            .unwrap();
+
+    assert!(announce_registrations_pausing(Duration::from_secs(2)).await >= 1);
+    // Young heartbeats may come before it; the pausing Ping is answered, then nothing.
+    loop {
+        let pausing = tokio::time::timeout(Duration::from_secs(1), heard.recv())
+            .await
+            .expect("the pausing Ping was heard")
+            .unwrap();
+        if pausing {
+            break;
+        }
+    }
+    let after = tokio::time::timeout(Duration::from_secs(4), heard.recv()).await;
+    assert!(after.is_err(), "the registration pinged after it was told its VM pauses: {after:?}");
+    relay.abort();
+}
+
+/// The daemon config these tests register with.
+fn test_daemon_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
+    RelayDaemonConfig {
+        endpoint: Url::parse(&format!("relay+ws://{address}")).unwrap(),
+        slot: "clock-jump-slot".into(),
+        ticket: String::new(),
+        ..tests::standby_config(address)
+    }
 }
