@@ -32,7 +32,7 @@ import { MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetention, InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
 import { PLAN_PRICING } from "@cloud-ts/protocol/ext/pricing";
 import type { AccountUsage, CreditBalance, LimitDetails, PricedPlanId, UsageBar } from "@cloud-ts/protocol/ext/pricing";
-import { CREDIT_PACKS, PRICING_VERSION } from "@cloud-ts/protocol/ext/pricing";
+import { CREDIT_PACKS, PRICING_VERSION, packCredits } from "@cloud-ts/protocol/ext/pricing";
 import { INFERENCE_CONSENT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE } from "@cloud-ts/protocol/ext/model-route";
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
 import { type TierRefusal, tierRefusal } from "./model-route/tiers.ts";
@@ -1039,7 +1039,7 @@ export function modelRoute(): ModelRouteFeature {
             // the day it is).
             auto_top_up: { available: false, enabled: false, cap_usd: o?.cap_usd ?? 0, default_cap_usd: o?.default_cap_usd ?? 0, max_cap_usd: o?.max_cap_usd ?? 0, used_usd: o?.used_usd ?? 0 },
             // Buying is the billing area's: packs are offered where credits are spent.
-            packs: credits?.enabled ? [...CREDIT_PACKS] : [],
+            packs: credits?.enabled ? CREDIT_PACKS.map((p) => ({ ...p, inference_credits: packCredits("inference", p) })) : [],
             can_buy: credits?.can_buy === true,
             can_grant: !!credits?.can_grant,
           } satisfies AccountUsage);
