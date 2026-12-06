@@ -4,6 +4,8 @@
 // match a model by its name, its id or its harness name, punctuation and spaces aside. Typing searches every harness at once; a pick lands the model with the effort and the fast
 // mode the query named.
 
+import { nameForms } from "./modelRank";
+
 /// The efforts a word may name, in the order the agents list them. A catalog's own effort ids
 /// join these (`effortWords`), so a harness with other names still matches.
 const KNOWN_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
@@ -23,8 +25,12 @@ const EFFORT_ALIASES: Readonly<Record<string, string>> = {
   maximum: "max",
 };
 
-/// A word or name with only its letters and digits ("Opus 5.5" and "claude-opus-5-5" read "opus55").
-const compact = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/// A word or name with only its letters and digits ("Opus 5.5" and "claude-opus-5-5" read "opus55"), as one
+/// string: a `replace` of what is not a letter or digit joins the pieces it keeps as a chain of strings, one
+/// link a piece, which a kept search key holds as it is (cmux#74194: a router's thousands of keys held more
+/// links than letters).
+const LETTERS_AND_DIGITS = /[\p{L}\p{N}]+/gu;
+const compact = (text: string) => (text.toLowerCase().match(LETTERS_AND_DIGITS) ?? []).join("");
 
 export type ParsedQuery = {
   /// The words a model must match (name, id or harness name), lowercased.
@@ -122,9 +128,9 @@ export function harnessKeys(harnessName: string): HarnessKeys {
 }
 
 export function searchKeys(model: QueryModel, harness: HarnessKeys): SearchKeys {
-  const name = model.name.toLowerCase();
+  // The name's two forms are the ones the picker ranks it by (modelRank.ts), held once per name.
+  const { text: name, flatName } = nameForms(model.name);
   const id = model.id.toLowerCase();
-  const flatName = compact(model.name);
   const flatId = id === name ? flatName : compact(model.id);
   return {
     text: id === name ? name : `${name} ${id}`,

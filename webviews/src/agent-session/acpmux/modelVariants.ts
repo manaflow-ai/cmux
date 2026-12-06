@@ -54,18 +54,19 @@ type ProviderParts = { provider?: string; key: string; name: string; tag?: strin
 /// Parts by id and name: a search groups each harness's matches on every key, and a router's thousands
 /// of rows are the same rows each time. Bounded; past it, the next read starts over.
 const PARTS_KEPT = 50_000;
-const partsKept = new Map<string, Readonly<ProviderParts>>();
+/// Kept by id, with the name they were read with (`of`): no key string is made per model (cmux#74194: an id
+/// and name joined, for each of a router's thousands of models, held more memory than their parts).
+const partsKept = new Map<string, { of: string; parts: Readonly<ProviderParts> }>();
 
 /// Who serves a row and what model it is: `provider` (absent for a bare id), `key` (the model's id
 /// without any provider path, which rows of one model share) and the name without a provider prefix
 /// ("OpenRouter/DeepSeek V4 Pro" is "DeepSeek V4 Pro") or bracketed tag.
 export function providerOf(model: VariantModel): Readonly<ProviderParts> {
-  const id = `${model.id}\u0000${model.name}`;
-  let parts = partsKept.get(id);
-  if (parts) return parts;
-  parts = readProvider(model);
-  if (partsKept.size >= PARTS_KEPT) partsKept.clear();
-  partsKept.set(id, parts);
+  const known = partsKept.get(model.id);
+  if (known?.of === model.name) return known.parts;
+  const parts = readProvider(model);
+  if (!known && partsKept.size >= PARTS_KEPT) partsKept.clear();
+  partsKept.set(model.id, { of: model.name, parts });
   return parts;
 }
 
@@ -84,6 +85,14 @@ function readProvider(model: VariantModel): ProviderParts {
     name: bare.replace(BRACKET_TAG, ""),
     ...(tag ? { tag } : {}),
   };
+}
+
+/// The name `groupVariants` gives a group whose first row is `model`: a provider's row without the provider,
+/// else the model's name without its bracketed tag. Every group's name is one of its rows' (`groupName`), so
+/// two groups of a list share a name only if two of its rows give it.
+export function groupName(model: VariantModel): string {
+  const { provider, name } = providerOf(model);
+  return provider ? name : model.name.replace(BRACKET_TAG, "");
 }
 
 /// What `groupVariants` can join a row with: a row that names a provider joins only rows of its model

@@ -46,9 +46,11 @@ import { newestFirst, newestFirstInPlaces } from "./modelRank";
 import {
   choiceClasses,
   groupChoices,
+  groupedChoices,
   quickRow,
   quickSearchRows,
   quickSearchSections,
+  type GroupedChoices,
   type ModelChoice,
   type QuickRowReads,
 } from "./quickSearch";
@@ -92,8 +94,7 @@ function quickSections(
   usable: (choice: ModelChoice) => boolean = () => true,
   lang?: string,
 ): { shown: ModelChoice[]; more: ModelChoice[] } {
-  const { latest, older } = sectionsFor(entry, lang);
-  const all = groupChoices([...latest, ...older], model).filter(usable);
+  const all = groupedFor(entry, model, lang).groups.filter(usable);
   // The harness's lines in its order, each line's bigger version first (relevantModels.ts).
   return relevantModelSections(all, entry?.top, model);
 }
@@ -180,6 +181,26 @@ function shownSections(
 function choicesFor(entry: HarnessChoice | undefined, lang?: string): ModelChoice[] {
   const { latest, older } = sectionsFor(entry, lang);
   return [...latest, ...older];
+}
+
+/// A harness's models grouped (quickSearch.ts `groupedChoices`) once per running model and its sections: the
+/// compact menu's tab lists the groups and its search's classes read them (cmux#74194: each grouped a
+/// router's thousands of models again). A few running models kept per harness.
+const groupedKept = new WeakMap<
+  HarnessChoice,
+  Map<string, { sections: { latest: ModelChoice[]; older: ModelChoice[] }; grouped: GroupedChoices }>
+>();
+function groupedFor(entry: HarnessChoice | undefined, running: string | undefined, lang?: string): GroupedChoices {
+  if (!entry) return { groups: [], groupOf: new Map() };
+  const sections = sectionsFor(entry, lang);
+  let byRunning = groupedKept.get(entry);
+  if (!byRunning) groupedKept.set(entry, (byRunning = new Map()));
+  const kept = byRunning.get(running ?? "");
+  if (kept?.sections === sections) return kept.grouped;
+  const grouped = groupedChoices([...sections.latest, ...sections.older], running);
+  if (byRunning.size >= 4) byRunning.clear();
+  byRunning.set(running ?? "", { sections, grouped });
+  return grouped;
 }
 
 /// The rail's Starred tab (never a harness id).
@@ -742,6 +763,10 @@ export function ModelPicker(props: ModelPickerProps) {
     if (shown) refreshCloudServedRef.current?.();
   }, [shown]);
   if (modelsNeeded && !hasOpened) setHasOpened(true);
+  // The full picker's own search index waits for the full picker: the compact menu searches with its own
+  // (`quickIndex`), and a router's thousands of rows were made twice at its open (cmux#74194).
+  const [fullOpened, setFullOpened] = useState(false);
+  if (open && !fullOpened) setFullOpened(true);
   const [openHeight, setOpenHeight] = useState<number>();
   const [selectedHarness, setSelectedHarness] = useState(harness);
   const [activeHarness, setActiveHarness] = useState(0);
@@ -863,7 +888,7 @@ export function ModelPicker(props: ModelPickerProps) {
   // them, typing on filters the last matches (modelSearch.ts).
   const searchIndex = useMemo(
     () =>
-      modelsNeeded
+      fullOpened
         ? new ModelSearchIndex(
             // A harness that isn't installed lists no models, in search too (Lucas 2026-11-25).
             harnesses.filter(
@@ -873,7 +898,7 @@ export function ModelPicker(props: ModelPickerProps) {
             (entry) => entry.name,
           )
         : undefined,
-    [modelsNeeded, harnesses, missingHere, offered, lang],
+    [fullOpened, harnesses, missingHere, offered, lang],
   );
   const owners = useMemo(() => {
     const owner = new Map<ModelChoice, HarnessChoice>();
@@ -1268,7 +1293,11 @@ export function ModelPicker(props: ModelPickerProps) {
         ? new Map(
             quickSearchable.map((entry) => [
               entry,
-              choiceClasses(choicesFor(entry, lang), entry.ids.includes(harness ?? "") ? props.model : undefined),
+              choiceClasses(
+                choicesFor(entry, lang),
+                entry.ids.includes(harness ?? "") ? props.model : undefined,
+                groupedFor(entry, entry.ids.includes(harness ?? "") ? props.model : undefined, lang),
+              ),
             ]),
           )
         : undefined,

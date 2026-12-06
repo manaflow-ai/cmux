@@ -27,6 +27,12 @@ const CEILING_MS = 50;
  * every drawn row was drawn again on each key. */
 const HOVER_ROWS_MAX = 10;
 const KEY_ROWS_MAX = 30;
+/** JS heap the open menu may hold for each router model the catalog adds (x10 over x1), the catalog's own
+ * models counted. cmux#74194: each search key's letters-only name was a chain of strings (one link a
+ * piece), the same lowercase name and letters were held twice (search and rank), an id and name were
+ * joined into a cache key, each name kept its own version and word-length arrays, and the full picker's
+ * index was made for the compact menu too: 1,035 bytes a model (Blacksmith runner), 735 after. */
+const MODEL_BYTES_MAX = 800;
 
 await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async () => {
   setDefaultTimeout(280_000);
@@ -123,6 +129,31 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
     } finally {
       await open.close();
     }
+  });
+
+  test("the open menu holds a bounded JS heap for each model a router adds", async () => {
+    const heap = async (copies: number) => {
+      const open = await server!.open("model-menu", copies);
+      try {
+        const cdp = await open.page.context().newCDPSession(open.page);
+        await cdp.send("HeapProfiler.enable");
+        await cdp.send("HeapProfiler.collectGarbage");
+        const { usedSize } = (await cdp.send("Runtime.getHeapUsage")) as { usedSize: number };
+        return usedSize;
+      } finally {
+        await open.close();
+      }
+    };
+    const routers = (await import("./fixtures/lawrence-router-models.json")).default;
+    // model-menu.case.tsx lists OpenCode's and Pi's lists, and oh-my-pi lists Pi's: nine more copies each.
+    const added = 9 * (routers.opencode.length + 2 * routers.pi.length);
+    const one = await heap(1);
+    const ten = await heap(10);
+    const perModel = Math.round((ten - one) / added);
+    console.log(
+      `model-menu heap: x1 ${(one / 1e6).toFixed(2)} MB, x10 ${(ten / 1e6).toFixed(2)} MB, ${perModel} bytes for each of ${added} models added`,
+    );
+    expect(perModel, "JS heap bytes per router model").toBeLessThanOrEqual(MODEL_BYTES_MAX);
   });
 
   // Printed, not asserted: where a key spends its time (self time by function, from a CPU profile,

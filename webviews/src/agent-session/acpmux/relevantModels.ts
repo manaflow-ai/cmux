@@ -47,9 +47,8 @@ const version = (model: Model) =>
     []
   ).map(Number);
 
-function newer(a: Model, b: Model): boolean {
-  const left = version(a);
-  const right = version(b);
+/** `a` (version `left`) is newer than `b` (version `right`). */
+function newer(a: Model, left: readonly number[], b: Model, right: readonly number[]): boolean {
   for (let index = 0; index < Math.max(left.length, right.length); index++) {
     const difference = (left[index] ?? 0) - (right[index] ?? 0);
     if (difference) return difference > 0;
@@ -133,15 +132,17 @@ export function relevantModelSections<T extends Model>(
     // a gateway) would otherwise list its tab flat (https://github.com/manaflow-ai/cmux/issues/29915).
     for (const model of olderInMenu(chosen, running)) chosen.delete(model);
   } else {
-    const families = new Map<string, T>();
+    // Each model's version read once, not again for each comparison (cmux#74194: a router's thousands).
+    const families = new Map<string, { model: T; version: readonly number[] }>();
     for (const model of models) {
       if (!available(model)) continue;
       const key = familyKey(model);
       const previous = families.get(key);
-      if (!previous || newer(model, previous)) families.set(key, model);
+      const own = version(model);
+      if (!previous || newer(model, own, previous.model, previous.version)) families.set(key, { model, version: own });
     }
     // Each family's place read once, not twice per comparison.
-    const ordered = [...families].map(([key, model]) => ({ model, place: familyOrder.get(key) ?? Infinity }));
+    const ordered = [...families].map(([key, { model }]) => ({ model, place: familyOrder.get(key) ?? Infinity }));
     ordered.sort((a, b) => a.place - b.place);
     for (const { model } of ordered) chosen.add(model);
   }

@@ -30,8 +30,9 @@ const ALIAS_WORDS = new Set(["latest", "preview", "beta", "alpha", "exp", "exper
 export type VersionKey = {
   /// The line: the name's words that hold no digit, lowercased ("claude fable", "gpt sol").
   line: string;
-  /// The version's numbers ("5.10" is [5, 10]); none for a name without one.
-  version: number[];
+  /// The version's numbers ("5.10" is [5, 10]); none for a name without one. Shared by every name of
+  /// one version (`shared`): never changed.
+  version: readonly number[];
   /// The snapshot date as yyyymmdd (a month alone is day 0); 0 for none.
   date: number;
 };
@@ -43,6 +44,19 @@ const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [
 const KEYS_KEPT = 50_000;
 const keysKept = new Map<string, VersionKey>();
 
+/// What many names share, held once: a version's numbers, a line, a name's word lengths. A router's
+/// thousands of names hold a few dozen of each, and an array or string apiece was most of what the menu
+/// kept for them (cmux#74194: the page's first full collection fell on a key). Bounded with the keys.
+const sharedKept = new Map<string, readonly number[] | string>();
+function shared<T extends readonly number[] | string>(key: string, make: () => T): T {
+  let value = sharedKept.get(key) as T | undefined;
+  if (value === undefined) {
+    if (sharedKept.size >= KEYS_KEPT) sharedKept.clear();
+    sharedKept.set(key, (value = make()));
+  }
+  return value;
+}
+
 /// The line, version and date a model's name states. The part after " · " is a detail
 /// ("Opus 5.5 · 1M context"), never the version.
 export function versionKey(name: string): VersionKey {
@@ -53,14 +67,16 @@ export function versionKey(name: string): VersionKey {
   const date = dated ? Number(dated[1]) * 10_000 + Number(dated[2]) * 100 + Number(dated[3] ?? 0) : 0;
   const undated = dated ? head.slice(0, dated.index) + " " + head.slice(dated.index + dated[0].length) : head;
   const found = VERSION.exec(undated);
+  // A word with digits is the version or a size, except its letters before them: "R1" and "V3"
+  // are the lines "r" and "v", so DeepSeek R1 and DeepSeek V3 stay apart.
+  const line = words(undated)
+    .map((word) => (/\d/u.test(word) ? (/^\p{L}+(?=\d)/u.exec(word)?.[0] ?? "") : word))
+    .filter(Boolean)
+    .join(" ");
+  const version = found?.[0] ?? "";
   key = {
-    // A word with digits is the version or a size, except its letters before them: "R1" and "V3"
-    // are the lines "r" and "v", so DeepSeek R1 and DeepSeek V3 stay apart.
-    line: words(undated)
-      .map((word) => (/\d/u.test(word) ? (/^\p{L}+(?=\d)/u.exec(word)?.[0] ?? "") : word))
-      .filter(Boolean)
-      .join(" "),
-    version: found ? found[0].split(".").map(Number) : [],
+    line: shared(`l${line}`, () => line),
+    version: shared(`v${version}`, () => (version ? version.split(".").map(Number) : [])),
     date,
   };
   if (keysKept.size >= KEYS_KEPT) keysKept.clear();
@@ -128,6 +144,12 @@ function letterOrDigit(text: string, at: number): boolean {
   return /[\p{L}\p{N}]/u.test(text[at]!);
 }
 
+/// A name lowercased (`text`) and with only its letters and digits (`flatName`), as kept for its rank: what a
+/// search matches the name against too (modelQuery.ts `searchKeys`), so each is held once per name.
+export function nameForms(name: string): Readonly<{ text: string; flatName: string }> {
+  return nameParts(name);
+}
+
 /// Reads a name's rank keys (its version key and its words) into the caches: a catalog's names when it is
 /// indexed, so the first key that orders a router's thousands of matches reads them, not parses them
 /// (cmux#74194: parsing 1,350 names took most of 2.5 ms of one key).
@@ -139,16 +161,17 @@ export function readName(name: string): void {
 /// not per key. A router's thousands of names are kept, so each keeps few objects: no typed array (an array
 /// buffer each made the collector's pause longer) and no string per word, as `flatName` holds their
 /// letters (cmux#74194).
-type NameParts = { text: string; wordLengths: number[]; flatName: string; numbered: boolean };
+type NameParts = { text: string; wordLengths: readonly number[]; flatName: string; numbered: boolean };
 const partsKept = new Map<string, NameParts>();
 function nameParts(name: string): NameParts {
   let parts = partsKept.get(name);
   if (parts) return parts;
   const nameWords = words(name);
   const text = name.toLowerCase();
+  const lengths = nameWords.map((word) => word.length);
   parts = {
     text,
-    wordLengths: nameWords.map((word) => word.length),
+    wordLengths: shared(`w${lengths.join(",")}`, () => lengths),
     flatName: nameWords.join(""),
     numbered: versionKey(name).version.length > 0,
   };

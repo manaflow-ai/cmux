@@ -17,6 +17,7 @@ import {
 } from "./quickModelMenuModel";
 import {
   choiceClasses,
+  groupedChoices,
   quickSearchRows,
   quickSearchSections,
   type ModelChoice,
@@ -32,7 +33,7 @@ const routed = (ids: readonly string[], copies: number): ModelChoice[] =>
     }),
   ).flat();
 
-function catalog(copies: number) {
+function catalog(copies: number, grouped = false) {
   const harness = (id: string, name: string, ids: readonly string[]) => ({
     entry: { id, ids: [id], name, models: [], pickable: true } as HarnessChoice,
     models: routed(ids, copies),
@@ -56,7 +57,12 @@ function catalog(copies: number) {
     fastText: "Fast",
     signInNoteFor: () => undefined,
     needsSetup: () => false,
-    classes: new Map(entries.map((entry) => [entry, choiceClasses(modelsOf.get(entry)!, undefined)])),
+    classes: new Map(
+      entries.map((entry) => {
+        const models = modelsOf.get(entry)!;
+        return [entry, choiceClasses(models, undefined, grouped ? groupedChoices(models, undefined) : undefined)];
+      }),
+    ),
   };
   return { index, reads };
 }
@@ -108,6 +114,33 @@ describe("compact menu search over 11,000 models", () => {
         families.map((family) => ({ id: family, name: family, rows: all.filter((row) => row.family === family) })),
       );
       expect(twins).toEqual(all.map((row) => expected.has(row)));
+    }
+  });
+
+  // The menu's tab and its search's classes read one grouping of a harness's models (ModelPicker
+  // `groupedFor`): a list's groups are its classes' own, so the classes made from the list's groups list
+  // what classes grouped one by one list (cmux#74194: each grouped a router's thousands again).
+  test("classes made from the list's own groups list the rows, order and twins of classes grouped one by one", () => {
+    for (const query of ["o", "op", "pi", "gpt 5", "claude"]) {
+      const typed = parseQuery(query, new Set());
+      const read = (grouped: boolean) => {
+        const { index, reads } = catalog(10, grouped);
+        const list = searchModelList(
+          searchSectionGroups(quickSearchSections(index.matches(typed), typed, reads), [], undefined),
+        );
+        const rows: QuickModel[] = [];
+        const twins: boolean[] = [];
+        for (let row = 0; row < list.rowCount; row++) {
+          rows.push(list.row(row)!);
+          twins.push(list.twin(row));
+        }
+        return { count: list.count, rows, twins };
+      };
+      const one = read(false);
+      const shared = read(true);
+      expect(shared.count, query).toBe(one.count);
+      expect(shared.rows, query).toEqual(one.rows);
+      expect(shared.twins, query).toEqual(one.twins);
     }
   });
 

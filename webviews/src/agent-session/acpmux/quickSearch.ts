@@ -3,7 +3,7 @@
 // grouped into one row. Moved out of ModelPicker.tsx so its cost per key is tested on its own.
 import { matchStrength, newestFirst, readName } from "./modelRank";
 import { fitsQuery, modelEffort, settledWords, type ParsedQuery } from "./modelQuery";
-import { groupVariants, variantClass } from "./modelVariants";
+import { groupName, groupVariants, variantClass } from "./modelVariants";
 import type { SearchRow } from "./modelSearch";
 import type { HarnessChoice } from "./modelPickerModel";
 import type { QuickModel, QuickSearchSection } from "./quickModelMenuModel";
@@ -66,11 +66,23 @@ export type QuickRowReads = {
 /// Each model of a list, keyed by the group it is in: a model several providers serve is one row
 /// (groupChoices), its providers' rows all keyed by it.
 function groupsOf(models: readonly ModelChoice[], running: string | undefined): Map<ModelChoice, ModelChoice> {
+  return membersOf(models, groupChoices(models, running));
+}
+
+function membersOf(models: readonly ModelChoice[], groups: readonly ModelChoice[]): Map<ModelChoice, ModelChoice> {
   const byId = new Map(models.map((model) => [model.id, model]));
   const groupOf = new Map<ModelChoice, ModelChoice>();
-  for (const group of groupChoices(models, running))
-    for (const member of group.offers ?? [group]) groupOf.set(byId.get(member.id)!, group);
+  for (const group of groups) for (const member of group.offers ?? [group]) groupOf.set(byId.get(member.id)!, group);
   return groupOf;
+}
+
+/// A harness's models as their groups (groupChoices) and each model's group: the menu's tab lists the groups,
+/// and its search's classes (choiceClasses) are those same groups, as a list's groups are its classes' own
+/// (cmux#74194: the tab and the classes each grouped a router's thousands of models).
+export type GroupedChoices = { groups: readonly ModelChoice[]; groupOf: ReadonlyMap<ModelChoice, ModelChoice> };
+export function groupedChoices(models: readonly ModelChoice[], running: string | undefined): GroupedChoices {
+  const groups = groupChoices(models, running);
+  return { groups, groupOf: membersOf(models, groups) };
 }
 
 /// A harness's models by the class grouping can join them in (variantClass), in the harness's order,
@@ -89,28 +101,57 @@ export type ChoiceClasses = {
   groupCounts: Int32Array;
   /** No two of the harness's models share an id, so no two of its groups do (searchSectionGroups). */
   uniqueIds: boolean;
+  /** The names two or more of the harness's models give a group (modelVariants.ts `groupName`): only a row
+   * of one of these can read as another row (a twin), so a drawn row of any other name reads no other. */
+  sharedNames: ReadonlySet<string>;
 };
 
-export function choiceClasses(models: readonly ModelChoice[], running: string | undefined): ChoiceClasses {
+export function choiceClasses(
+  models: readonly ModelChoice[],
+  running: string | undefined,
+  grouped?: GroupedChoices,
+): ChoiceClasses {
   const numbers = new Map<string, number>();
-  const members: ModelChoice[][] = [];
   const classOf = new Map<ModelChoice, number>();
+  const counts: number[] = [];
   for (const model of models) {
     const key = variantClass(model);
     let at = numbers.get(key);
     if (at === undefined) {
-      at = members.length;
+      at = counts.length;
       numbers.set(key, at);
-      members.push([]);
+      counts.push(0);
     }
     classOf.set(model, at);
-    members[at]!.push(model);
+    counts[at]! += 1;
   }
-  const sizes = new Int32Array(members.length);
-  const groupCounts = new Int32Array(members.length);
+  const sizes = Int32Array.from(counts);
+  const groupCounts = new Int32Array(counts.length);
+  const named = new Set<string>();
+  const sharedNames = new Set<string>();
+  for (const model of models) {
+    const name = groupName(model);
+    if (named.has(name)) sharedNames.add(name);
+    else named.add(name);
+  }
+  if (grouped) {
+    // The list's own groups: each is one class's, counted once, in the class of its first model.
+    const counted = new Set<ModelChoice>();
+    for (const model of models) {
+      const group = grouped.groupOf.get(model);
+      if (!group || counted.has(group)) continue;
+      counted.add(group);
+      groupCounts[classOf.get(model)!]! += 1;
+      readName(group.name);
+    }
+    const uniqueIds = new Set(models.map((model) => model.id)).size === models.length;
+    return { classOf, sizes, wholeGroup: grouped.groupOf, groupCounts, uniqueIds, sharedNames };
+  }
+  // Each class grouped on its own: its members in the list's order.
+  const members = counts.map((): ModelChoice[] => []);
+  for (const model of models) members[classOf.get(model)!]!.push(model);
   const wholeGroup = new Map<ModelChoice, ModelChoice>();
   members.forEach((list, at) => {
-    sizes[at] = list.length;
     const groupOf = groupsOf(list, running);
     for (const [model, group] of groupOf) wholeGroup.set(model, group);
     const groups = new Set(groupOf.values());
@@ -119,7 +160,7 @@ export function choiceClasses(models: readonly ModelChoice[], running: string | 
     for (const group of groups) readName(group.name);
   });
   const uniqueIds = new Set(models.map((model) => model.id)).size === models.length;
-  return { classOf, sizes, wholeGroup, groupCounts, uniqueIds };
+  return { classOf, sizes, wholeGroup, groupCounts, uniqueIds, sharedNames };
 }
 
 /// One harness's matches as its groups: how many (`size`) on each key, and which, each once in the place
@@ -289,11 +330,16 @@ export function quickSearchSections(
     // the section's, and the hint is read without making the row. Only models that share a name can,
     // so a hint is read only for those (cmux#74194: a hint each for a router's 1,350 matches of "op").
     let twins: Set<ModelChoice> | undefined;
+    // Only names two of the harness's models give can repeat (ChoiceClasses `sharedNames`): a router's own
+    // names are its ids, each once (cmux#74194: a drawn row's twin read every match's name).
+    const shared = known?.sharedNames;
     const twinsOf = () => {
       if (twins) return twins;
       twins = new Set();
+      if (shared?.size === 0) return twins;
       const byName = new Map<string, ModelChoice | ModelChoice[]>();
       for (const model of groups.list()) {
+        if (shared && !shared.has(model.name)) continue;
         const other = byName.get(model.name);
         if (other === undefined) byName.set(model.name, model);
         else if (Array.isArray(other)) other.push(model);
@@ -325,7 +371,10 @@ export function quickSearchSections(
       rows: () => (all ??= order().map((_, index) => row(index))),
       row,
       made: (index) => made[index],
-      twin: (index) => twinsOf().has(order()[index]!),
+      twin: (index) => {
+        const model = order()[index]!;
+        return (!shared || shared.has(model.name)) && twinsOf().has(model);
+      },
     });
   }
   byKey.set(key, sections);
