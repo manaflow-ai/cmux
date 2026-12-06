@@ -50,6 +50,7 @@ final class ServerReachService {
     private var watchedLinkFiles: [String] = []
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.server-reach")
     private var observers: [Task<Void, Never>] = []
+    private let returns: ReturnSource
     private var reading: Task<Void, Never>?
     /// Another read was asked for while one ran: run once more after it.
     private var readAgain = false
@@ -64,7 +65,8 @@ final class ServerReachService {
     init(machines: MachineRegistry, mainWork: MainWorkScheduler, call: @escaping Call, signedInUser: @escaping @MainActor () -> String?, paths: SSHPaths,
          binary: URL?, local: @escaping @MainActor () -> ServerReachPlan.LocalServer? = { nil },
          linkPeers: @escaping @MainActor () async -> ServerReachPlan.LinkPeers? = { nil }, cli: URL? = nil,
-         linkSetupFile: String? = nil, makeWatcher: @escaping LocalServerSource.MakeWatcher = LocalServerSource.fileWatcher) {
+         linkSetupFile: String? = nil, makeWatcher: @escaping LocalServerSource.MakeWatcher = LocalServerSource.fileWatcher, returns: @escaping ReturnSource = ReturnSignals.stream) {
+        self.returns = returns
         self.linkSetupFile = linkSetupFile
         self.makeWatcher = makeWatcher
         self.cli = cli
@@ -95,8 +97,8 @@ final class ServerReachService {
                 }
             }
         })
-        observers.append(Task { [weak self] in
-            for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
+        observers.append(Task { [weak self, returns] in
+            for await _ in returns() {
                 self?.refresh()
                 guard let self, !self.policyDisabled else { continue }
                 for server in self.machines.servers where server.autoConnect { server.wake() }
@@ -257,7 +259,7 @@ final class ServerReachService {
     func restore(_ records: [SessionRecord]) {
         guard signedInUser() != nil else { return }
         for record in records {
-            guard let fields = record.transport.flatMap(SSHService.fields), let reach = ServerReach(transportFields: fields),
+            guard let fields = record.transport?.stringFields, let reach = ServerReach(transportFields: fields),
                   !removed.contains(reach.hostID), machines.server(reach.machineID) == nil else { continue }
             // A `unix` record restores only this Mac's own brain socket.
             if case .unix(let path) = reach.route, path != local()?.brainSocket { continue }
@@ -319,7 +321,7 @@ final class ServerReachService {
 
     private func recordID(for reach: ServerReach) -> String? {
         machines.local.store.personal.sessions.first { record in
-            record.transport.flatMap(SSHService.fields).flatMap(ServerReach.init(transportFields:))?.hostID == reach.hostID
+            record.transport?.stringFields.flatMap(ServerReach.init(transportFields:))?.hostID == reach.hostID
         }?.id
     }
 

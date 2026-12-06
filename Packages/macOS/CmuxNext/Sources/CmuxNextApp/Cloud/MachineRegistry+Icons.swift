@@ -24,7 +24,7 @@ extension MachineRegistry {
     /// a Cloud machine's id, an SSH route (`SSHService.restore`) or a paired
     /// server's host (`ServerReachService.restore`); nil for anything else.
     static func machineID(transport: JSONValue?) -> String? {
-        guard let fields = transport.flatMap(SSHService.fields) else { return nil }
+        guard let fields = transport?.stringFields else { return nil }
         switch fields["kind"] {
         case "local": return localID
         case "cloud": return fields["machine"]
