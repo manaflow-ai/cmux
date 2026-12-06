@@ -11,7 +11,7 @@ name: Cloud VM image canary
 # pull_request_target: the workflow, the bake scripts and every line the runner executes are the base's
 # (feat-cmux-next at github.sha). From the PR head the bake takes only data and guest payload (the "Take the PR's
 # guest payload" step of the bake): the input lock, and the files bake.ts writes into the builder VM (guest/,
-# chief/, machine-health/, net-baseline/, the login shell files, the hygiene script), regular files only. Those run
+# chief/, claude-update/, machine-health/, net-baseline/, the login shell files, the hygiene script), regular files only. Those run
 # inside a Freestyle VM that holds no key. The paths below are exactly that set, so a PR that changes only runner
 # code (bake.ts, smoke.ts, their imports) starts no canary: running its code would need the key in reach of PR code.
 #
@@ -24,6 +24,7 @@ on:
       - images/cmux-vm/inputs.lock.json
       - images/cmux-vm/guest/**
       - images/cmux-vm/chief/**
+      - images/cmux-vm/claude-update/**
       - images/cmux-vm/machine-health/**
       - images/cmux-vm/net-baseline/**
       - web/services/vms/images/shell/**
