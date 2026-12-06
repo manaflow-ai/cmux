@@ -2,131 +2,14 @@ import XCTest
 
 /// In-action states, lane `chat`: agent chat, Agent Chats list, agent chooser, New Task, terminal voice.
 final class InActionChatCaptureUITests: InActionCaptureCase {
+    /// Every scene starts with no kept composer drafts (a draft one scene typed would show in the next).
     @MainActor
-    private func dump(_ app: XCUIApplication, _ name: String) {
-        let text = XCTAttachment(string: app.debugDescription)
-        text.name = "probe-tree-\(name)"
-        text.lifetime = .keepAlways
-        add(text)
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = "probe-shot-\(name)"
-        shot.lifetime = .keepAlways
-        add(shot)
-    }
-
-    @MainActor
-    private func launch(faults: String = "", env: [String: String] = [:], args: [String] = []) -> XCUIApplication {
-        XCUIDevice.shared.orientation = .portrait
-        let app = XCUIApplication()
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        if !faults.isEmpty { app.launchEnvironment["CMUX_MOBILE_FAULTS"] = faults }
-        for (k, v) in env { app.launchEnvironment[k] = v }
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-tab", "workspaces"] + args
-        app.launch()
-        pickTeamIfAsked(app)
-        _ = app.buttons["workspace.row.ws-infra"].waitForExistence(timeout: 30)
-        return app
-    }
-
-    @MainActor
-    private func menuItem(_ app: XCUIApplication, _ title: String, _ name: String) {
-        _ = C.tap(app.buttons["Page Menu"].firstMatch, "Page Menu")
-        C.pause(1.2)
-        _ = C.tap(app.buttons[title].firstMatch, title)
-        C.pause(2.5)
-        dump(app, name)
-    }
-
-    @MainActor
-    func test_0_probe_chat() {
-        var app = launch(faults: "chat.history=seqs")
-        dump(app, "a1-list")
-        _ = C.tap(app.buttons["workspace.row.ws-infra"], "ws-infra")
-        C.pause(4)
-        dump(app, "a2-chat")
-        _ = C.tap(app.buttons["Page Menu"].firstMatch, "Page Menu")
-        C.pause(1.5)
-        dump(app, "a3-pagemenu")
-        app.terminate()
-
-        for (title, name) in [("Session Info", "a4-info"), ("Subagents", "a5-subagents"), ("Checkpoints", "a6-checkpoints"),
-                              ("Continue in…", "a7-handoff"), ("Copy…", "a8-copy"), ("Find in Chat…", "a9-find")] {
-            app = launch(faults: "chat.history=seqs")
-            _ = C.tap(app.buttons["workspace.row.ws-infra"], "ws-infra")
-            C.pause(3)
-            menuItem(app, title, name)
-            app.terminate()
-        }
-
-        app = launch(faults: "chat.history=seqs")
-        _ = C.tap(app.buttons["workspace.row.ws-infra"], "ws-infra")
-        C.pause(3)
-        let bar = app.descendants(matching: .any)["agentChat.composer.collapsed"].firstMatch
-        _ = C.tap(bar, "composer bar")
-        C.pause(1.5)
-        dump(app, "b1-composer")
-        _ = C.tap(app.buttons["Add"].firstMatch, "Add")
-        C.pause(1.5)
-        dump(app, "b2-add")
-        app.terminate()
-
-        app = launch(faults: "chat.history=seqs")
-        _ = C.tap(app.buttons["workspace.row.ws-infra"], "ws-infra")
-        C.pause(3)
-        _ = C.tap(app.descendants(matching: .any)["agentChat.composer.collapsed"].firstMatch, "composer bar")
-        C.pause(1.5)
-        app.typeText("/")
-        C.pause(1.5)
-        dump(app, "b3-slash")
-        app.terminate()
-
-        // Search Agent Chats.
-        app = launch(faults: "chats.list=refreshing")
-        _ = C.tap(app.buttons["workspace.row.ws-infra"], "ws-infra")
-        C.pause(3)
-        menuItem(app, "Search Agent Chats", "c1-agentchats")
-        app.terminate()
-    }
-
-    @MainActor
-    func test_0_probe_other() {
-        var app = launch()
-        _ = C.tap(app.buttons["workspace.row.ws-cmux"], "ws-cmux")
-        C.pause(2)
-        dump(app, "d1-cmux")
-        _ = C.tap(app.buttons["Tabs"].firstMatch, "Tabs")
-        C.pause(2)
-        dump(app, "d2-tabs")
-        _ = C.tap(app.buttons["New"].firstMatch, "New")
-        C.pause(1.5)
-        dump(app, "d3-new")
-        app.terminate()
-
-        app = launch(args: ["-cmux-mobile-fresh-task-setup"])
-        _ = C.tap(C.any(app, "workspaces.newTask"), "New Task")
-        C.pause(2)
-        let next = app.buttons["Continue"].firstMatch
-        if next.waitForExistence(timeout: 1.5), next.isHittable { next.tap() }
-        dump(app, "e1-newtask")
-        _ = C.tap(C.any(app, "taskComposer.addPhotos"), "photos")
-        C.pause(2.5)
-        dump(app, "e2-photos")
-        app.terminate()
-
-        app = launch(env: ["CMUX_MOBILE_MOCK_TERMINAL_AGENTS": "1", "CMUX_MOBILE_VOICE_MODE_DEMO": "1"],
-                     args: ["-devswitch.features.voice", "on"])
-        dump(app, "f1-list")
-        _ = C.tap(app.buttons["workspace.row.ws-term-codex"], "ws-term-codex")
-        C.pause(3)
-        dump(app, "f2-term")
-        app.terminate()
-
-        app = launch(args: ["-devswitch.features.feed", "on"])
-        dump(app, "g1-feedlist")
-        _ = C.tabBar(app, "Feed")
-        C.pause(3)
-        dump(app, "g2-feed")
-        app.terminate()
+    private func scenes(_ list: [Scene]) {
+        run(list.map { scene in
+            var scene = scene
+            scene.faults = ([scene.faults, "composer.drafts=fresh"].filter { !$0.isEmpty }).joined(separator: ",")
+            return scene
+        })
     }
 
     // MARK: - Reach helpers (each returns nil on success, else why not)
@@ -143,7 +26,9 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     @MainActor
     private static func menu(_ app: XCUIApplication, _ title: String) -> String? {
         let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-        return C.steps([{ C.tap(app.buttons["Page Menu"].firstMatch, "Page Menu") }, { C.pause(1.0); return nil },
+        // The active tab's chip opens its page menu (the agent page has no glyph of its own).
+        let chip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.' AND selected == true")).firstMatch
+        return C.steps([{ C.tap(chip, "the active tab's chip") }, { C.pause(1.0); return nil },
                         { C.tap(item, "menu item \(title)") }, { C.pause(1.2); return nil }])
     }
 
@@ -152,7 +37,11 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     private static func composer(_ app: XCUIApplication) -> String? {
         let bar = C.any(app, "agentChat.composer.collapsed")
         if bar.waitForExistence(timeout: 10) { _ = C.tap(bar, "composer bar") }
-        return app.keyboards.firstMatch.waitForExistence(timeout: 8) ? nil : "the composer's keyboard did not show"
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 4) {
+            let field = C.any(app, "chat.composer.field")
+            if field.exists { field.tap() }
+        }
+        return app.keyboards.firstMatch.waitForExistence(timeout: 6) ? nil : "the composer's keyboard did not show"
     }
 
     @MainActor
@@ -167,6 +56,18 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
         C.pause(1.2)
+        return nil
+    }
+
+    /// Opens the newest finished turn's "Worked for" fold (its tool rows are inside).
+    @MainActor
+    private static func openWorked(_ app: XCUIApplication) -> String? {
+        let folds = app.descendants(matching: .any).matching(identifier: "chat.worked")
+        guard folds.firstMatch.waitForExistence(timeout: 15) else { return "no Worked for fold" }
+        let last = folds.allElementsBoundByIndex.filter { C.onScreen($0) }.max { $0.frame.minY < $1.frame.minY }
+        guard let last else { return "no Worked for fold on screen" }
+        if (last.value as? String) != "Expanded" { last.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap() }
+        C.pause(1.0)
         return nil
     }
 
@@ -236,7 +137,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
 
     @MainActor
     func test_1_agentChats() {
-        run([
+        scenes([
             Scene(id: "agent-chats-loading", args: S.list, faults: "chats.list=hang",
                   reach: { S.agentChats($0) }, expect: "Loading chats", hold: 1.0),
             Scene(id: "agent-chats-failed", args: S.list, faults: "chats.list=fail",
@@ -272,7 +173,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     @MainActor
     func test_2_newTask() {
         let fresh = S.list + ["-cmux-mobile-fresh-task-setup"]
-        run([
+        scenes([
             Scene(id: "task-agents-loading", args: fresh + ["-cmux-mobile-task-catalog", "slow"],
                   reach: { S.taskAgents($0) }, expect: "Loading agents", hold: 0.8),
             Scene(id: "task-agents-failed", args: fresh + ["-cmux-mobile-task-catalog", "failed"],
@@ -317,7 +218,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
 
     @MainActor
     func test_3_chooserVoiceDestination() {
-        run([
+        scenes([
             Scene(id: "agent-chooser-loading", args: S.list + ["-cmux-mobile-task-catalog", "slow"],
                   reach: { S.chooser($0) }, expect: "Loading agents", hold: 0.8),
             Scene(id: "agent-chooser-failed", args: S.list + ["-cmux-mobile-task-catalog", "failed"],
@@ -326,9 +227,13 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
                   env: ["CMUX_MOBILE_MOCK_TERMINAL_AGENTS": "1", "CMUX_MOBILE_VOICE_MODE_DEMO": "1",
                         "CMUX_MOBILE_VOICE_MODE_DEMO_PROMPT": "Run the tests again and tell me what failed."],
                   faults: "terminal.link=offline", reach: { app in
-                C.steps([{ S.openWorkspace(app, "ws-term-codex", settle: 3) },
-                         { C.tap(app.buttons["terminal.composer.voice"].firstMatch, "terminal voice button") }])
-            }, expect: "Not sent", timeout: 40, hold: 0.6),
+                let caption = app.staticTexts["voiceMode.caption"].firstMatch
+                return C.steps([{ S.openWorkspace(app, "ws-term-codex", settle: 3) },
+                                { C.tap(app.buttons["terminal.composer.voice"].firstMatch, "terminal voice button") },
+                                // The voice model reads the refusal aloud; its caption holds it only while read.
+                                { S.until(caption.exists && caption.label.contains("Not sent"), "the refusal was never read", timeout: 40) },
+                                { _ = S.until(caption.label.contains("connected"), "", timeout: 2.5); return nil }])
+            }, hold: 0),
             Scene(id: "agentchat-destination-loading", args: ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on"],
                   faults: "team.data=hang", reach: { app in
                 let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Claude'")).firstMatch
@@ -341,7 +246,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
 
     @MainActor
     func test_4_chatOpen() {
-        run([
+        scenes([
             Scene(id: "agentchat-loading-history", args: S.list, faults: "chat.history=hang",
                   reach: { S.openWorkspace($0, settle: 0.5) }, expectID: "agentChat.loadingHistory", hold: 1.0),
             Scene(id: "agentchat-starting", args: S.list, faults: "chat.history=starting",
@@ -367,7 +272,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     @MainActor
     func test_5_chatSend() {
         let slow = ["CMUX_MOBILE_MOCK_AGENT_WAIT_SECONDS": "60"]
-        run([
+        scenes([
             Scene(id: "agentchat-working-row", args: S.list, faults: "chat.reply=hang",
                   reach: { app in C.steps([{ S.openWorkspace(app) }, { S.send(app, "Check the fleet runners") }]) },
                   expect: "Working", hold: 1.0),
@@ -412,15 +317,15 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
 
     @MainActor
     func test_6_chatCards() {
-        run([
+        scenes([
             Scene(id: "agentchat-tool-output-failed", args: S.list, faults: "chat.scene=output-cut",
-                  reach: { app in C.steps([{ S.openWorkspace(app) }, { S.tapLabel(app, "cargo test -p") }]) },
+                  reach: { app in C.steps([{ S.openWorkspace(app) }, { S.openWorked(app) }, { S.tapLabel(app, "cargo test -p") }]) },
                   expect: "Couldn't load the full output", hold: 0.6),
             Scene(id: "agentchat-tool-no-output", args: S.list, faults: "chat.scene=no-output",
-                  reach: { app in C.steps([{ S.openWorkspace(app) }, { S.tapLabel(app, "reconnect-marker") }]) },
+                  reach: { app in C.steps([{ S.openWorkspace(app) }, { S.openWorked(app) }, { S.tapLabel(app, "reconnect-marker") }]) },
                   expect: "(no output)", hold: 0.6),
             Scene(id: "agentchat-tool-failed", args: S.list, faults: "chat.scene=tool-failed",
-                  reach: { S.openWorkspace($0) }, expect: "Couldn't read", hold: 0.6),
+                  reach: { app in C.steps([{ S.openWorkspace(app) }, { S.openWorked(app) }]) }, expect: "Couldn't read", hold: 0.6),
             Scene(id: "agentchat-compaction-running", args: S.list, faults: "chat.reply=compact",
                   reach: { app in C.steps([{ S.openWorkspace(app) }, { S.send(app, "Keep going with the audit") }]) },
                   expect: "Compacting", hold: 0.8),
@@ -432,7 +337,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
                          { C.tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch, "Allow") }])
             }, expect: "Sending", hold: 0.5),
             Scene(id: "agentchat-whoelse-none", args: S.list, faults: "chat.scene=whoelse-none",
-                  reach: { S.openWorkspace($0) }, expectID: "agentChat.whoElse", hold: 0.6),
+                  reach: { app in C.steps([{ S.openWorkspace(app) }, { S.openWorked(app) }]) }, expectID: "agentChat.whoElse", hold: 0.6),
             Scene(id: "agentchat-find-no-results", args: S.list, reach: { app in
                 C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Find in Chat") },
                          { C.tap(C.any(app, "agentChat.find.field"), "find field") }, { app.typeText("zzqx"); return nil }])
@@ -451,7 +356,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
 
     @MainActor
     func test_7_subagentsStatus() {
-        run([
+        scenes([
             Scene(id: "agentchat-subagent-offline", args: S.list, faults: "chat.scene=subagents-running,chat.link=drop", reach: { app in
                 C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Subagents") },
                          { C.tap(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Working' OR label CONTAINS[c] 'Running'")).firstMatch, "a running subagent") }])
@@ -486,7 +391,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
                      { C.tap(app.buttons["Restore"].firstMatch, "Restore") }, { C.pause(0.8); return nil },
                      { C.tap(app.buttons["Restore Files"].firstMatch, "Restore Files") }])
         }
-        run([
+        scenes([
             Scene(id: "agentchat-checkpoints-loading", args: S.list, faults: "chat.checkpoints=hang", reach: open, hold: 1.0),
             Scene(id: "agentchat-checkpoints-unavailable", args: S.list, faults: "chat.checkpoints=unavailable", reach: open,
                   expect: "Checkpoints unavailable"),
@@ -516,7 +421,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
                        return nil },
                      { C.tap(C.any(app, "handoff.start"), "Start") }])
         }
-        run([
+        scenes([
             Scene(id: "agentchat-handoff-loading", args: S.list, faults: "chat.handoff=hang", reach: open, hold: 1.0),
             Scene(id: "agentchat-handoff-unavailable", args: S.list, faults: "chat.handoff=unavailable", reach: open,
                   expect: "Can't continue elsewhere"),
@@ -538,7 +443,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     @MainActor
     func test_10_info() {
         let info: @MainActor (XCUIApplication) -> String? = { app in C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Session Info") }]) }
-        run([
+        scenes([
             Scene(id: "agentchat-edit-resend-sending", args: S.list, faults: "chat.history=seqs,fork.earlier=hang", reach: { app in
                 C.steps([{ S.openWorkspace(app) },
                          { // An earlier turn's More (the top-most on screen; the last turn's would edit in place).

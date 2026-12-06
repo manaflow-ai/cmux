@@ -38,7 +38,12 @@ public final class ComposerDraftStore {
         self.url = url
         self.writeDelay = writeDelay
         self.now = now
-        let saved = url.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) }
+        var saved = url.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) }
+        #if DEBUG
+        // `CMUX_MOBILE_FAULTS composer.drafts=fresh`: a launch that starts with no kept drafts (each
+        // in-action scene opens its chat as a first visit would).
+        if MockFaults.mode("composer.drafts") == "fresh" { saved = nil }
+        #endif
         let cutoff = now().addingTimeInterval(-Self.maxAge)
         drafts = (saved ?? [:]).filter { $0.value.savedAt > cutoff }
         #if canImport(UIKit)

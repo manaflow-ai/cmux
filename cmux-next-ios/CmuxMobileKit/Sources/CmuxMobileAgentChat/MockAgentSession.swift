@@ -54,7 +54,8 @@ public final class MockAgentSession: AgentSessionSource {
     ) {
         self.summary = summary
         self.richFirstTurn = richFirstTurn
-        self.history = history
+        // `CMUX_MOBILE_FAULTS chat.history=none`: a chat with no turns yet (a new chat).
+        self.history = history && MockFaults.mode("chat.history") != "none"
         self.sleep = sleep
     }
 
