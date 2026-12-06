@@ -417,6 +417,21 @@ struct RelayEnvelope: Hashable, Sendable {
     var body: String
 
     private static let notLeo = " (an agent, not Leo), relayed by "
+    /// A program with no session names the one to answer (cmuxterm-hq lane-gh-broker 40-calls-tools.py).
+    /// Leo, 2026-11-30, on that label drawn raw: "but why isn't this simply rendered properly if we can see the format".
+    private static let program = " (a program with no session, not Leo; answer "
+
+    /// The end of the sender's name in a head line, before either kind the broker writes.
+    private static func senderEnd(_ line: String) -> Range<String.Index>? {
+        if let agent = line.range(of: notLeo) { return agent }
+        guard let start = line.range(of: program),
+              let close = line.range(of: "), relayed by ", range: start.upperBound..<line.endIndex) else { return nil }
+        let kind = line[start.upperBound..<close.lowerBound]
+        guard let with = kind.range(of: " with `"), !kind[..<with.lowerBound].isEmpty,
+              !kind[..<with.lowerBound].contains(where: \.isWhitespace),
+              kind.hasSuffix("`"), !kind[with.upperBound..<kind.index(before: kind.endIndex)].contains("`") else { return nil }
+        return start.lowerBound..<close.upperBound
+    }
 
     init(id: String, sender: String, body: String) {
         self.id = id
@@ -441,7 +456,7 @@ struct RelayEnvelope: Hashable, Sendable {
 
     /// The nonce and sender of a whole head line.
     private static func head(_ line: String) -> (id: String, sender: String)? {
-        guard line.hasPrefix("[message "), let from = line.range(of: " from "), let label = line.range(of: notLeo),
+        guard line.hasPrefix("[message "), let from = line.range(of: " from "), let label = senderEnd(line),
               from.upperBound <= label.lowerBound else { return nil }
         let id = String(line[line.index(line.startIndex, offsetBy: 9)..<from.lowerBound])
         guard (4...64).contains(id.count), id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }

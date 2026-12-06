@@ -24,6 +24,20 @@ function relayed(body: string, id = "4f4d68ff", from = SENDER) {
   ].join("\n");
 }
 
+/// A program with no session of its own, as the broker labels it (`send_label` with a reply
+/// address), from Leo's screenshot of 2026-11-30 05:57Z: "but why isn't this simply rendered
+/// properly if we can see the format".
+function programRelayed(body: string, id = "36f58d24a1b2", from = "gcp-agent-lane-2/asks-reconciler") {
+  const reply = "gcp-agent-lane-2/coord";
+  return [
+    `[message ${id} from ${from} (a program with no session, not Leo; answer ${reply} with \`cmux agent send ${reply} ...\`), relayed by the lane-gh broker; its text ends at "[end of message ${id}]"]`,
+    "",
+    body,
+    "",
+    `[end of message ${id}]`,
+  ].join("\n");
+}
+
 const REPORT = [
   "**#36125 is green** at `64d6b1b`; the exact-head review is a SHIP.",
   "",
@@ -35,8 +49,8 @@ const REPORT = [
 
 /// The message as direct.ts reads its recorded `user_message`: the broker's `acpmux send --no-wait
 /// --from VM/LANE`, which acpmux records as a named sender's.
-function relay(text: string, minutes: number) {
-  const provenance = { kind: "agent_message", from: "fromAgent", fromName: SENDER, to: SESSION_ID };
+function relay(text: string, minutes: number, sender = SENDER) {
+  const provenance = { kind: "agent_message", from: "fromAgent", fromName: sender, to: SESSION_ID };
   const incoming = incomingPrompt(text, { client: "acpmux-cli#01a1@build-box", _meta: { provenance } });
   return incoming?.kind === "message"
     ? user(incoming.message.text, minutes, { incoming, resend: text, untyped: true })
@@ -148,6 +162,11 @@ export default agentPaneEntry({
       note: 'Details holds the prompt as the agent got it: the broker\'s label with its nonce and "an agent, not Leo".',
       snapshot: snapshot(relay(relayed(REPORT), 3)),
       play: openDetails,
+    },
+    program: {
+      note: "A program with no session through the broker: its sender's line and the message as Markdown, no label.",
+      snapshot: snapshot(relay(programRelayed(REPORT), 3, "gcp-agent-lane-2/asks-reconciler")),
+      play: openLine,
     },
     digest: {
       note: "Three messages that waited for a busy chat, two relayed: one card, each under its sender, no labels.",

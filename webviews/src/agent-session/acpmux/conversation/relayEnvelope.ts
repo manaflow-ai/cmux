@@ -18,17 +18,30 @@ export type RelayEnvelope = {
   declared?: true;
   /// Who relayed it (`the lane-gh broker`).
   relay: string;
+  /// A program's message: the session the broker says to answer instead of the sender.
+  replyTo?: string;
   /// The message as the lane wrote it.
   body: string;
 };
 
 // The sender may carry the suffix an older acpmux wrote into a name it could not verify
-// (senderIdentity.ts): " (self-declared, unauthenticated)".
-const HEAD =
-  /^\[message ([A-Za-z0-9_-]{4,64}) from ([^\n()[\]]{1,160}?(?: \(self-declared, unauthenticated\))?) \(an agent, not Leo\), relayed by ([^\n;[\]]{1,80}); its text ends at "\[end of message \1\]"\]$/;
+// (senderIdentity.ts): " (self-declared, unauthenticated)". Who the broker says sent it, in the two forms it writes (cmuxterm-hq tools/lane-gh-broker parts/
+// 40-calls-tools.py): `(an agent, not Leo)` for a lane's session, and for a program with none
+// `(a program with no session, not Leo; answer REPLY with \`cmux agent send REPLY ...\`)`. Leo,
+// 2026-11-30, on a program's label drawn raw: "but why isn't this simply rendered properly if we
+// can see the format".
+const KIND = String.raw`\((?:an agent|a program with no session), not Leo(?:; answer ([^\n()[\]\s]{1,160}) with \`[^\n\`]{1,240}\`)?\)`;
+const HEAD = new RegExp(
+  String.raw`^\[message ([A-Za-z0-9_-]{4,64}) from ([^\n()[\]]{1,160}?(?: \(self-declared, unauthenticated\))?) ` +
+    KIND +
+    String.raw`, relayed by ([^\n;[\]]{1,80}); its text ends at "\[end of message \1\]"\]$`,
+);
 /// The head alone, at the start of a one-line preview (an inbox thread's).
-const HEAD_PREFIX =
-  /^\[message ([A-Za-z0-9_-]{4,64}) from [^\n()[\]]{1,160}?(?: \(self-declared, unauthenticated\))? \(an agent, not Leo\), relayed by [^\n;[\]]{1,80}; its text ends at "\[end of message \1\]"\]\s*/;
+const HEAD_PREFIX = new RegExp(
+  String.raw`^\[message ([A-Za-z0-9_-]{4,64}) from [^\n()[\]]{1,160}?(?: \(self-declared, unauthenticated\))? ` +
+    KIND +
+    String.raw`, relayed by [^\n;[\]]{1,80}; its text ends at "\[end of message \1\]"\]\s*`,
+);
 
 /// The message in `text` when the whole of it is one broker label, closed by its own nonce on the
 /// last line; undefined for anything else, which then reads as written. A closing line inside the
@@ -50,7 +63,8 @@ export function relayEnvelope(text: string): RelayEnvelope | undefined {
     id,
     sender: sender.name,
     ...(sender.declared && { declared: true as const }),
-    relay: head[3]!.trim(),
+    ...(head[3] && { replyTo: head[3] }),
+    relay: head[4]!.trim(),
     body: trimmed.slice(headEnd + 1, bodyEnd).trim(),
   };
 }
