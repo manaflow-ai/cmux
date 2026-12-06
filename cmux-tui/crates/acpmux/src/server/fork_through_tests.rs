@@ -68,6 +68,13 @@ async fn a_peer_chats_fork_is_left_for_the_peer() {
     assert_eq!(live["_meta"]["acpmux"]["harness"], "codex");
     assert_eq!(live["_meta"]["acpmux"]["model"], "m");
     assert_eq!(live["_meta"]["acpmux"]["startLater"], true);
+    assert!(live["_meta"]["acpmux"].get("replaces").is_none(), "a side fork replaces nothing");
+    // The pane's in-place switch of a peer's chat: the peer stops its waiting continuation
+    // (cmux#71740).
+    let mut switch =
+        json!({"sessionId": "hb/peer-chat-1", "live": true, "harness": "codex", "replaces": true});
+    as_session_fork(&hub, method::ACP_SESSION_FORK, &mut switch).await.unwrap();
+    assert_eq!(switch["_meta"]["acpmux"]["replaces"], true);
     let mut named = json!({"sessionId": "hb/peer-chat-1", "live": true, "name": "fh-x"});
     as_session_fork(&hub, method::ACP_SESSION_FORK, &mut named).await.unwrap();
     assert_eq!(named["_meta"]["acpmux"]["name"], "fh-x");
@@ -210,5 +217,44 @@ async fn a_working_chats_cut_is_refused_not_widened_and_a_live_fork_keeps_its_na
     assert!(live["_meta"]["acpmux"].get("throughSeq").is_none());
     hub.cancel(&chat).await.unwrap();
     let _ = turn.await;
+    hub.shutdown_all().await;
+}
+
+/// cmux#71740: only the pane's in-place switch (`replaces` with `harness`, `direct.ts` `forkTo`)
+/// carries `_meta.acpmux.replaces` and stops the chat's waiting continuation once its fork is
+/// final; a live fork onto another harness without it (the MCP `fork` tool, `acpmux session fork
+/// --harness`) leaves the continuation waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_in_place_switch_stops_the_chats_waiting_continuation() {
+    use crate::protocol::session::RetryReason;
+    let hub = local_hub();
+    let chat = hub
+        .new_session(crate::hub::NewRequest {
+            cwd: Some(std::env::temp_dir()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    hub.wait_to_continue_for_test(
+        &chat,
+        "cut",
+        crate::store::now_ms() + 3_600_000,
+        RetryReason::Capacity,
+    );
+    // Its continuation's stop is journaled (`auto_resume_stopped`), once.
+    let stopped = || {
+        let events = hub.events(&chat.id, 0, 10_000).unwrap();
+        events.iter().filter(|e| e.kind == "auto_resume_stopped").count()
+    };
+    let beside = json!({"sessionId": chat.id, "live": true, "harness": "fake"});
+    let beside = to_session_fork(&hub, &beside).await.unwrap();
+    assert!(beside["_meta"]["acpmux"].get("replaces").is_none());
+    replaced(&hub, &chat, &beside);
+    assert_eq!(stopped(), 0, "a fork beside the chat stopped its continuation");
+    let switch = json!({"sessionId": chat.id, "live": true, "harness": "fake", "replaces": true});
+    let switch = to_session_fork(&hub, &switch).await.unwrap();
+    assert_eq!(switch["_meta"]["acpmux"]["replaces"], true);
+    replaced(&hub, &chat, &switch);
+    assert_eq!(stopped(), 1, "the switched-from chat still continues");
     hub.shutdown_all().await;
 }

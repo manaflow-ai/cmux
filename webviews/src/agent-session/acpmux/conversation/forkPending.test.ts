@@ -260,7 +260,7 @@ test("forkTo forks the chat live onto the picked harness and model, shows pendin
     expect(shown.forkPending?.since).toBeNumber();
     expect(sent[0]).toEqual({
       method: "acp.session.fork",
-      params: { sessionId: "chat-1", live: true, harness: "codex", model: "gpt-6", cancelToken: expect.any(String) },
+      params: { sessionId: "chat-1", live: true, harness: "codex", replaces: true, model: "gpt-6", cancelToken: expect.any(String) },
     });
     answers[0]!.resolve({ sessionId: "fork-1" });
     expect(await forked).toBe("fork-1");

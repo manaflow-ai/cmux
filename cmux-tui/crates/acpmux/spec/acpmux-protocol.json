@@ -3709,6 +3709,7 @@
         "promptId": true,
         "promptSuggestion": true,
         "provenance": true,
+        "replaces": true,
         "reportTo": true,
         "requestId": true,
         "requireAsking": true,
@@ -5202,6 +5203,13 @@
           "description": "The model the fork starts on, at most 256 bytes: with `harness` that harness's, else the\nchat's own harness's (set before the reply, or the fork is refused and removed).",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "replaces": {
+          "description": "With `harness`: the fork takes the chat's place in its pane (the pane's switch); the chat's\nwaiting continuation stops once the fork is made (`server/fork_through.rs` `replaced`).",
+          "type": [
+            "boolean",
             "null"
           ]
         },

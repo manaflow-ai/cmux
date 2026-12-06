@@ -16835,6 +16835,8 @@ export class AcpmuxDirectClient {
         sessionId,
         live: true,
         harness: target.harness,
+        // The fork takes this chat's place: acpmux stops its waiting continuation (#71740).
+        replaces: true,
         ...(target.model ? { model: target.model } : {}),
         ...this.forkRequestId(),
         cancelToken,

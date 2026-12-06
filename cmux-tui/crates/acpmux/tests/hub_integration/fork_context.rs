@@ -294,3 +294,63 @@ async fn a_chat_forked_onto_another_harness_keeps_its_effort() {
     let _ = std::fs::remove_file(&calls);
     hub.shutdown_all().await;
 }
+
+/// cmux#71740: a chat whose turn the gateway's 429/503 cut waits to continue it; the person then
+/// switched the chat to another harness in its pane. The pane's `acp.session.fork` (`direct.ts`
+/// `forkTo`, `replaces: true`) puts the fork in the chat's place, so the chat's own waiting
+/// continuation stops: before, it fired anyway and ran the task again in a chat no pane showed.
+/// The same fork without `replaces` (a fork beside the chat) leaves the continuation to fire.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_panes_switch_stops_the_chats_waiting_continuation_and_a_fork_beside_it_does_not() {
+    for replaces in [false, true] {
+        let (hub, _) = two_harness_setup(false);
+        hub.config.write().await.auto_resume_delays_ms = Some(vec![1_500]);
+        let mut c = client(&hub).await;
+        let id = new_chat(&mut c, "capped").await;
+        let cut = c.request(method::SESSION_PROMPT, say(&id, "cap-fail-once: build it")).await;
+        assert!(cut.unwrap_err().contains("no non-exhausted"));
+        let kinds = |hub: &Arc<Hub>| -> Vec<String> {
+            hub.events(&id, 0, 10_000).unwrap().into_iter().map(|e| e.kind).collect()
+        };
+        for _ in 0..100 {
+            if kinds(&hub).iter().any(|k| k == "auto_resume_scheduled") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(kinds(&hub).iter().any(|k| k == "auto_resume_scheduled"), "{:?}", kinds(&hub));
+
+        let mut fork = json!({"sessionId": id, "live": true, "harness": "other"});
+        if replaces {
+            fork["replaces"] = json!(true);
+        }
+        let f = c.request("acp.session.fork", fork).await.unwrap();
+        assert_ne!(f["sessionId"].as_str().unwrap(), id);
+        // Well past the continuation's 1.5 s wait.
+        tokio::time::sleep(Duration::from_millis(3_500)).await;
+        let resumed = hub
+            .events(&id, 0, 10_000)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == "user_message")
+            .filter(|e| e.msg.pointer("/_meta/provenance/kind") == Some(&json!("auto_resume")))
+            .count();
+        let stopped = kinds(&hub).iter().filter(|k| *k == "auto_resume_stopped").count();
+        if replaces {
+            assert_eq!(
+                (resumed, stopped),
+                (0, 1),
+                "the switched-from chat went on: {:?}",
+                kinds(&hub)
+            );
+        } else {
+            assert_eq!(
+                (resumed, stopped),
+                (1, 0),
+                "a fork beside the chat stopped it: {:?}",
+                kinds(&hub)
+            );
+        }
+        hub.shutdown_all().await;
+    }
+}

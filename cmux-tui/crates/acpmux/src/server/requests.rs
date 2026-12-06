@@ -1621,15 +1621,15 @@ async fn fork_session(
         let request = params.pointer("/_meta/acpmux/requestId").and_then(Value::as_str);
         hub.fork_once(&s, request, hub.fork_cancellable(token, fork)).await?
     };
-    // Onto another harness from a remote device: the mode a chat that device starts runs
-    // in (`session/new` above), its family's reviewed asking default, or the fork is
-    // ended and refused. A plain fork keeps the chat's mode, which the guard checked.
+    // Onto another harness from a remote device: its family's reviewed asking default
+    // (`session/new` above), else the fork is refused. A plain fork keeps the checked mode.
     if switched && remote_switch {
         let peer = super::remote_guard::settles_as_peer(conn.origin, conn.auth, &params);
         let cloud_mobile = super::remote_guard::cloud_mobile(&params);
         heap(|| super::remote_guard::settle_web_session_mode(hub, &new, peer, cloud_mobile))
             .await?;
     }
+    super::fork_through::replaced(hub, &s, &params); // the fork is final: an in-place switch
     attach(hub, conn, &new.id);
     let meta = new.meta();
     let mut summary = hub.session_summary(&new);
