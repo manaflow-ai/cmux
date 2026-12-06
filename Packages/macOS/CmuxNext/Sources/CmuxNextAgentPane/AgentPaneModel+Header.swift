@@ -32,6 +32,18 @@ public struct AgentPaneMoveTarget: Equatable, Sendable {
         return shown == requested
     }
 
+    /// Move to… while Cloud v1 is off (``AgentPaneHandOff/cloudV1Off``): a chat can no longer move to one of the
+    /// first Cloud's machines, so those rows are not offered. This Mac (a chat a move took from here comes back)
+    /// and SSH machines stay. A move to Cloud is the chat's own (Session Info, on the `cloud-v2` harness).
+    public nonisolated static func withoutV1Machines(_ targets: [AgentPaneMoveTarget]) -> [AgentPaneMoveTarget] {
+        withoutV1Machines(targets, off: AgentPaneHandOff.cloudV1Off)
+    }
+
+    /// ``withoutV1Machines(_:)`` for a given `off` (tests name it; the guard is off in a test process).
+    nonisolated static func withoutV1Machines(_ targets: [AgentPaneMoveTarget], off: Bool) -> [AgentPaneMoveTarget] {
+        off ? targets.filter { $0.kind != "cloud" } : targets
+    }
+
     /// Whether the title menu may list Cloud move targets: signed in, with the machine list loaded
     /// for the account signed in now (the App's `CloudService.hasLoadedCurrentMachines`).
     public nonisolated static func offered(signedIn: Bool, loadedCurrent: Bool) -> Bool {
@@ -137,6 +149,10 @@ public struct AgentPaneHeaderHooks {
     /// Whether the chat is half of a terminal and chat pair, so its "..." offers Switch to Terminal
     /// (`pane.tabState {terminalSwitch: true}`'s `terminalSwitch`, read as the menu opens). None by default.
     public var switchesToTerminal: @MainActor () -> Bool
+    /// Whether a terminal of this app runs the chat's conversation now (`pane.tabState {terminalSwitch: true}`'s
+    /// `terminalRuns`): the chat that follows it takes over through the app, which ends that terminal's agent
+    /// (webviews direct.ts `takeOver`). None by default.
+    public var runsInTerminal: @MainActor () -> Bool = { false }
 
     public init(run: @escaping @MainActor (String, String?) -> Void,
                 toggle: (@MainActor (String, String?) -> Void)? = nil,
@@ -327,6 +343,13 @@ extension AgentPaneModel {
                 return AgentPaneReply.failure(code: "unavailable", message: "No customizations menu")
             }
             return AgentPaneReply.success()
+        case .newTabToolbarMenu(let button, let x, let y, let width, let height):
+            guard newTab != nil else { return Self.unsupported("newTab.toolbarMenu") }
+            guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+            guard onNewTabToolbarMenuRect?(button, CGRect(x: x, y: y, width: width, height: height)) == true else {
+                return AgentPaneReply.failure(code: "unavailable", message: "No toolbar menu")
+            }
+            return AgentPaneReply.success()
         case .tabRowToolsOpenMenu(let id, let menuItemID):
             guard tabRow.nativeToolsEnabled else { return AgentPaneReply.success() }
             onTabRowToolMenuRequested?(id, menuItemID)
@@ -340,7 +363,7 @@ extension AgentPaneModel {
             state["moves"] = moves.ids
             state["moveReasons"] = moves.reasons
             state["moveTargets"] = header.moveTargets().map(\.reply)
-            if terminalSwitch { state["terminalSwitch"] = header.switchesToTerminal() }
+            if terminalSwitch { (state["terminalSwitch"], state["terminalRuns"]) = (header.switchesToTerminal(), header.runsInTerminal()) }
             return AgentPaneReply.success(state)
         case .sideChat(let fork, let splitRight):
             return await AgentPaneSideChat.open(fork, splitRight: splitRight, in: self)

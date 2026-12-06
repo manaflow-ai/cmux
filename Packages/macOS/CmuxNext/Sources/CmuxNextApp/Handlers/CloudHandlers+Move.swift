@@ -69,16 +69,20 @@ extension CloudHandlers {
         // to Cloud, so an agent's run, MCP or any socket run is refused here too, with why. The person's click in the app
         // (the page's gesture-gated `action.run`, the palette) runs them; Auto's own moves run Move to Cloud and Bring Back directly.
         let place = services.cloud.placeDriver ?? CloudPlaceDriver(place: services.cloud.place, host: services)
+        // AutoCloud is gated behind labs.autoCloud until launch: off, no chat is on Auto and no Auto pass runs.
+        place.place.autoAllowed = { [weak services] in services?.settings?.snapshot.autoCloudLab == true }
         if services.cloud.placeDriver == nil { services.cloud.placeDriver = place; place.start() }
         for id in [AppServices.placeSet, AppServices.prioritySet, AppServices.placeRetry, AppServices.placeEvacuate, AppServices.placeCancel, AppServices.placeEvacuateCancel, AppServices.placeBringBackAll] {
             let cancels = id == AppServices.placeCancel || id == AppServices.placeEvacuateCancel
-            // A cancel is never refused.
-            let allowed: @MainActor () -> String? = { nil }, gated: @MainActor () -> String? = { reason() ?? CloudMoveStrings.placeOff(services.settings?.snapshot.experimentSwitches) }, modes = { services.settings?.snapshot.placeModes ?? [] }, perChat: @MainActor () -> String? = { reason() ?? (modes().isEmpty ? CloudMoveStrings.placeExperimentOff : nil) } // perChat: AutoCloud alone offers a chat's pick, Retry
-            bind(id, registry, reason: cancels ? allowed : [AppServices.placeSet, AppServices.placeRetry].contains(id) ? perChat : gated) { invocation in
+            // A cancel is never refused; the rest only for why this chat cannot move now (`reason`), never an experiment switch (Leo, 2026-12-01: "this is not an experiment. dont do off by default").
+            let allowed: @MainActor () -> String? = { nil }, gated: @MainActor () -> String? = { reason() }, modes = { services.settings?.snapshot.placeModes ?? [] }
+            bind(id, registry, reason: cancels ? allowed : gated) { invocation in
                 guard !CloudMoveAsks.isAgent(invocation), !invocation.viaControlSocket else { throw ActionFailure(message: CloudMoveStrings.placeIsPersons) }
                 let tab = context.daemonTab(invocation)?.0.id, named = CloudPlaceDriver.named(invocation["sessions"]?.stringValue), row = CloudPlaceDriver.row(named)
                 switch id {
                 case AppServices.placeSet:
+                    // AutoCloud is gated behind labs.autoCloud until launch: `auto` is offered only with the flag on.
+                    if invocation["mode"]?.stringValue == "auto", !modes().contains("auto") { throw ActionFailure(message: CloudPlaceDriver.autoCloudUnavailable) }
                     guard let mode = invocation["mode"]?.stringValue, modes().contains(mode) else { throw ActionFailure(message: CloudMoveStrings.placeModeRefused(invocation["mode"]?.stringValue)) }
                     // A move refused at once fails in the chat's flow (with Retry) and answers the page with why.
                     if let refusal = place.setMode(mode, tab: tab, session: row, claims: CloudPlaceClaims(invocation)) { throw ActionFailure(message: refusal.message) }

@@ -62,7 +62,7 @@ run 0 "$TMP/bin:/usr/bin:/bin" "$five" -- -p cmux-tui-platform --lib platform::t
 
 # A selection that matches nothing is still red (cargo-test-selected.sh).
 run 1 "$TMP/bin:/usr/bin:/bin" "$zero" -- -p cmux-tui-platform --lib no_such_test::
-grep -q 'ran no test' <<<"$OUT" || fail "no 'ran no test' message:
+grep -q 'ran no test' < <(printf '%s\n' "$OUT") || fail "no 'ran no test' message:
 $OUT"
 
 # A failing cargo run keeps its status.
@@ -71,7 +71,7 @@ STUB_STATUS=101 run 101 "$TMP/bin:/usr/bin:/bin" "$five" -- -p cmux-tui-platform
 # No wine: refused with an install hint, cargo never runs.
 rm -f "$TMP/args"
 run 2 "$TMP/nowine" "$five" -- -p cmux-tui-platform --lib platform::tests::
-grep -q 'no wine on PATH' <<<"$OUT" || fail "no 'no wine' message:
+grep -q 'no wine on PATH' < <(printf '%s\n' "$OUT") || fail "no 'no wine' message:
 $OUT"
 [[ ! -e "$TMP/args" ]] || fail "cargo ran without wine"
 

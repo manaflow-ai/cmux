@@ -1112,17 +1112,6 @@
             {
               "keys": [
                 {
-                  "key": "[",
-                  "modifiers": [
-                    "cmd"
-                  ]
-                }
-              ],
-              "when": "surfaceKind != page && !codeEditorFocused"
-            },
-            {
-              "keys": [
-                {
                   "key": "-",
                   "modifiers": [
                     "ctrl"
@@ -1167,17 +1156,6 @@
           },
           "chord": null,
           "aliases": [
-            {
-              "keys": [
-                {
-                  "key": "]",
-                  "modifiers": [
-                    "cmd"
-                  ]
-                }
-              ],
-              "when": "surfaceKind != page && !codeEditorFocused"
-            },
             {
               "keys": [
                 {
@@ -8076,27 +8054,27 @@
         {
           "id": "agent.triage.answer",
           "title": {
-            "en": "Allow and Go to Next Waiting Agent",
-            "ar": "السماح والانتقال إلى الوكيل المنتظر التالي",
-            "bs": "Dozvoli i idi na sljedećeg agenta koji čeka",
-            "da": "Tillad og gå til næste ventende agent",
-            "de": "Erlauben und zum nächsten wartenden Agenten",
-            "es": "Permitir e ir al siguiente agente en espera",
-            "fr": "Autoriser et aller à l’agent en attente suivant",
-            "it": "Consenti e vai al prossimo agente in attesa",
-            "ja": "許可して次の待機中エージェントへ移動",
-            "km": "អនុញ្ញាត ហើយទៅកាន់ភ្នាក់ងាររង់ចាំបន្ទាប់",
-            "ko": "허용하고 다음 대기 중인 에이전트로 이동",
-            "no": "Tillat og gå til neste ventende agent",
-            "pl": "Zezwól i przejdź do następnego czekającego agenta",
-            "pt-BR": "Permitir e ir para o próximo agente em espera",
-            "ru": "Разрешить и перейти к следующему ждущему агенту",
-            "th": "อนุญาตแล้วไปยังเอเจนต์ที่รออยู่ถัดไป",
-            "tr": "İzin ver ve bekleyen sonraki ajana git",
-            "uk": "Дозволити й перейти до наступного агента, що чекає",
-            "vi": "Cho phép và đi tới tác tử đang chờ tiếp theo",
-            "zh-CN": "允许并前往下一个等待中的代理",
-            "zh-TW": "允許並前往下一個等待中的代理"
+            "en": "Allow and Go to Next Agent",
+            "ar": "السماح والانتقال إلى الوكيل التالي",
+            "bs": "Dozvoli i idi na sljedećeg agenta",
+            "da": "Tillad og gå til næste agent",
+            "de": "Erlauben und zum nächsten Agenten",
+            "es": "Permitir e ir al siguiente agente",
+            "fr": "Autoriser et aller à l’agent suivant",
+            "it": "Consenti e vai al prossimo agente",
+            "ja": "許可して次のエージェントへ移動",
+            "km": "អនុញ្ញាត ហើយទៅកាន់ភ្នាក់ងារបន្ទាប់",
+            "ko": "허용하고 다음 에이전트로 이동",
+            "no": "Tillat og gå til neste agent",
+            "pl": "Zezwól i przejdź do następnego agenta",
+            "pt-BR": "Permitir e ir para o próximo agente",
+            "ru": "Разрешить и перейти к следующему агенту",
+            "th": "อนุญาตแล้วไปยังเอเจนต์ถัดไป",
+            "tr": "İzin ver ve sonraki ajana git",
+            "uk": "Дозволити й перейти до наступного агента",
+            "vi": "Cho phép và đi tới tác tử tiếp theo",
+            "zh-CN": "允许并前往下一个代理",
+            "zh-TW": "允許並前往下一個代理"
           },
           "shortcut": {
             "key": "y",
@@ -9346,6 +9324,78 @@
           "shortcut": {
             "key": "y",
             "modifiers": [
+              "shift",
+              "cmd"
+            ]
+          },
+          "chord": null,
+          "aliases": []
+        },
+        {
+          "id": "cloudMove",
+          "title": {
+            "en": "Move to Cloud",
+            "ar": "النقل إلى Cloud",
+            "bs": "Premjesti u Cloud",
+            "da": "Flyt til Cloud",
+            "de": "In die Cloud verschieben",
+            "es": "Mover a Cloud",
+            "fr": "Déplacer vers le Cloud",
+            "it": "Sposta su Cloud",
+            "ja": "Cloud に移動",
+            "km": "ផ្លាស់ទីទៅ Cloud",
+            "ko": "Cloud로 이동",
+            "no": "Flytt til Cloud",
+            "pl": "Przenieś do Cloud",
+            "pt-BR": "Mover para o Cloud",
+            "ru": "Перенести в Cloud",
+            "th": "ย้ายไปยัง Cloud",
+            "tr": "Cloud'a taşı",
+            "uk": "Перенести в Cloud",
+            "vi": "Chuyển lên Cloud",
+            "zh-CN": "移至 Cloud",
+            "zh-TW": "移至 Cloud"
+          },
+          "shortcut": {
+            "key": "y",
+            "modifiers": [
+              "opt",
+              "shift",
+              "cmd"
+            ]
+          },
+          "chord": null,
+          "aliases": []
+        },
+        {
+          "id": "cloudBringBack",
+          "title": {
+            "en": "Bring Back Local",
+            "ar": "إعادة إلى الجهاز المحلي",
+            "bs": "Vrati lokalno",
+            "da": "Hent tilbage lokalt",
+            "de": "Lokal zurückholen",
+            "es": "Traer de vuelta a local",
+            "fr": "Rapatrier en local",
+            "it": "Riporta in locale",
+            "ja": "ローカルに戻す",
+            "km": "នាំត្រឡប់មកមូលដ្ឋាន",
+            "ko": "로컬로 다시 가져오기",
+            "no": "Hent tilbake lokalt",
+            "pl": "Przywróć lokalnie",
+            "pt-BR": "Trazer de volta para o local",
+            "ru": "Вернуть локально",
+            "th": "นำกลับมาที่เครื่อง",
+            "tr": "Yerele geri getir",
+            "uk": "Повернути локально",
+            "vi": "Đưa về máy cục bộ",
+            "zh-CN": "带回本地",
+            "zh-TW": "帶回本機"
+          },
+          "shortcut": {
+            "key": "y",
+            "modifiers": [
+              "ctrl",
               "shift",
               "cmd"
             ]

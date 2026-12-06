@@ -259,7 +259,11 @@ fn a_signed_out_turn_agent_posts_no_compactor_memory_notice() {
         !claude_fault.exists(),
         "no misleading memory notice when Chief's own agent is signed out"
     );
-    assert!(sends(&claude_chief).is_empty(), "{:?}", sends(&claude_chief));
+    assert!(
+        sends(&claude_chief).is_empty(),
+        "{:?}",
+        sends(&claude_chief)
+    );
     assert_eq!(
         stuck_notice_for(
             &status(

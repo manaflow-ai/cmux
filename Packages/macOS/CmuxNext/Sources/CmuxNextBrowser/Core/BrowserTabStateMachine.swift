@@ -7,6 +7,9 @@ public nonisolated enum BrowserNavigationEvent: Hashable, Sendable {
     /// The address a page will load once its engine has a page for it (a Chromium tab no pane showed yet): the
     /// address shows, and nothing loads or commits until the engine starts the load (`.started`).
     case addressPending(URL)
+    /// The engine no longer shows the address a load showed before any document of it committed (Chromium hid a
+    /// page-opened tab's pending entry, or its load ended with no commit): the tab shows no address.
+    case pendingAddressWithdrawn
     case redirected(BrowserNavigationID, url: URL?)
     case committed(BrowserNavigationID, url: URL?)
     case finished(BrowserNavigationID)
@@ -99,6 +102,11 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
             guard !state.isLoading else { return }
             state.url = url
 
+        case .pendingAddressWithdrawn:
+            guard committedURL == nil else { return }
+            state.url = nil
+            startedURL = nil
+
         case .redirected(let id, let url):
             guard id == state.activeNavigation, let url else { return }
             state.url = url
@@ -117,6 +125,7 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
             state.media = nil
             mediaFrames = BrowserMediaFrames()
             state.phase = .committed
+            state.commits &+= 1
             state.security = Self.security(for: state.url)
             committedURL = state.url
 
@@ -140,6 +149,7 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
                 state.phase = .failed(error)
                 state.progress = 0
                 state.activeNavigation = nil
+                if error.engineShowsPage { state.commits &+= 1 } // the engine's own error page or interstitial replaces the document (an interstitial commits with no load start)
             }
 
         case .stopped:

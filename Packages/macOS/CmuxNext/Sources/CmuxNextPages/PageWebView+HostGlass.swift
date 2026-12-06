@@ -21,7 +21,7 @@ extension PageWebView {
             layer.autoresizingMask = [.width, .height]
             // Under the page's content: its see-through pixels show the glass, its content draws on top
             // (a Chromium page is a child window above this view, so the glass shows through it the same).
-            addSubview(layer, positioned: .below, relativeTo: webView)
+            addSubview(layer, positioned: .below, relativeTo: webViewIfLoaded ?? chromiumSession?.page.contentView)
             hostGlassLayer = layer
         }
         if layer.frame != bounds { layer.frame = bounds }

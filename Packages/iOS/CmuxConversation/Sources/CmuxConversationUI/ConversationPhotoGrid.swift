@@ -43,17 +43,28 @@ final class ConversationPhotoGridView: UIView, UICollectionViewDataSource, UICol
     override func layoutSubviews() {
         super.layoutSubviews()
         grid.frame = bounds
-        message.frame = bounds.insetBy(dx: 32, dy: 0)
+        // The columns (and the message) stay inside each side's safe area
+        // (an iPhone Duo's vertical system bar is on one side only; 0 on an
+        // iPhone in portrait); the card's background still spans the sheet.
+        let safe = ConversationSideInsets(left: safeAreaInsets.left, right: safeAreaInsets.right)
+        message.frame = bounds.inset(by: UIEdgeInsets(top: 0, left: 32 + safe.left, bottom: 0, right: 32 + safe.right))
         if let layout = grid.collectionViewLayout as? UICollectionViewFlowLayout {
             // Messages: three square columns with a 5 px (1.67 pt at 3x) gutter
             // and no slack, so the outer columns run to the card's edges.
             let scale = window?.screen.scale ?? traitCollection.displayScale
             let gutter = round(1.67 * scale) / scale
-            let side = (bounds.width - 2 * gutter) / 3 - 0.001
+            let side = (bounds.width - safe.left - safe.right - 2 * gutter) / 3 - 0.001
             layout.minimumInteritemSpacing = gutter
             layout.minimumLineSpacing = gutter
+            let sectionInset = UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right)
+            if layout.sectionInset != sectionInset { layout.sectionInset = sectionInset }
             layout.itemSize = CGSize(width: side, height: side)
         }
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
     }
 
     private func load() {
@@ -100,7 +111,7 @@ final class ConversationPhotoGridView: UIView, UICollectionViewDataSource, UICol
         } else if selection.count < PhotoDrawerGeometry.selectionLimit(iOS27: ConversationComposerView.isIOS27) {
             selection.append(asset.localIdentifier)
         }
-        ConversationHaptics.selectionChanged()
+        UISelectionFeedbackGenerator().selectionChanged()
         refreshBadges()
         onSelection?(selection)
     }

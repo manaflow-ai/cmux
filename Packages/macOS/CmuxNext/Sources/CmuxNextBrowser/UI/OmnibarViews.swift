@@ -15,10 +15,26 @@ final class OmnibarPillView: NSView {
     /// fade here kept the focusing click's editing fill from showing for
     /// several frames after the press (omnibar mouse-down latency).
     var state: State = .idle { didSet { if oldValue != state { refresh(animated: false) } } }
+    /// At rest a browser chrome's bar takes this share of the selected tab's fill, and the tab's corners: the whole
+    /// fill in its own row under the tabs (Lucas 2026-12-04: the tab drew #212327 and the bar #25272B, "make sure that
+    /// all of these are the same colour"), and in the tab row the share the tabs keep in a window that is not main.
+    /// Nil: the bar's own fill and corners (no bar of the app asks for them now).
+    var tabFillShare: CGFloat? = 1 { didSet { if oldValue != tabFillShare { refresh(animated: false) } } }
+
+    /// On a 1/255 alpha step, as the tab's pill (``NSColor/onByteAlpha``): #212326 in the default dark theme, in the
+    /// strip, in the vertical tab list and here.
+    private var tabFill: NSColor? { tabFillShare.map { Palette.selectionFill.withAlphaComponent(Palette.selectionFill.alphaComponent * $0).onByteAlpha } }
+
     /// Where the pointer is now (`OmnibarPointer`): a hide, a tab switch or
     /// a window change under a still pointer clears it.
     private var hover: PointerHover?
     private var isHovering: Bool { hover?.isHovering ?? false }
+    /// The bar shows again and has not been laid out since: its frame is the one it left with (a field that left the
+    /// tab row is across the pane's top, under the tabs), so it reads no hover from it.
+    private var awaitsLayout = false
+    /// The bar reads its hover when it is laid out, not when it shows: while a field can sit in the tab row
+    /// (``OmnibarPlacement``). The shipped placement reads it as it shipped.
+    private var hoversAtLayout: Bool { OmnibarPlacement.current != .separate }
     /// Whether the pointer is over the bar (`debug.omnibar`).
     var debugHovering: Bool { isHovering }
     /// The pointer came onto the bar (true) or left it: the bar shows its quiet icons then (`AddressBarView`).
@@ -39,10 +55,8 @@ final class OmnibarPillView: NSView {
     private var glass: GlassPanelView?
     /// Ends with the view (the loop holds it weakly).
     private var lookLoop: ObservationLoop?
-    /// The editing ring, drawn outside the bar's edge so the field keeps its whole height (Lucas 2026-11-15: "the ring
-    /// should be outside of the input"), its corner the bar's plus the ring's width (concentric). It lives in the pane's
-    /// own layer (``ringPlace(ring:)``), over the content area's clip, so the bar can sit one tab gap under the tabs with the
-    /// ring whole (Lucas 2026-11-15: the gap from the tab to the bar is the gap above the tab).
+    /// The editing ring, drawn inset inside the bar's bounds with the bar's own corner radius so
+    /// it never bleeds into the tab strip or adjacent toolbar buttons (matches the New Tab omnibar).
     private let ringLayer = CALayer()
 
     override init(frame: NSRect) {
@@ -61,6 +75,7 @@ final class OmnibarPillView: NSView {
             self?.refresh(animated: true, fade: ChromeHover.fade(showing: hovering))
             self?.onHoverChange?(hovering)
         }
+        hover?.isHoverable = { [weak self] in self?.awaitsLayout == false }
         lookLoop = ObservationLoop { [weak self] in
             let next = OmnibarGlassLook.current
             self?.look = next
@@ -90,7 +105,7 @@ final class OmnibarPillView: NSView {
 
     override func viewDidUnhide() {
         super.viewDidUnhide()
-        hover?.refresh()
+        if hoversAtLayout { (awaitsLayout, needsLayout) = (true, true) } else { hover?.refresh() }
         applyShape()
     }
 
@@ -98,7 +113,7 @@ final class OmnibarPillView: NSView {
         super.viewDidMoveToWindow()
         // Out of a window, the ring leaves the pane's layer with the bar.
         if window == nil { ringLayer.removeFromSuperlayer() }
-        hover?.refresh()
+        if window == nil || !hoversAtLayout { hover?.refresh() } else { (awaitsLayout, needsLayout) = (true, true) }
         // A theme repaint skips a pill outside the window (a dark-to-dark
         // theme switch brings no appearance change on return).
         refresh(animated: false)
@@ -113,6 +128,9 @@ final class OmnibarPillView: NSView {
     override func layout() {
         super.layout()
         applyShape()
+        guard awaitsLayout || hoversAtLayout else { return }
+        awaitsLayout = false
+        hover?.refresh() // the bar is at its place: it showed again, or took a new size under a pointer that did not move
     }
 
     /// Glass draws only with a material and without Reduce Transparency.
@@ -157,76 +175,39 @@ final class OmnibarPillView: NSView {
                 "background_opacity": look.backgroundOpacity, "resolved_coverage": coverage, "glass": glass != nil]
     }
 
-    /// Where the ring goes: around the bar in its own layer; in the pane's layer when it crosses its content area's top
-    /// edge (``PaneContentAreaView`` clips to its bounds, which start at the toolbar's top edge); inside the bar's edge,
-    /// as before, when the bar touches an edge the pane cannot hold still.
-    private enum RingPlace {
-        case bar
-        case pane(NSView)
-        case inside
-    }
-
-    /// Only a flipped pane takes the ring over its top edge: there the bar keeps its distance from the pane's top
-    /// through a vertical resize, which runs no layout of the bar's own, so the ring needs no window observer to stay on
-    /// the bar. A bar on the area's bottom edge (a toolbar at the bottom of a borderless pane) moves with that edge, so
-    /// its ring draws inside.
-    private func ringPlace(ring: CGFloat) -> RingPlace {
-        var view = superview
-        while let current = view {
-            if current is PaneContentAreaView {
-                let around = current.convert(bounds.insetBy(dx: -ring, dy: -ring), from: self)
-                let area = current.bounds
-                let crossesTop = current.isFlipped ? around.minY < area.minY : around.maxY > area.maxY
-                let crossesBottom = current.isFlipped ? around.maxY > area.maxY : around.minY < area.minY
-                if crossesBottom { return .inside }
-                guard crossesTop else { return .bar }
-                guard let pane = current.superview, pane.layer != nil, pane.isFlipped else { return .inside }
-                return .pane(pane)
-            }
-            view = current.superview
-        }
-        return .bar
-    }
-
     /// The ring's host layer and its frame in that layer, for tests.
     var debugRing: (host: CALayer?, frame: CGRect) { (ringLayer.superlayer, ringLayer.frame) }
 
-    /// The ring around the bar, one ring width outside it, in its host's layer, only while the bar is editing: out of
-    /// editing it leaves the host, so a bar that blurs, moves to another pane or hides leaves no ring behind.
+    /// The ring inset inside the bar's own bounds while editing: out of editing it leaves the layer,
+    /// so a bar that blurs, moves to another pane or hides leaves no ring behind.
     private func placeRing(radius: CGFloat) {
-        guard state == .editing, window != nil, layer != nil else {
+        guard state == .editing, window != nil, let hostLayer = layer else {
             ringLayer.removeFromSuperlayer()
             return
         }
-        let ring = Metrics.lineWidth(OmnibarStyle.ringWidth)
-        let place = ringPlace(ring: ring)
-        let host: NSView
-        if case .pane(let pane) = place { host = pane } else { host = self }
-        guard let hostLayer = host.layer else { return }
         if ringLayer.superlayer !== hostLayer {
             ringLayer.removeFromSuperlayer()
             hostLayer.addSublayer(ringLayer)
         }
-        ringLayer.zPosition = host === self ? 1 : 100
-        if case .inside = place {
-            ringLayer.frame = bounds
-            ringLayer.cornerRadius = radius
-        } else {
-            let around = bounds.insetBy(dx: -ring, dy: -ring)
-            // Through the views: a layer-backed view's layer shares its view's coordinates (the layer tree can skip views).
-            ringLayer.frame = host === self ? around : host.convert(around, from: self)
-            ringLayer.cornerRadius = radius + ring
-        }
+        ringLayer.zPosition = 1
+        ringLayer.frame = bounds
+        ringLayer.cornerRadius = radius
         ringLayer.isHidden = isHiddenOrHasHiddenAncestor
     }
 
     private func applyShape() {
         // Open, the pill is the card's top: it takes the card's corner, so its fill does not square off the card's
         // rounder top corners (`OmnibarStyle.cardCornerRadius`).
+        // In the tab row the bar is a tab: the tab's radius and its corner curve (`TabStripMetrics.cornerRadius`).
+        // A radius the person set for the bar (`browser.omnibar.cornerRadius`) wins over the tab's.
+        let asTab = tabFillShare != nil && state != .card && look.cornerRadius == nil
+        let height = bounds.height > 0 ? bounds.height : OmnibarStyle.barHeight
         let radius = state == .card ? OmnibarStyle.cardCornerRadius
-            : look.resolvedCornerRadius(barHeight: bounds.height > 0 ? bounds.height : OmnibarStyle.barHeight)
+            : asTab ? OmnibarStyle.tabCornerRadius(height: height)
+            : look.resolvedCornerRadius(barHeight: height)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        for shape in [layer, ringLayer] { shape?.cornerCurve = asTab ? Metrics.tabCornerCurve : .continuous }
         layer?.cornerRadius = radius
         glass?.cornerRadius = radius
         placeRing(radius: radius)
@@ -272,7 +253,7 @@ final class OmnibarPillView: NSView {
                 } else {
                     // The flat fill (`AddressBarSurface`): a tonal step over the
                     // toolbar that keeps a see-through window's transparency.
-                    fill = state == .idle ? OmnibarStyle.barFill(barState, coverage: look.backgroundOpacity) : OmnibarStyle.cardFill
+                    fill = state == .idle ? (isHovering || look.backgroundOpacity > 0 ? nil : tabFill) ?? OmnibarStyle.barFill(barState, coverage: look.backgroundOpacity) : OmnibarStyle.cardFill
                 }
                 // The backing layer takes no implicit action, so the fill
                 // fades with an explicit animation: it eases between rest,

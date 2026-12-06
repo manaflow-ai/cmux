@@ -63,13 +63,6 @@ final class MessageCell: UICollectionViewCell {
     private(set) lazy var accessibility = MessageCellAccessibility(cell: self)
 
     private(set) var model: MessageRowModel?
-    weak var activeTextSelection: BubbleTextSelectionView?
-    var selectableLabel: UILabel? {
-        if !textLabel.isHidden, (textLabel.attributedText?.length ?? 0) > 0 { return textLabel }
-        if !emojiLabel.isHidden, !(emojiLabel.text ?? "").isEmpty { return emojiLabel }
-        return nil
-    }
-
     private var previousRowID: String?
     /// The row's send flight is in the air (see `setFlightHidden`).
     var isFlightHidden = false
@@ -89,6 +82,10 @@ final class MessageCell: UICollectionViewCell {
     var replyDrag: CGFloat = 0 { didSet { applyShifts() } }
     /// Select mode leading shift for incoming rows.
     var selectionShift: CGFloat = 0 { didSet { applyShifts() } }
+    /// The transcript's horizontal safe-area insets (set before `configure`):
+    /// the swipe-left time ends inside the right one and select mode's check
+    /// circle starts inside the left one. Zero on an iPhone in portrait.
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
     /// Where the reply line starts above the row (negative: in the gap over
     /// it), for a reply that joins the thread block above; the transcript
     /// sets it from the row spacing before `configure`.
@@ -150,7 +147,6 @@ final class MessageCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        activeTextSelection?.end()
         imageTasks.forEach { $0.cancel() }
         imageTasks = []
         previousRowID = nil
@@ -190,11 +186,6 @@ final class MessageCell: UICollectionViewCell {
     }
 
     private func configureContents(model: MessageRowModel, layout: MessageCellLayout, text: NSAttributedString) {
-        if let selection = activeTextSelection, selection.rowID != model.rowID ||
-            selection.frame != (layout.textFrame ?? layout.emojiFrame.map { MessageCellLayout.emojiGlyphFrame(in: $0) }) ||
-            selection.text != (layout.textFrame == nil ? model.message.text : text.string) {
-            selection.end()
-        }
         let wasScheduled = self.model?.rowID == model.rowID && self.model?.message.isScheduled == true
         self.model = model
         self.cellLayout = layout
@@ -428,7 +419,7 @@ final class MessageCell: UICollectionViewCell {
             timeLabelSizedFor = (timeLabel.text, timeLabel.font)
         }
         let anchor = cellLayout.contentFrame
-        timeLabel.setUntransformedFrame(CGRect(x: TimestampDrawerLabelGeometry.minX(width: contentView.bounds.width, labelWidth: timeLabel.bounds.width, fraction: 0), y: anchor.midY - timeLabel.bounds.height / 2, width: timeLabel.bounds.width, height: timeLabel.bounds.height))
+        timeLabel.setUntransformedFrame(CGRect(x: TimestampDrawerLabelGeometry.minX(width: contentView.bounds.width, labelWidth: timeLabel.bounds.width, fraction: 0, safeRight: safeSides.right), y: anchor.midY - timeLabel.bounds.height / 2, width: timeLabel.bounds.width, height: timeLabel.bounds.height))
         replyIndicator.place(at: replyIndicatorCenter)
         applyShifts()
     }
@@ -458,7 +449,7 @@ final class MessageCell: UICollectionViewCell {
         imageTasks.forEach { $0.cancel() }
         imageTasks = []
         while imageViews.count < layout.imageFrames.count {
-            let view = UIImageView()
+            let view = ConversationPhotoView(frame: .zero)
             view.contentMode = .scaleAspectFill
             view.clipsToBounds = true
             view.layer.cornerRadius = ConversationTheme.bubbleCornerRadius
@@ -558,8 +549,8 @@ final class MessageCell: UICollectionViewCell {
         let width = contentView.bounds.width
         let labelWidth = timeLabel.bounds.width
         timeLabel.transform = CGAffineTransform(
-            translationX: TimestampDrawerLabelGeometry.minX(width: width, labelWidth: labelWidth, fraction: timestampReveal)
-                - TimestampDrawerLabelGeometry.minX(width: width, labelWidth: labelWidth, fraction: 0),
+            translationX: TimestampDrawerLabelGeometry.minX(width: width, labelWidth: labelWidth, fraction: timestampReveal, safeRight: safeSides.right)
+                - TimestampDrawerLabelGeometry.minX(width: width, labelWidth: labelWidth, fraction: 0, safeRight: safeSides.right),
             y: 0
         )
     }
@@ -742,6 +733,9 @@ extension MessageCell {
 final class TimestampCell: UICollectionViewCell {
     static let reuseID = "timestamp"
     private let label = UILabel()
+    /// The transcript's horizontal safe-area insets: the label centres on
+    /// the safe band (zero on an iPhone in portrait).
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -792,7 +786,9 @@ final class TimestampCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        label.frame = CGRect(x: 16, y: 10, width: contentView.bounds.width - 32, height: max(18, ceil(ConversationTheme.timestampFont.lineHeight)))
+        label.frame = ConversationTranscriptColumns.centeredLabelFrame(
+            width: contentView.bounds.width, safe: safeSides, sideInset: 16, y: 10, height: max(18, ceil(ConversationTheme.timestampFont.lineHeight))
+        )
     }
 
     /// Where a label sized to one caption line (13.33 pt at Large, as
@@ -874,6 +870,8 @@ final class LoadingCell: UICollectionViewCell {
     /// ChatKit's load-more row (CKTranscriptHeaderCell.defaultCellHeight).
     static let height: CGFloat = 20
     let spinner = CmuxSpinnerView(side: 20)
+    /// The transcript's horizontal safe-area insets: the spinner centres on the safe band.
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -895,7 +893,7 @@ final class LoadingCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        spinner.center = CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
+        spinner.center = CGPoint(x: contentView.bounds.midX + (safeSides.left - safeSides.right) / 2, y: contentView.bounds.midY)
     }
 }
 
@@ -954,6 +952,8 @@ final class ConversationStartCell: UICollectionViewCell {
 
     private let label = UILabel()
     private var content: (title: String, subtitle: String)?
+    /// The transcript's horizontal safe-area insets: the label centres on the safe band.
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -981,7 +981,7 @@ final class ConversationStartCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        label.frame = CGRect(x: 16, y: Self.topInset, width: contentView.bounds.width - 32, height: Self.textHeight)
+        label.frame = ConversationTranscriptColumns.centeredLabelFrame(width: contentView.bounds.width, safe: safeSides, sideInset: 16, y: Self.topInset, height: Self.textHeight)
     }
 }
 
@@ -1046,6 +1046,37 @@ extension UIView {
     func setUntransformedFrame(_ frame: CGRect) {
         bounds = CGRect(origin: bounds.origin, size: frame.size)
         center = CGPoint(x: frame.midX, y: frame.midY)
+    }
+}
+/// A photo balloon. Until (or unless) its bytes decode it shows a photo glyph on the
+/// placeholder fill, never a blank balloon (I27: a photo whose bytes never came drew as
+/// a tall empty gray bubble).
+final class ConversationPhotoView: UIImageView {
+    private let glyph = UIImageView(image: UIImage(systemName: "photo"))
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        glyph.contentMode = .scaleAspectFit
+        glyph.tintColor = ConversationTheme.secondaryText
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)
+        addSubview(glyph)
+        updateGlyph()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var image: UIImage? {
+        didSet { updateGlyph() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        glyph.frame = CGRect(x: bounds.midX - 20, y: bounds.midY - 20, width: 40, height: 40)
+    }
+
+    private func updateGlyph() {
+        glyph.isHidden = image != nil
     }
 }
 #endif

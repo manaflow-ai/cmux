@@ -22,11 +22,20 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
-LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}"
+# The owned Linux pool, overflowing through the switch when it is full (#75392, tests/test_ci_linux_overflow_switch_read.py).
+LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 
 GATEWAY_MAC = frozenset({
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
-    "cmux-next-head-compile.yml#compile",
+    "cmux-next-head-compile.yml#compile-fleet",
+    # linux-pickers-gone froze these to the label, as release-compile-fleet below (#68646: they took the gateway by
+    # vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'); each submits one ledger-admitted fleet Mac step and waits.
+    "cmux-next.yml#daemon-test-fleet",
+    "cmux-next.yml#dev-release-fleet",
+    "cmux-next.yml#swift-test-fleet",
+    # #68742: the CEF shim compile on the pull request that changes it, one fleet step; its client is the
+    # controller's, sha256-checked (tests/test_ci_cmux_ci_client_guarded.py FALLBACK).
+    "cmux-next-cef-shim-compile.yml#shim-compile-fleet",
     "cmux-next-ios-energy-nightly.yml#bench",
     "cmux-next-ios-keyboard-motion.yml#bench",
     "cmux-next-iphone-clips.yml#record",
@@ -43,8 +52,9 @@ GATEWAY_MAC = frozenset({
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
     "bench-baselines-nightly.yml#record-mac-fleet",
     "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
-    "chief-evals.yml#fleet-ab",
     "cloud-mvp-nightly-readback.yml#readback-fleet",  # #65798, as chat-move
+    # #74952: a signed-in Cloud move matrix, one fleet step and a wait, the same shape as readback-fleet.
+    "cloud-move-matrix.yml#matrix-fleet",
     "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
@@ -53,6 +63,7 @@ GATEWAY_MAC = frozenset({
     "cmux-next-split-table.yml#measure-fleet",
     "cmux-next-ui-shells.yml#build-fleet",
     "cmux-next-tip-test-compile.yml#compile-fleet",
+    "cmux-tui-artifacts.yml#compile-check-fleet",
     "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
     "nightly-interaction-latency.yml#benches-fleet",
     "rivals-nightly.yml#record-rivals-fleet",
@@ -75,7 +86,6 @@ GATEWAY_MAC = frozenset({
 })
 
 MOVED = {
-    "chief-evals.yml#fleet-ab": "scripts/measure/chief-evals.sh",
     "cmux-next-tip-test-compile.yml#compile-fleet": "scripts/ci/tip-test-compile.sh",
     "cmux-next-pane-transport-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
@@ -119,7 +129,6 @@ HOOK_NAMED = frozenset({
 # Gateway jobs the hook's list does not name and whose id does not end in -fleet, from before this check. Each still
 # runs or is skipped by its own condition; renaming one to -fleet takes it off this list.
 HOOK_UNNAMED_KNOWN = frozenset({
-    "cmux-next-head-compile.yml#compile",
     "cmux-next-perf-budgets.yml#measure",
     "cmux-next-web-perf.yml#stress-measure",
     "ios-base-bisect.yml#bisect",

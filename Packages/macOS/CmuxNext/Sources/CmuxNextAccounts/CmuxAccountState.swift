@@ -4,7 +4,7 @@ public import Foundation
 /// and where a sign-in in progress stands. The App reads it from Cloud auth.
 public struct CmuxAccountState: Equatable, Sendable {
     public var signedIn: Bool
-    /// A masked account label (`c…@o…`), never the full email.
+    /// The signed-in account's email address (or display name when no email is present).
     public var label: String?
     /// A sign-in is in progress (its popup or browser page is open).
     public var signingIn: Bool

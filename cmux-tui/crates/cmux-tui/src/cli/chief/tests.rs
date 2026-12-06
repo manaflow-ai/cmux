@@ -361,12 +361,72 @@ fn the_chief_home_resolves_as_the_app_resolves_it() {
     assert_eq!(by_env.session(), "cmux-chief-36e35ec2");
 }
 
+/// One Chief, one acpmux (2026-12-01 18:35 PT): `cmux chief` started NIGHTLY's brain on the home's
+/// own `acpmux/` while the app's Home runs it on the app's `~/.acpmux` (#22900); each host then
+/// called the other daemon's live subagents gone. The CLI gives the brain the daemon the app
+/// would, supervised as the app gives it.
+#[test]
+fn cmux_chief_starts_nightlys_brain_on_the_apps_acpmux() {
+    use super::home::ChiefHome;
+    use super::launch::brain_acpmux_env;
+    use cmux_agent_pane_policy::build_identity::BuildIdentity;
+    use std::path::{Path, PathBuf};
+    let user = Path::new("/Users/a");
+    let cwd = Path::new("/work");
+    let env_of = |home: &ChiefHome| -> std::collections::BTreeMap<&str, Option<String>> {
+        brain_acpmux_env(home, 501).into_iter().collect()
+    };
+    let nightly = BuildIdentity::new(Some("com.cmuxterm.app.nightly"), None);
+    let named =
+        |key: &str| (key == "CMUX_CHIEF_HOME").then(|| "/Users/a/.cmux/chief/default".to_owned());
+    let work =
+        |key: &str| (key == "CMUX_CHIEF_HOME").then(|| "/Users/a/.cmux/chief/work".to_owned());
+    let homes = [
+        ChiefHome::resolve_for(None, |_| None, user, cwd, Some(&nightly)),
+        ChiefHome::resolve_for(None, |_| None, user, cwd, None),
+        // A Chief's own turn names the home (CMUX_CHIEF_HOME).
+        ChiefHome::resolve_for(None, named, user, cwd, Some(&nightly)),
+        // ...another account's home, named with no CMUX_NEXT_CHIEF_ACCOUNT.
+        ChiefHome::resolve_for(None, work, user, cwd, Some(&nightly)),
+    ];
+    for (build, home) in [0, 1, 2, 3].into_iter().zip(homes) {
+        let account = if build == 3 { "work" } else { "default" };
+        assert_eq!(home.root, PathBuf::from("/Users/a/.cmux/chief").join(account));
+        let env = env_of(&home);
+        assert_eq!(env["ACPMUX_HOME"].as_deref(), Some("/Users/a/.acpmux"), "{build:?}");
+        assert_eq!(env["ACPMUX_SOCKET"].as_deref(), Some("/Users/a/.acpmux/acpmux.sock"));
+        assert_eq!(env["OPTCHAT_ACPMUX_SUPERVISED"].as_deref(), Some("1"));
+        assert_eq!(env["OPTCHAT_ACPMUX_SHARED"], None);
+    }
+    // The kill switch, a build with a home of its own, an isolated or explicit home: the home's
+    // own daemon, which the brain starts.
+    let own = |key: &str| (key == "CMUX_CHIEF_OWN_ACPMUX").then(|| "1".to_owned());
+    let dev = BuildIdentity::new(Some("com.cmuxterm.app.debug.my-tag"), None);
+    let isolated = |key: &str| (key == "CMUX_NEXT_NO_ACTIVATE").then(|| "1".to_owned());
+    let homes = [
+        ChiefHome::resolve_for(None, own, user, cwd, Some(&nightly)),
+        ChiefHome::resolve_for(None, |_| None, user, cwd, Some(&dev)),
+        ChiefHome::resolve_for(None, isolated, user, cwd, Some(&nightly)),
+        ChiefHome::resolve_for(Some(Path::new("/tmp/c")), |_| None, user, cwd, Some(&nightly)),
+    ];
+    for home in homes {
+        let env = env_of(&home);
+        let own_home = home.root.join("acpmux").display().to_string();
+        assert_eq!(env["ACPMUX_HOME"].as_deref(), Some(own_home.as_str()), "{home:?}");
+        assert_eq!(env["OPTCHAT_ACPMUX_SUPERVISED"], None, "{home:?}");
+    }
+}
+
 #[test]
 fn the_acpmux_socket_follows_acpmux_length_rule() {
     use super::home::ChiefHome;
-    let short = ChiefHome { root: "/h/c".into(), isolated: true };
+    let short = ChiefHome { root: "/h/c".into(), isolated: true, app_acpmux: None };
     assert_eq!(short.acpmux_socket(501), std::path::PathBuf::from("/h/c/acpmux/acpmux.sock"));
-    let long = ChiefHome { root: format!("/{}", "x".repeat(100)).into(), isolated: true };
+    let long = ChiefHome {
+        root: format!("/{}", "x".repeat(100)).into(),
+        isolated: true,
+        app_acpmux: None,
+    };
     let socket = long.acpmux_socket(501).to_string_lossy().into_owned();
     assert!(socket.starts_with("/tmp/acpmux-501/") && socket.ends_with(".sock"), "{socket}");
 }

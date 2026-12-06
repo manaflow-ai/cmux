@@ -78,6 +78,26 @@ class Pick(unittest.TestCase):
             stable_next.pick(feed(item(200)), None, set(), lambda b: "fail", None)
         with self.assertRaises(stable_next.Refused):
             stable_next.pick(feed(item(200)), None, {200}, lambda b: "pass", None)
+        with self.assertRaises(stable_next.Refused):
+            stable_next.pick(feed(item(300), item(200)), None, set(), {300: "fail"}.get, 300)
+        with self.assertRaises(stable_next.Refused):
+            stable_next.pick(feed(item(300), item(200)), None, {300}, lambda b: None, 300)
+
+    def test_passes_over_a_newer_failed_or_pulled_build(self):
+        """Build 4745175953701 had a fail verdict: plan refused every tick of 2026-12-05 (run 47503262052)."""
+        result = stable_next.pick(feed(item(400), item(300), item(200)), None, {400}, {300: "fail"}.get, None,
+                                  has_notes=lambda b: True)
+        self.assertEqual(result["build"], "200")
+        self.assertEqual(result["refused_newer"], "build 400 was pulled from the cmux NEXT feed; "
+                                                  "build 300 has a fail verdict from the cmux NEXT canary")
+        self.assertEqual(stable_next.pick(feed(item(200)), None, set(), lambda b: None, None)["refused_newer"], "")
+        # The older candidate is still skipped when stable already serves it or newer.
+        result = stable_next.pick(feed(item(300), item(200)), feed(item(200, "cmux-next-stable")), set(),
+                                  {300: "fail"}.get, None)
+        self.assertEqual((result["build"], result["skip"]), ("200", "true"))
+        with self.assertRaises(stable_next.Refused) as raised:
+            stable_next.pick(feed(item(300), item(200)), None, {200}, {300: "fail"}.get, None)
+        self.assertIn("no build on the cmux NEXT feed qualifies", str(raised.exception))
 
     def test_skips_when_stable_already_serves_it(self):
         result = stable_next.pick(feed(item(200)), feed(item(200, "cmux-next-stable")), set(), lambda b: "pass", None)

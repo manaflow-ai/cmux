@@ -10,6 +10,7 @@ the prompt.
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -328,15 +329,21 @@ class CloudChatProofHungAppTests(unittest.TestCase):
             env = {**os.environ, "HOME": str(home), "CMUX_PROOF_LOG_TOOL": str(tools["log"]),
                    "CMUX_PROOF_OPEN_TOOL": str(tools["open"]), "CMUX_PROOF_SAMPLE_TOOL": str(tools["sample"]),
                    "CMUX_PROOF_READY_TIMEOUT": "3"}
+            # Its own process group, so the fake app it launches (which can outlive it) is stopped by that group's id.
+            proof = subprocess.Popen(
+                [sys.executable, "-I", str(PROOF), "--app", str(app), "--tag", "ccp-test", "--prompt", CONTEXT,
+                 "--agent", "claude", "--cloud-backend", "staging", "--expected-api-origin",
+                 "https://cloud-api-staging.cmux.dev", "--evidence", str(evidence)],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+            )
             try:
-                subprocess.run(
-                    [sys.executable, "-I", str(PROOF), "--app", str(app), "--tag", "ccp-test", "--prompt", CONTEXT,
-                     "--agent", "claude", "--cloud-backend", "staging", "--expected-api-origin",
-                     "https://cloud-api-staging.cmux.dev", "--evidence", str(evidence)],
-                    env=env, capture_output=True, text=True, timeout=240,
-                )
+                proof.communicate(timeout=240)
             finally:
-                subprocess.run(["pkill", "-f", str(binary)], check=False)
+                try:
+                    os.killpg(proof.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass  # the group is gone, or only zombies are left in it (macOS answers EPERM)
+                proof.wait()
             steps = {step["step"]: step for step in json.loads(evidence.read_text())["steps"]}
             state = steps["launched app ready"]
             self.assertTrue(state["app_pids"], state)

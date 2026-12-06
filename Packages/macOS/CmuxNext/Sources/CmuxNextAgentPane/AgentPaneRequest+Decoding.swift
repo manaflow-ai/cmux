@@ -104,7 +104,7 @@ extension AgentPaneRequest {
              "chat.leftoverTaken", "pane.checkpointAvailability", "pane.composerFilled", "pane.commandAvailability",
              "pane.framePacing", "pane.setRemoteControl", "pane.noticeAction", "pane.clientReady", "pane.painted",
              "pane.renderFailed", "pane.inputEchoed", "pane.launchSettle", "pane.renderRate", "tab.typeAhead", "harness.update",
-             "acpmux.restart", "harness.restart", "shell.run", "shell.complete", "newTab.inputReady", "newTab.touched",
+             "acpmux.restart", "harness.restart", "shell.run", "shell.complete", "newTab.inputReady", "newTab.touched", "newTab.viewShown",
              "newTab.context", "newTab.cloudPick", "newTab.warm", "newTab.setTemplate", "tab.jump", "project.browse",
              "sandbox.state", "cloud.handoffTurn", "cloud.signInCancel", "cloud.signIn", "sandbox.run", "workspace.chooseFolder",
              "chat.folder.choose", "machine.share.self", "chat.attach.choose", "chat.attach.external", "workspace.useFolder",
@@ -123,6 +123,18 @@ extension AgentPaneRequest {
                   let data = try? JSONSerialization.data(withJSONObject: params),
                   let text = String(data: data, encoding: .utf8) else { self = .unsupported(method); return }
             self = .uiPointerReport(text)
+        case "newTab.toolbarMenu":
+            let number: (String) -> Double? = { key in
+                guard let value = params?[key], !(value is Bool), let double = (value as? NSNumber)?.doubleValue, double.isFinite else { return nil }
+                return double
+            }
+            if let button = (params?["button"] as? String).flatMap(AgentPaneNewTabToolbarButton.init(rawValue:)),
+               let x = number("x"), let y = number("y"), let width = number("width"), let height = number("height"),
+               width > 0, height > 0 {
+                self = .newTabToolbarMenu(button: button, x: x, y: y, width: width, height: height)
+            } else {
+                self = .unsupported(method)
+            }
         case "pane.saveLog":
             if let save = AgentPaneSave(text: params?["text"], suggestedName: params?["suggestedName"], kind: .log) {
                 self = .saveFile(save)
@@ -197,16 +209,28 @@ extension AgentPaneRequest {
                 self = .unsupported(method)
             }
         case "tab.open":
-            if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent {
+            if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent,
+               let surface = AgentPaneOpenTab.decodeSurface(params?["surface"]) {
                 let text = params?["text"] as? String ?? ""
                 let cwd = (params?["cwd"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(Self.maximumOpenTabText)) }
-                self = .openTab(AgentPaneOpenTab(kind: kind, text: String(text.prefix(Self.maximumOpenTabText)), cwd: kind == .terminal ? cwd : nil,
-                                                 search: kind == .browser && params?["search"] as? Bool == true,
-                                                 run: kind != .terminal || params?["run"] as? Bool != false,
-                                                 keep: params?["keep"] as? Bool == true,
-                                                 profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
-                                                 inPlace: params?["inPlace"] as? Bool == true,
-                                                 beside: kind == .browser && params?["beside"] as? Bool == true))
+                var open = AgentPaneOpenTab(kind: kind, text: String(text.prefix(Self.maximumOpenTabText)), cwd: kind == .terminal ? cwd : nil,
+                                            search: kind == .browser && params?["search"] as? Bool == true,
+                                            run: kind != .terminal || params?["run"] as? Bool != false,
+                                            keep: params?["keep"] as? Bool == true,
+                                            profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
+                                            inPlace: surface != nil || params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
+                                            beside: kind == .browser && params?["beside"] as? Bool == true)
+                open.surface = surface
+                // A machine that does not parse is refused, never opened as a tab of this Mac's localhost.
+                if kind == .browser, params?["machine"] != nil {
+                    guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }
+                    open.machine = machine
+                }
+                if kind == .terminal {
+                    open.cloudTerminal = AgentPaneOpenTabMachine.terminalName(params: params)
+                    open.cloudProgram = AgentPaneOpenTabMachine.terminalProgram(params: params)
+                }
+                self = .openTab(open)
             } else {
                 self = .unsupported(method)
             }
@@ -228,7 +252,42 @@ extension AgentPaneRequest {
             if let command = AgentPaneNowPlaying.Command(params) { self = .nowPlaying(command) } else { self = .unsupported(method) }
         case "newTab.remember":
             // One input (R86): the agent pick, and the model picked on it in `folder`.
-            if let pick = AgentPaneRememberedPick(params: params) { self = .rememberNewTab(pick) } else { self = .unsupported(method) }
+            if let agent = params?["agent"] as? String, !agent.isEmpty, agent.count <= 128 {
+                let model = (params?["model"] as? String).flatMap { !$0.isEmpty && $0.count <= 256 ? $0 : nil }
+                let folder = (params?["folder"] as? String).flatMap { !$0.isEmpty && $0.count <= 4096 ? $0 : nil }
+                var pick = AgentPaneRememberedPick(agent: agent, model: model, folder: folder)
+                // A pick for a Cloud machine: Cloud's own last pick, apart from this Mac's.
+                pick.forCloud = params?["place"] as? String == "cloud"
+                // A started chat's pick (`scope: "harness"`): that harness's own last choice only, never the
+                // next New Tab's agent (cmux#74125).
+                pick.harnessOnly = !pick.forCloud && params?["scope"] as? String == "harness"
+                if pick.forCloud {
+                    pick.effort = (params?["effort"] as? String).flatMap { !$0.isEmpty && $0.count <= 128 ? $0 : nil }
+                }
+                self = .rememberNewTab(pick)
+            } else if let started = params?["started"] as? String, started.hasPrefix("/"), started.count <= 4096 {
+                // The project of a chat the person picked and started (a page choice like the agent pick).
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.started = started
+                self = .rememberNewTab(pick)
+            } else if let cloud = params?["cloudStarted"] as? String, AgentPaneRememberedPick.isCloudPick(cloud) {
+                // The folder or repository of a Cloud chat the person started (Cloud's own default, cmux#53226).
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.cloudStarted = cloud
+                self = .rememberNewTab(pick)
+            } else if let mode = AgentPaneRememberedPick.NewChatMode(params?["newChatMode"]) {
+                // A permission mode picked for a new chat (newChatMode.ts): kept past the launch.
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.newChatMode = mode
+                self = .rememberNewTab(pick)
+            } else if params?["harnessHint"] as? String == "dismissed" {
+                // Integrate a harness dismissed for good (a page choice like the agent pick).
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.dismissesHarnessHint = true
+                self = .rememberNewTab(pick)
+            } else {
+                self = .unsupported(method)
+            }
         case "cloud.forkFirst":
             if let fork = AgentPaneForkFirst(params: params) { self = .cloudForkFirst(fork) } else { self = .unsupported(method) }
         case "cloud.plan.subscribe":
@@ -277,6 +336,7 @@ extension AgentPaneRequest {
         case "cloud.startChat": self = AgentPaneCloudStart(params: params).map(Self.cloudStartChat) ?? .unsupported(method)
         case "cloud.repickChat": self = AgentPaneCloudRepick(params: params).map(Self.cloudRepickChat) ?? .unsupported(method)
         case "cloud.answerStart": self = AgentPaneCloudAnswer(params: params).map(Self.cloudAnswerStart) ?? .unsupported(method)
+        case "cloud.inference.consent": self = AgentPaneInferenceConsent(params: params).map(Self.cloudInferenceConsent) ?? .unsupported(method)
         case "share.op":
             // As `action.run`: a `session` that is there must be a usable id, never dropped.
             let session = params?["session"].map { $0 as? String }

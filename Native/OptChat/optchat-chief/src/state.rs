@@ -464,6 +464,11 @@ pub struct SubRecord {
     /// local subagents count against the live cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<String>,
+    /// The acpmux daemon (its socket) its session was made on
+    /// (`AgentPort::daemon`): a host that later runs on another daemon of the
+    /// same Chief home does not find it there, and must not call it gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daemon: Option<String>,
     /// Its own sandbox key's public id (`vmk_...`, agent_keys.rs) until it is
     /// revoked; the key itself is never stored here.
     #[serde(default, skip_serializing_if = "Option::is_none")]

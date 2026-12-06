@@ -21,16 +21,21 @@ public import AppKit
 // Nonisolated as NSMenuItem is (its inherited initializers are); every member that touches the menu
 // is main-actor.
 nonisolated public final class GlassMenuStepperItem: NSMenuItem {
+    // Every stored property has a default and the initializer below is `convenience`, so the row keeps
+    // NSMenuItem's designated initializers: AppKit's copy of the row (or of its menu) sends -init to this
+    // class, and with an own designated init that traps (manaflow-ai/cmux#72444). A copy is an inert row:
+    // its three items stay in this row's `parts` (an item lives in one menu).
+
     /// The − button's item.
-    public let decrement: NSMenuItem
+    public private(set) var decrement = NSMenuItem()
     /// The + button's item.
-    public let increment: NSMenuItem
+    public private(set) var increment = NSMenuItem()
     /// The reset button's item (drawn as a circular arrow after the + button).
-    public let reset: NSMenuItem
+    public private(set) var reset = NSMenuItem()
     /// The text between − and +, read when the menu opens and after each press.
-    public let value: @MainActor () -> String
+    public private(set) var value: @MainActor () -> String = { "" }
     /// Holds the three items so they validate and run as rows of a menu do.
-    private let parts: NSMenu
+    private var parts = NSMenu()
 
     /// A stepper row titled `title`.
     ///
@@ -42,9 +47,9 @@ nonisolated public final class GlassMenuStepperItem: NSMenuItem {
     ///   - reset: the reset button's item; it leaves the menu it was in.
     ///   - value: the text between − and + ("110%").
     @MainActor
-    public init(title: String, decrement: NSMenuItem, increment: NSMenuItem, reset: NSMenuItem,
-                value: @escaping @MainActor () -> String) {
-        parts = NSMenu()
+    public convenience init(title: String, decrement: NSMenuItem, increment: NSMenuItem, reset: NSMenuItem,
+                            value: @escaping @MainActor () -> String) {
+        self.init(title: title, action: #selector(GlassMenuStepperItem.stay(_:)), keyEquivalent: "")
         // The items validate as in the menu they came from: by their targets when it autoenables,
         // else by their own isEnabled.
         parts.autoenablesItems = decrement.menu?.autoenablesItems ?? true
@@ -52,7 +57,6 @@ nonisolated public final class GlassMenuStepperItem: NSMenuItem {
         self.increment = increment
         self.reset = reset
         self.value = value
-        super.init(title: title, action: #selector(GlassMenuStepperItem.stay(_:)), keyEquivalent: "")
         // Its own target, so an autoenabling menu keeps the row enabled (the highlight stops on it);
         // the row itself runs nothing.
         target = self
@@ -61,9 +65,6 @@ nonisolated public final class GlassMenuStepperItem: NSMenuItem {
             parts.addItem(item)
         }
     }
-
-    @available(*, unavailable)
-    public required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// The row's own action: nothing (its buttons run their items).
     @objc func stay(_ sender: Any?) {}

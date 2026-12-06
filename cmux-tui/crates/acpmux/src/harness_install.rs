@@ -198,6 +198,7 @@ fn installed_path(program: &str, npm_bin: &Option<PathBuf>) -> Option<PathBuf> {
 async fn npm_global_bin() -> Option<PathBuf> {
     let npm = local_bin_path("npm")?;
     let out = tokio::time::timeout(
+        // timeout: one local `npm prefix -g`; past it the install looks in its other folders.
         Duration::from_secs(20),
         tokio::process::Command::new(npm).args(["prefix", "-g"]).output(),
     )

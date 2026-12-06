@@ -77,12 +77,6 @@ extension ConversationViewController: ConversationComposerViewDelegate {
         pendingFlightRowIDs = []
         if flies { launch(flight, rowID: rowID) }
         if effect != nil { playSentEffect(rowID: rowID) }
-        if dismissesKeyboardAfterSend?() == true {
-            // The person's setting: the keyboard closes once the message is on its way (iOS
-            // release bar read-back, 2026-11-22, shot 17: Chief kept it up).
-            composer.textView.resignFirstResponder()
-            return
-        }
         // The send button leaves with the text; VoiceOver stays in the field.
         UIAccessibility.post(notification: .layoutChanged, argument: composer.textView)
     }
@@ -97,7 +91,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             flyingRowIDs.remove(rowID)
             return
         }
-        let cellLayout = layoutCache.layout(for: model, width: collectionView.bounds.width, margin: layoutMargin)
+        let cellLayout = layoutCache.layout(for: model, width: collectionView.bounds.width, margins: transcriptMargins)
         // Final position uses the model (post-animation) scroll offset.
         let cellOrigin = CGPoint(x: cellFrame.minX, y: cellFrame.minY - collectionView.bounds.minY + collectionView.frame.minY)
         let container = UIView(frame: view.bounds)

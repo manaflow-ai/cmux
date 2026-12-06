@@ -76,9 +76,22 @@ pub(super) fn usable_vms(listed: &Value) -> Result<Vec<&Value>, Value> {
 /// one of the person's others (the user, 2026-11-29: "never reuse any machines"): an old paused one
 /// may run an image the carrier refuses, and its resume alone takes about a minute. The list is still
 /// read so a signed-out or not-yet-loaded app is refused, never answered with a new VM.
-pub(super) fn cloud_vm(listed: &Value) -> Result<Machine, Value> {
+/// With AutoCloud on (`cloud.autoCloud`, default off), the person's agent VM instead, the one their
+/// provider login is on, paused too (the start resumes it), never a second while one is being made
+/// (`auto_place::agent_vm_for_cloud`).
+pub(super) fn cloud_vm(listed: &Value, auto_cloud: bool) -> Result<Machine, Value> {
     usable_vms(listed)?;
-    Ok(Machine::New)
+    if !auto_cloud {
+        return Ok(Machine::New);
+    }
+    super::auto_place::agent_vm_for_cloud(listed).ok_or_else(|| {
+        retryable(refusal(
+            "chat_target.vm_starting",
+            "your Cloud VM is still being made".to_owned(),
+            "run this command again once `cmux vm ls` lists it",
+            json!({}),
+        ))
+    })
 }
 
 /// The app's New Cloud Chat with a prompt, from the CLI: `cmux action palette-new-cloud-chat --prompt TEXT`
@@ -107,54 +120,5 @@ pub(super) fn new_cloud_chat_words(args: &[String]) -> Cow<'_, [String]> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::{Parsed, cloud_words, parse};
-    use super::*;
-
-    fn words(list: &[&str]) -> Vec<String> {
-        list.iter().map(|word| (*word).to_owned()).collect()
-    }
-
-    /// The app's New Cloud Chat with a prompt, run from the CLI, is `cmux chat --on vm:new` with the
-    /// same words: one start, so both make the machine the same way.
-    #[test]
-    fn new_cloud_chat_with_a_prompt_is_cmux_chat_on_a_new_vm() {
-        let action = words(&["action", "palette-new-cloud-chat", "--prompt", "hi", "--wait"]);
-        let chat = words(&["chat", "--on", "vm:new", "--prompt", "hi", "--wait"]);
-        assert_eq!(&*new_cloud_chat_words(&action), chat.as_slice());
-        // The same parsed start, and so the same `cloud start-chat` words.
-        let start = |all: &[String]| match parse(&all[1..], None).unwrap() {
-            Parsed::Run(start) => start,
-            Parsed::Help => panic!("help"),
-        };
-        let (from_action, from_chat) = (start(&new_cloud_chat_words(&action)), start(&chat));
-        assert_eq!(from_action, from_chat);
-        assert_eq!(
-            cloud_words(&from_action, &Machine::New).unwrap(),
-            cloud_words(&from_chat, &Machine::New).unwrap()
-        );
-        // The global words before it stay, and every spelling of the prompt counts.
-        let global = words(&["--socket", "/tmp/s", "action", "palette-new-cloud-chat", "-p", "hi"]);
-        assert_eq!(
-            &*new_cloud_chat_words(&global),
-            words(&["--socket", "/tmp/s", "chat", "--on", "vm:new", "-p", "hi"]).as_slice()
-        );
-        let joined = words(&["action", "palette-new-cloud-chat", "--prompt=hi"]);
-        assert_eq!(new_cloud_chat_words(&joined)[..3], words(&["chat", "--on", "vm:new"]));
-    }
-
-    /// With no prompt the app opens its New Cloud Chat tab; another action, or a prompt after `--`, is
-    /// not this start.
-    #[test]
-    fn new_cloud_chat_without_a_prompt_stays_the_apps_action() {
-        for same in [
-            &["action", "palette-new-cloud-chat"][..],
-            &["action", "palette-new-cloud-chat", "--", "--prompt"],
-            &["action", "palette-new-agent-chat", "--prompt", "hi"],
-            &["chat", "--on", "vm:new", "--prompt", "hi"],
-        ] {
-            let same = words(same);
-            assert_eq!(&*new_cloud_chat_words(&same), same.as_slice());
-        }
-    }
-}
+#[path = "cloud_vm_tests.rs"]
+mod tests;

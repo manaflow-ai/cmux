@@ -34,6 +34,11 @@ ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = "com.cmuxterm.app.nightly"
 LOGS = Path.home() / "Library/Logs/cmux-next"
 NOTICE = "restarted after a problem"
+# How long one launch may take to answer `app identify` with its own private app path. 90 s failed on the shared
+# Mac pool (run 46595079959, 2026-12-01 07:02Z: "did not identify its private app path within 90 seconds", the
+# first launch of a freshly copied app on a loaded host); the Gatekeeper assessment
+# now runs before it (fetch), and each launch records how long it took (launch_seconds) so the bound follows data.
+LAUNCH_SECONDS = 180
 
 
 def module(name, path):
@@ -74,15 +79,18 @@ def fetch(work: Path) -> tuple[Path, dict]:
     selected["commit"] = meta.get("CMUXCommit")
     selected["version"] = meta.get("CFBundleShortVersionString")
     run(["codesign", "--verify", "--deep", "--strict", str(app)])
+    # The first exec of a freshly copied app waits on syspolicyd's Gatekeeper assessment (and its malware scan);
+    # done here, as accounts-nightly-launch.py does, that wait is cached and stays out of the launch bound.
+    run(["spctl", "-a", "--type", "execute", str(app)], timeout=300)
     return app, selected
 
 
 class Launch:
     """One launch of `app` in the shared private state root; `pid` once its socket answers."""
 
-    def __init__(self, app: Path, work: Path, env: dict):
+    def __init__(self, app: Path, work: Path, sockets: Path, env: dict, phase: str = "launch"):
         self.app, self.cli = app, str(app / "Contents/Resources/bin/cmux")
-        socket = str(work / "control.sock")
+        socket = str(sockets / "control.sock")
         self.values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(work / "state"),
                        "CMUX_NEXT_CONFIG_FILE": str(work / "cmux-next.json"), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
                        "CMUX_NEXT_NO_ACTIVATE": "1"}
@@ -93,17 +101,40 @@ class Launch:
         self.launcher = subprocess.Popen(command + [str(app)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.started = dt.datetime.now(dt.timezone.utc)
         self.pid = None
-        deadline = time.monotonic() + 90
+        began = time.monotonic()
+        deadline = began + LAUNCH_SECONDS
+        identity: dict = {}
         while time.monotonic() < deadline and self.pid is None:
             if self.launcher.poll() is not None:
-                raise RuntimeError("NIGHTLY exited before its private socket was ready")
+                raise RuntimeError(f"{phase}: NIGHTLY exited before its private socket was ready")
             identity = self.identify()
             if identity.get("app_bundle_path") == str(app) and isinstance(identity.get("pid"), int):
                 self.pid = identity["pid"]
             else:
                 time.sleep(1)
+        self.seconds = round(time.monotonic() - began, 1)
         if self.pid is None:
-            raise RuntimeError("NIGHTLY did not identify its private app path within 90 seconds")
+            # Name what answered: nothing (still starting) or another path (not our copy), so a red says which.
+            seen = identity.get("app_bundle_path") if identity else None
+            answered = f"it answered with {seen!r}" if seen else "its socket never answered"
+            self.end_unanswered()
+            raise RuntimeError(f"{phase}: NIGHTLY did not identify its private app path within {LAUNCH_SECONDS} seconds; {answered}")
+
+    def end_unanswered(self) -> None:
+        """A launch that never answered has no pid, so end() cannot reach it: the copy under this run's
+        own temp tree (no other process runs from it) gets SIGTERM, else it outlives the job on the host
+        (2026-12-03: one such copy was still running on cmux34 after its probe ended)."""
+        binary = str(self.app / "Contents/MacOS/cmux")
+        found = subprocess.run(["pgrep", "-f", "-x", binary], capture_output=True, text=True, timeout=10)
+        for pid in found.stdout.split():
+            try:
+                os.kill(int(pid), signal.SIGTERM)
+            except (ProcessLookupError, ValueError):
+                pass
+        try:
+            self.launcher.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            pass
 
     def identify(self) -> dict:
         try:
@@ -215,6 +246,11 @@ def main() -> int:
     out = ROOT / ".build/crash-notice-nightly"
     out.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="crash-notice-"))
+    # The socket lives apart from `work`, at a short path: a fleet job's TMPDIR
+    # (/Users/Shared/cmux-build-fleet/job-scratch/HOST-RUNNER/job-RUN-N/tmp) puts work/control.sock
+    # past the 104-byte sun_path limit, the app cannot bind it, and every launch timed out (from
+    # 2026-12-02, when jobs got that scratch TMPDIR). /tmp keeps it near 30 bytes on every host.
+    sockets = Path(tempfile.mkdtemp(prefix="cn-", dir="/tmp"))
     (work / "state").mkdir()
     (work / "cmux-next.json").write_text("{}\n")
     result: dict = {"synthetic": True, "at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
@@ -225,12 +261,14 @@ def main() -> int:
         result.update(build=selected["build"], version=selected.get("version"), commit=selected.get("commit"))
         env = module("app_launch_env", ROOT / "scripts/cmux-next/app_launch_env.py").launch_env(os.environ)
         env = {k: v for k, v in env.items() if not k.startswith(("CMUX_UITEST_", "CMUX_DOGFOOD_", "CMUX_GITHUB_TEST_", "CMUX_AUTH_"))}
-        first = Launch(app, work, env)
+        first = Launch(app, work, sockets, env, "first launch")
+        result["launch_seconds"] = {"first": first.seconds}
         time.sleep(8)  # past the quick-exit window, so the crash reads as a crash and not a launch failure
         crashed_at = time.time()
         if not first.end(signal.SIGSEGV):
             raise RuntimeError("the crashed NIGHTLY did not end within 60 s")
-        second = Launch(app, work, env)
+        second = Launch(app, work, sockets, env, "relaunch")
+        result["launch_seconds"]["relaunch"] = second.seconds
         deadline = time.monotonic() + 45
         seen = None
         while time.monotonic() < deadline:
@@ -255,6 +293,7 @@ def main() -> int:
                 clean &= launch.end(signal.SIGTERM)
         if clean:
             shutil.rmtree(work, ignore_errors=True)  # this run alone made the temp tree
+            shutil.rmtree(sockets, ignore_errors=True)  # and this socket folder
         result["cleanup_ok"] = clean
     (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print("CRASH_NOTICE " + json.dumps(result, sort_keys=True), flush=True)

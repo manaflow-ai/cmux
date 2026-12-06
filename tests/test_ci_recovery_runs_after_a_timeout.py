@@ -61,6 +61,13 @@ FAILURE_ONLY = {
         HEAD_FAIL_FAST,
     ("cmux-next-fast-gates.yml", "cargo-locks-fail-fast", "cargo-locks"):
         HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "compile-ts-fail-fast", "compile-ts"):
+        HEAD_FAIL_FAST,
+    ("cmux-tui-artifacts.yml", "linux-retry-plan", "build-linux"):
+        "a build-linux that ends cancelled (no leg failed) is stop-linux-legs-on-compile-red cancelling the legs of a "
+        "commit that does not compile, or a leg that ran out of time, which cmux_tui_artifacts_retry.py decides after "
+        "the run; cmux_tui_linux_retry_plan.py reads a cancelled leg with no failed step as a lost runner, so planning "
+        "on cancelled would build them again",
     ("cmux-next-guards.yml", "tooling-tests-fail-fast", "tooling-tests"):
         HEAD_FAIL_FAST,
     ("cmux-next.yml", "app-compile-fleet-fail-fast", "app-compile-fleet"):

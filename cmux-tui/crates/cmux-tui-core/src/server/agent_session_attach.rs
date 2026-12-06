@@ -164,7 +164,8 @@ const MAX_PERMISSIONS: usize = 64;
 /// Record kinds or categories one page may ask for: the agent pane asks for all
 /// the kinds it draws (9 since prompt bookmarks, cx-kpd0v), with room to grow.
 const MAX_KINDS: usize = 32;
-/// Worker calls (pages, prompts, permission answers) per attachment.
+/// Worker calls (pages, prompts, permission answers) per attachment; a share relay keeps its own
+/// calls under it (`agent_session_share_relay.rs`).
 const MAX_CALLS: usize = 8;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a prompt waits for acpmux's `prompt_accepted`. acpmux accepts before it starts the
@@ -182,6 +183,11 @@ pub(crate) const MAX_PAGE_BYTES: usize = 8 << 20;
 /// Bytes of notifications held while the attach call waits.
 const MAX_EARLY_BYTES: usize = 16 << 20;
 const THREAD_STACK_BYTES: usize = 256 * 1024;
+/// The stack of a request's worker (an attach, a call, a login): it lives for one request, so its
+/// size costs address space, not memory, and it runs the list reads (`agent_session_list_source.rs`)
+/// whose tokio `block_on` frames ran past [`THREAD_STACK_BYTES`] and aborted the daemon at every
+/// attach of a chat with kin (cmux#74023). The long-lived link readers keep the smaller stack.
+const WORKER_STACK_BYTES: usize = 1024 * 1024;
 
 // MARK: State
 
@@ -1167,7 +1173,7 @@ fn run_machine_login(
     let worker_id = id.clone();
     let spawned = std::thread::Builder::new()
         .name("mux-agent-login".into())
-        .stack_size(THREAD_STACK_BYTES)
+        .stack_size(WORKER_STACK_BYTES)
         .spawn(move || {
             let answer = agent_session_start::connect(&worker_mux, &socket).and_then(|link| {
                 let answer = login_answer(link.call(&method, body, timeout));
@@ -1602,7 +1608,7 @@ fn attach(
     let surface = params.surface;
     let spawned = std::thread::Builder::new()
         .name("mux-agent-attach".into())
-        .stack_size(THREAD_STACK_BYTES)
+        .stack_size(WORKER_STACK_BYTES)
         .spawn(move || {
             connect_and_attach(
                 worker_mux,
@@ -1820,7 +1826,7 @@ fn run_on_worker(
     let worker = attachment.clone();
     let spawned = std::thread::Builder::new()
         .name("mux-agent-call".into())
-        .stack_size(THREAD_STACK_BYTES)
+        .stack_size(WORKER_STACK_BYTES)
         .spawn(move || {
             let result = call(&worker, command);
             worker.calls.fetch_sub(1, Ordering::AcqRel);

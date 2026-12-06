@@ -7,11 +7,11 @@
 //! headless) session over that socket, which is how detach/reattach works.
 
 use cmux_json::JsonSet as _;
+#[cfg(unix)]
 use cmux_tui_core::server::agent_session_attach::MuxAgentSessionAttachExt;
 
 #[cfg(unix)]
 mod acp;
-// This build's identity, installed by the binary (cmux-tui src/bin/cmux-tui.rs).
 #[cfg(unix)]
 mod agent_browser_provider;
 #[cfg(unix)]
@@ -19,6 +19,8 @@ mod agent_computer_use;
 #[cfg(unix)]
 mod agent_mcp_choice;
 pub mod build_identity;
+mod resume_exec;
+mod sessions_cli;
 use cmux_tui_hooks as agent_hook_install;
 mod agent_plugin_config;
 #[cfg(unix)]
@@ -1889,6 +1891,9 @@ pub fn main() -> std::process::ExitCode {
     if let Some(code) = run_folded_host() {
         return code;
     }
+    if let Some(code) = resume_exec::from_args() {
+        return std::process::ExitCode::from(code);
+    }
     cmux_tui_core::startup_timings::process_mark("process.start");
     // SAFETY: the first statements of main: no other thread runs yet (G4).
     unsafe { startup_env::take_link_token_from_env() };
@@ -2205,6 +2210,9 @@ fn run_main() {
     #[cfg(target_os = "macos")]
     if raw_args.first().map(String::as_str) == Some("rd") {
         client_log::exit(cmux_rd_host::run_cli(&raw_args[1..]));
+    }
+    if let Some(code) = sessions_cli::from_args(&raw_args) {
+        client_log::exit(code);
     }
     if remote_cli::is_remote_invocation(&raw_args) {
         discard_provider_secret_environment();

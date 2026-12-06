@@ -66,7 +66,7 @@ if listed="$(python3 scripts/cmux-next/release-notes.py backfill --index notes/i
     [ -n "$file" ] || continue
     mv "$file" "notes/$(basename "$file")"
     signed+=("notes/$(basename "$file")")
-  done <<< "$listed"
+  done < <(printf '%s\n' "$listed")
 else
   echo "::warning::release notes backfill failed; this build's notes publish without it"
 fi

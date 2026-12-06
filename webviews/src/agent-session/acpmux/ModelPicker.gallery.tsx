@@ -10,7 +10,12 @@ import { setModelMenuWidth } from "./modelMenuWidth";
 import { mergeModelCatalog } from "./modelCatalog";
 import { type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { type HarnessUpdates, HarnessUpdatesContext } from "./harnessUpdateList";
-import { SOL_SEARCH_CATALOG, SOL_SEARCH_QUERY } from "../../gallery/fixtures/modelSearch";
+import {
+  FABLE_SEARCH_CATALOG,
+  FABLE_SEARCH_QUERY,
+  SOL_SEARCH_CATALOG,
+  SOL_SEARCH_QUERY,
+} from "../../gallery/fixtures/modelSearch";
 import { MODEL_PICKER } from "./composerSelectors";
 import { CloudServedContext, type CloudServed } from "./cloudServed";
 
@@ -368,7 +373,7 @@ const startedFork: ModelPickerProps = {
 
 /// The same chat with a Codex model held for its next message: the chip names it with its effort
 /// and the fork mark, and the menus mark what the chat ran in `used`'s look. `glyph` ships (the
-/// history glyph after the running model and its provider, a hairline ring on the chat's own tab);
+/// undo glyph after the running model and its provider, a hairline ring on the chat's own tab);
 /// `dot` and `caption` are the versions it was chosen over.
 const heldCodex = curated.catalog.find((entry) => entry.id === "codex")!.models[0]!;
 const startedHeld = (used: UsedLook): ModelPickerProps => ({
@@ -830,7 +835,7 @@ export default componentEntry<GalleryProps>({
     // The "used here" mark's versions, each on the chat's own tab beside the held Codex pick, the
     // rail listing every harness the chat can fork to (Leo 2026-11-06: "Everybody wants to see the
     // models").
-    // C, shipped: the history glyph after the running model, a hairline ring on its tab; hovering
+    // C, shipped: the undo glyph after the running model, a hairline ring on its tab; hovering
     // the glyph says "In this chat".
     "started-chat-used-glyph": { props: startedHeld("glyph"), play: openOwnTab },
     // A: a dot after the running model's name and on its tab.
@@ -1031,6 +1036,12 @@ export default componentEntry<GalleryProps>({
     "search-grouped": { props: solSearch("harness"), play: typeSearch(SOL_SEARCH_QUERY) },
     "search-grouped-top-rail": { props: solSearch("harness", "top"), play: typeSearch(SOL_SEARCH_QUERY) },
     "search-flat": { props: solSearch("flat"), play: typeSearch(SOL_SEARCH_QUERY) },
+    // Lawrence's "fable" search (2026-12-03): each harness lists a line's bigger versions first.
+    "search-fable": {
+      note: 'Searching "fable": Fable 5.2, 5.1, 5 under each harness, newest first.',
+      props: { ...quick, catalog: FABLE_SEARCH_CATALOG },
+      play: typeSearch(FABLE_SEARCH_QUERY),
+    },
     // A search that finds nothing says what to do next.
     "search-empty": { props: solSearch("harness"), play: typeSearch("sol 9.9") },
     "more-models": {
