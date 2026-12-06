@@ -65,7 +65,9 @@ export function rowGapKind(row: AcpmuxRow, next: AcpmuxRow | undefined): RowGapK
   if (isFooterRow(row) && (next.kind === WORKED || isLiveIndicator(next) || isOneLineStatusOrStep(next))) {
     return "run";
   }
-  if (isPromptRow(row) && (isLiveIndicator(next) || Boolean(next.below))) return "block";
+  // Only pure live indicator / below rows use the tighter block gap after a prompt; WORKED keeps the
+  // steady turn gap across running -> ended so the header never shifts 8px when a turn completes.
+  if (isPromptRow(row) && (next.kind === WORKING || next.kind === THINKING || Boolean(next.below))) return "block";
   if (isPromptRow(row) || isPromptRow(next)) return "turn";
   if (next.kind === WORKED && isOneLineStatusOrStep(row)) return "run";
   if (isOneLineStatusOrStep(row) && isOneLineStatusOrStep(next)) return "none";
