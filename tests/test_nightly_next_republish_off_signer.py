@@ -10,6 +10,8 @@ import re
 import unittest
 from pathlib import Path
 
+import workflow_jobs
+
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml"
 NOTE = Path(__file__).resolve().parents[1] / "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
 
@@ -21,6 +23,12 @@ def job_block(name: str) -> str:
     return match.group(1)
 
 
+def runs_on(name: str) -> str:
+    """The job's runs-on as GitHub reads it: nightly.yml writes a runs-on it repeats once, as a YAML anchor, and
+    the other jobs alias it (`runs-on: *shared-runs-on-13`; #73982), so the line itself may name no label."""
+    return workflow_jobs.jobs(WORKFLOW)[name]["runs-on"]
+
+
 class RepublishOffSigner(unittest.TestCase):
     def test_nightly_next_route_prefers_linux_with_off_switch(self) -> None:
         runs_on = re.search(r"^    runs-on: (.*)$", job_block("republish-nightly-deltas"), re.M).group(1)
@@ -28,9 +36,9 @@ class RepublishOffSigner(unittest.TestCase):
         self.assertLess(linux, runs_on.index("'glaeda-trusted-next-signing'"))
 
     def test_generate_stays_on_signer(self) -> None:
-        runs_on = re.search(r"^    runs-on: (.*)$", job_block("generate-nightly-deltas"), re.M).group(1)
-        self.assertIn("glaeda-trusted-next-signing", runs_on)
-        self.assertNotIn("NIGHTLY_NEXT_REPUBLISH_ON_SIGNER", runs_on)
+        route = runs_on("generate-nightly-deltas")
+        self.assertIn("glaeda-trusted-next-signing", route)
+        self.assertNotIn("NIGHTLY_NEXT_REPUBLISH_ON_SIGNER", route)
 
     def test_note_exists_and_is_linked(self) -> None:
         self.assertTrue(NOTE.exists())
