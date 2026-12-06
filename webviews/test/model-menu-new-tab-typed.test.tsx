@@ -112,7 +112,14 @@ async function bundled(): Promise<Snapshot["catalog"]> {
 
 /// A New Tab composer: no session; the chips start the chat on `harness`/`model`. Picks are held as the
 /// switch holds them (harnessSwitch.ts projection): an option the reported list names takes the held value.
-async function mountNewTab(harness: string, model: string, reported: object[], heldStart: Record<string, string> = {}) {
+/// `chat`: a started chat (session `s1`) instead, whose harness switch opens session `s2` reporting `opened`.
+async function mountNewTab(
+  harness: string,
+  model: string,
+  reported: object[],
+  heldStart: Record<string, string> = {},
+  chat?: { opened: object[] },
+) {
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
@@ -122,12 +129,19 @@ async function mountNewTab(harness: string, model: string, reported: object[], h
   const React = await import("react");
   const catalog = await bundled();
   const calls: Call[] = [];
-  let state = { harness, model, held: { ...heldStart } as Record<string, string>, started: Object.keys(heldStart).length > 0 };
+  let state = {
+    harness,
+    model,
+    held: { ...heldStart } as Record<string, string>,
+    started: !chat && Object.keys(heldStart).length > 0,
+    session: chat ? "s1" : "",
+    reported,
+  };
   let bump: () => void = () => undefined;
   function Host() {
     const [, setTick] = React.useState(0);
     bump = () => setTick((n) => n + 1);
-    const options = (reported as { id: string; currentValue?: string; options?: { value: string }[] }[]).map((option) => {
+    const options = (state.reported as { id: string; currentValue?: string; options?: { value: string }[] }[]).map((option) => {
       const entry = Object.entries(state.held).find(([id, value]) => heldOptionPick(id, value, [option as never], { anyEffortLevel: true })?.configId === option.id);
       const pick = entry ? heldOptionPick(entry[0], entry[1], [option as never], { anyEffortLevel: true }) : undefined;
       return pick ? { ...option, currentValue: pick.value } : option;
@@ -142,17 +156,17 @@ async function mountNewTab(harness: string, model: string, reported: object[], h
       queue: [],
       canLoadOlder: false,
       catalog,
-      summary: { sessionId: "", turnCount: 0, harness: state.harness, model: state.model, configOptions: options },
+      summary: { sessionId: state.session, turnCount: chat ? 1 : 0, harness: state.harness, model: state.model, configOptions: options },
       ...(state.started ? { switching: { harness: state.harness, name: state.harness, phase: "deferred" } } : {}),
     } as unknown as Snapshot;
     const picker = usePickerCatalog(snapshot.catalog, { harness: state.harness }, snapshot.sessions);
     return (
-      <OnNewTab.Provider value={true}>
+      <OnNewTab.Provider value={!chat}>
         <ComposerPickers
           snapshot={snapshot}
           pickerCatalog={picker.catalog}
-          startsChat
-          holdsModePick
+          startsChat={!chat}
+          holdsModePick={!chat}
           onModel={(picked) => {
             calls.push(["model", picked]);
             state = { ...state, model: picked, started: true };
@@ -166,7 +180,10 @@ async function mountNewTab(harness: string, model: string, reported: object[], h
           }}
           onHarness={(picked, pickedModel, held) => {
             calls.push(["harness", picked, pickedModel, held]);
-            state = { harness: picked, model: pickedModel ?? state.model, held: { ...(held ?? {}) }, started: true };
+            // A started chat's switch opens a session that dropped a held value it does not list.
+            state = chat
+              ? { ...state, harness: picked, model: pickedModel ?? state.model, held: {}, session: "s2", reported: chat.opened }
+              : { ...state, harness: picked, model: pickedModel ?? state.model, held: { ...(held ?? {}) }, started: true };
             bump();
           }}
           showPlan={false}
@@ -302,4 +319,19 @@ test("a New Tab's /model opus ultracode lands Opus 5.5 at Extra High, as the men
   await settle();
   expect(result).toBe(true);
   expect(app.calls).toEqual([["harness", "claude", "claude-opus-5-5", { effort: "xhigh" }]]);
+});
+
+test("a started Codex chat: \"opus ultracode\" switches to Claude Code and turns Ultracode on once the session offers it", async () => {
+  const ULTRACODE = { id: "ultracode", name: "Ultracode", currentValue: "off", options: [{ value: "off" }, { value: "on" }] };
+  const app = await mountNewTab("codex", "gpt-6.2-sol", [EFFORT("high"), FAST], {}, { opened: [EFFORT("medium"), ULTRACODE] });
+  await open();
+  await search("opus ultracode");
+  expect(highlighted()).toBe("Opus 5.5");
+  expect(column()).toContain("Ultracode=true");
+  await press("Enter");
+  await settle();
+  expect(app.calls).toEqual([
+    ["harness", "claude", "claude-opus-5-5", { effort: "ultracode" }],
+    ["option", "effort", "ultracode"],
+  ]);
 });

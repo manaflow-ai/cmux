@@ -249,6 +249,10 @@ function modelIndex(
 const ULTRACODE: readonly string[] = ["ultracode"];
 const NO_MODES: readonly string[] = [];
 const harnessModes = (entry: HarnessChoice) => (entry.kind === CLAUDE_STDIO_KIND ? ULTRACODE : NO_MODES);
+/// Where no pick can land a mode (ModelPicker `ultracode` false), a query naming it ("opus ultracode")
+/// searches, ranks and lands as the level that mode runs at.
+const asLevel = (typed: ParsedQuery, holdsMode: boolean): ParsedQuery =>
+  holdsMode || !typed.mode ? typed : { ...typed, effort: MODE_EFFORT[typed.mode] ?? typed.effort, mode: undefined };
 
 /// A model as a row of compact-menu tab `family`, with its providers' rows if several.
 function quickRow(family: string, model: ModelChoice): QuickModel {
@@ -966,11 +970,14 @@ export function ModelPicker(given: ModelPickerProps) {
     const table = modelWordTable(searchWords);
     return {
       words: (model) => modelWords(table, model),
-      modes: holdsUltracode ? harnessModes : () => NO_MODES,
+      modes: harnessModes,
       own: (entry) => entry.ids.includes(harness ?? ""),
     };
-  }, [searchWords, harness, holdsUltracode]);
-  const parsed = useMemo(() => parseQuery(query, vocabulary, spellings), [query, vocabulary, spellings]);
+  }, [searchWords, harness]);
+  const parsed = useMemo(
+    () => asLevel(parseQuery(query, vocabulary, spellings), holdsUltracode),
+    [query, vocabulary, spellings, holdsUltracode],
+  );
   // Switch Model's keys (Ctrl-Cmd-M by default) after the chip's tooltip.
   const switchModelShortcut = useShortcut(SHORTCUT_ACTIONS.switchModel);
   const searching = query.trim() !== "";
@@ -1312,7 +1319,7 @@ export function ModelPicker(given: ModelPickerProps) {
     // are independent; Codex resets its level on a switch).
     const carries = !searching && !(model.id === props.model && owner.ids.includes(harness ?? ""));
     const effort = searching
-      ? landedEffort(model, parsed, holdsUltracode && harnessModes(owner).includes(parsed.mode ?? ""))
+      ? landedEffort(model, parsed, harnessModes(owner).includes(parsed.mode ?? ""))
       : carries
         ? carriedEffort(model)
         : undefined;
@@ -1452,7 +1459,7 @@ export function ModelPicker(given: ModelPickerProps) {
       if (!rows) {
         // Counted for tests: one search per typed text, not one per menu render.
         acpmuxPerf.render("modelPicker:quickSearch");
-        rows = search(parseQuery(text, vocabulary, spellings));
+        rows = search(asLevel(parseQuery(text, vocabulary, spellings), holdsUltracode));
         if (kept.size >= 64) kept.delete(kept.keys().next().value!);
         kept.set(text, rows);
       }
@@ -1471,6 +1478,7 @@ export function ModelPicker(given: ModelPickerProps) {
     signInNoteFor,
     fastText,
     harnessFixed,
+    holdsUltracode,
   ]);
   // The compact menu's rail (Leo 2026-10-18): Starred if any model is starred, then each startable
   // harness with numbered top models and the rest under More models.
@@ -1689,13 +1697,15 @@ export function ModelPicker(given: ModelPickerProps) {
   };
   useEffect(() =>
     registerModelCommand((text) => {
-      const typed = parseQuery(text, effortWords(harnesses.flatMap((entry) => entry.models)), spellings);
+      const typed = asLevel(
+        parseQuery(text, effortWords(harnesses.flatMap((entry) => entry.models)), spellings),
+        holdsUltracode,
+      );
       if (!typed.effort && !typed.mode && !typed.fast) return undefined;
       // A submitted command must match every word, including the last.
       // A command lands exactly what it names: the search lists a model that lacks the level at its
       // nearest one, which a command does not take.
-      // A mode no pick can land here (`ultracode`) names the level it runs at, as the rows show it.
-      const named = typed.mode ? (holdsUltracode ? typed.mode : MODE_EFFORT[typed.mode]) : typed.effort;
+      const named = typed.mode ?? typed.effort;
       const candidates = quickSearch(text, { ...typed, typing: undefined }).filter(
         (row) =>
           !row.disabled &&
@@ -2663,7 +2673,7 @@ export function ModelPicker(given: ModelPickerProps) {
                           combo={
                             searching && (parsed.effort || parsed.mode || parsed.fast)
                               ? [
-                                  landedEffort(model, parsed, !!owner && holdsUltracode && harnessModes(owner).includes(parsed.mode ?? "")),
+                                  landedEffort(model, parsed, !!owner && harnessModes(owner).includes(parsed.mode ?? "")),
                                   landedFast(model, parsed) ? fastText : undefined,
                                 ]
                                   .filter(Boolean)

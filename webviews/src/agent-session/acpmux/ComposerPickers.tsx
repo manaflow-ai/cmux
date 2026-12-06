@@ -468,7 +468,10 @@ export function ComposerPickers({
     t,
   );
   // Claude Code's Ultracode: a switch beside the levels, offered where the model runs Extra High. It rides the free effort option (ultracode on, Extra High off): acpmux's own `ultracode` id is a mode switch the app would confirm with a sheet.
-  const ultracodeOption = summary?.configOptions?.find((option) => option.id === "ultracode");
+  // Only a session takes it: before one (a New Tab) the start keeps only the model's listed levels.
+  const ultracodeOption = summary?.sessionId
+    ? summary.configOptions?.find((option) => option.id === "ultracode")
+    : undefined;
   const ultracode: SpeedSection | undefined =
     ultracodeOption && efforts.some((choice) => choice.id === "xhigh")
       ? {
@@ -820,7 +823,9 @@ export function ComposerPickers({
     // acpmux whose attach named no options): now if the agent runs that model, else once it reports it.
     pending.current = undefined;
     if (wanted.effort && current === wanted.model) {
-      if (effort && wanted.effort !== currentEffort && efforts.some((choice) => choice.id === wanted.effort))
+      // Ultracode is no level row but rides the effort option where the session offers its switch.
+      const offered = efforts.map((choice) => choice.id);
+      if (effort && wanted.effort !== currentEffort && effortTakes(wanted.effort, offered, hasUltracode))
         onEffort(effort.id, wanted.effort);
     } else if (wanted.effort)
       pending.current = { sessionId: summary.sessionId, from: current, model: wanted.model, effort: wanted.effort };
