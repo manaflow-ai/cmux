@@ -66,7 +66,7 @@ enum NewTabPage {
         return AgentPaneOmnibar(
             tabs: tabs, workspaces: workspaces, folders: folders, projects: folders, actions: actions, commands: Array(commands), history: Array(history), bookmarks: Array(bookmarks),
             uses: pickHistory(services),
-            profiles: services.browserProfiles.ordered.map { .init(id: $0.id, name: $0.name, color: $0.color) }
+            profiles: services.browserProfiles.ordered.map { .init(id: $0.id, name: $0.name, color: $0.color) }, sites: AgentPaneOmnibar.sites(of: services.cache.history(for: .default).sites.map { (host: $0.host, http: !$0.secure, typed: $0.typed, visits: $0.visits, last: $0.last) }, now: Date())
         )
     }
 

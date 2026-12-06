@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "newTab.predicted.word" : {
+      "comment" : "Agent pane: New Tab, tooltip on the composer's agent when the page picked it from the person's past picks; {agent} is the agent's name, {word} the prompt's first word",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: اختيارك للطلبات التي تبدأ بـ “{word}”"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: vaš izbor za upite koji počinju s „{word}”"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: dit valg til prompter, der starter med “{word}”"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: deine Wahl für Prompts, die mit „{word}“ beginnen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{agent}: your pick for prompts that start with “{word}”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: tu elección para prompts que empiezan con «{word}»"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent} : votre choix pour les prompts qui commencent par « {word} »"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: la tua scelta per i prompt che iniziano con “{word}”"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: 「{word}」で始まるプロンプトでのあなたの選択"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: ជម្រើសរបស់អ្នកសម្រាប់ prompt ដែលចាប់ផ្តើមដោយ “{word}”"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: “{word}”(으)로 시작하는 프롬프트에 고른 에이전트"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: ditt valg for prompter som starter med «{word}»"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: twój wybór dla promptów zaczynających się od „{word}”"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: sua escolha para prompts que começam com “{word}”"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: ваш выбор для запросов, начинающихся с «{word}»"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: ตัวเลือกของคุณสำหรับพรอมต์ที่ขึ้นต้นด้วย “{word}”"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: “{word}” ile başlayan istemler için seçiminiz"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: ваш вибір для запитів, що починаються з «{word}»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}: lựa chọn của bạn cho prompt bắt đầu bằng “{word}”"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}：你为以“{word}”开头的提示所选"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{agent}：你為以「{word}」開頭的提示所選"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

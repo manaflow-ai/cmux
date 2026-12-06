@@ -778,3 +778,13 @@
   margin-inline-start: calc(-1 * (var(--cmux-link-chip-pad-inline) + var(--cmux-link-chip-icon)));
   padding-inline-start: calc(var(--cmux-link-chip-pad-inline) + var(--cmux-link-chip-icon) + var(--ds-space-1, 4px));
 }
+
+/* An inline completion's rest after the caret (composer/ghostText.ts): the placeholder's ink, in the
+   text's own font and line, so "gm" reads as "gmail.com" with "ail.com" quiet. Never a target: a press
+   lands on the text. */
+.acpmux-ghost-text {
+  color: var(--acpmux-composer-placeholder, var(--agent-muted));
+  pointer-events: none;
+  user-select: none;
+  white-space: pre;
+}

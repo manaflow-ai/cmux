@@ -94,7 +94,10 @@ import { ArrowUpIcon } from "../ComposerPickers";
 import { cloudV2On } from "../cloudV2";
 import { Spinner } from "../conversation/icons";
 import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
-import { useChipPick } from "../lastPick";
+import { DEFAULT_PICK_MODEL, useChipPick, useLastModelLookup, useOpeningPick } from "../lastPick";
+import { useGhostSuffix, useGhostText } from "../composer/ghostText";
+import { learnHarness, predictHarness, readRouting, type RoutingReason, writeRouting } from "./harnessRouting";
+import { mergedSites, readTypedSites, SHORT_INPUT_LENGTH, withTypedSite, writeTypedSites } from "./siteCompletion";
 import { holdCloudAgentPick } from "../cloudAgentPick";
 import type { ChatStartPick } from "../chatStartPick";
 import { useDeviceChats } from "./deviceChats";
@@ -107,6 +110,7 @@ import { callNative } from "../callNative";
 import {
   canonicalAddress,
   defaultSelection,
+  ghostSuffix,
   isAddress,
   pairingLinkRefused,
   inlineCompletion,
@@ -449,6 +453,13 @@ function withDictationEnded(ended: { current: boolean }, send: () => void): void
   } finally {
     ended.current = false;
   }
+}
+
+/// The hover line for a predicted agent (harnessRouting.ts RoutingReason).
+function routingReasonText(reason: RoutingReason, agent: string, nt: ReturnType<typeof useNt>): string {
+  if (reason.kind === "word") return nt("predicted.word", { agent, word: reason.word });
+  if (reason.kind === "folder") return nt("predicted.folder", { agent, folder: reason.folder });
+  return nt("predicted.like", { agent });
 }
 
 /// Host chips, redrawn only when props change: the screen renders per key, and the chips rendered with
@@ -1137,8 +1148,15 @@ export function NewTabScreen(props: Props) {
       done();
     }
   };
-  /// False only when a Sandboxed send started nothing, so the caller's one-shot guards stay open.
+  /// False only when a Sandboxed send started nothing, so the caller's one-shot guards stay open. A send
+  /// that starts teaches the page this prompt's agent (harnessRouting.ts): once, never a held or refused one
+  /// (a GitHub checkout's held send learns when it goes).
   const askChat = (agent: string, prompt: string, cwd?: string, model?: string): boolean | void => {
+    const started = startAsk(agent, prompt, cwd, model);
+    if (started !== false) learnPick(agent, prompt);
+    return started;
+  };
+  const startAsk = (agent: string, prompt: string, cwd?: string, model?: string): boolean | void => {
     // Held for Computer Use before anything starts (an Ask row's click too): the prompt stays.
     // cmux's own commands go first (`/import @computer-use` opens its picker); an address is no prompt.
     if (command.intercept(prompt, agent, attachments.length, true)) return false;
@@ -1234,7 +1252,63 @@ export function NewTabScreen(props: Props) {
     startAs?.harness && startAs.place !== "cloud"
       ? { harness: startAs.harness, model: startAs.model ?? "default" }
       : undefined;
-  const remembered = useChipPick(chatFolder, startAsLocal);
+  // Shared minute clock (clock.ts): chat ages, and the age of visits short text completes from.
+  const clock = useMinuteClock();
+  // The agent a prompt goes to, learned from this person's own picks (harnessRouting.ts): it stands
+  // in for the folder's last pick while the draft reads as a sentence and no pick was made here. A
+  // split's own start (`startAs`) is never replaced.
+  // Read again at the page's first key: a prewarmed spare page then has the picks other pages taught.
+  const [routing, setRouting] = useState(readRouting);
+  const routingRead = useRef(false);
+  // The hosts the person opened from New Tab by typing (siteCompletion.ts): what short text completes to,
+  // also where a site redirects elsewhere (gmail.com to mail.google.com). Read again at the first key too.
+  const [typedSites, setTypedSites] = useState(readTypedSites);
+  const rememberOpened = (url: string) => {
+    if (!/^https?:/i.test(url.trim())) return;
+    const next = withTypedSite(readTypedSites(), shortHost(url), Date.now(), /^http:/i.test(url.trim()));
+    setTypedSites(next);
+    writeTypedSites(next);
+  };
+  const routable = useMemo(
+    () => snapshot.catalog.filter((entry) => !entry.folder && !entry.unavailable).map((entry) => entry.id),
+    [snapshot.catalog],
+  );
+  // The pick the prompt's agent is compared with: the one in place when the page opened, never a pick made
+  // here (that pick is the answer the page learns, not a hint to it).
+  const routingLast = useOpeningPick(chatFolder, startAsLocal)?.harness ?? lastAgent;
+  const splitStart = startAsLocal !== undefined;
+  const predicted = useMemo(
+    () =>
+      splitStart || shell || !/\S\s+\S/.test(text)
+        ? undefined
+        : predictHarness(routing, text, routable, {
+            ...(chatFolder ? { cwd: chatFolder } : {}),
+            ...(routingLast ? { last: routingLast } : {}),
+            now: clock,
+          }),
+    [splitStart, shell, text, routing, routable, chatFolder, routingLast, clock],
+  );
+  const modelFor = useLastModelLookup();
+  const predictedPick = useMemo(
+    () =>
+      predicted
+        ? { harness: predicted.harness, model: modelFor(predicted.harness, chatFolder) ?? DEFAULT_PICK_MODEL }
+        : undefined,
+    [predicted, modelFor, chatFolder],
+  );
+  const remembered = useChipPick(chatFolder, startAsLocal ?? predictedPick);
+  /// Learns that `prompt` went to `agent` (each prompt sent from this page), on this Mac only.
+  const learnPick = (agent: string, prompt: string) => {
+    if (!prompt.trim() || shell) return;
+    // From the store, not this page's copy: another page's picks since this one read it stay learned.
+    const next = learnHarness(readRouting(), prompt, agent, routable, {
+      ...(chatFolder ? { cwd: chatFolder } : {}),
+      ...(routingLast ? { last: routingLast } : {}),
+      now: Date.now(),
+    });
+    setRouting(next);
+    writeRouting(next);
+  };
   const harnessesListed = useHarnessesListed();
   const { harness: localHarness, snapshot: chipSnapshot } = useNewTabStart(
     snapshot,
@@ -1249,6 +1323,15 @@ export function NewTabScreen(props: Props) {
   const chipPick = useNewTabChipPick(chipSnapshot);
   const harness = chipPick.harness;
   const chipModel = chipPick.model;
+  // Why the agent chip names the agent the page predicted (hover on the chips): the feature that led.
+  const predictedReason =
+    predicted && harness === predicted.harness
+      ? routingReasonText(
+          predicted.reason,
+          agentName(predicted.harness, agents.find((agent) => agent.id === predicted.harness)?.name),
+          nt,
+        )
+      : undefined;
   const inline = useInlineAttachments({
     field,
     text,
@@ -1491,6 +1574,9 @@ export function NewTabScreen(props: Props) {
   // A dismiss (outside press, Escape, or the host's: another app, a resize) hides the rows until
   // the text changes or the field is pressed; the text stays (Leo 10-13).
   const [dismissed, setDismissed] = useState<string>();
+  // Text whose inline completion Backspace dropped (`text`: the field's value then): it stays a prompt until
+  // the text changes (``edit`` clears it).
+  const [refusedCompletion, setRefusedCompletion] = useState<{ text: string; query: string }>();
   const textRef = useRef(text);
   /// The field's value is Markdown, which escapes typed punctuation (`http\:`, `\*`, `\[`). The page
   /// acts on the text as typed, as the chat composer sends it (`agentText`).
@@ -1532,12 +1618,26 @@ export function NewTabScreen(props: Props) {
     barText ? listingWanted(barText, barAgents, home, harness) : undefined,
     props.completeFolder,
   );
+  // The host's lists, with the sites this page saw typed merged in; a new object only when either changes.
+  const barSites = useMemo(() => mergedSites(omnibar.sites, typedSites), [omnibar.sites, typedSites]);
+  // Short text that completes nothing: Backspace dropped its completion, or the list is dismissed, which hides
+  // the ghost too, so Return asks as the screen shows (Escape, then Return on "gm" never opens gmail.com unseen).
+  const shortRefused =
+    refusedCompletion?.text === text
+      ? refusedCompletion.query
+      : text === dismissed && typed.trim().length < SHORT_INPUT_LENGTH
+        ? typed.trim()
+        : undefined;
+  const barOmnibar = useMemo(
+    () => ({ ...omnibar, sites: barSites, ...(profiles ? {} : { profiles: undefined }) }),
+    [omnibar, barSites, profiles],
+  );
   const suggested = profilePick
     ? profileRows(typed, profilePick.url, profiles ?? [])
     : touched && !shell && !commandTyping
       ? searchWords(
           screenRows(typed, {
-            omnibar: profiles ? omnibar : { ...omnibar, profiles: undefined },
+            omnibar: barOmnibar,
             home,
             translate: nt,
             create: props.onCreate ? ["terminal", "browser", "chat"] : ["chat"],
@@ -1547,6 +1647,8 @@ export function NewTabScreen(props: Props) {
             ...(harness ? { defaultAgent: harness } : {}),
             ...(barListing ? { listing: barListing } : {}),
             ...(props.suggestionOrder ? { order: props.suggestionOrder } : {}),
+            now: now ?? clock,
+            ...(shortRefused !== undefined ? { refused: shortRefused } : {}),
           }),
           (words) => withoutInlineTokens(words),
         )
@@ -1573,6 +1675,11 @@ export function NewTabScreen(props: Props) {
   // A highlighted row that went away (tab closed) hands Return back to the top row.
   const kept = selected === undefined ? -1 : rows.findIndex((row) => rowKey(row) === selected);
   const current = selected === undefined || (kept < 0 && selected !== NO_ROW) ? defaultSelection(rows) : kept;
+  // The completion's rest drawn after the caret ("gm" + "ail.com"), while typing leads to it: none on
+  // a row the arrows picked, in shell mode or with the list dismissed.
+  const ghost = useGhostText();
+  const ghostText = !shell && kept < 0 && current === defaultSelection(rows) ? ghostSuffix(typed, rows) : "";
+  useGhostSuffix(ghost.source, ghostText, typed);
   // Where the pointer last moved over a suggestion. WebKit sends a same-spot mousemove when the list
   // opens or scrolls under a still pointer (an arrow key's keepInView), which must not retake the
   // selection. So a move selects only when the spot is known and changed; the first move records it.
@@ -1648,7 +1755,6 @@ export function NewTabScreen(props: Props) {
   const device = holdChats ? NO_DEVICE_CHATS : pushed;
   const closed = useRecentlyClosed();
   // Ages read the shared clock (clock.ts), so every page agrees.
-  const clock = useMinuteClock();
   const at = now ?? clock;
   const cards = pageChatCards(sections, snapshot.sessions, at, t, device);
   // With All chats on the page (host answers `chats.page`), cards keep only running or needs-user chats.
@@ -1873,8 +1979,10 @@ export function NewTabScreen(props: Props) {
       case "search":
         return props.onSearch(row.text, how);
       case "open":
+        rememberOpened(row.url);
         return props.onOpen(row.url, how);
       case "history":
+        rememberOpened(row.url);
         return props.onOpen(row.url, how);
       case "tab":
         return props.onJump("tab", row.id);
@@ -1925,6 +2033,12 @@ export function NewTabScreen(props: Props) {
   };
   const edit = (next: string) => {
     touch();
+    if (refusedCompletion && next !== refusedCompletion.text) setRefusedCompletion(undefined);
+    if (!routingRead.current) {
+      routingRead.current = true;
+      setRouting(readRouting());
+      setTypedSites(readTypedSites());
+    }
     emoji.request();
     setTouched(true);
     // Profile search text names a profile: no shell mode, no agent to warm.
@@ -2318,9 +2432,15 @@ export function NewTabScreen(props: Props) {
       plain && state.selectionStart === state.value.length && state.selectionEnd === state.value.length
         ? inlineCompletion(typed, rows)
         : undefined;
-    if ((event.key === "ArrowRight" || event.key === "End") && completion) {
+    if ((event.key === "ArrowRight" || event.key === "End" || (event.key === "Tab" && ghostText)) && completion) {
       event.preventDefault();
       input.writeText(completion, completion.length, completion.length);
+      return;
+    }
+    // Backspace or Delete over the ghost drops the completion, not a letter: the text stays a prompt.
+    if ((event.key === "Backspace" || event.key === "Delete") && plain && ghostText && completion) {
+      event.preventDefault();
+      setRefusedCompletion({ text, query: typed.trim() });
       return;
     }
     // ← and → on an arrow-picked row return to the text, moving the caret at once (default action,
@@ -2845,6 +2965,8 @@ export function NewTabScreen(props: Props) {
         className="nt-pickers"
         data-footer-look={plainFooter ? "plain" : undefined}
         onPointerDownCapture={touch}
+        title={!split ? predictedReason : undefined}
+        data-tooltip-anchor={!split && predictedReason ? ".acpmux-model" : undefined}
       >
         {!split && attachmentPicker}
         {/* The folder Enter asks in (screenActions: the picked project, else the tab's), so a pick's
@@ -3150,6 +3272,7 @@ export function NewTabScreen(props: Props) {
                 multiline
                 literal={shell}
                 plainInput
+                plugins={ghost.plugins}
                 onReady={() => {
                   inline.ready();
                   setReadyField(field.current);
@@ -3221,7 +3344,12 @@ export function NewTabScreen(props: Props) {
               order they read and tab. */}
             {split && attachmentPicker}
             {split && Chips && (
-              <div className="nt-foot" onPointerDownCapture={touch}>
+              <div
+                className="nt-foot"
+                onPointerDownCapture={touch}
+                title={predictedReason}
+                data-tooltip-anchor={predictedReason ? ".acpmux-model" : undefined}
+              >
                 <ComposerFoot ref={foot} plain={plainFooter}>
                   <ChipsSlot
                     chips={Chips}

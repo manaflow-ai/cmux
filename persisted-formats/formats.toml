@@ -310,6 +310,9 @@ key = "cmux.agentPane.dismissedAsks.v1"
 key = "cmux.agentPane.folderTrust.v1"
 
 [[storage_key]]
+key = "cmux.agentPane.harnessRouting"
+
+[[storage_key]]
 key = "cmux.agentPane.hatListHeight"
 
 [[storage_key]]
@@ -353,6 +356,9 @@ key = "cmux.agentPane.threadBookmarks.v1"
 
 [[storage_key]]
 key = "cmux.agentPane.toastAnchor."
+
+[[storage_key]]
+key = "cmux.agentPane.typedSites"
 
 [[storage_key]]
 key = "cmux.autoWhere.cloudLanding."
