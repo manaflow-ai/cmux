@@ -41,25 +41,15 @@ enum ScreenCommands {
     /// New screens, one request after another in one task, so each spec's index applies in order.
     static func create(in workspace: WorkspaceModel, daemon: DaemonService, content: WorkspaceContentController?, specs: [(ScreenSpec, String?)]) {
         guard let connection = daemon.connection else { return }
-        let handle = workspace.handle, key = workspace.key
-        let intent = content?.beginFocusIntent()
-        let extended = daemon.supports(DaemonCapability.screenMetadata.rawValue)
+        let handle = workspace.handle, key = workspace.key, intent = content?.beginFocusIntent(), extended = daemon.supports(DaemonCapability.screenMetadata.rawValue)
         let targetSize = content.flatMap { workspaceProjectedNewScreenTerminalSize($0, nextScreenCount: workspace.screens.count + 1) }
-        let window = content?.layoutView.window, keyRouter = content?.services.keyRouter
-        let keys = keyRouter?.creationInputCoordinator.begin(in: window, generation: intent, earlyTab: nil, tab: nil, machine: daemon.machineID)
+        let window = content?.layoutView.window, keyRouter = content?.services.keyRouter, keys = keyRouter?.creationInputCoordinator.begin(in: window, generation: intent, earlyTab: nil, tab: nil, machine: daemon.machineID)
         Task {
-            var landed = false
-            defer { if let keys { keyRouter?.creationInputCoordinator.resolve(keys, landed: landed, in: window) } }
+            var landed = false; defer { if let keys { keyRouter?.creationInputCoordinator.resolve(keys, landed: landed, in: window) } }
             for (spec, cwd) in specs {
                 do {
-                    let surface: SurfaceID
-                    if extended {
-                        surface = try await connection.newScreen(in: handle, spec: spec, options: SpawnOptions(cwd: cwd, size: targetSize, workspace: key)).surface
-                    } else {
-                        surface = try await connection.newScreen(in: handle, size: targetSize).surface
-                    }
-                    content?.expectFocus(on: surface, generation: intent)
-                    landed = true
+                    let surface = extended ? try await connection.newScreen(in: handle, spec: spec, options: SpawnOptions(cwd: cwd, size: targetSize, workspace: key)).surface : try await connection.newScreen(in: handle, size: targetSize).surface
+                    content?.expectFocus(on: surface, generation: intent); landed = true
                 } catch {
                     daemon.logger.error("new-screen failed: \(String(describing: error), privacy: .public)")
                 }
