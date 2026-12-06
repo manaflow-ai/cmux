@@ -131,7 +131,7 @@ public final class CmuxToastView: NSView {
         setAccessibilityIdentifier("cmux.toast.\(toast.id)")
         // Stable names for agents and UI tests (AccessibilityAudit wants one on every button).
         actionButton?.setAccessibilityIdentifier("cmux.toast.\(toast.id).action")
-        closeButton.setAccessibilityIdentifier("cmux.toast.\(toast.id).close")
+        closeButton.nameAsClose(of: toast)
         neverShowButton?.setAccessibilityIdentifier("cmux.toast.\(toast.id).neverShow")
         secondaryButton?.setAccessibilityIdentifier("cmux.toast.\(toast.id).secondary")
         pointerHover = PointerHover(self) { [weak self] hovering in self?.pointerChanged(hovering) }
