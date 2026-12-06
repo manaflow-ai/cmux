@@ -23,8 +23,6 @@ import SwiftUI
 import OSLog
 import UIKit
 
-private let theme = CmuxMobileTheme.standard
-
 /// Home, Workspaces, Feed, Settings; the Feed only while ``FeedGate`` allows it
 /// (``ShellModel/feedEnabled``, a DEV build's `features.feed` switch). The selected tab is
 /// `label` (neutral accent), never blue. The bar stays fully visible while
@@ -90,7 +88,7 @@ struct ShellTabs: View {
         }
         .tabBarMinimizeBehavior(.never)
         .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
-        .tint(theme.tint)
+        .cmuxMobileTint()
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
         // A closed ask's notification leaves Notification Center; only when an ask opens or
         // closes, or the Feed finishes reading its Macs.

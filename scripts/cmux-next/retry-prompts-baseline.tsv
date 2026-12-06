@@ -136,7 +136,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveAgentChats.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCloudChats.swift	5
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceArrangement.swift	2
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift	9
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift	4
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/PhoneKeys.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/HostSizePolicyModel.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacRemovalCopy.swift	1
@@ -208,7 +208,6 @@ cmux-tui/crates/acpmux/src/hub/transfer_out.rs	2
 cmux-tui/crates/acpmux/src/hub/web_control.rs	2
 cmux-tui/crates/acpmux/src/hub_carrier_kept_saved.rs	1
 cmux-tui/crates/acpmux/src/link_v2_gates.rs	1
-cmux-tui/crates/acpmux/src/prompt_coach.rs	1
 cmux-tui/crates/acpmux/src/server/fork_through.rs	1
 cmux-tui/crates/acpmux/src/server/github_prs.rs	1
 cmux-tui/crates/acpmux/src/server/mesh_relay.rs	1

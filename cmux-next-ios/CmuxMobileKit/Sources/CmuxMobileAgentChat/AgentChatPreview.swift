@@ -58,8 +58,9 @@ public struct AgentChatPreview: View {
     }
 
     /// Whether a still of these turns can draw every row the preview shows of them. Math is drawn
-    /// by a web view (`WebMarkdownView`), and `ImageRenderer` draws its placeholder for one (a
-    /// yellow box with a prohibited sign): a card that shows math stays live.
+    /// by a web view (`WebMarkdownView`), whose page is drawn out of process: a still cannot draw
+    /// it (`ImageRenderer` drew a yellow box with a prohibited sign, a layer's drawing leaves it
+    /// empty), so a card that shows math stays live.
     @MainActor
     public static func drawsAsStill(store: AgentChatStore, turns: [AgentTurn]) -> Bool {
         !AgentChatPreviewModel().tail(of: store, turns: turns).contains { row in

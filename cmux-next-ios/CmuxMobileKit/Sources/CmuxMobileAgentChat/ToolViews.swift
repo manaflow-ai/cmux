@@ -232,7 +232,8 @@ struct ToolGroupView: View {
                     // Each running call is its own row: one call's expansion
                     // does not carry over to the next.
                     .id(live.id)
-                    .padding(.leading, 12)
+                    // On the summary's own leading edge: indented with no rail beside it, the
+                    // live call read as out of line with every other row.
                     .transition(.opacity)
             }
         }

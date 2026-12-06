@@ -62,15 +62,8 @@ struct MarkdownBlockMarker: ViewModifier {
         if let marks {
             let marked = marks.isMarked(block)
             let space = marks.frameSpace
+            // No tint behind the block: Find in Chat scrolls to it and VoiceOver hears it as selected.
             content
-                .background {
-                    if marked {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.yellow.opacity(0.28))
-                            .padding(-6)
-                            .accessibilityHidden(true)
-                    }
-                }
                 .onGeometryChange(for: CGRect.self) { proxy in
                     proxy.frame(in: .named(space))
                 } action: { [block] frame in

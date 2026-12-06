@@ -89,10 +89,13 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 }
 
 /// `Some(args after "billing")` when `args` (after the global options) start
-/// with `billing`.
+/// with `billing` and the command is this file's. `billing usage` is not: it
+/// is billing_usage.rs's, which runs later in the chain (with the VM usage
+/// commands). Taken here it answered "unknown billing verb usage", and the
+/// Settings billing card, which runs it, never showed.
 pub(super) fn split(command_args: &[String]) -> Option<&[String]> {
     let (first, rest) = command_args.split_first()?;
-    (first == "billing").then_some(rest)
+    (first == "billing" && rest.first().is_none_or(|verb| verb != "usage")).then_some(rest)
 }
 
 pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {

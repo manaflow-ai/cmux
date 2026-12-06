@@ -3,6 +3,7 @@
 // exact words, camelCase/dot-key tokens, semantic synonyms, and a 1-edit typo fallback when exact
 // matching finds nothing) so short queries never spam unrelated mid-word substrings ("tes" never
 // matches "updates" or "latest").
+import { cloudV1Only } from "./cloudBackendGates";
 import { categoryById, homes, shownSidebarSections, type Category, type CategoryGroup } from "./categories";
 import { CLOUD_MODELS_FOCUS } from "./router";
 import { valueText } from "./format";
@@ -57,6 +58,9 @@ function visibleSearchCategories(devBuild: boolean): Category[] {
 // Rows the page never lists: appearance.themeEdits is the theme pickers' "(custom)" themes and
 // appearance.favoriteThemes their stars.
 const UNLISTED = new Set(["appearance.themeEdits", "appearance.favoriteThemes"]);
+/** A row search never offers: one the page never lists, or one only the first Cloud read, which the page no
+ * longer draws (cloudBackendGates.ts): its result opened Settings > Cloud on a row that is not there. */
+const unlisted = (key: string) => UNLISTED.has(key) || cloudV1Only(key);
 
 /** Maps every visible schema row key to the sidebar category and group that actually renders it. */
 const visibleSectionByKey = new Map<string, string>();
@@ -71,13 +75,13 @@ function buildVisibleGroups(category: Category): CategoryGroup[] {
       const rows: SchemaRow[] = [];
       if (spec.leadWidget === "backgroundShelf") {
         const bg = rowsByKey.get("appearance.background");
-        if (bg && !UNLISTED.has(bg.key)) {
+        if (bg && !unlisted(bg.key)) {
           seen.add(bg.key);
           rows.push(bg);
         }
       }
       for (const key of spec.rows) {
-        if (seen.has(key) || UNLISTED.has(key)) continue;
+        if (seen.has(key) || unlisted(key)) continue;
         const row = rowsByKey.get(key);
         if (!row) continue;
         seen.add(key);
@@ -96,7 +100,7 @@ function buildVisibleGroups(category: Category): CategoryGroup[] {
   return category.groups
     .map((group) => ({
       ...group,
-      rows: group.rows.filter((row) => !UNLISTED.has(row.key) && ROW_LEVELS.levels[row.key] !== "hidden"),
+      rows: group.rows.filter((row) => !unlisted(row.key) && ROW_LEVELS.levels[row.key] !== "hidden"),
     }))
     .filter((group) => group.rows.length > 0);
 }
@@ -223,10 +227,19 @@ type ValueSearchEntry = {
 const staticFieldsCache = new WeakMap<SchemaRow, StaticSearchFields>();
 const valueEntryCache = new WeakMap<SchemaRow, ValueSearchEntry>();
 
+let textBuilds = 0;
+
+/** How many times a row's search text (its own fields or its value's) was built, not found in the
+ * caches: a search key should build none (searchPrepared.test). */
+export function searchTextBuilds(): number {
+  return textBuilds;
+}
+
 function staticSearchFields(row: SchemaRow): StaticSearchFields {
   const activeLocale = locale();
   const cached = staticFieldsCache.get(row);
   if (cached?.locale === activeLocale) return cached;
+  textBuilds += 1;
   const isEnglish = activeLocale === "en";
   const displayRaw = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
   const titleParts = [displayRaw, text(row.title), row.title.text, PHASE1_TITLES[row.key] ?? ""].filter(Boolean);
@@ -273,6 +286,7 @@ function valueEntry(row: SchemaRow, value: unknown, context: SearchTextContext):
   ) {
     return cached;
   }
+  textBuilds += 1;
   const valueLower = valueText(row, value).toLowerCase();
   const entry: ValueSearchEntry = {
     locale: activeLocale,
@@ -284,6 +298,44 @@ function valueEntry(row: SchemaRow, value: unknown, context: SearchTextContext):
   };
   valueEntryCache.set(row, entry);
   return entry;
+}
+
+/** Every searchable row, in search order, for the user and the DEV build: built once, on first use. */
+const searchableRows: { user?: SchemaRow[]; dev?: SchemaRow[] } = {};
+function searchable(devBuild: boolean): SchemaRow[] {
+  const side = devBuild ? "dev" : "user";
+  // buildVisibleGroups already left out the unlisted rows.
+  return (searchableRows[side] ??= visibleSearchCandidates(devBuild).flatMap(({ groups }) =>
+    groups.flatMap((group) => group.rows),
+  ));
+}
+
+/**
+ * Builds, a few rows at a time, the search text a search of this state would build on its first
+ * key: each searchable row's own fields and its value's text. Each call to the returned step
+ * prepares up to `rows` more rows and says whether any are left. A row's own fields are built once;
+ * its value's text is kept per value, scope and revision, so a pass for a new revision (each write
+ * ends in one) formats every value again, in idle time, and a pass for the same revision costs
+ * cache lookups.
+ */
+export function searchTextPreparation({
+  valueOf,
+  devBuild = false,
+  scope = "user",
+  revision = 0,
+}: Omit<ListFilter, "query" | "within">): (rows: number) => boolean {
+  const context = { scope, revision };
+  const order = searchable(devBuild);
+  let next = 0;
+  return (rows) => {
+    const end = Math.min(order.length, next + rows);
+    for (; next < end; next += 1) {
+      const row = order[next]!;
+      staticSearchFields(row);
+      valueEntry(row, valueOf(row.key), context);
+    }
+    return next < order.length;
+  };
 }
 
 function matchWordScore(words: readonly string[], term: string, exactScore: number, prefixScore: number): number {
@@ -438,7 +490,7 @@ function runFilterPass(
       const scoredRows: Array<{ row: SchemaRow; score: number; order: number }> = [];
       for (let rowOrder = 0; rowOrder < group.rows.length; rowOrder += 1) {
         const row = group.rows[rowOrder]!;
-        if (UNLISTED.has(row.key)) continue;
+        if (unlisted(row.key)) continue;
         const score = scoreRow(row, valueOf(row.key), terms, phrase, context, allowFuzzy);
         if (score > 0) scoredRows.push({ row, score, order: rowOrder });
       }

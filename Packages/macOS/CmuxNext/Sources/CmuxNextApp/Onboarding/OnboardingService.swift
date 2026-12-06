@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextAccounts
 import CmuxNextActions
+import CmuxNextAgentCursor
 import CmuxNextAgentIntegrations
 import CmuxNextAgentPane
 import CmuxNextAppCore
@@ -31,6 +32,11 @@ final class OnboardingService {
     /// The one tool window (set up in `init`).
     private let presenter: OnboardingWindowPresenter
     var controller: OnboardingWindowController? { presenter.controller }
+    private(set) var immersiveController: ImmersiveOnboardingController?
+    private var immersiveHost: ImmersiveOnboardingHostImpl?
+    let opticalScalerRegistry = OpticalScalerRegistry()
+    weak var immersivePinnedController: WindowController?
+    var immersiveCursorDemo = AgentCursorDemo()
     /// The browser-data import offer on the first browser tab of a launch.
     private(set) lazy var browserImportOffer = BrowserImportOfferService(services: services)
     /// Background-discovered local folders offered by new agent tabs.
@@ -224,6 +230,20 @@ final class OnboardingService {
             return nil
         }
     }
+
+    func showImmersiveOnboarding(startingAt stage: ImmersiveStage = .splash, beat: TourBeat = .chat, showDevBar: Bool = false, initialBackdropAlpha: Double = 1, savedPresentationOptions: NSApplication.PresentationOptions? = nil) {
+        if let existing = immersiveController, existing.isPresented {
+            if showDevBar { existing.state.showDevBar = true }
+            existing.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha); return
+        }
+        let host = ImmersiveOnboardingHostImpl(adapter: self, opticalRegistry: opticalScalerRegistry)
+        let controller = ImmersiveOnboardingController(host: host, opticalRegistry: opticalScalerRegistry, showDevBar: showDevBar)
+        immersiveHost = host; immersiveController = controller
+        controller.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha, savedPresentationOptions: savedPresentationOptions)
+    }
+
+    func closeImmersiveOnboarding(completed: Bool = false) { immersiveController?.dismiss(completed: completed) }
+    func immersiveOnboardingDidFinish(completed: Bool) { immersiveController = nil; immersiveHost = nil; _ = completed }
 }
 
 extension SavingImportDestination {

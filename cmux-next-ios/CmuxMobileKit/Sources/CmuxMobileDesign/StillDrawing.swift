@@ -2,10 +2,12 @@
 import CmuxSpinner
 import SwiftUI
 
-/// A view drawn as a picture rather than live: `ImageRenderer` draws it once, with no window,
-/// scroll view or UIKit view around it, and outside the app's environment (an agent tab's grid
-/// card, `AgentCardRasterizer`). What a live view takes from those, a still is given here, and the
-/// views that need it read it (`stillDrawing`):
+/// A view drawn as a picture rather than live (an agent tab's grid card, `AgentCardRasterizer`),
+/// once, without the scroll view and UIKit views the live card has around it. `ImageRenderer` drew
+/// it with no window at all and outside the app's environment; `TabsKitStill` now hosts it in a
+/// window of its own, and the rows below still draw here exactly as the live card shows them. What
+/// a live view takes from those, a still is given here, and the views that need it read it
+/// (`stillDrawing`):
 ///
 /// - `containerWidth`: the width `containerRelativeFrame` sizes against live (the nearest scroll
 ///   view or window). Outside a window there is none: the person's chat bubble, 80% of it, drew
