@@ -267,7 +267,7 @@ import Testing
 
         for (index, (op, params)) in ([("workStyle", ["value": "terminal"]), ("background", ["id": "daily"]), ("material", ["value": "glass"])]
                                       as [(String, JSONValue)]).enumerated() {
-            Self.pick(model, op, params))
+            Self.pick(model, op, params)
             await source.settled()
             #expect(writer.publishes == 3 + index, "\(op) is one publish")
         }
@@ -307,9 +307,9 @@ import Testing
         model.stepDidAppear()
         await Self.until { model.makeItYours.loaded }
         let opened = model.makeItYours.choices
-        for (index, (op, params)) in ([("workStyle", ["value": "terminal"]), ("density", ["value": "spacious"]), ("background", ["id": "daily"]),
-                                       ("opacity", ["value": 0.4]), ("material", ["value": "glass"])] as [(String, JSONValue)]).enumerated() {
-            Self.pick(model, op, params))
+        for (op, params) in [("workStyle", ["value": "terminal"]), ("density", ["value": "spacious"]), ("background", ["id": "daily"]),
+                             ("opacity", ["value": 0.4]), ("material", ["value": "glass"])] as [(String, JSONValue)] {
+            Self.pick(model, op, params)
         }
         await source.settled()
         let beforeSkip = writer.publishes

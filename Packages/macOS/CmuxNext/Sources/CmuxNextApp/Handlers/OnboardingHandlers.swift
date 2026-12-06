@@ -18,7 +18,7 @@ import CmuxNextPalette
 enum OnboardingHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services; registry.bindEffect("home.showSetup") { invocation in services.onboarding.setup.reopen(); _ = registry.perform("home.show", invocation: invocation); _ = registry.perform("home.openChief", invocation: invocation); return .done }
-        registry.bind("importFromBrowser", run: { _ in services.onboarding.show(step: .importData) }); registry.bindEffect("home.makeItYours") { _ in services.onboarding.replayOnboarding(at: .personalize); return .done } // the onboarding's own personalize step (Settings > General's Replay the Intro)
+        registry.bind("importFromBrowser", run: { _ in services.onboarding.show(step: .importData) }); registry.bindEffect("home.makeItYours") { _ in services.onboarding.replayPresenter?(.personalize) ?? services.onboarding.showImmersiveOnboarding(startingAt: .personalize); return .done } // the onboarding's own personalize step (Settings > General's Replay the Intro)
         services.palette.sources.extraProviders.append(AsyncPaletteProvider(id: "onboarding.immersive", showsItemsForEmptyQuery: false) { [weak services] in
             guard let services else { return [] }
             var item = PaletteItem(id: "onboarding.immersive", title: "Immersive Onboarding", symbol: "sparkles", section: RegistryPaletteProvider.section(for: .window),

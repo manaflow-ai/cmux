@@ -316,8 +316,7 @@ final class WindowManager {
         Task {
             let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
             await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
-            // The launch's one onboarding (a first run's immersive onboarding, or `--immersive-onboarding`'s) until it ends.
-            await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
+            await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun) // the launch's one onboarding, until it ends
             // A new person's first launch: a new agent chat, ready to type (cmux#48416).
             await services.onboarding.openFirstChat(isFirstRun: isFirstRun)
             // Then, once per channel: `cmux` in Terminal that would not run this app.
