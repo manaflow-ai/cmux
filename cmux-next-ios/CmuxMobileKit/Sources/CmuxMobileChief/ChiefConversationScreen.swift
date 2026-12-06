@@ -636,12 +636,20 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// last row rests just above the overlay. At most 45% of the screen's height (the run's
     /// expanded details can be taller); past that the overlay covers rows, as a sheet would.
     private func liveBubbleHeightChanged(_ height: CGFloat) {
-        guard height > 0.5 else {
-            conversation.footerAccessoryRoom = 0
-            return
-        }
-        let room = height + Self.liveBubbleGap - Self.transcriptRestGap + Self.liveBubbleClearance
-        conversation.footerAccessoryRoom = min(max(0, room), view.bounds.height * 0.45)
+        conversation.footerAccessoryRoom = Self.liveRoom(overlayHeight: height, showsLive: session.shownLive != nil,
+                                                         viewHeight: view.bounds.height)
+    }
+
+    /// The room the transcript keeps clear above the composer for an overlay `overlayHeight`
+    /// tall in a view `viewHeight` tall. None while the overlay draws nothing, whatever its view
+    /// measures: a screen built as its tab is first shown measured the empty overlay's view at a
+    /// passing height before its real one (0), after the transcript had come to rest, so the rows
+    /// rested too high and then slid down to the message field as the room went away (the Chief
+    /// bench's open phases: 87 to 138 pt of travel in the first frames).
+    static func liveRoom(overlayHeight: CGFloat, showsLive: Bool, viewHeight: CGFloat) -> CGFloat {
+        guard showsLive, overlayHeight > 0.5 else { return 0 }
+        let room = overlayHeight + liveBubbleGap - transcriptRestGap + liveBubbleClearance
+        return min(max(0, room), viewHeight * 0.45)
     }
     /// The bubble's bottom: on the composer once it is found, else the safe area.
     private var liveBubbleBottom: NSLayoutConstraint?

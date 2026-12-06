@@ -759,9 +759,10 @@ public final class ConversationViewController: UIViewController {
                 self.collectionView.contentOffset = self.bottomOffset
             }
         }
-        if follows, delta < 0, UIView.inheritedAnimationDuration == 0 {
+        if follows, delta < 0, isOnScreen, UIView.inheritedAnimationDuration == 0 {
             // The reply landed as a row and its streaming bubble left: the rows settle with
-            // the row's own arrival (the transcript's update spring), not in one step.
+            // the row's own arrival (the transcript's update spring), not in one step. Only on
+            // screen: a conversation still on its way in has nothing to settle from.
             UIView.animateUnlessReduceMotion(springDuration: 0.3, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: place)
         } else {
             place()
