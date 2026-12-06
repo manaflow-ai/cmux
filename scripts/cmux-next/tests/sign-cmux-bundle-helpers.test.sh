@@ -41,7 +41,7 @@ sign() { # <app> <log>
 APP="$TMP/nightly/cmux NIGHTLY.app"
 make_app "$APP" com.cmuxterm.app.nightly
 out=$(sign "$APP" "$TMP/nightly.log") || fail "signing failed: $out"
-for f in "$APP"/Contents/Resources/libexec/* "$APP"/Contents/Resources/bin/cmux "$APP"/Contents/Resources/bin/cmux-diff-sidecar "$APP"/Contents/Resources/bin/cmux-app-host; do
+for f in "$APP"/Contents/Resources/libexec/* "$APP"/Contents/Resources/bin/cmux "$APP"/Contents/Resources/bin/cmux-diff-sidecar "$APP"/Contents/Resources/bin/cmux-app-host "$APP"/Contents/Resources/bin/cmux-cloud-v2-bridge; do
   rel="${f#"$APP"/Contents/Resources/}"
   grep -q "^==> signing .*$rel" < <(printf '%s\n' "$out") || fail "output does not list $rel: $out"
   grep -q -- "--sign Developer ID Application: Test (TEAMID1234) .*$f\$" "$TMP/nightly.log" \
@@ -58,11 +58,23 @@ grep -q -- "--entitlements .*cmux-helper-jit.entitlements .*/bin/cmux-cloud-v2-b
   || fail "compiled bun bridge must get scoped JIT helper entitlements"
 grep -q -- "--entitlements .*cmux-helper.entitlements .*/bin/cmux\$" "$TMP/nightly.log" \
   || fail "native CLI helper must get minimal cmux-helper.entitlements"
-# CMUX-2533: verify entitlement plist keys directly via plistlib (not comments).
+# Missing JIT entitlements must fail closed when bin/cmux-cloud-v2-bridge is present.
+if CODESIGN_LOG="$TMP/missing-jit.log" CMUX_CODESIGN_TOOL="$TMP/tools/codesign" CMUX_FILE_TOOL="$TMP/tools/file" \
+    CMUX_HELPER_JIT_ENTITLEMENTS="$TMP/nonexistent.entitlements" \
+    "$ROOT/scripts/sign-cmux-bundle-helpers.sh" "$APP" "$ROOT/cmux-helper.entitlements" "Developer ID Application: Test (TEAMID1234)" >/dev/null 2>&1; then
+  fail "missing CMUX_HELPER_JIT_ENTITLEMENTS must fail closed for bin/cmux-cloud-v2-bridge"
+fi
+# CMUX-2533: verify entitlement plist keys directly via plistlib and ensure no raw forbidden strings in XML.
 python3 -I - "$ROOT/cmux-helper.entitlements" "$ROOT/cmux-helper-jit.entitlements" <<'PY'
 import plistlib, sys
-base = plistlib.load(open(sys.argv[1], "rb"))
-jit = plistlib.load(open(sys.argv[2], "rb"))
+base_raw = open(sys.argv[1], "r", encoding="utf-8").read()
+jit_raw = open(sys.argv[2], "r", encoding="utf-8").read()
+for label, raw in (("cmux-helper.entitlements", base_raw), ("cmux-helper-jit.entitlements", jit_raw)):
+    for forbidden in ("application-identifier", "disable-library-validation"):
+        if forbidden in raw:
+            sys.exit(f"{label} must not contain raw substring {forbidden!r} (codesign embeds XML comments into slot 5)")
+base = plistlib.loads(base_raw.encode("utf-8"))
+jit = plistlib.loads(jit_raw.encode("utf-8"))
 if base:
     sys.exit(f"cmux-helper.entitlements must be empty, got {sorted(base)}")
 if set(jit.keys()) != {

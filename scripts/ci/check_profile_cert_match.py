@@ -26,6 +26,8 @@ def normalize_sha1(value: str) -> str:
 def profile_cert_sha1s(profile_plist_path: Path) -> list[str]:
     with profile_plist_path.open("rb") as fh:
         data = plistlib.load(fh)
+    if not isinstance(data, dict):
+        raise ValueError("provisioning profile plist root is not a dictionary")
     certs = data.get("DeveloperCertificates")
     if not isinstance(certs, list) or not certs:
         raise ValueError("provisioning profile has no DeveloperCertificates entries")
@@ -54,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         allowed = profile_cert_sha1s(Path(args.profile_plist))
-        target = normalize_sha1(args.cert_sha1) if args.cert_sha1 else cert_der_sha1(Path(args.cert_der))
+        target = normalize_sha1(args.cert_sha1) if args.cert_sha1 is not None else cert_der_sha1(Path(args.cert_der))
     except Exception as exc:  # noqa: BLE001
         print(f"check_profile_cert_match: invalid input: {exc}", file=sys.stderr)
         return 2

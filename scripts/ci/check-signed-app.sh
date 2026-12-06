@@ -73,41 +73,55 @@ fi
 # app's leaf signing certificate matches one of its DeveloperCertificates.
 if [[ -f "$APP_PATH/Contents/embedded.provisionprofile" ]]; then
   PROFILE_PLIST="$work/embedded-profile.plist"
-  /usr/bin/security cms -D -i "$APP_PATH/Contents/embedded.provisionprofile" > "$PROFILE_PLIST"
+  /usr/bin/security cms -D -i "$APP_PATH/Contents/embedded.provisionprofile" > "$PROFILE_PLIST" 2>"$work/cms.err" || {
+    echo "error: unable to decode embedded.provisionprofile: $(cat "$work/cms.err")" >&2
+    exit 1
+  }
   mkdir -p "$work/certs"
   /usr/bin/codesign -d --extract-certificates="$work/certs/cert" "$APP_PATH" 2>/dev/null || {
     echo "error: unable to extract signing certificates from $APP_PATH" >&2
     exit 1
   }
+  if [[ ! -s "$work/certs/cert0" ]]; then
+    echo "error: signed app has no embedded leaf certificate (ad-hoc signed?)" >&2
+    exit 1
+  fi
   python3 -I "$SCRIPT_DIR/check_profile_cert_match.py" \
     --profile-plist "$PROFILE_PLIST" --cert-der "$work/certs/cert0"
 fi
 
 # Helpers must NOT carry the main app's application-identifier or
-# disable-library-validation, and only the compiled bun bridge may carry JIT
-# entitlements (CMUX-2533).
+# disable-library-validation, and only bin/cmux-cloud-v2-bridge may (and must)
+# carry JIT entitlements (CMUX-2533).
 for helper_dir in bin libexec; do
   for helper in "$APP_PATH/Contents/Resources/$helper_dir"/*; do
     [[ ! -L "$helper" ]] || continue
     [[ -f "$helper" && -x "$helper" ]] || continue
     /usr/bin/file -b "$helper" | grep -q 'Mach-O' || continue
-    # Read whole, then match: `codesign | grep -q` under pipefail misses a match when grep's exit SIGPIPEs codesign.
-    helper_ent="$(/usr/bin/codesign -d --entitlements :- "$helper" 2>&1 || true)"
-    helper_name="$(basename "$helper")"
-    if [[ "$helper_ent" == *application-identifier* ]]; then
-      echo "error: helper $helper_name unexpectedly carries application-identifier" >&2
-      exit 1
-    fi
-    if [[ "$helper_ent" == *com.apple.security.cs.disable-library-validation* ]]; then
-      echo "error: helper $helper_name unexpectedly carries disable-library-validation (CMUX-2533)" >&2
-      exit 1
-    fi
-    if [[ "$helper_name" != "cmux-cloud-v2-bridge" ]]; then
-      if [[ "$helper_ent" == *com.apple.security.cs.allow-jit* || "$helper_ent" == *com.apple.security.cs.allow-unsigned-executable-memory* ]]; then
-        echo "error: native helper $helper_name unexpectedly carries JIT/unsigned-memory entitlements (CMUX-2533)" >&2
-        exit 1
-      fi
-    fi
+    helper_rel="$helper_dir/$(basename "$helper")"
+    helper_ent_xml="$(/usr/bin/codesign -d --entitlements :- "$helper" 2>/dev/null || true)"
+    python3 -I - "$helper_rel" "$helper_ent_xml" <<'PY'
+import plistlib, sys
+rel, raw = sys.argv[1], sys.argv[2].strip()
+ent = {}
+if raw:
+    start = raw.find("<?xml")
+    if start < 0:
+        start = raw.find("<plist")
+    if start >= 0:
+        ent = plistlib.loads(raw[start:].encode("utf-8"))
+if any("application-identifier" in k for k in ent):
+    sys.exit(f"error: helper {rel} unexpectedly carries application-identifier")
+if ent.get("com.apple.security.cs.disable-library-validation"):
+    sys.exit(f"error: helper {rel} unexpectedly carries disable-library-validation (CMUX-2533)")
+jit_keys = ("com.apple.security.cs.allow-jit", "com.apple.security.cs.allow-unsigned-executable-memory")
+if rel == "bin/cmux-cloud-v2-bridge":
+    if not all(ent.get(k) is True for k in jit_keys):
+        sys.exit(f"error: compiled bun bridge {rel} missing required JIT entitlements: {sorted(ent)}")
+else:
+    if any(ent.get(k) for k in jit_keys):
+        sys.exit(f"error: native helper {rel} unexpectedly carries JIT/unsigned-memory entitlements (CMUX-2533)")
+PY
   done
 done
 echo "==> entitlements, helpers, Chromium helpers and browser host: OK"

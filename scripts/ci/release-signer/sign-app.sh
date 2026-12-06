@@ -107,6 +107,8 @@ rm -f "$secrets/identity.p12"
 unset APPLE_CERTIFICATE_PASSWORD APPLE_CERTIFICATE_BASE64
 [[ "$(grep -c -- '-----BEGIN .*PRIVATE KEY-----' < "$secrets/identity.pem" || true)" == 1 ]] ||
   { echo "error: the PKCS#12 must hold exactly one private key" >&2; exit 1; }
+[[ "$(grep -c -- '-----BEGIN CERTIFICATE-----' < "$secrets/identity.pem" || true)" == 1 ]] ||
+  { echo "error: the PKCS#12 must hold exactly one leaf certificate" >&2; exit 1; }
 subject="$(openssl x509 -noout -subject -nameopt multiline,utf8,-esc_msb < "$secrets/identity.pem")"
 cn="$(awk '/^ *commonName *=/ { sub(/^ *commonName *= */, ""); print; exit }' < <(printf '%s\n' "$subject"))"
 identity_args=(--config-file /dev/null --pem-file "$secrets/identity.pem" --for-notarization)
@@ -141,7 +143,11 @@ printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
 # profile where the Mac uses security cms -D. cmux-next ships no tunnel.
 profile=(--no-profile)
 if [[ -f "$APP_PATH/Contents/embedded.provisionprofile" ]]; then
-  openssl cms -verify -noverify -inform DER -in "$APP_PATH/Contents/embedded.provisionprofile" -out "$work/profile.plist" 2>/dev/null
+  openssl cms -verify -noverify -inform DER -in "$APP_PATH/Contents/embedded.provisionprofile" -out "$work/profile.plist" > "$work/log" 2>&1 || {
+    echo "error: unable to decode embedded.provisionprofile:" >&2
+    tail -20 "$work/log" >&2
+    exit 1
+  }
   profile=(--profile "$work/profile.plist")
   # Passkeys K5 (CMUX-2535): verify the signing certificate matches DeveloperCertificates.
   signer_fp="$(openssl x509 -noout -fingerprint -sha1 < "$secrets/identity.pem")"; signer_fp="${signer_fp#*=}"
@@ -153,10 +159,20 @@ python3 "$SCRIPTS_DIR/reconcile-entitlements-with-profile.py" --entitlements "$A
 if grep -q '"tunnel_requested": true' "$work/reconcile.json" || [[ -d "$APP_PATH/Contents/Library/SystemExtensions" ]]; then
   echo "error: cmux-next ships no Cloud tunnel system extension; remove it and its entitlements" >&2; exit 1
 fi
+HELPER_JIT_ENTITLEMENTS="${CMUX_HELPER_JIT_ENTITLEMENTS:-$(dirname "$HELPER_ENTITLEMENTS")/cmux-helper-jit.entitlements}"
+if [[ -f "$HELPER_JIT_ENTITLEMENTS" ]]; then
+  HELPER_JIT_ENTITLEMENTS="$(realpath "$HELPER_JIT_ENTITLEMENTS")"
+fi
+has_bun_bridge=0
+if [[ -f "$APP_PATH/Contents/Resources/bin/cmux-cloud-v2-bridge" && ! -L "$APP_PATH/Contents/Resources/bin/cmux-cloud-v2-bridge" ]]; then
+  has_bun_bridge=1
+  [[ -f "$HELPER_JIT_ENTITLEMENTS" ]] || { echo "error: JIT helper entitlements missing for bin/cmux-cloud-v2-bridge: $HELPER_JIT_ENTITLEMENTS" >&2; exit 1; }
+fi
 # The checks sign-cmux-bundle.sh:232-305 make with codesign -d, made on the inputs.
-python3 -I - "$APP_ENTITLEMENTS" "$work/app.entitlements" "$HELPER_ENTITLEMENTS" <<'PY'
+python3 -I - "$APP_ENTITLEMENTS" "$work/app.entitlements" "$HELPER_ENTITLEMENTS" "$has_bun_bridge" "$HELPER_JIT_ENTITLEMENTS" <<'PY'
 import plistlib, sys
-want, app, helper = (plistlib.load(open(p, "rb")) for p in sys.argv[1:])
+want, app, helper = (plistlib.load(open(p, "rb")) for p in sys.argv[1:4])
+has_bridge, jit_path = sys.argv[4] == "1", sys.argv[5]
 for key in ("com.apple.application-identifier", "com.apple.developer.web-browser.public-key-credential"):
     if key in want and app.get(key) != want[key]:
         sys.exit(f"error: effective app entitlements lack {key}")
@@ -165,6 +181,13 @@ for kind in ("addressbook", "calendars", "location", "photos-library"):
         sys.exit(f"error: app entitlements lack enabled personal-information.{kind}")
 if any("networkextension" in key for key in app) or any("application-identifier" in key for key in helper):
     sys.exit("error: NetworkExtension in the app, or application-identifier in the helper entitlements")
+if helper.get("com.apple.security.cs.disable-library-validation") or helper.get("com.apple.security.cs.allow-jit") or helper.get("com.apple.security.cs.allow-unsigned-executable-memory"):
+    sys.exit(f"error: helper entitlements must not grant JIT or disable-library-validation (CMUX-2533): {sorted(helper)}")
+if has_bridge:
+    jit = plistlib.load(open(jit_path, "rb"))
+    expected = {"com.apple.security.cs.allow-jit", "com.apple.security.cs.allow-unsigned-executable-memory"}
+    if set(jit.keys()) != expected or not all(v is True for v in jit.values()):
+        sys.exit(f"error: JIT helper entitlements must grant exact JIT keys only (CMUX-2533): {jit}")
 PY
 for alias in cmux-tui acpmux; do   # sign-cmux-bundle.sh:204-211
   link="$APP_PATH/Contents/Resources/bin/$alias"
@@ -211,17 +234,16 @@ exe_of() { # <bundle>: sets exe to the bundle-relative path of its Mach-O execut
 }
 exe_of "$APP_PATH"; main_exe="$exe"
 
-# 1. Helpers in Resources/bin and libexec (feat-cmux-next
-# scripts/sign-cmux-bundle-helpers.sh, blob fb53f0b0): helper entitlements;
-# cmux-server-helper none, identifier cmux-server-helper; symlinks and scripts
-# are left to the bundle seal.
-HELPER_JIT_ENTITLEMENTS="${CMUX_HELPER_JIT_ENTITLEMENTS:-$(dirname "$HELPER_ENTITLEMENTS")/cmux-helper-jit.entitlements}"
+# 1. Helpers in Resources/bin and libexec (scripts/sign-cmux-bundle-helpers.sh):
+# native helpers get empty helper entitlements; bin/cmux-cloud-v2-bridge gets
+# scoped JIT entitlements; cmux-server-helper gets none, identifier
+# cmux-server-helper; symlinks and scripts are left to the bundle seal.
 for helper in "$APP_PATH/Contents/Resources/"{bin,libexec}/*; do
   rel="${helper#"$APP_PATH/"}"
   [[ ! -L "$helper" && -x "$helper" && -n "${is_macho[$rel]:-}" ]] || continue
   if [[ "$rel" == Contents/Resources/libexec/cmux-server-helper ]]; then
     clear["$rel"]=1; ident["$rel"]=cmux-server-helper
-  elif [[ "$rel" == Contents/Resources/bin/cmux-cloud-v2-bridge && -f "$HELPER_JIT_ENTITLEMENTS" ]]; then
+  elif [[ "$rel" == Contents/Resources/bin/cmux-cloud-v2-bridge ]]; then
     ent["$rel"]="$HELPER_JIT_ENTITLEMENTS"
   else
     ent["$rel"]="$HELPER_ENTITLEMENTS"

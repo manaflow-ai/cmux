@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+set -euo pipefail
 # Moved out of .github/workflows/nightly.yml (size cap); the step's env is unchanged.
 if [ -z "$APP_PROVISIONING_PROFILE_BASE64" ]; then
   echo "Missing $PROFILE_SECRET_NAME secret" >&2
@@ -61,9 +62,17 @@ SIGNING_SHA1="${CMUX_SIGNING_CERT_SHA1:-}"
 if [ -z "$SIGNING_SHA1" ] && [[ "${APPLE_SIGNING_IDENTITY:-}" =~ ^[0-9A-Fa-f]{40}$ ]]; then
   SIGNING_SHA1="$APPLE_SIGNING_IDENTITY"
 fi
+if [ -z "$SIGNING_SHA1" ]; then
+  # Resolve directly from the CI signing keychain (imported by signing-keychain.sh create).
+  SIGNING_SHA1="$(security find-identity -v -p codesigning build.keychain 2>/dev/null \
+    | awk '/Developer ID Application:/ { print $2; exit }' || true)"
+fi
 if [ -n "$SIGNING_SHA1" ]; then
   python3 -I "$SCRIPT_DIR/../check_profile_cert_match.py" \
     --profile-plist "$TMP_PLIST" --cert-sha1 "$SIGNING_SHA1"
+elif [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+  echo "error: cannot determine Developer ID signing cert SHA-1 for K5 profile check (CMUX-2535)" >&2
+  exit 1
 fi
 
 cp "$TMP_PROFILE" "$PROFILE_PATH"

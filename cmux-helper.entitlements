@@ -1,12 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!--
-  Hardened-runtime entitlements for native Rust/Zig CLI and private helpers under
-  Contents/Resources/{bin,libexec} and macOS cmux-tui-ssh payloads (CMUX-2533).
-  No application-identifier, no disable-library-validation, no JIT, and no
-  unsigned executable memory. The compiled bun bridge (bin/cmux-cloud-v2-bridge)
-  gets cmux-helper-jit.entitlements instead.
--->
 <plist version="1.0">
 <dict/>
 </plist>
