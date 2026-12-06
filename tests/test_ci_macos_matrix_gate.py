@@ -119,13 +119,13 @@ class GateDecisionsTest(unittest.TestCase):
         cached = self.dir / "cached.txt"
         cached.write_text("\n".join(f"{by_major[m]['ref']}@{by_major[m]['digest']}" for m in ("14", "27")) + "\n")
         self.assertEqual(tool("majors", "--images", str(IMAGES), "--host-os", "27.0.1", "--cached-file", str(cached)),
-                         "14,27 14.0,15,26")
+                         "14,27 14.0,15,15.0,26,26.0,27.0")
         # A macOS 27 guest needs a macOS 27 host.
         self.assertEqual(tool("majors", "--images", str(IMAGES), "--host-os", "26.6", "--cached-file", str(cached)),
-                         "14 14.0,15,26,27")
+                         "14 14.0,15,15.0,26,26.0,27,27.0")
         cached.write_text("")
         self.assertEqual(tool("majors", "--images", str(IMAGES), "--host-os", "27.0.1", "--cached-file", str(cached)),
-                         "- 14,14.0,15,26,27")
+                         "- 14,14.0,15,15.0,26,26.0,27,27.0")
 
 
 
@@ -463,7 +463,8 @@ exit 0
         majors = [i["major"] for i in json.loads(IMAGES.read_text())["images"]]
         # The largest image first (it comes down while the build is still signed), then the rest by size.
         majors.sort(key=lambda m: -gate.need_gb(IMAGES, m))
-        self.assertEqual(majors[0], "27")
+        self.assertEqual(majors[0], max(majors, key=lambda m: gate.need_gb(IMAGES, m)))
+        self.assertTrue(majors[0].startswith("27"), "a macOS 27 image is the largest")
         events = [c.split()[1] for c in self.calls() if c.startswith("vm ") or c.startswith("tart pull")]
         # pull, run, pull, run...: each image comes down once, the largest first.
         self.assertEqual(events, [e for m in majors for e in ("pull", m)])
@@ -513,7 +514,7 @@ exit 0
         first_reclaim = next(i for i, c in enumerate(calls) if c.startswith("reclaim "))
         first_pull = next(i for i, c in enumerate(calls) if c.startswith("tart pull"))
         self.assertLess(first_reclaim, first_pull, calls)
-        need = gate.need_gb(IMAGES, "27")
+        need = max(gate.need_gb(IMAGES, i["major"]) for i in json.loads(IMAGES.read_text())["images"])
         self.assertEqual(calls[first_reclaim], f"reclaim --pressure --apply --need {need + 100}")
 
     def test_the_image_volume_is_counted_by_its_own_room_not_the_data_volumes_floor(self) -> None:
@@ -931,6 +932,40 @@ class DailyMatrix(unittest.TestCase):
             runs = [{"id": 7}]
             jobs = {7: [dict(job, name="macos-matrix-nightly")]}
             self.assertFalse(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "8")[0], job)
+
+    def test_a_success_that_checked_nothing_does_not_count(self):
+        """Run 47262057604 (2026-12-04): the gate ended in success with "nothing to check" and every later run
+        that day was not due, so no nightly-next build was checked on any macOS that day."""
+        gate = self._gate()
+        steps_skipped = [{"name": "Every supported macOS passed on a host of the pool", "conclusion": "success"},
+                         {"name": gate.PASSED_MARKER, "conclusion": "skipped"}]
+        jobs = {7: [{"name": "macos-matrix-nightly", "status": "completed", "conclusion": "success",
+                     "steps": steps_skipped}]}
+        self.assertTrue(gate.due([{"id": 7}], lambda r: jobs[r], "macos-matrix-nightly", "8")[0])
+        jobs[7][0]["steps"][1]["conclusion"] = "success"
+        self.assertFalse(gate.due([{"id": 7}], lambda r: jobs[r], "macos-matrix-nightly", "8")[0])
+
+    def test_the_marker_step_name_is_the_workflow_s(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("- name: " + self._gate().PASSED_MARKER + "\n", text)
+
+    def test_status_names_each_run_s_verdict_and_legs(self):
+        gate = self._gate()
+        marker = [{"name": gate.PASSED_MARKER, "conclusion": "success"}]
+        jobs = {
+            3: [{"name": "macos-matrix-due", "conclusion": "success", "status": "completed"},
+                {"name": "macos-matrix-nightly", "status": "completed", "conclusion": "success", "steps": marker},
+                {"name": "macos-matrix-nightly leg 14.0 (primary)", "status": "completed", "conclusion": "success"},
+                {"name": "macos-matrix-nightly leg 27 (primary)", "status": "completed", "conclusion": "failure"}],
+            2: [{"name": "macos-matrix-due", "conclusion": "success", "status": "completed"},
+                {"name": "macos-matrix-nightly", "status": "completed", "conclusion": "success",
+                 "steps": [{"name": gate.PASSED_MARKER, "conclusion": "skipped"}]}],
+            1: [{"name": "macos-matrix-due", "conclusion": "skipped", "status": "completed"}],
+        }
+        lines = gate.status_lines([{"id": 3}, {"id": 2}, {"id": 1}], lambda r: jobs[r], "macos-matrix-nightly")
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn("matrix=pass 14.0 (primary)=success 27 (primary)=failure", lines[0])
+        self.assertIn("matrix=nothing-checked", lines[1])
 
     def test_own_run_and_cancelled_do_not_count(self):
         gate = self._gate()

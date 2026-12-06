@@ -54,6 +54,10 @@ macos-matrix-nightly job, and the signing job's wait for that job), in one place
       checked ("-" when none, cannot-run when legs checked different builds). FILE gets a Markdown table.
       With --github-output (the aggregator job): append verdict= and checked= to it, and exit 1 unless the
       verdict is pass or none.
+  macos_matrix_gate.py status [--repo R] [--runs N]
+      One line per recent nightly.yml run that reached the matrix (newest first, at most N=20 runs read): when it
+      started, the run, whether the matrix was due, the aggregator's verdict (pass only when its "macOS matrix
+      passed" step ran), and each leg's major and conclusion. GH_TOKEN, else `gh auth token`.
 
 The GitHub reads use GH_TOKEN, GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT.
 """
@@ -82,12 +86,29 @@ MISSING_GRACE_S = 300
 DUE_MAX_RUNS = 60
 
 
+PASSED_MARKER = "macOS matrix passed"
+
+
 def matrix_ran(job: Mapping[str, Any] | None) -> bool:
-    """A matrix job that checked (or is checking) a build: running, or finished with success or failure."""
+    """A matrix job that checked (or is checking) a build: running, failed, or passed. A success counts only with
+    its PASSED_MARKER step done: the gate also ends in success with verdict none when it had nothing to check
+    (no DMG handed over), and that run did not check today's build. On 2026-12-04 such a run (47262057604,
+    "nothing to check") made every later run of the day `not-due`, so no build was checked that day."""
     if job is None:
         return False
-    return job.get("status") == "in_progress" or (job.get("status") == "completed"
-                                                  and job.get("conclusion") in ("success", "failure"))
+    if job.get("status") == "in_progress":
+        return True
+    if job.get("status") != "completed":
+        return False
+    if job.get("conclusion") == "failure":
+        return True
+    if job.get("conclusion") != "success":
+        return False
+    steps = job.get("steps")
+    if not isinstance(steps, list):  # an old response without steps: the success counts, as before
+        return True
+    return any(isinstance(st, Mapping) and st.get("name") == PASSED_MARKER and st.get("conclusion") == "success"
+               for st in steps)
 
 
 def due(runs: Iterable[Mapping[str, Any]], jobs_of: Callable[[Any], list], job_name: str,
@@ -422,6 +443,33 @@ def _request(url: str, token: str = "") -> urllib.request.Request:
     return urllib.request.Request(url, headers=headers)
 
 
+def status_lines(runs: Iterable[Mapping[str, Any]], jobs_of: Callable[[Any], list], job_name: str) -> list[str]:
+    """The `status` lines: one per run whose JOB_NAME (or its due check) ran, newest first."""
+    lines = []
+    for run in runs:
+        jobs = jobs_of(run.get("id"))
+        due_job = newest(jobs, "macos-matrix-due")
+        matrix = newest(jobs, job_name)
+        legs = sorted((j for j in jobs if str(j.get("name", "")).startswith(f"{job_name} leg ")
+                       and j.get("conclusion") != "skipped"), key=lambda j: str(j.get("name")))
+        if (due_job is None or due_job.get("conclusion") == "skipped") and not legs:
+            continue
+        if matrix is None or matrix.get("conclusion") == "skipped":
+            verdict = "skipped"
+        elif matrix.get("status") != "completed":
+            verdict = "running"
+        elif matrix.get("conclusion") == "success":
+            verdict = "pass" if matrix_ran(matrix) else "nothing-checked"
+        else:
+            verdict = str(matrix.get("conclusion"))
+        leg_text = " ".join(f"{str(j.get('name'))[len(job_name) + 5:]}={j.get('conclusion') or j.get('status')}"
+                            for j in legs)
+        due = (due_job or {}).get("conclusion") or "-"
+        lines.append(f"{run.get('created_at', '?')} run {run.get('id')} {run.get('head_branch', '?')} "
+                     f"due-check={due} matrix={verdict} {leg_text}".rstrip())
+    return lines
+
+
 def api_base() -> str:
     return os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
 
@@ -524,6 +572,10 @@ def main(argv: list[str]) -> int:
     p.add_argument("--legs", type=Path, required=True)
     p.add_argument("--summary", type=Path)
     p.add_argument("--github-output", type=Path)
+    p = sub.add_parser("status")
+    p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
+    p.add_argument("--runs", type=int, default=20)
+    p.add_argument("--job", default="macos-matrix-nightly")
     for command in ("await-artifact", "download-artifact", "job-done", "await-job", "due"):
         p = sub.add_parser(command)
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
@@ -547,6 +599,15 @@ def main(argv: list[str]) -> int:
             p.add_argument("--github-output", type=Path)
     args = parser.parse_args(argv)
     token = os.environ.get("GH_TOKEN", "")
+    if args.command == "status":
+        if not token:
+            import subprocess
+            token = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True).stdout.strip()
+        data = api(f"repos/{args.repo}/actions/workflows/nightly.yml/runs?per_page={args.runs}", token)
+        runs = data.get("workflow_runs") if isinstance(data, dict) else []
+        lines = status_lines(runs or [], latest_jobs(args.repo, token), args.job)
+        print("\n".join(lines) if lines else f"no matrix in the last {args.runs} nightly.yml runs")
+        return 0
     if args.command == "majors":
         cached = args.cached_file.read_text().splitlines() if args.cached_file else None
         ok, skipped = majors(args.images, args.host_os, cached)

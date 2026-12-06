@@ -512,6 +512,18 @@ pub struct GateRequest {
     pub book: Book,
 }
 
+/// `group.muteGate`'s request: muting is no change the gate runs, so it names none. The Swift
+/// caller (`HomeGroupActions.setMuted`) sends only the book, the conversation and `canMute`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MuteGateRequest {
+    pub conversation: String,
+    #[serde(default)]
+    pub can_mute: bool,
+    #[serde(flatten)]
+    pub book: Book,
+}
+
 #[derive(Deserialize)]
 pub struct SettleRequest {
     pub change: Change,

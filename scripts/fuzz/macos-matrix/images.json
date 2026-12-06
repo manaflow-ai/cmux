@@ -38,6 +38,17 @@
       "guest_os": "15.7.7"
     },
     {
+      "major": "15.0",
+      "name": "Sequoia 15.0, the oldest 15",
+      "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla",
+      "digest": "sha256:ca6c1f48e4f4f17a34e2135a3b353619a6dec1fc9b3ac7bb701c72c48bb6a2e0",
+      "upload_time": "2024-10-06T00:51:19Z (the 15.0-rc tag)",
+      "compressed_bytes": 17540031187,
+      "disk_bytes": 50000000000,
+      "guest_os": "15.0.1",
+      "why": "The oldest release of the 15 major a person runs (the 15.0-rc tag boots 15.0.1, 24A348; the 15.0 tag is a beta, 24A5289g). Each major's first release lacks what later minors add (2026-12-04 matrix)."
+    },
+    {
       "major": "26",
       "name": "Tahoe",
       "ref": "ghcr.io/cirruslabs/macos-tahoe-base",
@@ -48,6 +59,18 @@
       "guest_os": "26.6.2"
     },
     {
+      "major": "26.0",
+      "name": "Tahoe 26.0, the oldest 26",
+      "ref": "ghcr.io/cirruslabs/macos-tahoe-vanilla",
+      "digest": "sha256:378b3f28e9bafcbb8c91740c25239e458eb6ede8e251da3a63b250ab45614b1e",
+      "upload_time": "2025-09-25T17:24:18Z",
+      "compressed_bytes": 23960094563,
+      "disk_bytes": 50000000000,
+      "guest_os": "26.0",
+      "host_os_min": "26",
+      "why": "The oldest release of the 26 major (25A354)."
+    },
+    {
       "major": "27",
       "name": "Golden Gate",
       "ref": "ghcr.io/cirruslabs/macos-golden-gate-vanilla",
@@ -55,6 +78,18 @@
       "upload_time": "2026-12-02 (pulled; the 27.2 tag)",
       "guest_os": "27.2",
       "host_os_min": "27"
+    },
+    {
+      "major": "27.0",
+      "name": "Golden Gate 27.0, the oldest 27",
+      "ref": "ghcr.io/cirruslabs/macos-golden-gate-vanilla",
+      "digest": "sha256:b78a521145ebef24e9916c0b3999e165bb12b587d11524c5fa3ba4fe7bf79bb9",
+      "upload_time": "2026-09-21T22:18:07Z",
+      "compressed_bytes": 30901319029,
+      "disk_bytes": 50000000000,
+      "guest_os": "27.0",
+      "host_os_min": "27",
+      "why": "The oldest release of the 27 major (26A428)."
     }
   ],
   "images_disk_on_host_kb": {

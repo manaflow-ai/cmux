@@ -210,6 +210,8 @@ jobs:
       vm_host_3: ${{ steps.census.outputs.vm_host_3 }}
       vm_host_4: ${{ steps.census.outputs.vm_host_4 }}
       vm_host_5: ${{ steps.census.outputs.vm_host_5 }}
+      vm_host_6: ${{ steps.census.outputs.vm_host_6 }}
+      vm_host_7: ${{ steps.census.outputs.vm_host_7 }}
     if: &nightly-decision inputs.verify_xcode_27_2 || github.event_name != 'workflow_dispatch' || ((inputs.probe_mode || 'off') == 'off' && inputs.promote_nightly_next_sha == '' && inputs.nightly_next_post_publish == '' && inputs.nightly_next_restore_notes == '')
     runs-on: &nightly-control-runner ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: ${{ 3 }}
@@ -4721,7 +4723,7 @@ jobs:
         include: ${{ fromJSON(needs.runner-preflight.outputs.vm_route) }}
     # The leg's pool label, routed by runner-preflight (vm_routes), read as that job's output so the fallback check
     # settles it (VM_LEGS_MAX legs).
-    runs-on: ${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || matrix.i == 1 && needs.runner-preflight.outputs.vm_host_1 || matrix.i == 2 && needs.runner-preflight.outputs.vm_host_2 || matrix.i == 3 && needs.runner-preflight.outputs.vm_host_3 || matrix.i == 4 && needs.runner-preflight.outputs.vm_host_4 || matrix.i == 5 && needs.runner-preflight.outputs.vm_host_5 }}
+    runs-on: ${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || matrix.i == 1 && needs.runner-preflight.outputs.vm_host_1 || matrix.i == 2 && needs.runner-preflight.outputs.vm_host_2 || matrix.i == 3 && needs.runner-preflight.outputs.vm_host_3 || matrix.i == 4 && needs.runner-preflight.outputs.vm_host_4 || matrix.i == 5 && needs.runner-preflight.outputs.vm_host_5 || matrix.i == 6 && needs.runner-preflight.outputs.vm_host_6 || matrix.i == 7 && needs.runner-preflight.outputs.vm_host_7 }}
     timeout-minutes: 380
     permissions:
       contents: read
@@ -4800,6 +4802,8 @@ jobs:
       host_3: ${{ steps.route.outputs.host_3 }}
       host_4: ${{ steps.route.outputs.host_4 }}
       host_5: ${{ steps.route.outputs.host_5 }}
+      host_6: ${{ steps.route.outputs.host_6 }}
+      host_7: ${{ steps.route.outputs.host_7 }}
     steps:
       - *github-token-for-git
       - &macos-matrix-decisions
@@ -4835,7 +4839,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.macos-matrix-retry-route.outputs.retry) }}
-    runs-on: ${{ matrix.i == 0 && needs.macos-matrix-retry-route.outputs.host_0 || matrix.i == 1 && needs.macos-matrix-retry-route.outputs.host_1 || matrix.i == 2 && needs.macos-matrix-retry-route.outputs.host_2 || matrix.i == 3 && needs.macos-matrix-retry-route.outputs.host_3 || matrix.i == 4 && needs.macos-matrix-retry-route.outputs.host_4 || matrix.i == 5 && needs.macos-matrix-retry-route.outputs.host_5 }}
+    runs-on: ${{ matrix.i == 0 && needs.macos-matrix-retry-route.outputs.host_0 || matrix.i == 1 && needs.macos-matrix-retry-route.outputs.host_1 || matrix.i == 2 && needs.macos-matrix-retry-route.outputs.host_2 || matrix.i == 3 && needs.macos-matrix-retry-route.outputs.host_3 || matrix.i == 4 && needs.macos-matrix-retry-route.outputs.host_4 || matrix.i == 5 && needs.macos-matrix-retry-route.outputs.host_5 || matrix.i == 6 && needs.macos-matrix-retry-route.outputs.host_6 || matrix.i == 7 && needs.macos-matrix-retry-route.outputs.host_7 }}
     timeout-minutes: 380
     permissions:
       contents: read

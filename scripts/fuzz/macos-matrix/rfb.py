@@ -111,9 +111,7 @@ class RFB:
 
     def chord(self, spec: str, hold: float = 0.03) -> None:
         """Press a chord such as "cmd+shift+d", "⇧⌘D" or "esc"."""
-        names = parse_chord(spec)
-        syms = [KEYSYM.get(n, ord(n) if len(n) == 1 else None) for n in names]
-        syms = [s for s in syms if s is not None]
+        syms = chord_keysyms(spec)  # ValueError for a spec that is not one key: never type its letters
         for s in syms:
             self.key(s, True)
             time.sleep(0.005)
@@ -231,17 +229,46 @@ class RFB:
             pass
 
 
+MODIFIERS = ("cmd", "ctrl", "opt", "shift")
+
+
 def parse_chord(spec: str) -> list[str]:
-    """Turn "⇧⌘D" or "cmd+shift+d" into ["shift", "cmd", "d"]."""
-    if "+" in spec and len(spec) > 1:
-        return [p.strip().lower() for p in spec.split("+") if p.strip()]
+    """Turn "⇧⌘D" or "cmd+shift+d" into ["shift", "cmd", "d"], and a named key ("return", "esc") into itself.
+
+    A bare name is one key, never its letters: read as glyphs, "return" pressed r, e, t, u, n at once and typed
+    "retun", so no palette step ran its command and every Escape typed "esc" (2026-10-19 to 2026-12-04). After
+    glyph modifiers the rest is one key too ("⌃⇧Tab"). ``chord_keysyms`` refuses what still is not one key.
+    """
+    s = spec.strip()
+    if s.lower() in KEYSYM:
+        return [s.lower()]
+    if "+" in s and len(s) > 1:
+        return [p.strip().lower() for p in s.split("+") if p.strip()]
     names: list[str] = []
-    for ch in spec:
-        if ch in GLYPH:
-            names.append(GLYPH[ch])
-        else:
-            names.append(ch.lower())
+    rest = s
+    while rest and rest[0] in GLYPH and GLYPH[rest[0]] in MODIFIERS:
+        names.append(GLYPH[rest[0]])
+        rest = rest[1:]
+    if rest.lower() in KEYSYM:
+        return names + [rest.lower()]
+    for ch in rest:
+        names.append(GLYPH.get(ch, ch.lower()))
     return names
+
+
+def chord_keysyms(spec: str) -> list[int]:
+    """The keysyms of a chord: modifiers, then exactly one key. Raises ValueError otherwise.
+
+    A spec that parses to an unknown name or to two or more keys is a harness bug (the "retun" class): pressing it
+    would type letters into whatever has focus, and the step would pass without doing what it says.
+    """
+    names = parse_chord(spec)
+    syms = [KEYSYM.get(n, ord(n) if len(n) == 1 else None) for n in names]
+    unknown = [n for n, k in zip(names, syms) if k is None]
+    keys = [n for n in names if n not in MODIFIERS]
+    if unknown or len(keys) != 1:
+        raise ValueError(f"chord {spec!r} is not modifiers plus one key: {names}")
+    return syms
 
 
 def _png(w: int, h: int, bgrx: bytes) -> bytes:

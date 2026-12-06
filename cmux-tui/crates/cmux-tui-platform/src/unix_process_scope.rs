@@ -13,7 +13,7 @@
 //! the inactive scope and advances through bounded scan chunks.
 
 // Platform arms: Linux uses pidfd and /proc; macOS uses libproc (proc_listpids,
-// proc_pidinfo, proc_signal_with_audittoken) and sandbox-exec. Every other Unix,
+// proc_pidinfo, and proc_signal_with_audittoken where the OS exports it) and sandbox-exec. Every other Unix,
 // including iOS, takes the portable arm below: plain kill(2) on the recorded
 // PID, no process scanning, and a PID-only identity. iOS is deliberately not
 // treated as "Apple" here: libproc and its private signalling entry point are
@@ -954,13 +954,51 @@ fn signal_process(identity: ProcessIdentity) {
 
 #[cfg(target_os = "macos")]
 fn signal_process_with(identity: ProcessIdentity, signal: libc::c_int) -> bool {
-    let mut token = MacAuditToken { val: [u32::MAX; 8] };
-    token.val[5] = identity.pid;
-    token.val[7] = identity.started as u32;
-    // SAFETY: proc_signal_with_audittoken validates the PID and PID version
-    // together in the kernel. It either signals this exact process instance
-    // or returns ESRCH after PID reuse.
-    unsafe { proc_signal_with_audittoken(&mut token, signal) == 0 }
+    match proc_signal_with_audittoken() {
+        Some(signal_with_token) => {
+            let mut token = MacAuditToken { val: [u32::MAX; 8] };
+            token.val[5] = identity.pid;
+            token.val[7] = identity.started as u32;
+            // SAFETY: proc_signal_with_audittoken validates the PID and PID
+            // version together in the kernel. It either signals this exact
+            // process instance or returns ESRCH after PID reuse.
+            unsafe { signal_with_token(&mut token, signal) == 0 }
+        }
+        None => signal_process_by_pid(identity, signal),
+    }
+}
+
+/// The audit-token signal of the running macOS, or None where libsystem_kernel
+/// does not export it. libproc.h declares `proc_signal_with_audittoken` with no
+/// availability, but macOS 14.0 (23A339) does not export it, so a direct call
+/// was a lazy bind that ended the whole daemon with "Symbol not found" the first
+/// time a process scope stopped its root there (found by the macOS VM matrix,
+/// 2026-12-04; scripts/ci/macos-floor/exports-14.0.bin). It is looked up once
+/// at run time; the binary has no import of it.
+#[cfg(target_os = "macos")]
+fn proc_signal_with_audittoken() -> Option<MacSignalWithAuditToken> {
+    static RESOLVED: OnceLock<usize> = OnceLock::new();
+    let address = *RESOLVED.get_or_init(|| {
+        // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name only reads.
+        unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"proc_signal_with_audittoken".as_ptr()) as usize }
+    });
+    // SAFETY: a non-null address of this exported libproc function has the
+    // C signature `int (audit_token_t *, int)`.
+    (address != 0)
+        .then(|| unsafe { std::mem::transmute::<usize, MacSignalWithAuditToken>(address) })
+}
+
+/// Without the audit-token call: the same identity check the portable arm
+/// makes, then kill(2). A PID reused between the check and the signal is the
+/// window the audit token closes; only a macOS without that call has it.
+#[cfg(target_os = "macos")]
+fn signal_process_by_pid(identity: ProcessIdentity, signal: libc::c_int) -> bool {
+    if process_identity(identity.pid) != Some(identity) {
+        return false;
+    }
+    let Ok(pid) = libc::pid_t::try_from(identity.pid) else { return false };
+    // SAFETY: kill(2) with a validated positive PID.
+    unsafe { libc::kill(pid, signal) == 0 }
 }
 
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
@@ -1324,9 +1362,7 @@ struct MacAuditToken {
 }
 
 #[cfg(target_os = "macos")]
-unsafe extern "C" {
-    fn proc_signal_with_audittoken(token: *mut MacAuditToken, signal: libc::c_int) -> libc::c_int;
-}
+type MacSignalWithAuditToken = unsafe extern "C" fn(*mut MacAuditToken, libc::c_int) -> libc::c_int;
 
 #[cfg(target_os = "macos")]
 #[repr(C)]
@@ -1514,4 +1550,37 @@ fn scan_registered_processes(
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 fn process_identity(pid: u32) -> Option<ProcessIdentity> {
     Some(ProcessIdentity { pid, started: 0 })
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_signal_tests {
+    use super::*;
+
+    fn child() -> (std::process::Child, ProcessIdentity) {
+        let child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let identity = process_identity(child.id()).unwrap();
+        (child, identity)
+    }
+
+    fn killed(mut child: std::process::Child) -> bool {
+        use std::os::unix::process::ExitStatusExt;
+        child.wait().unwrap().signal() == Some(libc::SIGKILL)
+    }
+
+    #[test]
+    fn cmux_next_pid_fallback_signals_the_exact_process_and_refuses_a_stale_identity() {
+        // The path a macOS without proc_signal_with_audittoken (14.0) takes.
+        let (child, identity) = child();
+        let stale = ProcessIdentity { pid: identity.pid, started: identity.started ^ 1 };
+        assert!(!signal_process_by_pid(stale, libc::SIGKILL));
+        assert!(signal_process_by_pid(identity, libc::SIGKILL));
+        assert!(killed(child));
+    }
+
+    #[test]
+    fn cmux_next_signal_process_with_signals_through_whichever_call_the_os_has() {
+        let (child, identity) = child();
+        assert!(signal_process_with(identity, libc::SIGKILL));
+        assert!(killed(child));
+    }
 }

@@ -31,7 +31,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rfb import RFB  # noqa: E402
+from rfb import RFB, chord_keysyms  # noqa: E402
 
 # Shortcuts the user named, sent as real keys whatever the action table says.
 NAMED_KEYS = (
@@ -42,10 +42,44 @@ NAMED_KEYS = (
        "cmd+=", "cmd+-", "cmd+0", "cmd+opt+left", "cmd+opt+right", "cmd+opt+up", "cmd+opt+down",
        "esc", "return", "tab", "shift+tab", "up", "down", "left", "right", "cmd+a", "cmd+c", "cmd+v"]
 )
-TOUR = [  # scripted feature tour run before the random walk (palette titles)
-    "Settings…", "New Workspace", "Split Right", "Split Down", "New Browser Tab", "Home",
-    "Toggle Sidebar", "New Tab", "Window Style", "Wallpaper", "Check for Updates", "What's New",
-    "Extensions", "Markdown", "New Workspace Group", "Close Tab",
+def _p(title: str, shot: str | None = None) -> dict:
+    return {"kind": "palette", "title": title, **({"shot": shot} if shot else {})}
+
+
+def _k(chord: str, shot: str | None = None) -> dict:
+    return {"kind": "key", "chord": chord, **({"shot": shot} if shot else {})}
+
+
+# The scripted tour of every main surface, run before the random walk. A step with "shot" leaves
+# shot-<name>.png: the same names on every macOS, so a render diff compares one surface across releases
+# (render_diff.py). Palette titles are the action table's (web/data/next-docs/palette-reference.generated.json).
+TOUR = [
+    _k("esc", "launch"),
+    _p("Go to Chief", "home-chief"), _p("Show/Hide Chief", "chief-panel"), _p("Show/Hide Chief"),
+    _p("New Message…", "composer"), _k("esc"),
+    _p("New Workspace", "workspace-new"),
+    {"kind": "type", "text": "echo tour-$((6*7)); printf '\\e[1;31mred\\e[0m bold\\n'\n", "shot": "terminal"},
+    _p("Split Right", "split-right"), _p("Split Down", "split-down"), _p("Equalize Splits", "splits-equal"),
+    _p("New Agent Chat to the Right", "agent-chat"), _k("esc"),
+    _p("New Browser Tab", "browser-tab"), {"kind": "type", "text": "about:blank\n"},
+    _p("New Tab Page", "new-tab-page"), _k("esc"),
+    _k("cmd+f", "find"), {"kind": "type", "text": "tour"}, _k("esc"),
+    _k("cmd+shift+p", "palette"), _k("esc"), _k("cmd+p", "go-to-workspace"), _k("esc"),
+    _p("Search Everything…", "search-everything"), _k("esc"),
+    _p("Settings…", "settings"),
+    *[_k("down", f"settings-{i:02d}") for i in range(1, 15)],
+    _k("cmd+w"),
+    _p("Toggle Sidebar", "sidebar-hidden"), _p("Toggle Sidebar", "sidebar-shown"),
+    {"kind": "screenclick", "fx": 0.045, "fy": 0.008, "shot": "menu-app"}, _k("esc"),
+    {"kind": "screenclick", "fx": 0.10, "fy": 0.008, "shot": "menu-file"}, _k("esc"),
+    {"kind": "drag", "fx0": 0.5, "fy0": 0.06, "fx1": 0.3, "fy1": 0.06, "shot": "tab-drag"},
+    {"kind": "drag", "fx0": 0.995, "fy0": 0.5, "fx1": 0.8, "fy1": 0.5, "shot": "window-resize"},
+    _p("New Window", "window-new"), _p("Close Window"),
+    _p("New Space", "space-new"), _p("Next Space"),
+    _p("New Workspace Group", "group-new"), _p("What's New", "whats-new"), _k("esc"),
+    _p("Extensions", "extensions"), _k("esc"), _p("Markdown"), _p("Window Style"), _p("Wallpaper"),
+    _p("Toggle Full Screen", "full-screen"), _p("Toggle Full Screen"),
+    _p("Close Tab", "tour-end"),
 ]
 SKIP_WORDS = ("quit", "update", "uninstall", "restartsocket", "signout", "logout", "relaunch",
               "terminate", "cloud", "firewall", "snapshot", "billing", "purchase", "subscribe",
@@ -63,7 +97,11 @@ class Guest:
         self.target, self.app = target, app
         self.cli = f"{app}/Contents/Resources/bin/cmux"
         self.binary = ""
-        self.env = "CMUX_NEXT_SOCKET_MODE=automation"
+        # CMUX_DISABLE_AUTO_UPDATE: the build under test must stay the build under test. With the updater on, an
+        # older NIGHTLY can fetch the newest one, quit to install it and relaunch without the automation socket
+        # (suspected in the upgrade suite's new_launch failures on 14.5, 15.2, 15.3.2 and 15.6). basics.py also
+        # fails a run whose bundle version changed under it (same_build).
+        self.env = "CMUX_NEXT_SOCKET_MODE=automation CMUX_DISABLE_AUTO_UPDATE=1"
         self.socket = ""
         # The ControlMaster socket on this host: in a mkdtemp dir (short, under /tmp), never a guessable name
         # another account could bind first and so answer this run's ssh.
@@ -275,7 +313,8 @@ def plan_step(rng: random.Random, actions: list[dict]) -> dict:
         a = rng.choice(actions)
         return {"kind": "palette", "title": a["title"]}
     if r < 0.58:
-        bound = [x["shortcut"] for x in actions if x.get("shortcut") and "…" not in x["shortcut"]]
+        bound = [x["shortcut"] for x in actions if x.get("shortcut") and "…" not in x["shortcut"]
+                 and is_one_key(x["shortcut"])]
         return {"kind": "key", "chord": rng.choice(NAMED_KEYS + bound)}
     if r < 0.66:
         return {"kind": "type", "text": rng.choice(TEXT)}
@@ -341,6 +380,10 @@ def run_step(step: dict, g: Guest, vnc: RFB) -> str:
             vnc.drag(px(step["fx0"]), py(step["fy0"]), px(step["fx1"]), py(step["fy1"]))
         else:
             vnc.scroll(px(step["fx"]), py(step["fy"]), step["down"])
+    elif k == "screenclick":
+        # A point of the whole screen (the menu bar), in fractions of the VNC frame.
+        vnc.click(int(step["fx"] * vnc.width), int(step["fy"] * vnc.height), False, 1)
+        vnc.settle()
     elif k == "esc":
         vnc.chord("esc")
     elif k == "wait":
@@ -348,6 +391,46 @@ def run_step(step: dict, g: Guest, vnc: RFB) -> str:
         # sleep-ok: the repro step's own recorded length; replaying it is the point
         time.sleep(min(max(float(step.get("seconds", 1)), 0), 120))
     return "ok"
+
+
+def is_one_key(spec: str) -> bool:
+    """A chord the VNC client can press as modifiers plus one key (rfb.chord_keysyms)."""
+    try:
+        chord_keysyms(spec)
+        return True
+    except ValueError:
+        return False
+
+
+def check_script_keys(steps: list[dict]) -> None:
+    """Refuse a tour or repro whose key step is not one key: it would type its name's letters and pass."""
+    bad = [s["chord"] for s in steps if s.get("kind") == "key" and not is_one_key(s["chord"])]
+    bad += [k for k in NAMED_KEYS if not is_one_key(k)]
+    if bad:
+        raise SystemExit(f"key steps that are not modifiers plus one key: {bad}")
+
+
+CANARY_TITLE = "New Workspace"
+
+
+def palette_canary(g: Guest, vnc: RFB) -> dict:
+    """Run one palette command whose effect the CLI can see (New Workspace adds a workspace).
+
+    A palette step only types a title and presses Return; nothing else checks that the command ran. This is
+    that check: when it fails, every palette step of the run was a no-op, and the run is not a PASS. (The
+    "retun" bug, 2026-10-19 to 2026-12-04, made every palette step type its title and run nothing.)
+    """
+    g.refocus()
+    vnc.chord("esc")
+    before = workspace_count(g)
+    note = run_step(_p(CANARY_TITLE), g, vnc)
+    after = before
+    for _ in range(10):  # the new workspace shows in the list within a few seconds
+        after = workspace_count(g)
+        if after > before >= 0:
+            break
+        time.sleep(0.5)
+    return {"ok": after > before >= 0, "title": CANARY_TITLE, "before": before, "after": after, "note": note}
 
 
 def workspace_count(g: Guest) -> int:
@@ -361,21 +444,34 @@ CMD_CANDIDATES = (("Alt_R", 0xFFEA), ("Super_L", 0xFFEB), ("Super_R", 0xFFEC), (
 
 
 def check_input(g: Guest, vnc: RFB) -> dict:
-    """Find the keysym the VNC server maps to Command: the one whose Cmd+N adds a workspace."""
+    """Find the keysym the VNC server maps to Command: the one whose Cmd+N adds a workspace.
+
+    The new workspace can land late on a busy first launch (26.3: Cmd+N with Alt_R added it after the
+    2 s the check waited, so the check failed though Alt_R was right). Each try waits up to 10 s, and a
+    workspace that shows up only when the next keysym is tried is credited to the one before it."""
     import rfb
     tried = {}
+    previous = None
     for name, sym in CMD_CANDIDATES:
         rfb.KEYSYM["cmd"] = sym
         g.refocus()
         vnc.chord("esc")
         time.sleep(0.3)
         before = workspace_count(g)
+        if previous and before > tried[previous][1] >= 0:
+            rfb.KEYSYM["cmd"] = dict(CMD_CANDIDATES)[previous]
+            return {"ok": True, "cmd_keysym": previous, "late": True, "tried": tried}
         vnc.chord("cmd+n")
-        time.sleep(2)
-        after = workspace_count(g)
+        after = before
+        for _ in range(20):
+            time.sleep(0.5)
+            after = workspace_count(g)
+            if after > before >= 0:
+                break
         tried[name] = [before, after]
         if after > before >= 0:
             return {"ok": True, "cmd_keysym": name, "tried": tried}
+        previous = name
     rfb.KEYSYM["cmd"] = 0xFFEA
     return {"ok": False, "tried": tried}
 
@@ -505,13 +601,15 @@ def main() -> int:
     if o.replay:
         steps = [json.loads(l)["step"] for l in open(o.replay) if l.strip()]
     else:
-        tour = [] if o.no_tour else [{"kind": "palette", "title": t} for t in TOUR]
+        tour = [] if o.no_tour else [dict(t) for t in TOUR]
         # Planned lazily from the seeded generator: the same seed gives the same sequence however
         # long the run is. --minutes without --steps runs until the time is up.
         count = o.steps if o.steps is not None else (None if o.minutes > 0 else 1000)
         walk = (plan_step(rng, actions) for _ in (itertools.count() if count is None else range(count)))
         steps = itertools.chain(tour, walk)
 
+    check_script_keys([dict(t) for t in TOUR] if not o.replay else
+                      [json.loads(l)["step"] for l in open(o.replay) if l.strip()])
     summary_input = check_input(g, vnc)
     print("input check:", json.dumps(summary_input), flush=True)
     if o.probe_keys or not summary_input["ok"]:
@@ -529,7 +627,29 @@ def main() -> int:
     seen: set[str] = set()
     t0 = time.time() - 5
     summary = {"os": osver, "seed": o.seed, "steps": 0, "crashes": 0, "hangs": 0, "relaunches": 0,
-               "actions_known": len(actions), "input": summary_input}
+               "actions_known": len(actions), "input": summary_input, "harness_failed": []}
+    if not summary_input["ok"]:
+        summary["harness_failed"].append("input check: no keysym gives Command (Cmd+N added no workspace)")
+    # The palette must run commands, at the start and again at the end (vm.sh fails the run otherwise).
+    def canary(at: str) -> dict:
+        # The VNC connection can drop mid-run (the walk reconnects the same way): reconnect and try once more;
+        # a canary that still cannot run is a failed canary, never a crash that loses the run's summary.
+        nonlocal vnc
+        for attempt in (1, 2):
+            try:
+                return dict(palette_canary(g, vnc), at=at)
+            except (ConnectionError, OSError) as e:
+                try:
+                    vnc = RFB(host, int(port), pw[0] if pw else None)
+                except (ConnectionError, OSError):
+                    pass
+                if attempt == 2:
+                    return {"ok": False, "title": CANARY_TITLE, "before": None, "after": None, "at": at,
+                            "note": f"vnc error {e}"}
+        raise AssertionError("unreachable")
+
+    canaries = summary["palette_canary"] = [canary("start")]
+    print("palette canary:", json.dumps(canaries[-1]), flush=True)
 
     def finding(kind: str, i: int, step: dict, extra: dict) -> None:
         rec = {"kind": kind, "os": osver, "seed": o.seed, "index": i, "step": step, "t": time.time(), **extra}
@@ -649,6 +769,17 @@ def main() -> int:
             g.sh(": >/tmp/cmux-fuzz-app.log", timeout=20)
             g.launch(exit_file=exit_file)
 
+    if g.pid() is not None:
+        canaries.append(canary("end"))
+        print("palette canary:", json.dumps(canaries[-1]), flush=True)
+    for c in canaries:
+        if not c["ok"]:
+            summary["harness_failed"].append(
+                f"palette canary ({c['at']}): {c['title']!r} ran no command (workspaces {c['before']} -> {c['after']})")
+            try:
+                open(os.path.join(o.out, f"palette-canary-{c['at']}.png"), "wb").write(vnc.screenshot_png())
+            except Exception:
+                pass
     faults = g.sh(f"log show --style ndjson --start '@{int(t0)}' --predicate "
                   "'(process CONTAINS \"cmux\") AND (messageType == fault)' 2>/dev/null | tail -500", timeout=120)
     open(os.path.join(o.out, "faults.ndjson"), "w").write(faults.stdout)
