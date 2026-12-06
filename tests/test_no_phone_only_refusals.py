@@ -184,10 +184,26 @@ EXCEPTIONS: tuple[Exempt, ...] = (
     Exempt("cmux-tui/crates/acpmux/src/*", ("web-reason-codes", "local-app-only", "full-access-marking"),
                "acpmux's Web rules still bind the dashboard token, browsers, read-only machines, Cloud teammates and "
                "peers' web clients; the owner's phone is let through by its own credential (remote_guard.rs), and a "
-               "phone whose Full access the person turned off on the Mac keeps them"),
+               "phone whose Full access the person turned off on the Mac keeps them. Open T45 work: history, "
+               "worktrees, routes, the forum, run_elsewhere and a hand-off's device still apply them to the phone"),
     Exempt("cmux-tui/crates/acpmux/src/hub/web_control.rs", ("phone-can-only",),
                "the lasting-grant Web rule's message, kept for paired devices other than the owner's phone with Full "
                "access", "can allow once or deny only"),
+    # Machine peers: another of the person's Macs or a Linux machine paired with the Control grant keeps the rules
+    # a phone had before T45. T45 covers the phone; widening what a machine may do is a trust change of its own.
+    Exempt("cmux-next-ios/rust/crates/cmux-mobile-host/src/machine_policy.rs", ("*",),
+               "hostd's daemon filter for a machine peer, the pre-T45 allowlist (SECURITY.md \"Other clients\")"),
+    Exempt("cmux-next-ios/rust/crates/cmux-mobile-host/src/chief_policy/machine.rs", ("*",),
+               "hostd's chief filter for a machine peer, the pre-T45 allowlist (SECURITY.md `chief`)"),
+    Exempt("cmux-next-ios/rust/crates/cmux-mobile-host/src/browser_policy.rs", ("cant-from-phone",),
+               "the refusal sentences of a machine peer's browser tab (Blocked); a phone's tab loads any address",
+               "from your iPhone"),
+    Exempt("cmux-next-ios/rust/crates/cmux-mobile-host/src/browser_guard.rs", ("phone-may-not",),
+               "the take-back log of a machine peer's browser tab (PageGuard with open off); a phone's tab is open",
+               "somewhere the phone may not load"),
+    Exempt("cmux-next-ios/rust/crates/cmux-mobile-host/src/services.rs", ("phone-file-limits",),
+               "credential trees never shared as workspace folders with a machine peer; a phone reads them (T45)",
+               "SENSITIVE_HOME_TREES"),
     # Other cmux installs (peers), not the phone.
     Exempt("cmux-tui/crates/cmux-tui-core/src/server/remote_relay/*", ("phone-allowlists",),
                "the cmux-link relay gate for other cmux installs (peers), not for a phone"),
@@ -201,6 +217,13 @@ EXCEPTIONS: tuple[Exempt, ...] = (
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCloudChats.swift", ("forced-ask-policy",),
                "a chat the phone starts on a Cloud machine (the Cloud VM path), out of T45's scope"),
     # Identity and the approval step: kept exactly ("except for the act of approving a phone").
+    Exempt("cmux-next-ios/rust/crates/cmux-mobile-host/src/policy.rs", ("phone-may-not",),
+               "a cmux.protocol/2 envelope from the phone carries no origin or credential claim (identity)",
+               "a phone may not send"),
+    Exempt("cmux-next-ios/rust/crates/cmux-mobile-host/src/policy.rs", ("phone-policy-reason",),
+               "the reason code of hostd's identity refusals (IDENTITY_COMMANDS, IDENTITY_OPERATIONS, envelope claims)"),
+    Exempt("cmux-next-ios/rust/crates/cmux-mobile-host/src/chief_policy.rs", ("phone-policy-reason",),
+               "the reason code of chief's identity refusals (agent token, bind, client-hello, agent op fields)"),
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectMac.swift",
                ("does-not-let-phone", "do-it-on-the-mac"),
                "the Mac's Allow prompt for pairing: the approval step itself"),
@@ -229,7 +252,31 @@ EXCEPTIONS: tuple[Exempt, ...] = (
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudMachines.swift", ("do-it-on-the-mac",),
                "a Cloud account approval that waits in the Feed on the Mac as well (not phone-only)",
                "Approve it in cmux on your Mac to finish"),
+    # Consent the phone shows for itself.
+    Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefAIConsent.swift", ("do-it-on-the-mac",),
+               "Chief's AI consent names where the models run (the Mac); consent, not a refusal",
+               "that run it on your Mac"),
+    # Older Macs and other clients: the phone reads their refusal to say what happened.
+    Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/HostSizePolicyChannel.swift", ("not-available-to-phone",),
+               "matches an older Mac's refusal text to tell the person to update it; not a refusal of its own",
+               "not available to a phone"),
+    Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveAgentChats.swift", ("web-reason-codes",),
+               "handles acpmux's refusal from a Mac before T45, or for a phone whose Full access is off",
+               "remote.adopt_refused"),
     # Not a permission.
+    Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/TaskComposer.swift", ("phone-folder-refusals",),
+               "the folder a new task picks by default; the person may still pick any folder, home included",
+               "isProjectFolder"),
+    Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift", ("phone-folder-refusals",),
+               "the folder a plain New Workspace tap picks by default; any folder, home included, can be chosen",
+               "isProjectFolder"),
+    Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/MockOutput.swift", ("stays-on-the-mac",),
+               "mock terminal output describing where scrollback lives, not a refusal",
+               "Scrollback stays on the Mac"),
+    Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/CardViews.swift", ("do-it-on-the-mac",),
+               "a Try step whose command runs in a Mac terminal: the chat card has no action yet that opens one "
+               "there, so the phone copies it (open T45 work, not a rule)",
+               "Copy to try on your Mac"),
     Exempt("Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostStrings.swift", ("cant-from-phone",),
                "a dev build without the standby helper cannot be started at all (a capability, not a permission)",
                "This copy of cmux can't be started from a phone"),
