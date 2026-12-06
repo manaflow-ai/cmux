@@ -143,6 +143,7 @@ impl Incoming {
             .filter(|key| public_key_fingerprint(key) == accepted.grant.device_id)
             .map(|key| base64::engine::general_purpose::STANDARD.encode(key));
         let link = accepted.link;
+        super::p5diag(format_args!("accepted handover={}", self.carrier.handover.on()));
         // The acpmux listener is reached at once, as before services were named: a circuit with
         // no hello may send nothing for a while, and its listener counts it from the start. A
         // session circuit never uses it, so one that fails to connect refuses only the others.
@@ -174,6 +175,10 @@ impl Incoming {
                 return;
             }
             let stats = self.carrier.stats.clone();
+            super::p5diag(format_args!(
+                "kept circuit served handover={}",
+                self.carrier.handover.on()
+            ));
             mux::serve(Box::new(link), self, from, stats).await;
             return;
         }

@@ -545,7 +545,15 @@ impl Mux {
             // takes no new acpmux stream: one would ride this daemon's circuit to the listener
             // and end with it as it exits, mid-handshake. Any refusal sends the dialer to a
             // fresh circuit, which the relay gives the new daemon's registration.
-            Ok(CircuitService::Acpmux) if incoming.carrier.handover.on() => {
+            Ok(CircuitService::Acpmux)
+                if {
+                    super::p5diag(format_args!(
+                        "mux acpmux stream handover={}",
+                        incoming.carrier.handover.on()
+                    ));
+                    incoming.carrier.handover.on()
+                } =>
+            {
                 refuse(ServiceRefusal::new(
                     "service.handed_over",
                     "this daemon handed its listeners to the one replacing it",

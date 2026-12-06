@@ -1682,6 +1682,7 @@ pub fn begin_handover(hub: &crate::hub::Hub) -> bool {
     let mut kept = hub.hub_carrier_serve.lock_or_recover();
     let Some(serving) = kept.as_mut() else { return false };
     carrier.handover.begin();
+    p5diag(format_args!("handover begun"));
     drop(serving.lease.take());
     for task in [serving.direct.take(), serving.iroh.take()].into_iter().flatten() {
         task.abort();
@@ -1826,3 +1827,16 @@ mod kept_prune_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_by_name_tests.rs"]
 mod by_name_tests;
+
+/// DIAG (removed before landing): one line per event to a file every daemon of a run appends to.
+pub fn p5diag(what: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/p5diag.log")
+    {
+        let _ = writeln!(f, "t={ms} pid={} {what}", std::process::id());
+    }
+}

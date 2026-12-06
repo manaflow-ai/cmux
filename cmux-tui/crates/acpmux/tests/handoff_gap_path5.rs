@@ -512,6 +512,7 @@ async fn dial_attached(
                     .as_millis(),
                 other.map(|r| r.map(|_| ()).map_err(|e| e.to_string()))
             );
+            acpmux::hub_carrier::p5diag(format_args!("HARNESS refused"));
             seen.refused += 1;
             return None;
         }
@@ -532,6 +533,7 @@ async fn dial_attached(
                         .as_millis(),
                     other.map(|r| r.map(|_| ()).map_err(|e| e.to_string()))
                 );
+                acpmux::hub_carrier::p5diag(format_args!("HARNESS refused"));
                 seen.refused += 1;
                 return None;
             }
@@ -630,6 +632,7 @@ async fn handoff_gap_path5_through_the_hub_carrier_across_take_overs_under_load(
     };
     let tickets = Arc::new(DialerTickets { relay, daemon_key: daemon_key.clone() });
     let carrier = HubCarrier::new(tickets, dialer_key, timings);
+    let _ = std::fs::remove_file("/tmp/p5diag.log");
 
     let (running, idle) = start_load(&daemon).await;
     let watched = new_session(&daemon).await;
@@ -718,6 +721,7 @@ async fn handoff_gap_path5_through_the_hub_carrier_across_take_overs_under_load(
         .sum::<usize>();
 
     let show = |v: Option<u128>| v.map_or("none".to_owned(), |v| v.to_string());
+    eprintln!("P5DUMP\n{}", std::fs::read_to_string("/tmp/p5diag.log").unwrap_or_default());
     println!(
         "handoff-gap-path5: p50_ms={} p95_ms={} max_ms={} failed={} refused={} lost_events={lost} \
          dup_events={duplicated} unknown_turns={unknown_turns} unreached={unreached} n={}",
