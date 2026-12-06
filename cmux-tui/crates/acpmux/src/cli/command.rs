@@ -838,6 +838,10 @@ pub enum Command {
     /// The old spellings `host`, `hosts` and `peer` still work.
     #[command(subcommand, name = "machine", aliases = aliases::MACHINE)]
     Host(PeerCmd),
+    /// Folders on this Mac your other machines may read: `grants` lists them and the asks
+    /// waiting in the cmux app, `revoke ID` stops one.
+    #[command(subcommand)]
+    Mac(crate::cli::mac_read_grants::MacCmd),
     /// Bring your own harness: list, add, doctor and reload harness profile
     /// files (~/.config/cmux-next/harnesses/<id>.toml). Also `cmux harness …`.
     #[command(subcommand)]

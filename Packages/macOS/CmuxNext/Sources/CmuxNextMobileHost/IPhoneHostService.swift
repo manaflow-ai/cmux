@@ -85,6 +85,8 @@ public final class IPhoneHostService {
         var surfaceHosts: (any MobileHostSurfaceHosting)?
         /// Reads a Mac browser tab's cookies and site storage for Open on iPhone; nil when this build cannot.
         var siteData: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)?
+        /// Starting cmux from a phone: the standby folder and the login item (``IPhoneHostStandby``).
+        var standby = IPhoneHostStandby.Setup()
         var cloudLinks: @Sendable () async -> MobileHostCloudLinks = { MobileHostCloudLinks() }
         /// Test-only (DEBUG): phones this tagged test instance trusts without the prompt.
         var pairingSeed: IPhonePairingSeed?
@@ -138,11 +140,8 @@ public final class IPhoneHostService {
     private(set) var state = MobileHostState()
     /// The account's phones on the mobile service (Settings > Mobile's list with Remove).
     private(set) var knownPhones: [MobileHostKnownPhone] = []
-    /// Which phones may hold an acpmux credential is known: ``knownPhones`` is the signed-in
-    /// account's list, read since it signed in, or iPhone connections are off (none may).
-    @ObservationIgnored private(set) var phonesKnown = false
     /// The setting has been read once (``allowed`` false before that is not "off").
-    @ObservationIgnored private var allowedRead = false
+    @ObservationIgnored private(set) var allowedRead = false
     /// Why the last list read or removal failed, shown under the list; nil when it worked.
     private(set) var phonesError: String?
     /// The phones the signed-in user allowed on this Mac (cmux-next-ios verify/phone-approvals.md).
@@ -203,6 +202,8 @@ public final class IPhoneHostService {
     @ObservationIgnored private var followingAccount: Task<Void, Never>?
     /// Follows the person's site-data hand-off and folder access switches; cancelled when the app stops.
     @ObservationIgnored var followingSwitches: Task<Void, Never>?
+    /// Starting cmux from a phone and the phone-link keep-awake (`mobile.startFromPhone`, `phone.keepAwakeWhileConnected`).
+    let standby = IPhoneHostStandby()
     /// The user and team hostd runs for now (the toggle on); a name or email change does not restart it.
     @ObservationIgnored var running: String?
     /// Counts the starts ``reconcile()`` makes: a start lets the Mac sleep only while no newer one has
@@ -294,6 +295,7 @@ public final class IPhoneHostService {
                     || next.sessionExposureAvailable != before.sessionExposureAvailable {
                     sessionExposureRevision &+= 1
                 }
+                if next.phones.isEmpty != before.phones.isEmpty { self.standby.phoneLinksChanged(linked: !next.phones.isEmpty) }
                 if next.phase == .removed, before.phase != .removed { self.recordRemoval() }
                 if next.phase == .deviceIDTaken, before.phase != .deviceIDTaken { self.renewDeviceID() }
                 // The list follows what hostd reports: online, and each phone that comes or goes.
@@ -335,12 +337,14 @@ public final class IPhoneHostService {
         listing?.cancel()
         guard allowed, account != nil, let dependencies else {
             knownPhones = []
-            // Connections turned off: no phone holds a credential and their records end. Before the
-            // setting or the account is read, which phones may is not known yet.
-            phonesKnown = allowedRead && !allowed && account != nil
+            // Connections turned off: no phone holds a credential and their records end
+            // (`pushListedPhones`).
             phonesError = nil
             return pushListedPhones()
         }
+        // Every paired phone's credential goes now, not after the list below: a failed or slow
+        // read must not leave a phone a stranger to acpmux (T45).
+        pushListedPhones()
         let directory = MobileHostDeviceDirectory(baseURL: dependencies.baseURL, buildSpace: dependencies.buildSpace)
         // task-owner: stored in `listing`; a newer read cancels it
         listing = Task { [weak self] in
@@ -348,7 +352,6 @@ public final class IPhoneHostService {
                 let phones = try await directory.phones(token: dependencies.accessToken(false))
                 guard !Task.isCancelled else { return }
                 self?.knownPhones = phones
-                self?.phonesKnown = true
                 self?.phonesError = nil
                 self?.pushListedPhones()
             } catch {
@@ -395,7 +398,6 @@ public final class IPhoneHostService {
             clearRemoval()
         }
         self.account = account
-        phonesKnown = false
         loadPaired(signedOut: signedOut)
         reconcile()
         refreshPhones()
@@ -587,6 +589,7 @@ public final class IPhoneHostService {
         following?.cancel()
         followingAccount?.cancel()
         followingSwitches?.cancel()
+        standby.stop()
         applying?.cancel()
         identityRetry?.cancel()
         pairingWatch?.cancel()
@@ -655,6 +658,7 @@ public final class IPhoneHostService {
 
     func reconcile() {
         updateKeepAwake()
+        standby.apply()
         let want = allowed ? account : nil
         let key = want.map { "\($0.userID)\u{0}\($0.teamID)" }
         // A Keychain wait leaves `running` nil with a retry pending: turning connections off or
