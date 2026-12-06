@@ -131,7 +131,12 @@ import UIKit
         #expect(spinning.frame.maxY <= 0.5, "the wheel reaches over the first row")
         _ = host.view.accessibilityScroll(.up)
         gate.finish()
-        await frames { spinning.isHidden && abs(host.view.contentInset.top - inset) < 0.5 }
+        // The close's last frame puts the list at its top; the frames before it keep it a pixel above
+        // (the slide's nudge), and the wheel can finish shrinking first (iPhone 16e: 2 px short).
+        await frames {
+            spinning.isHidden && abs(host.view.contentInset.top - inset) < 0.5
+                && abs(host.view.contentOffset.y - offset) < 0.5
+        }
         #expect(spinning.isHidden, "the wheel never went away")
         #expect(abs(host.view.contentInset.top - inset) < 0.5, "the slot stayed open")
         #expect(abs(host.view.contentOffset.y - offset) < 0.5, "the rows did not go back to the list's top")
