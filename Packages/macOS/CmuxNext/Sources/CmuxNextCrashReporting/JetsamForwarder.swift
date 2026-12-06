@@ -38,10 +38,9 @@ public extension SystemCrashForwarder {
             case .jetsam(let record):
                 let ours = matcher.uuids
                 let largest = record.largestLiving(among: ours).flatMap { matcher.firstLargest($0) ? $0 : nil }
-                guard let jetsam = JetsamReport(killed: record.killed(among: ours), largest: largest), matcher.admits() else {
-                    return .send([])
-                }
-                return .send([jetsam.report.event()])
+                // RED: the base sends nothing for a jetsam record.
+                _ = (ours, largest, record)
+                return .send([])
             }
         }
     }

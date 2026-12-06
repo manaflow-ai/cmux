@@ -34,20 +34,11 @@ public nonisolated struct PreviousRunEnd: Sendable, Equatable {
     ///   - highFootprintMegabytes: The footprint that counts as an OOM without pressure.
     public func memoryExit(jetsamKill: JetsamEventRecord.Process?, processName: String,
                            highFootprintMegabytes: Int = MemoryPressureReporter.defaultHighFootprintMegabytes) -> MemoryPressureReport? {
-        guard unexplained else { return nil }
-        let footprint = context?.footprintMegabytes ?? 0
-        let peak = max(footprint, context?.footprintPeakMegabytes ?? 0)
-        let pressure = context?.memoryPressure
-        if let kill = jetsamKill, kill.pid == pid, let reason = kill.reason {
-            return MemoryPressureReport(kind: .jetsamKill, footprintMegabytes: kill.footprintMegabytes, exit: MemoryExit(
-                process: kill.name, jetsamReason: reason, peakFootprintMegabytes: max(kill.peakFootprintMegabytes, peak),
-                uptimeSeconds: kill.uptimeSeconds, memoryPressure: pressure))
-        }
-        guard pressure == "critical" || footprint >= highFootprintMegabytes || (pressure != nil && peak >= highFootprintMegabytes)
-        else { return nil }
-        let uptime = context.map { Int(max(0, $0.updated.timeIntervalSince(launched))) }
-        return MemoryPressureReport(kind: .previousOOM, footprintMegabytes: footprint, exit: MemoryExit(
-            process: processName, peakFootprintMegabytes: peak > 0 ? peak : nil, uptimeSeconds: uptime, memoryPressure: pressure))
+        // RED: the base reports only a last snapshot of 4 GB, with this launch's uptime and no exit details.
+        guard unexplained, (context?.footprintMegabytes ?? 0) >= highFootprintMegabytes else { return nil }
+        _ = jetsamKill
+        return MemoryPressureReport(kind: .previousOOM, footprintMegabytes: context?.footprintMegabytes ?? 0, topOwners: [],
+                                    uptimeNanos: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
     }
 }
 
