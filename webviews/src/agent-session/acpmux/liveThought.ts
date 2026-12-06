@@ -105,6 +105,22 @@ export function drewThoughts(rows: readonly AcpmuxRow[] | undefined): void {
   drawnRowsSeen = rows;
 }
 
+/// Whether the pane's chat draws no thoughts (its level, chatDetail.ts `showsThoughts`: Normal, the
+/// default). Then the rows the transcript gets hold none (thoughts.ts `withoutThoughts`), save the
+/// last of a row that may still stream (`keepsStreamingThought`).
+let thoughtsHidden = false;
+/// The pane shaped its rows at a level that draws thoughts (`shows`) or none (App.tsx `chatThoughts`).
+export function paneShowsThoughts(shows: boolean): void {
+  thoughtsHidden = !shows;
+}
+
+/// Whether thoughts.ts `withoutThoughts` may keep `row`'s last thought: the last of a row the turns
+/// mark `live`, or of the chat's last row while it works (App.tsx `rowsWorking`). Which row is last
+/// there is after the pane's own filters (permissions, recaps), so while the chat works any row may be.
+function keepsStreamingThought(snapshot: AcpmuxSnapshot, row: AcpmuxRow): boolean {
+  return row.live === true || snapshot.isWorking || snapshot.tailMidTurn === true;
+}
+
 const ROW_KEYS = new Set(["version", "items"]);
 const ITEM_KEYS = new Set(["text", "endedAt"]);
 
@@ -189,6 +205,15 @@ export function thoughtOnly(
   // replay-under-load RENDERS=1 on a fleet Mac, `thought:notdrawn(activity:tool:…)`; goal
   // renderer-main-busy). The chunk that makes it no longer quiet draws the pane, which draws it.
   if (drawnNow === undefined && quietLeftOut(now.id, before, after)) return { id: now.id, before, after };
+  // At a level that draws no thoughts (Normal, the default), a thought the pane's rows leave out
+  // (thoughts.ts `withoutThoughts`: any but the last of a row that may still stream) draws nothing
+  // however it grows, and this record changes neither the row's `live` nor the chat's working state
+  // (`sameButRows`). Each such chunk drew the whole pane: 517 of 1149 pane renders a replay window
+  // under load, a self-run turn's thoughts after the prompt's turn ended (bench replay-under-load
+  // RENDERS=1 on the fleet Linux pool, `thought:notdrawn(activity:tool:execute…)`; goal
+  // visible-frame-p95-under-load).
+  if (drawnNow === undefined && thoughtsHidden && !keepsStreamingThought(next, now))
+    return { id: now.id, before, after };
   if (pending) {
     if (drawnNow === undefined) return undefined;
     const kept = entries.get(now.id);

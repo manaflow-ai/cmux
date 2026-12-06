@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
-import { drewThoughts, liveThought, thoughtOnly } from "./liveThought";
+import { drewThoughts, liveThought, paneShowsThoughts, thoughtOnly } from "./liveThought";
 import { markOneRowChange } from "./rowChanges";
 import { WORKED, turnHeaderId, turnView } from "./conversation/turns";
 
@@ -267,4 +267,69 @@ test("thought fast path draws the pane once the left-out thought has run a secon
   drewThoughts(turnView(previous.rows, openFold, { now: 2_000, working: true }));
 
   expect(thoughtOnly(previous, next)).toBeUndefined();
+});
+
+// A self-run turn's thoughts after the prompt's turn ended, at the Normal level (no thoughts drawn):
+// the pane's rows leave each one out (thoughts.ts `withoutThoughts`), so its chunks draw nothing. Each
+// drew the whole pane: 517 of 1149 pane renders a replay window under load (replay-under-load
+// RENDERS=1, `thought:notdrawn(activity:tool:execute…)`).
+const hiddenLevelChange = (live: boolean | undefined, working: boolean) => {
+  const beforeThought: AcpmuxActivity = {
+    kind: "thought",
+    text: `Check ${"the logs ".repeat(10)}`,
+    startedAt: 3,
+    endedAt: 3_000,
+  };
+  const afterThought: AcpmuxActivity = {
+    ...beforeThought,
+    text: `${beforeThought.text} again`,
+    endedAt: 3_500,
+  };
+  const at = (thought: AcpmuxActivity, version: number): AcpmuxRow => ({
+    ...ranThenThought("activity-bg", thought, version),
+    ...(live !== undefined && { live }),
+  });
+  const previous = {
+    ...snapshot([prompt, at(beforeThought, 1)]),
+    isWorking: working,
+  };
+  const next = {
+    ...snapshot([prompt, at(afterThought, 2)]),
+    isWorking: working,
+  };
+  markOneRowChange(next.rows, previous.rows, 1);
+  // The transcript drew the row's call alone.
+  drewThoughts([prompt, { ...at(beforeThought, 1), items: [ran] }]);
+  return { previous, next, beforeThought, afterThought };
+};
+
+test("thought fast path keeps a thought the Normal level leaves out of an idle chat", () => {
+  paneShowsThoughts(false);
+  try {
+    const { previous, next, beforeThought, afterThought } = hiddenLevelChange(undefined, false);
+    expect(thoughtOnly(previous, next)).toEqual({
+      id: "activity-bg",
+      before: beforeThought,
+      after: afterThought,
+    });
+  } finally {
+    paneShowsThoughts(true);
+  }
+});
+
+test("thought fast path draws the pane for a left-out thought at a level that draws thoughts", () => {
+  paneShowsThoughts(true);
+  const { previous, next } = hiddenLevelChange(undefined, false);
+  expect(thoughtOnly(previous, next)).toBeUndefined();
+});
+
+test("thought fast path draws the pane for a thought Normal keeps streaming", () => {
+  paneShowsThoughts(false);
+  try {
+    expect(thoughtOnly(hiddenLevelChange(true, false).previous, hiddenLevelChange(true, false).next)).toBeUndefined();
+    const working = hiddenLevelChange(undefined, true);
+    expect(thoughtOnly(working.previous, working.next)).toBeUndefined();
+  } finally {
+    paneShowsThoughts(true);
+  }
 });
