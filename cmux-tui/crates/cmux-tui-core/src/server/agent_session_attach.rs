@@ -785,8 +785,14 @@ fn login_request(session: Option<&str>, params: LoginParams) -> Option<(String, 
 /// `{"refused": {"reason": ...}}` with its `data.reason` (`unsupported` from an acpmux without the
 /// method), so the card words why. The code and key are never logged.
 fn login(attachment: &Attachment, params: LoginParams) -> Result<Value, Refusal> {
-    let (method, body, timeout) =
+    let (method, mut body, timeout) =
         login_request(Some(&attachment.session), params).ok_or(Refusal::BadRequest)?;
+    // The phone's device step says it is the phone's, as its prompts do: acpmux then holds it
+    // to its own phone rule instead of taking it for this machine's own call. Inserted here,
+    // never accepted from the phone.
+    if attachment.cloud_mobile {
+        body["_meta"]["acpmux"]["via"] = json!("cloud-mobile");
+    }
     login_answer(attachment.link.call(&method, attachment.stamp(body), timeout))
 }
 
@@ -1050,10 +1056,35 @@ pub(super) fn try_handle(
     if !mux.agent_carrier_allowed(client) && !mux.cloud_mobile_client(client) && !member {
         return Some(refuse(writer, id, Refusal::NotTrusted));
     }
-    if let AgentSessionCommand::Login(_) = &command
+    if let AgentSessionCommand::Login(params) = &command
+        && phone_sign_in(mux, client)
+    {
+        // The owner's own phone (cmux-next-ios/SECURITY.md "Codex device sign-in from the phone";
+        // Leo, 2026-12-01: "Yes" to "allowing it for the person's own machines only"): Codex's
+        // device code step and nothing else, on a Cloud machine of the person's own, over a
+        // carrier whose signed role is the owner's, for a chat this connection attached.
+        let starts = &mux.control_clients().agent_sessions.starts;
+        if !phone_device_step(params)
+            || author.is_some()
+            || !mux.agent_carrier_allowed(client)
+            || !starts.on_cloud_vm()
+        {
+            return Some(refuse(writer, id, Refusal::NotTrusted));
+        }
+        if !starts.owner_cloud(true) {
+            return Some(ok(writer, id, json!({"refused": {"reason": "shared_machine"}})));
+        }
+        if let Err(refusal) = mux.agent_host_gate(client, Some("owner")) {
+            return Some(refuse(writer, id, refusal));
+        }
+        // Never the machine-wide step of an unbound tab: the phone's step names its chat.
+        if mux.control_clients().agent_sessions.attachment(client, params.surface).is_none() {
+            return Some(refuse(writer, id, Refusal::NotAttached));
+        }
+    } else if let AgentSessionCommand::Login(_) = &command
         && mux.control_clients().agent_sessions.starts.on_cloud_vm()
     {
-        if phone_sign_in(mux, client) || !mux.agent_carrier_allowed(client) || author.is_some() {
+        if !mux.agent_carrier_allowed(client) || author.is_some() {
             return Some(refuse(writer, id, Refusal::NotTrusted));
         }
         if !mux.control_clients().agent_sessions.starts.owner_cloud(true) {
@@ -1132,6 +1163,27 @@ fn machine_login(
 fn phone_sign_in(mux: &Mux, client: u64) -> bool {
     mux.cloud_mobile_client(client)
         || mux.control_clients().supports_capability(client, CLOUD_MOBILE_CHAT_CAPABILITY)
+}
+
+/// The one sign-in a phone may ask for: Codex's device code step. `start` names `codex` and
+/// nothing else, `finish` waits for the approval with no pasted code, `cancel` stops it. No
+/// other agent, no API key, recovery, forced re-sign-in, status or sign-out, and no `vm_kind`
+/// word of the phone's own (the carrier's signed role decides). acpmux checks the same shape
+/// again (`server/agent_login.rs` `phone_device_step`).
+fn phone_device_step(params: &LoginParams) -> bool {
+    if params.code.is_some()
+        || params.key.is_some()
+        || params.reauthenticate
+        || params.recovery_session.is_some()
+        || params.vm_kind.is_some()
+    {
+        return false;
+    }
+    match params.op.as_str() {
+        "start" => params.agent.as_deref() == Some("codex") && params.login_id.is_none(),
+        "finish" | "cancel" => params.agent.is_none() && params.login_id.is_some(),
+        _ => false,
+    }
 }
 
 fn settings_login_step(params: &LoginParams) -> bool {

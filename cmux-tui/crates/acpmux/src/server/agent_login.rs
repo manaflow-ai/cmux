@@ -9,6 +9,15 @@
 //! for every chat on it. The program is always the agent's own CLI; nothing the caller sends
 //! names a program, path or env.
 //!
+//! One narrow addition, for the owner's own phone on its own Cloud machine ([`phone_device_step`],
+//! cmux-next-ios/SECURITY.md "Codex device sign-in from the phone"; Leo, 2026-12-01: "Yes" to
+//! "allowing it for the person's own machines only"): this machine's cmux-tui, which checked the
+//! carrier's signed owner role, sends the phone's step marked `via: cloud-mobile`. It may start
+//! Codex's device code sign-in for a chat of this daemon, wait on it and stop it; nothing else on
+//! this surface (no other agent, pasted code, API key, gateway, recovery, status or sign-out), and
+//! never on a team machine. The phone gets the page and the one-time code only; the approval
+//! happens on the provider's own page, and no credential passes through the phone.
+//!
 //! A request that names a chat (`sessionId`) is forwarded whole to the peer
 //! the chat lives on (`peer_forward.rs`), so the card names its chat on every
 //! call and the sign-in runs on the chat's machine. After a sign-in, a named
@@ -104,16 +113,81 @@ pub(super) fn allowed(origin: Origin, auth: ConnAuth, params: &Value) -> bool {
     }
 }
 
-/// Check the owner carrier before routing can lose the original caller's identity.
-pub(super) fn authorize(conn: &Conn, params: &Value) -> Result<(), RpcError> {
-    if conn.caller().is_some() || conn.agent_side() || !allowed(conn.origin, conn.auth, params) {
-        return Err(RpcError::new(
-            -32000,
-            "an agent sign-in runs only from this machine, its cmux app, or its owner's own machine",
-        )
-        .with_data(json!({"reason": REMOTE_REFUSED})));
+/// Whether a request is the owner's own phone's device step, by its shape alone (module docs):
+/// this machine's unix socket (cmux-tui, which holds the carrier's signed owner role) marked
+/// `via: cloud-mobile`, naming a chat, and exactly one of
+///
+/// - `start {agent: "codex", sessionId}`: Codex's device code sign-in, no other agent, no gateway
+///   suffix, no recovery and no `reuseExisting`;
+/// - `finish {loginId, sessionId}`: the wait for the approval, with no pasted `code`;
+/// - `cancel {loginId, sessionId}`.
+///
+/// Any other key, method or caller is not it. [`authorize`] adds what needs this daemon's state.
+pub(super) fn phone_device_step(origin: Origin, auth: ConnAuth, m: &str, params: &Value) -> bool {
+    if origin != Origin::Local
+        || auth != ConnAuth::LocalSocket
+        || !super::remote_guard::cloud_mobile(params)
+    {
+        return false;
+    }
+    let Some(fields) = params.as_object() else { return false };
+    if text(params, "sessionId").is_none() {
+        return false;
+    }
+    let only =
+        |keys: &[&str]| fields.keys().all(|key| key == "_meta" || keys.contains(&key.as_str()));
+    match m {
+        method::MUX_AGENT_LOGIN_START => {
+            only(&["agent", "sessionId"]) && text(params, "agent") == Some(Agent::Codex.name())
+        }
+        method::MUX_AGENT_LOGIN_FINISH | method::MUX_AGENT_LOGIN_CANCEL => {
+            only(&["loginId", "sessionId"]) && text(params, "loginId").is_some()
+        }
+        _ => false,
+    }
+}
+
+/// What the phone's device step needs of this daemon beyond its shape: a machine of the person's
+/// own (never a team machine, where every member is the same Unix user), a chat this daemon runs
+/// itself (never one of a peer's: the step is not forwarded), and a `loginId` that is Codex's.
+fn phone_device_step_here(hub: &Hub, params: &Value) -> Result<(), RpcError> {
+    machine(hub).refuse_shared().map_err(error)?;
+    let local = text(params, "sessionId").is_some_and(|id| hub.session_get(id).is_some());
+    if !local {
+        return Err(error(LoginError::new(
+            reason::UNKNOWN_SESSION,
+            "a phone signs Codex in only for a chat on this machine",
+        )));
+    }
+    let other = text(params, "loginId")
+        .and_then(login::agent_of_login)
+        .is_some_and(|agent| agent != Agent::Codex);
+    if other {
+        return Err(refused());
     }
     Ok(())
+}
+
+fn refused() -> RpcError {
+    RpcError::new(
+        -32000,
+        "an agent sign-in runs only from this machine, its cmux app, or its owner's own machine",
+    )
+    .with_data(json!({"reason": REMOTE_REFUSED}))
+}
+
+/// Check the owner carrier before routing can lose the original caller's identity.
+pub(super) fn authorize(hub: &Hub, conn: &Conn, m: &str, params: &Value) -> Result<(), RpcError> {
+    if conn.caller().is_some() || conn.agent_side() {
+        return Err(refused());
+    }
+    if allowed(conn.origin, conn.auth, params) {
+        return Ok(());
+    }
+    if phone_device_step(conn.origin, conn.auth, m, params) {
+        return phone_device_step_here(hub, params);
+    }
+    Err(refused())
 }
 
 /// How this daemon starts `agent` (`crate::agent_login` docs): the `claude`,
@@ -633,6 +707,120 @@ mod tests {
         let phone = json!({"_meta": {"acpmux": {"via": "cloud-mobile"}}});
         assert!(allowed(Origin::Local, ConnAuth::LocalSocket, &phone));
         assert!(allowed(Origin::LocalApp, ConnAuth::Device, &plain));
+    }
+
+    fn phone_step(body: Value) -> Value {
+        let mut params = body;
+        params["_meta"] = json!({"acpmux": {"via": "cloud-mobile"}});
+        params
+    }
+
+    /// Leo, 2026-12-01: "Yes" to "allowing it for the person's own machines only". The owner's
+    /// phone, through this machine's own cmux-tui, starts Codex's device code sign-in for a chat,
+    /// waits on it and stops it.
+    #[test]
+    fn the_owners_phone_starts_waits_on_and_stops_codex_device_sign_in() {
+        let local = (Origin::Local, ConnAuth::LocalSocket);
+        for (m, body) in [
+            (method::MUX_AGENT_LOGIN_START, json!({"agent": "codex", "sessionId": "s1"})),
+            (method::MUX_AGENT_LOGIN_FINISH, json!({"loginId": "l1", "sessionId": "s1"})),
+            (method::MUX_AGENT_LOGIN_CANCEL, json!({"loginId": "l1", "sessionId": "s1"})),
+        ] {
+            assert!(phone_device_step(local.0, local.1, m, &phone_step(body.clone())), "{m}");
+            // The same step without cmux-tui's phone mark is the machine's own, as before.
+            assert!(!phone_device_step(local.0, local.1, m, &body), "{m} unmarked");
+        }
+    }
+
+    /// Nothing else on the login surface opens to a phone: no other agent or gateway, no pasted
+    /// code, key, recovery, status or sign-out, no machine-wide step, and no caller but this
+    /// machine's own socket (a Web client, a paired device, a team carrier, a peer).
+    #[test]
+    fn a_phone_reaches_nothing_else_on_the_login_surface() {
+        let local = (Origin::Local, ConnAuth::LocalSocket);
+        for (m, body) in [
+            (method::MUX_AGENT_LOGIN_START, json!({"agent": "claude", "sessionId": "s1"})),
+            (method::MUX_AGENT_LOGIN_START, json!({"agent": "codex@gateway", "sessionId": "s1"})),
+            (method::MUX_AGENT_LOGIN_START, json!({"agent": "codex"})),
+            (
+                method::MUX_AGENT_LOGIN_START,
+                json!({"agent": "codex", "sessionId": "s1", "reuseExisting": true}),
+            ),
+            (
+                method::MUX_AGENT_LOGIN_START,
+                json!({"agent": "codex", "sessionId": "s1", "recoverySession": "s1"}),
+            ),
+            (
+                method::MUX_AGENT_LOGIN_FINISH,
+                json!({"loginId": "l1", "sessionId": "s1", "code": "abcd"}),
+            ),
+            (method::MUX_AGENT_LOGIN_FINISH, json!({"loginId": "l1"})),
+            (method::MUX_AGENT_LOGIN_CANCEL, json!({"sessionId": "s1"})),
+            (
+                method::MUX_AGENT_LOGIN_API_KEY,
+                json!({"agent": "codex", "key": "sk-x", "sessionId": "s1"}),
+            ),
+            (method::MUX_AGENT_LOGIN_STATUS, json!({"agent": "codex", "sessionId": "s1"})),
+            (method::MUX_AGENT_LOGIN_LOGOUT, json!({"agent": "codex", "sessionId": "s1"})),
+            (method::MUX_AGENT_LOGIN_RECOVER_START, json!({"agent": "codex", "sessionId": "s1"})),
+            (method::MUX_AGENT_LOGIN_RECOVER_FINISH, json!({"loginId": "l1", "sessionId": "s1"})),
+        ] {
+            let params = phone_step(body);
+            assert!(!phone_device_step(local.0, local.1, m, &params), "{m} {params}");
+            assert!(!allowed(local.0, local.1, &params), "{m} {params}");
+        }
+        let start = phone_step(json!({"agent": "codex", "sessionId": "s1"}));
+        for (origin, auth) in [
+            (Origin::Web, ConnAuth::Device),
+            (Origin::Web, ConnAuth::WebDevice),
+            (Origin::Web, ConnAuth::CarrierTeam),
+            (Origin::Web, ConnAuth::ListenerToken),
+            (Origin::Peer, ConnAuth::PeerToken),
+            (Origin::Peer, ConnAuth::CarrierTeam),
+            (Origin::LocalApp, ConnAuth::LocalApp),
+            (Origin::Local, ConnAuth::None),
+        ] {
+            assert!(
+                !phone_device_step(origin, auth, method::MUX_AGENT_LOGIN_START, &start),
+                "{origin:?} {auth:?}"
+            );
+        }
+    }
+
+    /// A team machine (every member is the same Unix user) and a chat this daemon does not run
+    /// are refused a phone's step, and so is a wait on another agent's sign-in.
+    #[tokio::test]
+    async fn a_phones_step_is_refused_on_a_team_machine_and_for_a_chat_not_here() {
+        let home = tempfile::tempdir().unwrap();
+        let launcher = home.path().join("claude");
+        std::os::unix::fs::symlink("/usr/bin/false", &launcher).unwrap();
+        let mut config: Config = serde_json::from_value(json!({
+            "store": {"mode": "memory"},
+            "harnesses": {"claude": {"argv": [launcher], "kind": "claude-stdio",
+                "env": {"CLAUDE_CONFIG_DIR": home.path()}}},
+            "defaultHarness": "claude"
+        }))
+        .unwrap();
+        config.path = Some(home.path().join("config.json"));
+        config.profile_sources = crate::config::ProfileSources::none();
+        let store = crate::store::open(&config.store, home.path()).unwrap();
+        let hub = Hub::new(config, store);
+        // A machine of the person's own: no `etc/cmux/vm-kind` under the root until one is written.
+        hub.set_vm_marker_root(home.path().to_owned());
+        let session = hub
+            .new_session(NewRequest { cwd: Some(home.path().to_owned()), ..NewRequest::default() })
+            .await
+            .unwrap();
+        let own = phone_step(json!({"agent": "codex", "sessionId": session.id}));
+        assert!(phone_device_step_here(&hub, &own).is_ok(), "the owner's own machine and chat");
+        let elsewhere = phone_step(json!({"agent": "codex", "sessionId": "sess_of_a_peer"}));
+        let refused = phone_device_step_here(&hub, &elsewhere).unwrap_err();
+        assert_eq!(refused.data.unwrap_or_default()["reason"], reason::UNKNOWN_SESSION);
+        // A team machine: the image's marker says every member shares this user.
+        std::fs::create_dir_all(home.path().join("etc/cmux")).unwrap();
+        std::fs::write(home.path().join("etc/cmux/vm-kind"), "team\n").unwrap();
+        let refused = phone_device_step_here(&hub, &own).unwrap_err();
+        assert_eq!(refused.data.unwrap_or_default()["reason"], reason::SHARED_MACHINE);
     }
 
     #[tokio::test]
