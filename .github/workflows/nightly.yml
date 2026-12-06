@@ -2472,9 +2472,11 @@ jobs:
           SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
           FORCE_BUILD: ${{ needs.decide.outputs.force }}
         run: bash scripts/ci/nightly-steps/resolve-choose-build-commit.sh
+      # Why: a one-job nightly (nightly-next-one) checks out build_sha itself; only the non-gating shelf check
+      # would read this pack, and it checks out on a miss. Skipping it takes 18-52 s off the path to the compile.
       - name: Pack the build source for later jobs
         id: source-pack
-        if: steps.build.outputs.build_sha != '' && steps.build.outputs.already_published != 'true'
+        if: steps.build.outputs.build_sha != '' && steps.build.outputs.already_published != 'true' && needs.decide.outputs.one_job != 'true'
         continue-on-error: true
         timeout-minutes: 5
         run: bash scripts/ci/nightly-source.sh pack "${{ steps.build.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
@@ -2527,7 +2529,7 @@ jobs:
           retention-days: 3  # retention-class: report
       - name: Compute portable OptChat Chief input key
         id: chief-key
-        if: needs.decide.outputs.track == 'nightly-next' && inputs.nightly_next_unsigned_run == ''
+        if: needs.decide.outputs.track == 'nightly-next' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.one_job != 'true'  # only build-nightly-app reads it
         continue-on-error: true
         env:
           BUILD_SHA: ${{ steps.build.outputs.build_sha }}
