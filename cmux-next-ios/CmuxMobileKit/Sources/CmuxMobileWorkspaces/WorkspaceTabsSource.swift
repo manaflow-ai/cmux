@@ -2186,11 +2186,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     /// Fork Conversation… from inside the chat (its composer's picker): the tab menu's question of
-    /// where the copy opens; a tab this phone may not change says why instead.
+    /// where the copy opens; while the Mac is not connected it says so instead.
     func askForkDestination(_ id: TabsKitTab.ID) {
         guard let tab = workspaceTab(id), tab.kind == .agent else { return }
         guard canEditTabs else {
-            show("\(macName) doesn't let this phone change its tabs.")
+            show("Connect to \(macName) first.")
             return
         }
         forkingTab = tab
