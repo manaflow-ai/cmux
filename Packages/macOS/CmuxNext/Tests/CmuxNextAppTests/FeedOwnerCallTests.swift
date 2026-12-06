@@ -45,6 +45,20 @@ import Testing
         #expect((sent["params"] as? [String: Any])?["limit"] as? Int == 5)
     }
 
+    /// RFD 0226: a call made on main (the team publish) runs the daemon call and reads its reply off main, and
+    /// gives back the body read.
+    @MainActor @Test func aCallFromMainRunsItsTransportOffMain() async throws {
+        let onMain = Seen()
+        let owner = FeedOwnerCall(baseURL: URL(string: "https://owner.standin.invalid") ?? URL(fileURLWithPath: "/"),
+                                  credential: { "install-token" }, configuration: .unavailable, machineIO: nil) { _, _ in
+            onMain.add(["main": Thread.isMainThread])
+            return Data((#"{"ok":true,"body":{"status":200,"reply":{"ok":true,"value":{"n":1}}}}"# + "\n").utf8)
+        }
+        let body = try await owner.call(.ops, ["op": "team.cloud.session.publish"])
+        #expect(body["ok"] as? Bool == true)
+        #expect(onMain.all.map { $0["main"] as? Bool } == [false])
+    }
+
     @Test func theFeedsPathsAreTheTwoRoutes() {
         #expect(FeedOwnerCall.Route(path: "v1/ops") == .ops)
         #expect(FeedOwnerCall.Route(path: "/v1/read") == .read)
