@@ -111,7 +111,7 @@ jobs:
       # pack, no API budget). No ready mirror, a repair pending, a commit it lacks, a rerun on a label without one
       # or any failure: served stays unset and the checkouts run as before.
       # The cost here is writing files, not fetching: feat-cmux-next is 84,606 files and main 23,159. On the
-      # cherry-chi hosts (2026-12-06, 15:37-17:32Z) a whole tree took 4-12 min at 10-350 files a second, so this
+      # slow-disk runner hosts (2026-12-06, 15:37-17:32Z) a whole tree took 4-12 min at 10-350 files a second, so this
       # step (then 2 min) and each 4-minute checkout below timed out, each try writing the tree again from
       # nothing, and ticks 47668050318, 47671353803 and 47678594877 failed in checkout. So the tooling is the
       # two directories a tick runs from it (scripts/ and .github/, about 1,000 files; every script below and
@@ -701,7 +701,7 @@ jobs:
       # label without one or any failure: served stays unset and the checkouts run as before.
       # Sparse (scripts/ and .github/, every script this job runs and the helpers they load), as in the
       # request job: on a slow disk main's whole 23,159-file tree outran this step's bound (tick 47668929382,
-      # 2026-12-06 15:57Z, cherry-chi), and every object is local here, so a sparse tree fetches nothing.
+      # 2026-12-06 15:57Z, a slow-disk host), and every object is local here, so a sparse tree fetches nothing.
       - name: Check out the tooling from the host's git mirror
         id: mirror
         continue-on-error: true

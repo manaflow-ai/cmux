@@ -4,7 +4,7 @@ A tick that dies in a checkout promotes nothing until the next tick. On 2026-11-
 (45775908335, 45777304889, 45779080244, 45779574719) died in "Checkout the gh rate-limit wait" on
 "Operation too slow" after 65-212 s, minutes after the same runner's first checkout fetched.
 
-On a slow disk the bound is the file writes, not the fetch: on 2026-12-06 (cherry-chi, 15:37-17:32Z) the
+On a slow disk the bound is the file writes, not the fetch: on 2026-12-06 (slow-disk hosts, 15:37-17:32Z) the
 84,606-file feat-cmux-next tree took 4-12 min, the 2-minute mirror step and every 4-minute try timed out,
 each starting over, and ticks 47668050318, 47671353803 and 47678594877 failed in checkout. So a first
 try has up to 8 minutes, the mirror steps up to 6, and the mirror steps write the tooling as a sparse
