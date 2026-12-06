@@ -228,21 +228,26 @@ def find(api: Api, repo: str, sha: str, prefix: str, wait_s: float,
         log(f"head {head} tree key {theirs or 'none'} != merge {mine or 'none'}; train tip {tip} has its tree")
         head = tip
     deadline = now() + wait_s
+    donor_checked = False
     while True:
         runs = (api(f"actions/workflows/{ROUTER}/runs?head_sha={head}&event=pull_request&per_page=20") or {}).get(
             "workflow_runs", []
         )
-        waiting = False
         for run in sorted(runs, key=lambda r: r.get("id", 0), reverse=True):
             if artifacts_ready(api, run["id"], prefix):
                 log(f"run {run['id']} built {head} (tree key {mine})")
                 return int(run["id"])
-            waiting = waiting or still_building(api, run)
-        if not waiting:
+        # A previous head may already have built this exact tree while the current router run is still active.
+        # Check that bounded donor before inspecting jobs or sleeping, so the ready artifact leaves the critical path.
+        if not donor_checked:
+            donor_checked = True
             branch = next((r.get("head_branch") or "" for r in runs if r.get("head_branch")), "")
             earlier = earlier_head_run(api, branch, head, mine, prefix, key)
             if earlier:
                 return earlier
+        waiting = False
+        for run in runs:
+            waiting = waiting or still_building(api, run)
         if not waiting or now() >= deadline:
             log(f"no finished machine channel build of {head}{' in time' if waiting else ''}")
             return None

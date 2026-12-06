@@ -151,6 +151,27 @@ class FindTest(unittest.TestCase):
         self.assertEqual(run_find(api, wait=600), 7)
         self.assertEqual(len(polls), 3)
 
+    def test_a_running_router_takes_a_ready_earlier_head_before_waiting(self):
+        earlier = "e" * 40
+        own = [{"id": 30, "head_sha": HEAD, "head_branch": "lane/x", "status": "in_progress"}]
+        branch = own + [{"id": 25, "head_sha": earlier, "head_branch": "lane/x", "status": "completed"}]
+        calls = []
+
+        def api(path):
+            calls.append(path)
+            if path.startswith("commits/"):
+                return [pull()]
+            if "branch=lane%2Fx" in path:
+                return {"workflow_runs": branch}
+            if path.startswith("actions/workflows/"):
+                return {"workflow_runs": own}
+            if path.endswith("jobs?per_page=100"):
+                return {"jobs": [{"name": "x / build-machine-channel / build y", "status": "in_progress"}]}
+            return {"artifacts": BOTH if "/25/" in path else []}
+
+        self.assertEqual(run_find(api, keys={MERGE: "k1", HEAD: "k1", earlier: "k1"}, wait=600), 25)
+        self.assertFalse(any(path.endswith("jobs?per_page=100") for path in calls))
+
     def test_the_wait_is_bounded(self):
         jobs = {7: [{"name": "x / build-machine-channel / build y", "status": "in_progress"}]}
         api = Fake([pull()], [{"id": 7, "status": "in_progress"}], {}, jobs)
