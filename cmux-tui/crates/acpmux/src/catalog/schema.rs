@@ -23,7 +23,7 @@ const MAX_MODELS: usize = 2_000;
 const MAX_TEXT: usize = 200;
 const EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 /// `disabled`: the model never shows and never starts a chat; the catalog in use drops it
-/// ([`super::feed::drop_disabled`]) after the feed overlay, so the feed never brings it back.
+/// (`drop_disabled` in `catalog/mod.rs`).
 const STATUSES: &[&str] = &["preview", "deprecated", "disabled"];
 
 /// Hosts a harness's `docsUrl` may point at. Any other URL is dropped.
