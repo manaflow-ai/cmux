@@ -22,6 +22,7 @@
     "cmux-next-ios/UITests/ComposerTallRimUITests.swift",
     "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ComposerGlassScrollEdgeTests.swift",
     "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalComposerScrollEdgeTests.swift",
-    "cmux-next-ios/UITests/NewMessageScrollEdgeUITests.swift"
+    "cmux-next-ios/UITests/NewMessageScrollEdgeUITests.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/BottomEdgeShelf.swift"
   ]
 }

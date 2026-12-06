@@ -9,8 +9,8 @@ import UIKit
 /// enough". Glass inside a scroll edge element container (`UIScrollEdgeElementContainerInteraction`)
 /// takes the edge's own glass style, and on iOS 26 that style turns a field taller than about 70 pt
 /// into a lighter material with a bright rim on every side (ComposerTallRimUITests reads the pixels on
-/// iOS 26.5). The terminal's bottom soft edge still follows the dock, through the key row and the Jump
-/// to bottom row above the composer; no container sits on the composer or on a view that holds it.
+/// iOS 26.5). The terminal's bottom soft edge follows the dock through a shelf behind it
+/// (`BottomEdgeShelf`): one container, shown, over the whole dock, and never holding the composer.
 @MainActor
 @Suite(.serialized) struct TerminalComposerScrollEdgeTests {
     @MainActor
@@ -48,11 +48,16 @@ import UIKit
         }
         walk(window)
         let host = try #require(composer, "the composer's hosting view is in the window")
-        #expect(!containers.isEmpty, "the bottom soft edge still has elements (the key row, the Jump row)")
-        for container in containers {
-            #expect(!host.isDescendant(of: container),
-                    "\(NSStringFromClass(type(of: container))) holds the composer: its glass takes the edge's glass style")
-        }
+        let names = containers.map { NSStringFromClass(type(of: $0)) }
+        #expect(containers.count == 1, "one bottom edge container, the dock's shelf: \(names)")
+        let shelf = try #require(containers.first)
+        #expect(names.first?.hasSuffix(".BottomEdgeShelf") == true, "\(names)")
+        #expect(!host.isDescendant(of: shelf), "the shelf holds the composer: its glass takes the edge's glass style")
+        #expect(!shelf.isHidden && shelf.alpha == 1)
+        #expect(shelf.subviews.contains { !$0.isHidden && $0.frame.height > 0 }, "the shelf holds an element")
+        let covered = shelf.convert(shelf.bounds, to: window)
+        let card = host.convert(host.bounds, to: window)
+        #expect(covered.insetBy(dx: -0.5, dy: -0.5).contains(card), "the shelf \(covered) covers the composer \(card)")
     }
 }
 #endif

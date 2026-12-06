@@ -1,4 +1,4 @@
-#if canImport(UIKit)
+#if os(iOS)
 import Foundation
 import Testing
 import UIKit
@@ -9,9 +9,9 @@ import UIKit
 /// enough". Glass inside a scroll edge element container (`UIScrollEdgeElementContainerInteraction`)
 /// takes the edge's own glass style, and on iOS 26 that style turns a field taller than about 70 pt
 /// into a lighter material with a bright rim on every side (ComposerTallRimUITests reads the pixels on
-/// iOS 26.5). The transcript's and New Message's bottom edges keep following the composer, through its
-/// send and mic controls; no container sits on the composer or on a view that holds it, so the field
-/// and the plus circle keep the regular glass at every height.
+/// iOS 26.5). The transcript's and New Message's bottom edges follow the composer through a shelf
+/// behind its glass (`BottomEdgeShelf`): one container, shown whenever the composer is, over the plus
+/// and the field at every height, and never holding the composer's glass.
 @MainActor
 @Suite(.serialized)
 struct ComposerGlassScrollEdgeTests {
@@ -24,7 +24,7 @@ struct ComposerGlassScrollEdgeTests {
         window.isHidden = false
         defer { window.isHidden = true }
         controller.view.layoutIfNeeded()
-        Self.expectGlassOutsideTheEdge(controller.composer, scrollView: controller.collectionView, in: window)
+        Self.expectShelf(controller.composer, scrollView: controller.collectionView, in: window, layout: controller.view)
     }
 
     @Test func newMessagesBottomEdgeLeavesTheComposerGlassOut() {
@@ -32,23 +32,38 @@ struct ComposerGlassScrollEdgeTests {
         let compose = NewMessageScrollEdgeTests.sheet(chiefs: 24)
         let window = NewMessageScrollEdgeTests.show(compose)
         defer { window.isHidden = true }
-        Self.expectGlassOutsideTheEdge(compose.composer, scrollView: compose.suggestionsTable, in: window)
+        Self.expectShelf(compose.composer, scrollView: compose.suggestionsTable, in: window, layout: compose.view)
     }
 
-    /// The bottom edge containers serving `scrollView` are the composer's send and mic controls, and
-    /// none holds the composer (the view holding its plus and field glass).
+    /// One bottom edge container serves `scrollView`: the composer's shelf, which holds none of its
+    /// glass, is shown, holds an element and covers the field. It stays so with voice off (the
+    /// microphone hidden) and no draft (the send button clear), and over a six-line draft.
     @available(iOS 26.0, *)
-    static func expectGlassOutsideTheEdge(_ composer: ConversationComposerView, scrollView: UIScrollView, in window: UIWindow) {
-        let containers = bottomContainers(in: window, serving: scrollView)
-        let names = containers.map { NSStringFromClass(type(of: $0)) }
-        #expect(containers.count == 2, "the send and mic controls are the bottom edge's elements: \(names)")
-        #expect(containers.contains { $0 === composer.sendButton }, "\(names)")
-        #expect(containers.contains { $0 === composer.micButton }, "\(names)")
-        for container in containers {
-            #expect(!composer.isDescendant(of: container),
-                    "\(NSStringFromClass(type(of: container))) holds the composer: its glass takes the edge's glass style")
-            #expect(!composer.fieldGlass.isDescendant(of: container))
+    static func expectShelf(_ composer: ConversationComposerView, scrollView: UIScrollView, in window: UIWindow, layout: UIView) {
+        composer.micButton.isHidden = true
+        composer.text = ""
+        layout.layoutIfNeeded()
+        for draft in ["", "one", (1...6).map { "line \($0)" }.joined(separator: "\n")] {
+            composer.text = draft
+            layout.setNeedsLayout()
+            layout.layoutIfNeeded()
+            composer.layoutIfNeeded()
+            let containers = bottomContainers(in: window, serving: scrollView)
+            let names = containers.map { NSStringFromClass(type(of: $0)) }
+            #expect(containers.count == 1, "one bottom edge container, the composer's shelf: \(names)")
+            guard let shelf = containers.first else { continue }
+            #expect(NSStringFromClass(type(of: shelf)).hasSuffix(".BottomEdgeShelf"), "\(names)")
+            #expect(shelf === composer.edgeShelf)
+            #expect(!composer.isDescendant(of: shelf), "the shelf holds the composer: its glass takes the edge's glass style")
+            #expect(!composer.fieldGlass.isDescendant(of: shelf))
+            #expect(!shelf.isHidden && shelf.alpha == 1, "draft \(draft.count) chars: the shelf shows with the composer")
+            #expect(shelf.subviews.contains { !$0.isHidden && $0.frame.height > 0 }, "the shelf holds an element")
+            let field = composer.fieldGlass.convert(composer.fieldGlass.bounds, to: window)
+            let covered = shelf.convert(shelf.bounds, to: window)
+            #expect(covered.insetBy(dx: -0.5, dy: -0.5).contains(field),
+                    "draft \(draft.count) chars: the shelf \(covered) covers the field \(field)")
         }
+        composer.text = ""
     }
 
     /// Every view under `root` carrying a bottom scroll edge element container for `scrollView`.

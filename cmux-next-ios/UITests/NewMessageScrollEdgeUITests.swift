@@ -121,7 +121,7 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
     /// middle, seen from the screen's edge (Home's bar of glass buttons, T25), so the rows soften
     /// from the title down to To:'s middle and from the keyboard up to the bar's middle, and show
     /// through the glass's far half. Asserted, from the probe's report: each edge container holds
-    /// its element (To:, the bar's send and mic controls) and serves an edge in the automatic style
+    /// its element (To:, the shelf behind the bar's glass) and serves an edge in the automatic style
     /// (ConversationComposeViewController.edgeStyle); UIKit's edge views reach past To:'s bottom and
     /// over the whole bar; and the rows fade in the 24 pt over To: (under the title) and under the
     /// bar's lower half. On the base sheet no row ever passed under either, so nothing there moved.
@@ -171,18 +171,15 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
 
             let edges = reports.flatMap { EdgeProfile.servedEdges(report: $0) }
             let to = edges.first { $0.edge == "top" && $0.container.hasSuffix("ComposeRecipientField") }
-            // The message bar's edge elements are its send and mic controls, never the bar: glass in a
+            // The message bar's edge container is a shelf behind its glass, never the bar: glass in a
             // container takes the edge's glass style (ComposerGlassScrollEdgeTests).
-            let controls = edges.filter { $0.edge == "bottom" && $0.container.hasSuffix("UIButton") }
-            let text = app.textViews["conversation.composer.text"].firstMatch
-            guard let to, let control = controls.first, text.exists else {
-                XCTFail("\(look): no edge container on To: (\(to == nil ? "missing" : "found")) or on the message bar's controls (\(controls.isEmpty ? "missing" : "found")):\n\(reports.first ?? "")")
+            let bar = edges.first { $0.edge == "bottom" && $0.container.hasSuffix("BottomEdgeShelf") }
+            guard let to, let bar else {
+                XCTFail("\(look): no edge container on To: (\(to == nil ? "missing" : "found")) or on the message bar (\(bar == nil ? "missing" : "found")):\n\(reports.first ?? "")")
                 app.terminate()
                 continue
             }
-            // The bar: its field's text and controls, and the composer's 4 pt above and below them.
-            let bar = (edge: "bottom", frame: controls.reduce(text.frame) { $0.union($1.frame) }.insetBy(dx: 0, dy: -4))
-            for edge in [to, control] {
+            for edge in [to, bar] {
                 XCTAssertGreaterThan(edge.elements, 0, "\(look): the \(edge.edge) edge container \(edge.container) holds no element")
                 XCTAssertEqual(edge.style, "automatic", "\(look): the list's \(edge.edge) edge style under \(edge.container)")
             }

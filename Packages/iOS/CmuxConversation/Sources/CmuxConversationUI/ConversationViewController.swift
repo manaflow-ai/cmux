@@ -417,7 +417,7 @@ public final class ConversationViewController: UIViewController {
             top.edge = .top
             header.addInteraction(top)
             collectionView.bottomEdgeEffect.style = .soft
-            composer.addBottomEdgeElements(for: collectionView)
+            composer.addBottomEdge(for: collectionView)
         }
 
         installGestures()

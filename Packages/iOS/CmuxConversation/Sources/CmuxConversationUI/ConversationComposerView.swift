@@ -219,20 +219,21 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         set { plusGlass.isHidden = newValue }
     }
 
-    /// Makes the send and mic controls `scrollView`'s bottom scroll edge elements, so its soft
-    /// edge follows the composer like a system toolbar's. Never the composer or a view holding it:
-    /// glass in a scroll edge container takes the edge's own glass style, and on iOS 26 that style
-    /// turns a field taller than about 70 pt into a lighter material with a bright rim on every
-    /// side (ComposerTallRimUITests). Out of it the field and the plus circle keep the regular
-    /// glass at every height, the agent chat card's.
+    /// `scrollView`'s bottom scroll edge container, behind the plus and field glass over the same
+    /// rect (`addBottomEdge(for:)`).
+    private(set) var edgeShelf: UIView?
+
+    /// Makes the composer `scrollView`'s bottom scroll edge element, so its soft edge follows the
+    /// composer like a system toolbar's, through a shelf behind the glass (`BottomEdgeShelf`). Never
+    /// the composer or a view holding it: glass in a scroll edge container takes the edge's own glass
+    /// style, which on iOS 26 drew a draft taller than about 70 pt lighter with a bright rim.
     @available(iOS 26.0, *)
-    func addBottomEdgeElements(for scrollView: UIScrollView) {
-        for control in [sendButton, micButton] as [UIView] {
-            let edge = UIScrollEdgeElementContainerInteraction()
-            edge.scrollView = scrollView
-            edge.edge = .bottom
-            control.addInteraction(edge)
-        }
+    func addBottomEdge(for scrollView: UIScrollView) {
+        edgeShelf?.removeFromSuperview()
+        let shelf = BottomEdgeShelf(scrollView: scrollView)
+        insertSubview(shelf, at: 0)
+        edgeShelf = shelf
+        setNeedsLayout()
     }
 
     var hasContent: Bool {
@@ -477,6 +478,8 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             updateHeight()
         }
         layoutAudioStage(resting: row, sideInset: sideInset)
+        // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
+        edgeShelf?.frame = plusGlass.frame.union(fieldGlass.frame)
     }
 
     /// Recording or reviewing an audio message reshapes the row the way
