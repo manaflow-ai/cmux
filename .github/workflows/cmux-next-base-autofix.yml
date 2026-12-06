@@ -162,7 +162,6 @@ on:
       - .github/actions/setup-cmux-tui-rust/action.yml
       - scripts/ci/apt-retry.sh
       - scripts/ci/clippy-base-seed.sh
-      - scripts/ci/cmux_next_media_runner.py
       - scripts/ci/init-submodule.sh
       - scripts/ci/machine-channel-warm-target.sh
       - scripts/ci/pool-token-pick.sh
@@ -402,9 +401,6 @@ jobs:
       hit: ${{ steps.lookup.outputs.hit == 'true' && (steps.lookup.outputs.exports != 'true' || steps.upload.outcome == 'success') && 'true' || 'false' }}
       exports: ${{ steps.lookup.outputs.exports }}
       made_at: ${{ steps.lookup.outputs.made_at }}
-      # On a miss: the owned gui label while one of its runners is idle now, else empty
-      # (the Mac job then takes Blacksmith macOS).
-      mac_runner: ${{ steps.mac-runner.outputs.runs_on }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         id: checkout
@@ -493,34 +489,6 @@ jobs:
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
-
-      # On a miss the Mac job regenerates, and it takes the owned gui label only while one of
-      # its runners is idle now (read live, as the nightly visual gate's route does), else
-      # Blacksmith macOS. Read last, right before the Mac job is placed: the lookup can take 45
-      # minutes. Any failure leaves mac_runner empty, so the Mac job never queues on the minis
-      # unseen. The runners read through the route App's own budget.
-      - name: Mint the owned-pool routing token
-        id: route-token
-        if: steps.checkout.outcome == 'success' && steps.lookup.outputs.hit != 'true' && steps.carrier.outputs.mac_busy != 'true' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
-
-      - name: Pick an idle owned gui runner for the Mac exports
-        id: mac-runner
-        if: steps.checkout.outcome == 'success' && steps.lookup.outputs.hit != 'true' && steps.carrier.outputs.mac_busy != 'true' && vars.CI_PR_POOL_OWNED == '1'
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
-          PR_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_PR }}
-          ROUTE_TOKEN: ${{ steps.route-token.outputs.token }}
-        run: python3 scripts/ci/cmux_next_media_runner.py --same-repo true --idle-now --gui-only
 
   # This run left its exports to another run's queued or running pushed-exports or Mac job, and looked
   # for no pack itself (pushed-exports is skipped or deferred after its App-token recheck). It ends
@@ -759,15 +727,12 @@ jobs:
     # push replaced it before it started (2026-10-21, 11:15-11:36Z, no export after 02:14Z). Instead a
     # run skips this job while another run's is queued or running (base-autofix-mac-busy.sh) and ends
     # green with mac-exports-deferred; the next run's "since" passes over it (base-autofix-since.sh).
-    # The exports need a logged-in session: an owned gui runner, or Blacksmith macOS (where
-    # cmux-next.yml's generated files make the same exports). They take the owned gui label only
-    # when pushed-exports saw a gui runner idle as it handed over (mac_runner,
-    # cmux_next_media_runner.py --idle-now --gui-only), never the session label (cmux#24295).
-    # With none idle, or the runners unread, they take Blacksmith macOS at once: a job queued on the
-    # gui label waits for the owned-pool rescue, which cancels a superseded push run without a
-    # re-run, so with the office minis dark on 2026-11-10 every export was cancelled in its queue
-    # and feat-cmux-next's settings export stayed stale from 14:21Z.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && (github.run_attempt == 1 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && needs.pushed-exports.outputs.mac_runner || vars.CI_PR_POOL_OWNED == '1' && (vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    # The exports need a logged-in session. With owned Macs on, the CI controller places them
+    # (CI v2 step 9, hq#49042): `cmux-mac` plus `cmux-gui-ready` is granted only on a console
+    # carrier with a granted CuaDriver, one display job per GUI user session, never a whole Mac,
+    # and its wait bound re-runs a stranded job. A bot's re-run takes the side label or Blacksmith
+    # macOS (where cmux-next.yml's generated files make the same exports).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && (github.run_attempt == 1 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && fromJSON('["cmux-mac","cmux-gui-ready"]') || vars.CI_PR_POOL_OWNED == '1' && (vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     # One action regeneration and up to three settings regenerations on a moving tip
     # (base-autofix-action-exports.sh, base-autofix-settings-exports.sh).
     timeout-minutes: 90

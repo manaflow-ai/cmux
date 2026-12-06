@@ -553,15 +553,6 @@
     }
   },
   "nightly_job_outputs": {
-    "nightly-next-launch-smoke.yml:pick.runner": {
-      "labels": [
-        "vars.CI_SIDE_LANE_RUNNER",
-        "glaeda-side-std-xcode-27.2",
-        "glaeda-std-xcode-27.2"
-      ],
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "vars.CI_SIDE_LANE_RUNNER, then vars.MACOS_RUNNER_26, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression; the smoke reads the owned route only when vars.CI_PR_POOL_OWNED is 1 and on attempt 1, and the place step is continue-on-error, so a failed pick reads as empty."
-    },
     "nightly.yml:pick-nightly-build-runner.trusted": {
       "labels": [
         "vars.CI_NIGHTLY_NEXT_TRUSTED_POOL"
