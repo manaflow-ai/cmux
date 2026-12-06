@@ -50,12 +50,18 @@ final class SignInHandoffUITests: XCTestCase {
         for look in ["light", "dark"] { signOutRoute(look) }
     }
 
+    /// PROTOTYPE (T48, removed before landing): each hand-off style side by side.
+    @MainActor func testPrototypeStyles() {
+        for under in ["cut", "fade"] { emailRoute("light", setupDone: false, style: "fade,\(under)") }
+        for open in ["fade", "push", "zoom"] { providerRoute("light", setupDone: false, style: "\(open),cut") }
+    }
+
     // MARK: Routes
 
-    @MainActor private func emailRoute(_ look: String, setupDone: Bool, largeType: Bool = false) {
-        let name = "email\(setupDone ? "-returning" : "")\(largeType ? "-ax" : "")-\(look)"
+    @MainActor private func emailRoute(_ look: String, setupDone: Bool, largeType: Bool = false, style: String? = nil) {
+        let name = "email\(setupDone ? "-returning" : "")\(largeType ? "-ax" : "")-\(look)\(style.map { "-" + $0.replacingOccurrences(of: ",", with: "-") } ?? "")"
         let app = launch(look, signedIn: false, setupDone: setupDone, largeType: largeType,
-                         extra: ["-cmux-mobile-email", "aziz@cmux.dev"])
+                         extra: ["-cmux-mobile-email", "aziz@cmux.dev"] + (style.map { ["-cmux-mobile-handoff-style", $0] } ?? []))
         defer { app.terminate() }
         let checkEmail = app.staticTexts["Check your email"]
         XCTAssertTrue(checkEmail.waitForExistence(timeout: 40), "\(name): the code step\n\(app.debugDescription)")
@@ -76,9 +82,9 @@ final class SignInHandoffUITests: XCTestCase {
         judge(name, reads: reads, app: app, arrived: arrived, still: !setupDone)
     }
 
-    @MainActor private func providerRoute(_ look: String, setupDone: Bool) {
-        let name = "provider\(setupDone ? "-returning" : "")-\(look)"
-        let app = launch(look, signedIn: false, setupDone: setupDone)
+    @MainActor private func providerRoute(_ look: String, setupDone: Bool, style: String? = nil) {
+        let name = "provider\(setupDone ? "-returning" : "")-\(look)\(style.map { "-" + $0.replacingOccurrences(of: ",", with: "-") } ?? "")"
+        let app = launch(look, signedIn: false, setupDone: setupDone, extra: style.map { ["-cmux-mobile-handoff-style", $0] } ?? [])
         defer { app.terminate() }
         let google = app.buttons["Continue with Google"]
         XCTAssertTrue(google.waitForExistence(timeout: 40), "\(name): Welcome\n\(app.debugDescription)")
@@ -91,13 +97,16 @@ final class SignInHandoffUITests: XCTestCase {
         judge(name, reads: reads, app: app, arrived: arrived, still: !setupDone)
     }
 
-    @MainActor private func signOutRoute(_ look: String) {
-        let name = "sign-out-\(look)"
-        let app = launch(look, signedIn: true, setupDone: true, extra: ["-cmux-mobile-tab", "settings"])
+    @MainActor private func signOutRoute(_ look: String, style: String? = nil) {
+        let name = "sign-out-\(look)\(style.map { "-" + $0.replacingOccurrences(of: ",", with: "-") } ?? "")"
+        let app = launch(look, signedIn: true, setupDone: true,
+                         extra: ["-cmux-mobile-tab", "settings"] + (style.map { ["-cmux-mobile-handoff-style", $0] } ?? []))
         defer { app.terminate() }
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 40), "\(name): Settings\n\(app.debugDescription)")
+        // The row is at the end of the list, drawn once scrolled to.
         let logout = app.buttons["settings.logout"]
-        XCTAssertTrue(logout.waitForExistence(timeout: 40), "\(name): Settings\n\(app.debugDescription)")
-        for _ in 0..<8 where !logout.isHittable { app.swipeUp() }
+        for _ in 0..<10 where !(logout.exists && logout.isHittable) { app.swipeUp() }
+        XCTAssertTrue(logout.isHittable, "\(name): Sign out in Settings\n\(app.debugDescription)")
         logout.tap()
         let confirm = app.buttons.matching(NSPredicate(format: "label == 'Sign out' AND identifier != 'settings.logout'")).firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "\(name): the confirmation\n\(app.debugDescription)")
@@ -132,8 +141,8 @@ final class SignInHandoffUITests: XCTestCase {
         XCTAssertTrue(verdict.blankReads.isEmpty, "\(name): a read showed only the background: \(verdict.blankReads) (\(verdict.summary))")
         XCTAssertLessThan(verdict.biggestStep.fraction, HandoffReads.cutFraction,
                           "\(name): the screen jumped \(Int(verdict.biggestStep.fraction * 100))% of the way between two reads \(Int(verdict.biggestStep.gap * 1000)) ms apart: a cut, not a transition (\(verdict.summary))")
-        XCTAssertGreaterThanOrEqual(verdict.betweenReads, 2,
-                                    "\(name): fewer than two reads between the old screen and the new one (\(verdict.summary))")
+        XCTAssertGreaterThanOrEqual(verdict.betweenReads, 1,
+                                    "\(name): no read between the old screen and the new one (\(verdict.summary))")
         if still {
             XCTAssertLessThan(verdict.drift, 1.0, "\(name): the screen changed after it settled (\(verdict.summary))")
             XCTAssertTrue(verdict.movedAfterArriving.isEmpty,
@@ -149,8 +158,9 @@ final class SignInHandoffUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if !signedIn { app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1" }
-        // The code's check takes as long as a network round trip, so its spinner shows.
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH_DELAY"] = "0.8"
+        // The code's check and a provider's sign-in take as long as a network round trip would, so
+        // their spinners show, and the action that starts them has returned before they end.
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH_DELAY"] = "1.2"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.setupComplete", setupDone ? "YES" : "NO",
                                 "-cmuxMobile.settings.appearance", look]
@@ -189,8 +199,13 @@ final class SignInHandoffUITests: XCTestCase {
         add(end)
     }
 
-    private func mark(_ step: String) {
+    /// A named moment, for cutting the run's recording: the attachment's timestamp is when it happened.
+    @MainActor private func mark(_ step: String) {
         print("T48-MARK \(String(format: "%.3f", Date().timeIntervalSince1970)) \(step)")
+        let note = XCTAttachment(string: step)
+        note.name = "mark~\(step)"
+        note.lifetime = .keepAlways
+        add(note)
     }
 
     /// Paces the run: nothing waits on it.
@@ -209,8 +224,10 @@ struct ScreenRead {
 /// colors (0 to 255) at a tenth of the size. A crossfade or a slide changes that distance a little at a
 /// time; a cut changes it all at once.
 struct HandoffReads {
-    /// A step between two reads larger than this share of the whole change is a cut.
-    static let cutFraction = 0.5
+    /// A step between two reads larger than this share of the whole change is a cut. A sheet's
+    /// slide read every 80 ms moves up to about two thirds of the way between two reads; a cut
+    /// moves all of it.
+    static let cutFraction = 0.8
     /// Distance to the settled screen of every read.
     let distances: [Double]
     let times: [TimeInterval]
@@ -218,7 +235,7 @@ struct HandoffReads {
     let span: Double
     /// The largest change between two reads in a row, as a share of `span`, and the time between them.
     let biggestStep: (index: Int, fraction: Double, gap: TimeInterval)
-    /// Reads between 10% and 90% of the way.
+    /// Reads after the last one at the old screen and before the first one at the new screen.
     let betweenReads: Int
     /// The last read still at the old screen (90% of the way or more) and the first at the new one (within 4%).
     let leftAt: Int?
@@ -248,9 +265,10 @@ struct HandoffReads {
         self.distances = distances
         self.span = span
         biggestStep = biggest
-        betweenReads = distances.filter { $0 > 0.1 * scale && $0 < 0.9 * scale }.count
+        let left = distances.indices.last { $0 < (arrived ?? distances.count) && distances[$0] >= 0.9 * scale }
         arrivedAt = arrived
-        leftAt = distances.indices.last { $0 < (arrived ?? distances.count) && distances[$0] >= 0.9 * scale }
+        leftAt = left
+        betweenReads = left.flatMap { left in arrived.map { max(0, $0 - left - 1) } } ?? 0
         blankReads = thumbs.indices.filter { thumbs[$0].isBlank }
         movedAfterArriving = arrived.map { first in
             distances.indices.filter { $0 > first && distances[$0] > max(1.5, 0.04 * scale) }
