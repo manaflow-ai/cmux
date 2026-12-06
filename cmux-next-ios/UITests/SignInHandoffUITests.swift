@@ -423,7 +423,7 @@ private struct HandoffFrames {
     /// Across a longer gap the motion went on unread (`unclearStep`). A step that ends on the next
     /// screen (`arrivedShare`) from `cutShare` or more below it cannot be told from a cut, whatever the
     /// gap: judged as one. Across a gap up to `unreadGapMs` (a read or two missed) the step is a cut at
-    /// `missedReadCutShare`.
+    /// `missedReadCutShare`, or `twoMissedReadsCutShare` past `oneMissedReadGapMs`.
     ///
     /// Across a longer stall that ends short of the next screen (the main thread held: Home's first
     /// build, 0.5 to 0.7 s on a loaded fleet host) the frames show the motion was still going:
@@ -437,6 +437,10 @@ private struct HandoffFrames {
     /// base brought 58 to 100% within one display frame, so one with a read missed beside it brings this
     /// or more, unless it is one of the smallest (58 to 74%, ending short of `arrivedShare`).
     static let missedReadCutShare = 0.75
+    /// Past this gap two reads were missed: three display frames of that crossfade brought 70 to 73%
+    /// (the same runs, a read dropped from them), so a cut there brings this or more.
+    static let oneMissedReadGapMs = 37.0
+    static let twoMissedReadsCutShare = 0.85
     /// Frames read between the last one at the screen being left and the first at the next screen,
     /// unless the motion went on unread (`movedUnread`): then the frames read are no count of it.
     static let minBetweenFrames = 2
@@ -453,9 +457,9 @@ private struct HandoffFrames {
     let unclearStep: (index: Int, share: Double, gapMs: Double)
     /// The larger of the two (reported).
     var biggestStep: (index: Int, share: Double, gapMs: Double) { unclearStep.share > clearStep.share ? unclearStep : clearStep }
-    /// The step a hand-off is failed on: `clearStep` at `cutShare` or more, else the largest longer-gap
-    /// step that ends at `arrivedShare` from `cutShare` below, or brings `missedReadCutShare` within
-    /// `unreadGapMs`.
+    /// The step a hand-off is failed on: the larger of `clearStep` at `cutShare` or more and the largest
+    /// longer-gap step that ends at `arrivedShare` from `cutShare` below, or brings the missed reads'
+    /// share within `unreadGapMs`.
     let cut: (index: Int, share: Double, gapMs: Double)?
     /// The last frame showing 10% or less of the next screen, and the first within 4% of the settled
     /// screen after it.
@@ -488,7 +492,8 @@ private struct HandoffFrames {
             } else if gap <= Self.unreadGapMs || newShares[index] >= Self.arrivedShare {
                 if rise > unclear.share { unclear = (index, rise, gap) }
                 let landed = newShares[index] >= Self.arrivedShare
-                if rise >= (landed ? Self.cutShare : Self.missedReadCutShare), rise > (unclearCut?.share ?? 0) {
+                let missed = gap <= Self.oneMissedReadGapMs ? Self.missedReadCutShare : Self.twoMissedReadsCutShare
+                if rise >= (landed ? Self.cutShare : missed), rise > (unclearCut?.share ?? 0) {
                     unclearCut = (index, rise, gap)
                 }
             }

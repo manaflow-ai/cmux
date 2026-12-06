@@ -111,7 +111,7 @@ public struct ChiefHome: View {
                 // After Chief's first frames, and after the motion that brought it in (sign-in, setup's
                 // end): New Message's views, so its tap only presents.
                 await Task.yield()
-                ScreenHandoff.whenStill("new-message") { HomeNewMessage.prewarm() }
+                HomeNewMessage.prewarmWhenStill()
             }
             // The system's own alert look (blue Create, white text).
             .background {
