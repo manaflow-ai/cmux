@@ -26,5 +26,9 @@ fn only_send_now_asks_the_agent_to_stop_its_step() {
         .filter(|p| std::fs::read_to_string(p).unwrap_or_default().contains("method::MUX_STEP_NOW"))
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(askers, ["queue_edit.rs"], "a timer or watcher must not stop a running step for an unread steer");
+    assert_eq!(
+        askers,
+        ["queue_edit.rs"],
+        "a timer or watcher must not stop a running step for an unread steer"
+    );
 }
