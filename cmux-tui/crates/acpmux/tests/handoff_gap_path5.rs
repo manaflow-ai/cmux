@@ -229,7 +229,12 @@ impl Daemon {
         daemon_env::apply(&mut command, &self.home, daemon_env::Agents::StandIn, &[]);
         command
             .args(["daemon", "run", "--listen", "127.0.0.1:0", "--token", TOKEN])
-            .args(["--ready-fd", "1", "--log", "warn"])
+            .args([
+                "--ready-fd",
+                "1",
+                "--log",
+                if std::env::var_os("HG5_LOG_INFO").is_some() { "info" } else { "warn" },
+            ])
             .args(extra)
             .env("ACPMUX_HOME", &self.home)
             .env("ACPMUX_SOCKET", &self.socket)
