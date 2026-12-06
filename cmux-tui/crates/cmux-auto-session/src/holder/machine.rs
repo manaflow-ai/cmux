@@ -292,6 +292,7 @@ pub(super) fn returning(
                             out.to(State::Returning { epoch: answer.epoch, step, to });
                         }
                         None => {
+                            give::ended(out, to, now);
                             out.push(Effect::Stay);
                             served(out, answer, now);
                         }
