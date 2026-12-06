@@ -435,7 +435,9 @@ async function main(): Promise<number> {
       const settings = path.join(home, ".config", "cmux", "cmux-next.json");
       // The settings folder is not the profile folder on macOS (`cmux` vs `cmux-next`), so make it on its own.
       mkdirSync(path.dirname(settings), { recursive: true });
-      writeFileSync(settings, JSON.stringify({ cloud: { autoCloud: true } }, null, 2));
+      // AutoCloud is behind the labs.autoCloud flag (#74266, off by default): this run's daemon opts in, as the
+      // acpmux auto_journey tests do with CMUX_LABS_AUTOCLOUD=1.
+      writeFileSync(settings, JSON.stringify({ labs: { autoCloud: true }, cloud: { autoCloud: true } }, null, 2));
       const script = path.join(home, "auto-journey-agent.sh");
       writeFileSync(script, agentScript("mac"));
       chmodSync(script, 0o755);
