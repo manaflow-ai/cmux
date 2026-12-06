@@ -19,15 +19,25 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "Packages/macOS/CmuxNext/Sources"
 PAINTER = "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/GroupColor+Glass.swift"
 RECIPE = (
-    re.compile(r"blended\(withFraction:\s*0\.45,\s*of:\s*\.white\)"),
+    # The lit edge: the tint blended 0.45 toward white (`.white` or `NSColor.white`). Other white blends (a button's
+    # highlight) are not the wash; a copy with another fraction is a different look, which review catches.
+    re.compile(r"blended\(withFraction:\s*0\.45,\s*of:\s*(?:NSColor)?\.white\)"),
     re.compile(r"\bGroupColor\.(glassAlpha|glassStep|paintGlass)\b"),
 )
 TAKES_TINT = re.compile(r"\.glassColor\b|\bglassRGB\(tokens:")
-PAINTS = re.compile(r"\bGlassTint\.(paint|draw|middle)\(")
+# `GlassTint.middle` paints nothing (a badge ring's color): it does not count as painting the tint.
+PAINTS = re.compile(r"\bGlassTint\.(paint|draw)\(")
+
+
+STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"')
+BLOCK = re.compile(r"/\*.*?\*/", re.DOTALL)
 
 
 def code(text: str) -> str:
-    """The source without its `//` comments: a comment may name the painter's parts."""
+    """The source without its comments and string literals (a comment may name the painter's parts; a `//` in a
+    string is not a comment). A block comment keeps its line breaks, so line numbers stay true."""
+    text = STRING.sub('""', text)
+    text = BLOCK.sub(lambda m: "\n" * m.group(0).count("\n"), text)
     return "\n".join(line.split("//", 1)[0] for line in text.splitlines())
 
 
@@ -77,8 +87,21 @@ class OneGlassPainter(unittest.TestCase):
         self.assertEqual(findings({"Packages/macOS/CmuxNext/Sources/CmuxNextX/NewSurface.swift": ok}), [])
 
     def test_a_comment_naming_the_parts_is_not_a_copy(self):
-        note = "// the lit edge is blended(withFraction: 0.45, of: .white), see GroupColor.paintGlass\n"
+        note = ("// the lit edge is blended(withFraction: 0.45, of: .white), see GroupColor.paintGlass\n"
+                "/* or GroupColor.glassAlpha,\n   in a block */\n")
         self.assertEqual(findings({"Packages/macOS/CmuxNext/Sources/CmuxNextX/Note.swift": note}), [])
+
+    def test_a_copy_after_a_url_or_in_another_spelling_is_refused(self):
+        copy = ('let u = URL(string: "https://x")!; let lit = c.blended(withFraction: 0.45, of: NSColor.white)\n'
+                "/* a note */ let a = GroupColor.glassStep\n")
+        found = findings({"Packages/macOS/CmuxNext/Sources/CmuxNextX/NewSurface.swift": copy})
+        self.assertEqual(len(found), 2, found)
+        self.assertIn("NewSurface.swift:2:", found[1])
+
+    def test_a_badge_ring_color_alone_does_not_count_as_painting(self):
+        own = "let c = token.glassColor\nlet ring = GlassTint.middle(over: g, color: c, alpha: a)\nc.setFill()\n"
+        found = findings({"Packages/macOS/CmuxNext/Sources/CmuxNextX/NewSurface.swift": own})
+        self.assertEqual(len(found), 1, found)
 
 
 if __name__ == "__main__":

@@ -34,9 +34,12 @@ public struct GlassTint {
                      locations: [0, 0.08, 1], hairline: c.withAlphaComponent(min(1, alpha * 1.6)))
     }
 
-    /// The wash's opacity across its middle (its stops run 1.35x at the top to 0.75x at the bottom), where a badge's
-    /// cutout ring sits: the ring blends into the tint instead of drawing a gray halo.
-    nonisolated public static func middle(_ alpha: CGFloat) -> CGFloat { min(1, alpha * 1.05) }
+    /// The wash of `color` at `alpha` over `ground` across its middle (its stops run 1.35x at the top to 0.75x at the
+    /// bottom), where a badge's cutout ring sits: the ring blends into the tint instead of drawing a gray halo.
+    public static func middle(over ground: NSColor, color: NSColor, alpha: CGFloat) -> NSColor {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        return ground.usingColorSpace(.sRGB)?.blended(withFraction: min(1, alpha * 1.05), of: c) ?? ground
+    }
 
     /// A wash layer with no implicit animations: it follows its row or tab at once.
     public static func makeLayer() -> CAGradientLayer {
