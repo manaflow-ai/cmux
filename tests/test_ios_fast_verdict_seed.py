@@ -102,7 +102,9 @@ class IosFastVerdictSeed(unittest.TestCase):
         check = by_name(due["steps"], "Check for this commit's CmuxMobileLinkFFI.xcframework in R2")
         self.assertIn("steps.due.outputs.due == 'true'", check["if"])
         self.assertIn("steps.ffi.outputs.ready == 'true'", due["outputs"]["due"])
-        self.assertEqual(self.seed["jobs"]["seed"]["if"], "${{ needs.seed-due.outputs.due == 'true' }}")
+        # !cancelled(): seed-due itself runs past a skipped r2, so seed must too, or it rarely runs.
+        self.assertEqual(self.seed["jobs"]["seed"]["if"],
+                         "${{ !cancelled() && needs.seed-due.result == 'success' && needs.seed-due.outputs.due == 'true' }}")
         self.assertIn("scripts/ci/ios_link_ffi_key.py", due["steps"][0]["with"]["sparse-checkout"])
         self.assertEqual(check["env"]["FFI_WAIT_MINUTES"],
                          "${{ github.event_name == 'workflow_dispatch' && (vars.IOS_FAST_SEED_FFI_WAIT_MINUTES || '25') || '0' }}")

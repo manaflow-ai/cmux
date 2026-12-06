@@ -43,7 +43,8 @@ jobs:
   key:
     name: CmuxMobileLinkFFI.xcframework key
     if: ${{ github.repository == 'manaflow-ai/cmux' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # No secret, no write permission, no environment: a small key job: it reads Namespace first, then Blacksmith.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     outputs:
       inputs: ${{ steps.key.outputs.inputs }}
@@ -382,7 +383,7 @@ jobs:
 
   seed:
     needs: [key, seed-due]
-    if: ${{ needs.seed-due.outputs.due == 'true' }}
+    if: ${{ !cancelled() && needs.seed-due.result == 'success' && needs.seed-due.outputs.due == 'true' }}
     name: Seed the iOS fast verdict's DerivedData
     # One seed at a time; a running seed finishes, a newer push replaces only the pending one.
     concurrency:
