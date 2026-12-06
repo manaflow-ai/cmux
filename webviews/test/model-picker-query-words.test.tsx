@@ -602,7 +602,8 @@ describe("a typed level or Fast over a model the chat runs or holds", () => {
     expect(landed, context).toContainEqual({ kind: "fast", on: true });
   });
 
-  test("the Fast switch turns a typed Fast off on a shown model, and Return lands it without Fast", async () => {
+  // Return right after a click in the settings column only closes the menu; a click on the row lands it.
+  test("the Fast switch turns a typed Fast off on a shown model, and its row lands without Fast", async () => {
     const landed = await openPicker(undefined, CLAUDE_CHAT);
     await type("gpt 6.2 sol fast");
     expect(column().fast, column().all.join(", ")).toBe(true);
@@ -610,10 +611,14 @@ describe("a typed level or Fast over a model the chat runs or holds", () => {
     const shown = column();
     const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
     expect(shown.fast, context).toBe(false);
-    await pressReturn();
+    expect(landed, context).toEqual([]);
+    const row = doc().querySelector<HTMLElement>(".acpmux-cols [data-flip][data-hl]");
+    expect(row?.getAttribute("data-flip")?.endsWith("\u0000gpt-6.2-sol"), context).toBe(true);
+    await act(async () => row!.click());
+    await settle();
     const combo = lastCombo(landed);
     expect(combo?.model, context).toBe("gpt-6.2-sol");
-    expect(combo?.fast === true, `${context}; Return landed ${JSON.stringify(landed)}`).toBe(false);
+    expect(combo?.fast === true, `${context}; the row landed ${JSON.stringify(landed)}`).toBe(false);
   });
 });
 
