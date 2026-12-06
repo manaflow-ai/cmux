@@ -375,13 +375,17 @@ private final class Run {
     }
 
     /// The draft gone: the caret to its end, then Delete over all of it.
+    /// In runs of at most 40 Deletes: one long run of a few hundred lost the Delete key on iOS 26.5
+    /// (XCUITest's "failed to scroll to visible" on a key with no frame).
     func clear() {
-        if !keyboard.exists { field.tap(); _ = keyboard.waitForExistence(timeout: 5) }
-        let count = (field.value as? String).map { $0 == "Message" ? 0 : $0.count } ?? 0
-        guard count > 0 else { return }
-        tapAtEnd()
-        Thread.sleep(forTimeInterval: 0.6)
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count + 2))
+        for _ in 0..<12 {
+            if !keyboard.exists { field.tap(); _ = keyboard.waitForExistence(timeout: 5) }
+            let count = (field.value as? String).map { $0 == "Message" ? 0 : $0.count } ?? 0
+            guard count > 0 else { return }
+            tapAtEnd()
+            Thread.sleep(forTimeInterval: 0.6)
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: min(count + 2, 40)))
+        }
     }
 
     func finish() {
