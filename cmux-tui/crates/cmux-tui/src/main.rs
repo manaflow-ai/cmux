@@ -1167,7 +1167,7 @@ fn build_stamp() -> cmux_tui_core::server::BuildStamp {
     cmux_tui_core::server::BuildStamp::new(
         // Installed by the binary (build_identity::install_stamps).
         build_identity::commit(),
-        build_identity::ghostty_commit(),
+        build_identity::stamps().ghostty_commit,
     )
     .with_build_time(build_time)
 }
@@ -1979,7 +1979,9 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
     let args = || std::env::args().skip(1).collect::<Vec<_>>();
     Some(match name {
         "cmux-browser-host" => {
-            cmux_browser_host::cli::install_build(crate::build_identity::commit());
+            // As the host's own binary: CMUX_BUILD_SHA, else CMUX_TUI_BUILD_COMMIT.
+            let stamps = crate::build_identity::stamps();
+            cmux_browser_host::cli::install_build(stamps.build_sha.or(stamps.tui_commit));
             low_byte(cmux_browser_host::cli::run(args()))
         }
         "cmux-app-host" => low_byte(cmux_app_host::entry::run(&args())),

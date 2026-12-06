@@ -36,51 +36,51 @@ pub fn time() -> u64 {
     installed().1
 }
 
-/// This build's source stamps: its commit (`CMUX_TUI_BUILD_COMMIT`, else
-/// `CMUX_MUX_BUILD_COMMIT`) and its Ghostty commit (`CMUX_TUI_GHOSTTY_COMMIT`);
-/// an empty stamp counts as none. They change on every commit, so the binary
-/// reads them and calls [`install_stamps`] beside [`install`]: read here, each
-/// new stamp recompiled this whole library (hq handbook
-/// per-commit-stamp-rebuilds-the-library.md).
+/// This build's per-commit stamps, as the compiler saw them (unfiltered):
+/// each reader combines them exactly as it did when it read them itself.
+/// They change on every commit, so the binary reads them and calls
+/// [`install_stamps`] beside [`install`]: read here, each new stamp recompiled
+/// this whole library (hq handbook per-commit-stamp-rebuilds-the-library.md).
 #[derive(Clone, Copy, Default)]
-struct Stamps {
-    commit: Option<&'static str>,
-    ghostty_commit: Option<&'static str>,
+pub struct Stamps {
+    /// `CMUX_TUI_BUILD_COMMIT`.
+    pub tui_commit: Option<&'static str>,
+    /// `CMUX_MUX_BUILD_COMMIT`.
+    pub mux_commit: Option<&'static str>,
+    /// `CMUX_TUI_GHOSTTY_COMMIT`.
+    pub ghostty_commit: Option<&'static str>,
+    /// `CMUX_BUILD_SHA` (the browser host's standalone stamp).
+    pub build_sha: Option<&'static str>,
 }
 
 static STAMPS: OnceLock<Stamps> = OnceLock::new();
 
-/// Sets this build's commit and Ghostty commit. A second call keeps the first.
-pub fn install_stamps(commit: Option<&'static str>, ghostty_commit: Option<&'static str>) {
-    let _ = STAMPS.set(Stamps {
-        commit: commit.filter(|commit| !commit.is_empty()),
-        ghostty_commit: ghostty_commit.filter(|commit| !commit.is_empty()),
-    });
+/// Sets this build's stamps. A second call keeps the first.
+pub fn install_stamps(stamps: Stamps) {
+    let _ = STAMPS.set(stamps);
 }
 
-fn stamps() -> Stamps {
+/// This build's stamps. See [`Stamps`].
+pub fn stamps() -> Stamps {
     *STAMPS.get_or_init(compiled_in_stamps)
 }
 
-/// The commit this build was stamped with; `None` for an unstamped build.
+/// The commit this build reports: `CMUX_TUI_BUILD_COMMIT`, else
+/// `CMUX_MUX_BUILD_COMMIT`. `or` before the filter: a set but empty
+/// `CMUX_TUI_BUILD_COMMIT` hides `CMUX_MUX_BUILD_COMMIT` (no stamp).
 pub fn commit() -> Option<&'static str> {
-    stamps().commit
+    let stamps = stamps();
+    stamps.tui_commit.or(stamps.mux_commit).filter(|commit| !commit.is_empty())
 }
 
-/// The Ghostty commit this build was stamped with; `None` when unstamped.
-pub fn ghostty_commit() -> Option<&'static str> {
-    stamps().ghostty_commit
-}
-
+/// The stamps as compiled into this crate (see `compiled_in`).
 #[cfg(any(test, feature = "hotpatch", feature = "windows-thin-exe"))]
 fn compiled_in_stamps() -> Stamps {
     Stamps {
-        // `or` before the filter: a set but empty CMUX_TUI_BUILD_COMMIT hides
-        // CMUX_MUX_BUILD_COMMIT (no stamp).
-        commit: option_env!("CMUX_TUI_BUILD_COMMIT")
-            .or(option_env!("CMUX_MUX_BUILD_COMMIT"))
-            .filter(|commit| !commit.is_empty()),
-        ghostty_commit: option_env!("CMUX_TUI_GHOSTTY_COMMIT").filter(|commit| !commit.is_empty()),
+        tui_commit: option_env!("CMUX_TUI_BUILD_COMMIT"),
+        mux_commit: option_env!("CMUX_MUX_BUILD_COMMIT"),
+        ghostty_commit: option_env!("CMUX_TUI_GHOSTTY_COMMIT"),
+        build_sha: option_env!("CMUX_BUILD_SHA"),
     }
 }
 

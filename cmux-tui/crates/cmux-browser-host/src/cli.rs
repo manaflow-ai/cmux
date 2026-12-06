@@ -134,7 +134,7 @@ static BUILD: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 /// own stamp. This library never reads a per-commit value itself, so a new stamp recompiles the
 /// binaries only, not this crate and cmux-tui above it. A second call keeps the first value.
 pub fn install_build(commit: Option<&'static str>) {
-    if let Some(commit) = commit.filter(|commit| !commit.is_empty()) {
+    if let Some(commit) = commit {
         let _ = BUILD.set(commit);
     }
 }

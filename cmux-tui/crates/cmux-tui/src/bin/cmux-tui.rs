@@ -82,10 +82,12 @@ fn main() -> std::process::ExitCode {
     // link rebuild, not the library (cmux-tui-lib src/build_identity.rs).
     cmux_tui::build_identity::install(build_identity(), cmux_build_identity::BUILD_TIME);
     // The per-commit stamps, read here so a new stamp relinks this binary only.
-    cmux_tui::build_identity::install_stamps(
-        option_env!("CMUX_TUI_BUILD_COMMIT").or(option_env!("CMUX_MUX_BUILD_COMMIT")),
-        option_env!("CMUX_TUI_GHOSTTY_COMMIT"),
-    );
+    cmux_tui::build_identity::install_stamps(cmux_tui::build_identity::Stamps {
+        tui_commit: option_env!("CMUX_TUI_BUILD_COMMIT"),
+        mux_commit: option_env!("CMUX_MUX_BUILD_COMMIT"),
+        ghostty_commit: option_env!("CMUX_TUI_GHOSTTY_COMMIT"),
+        build_sha: option_env!("CMUX_BUILD_SHA"),
+    });
     cmux_tui_core::server::install_identify(identify::identify);
     cmux_tui::main()
 }
