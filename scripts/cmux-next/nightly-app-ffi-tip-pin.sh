@@ -135,14 +135,26 @@ while IFS= read -r path; do specs+=(":(exclude,literal)$path"); done < <(bash sc
 (( ${#specs[@]} > 0 )) || { echo "error: check-app-ffi-pin.sh --list-inputs named no FFI inputs" >&2; exit 1; }
 
 # A shallow checkout's oldest commit looks like it added every file, so a last change found there is deepened past.
+# One bounded fetch does it: commits and trees only (--filter=blob:none, the path walk reads no file) back to a date
+# (--shallow-since), then one wider retry. The old loop of up to eight --deepen=200 fetches took over 10 minutes per
+# round on a fleet Mac (2026-12-06: golden compile runs sat 40 to 50 minutes between the op-pin check and the pin
+# wait; one blobless --shallow-since='3 days ago' fetch took 252 s in all and found the commit's parent).
+deepen_since() {
+  local tip
+  tip="$(git rev-parse "$rev")"
+  git fetch --no-recurse-submodules --quiet --filter=blob:none --shallow-since="$1" "$remote" "$tip" 2>/dev/null \
+    || git fetch --no-recurse-submodules --quiet --shallow-since="$1" "$remote" "$tip" 2>/dev/null
+}
 last=""
-for _ in 1 2 3 4 5 6 7 8; do
+for since in "" "3 days ago" "21 days ago"; do
   last="$(git log -1 --format=%H "$rev" -- "${specs[@]}")"
   [[ -n "$last" ]] || break
   git rev-parse --verify --quiet "$last^" >/dev/null && break
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] || break
-  git fetch --no-recurse-submodules --quiet --deepen=200 "$remote" 2>/dev/null || break
+  [[ -n "$since" ]] || continue
+  deepen_since "$since" || break
 done
+last="$(git log -1 --format=%H "$rev" -- "${specs[@]}")"
 [[ "$last" =~ ^[0-9a-f]{40}$ ]] || { echo "error: no commit on HEAD's history changed the FFI inputs" >&2; exit 1; }
 git diff --quiet "$last" "$rev" -- "${specs[@]}" \
   || { echo "error: the FFI sources at $rev are not those of ${last:0:12}" >&2; exit 1; }
