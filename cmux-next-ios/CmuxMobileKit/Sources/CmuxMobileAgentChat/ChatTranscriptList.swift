@@ -808,7 +808,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // More of the streaming answer is shown: the same reload a store change makes (none while held).
         pace?.onReveal = { [weak self] in
             guard let self, !self.surface.holdsTranscript else { return }
-            self.reload()
+            self.reloadSoon()
         }
         collectionView.prefetchDataSource = self
         layout.followsBottom = { [weak surface] in surface?.following ?? true }
@@ -888,6 +888,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         scrollDelegate?.scrollViewDidScroll?(scrollView)
+        movedAt = CACurrentMediaTime()
         readAheadIfNear()
         steadyWarmNear()
         measureStreamIfNear()
@@ -1087,7 +1088,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.layoutsLanding = false
-            self.reload()
+            self.reloadSoon()
         }
     }
 
@@ -1205,7 +1206,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     return
                 }
                 self.appliedHeldRefresh = surface.heldRefresh
-                self.reload()
+                self.reloadSoon()
             }
         }
     }
@@ -1214,7 +1215,35 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private static let viewedProbe = DiffFile(path: "", status: .modified, lines: [], hasFullContext: false)
     private var shownDisclosures = -1
 
+    /// When the list last moved (the reader's scroll, a fling, the follow).
+    private var movedAt: CFTimeInterval = 0
+    /// A reload waits for the next frame (`reloadSoon`).
+    private var reloadDue = false
+    private var reloadLink: CADisplayLink?
+
+    /// A reload for something that arrived by itself: a store change, layouts made off the main
+    /// thread, more of the answer shown. At rest it runs now. While the list moves, those that
+    /// arrive within one frame share one reload at the next: a page landing under a fling came as
+    /// 4 or 5 of them in a frame (its turns, then its rows' layouts in batches), 14 to 17 ms of
+    /// that frame's main thread where one takes 3 to 4.
+    private func reloadSoon() {
+        guard CACurrentMediaTime() - movedAt < 0.1 else { return reload() }
+        if reloadDue { ChatPerfSignal.count("chat.reloadsMerged") }
+        reloadDue = true
+        guard reloadLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(reloadTick(_:)))
+        link.add(to: .main, forMode: .common)
+        reloadLink = link
+    }
+
+    @objc private func reloadTick(_ link: CADisplayLink) {
+        link.invalidate()
+        reloadLink = nil
+        if reloadDue { reload() }
+    }
+
     func reload() {
+        reloadDue = false
         if waitsForWidth, lookup.layouts.environment == nil { return }
         // Steady: no row has a height before the list has a width.
         if steady != nil, lookup.layouts.environment == nil { return }
