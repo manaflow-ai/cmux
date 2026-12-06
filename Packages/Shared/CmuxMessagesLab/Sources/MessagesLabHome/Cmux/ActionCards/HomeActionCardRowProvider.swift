@@ -207,7 +207,7 @@ final class HomeActionCardRowProvider: TranscriptCustomRowProvider {
         let glyph: String = switch (card.style, card.state.phase) {
         case (.card, .failed): "exclamationmark.triangle.fill"
         case (.card, _): "shippingbox.fill"
-        case (.button, .ready): "arrow.up.forward.app.fill"
+        case (.button, .ready): "arrow.up.forward.app" // the .fill form knocks its arrow out: a solid square in one colour
         case (.button, _): "play.fill"
         }
         let dot = switch card.state.phase { case .ready: 1; case .failed: 2; default: 0 }
