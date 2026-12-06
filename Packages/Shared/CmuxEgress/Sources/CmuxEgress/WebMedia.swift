@@ -68,11 +68,12 @@ public enum WebMedia {
     }
 
     /// The hosts a click-free load of `src` may reach (its first request and each redirect); nil when
-    /// `src` does not load without a click. It must be written exactly as a ``clickFreeSources`` prefix
+    /// `src` is no web media (``kind(of:)``) or does not load without a click. It must be written exactly as a ``clickFreeSources`` prefix
     /// (lowercase, no port, user info, backslash or space before the path, so a page's WHATWG parse
     /// and this one agree) and parse to that host.
     public static func clickFreeHops(_ src: String) -> Set<String>? {
-        guard let url = URL(string: src) else { return nil }
+        // Only web media: a click-free load of anything else would fetch for nothing.
+        guard kind(of: src) != nil, let url = URL(string: src) else { return nil }
         let raw = "https://raw.githubusercontent.com/"
         if src.hasPrefix(raw), src.count > raw.count { return listed(url, in: rawHops) ? rawHops : nil }
         if src.wholeMatch(of: /https:\/\/github\.com\/user-attachments\/assets\/[A-Za-z0-9-]{8,64}/) != nil, isAttachment(url) {

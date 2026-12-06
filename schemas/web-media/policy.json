@@ -30,6 +30,7 @@
     { "src": "https://user:pass@raw.githubusercontent.com/o/r/main/clip.mp4", "kind": null, "clickFree": false },
     { "src": "http://raw.githubusercontent.com/o/r/main/clip.mp4", "kind": null, "clickFree": false },
     { "src": "https://example.com/page.html", "kind": null, "clickFree": false },
+    { "src": "https://raw.githubusercontent.com/o/r/main/page.html", "kind": null, "clickFree": false },
     { "src": "https://example.com/photo.png", "kind": null, "clickFree": false },
     { "src": "file:///Users/me/clip.mp4", "kind": null, "clickFree": false }
   ]

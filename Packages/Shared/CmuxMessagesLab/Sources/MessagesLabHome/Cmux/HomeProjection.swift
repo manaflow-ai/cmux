@@ -227,7 +227,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
         controller.intents = nil
         controller.approvalDecision = nil
         controller.turnFailureAction = nil
-        webVideos.onChange = nil
+        webVideos.stop()
     }
 
     // MARK: HomeStore -> projection
@@ -1012,7 +1012,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
     }
 
     func attachmentFile(_ message: ID, _ attachment: ID) async -> URL? {
-        if HomeWebVideos.source(attachment) != nil { return webVideoFile(attachment) }
+        if HomeWebVideos.source(attachment) != nil { return await webVideoFile(message, attachment) }
         guard let ref = attachmentRef(message, attachment), let blob = try? await media.original(ref) else { return nil }
         let name = ref.name, hash = ref.hash
         let opener = HomeAttachmentOpen(folder: HomeMedia.directory)

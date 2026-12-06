@@ -9,7 +9,7 @@ extension HomeMapping {
     /// `text` cut around the web videos it links to: each piece of text by `textParts`, each video one part
     /// (``HomeWebVideos/attachment(for:)``: its bubble or its card, one part whatever its state; with no `videos`, its
     /// Load Video card). nil when it links to none: the text then maps as it always did.
-    static func videoParts(_ text: String, videos: HomeWebVideos?, _ textParts: (String) -> [Part]) -> [Part]? {
+    static func videoParts(_ text: String, videos: HomeWebVideos?, starts: Bool = true, _ textParts: (String) -> [Part]) -> [Part]? {
         guard text.contains("https://") else { return nil }
         var out: [Part] = []
         var pending: [Substring] = []
@@ -22,7 +22,7 @@ extension HomeMapping {
             if !piece.trimmingCharacters(in: .whitespaces).isEmpty { out += textParts(piece) }
         }
         func show(_ sources: [String]) {
-            out += sources.map { .attachment(videos?.attachment(for: $0) ?? HomeWebVideos.attachment(for: $0)) }
+            out += sources.map { .attachment(videos?.attachment(for: $0, starts: starts) ?? HomeWebVideos.attachment(for: $0)) }
         }
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -60,25 +60,26 @@ extension HomeMapping {
         return seen.isEmpty ? nil : out
     }
 
-    /// Whether `text` may link to a web video (a cheap test before ``videoParts(_:videos:_:)``, per streamed token).
+    /// Whether `text` links to a web video (per streamed token: only its lines with an address are read).
     static func mayLinkVideo(_ text: String) -> Bool {
         guard text.contains("https://") else { return false }
-        return text.contains("/user-attachments/assets/") || WebMedia.videoExtensions.contains { text.localizedCaseInsensitiveContains("." + $0) }
+        return text.split(separator: "\n").contains { $0.contains("https://") && !videoLinks(in: String($0)).isEmpty }
     }
 
     /// The video a line shows when it is only its link: `address`, `<address>` or `[name](address)`.
     static func soleVideo(_ line: String) -> String? {
         var link = line
         if link.hasPrefix("<"), link.hasSuffix(">") { link = String(link.dropFirst().dropLast()) }
+        if link.hasPrefix("!") { return nil } // a picture (`![alt](…)`: GitHub's pasted screenshots) is no video
         if let named = link.wholeMatch(of: #/\[[^\]]*\]\((https://[^\s)]+)\)/#) { link = String(named.1) }
         link = trimmedLink(link)
         guard !link.contains(where: \.isWhitespace), WebMedia.kind(of: link) == .video else { return nil }
         return link
     }
 
-    /// The web videos `line` links to, in order, outside its `code` spans.
+    /// The web videos `line` links to, in order, outside its `code` spans and pictures (`![alt](…)`).
     static func videoLinks(in line: String) -> [String] {
-        let prose = line.replacing(#/`[^`]*`/#, with: " ")
+        let prose = line.replacing(#/`[^`]*`/#, with: " ").replacing(#/!\[[^\]]*\]\([^)]*\)/#, with: " ")
         return prose.matches(of: #/https://[^\s<>()\[\]"'`]+/#).compactMap { match in
             let link = trimmedLink(String(match.output))
             return WebMedia.kind(of: link) == .video ? link : nil
