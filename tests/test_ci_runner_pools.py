@@ -91,7 +91,7 @@ class Declared(unittest.TestCase):
         # could use Freestyle": a full GCP pool overflows to Freestyle, and Blacksmith only after it.
         self.assertEqual(runner_pools.load_pools()["linux"]["members"],
                          ["cmux-fleet-linux-x64", "cmux-freestyle-linux-x64", "blacksmith-4vcpu-ubuntu-2404",
-                          "blacksmith-16vcpu-ubuntu-2404"])
+                          "cmux-linux-4vcpu", "blacksmith-16vcpu-ubuntu-2404", "cmux-linux-16vcpu"])
 
     def test_a_dead_macos_15_label_moves_its_pool_to_macos_26(self) -> None:
         # 2026-11-28 ~12:50-14:35Z blacksmith-6vcpu-macos-15 started nothing for 104+ min (9-10 queued, oldest 99 min)
@@ -185,7 +185,8 @@ class Declared(unittest.TestCase):
         # Leo, 2026-11-19: "dont we have linux vms set up on everybody yet? we shuold" ... "on the fleet".
         pools = runner_pools.load_pools()
         self.assertEqual(runner_pools.members(pools["linux_owned_small"]),
-                         ["glaeda-linux-arm64", "blacksmith-2vcpu-ubuntu-2404", "blacksmith-4vcpu-ubuntu-2404"])
+                         ["glaeda-linux-arm64", "blacksmith-2vcpu-ubuntu-2404", "cmux-linux-2vcpu",
+                          "blacksmith-4vcpu-ubuntu-2404", "cmux-linux-4vcpu"])
         # Never in the pool LINUX_RUNNER mirrors: about 140 workflows read it, x64-only jobs among them.
         for name in runner_pools.MIRRORS.values():
             self.assertFalse(any(runner_pools.owned_ephemeral(label) for label in runner_pools.members(pools[name])))
@@ -362,7 +363,8 @@ class Evidence(unittest.TestCase):
         self.assertEqual(runner_pools.HEALTH_VARIABLE, switch.HEALTH_VARIABLE)
         # The switch probes every member of the linux pool, so each one has health of its own.
         self.assertEqual(set(switch.PROBE_LABELS),
-                         {m for m in runner_pools.load_pools()["linux"]["members"] if not runner_pools.owned_lead(m)})
+                         {m for m in runner_pools.load_pools()["linux"]["members"]
+                          if not runner_pools.owned_lead(m) and not runner_pools.TIER_LINUX.match(m)})
 
     def test_every_x64_linux_label_a_pool_can_name_is_probed(self) -> None:
         # 2026-11-18: linux_16 and linux_32 sat on blacksmith-32vcpu-ubuntu-2404 while it started nothing
@@ -372,7 +374,7 @@ class Evidence(unittest.TestCase):
         import cloud_overflow_switch as switch
         pools = runner_pools.load_pools()
         reachable = {label for spec in pools.values() for label in runner_pools.allowed(spec, pools)
-                     if runner_pools.X64_UBUNTU.match(label)}
+                     if runner_pools.X64_UBUNTU.match(label) and not runner_pools.TIER_LINUX.match(label)}
         self.assertEqual(set(switch.HEALTH_LABELS), reachable)
         self.assertEqual(switch.HEALTH_LABELS[:len(switch.PROBE_LABELS)], switch.PROBE_LABELS)
 
@@ -620,7 +622,7 @@ class Evidence(unittest.TestCase):
         self.assertEqual(value["linux"], "cmux-fleet-linux-x64")
         self.assertEqual(runner_pools.mirror_target(value, pools, "linux"), "blacksmith-4vcpu-ubuntu-2404")
         marked = dict(value, **{runner_pools.DEAD_KEY: {"blacksmith-4vcpu-ubuntu-2404": runner_pools.iso(NOW)}})
-        self.assertEqual(runner_pools.mirror_target(marked, pools, "linux"), "blacksmith-16vcpu-ubuntu-2404")
+        self.assertEqual(runner_pools.mirror_target(marked, pools, "linux"), "cmux-linux-4vcpu")
         self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "blacksmith-4vcpu-ubuntu-2404"},
                                                     record=None, pools=pools), [])
 
@@ -828,9 +830,11 @@ class Reconcile(unittest.TestCase):
         # of neither. cmux-tui's thin legs took 25-44 min instead of 2-8, and 7 aarch64 legs failed with rustc OOM
         # (job 134837837144). A too-small size makes a memory-heavy job fail, not only wait.
         pools = runner_pools.load_pools()
-        linux_sizes = {f"blacksmith-{n}vcpu-ubuntu-2404" for n in (2, 4, 8, 16, 32)}
+        linux_sizes = {f"blacksmith-{n}vcpu-ubuntu-2404" for n in (2, 4, 8, 16, 32)} \
+            | {f"cmux-linux-{n}vcpu" for n in (2, 4, 8, 16, 32)}
         for dead in ({"blacksmith-4vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404",
-                      "blacksmith-32vcpu-ubuntu-2404"}, linux_sizes):
+                      "blacksmith-32vcpu-ubuntu-2404", "cmux-linux-4vcpu", "cmux-linux-8vcpu", "cmux-linux-16vcpu",
+                      "cmux-linux-32vcpu"}, linux_sizes):
             value, lines = runner_pools.reconcile({}, pools, dead_now=dead, served_now=(), now=NOW)
             outside = {name: value[name] for name in pools if value[name] not in runner_pools.members(pools[name])}
             self.assertEqual(outside, {})
@@ -1168,12 +1172,12 @@ class Main(BlacksmithFailover, unittest.TestCase):
         self.assertEqual(runner_pools.main([], {"RUNNER_POOLS": live}, api=self.Api(fresh_snapshot(now)), switch=switch,
                                            now=now), 0)
         value = json.loads(switch.writes[0][1])
-        self.assertEqual(value["linux_16"], "blacksmith-8vcpu-ubuntu-2404")
-        # linux_32 is [32, 16] vCPU, both stalled: it keeps 32 vCPU rather than leave its members.
-        self.assertEqual(value["linux_32"], "blacksmith-32vcpu-ubuntu-2404")
+        self.assertEqual(value["linux_16"], "cmux-linux-16vcpu")
+        # linux_32 is [32, 16] vCPU, both stalled: it moves to the live tier label of the same size (RFD 0106).
+        self.assertEqual(value["linux_32"], "cmux-linux-32vcpu")
         self.assertIn("blacksmith-32vcpu-ubuntu-2404", value["_dead"])
-        # linux is [4, 16] vCPU, both stalled: it keeps its first member, never 2 vCPU outside its members.
-        self.assertEqual(value["linux"], "blacksmith-4vcpu-ubuntu-2404")
+        # linux is [4, 16] vCPU, both stalled: it moves to the live tier label of its first size, inside its members.
+        self.assertEqual(value["linux"], "cmux-linux-4vcpu")
         # The next pass keeps it. It rewrites the variable only to refresh the dead marks' times.
         again = self.Switch(switch.variables)
         self.assertEqual(runner_pools.main([], {"RUNNER_POOLS": switch.writes[0][1]},
@@ -1181,7 +1185,7 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                            switch=again, now=now + dt.timedelta(minutes=1)), 0)
         kept = json.loads(dict(again.writes).get("RUNNER_POOLS", switch.writes[0][1]))
         self.assertEqual((kept["linux_16"], kept["linux_32"]),
-                         ("blacksmith-8vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404"))
+                         ("cmux-linux-16vcpu", "cmux-linux-32vcpu"))
         self.assertEqual(runner_pools.main(["--check"], {"RUNNER_POOLS": switch.writes[0][1],
                                                          "LINUX_RUNNER": value["linux"]}), 0)
 
@@ -1194,9 +1198,9 @@ class Main(BlacksmithFailover, unittest.TestCase):
             self.assertEqual(runner_pools.main([], env, api=self.Api(RECORDED), switch=switch, now=NOW), 0)
         [(name, raw), mirrored] = switch.writes
         self.assertEqual(name, "RUNNER_POOLS")
-        self.assertEqual(json.loads(raw)["linux"], "blacksmith-16vcpu-ubuntu-2404")
+        self.assertEqual(json.loads(raw)["linux"], "cmux-linux-4vcpu")
         # LINUX_RUNNER leaves the stalled size with the pool.
-        self.assertEqual(mirrored, ("LINUX_RUNNER", "blacksmith-16vcpu-ubuntu-2404"))
+        self.assertEqual(mirrored, ("LINUX_RUNNER", "cmux-linux-4vcpu"))
 
     def test_linux_runner_on_a_size_outside_the_set_follows_the_pool(self) -> None:
         # 2026-10-31: RUNNER_POOLS.linux was live but LINUX_RUNNER still named a size outside the pool
@@ -1302,10 +1306,10 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                               runner_pools.load_pools())
         value, _ = runner_pools.reconcile(current, runner_pools.load_pools(),
                                           dead_now={"blacksmith-4vcpu-ubuntu-2404"}, served_now=(), now=NOW)
-        self.assertEqual(value["linux"], "blacksmith-16vcpu-ubuntu-2404")
+        self.assertEqual(value["linux"], "cmux-linux-4vcpu")
         live = {"LINUX_RUNNER": "blacksmith-4vcpu-ubuntu-2404"}
         self.assertEqual(runner_pools.mirror_writes(value, live, record=MACOS_ONLY_RECORD),
-                         [("LINUX_RUNNER", "blacksmith-16vcpu-ubuntu-2404")])
+                         [("LINUX_RUNNER", "cmux-linux-4vcpu")])
         # The switch's own change stays the switch's, and an unreadable record still defers everything.
         self.assertEqual(runner_pools.mirror_writes(value, live, record=SWITCHED_LINUX), [])
         self.assertEqual(runner_pools.mirror_writes(value, live, record="not json"), [])
@@ -1314,7 +1318,7 @@ class Main(BlacksmithFailover, unittest.TestCase):
         switch = self.Switch({"LINUX_RUNNER": "blacksmith-4vcpu-ubuntu-2404",
                               "CI_CLOUD_OVERFLOW_SAVED": MACOS_ONLY_RECORD})
         self.assertEqual(runner_pools.main([], env, api=self.Api(None), switch=switch, now=NOW), 0)
-        self.assertEqual(switch.writes, [("LINUX_RUNNER", "blacksmith-16vcpu-ubuntu-2404")])
+        self.assertEqual(switch.writes, [("LINUX_RUNNER", "cmux-linux-4vcpu")])
 
     def test_the_repo_variable_check_hands_in_what_the_mirror_check_reads(self) -> None:
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci-repo-variables.yml").read_text())
@@ -1672,10 +1676,11 @@ class CapBound(BlacksmithFailover, unittest.TestCase):
         # 00:00-00:48Z on 2026-11-17: 32 vCPU started 1 of 282 jobs while linux_16 named it.
         pools = runner_pools.load_pools()
         value, _ = runner_pools.reconcile({}, pools, dead_now={self.SIXTEEN}, served_now={self.FOUR}, now=NOW)
-        self.assertEqual(value["linux_16"], self.EIGHT)
+        # The tier label of the dead size (RFD 0106) is a live member right after it, so it is the next stop.
+        self.assertEqual(value["linux_16"], "cmux-linux-16vcpu")
         self.assertEqual(value["linux_32"], self.THIRTY_TWO)
         value, _ = runner_pools.reconcile({}, pools, dead_now={self.EIGHT}, served_now={self.FOUR}, now=NOW)
-        self.assertEqual(value["linux_8"], self.FOUR)
+        self.assertEqual(value["linux_8"], "cmux-linux-8vcpu")
 
     def test_every_linux_pool_fails_over_down_in_size_first(self) -> None:
         # The detector: a declared pool that lists a larger failover before a smaller one is a spec problem.
