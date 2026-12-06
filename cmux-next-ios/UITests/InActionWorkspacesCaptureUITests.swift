@@ -12,7 +12,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     static let list = ["-cmux-mobile-tab", "workspaces"]
 
     /// Iteration only: the scenes still to verify (nil: every scene, the final run).
-    static let focus: Set<String>? = ["banner-pairing","banner-pairing-reset","workspace-tab-action-failed","workspace-page-notice-terminal","terminal-chat-face-opening","screens-loading","screens-empty","panes-loading","panes-empty","tab-group-gone","move-tab-no-workspaces","command-palette-empty","workspace-tab-still-opening"]
+    static let focus: Set<String>? = ["workspace-tab-still-opening"]
 
     @MainActor
     func lane(_ scenes: [Scene]) {
@@ -325,7 +325,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     @MainActor
     func testWorkspacePage() {
         let oneAtATime = Self.list + ["-cmux-mobile-mock-create-delay", "30", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
-        let quickOpen = Self.list + ["-cmux-mobile-mock-create-delay", "4", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
+        let quickOpen = Self.list + ["-cmux-mobile-mock-create-delay", "5", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
         let newTerminal: @MainActor (XCUIApplication) -> String? = { app in
             C.steps([{ C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(C.label(app, contains: "New Terminal"), "New Terminal") }])
         }
@@ -384,11 +384,28 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
             }, expect: "No Results", timeout: 10),
             // Last of the page's scenes: a second New Terminal while the first still opens (the app
             // can stall here under the UI test's queries, which would end the method).
-            // The refusal shows once the first's "Opening…" ends (a 4 s create) and stays 4 s.
+            // The refusal shows once the first's "Opening…" ends (a 5 s create) and stays 4 s.
             Scene(id: "workspace-tab-still-opening", args: quickOpen, reach: { app in
-                C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") }, { newTerminal(app) },
-                         { C.pause(0.2); return nil }, { newTerminal(app) }])
-            }, expect: "Still opening", timeout: 8, hold: 0),
+                C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") },
+                         {
+                             // The second pick taps where the first one's controls were (no query while
+                             // the overview changes), 3.5 s into the 5 s create.
+                             let new = app.buttons["New"].firstMatch
+                             guard new.waitForExistence(timeout: 15) else { return "no New" }
+                             let origin = app.coordinate(withNormalizedOffset: .zero)
+                             let newAt = CGVector(dx: new.frame.midX, dy: new.frame.midY)
+                             origin.withOffset(newAt).tap()
+                             let item = C.label(app, contains: "New Terminal")
+                             guard item.waitForExistence(timeout: 5) else { return "no New Terminal" }
+                             let itemAt = CGVector(dx: item.frame.midX, dy: item.frame.midY)
+                             origin.withOffset(itemAt).tap()
+                             C.pause(2.5)
+                             origin.withOffset(newAt).tap()
+                             C.pause(1)
+                             origin.withOffset(itemAt).tap()
+                             return nil
+                         }])
+            }, expect: "Still opening", timeout: 10, hold: 0),
         ])
     }
 
