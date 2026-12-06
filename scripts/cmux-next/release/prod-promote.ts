@@ -117,8 +117,6 @@ export const holdLapsed = (hold: string | undefined, now: number, codeDeployedAt
 }
 /** G1: a candidate's staging deploy must be this old, with no red staging deploy after it in that window. */
 export const SOAK_MINUTES = 60
-/** backend.yml events whose deploy-staging is staging evidence: a feat-cmux-next push, or a dispatched target=staging. */
-export const STAGING_EVENTS: ReadonlySet<string> = new Set(["push", "workflow_dispatch"])
 /** The source fence's skip step (old and new names): a run that skipped there touched nothing and proves nothing. */
 const FENCE_SKIP_STEPS: ReadonlySet<string> = new Set(["Newer deployment inputs already queued; skip", "Staging already serves this commit or a newer one; skip"])
 /** At most one promotion per this many hours. */
@@ -361,6 +359,26 @@ export type RunVerdicts = Record<string, { sha: string; run: StagingRun | null }
 /** A deploy-staging job cancelled before any step ran: it never had a runner, so it deployed nothing (REST and GraphQL spellings). */
 export const neverRan = (conclusion: unknown, steps: ReadonlyArray<unknown> | null | undefined): boolean => String(conclusion).toLowerCase() === "cancelled" && (steps ?? []).length === 0
 
+/**
+ * The backend.yml runs that deploy staging: pushes to feat-cmux-next, and a `target=staging` dispatch on it. On
+ * 2026-12-06 every push run for 12 h was shed or source-fenced by a newer push before its staging deploy, so G1
+ * found no evidence while a dispatch had deployed and smoked staging green; production held on a stale commit.
+ */
+export const STAGING_EVENTS: ReadonlySet<string> = new Set(["push", "workflow_dispatch"])
+
+/**
+ * Whether migrations-push-guard admits the run. A push needs it green. A dispatch never runs it (push-only), and its
+ * deploy-staging verifies the staging schema against the commit before any deploy, which refuses the same
+ * out-of-flow migration the guard reports; a dispatch whose guard did run still needs it green.
+ */
+export const guardPassed = (event: unknown, conclusion: unknown): boolean => {
+  const c = String(conclusion ?? "").toLowerCase()
+  return c === "success" || (String(event).toLowerCase() === "workflow_dispatch" && (c === "skipped" || c === ""))
+}
+
+/** Newest staging deploy first (G1's pickCandidate and the staleness check both read it that way). */
+const newestFirst = (runs: Array<StagingRun>): Array<StagingRun> => runs.sort((a, b) => b.at - a.at)
+
 /** One run's verdict from its jobs (one GitHub call). */
 const runVerdict = async (run: { id: number; head_sha: string; event?: string }): Promise<StagingRun | null> => {
   const jobs = (await gh(`/actions/runs/${run.id}/jobs?per_page=100`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)).jobs as Array<any>
@@ -373,11 +391,10 @@ const runVerdict = async (run: { id: number; head_sha: string; event?: string })
   // A source-fenced stale run made no staging mutation and contributes no soak evidence.
   if ((job.steps as Array<any>).some((s) => FENCE_SKIP_STEPS.has(s.name) && s.conclusion === "success")) return null
   const smoke = (job.steps as Array<any>).find((s) => String(s.name).startsWith("Smoke the API Worker"))
-  // G1 proves the tests too: the run's test and migrations-push-guard jobs passed.
+  // G1 proves the tests too: the run's test and migrations-push-guard jobs passed (a dispatch has no push guard).
   const passed = (name: string) => jobs.some((j) => j.name === name && j.conclusion === "success")
-  // migrations-push-guard runs on pushes only; a dispatched staging deploy skips it.
-  const guardOk = passed("migrations-push-guard") || (run.event === "workflow_dispatch" && jobs.some((j) => j.name === "migrations-push-guard" && j.conclusion === "skipped"))
-  return { sha: run.head_sha, at: Date.parse(job.completed_at), green: job.conclusion === "success" && smoke?.conclusion === "success" && passed("test") && guardOk }
+  const guarded = guardPassed(run.event, jobs.find((j) => j.name === "migrations-push-guard")?.conclusion)
+  return { sha: run.head_sha, at: Date.parse(job.completed_at), green: job.conclusion === "success" && smoke?.conclusion === "success" && passed("test") && guarded }
 }
 
 /**
@@ -529,7 +546,7 @@ const STAGING_RUNS_QUERY = `query($id: ID!, $after: String) {
   } } }
 }`
 
-/** stagingRuns' answer from GraphQL: the same runs (completed feat-cmux-next pushes) and verdicts, each run's latest attempt. */
+/** stagingRuns' answer from GraphQL: the same runs (completed feat-cmux-next pushes and dispatches) and verdicts, each run's latest attempt. */
 export const stagingRunsGraphql = async (limit = 30): Promise<Array<StagingRun>> => {
   const out: Array<StagingRun> = []
   let after: string | null = null
@@ -540,7 +557,7 @@ export const stagingRunsGraphql = async (limit = 30): Promise<Array<StagingRun>>
     if (!runs) throw new Error("GitHub GraphQL: backend.yml's runs are missing")
     for (const run of runs.nodes as Array<any>) {
       const suite = run?.checkSuite
-      if (!STAGING_EVENTS.has(run?.event) || suite?.branch?.name !== "feat-cmux-next" || suite?.status !== "COMPLETED" || listed >= limit) continue
+      if (!STAGING_EVENTS.has(String(run?.event)) || suite?.branch?.name !== "feat-cmux-next" || suite?.status !== "COMPLETED" || listed >= limit) continue
       listed++
       const sha = String(suite.commit?.oid ?? "")
       const job = suite.deploy?.nodes?.[0]
@@ -550,17 +567,18 @@ export const stagingRunsGraphql = async (limit = 30): Promise<Array<StagingRun>>
       if (steps.some((s) => FENCE_SKIP_STEPS.has(s.name) && s.conclusion === "SUCCESS")) continue
       const smoke = steps.find((s) => String(s.name).startsWith("Smoke the API Worker"))
       const passed = (key: "test" | "guard") => suite[key]?.nodes?.[0]?.conclusion === "SUCCESS"
-      const guardOk = passed("guard") || (run.event === "workflow_dispatch" && suite.guard?.nodes?.[0]?.conclusion === "SKIPPED")
-      out.push({ sha, at: Date.parse(job.completedAt), green: job.conclusion === "SUCCESS" && smoke?.conclusion === "SUCCESS" && passed("test") && guardOk })
+      const guarded = guardPassed(run.event, suite.guard?.nodes?.[0]?.conclusion)
+      out.push({ sha, at: Date.parse(job.completedAt), green: job.conclusion === "SUCCESS" && smoke?.conclusion === "SUCCESS" && passed("test") && guarded })
     }
     if (!runs.pageInfo?.hasNextPage) break
     after = runs.pageInfo.endCursor
   }
-  return out
+  return newestFirst(out)
 }
 
 /**
- * Staging deploys of feat-cmux-next pushes, newest first: green = deploy-staging and its smoke step passed.
+ * Staging deploys of feat-cmux-next pushes and `target=staging` dispatches (STAGING_EVENTS), newest deploy first:
+ * green = deploy-staging and its smoke step passed.
  * One list call, plus one jobs call per run attempt `verdicts` does not already hold; when the REST hour is spent,
  * one GraphQL read instead (stagingRunsGraphql), with no wait for the reset. `verdicts` is updated in
  * place and keeps only the listed attempts, so a caller that saves it (--runs-cache) never reads a run twice.
@@ -576,8 +594,10 @@ export const stagingRuns = async (limit = 30, verdicts: RunVerdicts = {}): Promi
 }
 
 const stagingRunsRest = async (limit: number, verdicts: RunVerdicts): Promise<Array<StagingRun>> => {
-  const runs = ((await gh(`/actions/workflows/backend.yml/runs?branch=feat-cmux-next&status=completed&per_page=${limit}`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)).workflow_runs as Array<any>)
-    .filter((r) => STAGING_EVENTS.has(r.event))
+  // One list call: backend.yml runs on pull_request, push and workflow_dispatch, and a pull request's run is listed
+  // under its head branch, so this branch's runs are its pushes and dispatches (a promote dispatch skips deploy-staging).
+  const listedRuns = (await gh(`/actions/workflows/backend.yml/runs?branch=feat-cmux-next&status=completed&per_page=${limit}`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)).workflow_runs as Array<any>
+  const runs = listedRuns.filter((run) => STAGING_EVENTS.has(String(run.event)))
   const out: Array<StagingRun> = []
   const listed = new Set<string>()
   for (const run of runs) {
@@ -589,7 +609,7 @@ const stagingRunsRest = async (limit: number, verdicts: RunVerdicts): Promise<Ar
     if (verdict) out.push(verdict)
   }
   for (const key of Object.keys(verdicts)) if (!listed.has(key)) delete verdicts[key]
-  return out
+  return newestFirst(out)
 }
 
 /** The verdicts a --runs-cache file holds; anything missing or malformed reads as none (every run is read again). */
