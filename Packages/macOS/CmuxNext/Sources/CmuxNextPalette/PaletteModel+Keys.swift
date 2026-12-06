@@ -42,11 +42,9 @@ extension PaletteModel {
             runCommand = command
             send(.activate(nil))
         case .toggleActions:
-            // The footer's Actions button (or a user key): on an action it edits
-            // its shortcut; Tab keeps the Actions menu (which lists Edit
-            // Keyboard Shortcut… too). The preview look's Cmd-K and its pill's Actions
-            // always open the Actions menu, which keeps Edit Keyboard Shortcut… reachable.
-            if !experiments.preview, let id = selectedItem?.actionID, onEditShortcut?(id) == true { return true }
+            // Cmd-K and the footer pill's Actions open the Actions menu in every look, at the
+            // panel's bottom right over the pill (Lawrence 2026-12-06: "cmd k needs to be fixed,
+            // such that it is the thing on the bottom right"); Edit Keyboard Shortcut… is one row of it.
             _ = openActionsMenu()
         case .openActions:
             // Tab: a tree page enters the selected row; a keyword, a scope

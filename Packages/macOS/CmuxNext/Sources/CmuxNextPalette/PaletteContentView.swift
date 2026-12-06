@@ -209,8 +209,7 @@ final class PaletteContentView: NSView {
             primaryTitle: model.primaryTitle,
             actionsEnabled: model.selectedItem?.isEnabled == true,
             closeTitle: model.selectedItem.flatMap { $0.isEnabled ? $0.closeCommand?.title : nil },
-            crumbs: model.pageCrumbs,
-            pill: previews
+            crumbs: model.pageCrumbs
         )
         if fieldHint.stringValue != model.fieldHint ?? "" || fieldHint.isHidden != (model.fieldHint == nil) {
             fieldHint.stringValue = model.fieldHint ?? ""
@@ -306,8 +305,8 @@ final class PaletteContentView: NSView {
                                     width: recorderWidth, height: recorderHeight)
         let menuWidth = PaletteLayout.actionsMenuWidth
         actionsMenuView.frame = NSRect(
-            // The preview look anchors it above the footer pill's Actions, at the pill's right end.
-            x: glass.frame.maxX - menuWidth - (model.experiments.preview ? PaletteFooterView.pillTrailing : Metrics.space4),
+            // Above the footer pill's Actions ⌘K, at the pill's right end: it rises out of the pill and goes back into it.
+            x: glass.frame.maxX - menuWidth - PaletteFooterView.pillTrailing,
             y: glass.frame.minY + y - menuHeight - Metrics.space2,
             width: menuWidth,
             height: menuHeight
@@ -395,9 +394,9 @@ final class PaletteContentView: NSView {
         return Motion.scale(scale, about: panelCenter, in: layer)
     }
 
-    /// Shows or hides the Cmd-K Actions menu. The palette itself keeps its
-    /// deliberate entrance motion, but this nested menu opens in one frame;
-    /// closing may still fade and shrink toward `Motion.panelCloseScale`.
+    /// Shows or hides the Cmd-K Actions menu: it opens in one frame, and closing fades it as it shrinks into the
+    /// pill's Actions ⌘K (`PaletteLayout.actionsMenuAwayScale` about its bottom-right corner; Reduce Motion: the
+    /// fade only). The palette itself keeps its deliberate entrance motion.
     func animateActionsMenu(appearing: Bool) {
         actionsMenuGeneration += 1; let gen = actionsMenuGeneration
         let view = actionsMenuView
@@ -412,7 +411,7 @@ final class PaletteContentView: NSView {
         }
         actionsMenuFadingOut = true
         if let layer = view.layer {
-            Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: view.scaled(Motion.panelCloseScale)), movementFade: .fadeOut)
+            Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: view.scaled(PaletteLayout.actionsMenuAwayScale)), movementFade: .fadeOut)
         }
         Motion.overlays.animate(.fadeOut, in: view, { view.animator().alphaValue = 0 }, completion: { [weak self] in
             guard let self, self.actionsMenuGeneration == gen, self.actionsMenuFadingOut else { return }
