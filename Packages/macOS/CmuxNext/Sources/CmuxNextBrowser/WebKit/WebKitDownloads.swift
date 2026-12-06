@@ -163,8 +163,13 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
             placement.discard()
             return nil
         }
-        if let danger = safeBrowsingDanger {
+        let extensionDanger = BrowserDownloadDanger.dangerousExtensionDanger(for: suggestedFilename)
+        if let danger = safeBrowsingDanger ?? extensionDanger {
             item.flagSecurityWarning(danger)
+            item.keepWarningHandler = { [weak self, weak item] in
+                if let item { self?.approvedWarnings.insert(item.id) }
+                return true
+            }
         } else if let danger = insecureDanger, !approvedWarnings.contains(item.id) {
             item.flagSecurityWarning(danger)
         }

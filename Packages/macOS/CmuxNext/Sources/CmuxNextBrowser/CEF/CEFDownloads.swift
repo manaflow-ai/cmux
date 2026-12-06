@@ -268,9 +268,11 @@ final class CEFDownloads {
         item.pauseHandler = { paused in shim.control(id, paused ? 1 : 2) }
         item.discardWarningHandler = { shim.control(id, 0) }
         downloadBrowsers[id] = browser
+        let extensionDanger = BrowserDownloadDanger.dangerousExtensionDanger(for: suggestedName)
         let insecureDanger = URL(string: url).flatMap { httpsFirstMode().insecureDownloadDanger(for: $0, fromPage: pageURL(browser)) }
-        if let danger = safeBrowsingDanger ?? insecureDanger {
-            swiftWarned[id] = (dangerous: safeBrowsingDanger?.isDangerous ?? false, insecure: insecureDanger != nil)
+        if let danger = safeBrowsingDanger ?? extensionDanger ?? insecureDanger {
+            let isDangerous = (safeBrowsingDanger?.isDangerous ?? false) || extensionDanger != nil
+            swiftWarned[id] = (dangerous: isDangerous, insecure: insecureDanger != nil)
             item.flagSecurityWarning(danger)
             installKeepHandler(for: id, item: item)
         }

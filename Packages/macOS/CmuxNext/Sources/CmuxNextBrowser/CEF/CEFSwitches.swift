@@ -319,6 +319,12 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         "no-default-browser-check",
         "disable-search-engine-choice-screen",
         "enable-features=IPH_DemoMode:chosen_feature/IPH_Dummy",
+        // Chromium 159 enables kHttpsFirstDialogUi by default, rewriting fallback HTTP
+        // pages to kBlankPageHtml while expecting Chrome's Views ABH modal dialog.
+        // In-tree CEF has no Views dialog host, leaving HTTP-only sites blank white.
+        // Turning off HttpsFirstDialogUi keeps HTTPS-First balanced/strict mode active
+        // and restores Chromium's full-page HTTPS-First interstitial (CMUX-2526).
+        "disable-features=HttpsFirstDialogUi",
     ]
 
     /// Switches for this process. `CMUX_NEXT_CEF_LOAD_EXTENSIONS` is a

@@ -53,4 +53,27 @@ public nonisolated enum BrowserDownloadDanger: String, Hashable, Sendable {
         case .unwantedSoftware, .potentiallyHarmfulApplication: .unwantedSoftware
         }
     }
+
+    /// Executable, disk-image, installer, profile, and script extensions matching
+    /// Chromium's `download_file_types.asciipb` `DANGEROUS_FILE` set on macOS.
+    /// Checked directly because cmux stages downloads under a temporary filename
+    /// without the final extension, so Chromium's `DownloadTargetDeterminer` and
+    /// WebKit do not observe the final file type before completion (CMUX-2530).
+    static let dangerousExtensions: Set<String> = [
+        "action", "app", "applescript", "bash", "bat", "cdr", "cmd", "com",
+        "command", "csh", "dmg", "exe", "hta", "img", "inetloc", "iso", "jar",
+        "jnlp", "js", "jse", "kext", "ksh", "mobileconfig", "mpkg", "msi",
+        "msp", "pkg", "plugin", "ps1", "scpt", "scr", "sh", "terminal", "tool",
+        "vbe", "vbs", "webloc", "workflow", "xip", "zsh",
+    ]
+
+    /// Returns `.dangerousFile` when `filename` carries an executable, installer,
+    /// disk-image, or script extension that requires explicit Keep / Discard
+    /// confirmation before landing in Downloads.
+    public static func dangerousExtensionDanger(for filename: String) -> BrowserDownloadDanger? {
+        let trimmed = filename.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        let ext = (trimmed as NSString).pathExtension.lowercased()
+        guard !ext.isEmpty, dangerousExtensions.contains(ext) else { return nil }
+        return .dangerousFile
+    }
 }

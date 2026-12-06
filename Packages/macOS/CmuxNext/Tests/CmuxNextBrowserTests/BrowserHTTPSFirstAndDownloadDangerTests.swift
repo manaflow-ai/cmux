@@ -197,4 +197,53 @@ import Testing
         #expect(validatedDangerous == [42])
         #expect(validatedInsecure == [42])
     }
+
+    @Test func classifiesDangerousDownloadExtensionsAndDisablesChromiumViewsABHDialog() async throws {
+        // Dangerous executable / disk-image / installer extensions require Keep/Discard confirmation.
+        for name in ["installer.dmg", "UPDATE.DMG", "setup.pkg", "run.command", "script.sh", "payload.exe", "profile.mobileconfig", "tool.dmg."] {
+            #expect(BrowserDownloadDanger.dangerousExtensionDanger(for: name) == .dangerousFile, "\(name)")
+        }
+        // Benign document/image/archive extensions remain unwarned.
+        for name in ["report.pdf", "photo.png", "notes.txt", "archive.zip", "README", ""] {
+            #expect(BrowserDownloadDanger.dangerousExtensionDanger(for: name) == nil, "\(name)")
+        }
+        // Chromium 159's Views ABH dialog rewrites fallback HTTP to a blank page in in-tree CEF;
+        // disabling HttpsFirstDialogUi restores Chromium's full-page HTTPS-First interstitial.
+        #expect(CEFSwitches.chromePromptOffSwitches.contains("disable-features=HttpsFirstDialogUi"))
+
+        // CEFDownloads holds a .dmg download outside ~/Downloads even on loopback until Keep Anyway.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-cef-dmg-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var answeredPath: String?
+        let shim = CEFDownloadShim(
+            start: { _, _ in true },
+            answer: { _, path in answeredPath = path },
+            control: { _, _ in }
+        )
+        let downloads = CEFDownloads(shim: { shim })
+        downloads.directory = { dir }
+        downloads.reservations = BrowserDownloadReservations()
+        var delivered: [BrowserDownload] = []
+        downloads.deliver = { _, item in delivered.append(item) }
+
+        downloads.handle(.started(id: 99, browser: 1, url: "http://127.0.0.1:8080/test.dmg", suggestedName: "test.dmg", totalBytes: 16))
+        for _ in 0..<40 where answeredPath == nil {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let item = try #require(delivered.first)
+        #expect(item.securityWarning == .dangerousFile)
+        #expect(item.canKeepOrDiscardWarning)
+        let staged = try #require(item.placement?.temporaryURL)
+        try Data("fake-dmg".utf8).write(to: staged)
+        downloads.handle(.done(id: 99, end: .complete, reason: 0, path: staged.path))
+        #expect(item.status == .inProgress)
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("test.dmg").path))
+        item.discardWarning()
+        #expect(item.status == .cancelled)
+        #expect(!FileManager.default.fileExists(atPath: staged.path))
+    }
 }

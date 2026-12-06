@@ -29,4 +29,24 @@ import Testing
         let inherited = ["CMUX_BUNDLE_ID": "com.cmuxterm.app.debug.other", "CMUX_EGRESS": "off"]
         #expect(LaunchIdentity.inheritedKeys(processEnvironment: inherited, bundledEnvironment: [:]).contains("CMUX_EGRESS"))
     }
+
+    /// Safe Browsing relay/test environment keys survive the strip in DEBUG builds (when not inherited
+    /// from another cmux), and are always stripped in Release builds (which read only Info.plist).
+    @Test func safeBrowsingEnvSurvivesDebugOnlyAndIsStrippedInRelease() {
+        let env = [
+            "CMUX_SAFE_BROWSING_API": "v5",
+            "CMUX_SAFE_BROWSING_ENDPOINT": "http://127.0.0.1:8080",
+            "CMUX_SAFE_BROWSING_API_KEY": "test-key",
+        ]
+        let debugStripped = Set(LaunchIdentity.inheritedKeys(processEnvironment: env, bundledEnvironment: [:], isDebugBuild: true))
+        #expect(debugStripped.isDisjoint(with: LaunchIdentity.safeBrowsingEnvKeys))
+
+        let releaseStripped = Set(LaunchIdentity.inheritedKeys(processEnvironment: env, bundledEnvironment: [:], isDebugBuild: false))
+        #expect(releaseStripped.isSuperset(of: LaunchIdentity.safeBrowsingEnvKeys))
+
+        var fromOther = env
+        fromOther["CMUX_BUNDLE_ID"] = "com.cmuxterm.app.debug.other"
+        let otherStripped = Set(LaunchIdentity.inheritedKeys(processEnvironment: fromOther, bundledEnvironment: [:], isDebugBuild: true))
+        #expect(otherStripped.isSuperset(of: LaunchIdentity.safeBrowsingEnvKeys))
+    }
 }
