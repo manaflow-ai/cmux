@@ -670,6 +670,8 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
           statuses={statuses}
           processes={processes ?? []}
           listed={registry?.listed ?? false}
+          olderProcesses={scope ? undefined : registry?.omitted}
+          onLoadOlderProcesses={scope ? undefined : registry?.loadOlder}
           transcriptTasks={transcriptTasks ?? []}
           agentSide={agentSide}
           sessions={scope ? [] : (sessions?.list ?? [])}
@@ -759,6 +761,8 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
         statuses={statuses}
         processes={processes}
         listed={registry?.listed}
+        olderProcesses={scope ? undefined : registry?.omitted}
+        onLoadOlderProcesses={scope ? undefined : registry?.loadOlder}
         transcriptTasks={transcriptTasks}
         agentSide={agentSide}
         // The chats the chat's agent started are the chat's.
