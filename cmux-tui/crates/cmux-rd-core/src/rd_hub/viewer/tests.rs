@@ -321,3 +321,52 @@ fn the_hubs_reason_reaches_the_viewers_card() {
     v.apply(E::Ended { reason: Some("failed".into()) });
     assert!(v.host_failure.is_none());
 }
+
+// `cmux tab new-mac-screen --autoconnect` to a host that is not signed in or not sharing: the
+// hub never answered, and the tab sat at `requesting` / `no_answer` with no end (5+ min).
+#[test]
+fn a_request_the_hub_never_answers_ends_at_the_refused_card() {
+    assert_eq!(REQUEST_ANSWER_TIMEOUT_MS, crate::mac_screen::stage::CONNECT_TIMEOUT_MS);
+    let mut v = Viewer::new("host");
+    let fx = v.apply(E::Request { scope: Scope::View, hub: true });
+    let deadline = ViewerEffect::ScheduleRequestDeadline { request: 1, ms: 15_000 };
+    assert!(has(&fx, &deadline), "{fx:?}");
+    let fx = v.apply(E::RequestDeadlineDue { request: 1 });
+    assert!(has(&fx, &ViewerEffect::CancelRequest), "the request in flight stops");
+    assert_eq!(
+        v.phase,
+        Phase::Refused {
+            refusal: Refusal::Other { reason: Some(NO_ANSWER_REASON.into()) },
+            requested: Scope::View,
+        }
+    );
+    assert!(Refusal::Other { reason: None }.can_retry(), "Try Again asks again");
+    assert_eq!(
+        serde_json::to_value(&v.phase).unwrap(),
+        serde_json::json!({"phase": "refused", "requested": "view",
+            "refusal": {"refusal": "other", "reason": NO_ANSWER_REASON}})
+    );
+    // Try Again: a new request with its own deadline.
+    let fx = v.apply(E::Request { scope: Scope::View, hub: true });
+    assert!(has(&fx, &ViewerEffect::ScheduleRequestDeadline { request: 2, ms: 15_000 }));
+    assert_eq!(v.phase, Phase::Requesting { scope: Scope::View });
+}
+
+#[test]
+fn a_request_deadline_passes_quietly_once_the_hub_answered_or_the_tab_asked_again() {
+    let mut v = Viewer::new("host");
+    v.apply(E::Request { scope: Scope::Full, hub: true });
+    v.apply(returned(session("s1", Some(HubSessionState::Pending))));
+    assert!(v.apply(E::RequestDeadlineDue { request: 1 }).is_empty());
+    assert!(matches!(v.phase, Phase::WaitingForApproval { .. }));
+
+    let mut v = Viewer::new("host");
+    v.apply(E::Request { scope: Scope::Full, hub: true });
+    v.apply(E::Request { scope: Scope::View, hub: true });
+    assert!(v.apply(E::RequestDeadlineDue { request: 1 }).is_empty(), "an older request's");
+    assert_eq!(v.phase, Phase::Requesting { scope: Scope::View });
+
+    let mut v = streaming("s1");
+    assert!(v.apply(E::RequestDeadlineDue { request: 1 }).is_empty());
+    assert_eq!(v.phase.streaming_scope(), Some(Scope::Full));
+}

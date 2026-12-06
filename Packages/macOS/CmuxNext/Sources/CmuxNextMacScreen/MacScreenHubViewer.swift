@@ -64,6 +64,10 @@ public final class MacScreenHubViewer {
     @ObservationIgnored var endSession: @MainActor (DeviceHub, String, String) async -> Void = { hub, id, reason in
         try? await hub.endSession(id, reason: reason)
     }
+    /// Asks the hub for a session with the host (`POST /v1/sessions`); tests replace it.
+    @ObservationIgnored var requestSession: @MainActor (DeviceHub, String, SessionScope) async throws -> HubSession = { hub, host, scope in
+        try await hub.requestSession(host: host, scope: scope)
+    }
     /// Asks the hub again for an approved session's viewer ticket (`/reattach`); tests replace it.
     @ObservationIgnored var reattachSession: @MainActor (DeviceHub, String) async throws -> SessionTicket = { hub, id in
         try await hub.reattachSession(id)
@@ -86,6 +90,9 @@ public final class MacScreenHubViewer {
     @ObservationIgnored var ticketWait: Duration = .seconds(8)
     /// The running wait for the ticket on screen; tests give it a manual clock.
     @ObservationIgnored var ticketDeadline = DemandTimer(owner: "mac-screen.hub-ticket-wait")
+    /// The running wait for the request's answer (cmux-rd-core `REQUEST_ANSWER_TIMEOUT_MS`, the reducer's `ms`);
+    /// tests give it a manual clock. Past it the reducer ends a request the hub never answered at the refused card.
+    @ObservationIgnored var requestDeadline = DemandTimer(owner: "mac-screen.hub-request-deadline")
     @ObservationIgnored private let rdID = UUID().uuidString
     @ObservationIgnored private var mirroring = false
 
@@ -256,9 +263,9 @@ public final class MacScreenHubViewer {
             switch (effect.name, hub) {
             case let ("send_request", hub?):
                 guard let scope = (effect.fields["scope"] as? String).flatMap(SessionScope.init(rawValue:)) else { continue }
-                let deviceID = deviceID
+                let deviceID = deviceID, ask = requestSession
                 requestTask = Task { [weak self] in
-                    let answer = await Self.answer { try await hub.requestSession(host: deviceID, scope: scope) }
+                    let answer = await Self.answer { try await ask(hub, deviceID, scope) }
                     self?.requestReturned(answer, scope: scope, hub: hub, cancelled: Task.isCancelled)
                 }
             case ("cancel_request", _):
@@ -284,10 +291,16 @@ public final class MacScreenHubViewer {
             case ("schedule_failure_end", _): due(failureEnd, failureGrace, "failure_end_due", id, "stream failed, no hub reason in the grace")
             case ("schedule_expiry", _): due(approvalExpiry, approvalTimeout, "expiry_due", id, "approval expiry")
             case ("schedule_ticket_wait", _): due(ticketDeadline, ticketWait, "ticket_wait_due", id, "ticket wait")
+            case ("schedule_request_deadline", _):
+                let request = effect.fields["request"] as? Int ?? 0, ms = effect.fields["ms"] as? Int ?? 15_000
+                requestDeadline.schedule(after: .milliseconds(ms)) { @MainActor [weak self] in
+                    for task in self?.send(["event": "request_deadline_due", "request": request], site: "request answer wait") ?? [] { await task.value }
+                }
             case ("cancel_failure_end", _): failureEnd.cancel()
             case ("cancel_timers", _):
                 approvalExpiry.cancel()
                 ticketDeadline.cancel()
+                requestDeadline.cancel()
             case let ("reattach", hub?):
                 let reattach = reattachSession
                 // task-owner: one /reattach for an approved session whose ticket never came
