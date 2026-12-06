@@ -968,11 +968,13 @@ fn projection_cache_env_and_pass1_early_bailout_preserve_fit_and_base() {
     assert!(!cache::enabled_by(Some("false")));
     assert!(!cache::enabled_by(Some("off")));
 
-    // Exercise Pass 1 early bailout when total_bincode_bytes exceeds fit_budget.
+    // Exercise Pass 1 early bailout when total_bincode_bytes exceeds fit_budget. The whole listing
+    // is about 4,400 bytes; leaving every `big-NN/` still lists each as an empty folder (about
+    // 2,200 bytes in all), so the budget sits between the two: the fit has room to succeed.
     for i in 0..40 {
         write_text(&root, &format!("big-{i:02}/file.txt"), "hello\n");
     }
-    let fitted = build::build_with_budget(&root, false, &[], None, true, 2_000).unwrap();
+    let fitted = build::build_with_budget(&root, false, &[], None, true, 3_000).unwrap();
     let raw = fitted.snapshot.read_all().unwrap();
     let manifest = Manifest::decode(&raw).unwrap();
     assert!(
