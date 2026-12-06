@@ -146,7 +146,11 @@ class FleetCacheTests(unittest.TestCase):
     def _nightly_release_command(self):
         workflow = nightly_expand((ROOT / ".github/workflows/nightly.yml").read_text())
         step = workflow.split("      - name: Build nightly app (Release)\n", 1)[1].split("      - name:", 1)[0]
-        command = step[step.index("          fleet_cache_settings=()") :]
+        start = step.index("          fleet_cache_settings=()")
+        # The slice calls the fail-fast helpers the step defines above it (nightly_fail_fast, the hedge marker);
+        # carry those definitions in. Both are no-ops outside the nightly-next-one / hedge jobs.
+        prelude = step[step.index("          nightly_fail_fast() {") : step.index("          if [[ \"${GITHUB_JOB:-}\" == nightly-next-hedge")]
+        command = prelude + step[start:]
         command = "\n".join(line[10:] for line in command.splitlines() if line.startswith("          "))
         return warm_cache(step, command)
 
