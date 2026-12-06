@@ -180,41 +180,48 @@ export const PRICES: readonly ModelPrice[] = [
 
 // ---------- credits ----------
 
-/** What a credit tops up. One ledger, one balance per team and kind. */
+/**
+ * What a spend of credits was for: only a label on the spend's row. There is ONE balance per payer (1 credit = 1 US
+ * cent), spent on either model usage or machine time after the plan's own amounts.
+ */
 export type CreditKind = "inference" | "machine_minutes";
 export const CREDIT_KINDS: readonly CreditKind[] = ["inference", "machine_minutes"];
 
 /**
- * What one credit buys. Model usage: one cent at list price, no markup, and a pack carries `inference_pack_bonus`
- * more credits than the cents paid (a $10 pack is 1,050 credits). Machine time: see `machine_minutes` below.
+ * What one credit buys. Model usage: one cent at list price, no markup. Machine time: see `machine_minutes` below.
+ * A pack carries `pack_bonus` more credits than the cents paid (a $10 pack is 1,050 credits), whatever they are
+ * spent on.
  */
 export const CREDIT_VALUE = {
   /** USD of list-price model usage one credit buys. */
   inference_list_usd: 0.01,
-  /** The one number of the offer: the share more model-usage credits a pack carries than the cents paid. */
+  /** The one number of the offer: the share more credits a pack carries than the cents paid. */
+  pack_bonus: 0.05,
+  /** The same number under its first name. */
   inference_pack_bonus: 0.05,
   /** vCPU-minutes one credit buys: machine time bought with credits is $0.05 a vCPU-hour, so 12. */
   machine_minutes: 12,
 } as const;
 
 /**
- * The packs sold, each for either kind: `credits` is the cents paid, and what a pack grants is `packCredits` (model
- * usage carries a bonus; `inference_credits` says it where a backend answers packs). Credits bought are used after
- * the plan's own amount, and end 12 months on.
+ * The packs sold (one product, three prices): `credits` is the cents paid, and what a pack grants is `packCredits`
+ * (`grants` says it where a backend answers packs; `inference_credits` is the same number under its first name).
+ * Credits bought are used after the plan's own amount, and end 12 months on.
  */
-export type CreditPack = { id: string; price_usd: number; credits: number; inference_credits?: number };
+export type CreditPack = { id: string; price_usd: number; credits: number; grants?: number; inference_credits?: number };
 export const CREDIT_PACKS: readonly CreditPack[] = [
   { id: "pack_10", price_usd: 10, credits: 1_000 },
   { id: "pack_25", price_usd: 25, credits: 2_500 },
   { id: "pack_100", price_usd: 100, credits: 10_000 },
 ];
-/** The credits a pack of `kind` grants: the cents paid, and for model usage the bonus on top. */
-export const packCredits = (kind: CreditKind, pack: CreditPack): number => (kind === "inference" ? Math.round(pack.credits * (1 + CREDIT_VALUE.inference_pack_bonus)) : pack.credits);
+/** The credits a pack grants: the cents paid and the bonus on top. */
+export const packCredits = (pack: CreditPack): number => Math.round(pack.credits * (1 + CREDIT_VALUE.pack_bonus));
 export const CREDIT_LIFE_DAYS = 365;
 
 /** One grant: `key` makes it happen once (a Stripe event id, a development grant's own key). */
 export type CreditGrant = {
-  kind: CreditKind;
+  /** Ignored: a grant is not for one use. */
+  kind?: CreditKind;
   credits: number;
   /** At most 200 characters; the same key again changes nothing and answers the first grant. */
   key: string;
@@ -222,7 +229,7 @@ export type CreditGrant = {
   /** The pack bought, where one was. */
   pack?: string;
 };
-export type CreditBalance = { kind: CreditKind; balance: number; granted: number; spent: number; expires_at: number | null };
+export type CreditBalance = { balance: number; granted: number; spent: number; expires_at: number | null };
 /**
  * The ledger (cmux platform, one per team; `src/server/inference/Ledger.ts`). Who may grant: the billing webhook's
  * service credential, and on development only a signed-in person for their own team (`cloud inference credits
@@ -231,7 +238,7 @@ export type CreditBalance = { kind: CreditKind; balance: number; granted: number
 export type CreditsLedger = {
   grant(team: string, grant: CreditGrant, at: number): Promise<{ granted: boolean; balance: CreditBalance }>;
   spend(team: string, kind: CreditKind, credits: number, key: string, at: number): Promise<{ spent: number; balance: CreditBalance }>;
-  balance(team: string, at: number): Promise<CreditBalance[]>;
+  balance(team: string, at: number): Promise<CreditBalance>;
 };
 
 // ---------- limits ----------
@@ -257,8 +264,9 @@ export type LimitDetails = {
   window_hours?: number;
   /** ms since the epoch; absent when not known (a rolling window frees as its oldest usage ages out). */
   resets_at?: number;
-  upgrade_to?: PricedPlanId;
-  credits?: { kind: CreditKind; balance: number; can_buy: boolean };
+  upgrade_to?: PricedPlanId | "next_team";
+  /** The payer's one balance of credits, and whether more can be bought here. */
+  credits?: { balance: number; can_buy: boolean };
   /**
    * The other data tier is open: from `inference_retained`, zero data retention (its own quota, then credits); from
    * `inference_zdr`, shared-data mode, with how many times more it gives (a page says "5x more, free" from this).
@@ -270,17 +278,23 @@ export const LIMIT_CODES = ["cloud_inference_limit", "cloud_spend_cap", "cloud_h
 
 // ---------- the account area ----------
 
-export type UsageBar = { kind: LimitKind; scope: "person" | "team"; unit: "usd" | "minutes" | "machines"; used: number; limit: number; window_hours?: number; resets_at: number | null };
+/** `member`: whose meter this is, on a per-seat plan's page for an admin (absent: the reader's own, or the team's). */
+export type UsageBar = { kind: LimitKind; scope: "person" | "team"; unit: "usd" | "minutes" | "machines"; used: number; limit: number; window_hours?: number; resets_at: number | null; member?: { id: string; name: string } };
 /**
  * `GET /v1/account/usage`: everything the account's billing area shows, in one answer. `bars`: every quota of the
- * plan with what is used. `credits`: both balances. `retained`: the opt-in tier's switch state. `auto_top_up`: off
+ * plan with what is used. `credits`: the one balance. `retained`: the opt-in tier's switch state. `auto_top_up`: off
  * unless `enabled`. `packs`: what can be bought (empty: buying is not offered on this backend).
  */
 export type AccountUsage = {
   version: string;
-  plan: { id: string | null; label: string | null; price_usd: number | null; upgrade_to: PricedPlanId | null };
+  /** `per_seat`: the plan is priced per seat (NEXT Team; not offered yet, so no backend says it today). */
+  plan: { id: string | null; label: string | null; price_usd: number | null; upgrade_to: PricedPlanId | "next_team" | null; per_seat?: boolean };
+  /** A per-seat plan's seats; absent on every other plan. */
+  seats?: { used: number; total: number; can_manage: boolean };
+  /** What this person has drawn of the team's credits against their own cap; absent where there is none. */
+  credit_draw?: { used: number; limit: number | null };
   bars: UsageBar[];
-  credits: CreditBalance[];
+  credits: { balance: number; can_buy: boolean; expires_at: number | null };
   retained: { available: boolean; providers: string[]; agreed_at: number | null; team_required: boolean; team_enabled: boolean; can_manage_team: boolean; active: boolean };
   /** "5x more included usage" in shared-data mode: the number, or null when it is not offered. */
   retained_multiplier: number | null;

@@ -300,7 +300,7 @@ export function createPlans(o: PlansOpts = {}): Plans {
         period_end: u.periodEnd,
         upgrade_plan: plan.upgradePlan,
         // The balance is the model router's to say (`GET /v1/model-route/credits`); here only that credits lift this.
-        limit: limitDetails(plan, { kind: "machine_minutes", unit: "minutes", used: Math.round(u.hoursUsed * 60), limit: Math.round(plan.hoursIncluded * 60), resets_at: u.periodEnd, ...(proposed() ? { credits: { kind: "machine_minutes" as const, balance: 0, can_buy: true } } : {}) }),
+        limit: limitDetails(plan, { kind: "machine_minutes", unit: "minutes", used: Math.round(u.hoursUsed * 60), limit: Math.round(plan.hoursIncluded * 60), resets_at: u.periodEnd, ...(proposed() ? { credits: { balance: 0, can_buy: true } } : {}) }),
       });
     if (u.active >= plan.maxActive)
       throw new Refused("cloud_machine_limit", `This plan runs ${plan.maxActive} Cloud ${plan.maxActive === 1 ? "machine" : "machines"} at once and ${u.active} ${u.active === 1 ? "is" : "are"} running. Pause or delete one first.`, { active: u.active, max_active: plan.maxActive, upgrade_plan: plan.upgradePlan, limit: limitDetails(plan, { kind: "machines", unit: "machines", used: u.active, limit: plan.maxActive }) }, 409);

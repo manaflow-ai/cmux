@@ -83,13 +83,13 @@ test("the table: every plan has a positive, finite number for every quota, and e
     }
   }
   expect(PLAN_PRICING.next_max.upgrade_to).toBeNull();
-  // A credit is a cent of model usage at list, no markup, and a model-usage pack carries 5% more than the cents paid:
-  // $10 is 1,050 credits. A machine-time pack is the cents paid.
+  // A credit is a cent of model usage at list, no markup, and a pack carries 5% more than the cents paid:
+  // $10 is 1,050 credits, one balance whatever they are spent on.
   expect(CREDIT_PACKS.every((p) => p.credits === p.price_usd * 100)).toBe(true);
   expect(CREDIT_VALUE.inference_list_usd).toBe(0.01);
   expect(CREDIT_VALUE.inference_pack_bonus).toBe(0.05);
-  expect(CREDIT_PACKS.map((p) => packCredits("inference", p))).toEqual([1_050, 2_625, 10_500]);
-  expect(CREDIT_PACKS.map((p) => packCredits("machine_minutes", p))).toEqual([1_000, 2_500, 10_000]);
+  expect(CREDIT_VALUE.pack_bonus).toBe(0.05);
+  expect(CREDIT_PACKS.map((p) => packCredits(p))).toEqual([1_050, 2_625, 10_500]);
   expect(PRICES.every((p) => p.input > 0 && p.output > 0 && p.cached_input > 0)).toBe(true);
   // The default profile. Model usage is derived, never typed: $0.40 on zero data retention per plan
   // dollar, and shared-data mode is the multiple people are told (3) times it. Machine time is a number per plan.
@@ -165,7 +165,7 @@ test("machine time is a number: used up, a start is refused with what lifts it, 
   const refused = await api("POST", "/v1/plan/admit", { size: "sm" });
   expect(refused.status).toBe(402);
   expect(refused.j.code).toBe("cloud_hours_exhausted");
-  expect(refused.j.details.limit).toMatchObject({ kind: "machine_minutes", plan: "next_plus", unit: "minutes", limit: 30_000, upgrade_to: "next_pro", credits: { kind: "machine_minutes", can_buy: true } });
+  expect(refused.j.details.limit).toMatchObject({ kind: "machine_minutes", plan: "next_plus", unit: "minutes", limit: 30_000, upgrade_to: "next_pro", credits: { can_buy: true } });
   expect(refused.j.details.limit.used).toBeGreaterThanOrEqual(30_000);
   expect(refused.j.details.limit.resets_at).toBeGreaterThan(Date.now());
   // 100 credits ($1) are 1,200 vCPU-minutes: machine time bought with credits is $0.05 a vCPU-hour.

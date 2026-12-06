@@ -279,6 +279,7 @@ export class Bridge {
       put: (threadId, credentials) => this.client.call("PUT", `/v1/model-route/threads/${threadId}/credentials`, credentials),
       baseUrl: o.baseUrl,
       log: (line) => this.log(line),
+      included: (agent, model) => this.includedPick(agent, model),
     });
     // Folders too big to copy are served from this computer as their machines read them (folders.ts).
     resumeProjections(this.client, o.statePath, (line) => this.log(line));
@@ -612,6 +613,22 @@ export class Bridge {
     this.sessions.set(id, s);
     if (s.threadId) this.byThread.set(s.threadId, s);
     return s;
+  }
+
+  private includedOffers?: { at: number; offers: { agent: string; model: string }[] };
+  /**
+   * Whether a picked model is one the plan includes (the control plane's offer). Included models are named by their
+   * provider (`particle-ai/particle-1`), so a harness's own model names are never asked about.
+   */
+  private async includedPick(agent: string, model: string): Promise<boolean> {
+    const name = model.startsWith(`${agent}/`) ? model.slice(agent.length + 1) : model;
+    if (!name.includes("/")) return false;
+    if (!this.includedOffers || Date.now() - this.includedOffers.at > 60_000) {
+      const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
+      const offers = (Array.isArray(said?.offer) ? said.offer : []).flatMap((o) => (typeof o.agent === "string" && typeof o.model === "string" ? [{ agent: o.agent, model: o.model }] : []));
+      this.includedOffers = { at: Date.now(), offers };
+    }
+    return this.includedOffers.offers.some((o) => o.agent === agent && o.model === name);
   }
 
   /**

@@ -45,7 +45,7 @@ const providerOf = (model: string) => {
 };
 
 /** The cmux model router's `GET /v1/inference/credits`. */
-type RouterCredits = { enabled: boolean; can_grant: boolean; can_buy?: boolean; balances: CreditBalance[] };
+type RouterCredits = { enabled: boolean; can_grant: boolean; can_buy?: boolean; balance?: CreditBalance };
 import { MODEL_DIRECT_ENV, MODEL_ROUTE_THREAD_ENV } from "@cloud-ts/protocol/ext/model-route";
 import { visibleTo } from "../control.ts";
 import { plansFor } from "./plans.ts";
@@ -497,7 +497,7 @@ export function modelRoute(): ModelRouteFeature {
     const d = refusal.details;
     const kind = refusal.code === INFERENCE_SPEND_CAP_CODE ? "spend_cap" : d.tier === "retained" ? "inference_retained" : "inference_zdr";
     const amount = typeof d.limit_usd === "number" ? d.limit_usd : typeof d.included_usd === "number" ? d.included_usd : typeof d.cap_usd === "number" ? d.cap_usd : undefined;
-    const balance = credits?.balances.find((b) => b.kind === "inference")?.balance ?? 0;
+    const balance = credits?.balance?.balance ?? 0;
     // Shared-data mode is offered from the zero-data-retention limit where it is there and not already on.
     const more = kind === "inference_zdr" && ret?.available && !ret.active && ret.retained_multiplier ? ret.retained_multiplier : null;
     return {
@@ -511,7 +511,7 @@ export function modelRoute(): ModelRouteFeature {
       ...(typeof d.resets_at === "number" ? { resets_at: d.resets_at } : {}),
       ...(up ? { upgrade_to: up } : {}),
       // The retained tier is never sold: its way on is zero data retention, an upgrade, or the reset.
-      ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { kind: "inference" as const, balance, can_buy: credits.can_buy === true } } : {}),
+      ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { balance, can_buy: credits.can_buy === true } } : {}),
       ...(more ? { switch_to: "retained" as const, retained_multiplier: more } : {}),
     };
   };
@@ -941,7 +941,7 @@ export function modelRoute(): ModelRouteFeature {
           const r = await router(req, rc.principal?.userId, "/retention", change);
           return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
         },
-        // Prepaid credits of both kinds, as the router keeps them for the person's team.
+        // Prepaid credits, one balance, as the router keeps it for the person's team.
         "GET /v1/model-route/credits": async (req, rc) => {
           const r = await router(req, rc.principal?.userId, "/credits");
           return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
@@ -949,9 +949,8 @@ export function modelRoute(): ModelRouteFeature {
         // A person grants their own team credits: the router refuses it everywhere but development.
         "POST /v1/model-route/credits/grant": async (req, rc) => {
           const b = (await req.json().catch(() => null)) as { kind?: unknown; credits?: unknown; key?: unknown; pack?: unknown } | null;
-          if (!b || (b.kind !== "inference" && b.kind !== "machine_minutes") || typeof b.credits !== "number" || typeof b.key !== "string")
-            return json({ error: "name kind (inference or machine_minutes), credits and key" }, 400);
-          const grant = { kind: b.kind, credits: b.credits, key: b.key, ...(typeof b.pack === "string" ? { pack: b.pack } : {}) };
+          if (!b || typeof b.credits !== "number" || typeof b.key !== "string") return json({ error: "name credits and key" }, 400);
+          const grant = { credits: b.credits, key: b.key, ...(typeof b.pack === "string" ? { pack: b.pack } : {}) };
           const r = await router(req, rc.principal?.userId, "/credits/grant", grant, "POST");
           return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
         },
@@ -959,9 +958,8 @@ export function modelRoute(): ModelRouteFeature {
         // ("purchases are not available here" wherever no payment is taken). The credits come from the paid event.
         "POST /v1/model-route/credits/checkout": async (req, rc) => {
           const b = (await req.json().catch(() => null)) as { kind?: unknown; pack?: unknown; success_url?: unknown; cancel_url?: unknown } | null;
-          if (!b || (b.kind !== "inference" && b.kind !== "machine_minutes") || typeof b.pack !== "string" || typeof b.success_url !== "string" || typeof b.cancel_url !== "string")
-            return json({ error: "name kind (inference or machine_minutes), pack, success_url and cancel_url" }, 400);
-          const r = await router(req, rc.principal?.userId, "/credits/checkout", { kind: b.kind, pack: b.pack, success_url: b.success_url, cancel_url: b.cancel_url }, "POST");
+          if (!b || typeof b.pack !== "string" || typeof b.success_url !== "string" || typeof b.cancel_url !== "string") return json({ error: "name pack, success_url and cancel_url" }, 400);
+          const r = await router(req, rc.principal?.userId, "/credits/checkout", { pack: b.pack, success_url: b.success_url, cancel_url: b.cancel_url }, "POST");
           if ("reason" in r) return json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409);
           if (r.status === 200) return json(r.body);
           // The router's refusal in this API's shape: its words as `error`, its code beside them.
@@ -1029,7 +1027,7 @@ export function modelRoute(): ModelRouteFeature {
             version: PRICING_VERSION,
             plan: { id: planId, label: priced?.label ?? (inc && "plan_label" in inc ? inc.plan_label : null), price_usd: priced?.price_usd ?? null, upgrade_to: upgradeOf(planId) },
             bars,
-            credits: credits?.balances ?? [],
+            credits: { balance: credits?.balance?.balance ?? 0, can_buy: credits?.can_buy === true, expires_at: credits?.balance?.expires_at ?? null },
             retained: {
               available: !!ret?.available,
               providers: ret?.providers ?? [],
@@ -1045,7 +1043,7 @@ export function modelRoute(): ModelRouteFeature {
             // the day it is).
             auto_top_up: { available: false, enabled: false, cap_usd: o?.cap_usd ?? 0, default_cap_usd: o?.default_cap_usd ?? 0, max_cap_usd: o?.max_cap_usd ?? 0, used_usd: o?.used_usd ?? 0 },
             // Buying is the billing area's: packs are offered where credits are spent.
-            packs: credits?.enabled ? CREDIT_PACKS.map((p) => ({ ...p, inference_credits: packCredits("inference", p) })) : [],
+            packs: credits?.enabled ? CREDIT_PACKS.map((p) => ({ ...p, grants: packCredits(p), inference_credits: packCredits(p) })) : [],
             can_buy: credits?.can_buy === true,
             can_grant: !!credits?.can_grant,
           } satisfies AccountUsage);
