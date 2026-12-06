@@ -125,12 +125,10 @@ impl Hub {
         self.ready_to_start(session, stops).await?;
         let meta = session.meta();
         // Its requests say interactive (the person's chat, a coordinator) or background
-        // (subrouter_priority.rs), so the gateways keep a share for the chats Leo talks to. A chat
-        // opened in the app for the person is theirs here too (`host_level.rs`).
-        let for_person = super::host_level::starts_as_persons(
+        // (subrouter_priority.rs), so the gateways keep a share for the chats Leo talks to.
+        let for_person = super::host_level::made_for_a_person(
             meta.created_by.as_ref(),
             session.person.load(std::sync::atomic::Ordering::SeqCst),
-            meta.opened_for_person,
         );
         // A lane started while a coordinator waits on it asks at the coordinator's class
         // (`wait_edges.rs`).
