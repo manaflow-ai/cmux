@@ -97,14 +97,14 @@ final class HomeDevBuildClient {
                     let (bytes, response) = try await session.bytes(for: request)
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     if Self.isOlderOpener(status: status) {
-                        await self?.olderOpenerFound(tag)
+                        self?.olderOpenerFound(tag)
                         return
                     }
                     if status == 200 {
                         for try await line in bytes.lines {
                             guard line.hasPrefix("data:"), let state = Self.state(fromEvent: String(line.dropFirst(5))) else { continue }
                             attempt = 0
-                            await self?.apply(state, tag: tag)
+                            self?.apply(state, tag: tag)
                         }
                     }
                 } catch is CancellationError {
@@ -190,9 +190,9 @@ final class HomeDevBuildClient {
                 let (data, response) = try await session.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 let outcome = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["outcome"] as? String
-                await self?.openAnswered(tag, status: status, outcome: outcome, link: link)
+                self?.openAnswered(tag, status: status, outcome: outcome, link: link)
             } catch {
-                await self?.openFailed(tag, reason: CmuxStrings.actionCardNoOpener)
+                self?.openFailed(tag, reason: CmuxStrings.actionCardNoOpener)
             }
         }
     }
