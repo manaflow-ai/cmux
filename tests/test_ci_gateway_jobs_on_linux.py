@@ -45,7 +45,6 @@ GATEWAY_MAC = frozenset({
     "cmux-next-web-perf.yml#stress-measure",
     "cmux-next-tab-switch.yml#frames",
     "fleet-compile-check.yml#compile-check",
-    "ios-base-bisect.yml#bisect",
     "ios-sim-linux-build.yml#build-fleet",
     "ios-sim-linux-build.yml#shots-fleet",  # #57700 took it by vars.CI_EVAL_STEP_GATEWAY; #54437 froze it to the label
     "screen-stream-eval.yml#eval",
@@ -133,7 +132,6 @@ HOOK_UNNAMED_KNOWN = frozenset({
     "stable-next.yml#perf-budgets",
     "cmux-next-perf-budgets.yml#measure",
     "cmux-next-web-perf.yml#stress-measure",
-    "ios-base-bisect.yml#bisect",
 })
 
 

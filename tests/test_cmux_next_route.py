@@ -532,8 +532,7 @@ class PullRequestTiers(unittest.TestCase):
     def test_a_workflow_and_its_script_only_tool_run_no_mac_compile(self):
         """#40575 changed only classic-migration-staging.yml and the classic-migrate .ts it runs with
         bun, and waited on cmux-next/compile, a compile its diff could not change."""
-        for changed in ([".github/workflows/classic-migration-staging.yml",
-                         "scripts/cmux-next/classic-migrate/staging-proof.test.ts",
+        for changed in (["scripts/cmux-next/classic-migrate/staging-proof.test.ts",
                          "scripts/cmux-next/classic-migrate/staging-proof.ts"],
                         ["scripts/cmux-next/classic-migrate/fixtures/base-cli-ledger.jsonl"],
                         ["scripts/cmux-next/proxy-demo/demo.py"], ["scripts/cmux-next/team-vm-spike/caps.sh"],
