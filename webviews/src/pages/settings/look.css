@@ -4458,7 +4458,8 @@
   opacity: 0.78;
 }
 
-:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit], :hover) .sidebar-search-icon {
+:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit], :hover) .sidebar-search-icon,
+:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit], :has([data-popup-open])) .sidebar-search-icon {
   opacity: 1;
 }
 
