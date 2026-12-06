@@ -10086,6 +10086,25 @@ class WsCheckPerTest(unittest.TestCase):
                 with self.assertRaisesRegex(excuse.Refused, "does not match run 1's WS_CHECK_RESULT"):
                     self.judge()
 
+    def test_a_discounted_status_counting_by_file_discounts_apart_is_read(self):
+        # 2026-12-06: lw#19713 at 67cc708a, "48 failed after discounting 34 on main 5e8dcbc2, 4 by file only: ...",
+        # was refused "names no failed steps". The by-file units are among the discounted: the counts are unchanged.
+        main8 = self.gh.TIP[:8]
+        for description, kwargs in (
+                (f"1 failed after discounting 1 on main {main8}, 1 by file only: test_b.py", {}),
+                (f"1 of 77 steps failed: {self.DEPLOY} [test_b.py] (+1 base red discounted, 1 by file only, "
+                 f"main {main8})", {}),
+                (f"1 failed after discounting 1 on main {main8}, 1 flaky, 1 by file only: test_b.py",
+                 {"flaky_unit": "test_c.py"}),
+                (f"1 of 77 steps failed: {self.DEPLOY} [test_b.py] (+1 base red discounted, 1 flaky, 1 by file only, "
+                 f"main {main8})", {"flaky_unit": "test_c.py"})):
+            with self.subTest(description=description):
+                self.discounted_red(description, **kwargs)
+                with self.assertRaisesRegex(excuse.Refused, "test_[bc]") as caught:  # read: a head-only red stays
+                    self.judge()
+                self.assertNotIn("does not match", str(caught.exception))
+                self.assertNotIn("names no failed steps", str(caught.exception))
+
     def test_a_long_discounted_status_is_excused_only_when_main_fails_its_unit_too(self):
         main8 = self.gh.TIP[:8]
         self.discounted_red(f"1 failed after discounting 1 on main {main8}: test_b.py")
