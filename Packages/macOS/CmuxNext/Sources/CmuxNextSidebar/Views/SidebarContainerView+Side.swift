@@ -25,8 +25,7 @@ extension SidebarContainerView {
         for (pinSide, constraints) in sidePins where pinSide != side { NSLayoutConstraint.deactivate(constraints) }
         NSLayoutConstraint.activate(sidePins[side] ?? [])
         setClipReach(paneReach, collapsed: isPanelCollapsed, animated: false)
-        mountHandle()
-        needsLayout = true
+        mountHandle(); drawer.syncSide(); needsLayout = true
     }
 
     /// The resize band for the current tokens: the pane dividers' hit width, at least

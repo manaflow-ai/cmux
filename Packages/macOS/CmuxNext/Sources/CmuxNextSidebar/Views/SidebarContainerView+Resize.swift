@@ -7,21 +7,17 @@ extension SidebarContainerView {
     func handleDrag(_ phase: SidebarResizeHandle.Phase) {
         switch phase {
         case .began:
-            liveStartWidth = model.width
+            liveStartWidth = model.drawer.isOpen ? model.drawer.resolvedWidth(baseSidebarWidth: model.width) : model.width
         case let .changed(dx):
             guard !model.isHidden else { return }
-            // A right sidebar widens as its leading edge moves left.
             let proposed = liveStartWidth + (side == .left ? dx : -dx)
-            if proposed < Self.hideThreshold {
-                // Hide outright and come back at the width the drag began at.
-                handle.endDrag()
-                model.width = liveStartWidth
-                model.presentation = .hidden
+            if model.drawer.isOpen {
+                drawer.handleResizeDrag(proposed: proposed)
+            } else if proposed < Self.hideThreshold {
+                handle.endDrag(); model.width = liveStartWidth; model.presentation = .hidden
             } else {
-                model.width = proposed
-                panelWidth.constant = model.width + paneReach
-                targetWidth = model.width
-                widthConstraint.constant = model.width
+                model.width = proposed; panelWidth.constant = model.width + paneReach
+                targetWidth = model.width; widthConstraint.constant = model.width
                 setClipReach(paneReach, collapsed: false, animated: false)
             }
         case .ended:
