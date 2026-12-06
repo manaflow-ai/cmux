@@ -387,12 +387,9 @@ public final class WebUpdater {
         if http?.statusCode == 404 { return nil }
         guard http?.statusCode == 200 else { throw WebUpdateRefusal.transfer("pointer status \(http?.statusCode ?? 0)") }
         let tag = http?.value(forHTTPHeaderField: "ETag")
-        do {
-            return (try WebUpdatePointer.verified(data, keys: keys, channel: channel.rawValue), tag)
-        } catch {
-            if self.channel == channel { etag = tag }
-            throw error
-        }
+        // Never cache an ETag from a refused/unverified response: an attacker could pre-poison
+        // the ETag with a future legitimate ETag and freeze updates via 304 Not Modified.
+        return (try WebUpdatePointer.verified(data, keys: keys, channel: channel.rawValue), tag)
     }
 
     /// Throws unless `pointer` suits this app and is newer than what it serves.
