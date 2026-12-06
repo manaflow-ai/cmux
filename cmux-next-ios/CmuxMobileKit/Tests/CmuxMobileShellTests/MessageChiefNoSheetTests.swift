@@ -29,9 +29,16 @@ import Testing
         _ = ChiefSources.shared.mac.takeCarriedComposer()
     }
 
-    /// The move to the Chief tab, at most 5 s.
+    /// Waits, at most 5 s, for the shell's queued moves to run and the move to the Chief tab. Since #74912 a move
+    /// waits for the next display frame whenever a navigation stack is on screen anywhere in the process
+    /// (`NavigationTransitions.shared`, `afterTransitions`), and another suite of this test process can have one in a
+    /// window (WorkspacesNavBarAfterRouteTests, WorkspaceOverPageTests): a whole-kit run then read the tab before the
+    /// move ran. Alone, with no stack on screen, the moves run at once and this returns at once.
     func settled(_ shell: ShellModel) async {
-        for _ in 0..<100 where shell.tab != .chief { try? await Task.sleep(for: .milliseconds(50)) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while shell.navigator.running || !shell.navigator.queue.isEmpty || shell.tab != .chief, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10)) // test: polls the shell's move queue, which runs on display frames
+        }
     }
 
     @Test func sendMessageAboutAWorkspaceOpensTheChiefWithItsLink() async {
