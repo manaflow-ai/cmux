@@ -27,12 +27,13 @@ final class BrowserReloadMenu: NSObject {
     static func make(reload: @escaping @MainActor () -> Void, hardReload: (@MainActor () -> Void)?, in scope: ThemeScope) -> NSMenu {
         let target = BrowserReloadMenu(reload: reload, hardReload: hardReload)
         let menu = NSMenu()
-        var items = [(Strings.menuReload, "arrow.clockwise", #selector(reloadAction))]
-        if hardReload != nil { items.append((Strings.menuHardReload, "arrow.clockwise.circle", #selector(hardReloadAction))) }
-        for (title, symbol, action) in items {
+        var items = [(Strings.menuReload, "arrow.clockwise", #selector(reloadAction), "browserReload")]
+        if hardReload != nil { items.append((Strings.menuHardReload, "arrow.clockwise.circle", #selector(hardReloadAction), "browserHardReload")) }
+        for (title, symbol, action, id) in items {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             (item.target, item.representedObject) = (target, target)
             item.image = NSImage.menuSymbol(symbol)
+            DesignSettings.shared.actionShortcuts.show(id, on: item) // the action's key as bound now (⌘R, ⇧⌘R)
         }
         return menu.themeRows(in: scope)
     }

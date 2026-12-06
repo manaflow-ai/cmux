@@ -56,6 +56,10 @@ final class TitlebarToolbarBand: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         sidebarToggle.customImage = SidebarToggleIcon.image(named:pointSize:) // its candidate glyphs
+        // Each tooltip ends in its action's key as bound now (`themedToolTipAction`): a rebind shows on the next hover.
+        sidebarToggle.themedToolTipAction = "toggleSidebar"
+        backButton.themedToolTipAction = "focusHistoryBack"
+        forwardButton.themedToolTipAction = "focusHistoryForward"
         TitlebarBandButton.styleTopRow(toggle: sidebarToggle, back: backButton, forward: forwardButton) // one glyph height
         sidebarToggle.target = self
         sidebarToggle.action = #selector(toggle)
@@ -103,14 +107,12 @@ final class TitlebarToolbarBand: NSView {
         forwardButton.isEnabled = forward
     }
 
-    /// Names Back and Forward with their actions' titles and keys.
-    func describeHistory(back: String, forward: String, backShortcut: String? = nil, forwardShortcut: String? = nil) {
+    /// Names Back and Forward with their actions' titles; their tooltips' keys are the actions' (set in init).
+    func describeHistory(back: String, forward: String) {
         backButton.setAccessibilityLabel(back)
         backButton.themedToolTip = back
-        backButton.themedToolTipShortcut = backShortcut
         forwardButton.setAccessibilityLabel(forward)
         forwardButton.themedToolTip = forward
-        forwardButton.themedToolTipShortcut = forwardShortcut
     }
 
     @available(*, unavailable)
@@ -157,23 +159,22 @@ final class TitlebarToolbarBand: NSView {
         for (button, frame) in zip([sidebarToggle, backButton, forwardButton] + appButtons(), slots().frames(presence: presence, height: bounds.height)) { button.frame = frame }
     }
 
-    /// Names the toggle with its action title and bound key.
-    func describeToggle(title: String, shortcut: String?) {
+    /// Names the toggle with its action title; its tooltip's key is `toggleSidebar`'s (set in init).
+    func describeToggle(title: String) {
         sidebarToggle.setAccessibilityLabel(title)
         sidebarToggle.themedToolTip = title
-        sidebarToggle.themedToolTipShortcut = shortcut
     }
 
     private var descriptionObservation: Task<Void, Never>?
 
-    /// Keeps the toggle's title and key current: a rebind (cmux.json,
-    /// Settings) shows at once (R68 follow-up).
-    func followToggleDescription(title: @escaping @MainActor () -> String, shortcut: @escaping @MainActor () -> String?) {
+    /// Keeps the toggle's title current (the app's language); its key follows the binding on its own
+    /// (`themedToolTipAction`, R68 follow-up).
+    func followToggleDescription(title: @escaping @MainActor () -> String) {
         descriptionObservation?.cancel()
         // task-owner: the band (cancelled in deinit); event-driven (Observation)
         descriptionObservation = Task { [weak self] in
-            for await (title, shortcut) in ObservationStream({ (title(), shortcut()) }) {
-                self?.describeToggle(title: title, shortcut: shortcut)
+            for await title in ObservationStream({ title() }) {
+                self?.describeToggle(title: title)
             }
         }
     }

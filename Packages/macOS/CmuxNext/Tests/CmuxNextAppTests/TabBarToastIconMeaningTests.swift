@@ -13,15 +13,17 @@ import Testing
         #expect(strip.newTabButton.themedToolTip == Strings.axNewTab)
         #expect(strip.newTabButton.accessibilityLabel() == Strings.axNewTab)
 
-        // The shortcut is read when the pointer comes onto the +, so a rebinding shows at once.
-        var shortcut = "⌘T"
-        strip.newTabShortcut = { shortcut }
-        strip.newTabButton.isHovered = true
+        // The key is New Tab's binding as it is now (`themedToolTipAction`), read as the tooltip shows: a rebind shows at once.
+        var shortcut: String? = "⌘T"
+        let saved = DesignSettings.shared.actionShortcuts.display
+        defer { DesignSettings.shared.actionShortcuts.display = saved }
+        DesignSettings.shared.actionShortcuts.display = { $0 == "newTab.default" ? shortcut : nil }
+        strip.newTabAction = "newTab.default"
         #expect(strip.newTabButton.themedToolTipShortcut == "⌘T")
-        strip.newTabButton.isHovered = false
         shortcut = "⌃⌘T"
-        strip.newTabButton.isHovered = true
         #expect(strip.newTabButton.themedToolTipShortcut == "⌃⌘T")
+        shortcut = nil
+        #expect(strip.newTabButton.themedToolTipShortcut == nil, "a cleared key shows none")
         #expect(strip.newTabButton.themedToolTip == Strings.axNewTab)
     }
 
@@ -29,10 +31,7 @@ import Testing
     @Test func aStripCanDropThePlusTooltip() {
         let strip = TabStripView(model: TabStripModel())
         strip.newTabToolTip = nil
-        strip.newTabShortcut = { "⌘T" }
-        strip.newTabButton.isHovered = true
         #expect(strip.newTabButton.themedToolTip == nil)
-        #expect(strip.newTabButton.themedToolTipShortcut == nil)
     }
 
     /// An Undo toast is shown with its key (the host draws ⌘Z on its button); a Reopen (not an

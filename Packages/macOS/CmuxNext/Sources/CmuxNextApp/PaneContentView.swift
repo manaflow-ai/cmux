@@ -66,7 +66,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
 
     init(stripModel: TabStripModel, reveal: LaunchReveal = .shared) {
         stripView = TabStripView(model: stripModel)
-        launchReveal = reveal
+        (launchReveal, stripView.newTabAction) = (reveal, StripNewTab.action.rawValue) // the +'s tooltip ends in New Tab's key
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         barPosition = DesignSettings.shared.tabBarPosition
         barOrder = DesignSettings.shared.tabBarOrder

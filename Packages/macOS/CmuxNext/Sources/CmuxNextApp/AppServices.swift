@@ -740,8 +740,7 @@ final class AppServices {
         _ = emptyWorkspaces  // built here, as before
         cache.sessionDelegate = terminalDelegate
         cache.pageRequests.services = self
-        _ = keyRouter  // built here, as before
-        keyRouter.services = self
+        keyRouter.services = self  // built here, as before
         keyRouter.whichKey = WhichKeyController()
         cache.keyRouter = keyRouter
         cache.onPageFocusRequest = { [weak self] key in self?.returnFocusToPage(key) }
@@ -767,6 +766,7 @@ final class AppServices {
         cache.makeExtensionMenuHandler = { [weak self] key in self.map { ExtensionMenuRouter(services: $0, tabKey: key) } }
         cache.onDevToolsChange = { [weak self] key, state, focused in self?.devToolsDidChange(key, state: state, focused: focused) }
         registry.menuKeyEquivalentGate = { [weak self] id in self?.keyRouter.allowsMenuKeyEquivalent(id) ?? true }
+        DesignSettings.shared.actionShortcuts.install(display: { [weak registry] in registry?.shortcutDisplay(for: ActionID(rawValue: $0)) }, menuRow: { [weak registry] in registry?.showShortcut(of: ActionID(rawValue: $0), on: $1) })
         let inputDispatch = inputDispatch
         (NSApp as? CmuxApplication)?.inputDispatch = inputDispatch
         registry.dispatchingInputEvent = { inputDispatch.event }
