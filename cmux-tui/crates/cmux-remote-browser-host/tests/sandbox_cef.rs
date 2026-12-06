@@ -11,10 +11,18 @@
 //! - the renderer and GPU processes carry `--seatbelt-client` and no
 //!   sandbox-weakening switch, and the kernel reports them sandboxed
 //!   (`sandbox_check`), while the browser process itself is not.
+//!
+//! Both layouts the host ships in: a standalone app with its own CEF copy,
+//! whose helpers are copies of the host binary (rb_shim_run), and the DEV
+//! app's embed, whose helpers run the small cmux-rb-host-helper
+//! (rb_host_helper_main.mm) and whose framework is a symlink to the outer
+//! app's (embed-remote-browser-host.sh). A helper enters the sandbox before
+//! it loads the framework, so the symlinked one must load from inside it.
 #![cfg(target_os = "macos")]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -135,18 +143,104 @@ fn process_type(args: &str) -> Option<&str> {
     args.split_whitespace().find_map(|a| a.strip_prefix("--type="))
 }
 
-#[test]
-fn the_hosts_renderer_and_gpu_run_sandboxed_and_pages_still_load_and_paint() {
-    let dir = std::env::temp_dir().join(format!("rb-sandbox-{}", std::process::id()));
+fn fresh_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rb-sandbox-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let host = bundle(&dir);
+    dir
+}
 
+#[test]
+fn the_standalone_hosts_helpers_run_sandboxed_and_pages_still_load_and_paint() {
+    let dir = fresh_dir("standalone");
+    let host = bundle(&dir);
+    check_sandboxed_host(&host, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_embedded_hosts_small_helper_runs_sandboxed_through_the_shared_framework() {
+    let dir = fresh_dir("embedded");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    // The small helper as the app build makes it (build-cef-shim.sh from the
+    // dist root, cached by its inputs under the CEF cache root the fleet
+    // shares).
+    let cef = PathBuf::from(std::env::var("CEF_PATH").expect("CEF_PATH (the fleet build sets it)"));
+    // affected-reads: scripts/cmux-next/build-cef-shim.sh scripts/cmux-next/cef-cache-root.sh
+    let root = Command::new("/bin/bash")
+        .arg(repo.join("scripts/cmux-next/cef-cache-root.sh"))
+        .output()
+        .expect("cef-cache-root.sh");
+    let cache = PathBuf::from(String::from_utf8_lossy(&root.stdout).trim()).join("shim");
+    let built = Command::new("/bin/bash")
+        .arg(repo.join("scripts/cmux-next/build-cef-shim.sh"))
+        .arg(&cef)
+        .arg(&cache)
+        .output()
+        .expect("build-cef-shim.sh");
+    assert!(
+        built.status.success(),
+        "build-cef-shim.sh failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let shim = String::from_utf8_lossy(&built.stdout).lines().last().unwrap_or("").to_string();
+    let helper = Path::new(&shim).join("cmux-rb-host-helper");
+    assert!(helper.is_file(), "no cmux-rb-host-helper in {shim}");
+
+    // A re-signed framework copy (bundle() makes one), moved to the outer
+    // app; the host app links it as embed-remote-browser-host.sh does.
+    let standalone = bundle(&dir);
+    let fw = "Chromium Embedded Framework.framework";
+    let standalone_fw = standalone.parent().unwrap().parent().unwrap().join("Frameworks").join(fw);
+    let outer = dir.join("Outer.app");
+    // affected-reads: scripts/cmux-next/remote-browser-host-layout.sh
+    let script = r#"set -euo pipefail
+source "$1/scripts/cmux-next/remote-browser-host-layout.sh"
+outer="$2" bin="$3" helper="$4" fw_src="$5" fw="Chromium Embedded Framework.framework"
+mkdir -p "$outer/Contents/Frameworks" "$outer/Contents/Helpers"
+mv "$fw_src" "$outer/Contents/Frameworks/$fw"
+host="$outer/Contents/Helpers/$RBH_NAME.app"
+rbh_write_bundle "$bin" "$host" "$helper"
+ln -s "../../../../Frameworks/$fw" "$host/Contents/Frameworks/$fw"
+rbh_sign "$host" - 2>/dev/null
+"#;
+    let laid = Command::new("/bin/bash")
+        .args(["-c", script, "layout"])
+        .arg(&repo)
+        .arg(&outer)
+        .arg(env!("CARGO_BIN_EXE_cmux-remote-browser-host"))
+        .arg(&helper)
+        .arg(&standalone_fw)
+        .output()
+        .expect("embed layout");
+    assert!(laid.status.success(), "embed layout: {}", String::from_utf8_lossy(&laid.stderr));
+    let host = outer.join(
+        "Contents/Helpers/cmux-remote-browser-host.app/Contents/MacOS/cmux-remote-browser-host",
+    );
+    let procs = check_sandboxed_host(&host, &dir);
+    // The renderer ran the small helper, not a copy of the host.
+    let name = "cmux-remote-browser-host Helper (Renderer)";
+    let renderer = procs.iter().find(|(_, a)| process_type(a) == Some("renderer")).unwrap();
+    assert!(renderer.1.contains(name), "the renderer is not the embedded helper: {}", renderer.1);
+    let ran = std::fs::read(
+        outer.join(format!("Contents/Helpers/cmux-remote-browser-host.app/Contents/Frameworks/{name}.app/Contents/MacOS/{name}")),
+    )
+    .unwrap();
+    // Signing rewrites the helper's bytes; the host's own class is the tell.
+    let has = |bytes: &[u8]| bytes.windows(17).any(|w| w == b"RbShimApplication");
+    assert!(has(&std::fs::read(env!("CARGO_BIN_EXE_cmux-remote-browser-host")).unwrap()));
+    assert!(!has(&ran), "{name} is a copy of the host binary, not cmux-rb-host-helper");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Serves a page from `host`, checks it loads, runs and paints, and that its
+/// renderer and GPU processes are sandboxed. Returns the process tree.
+fn check_sandboxed_host(host: &Path, dir: &Path) -> Vec<(u32, String)> {
     let seen: Seen = Arc::default();
     let port = serve_pages(seen.clone());
     let url = format!("http://127.0.0.1:{port}/page");
     let secret = "rb-sandbox-test-secret-0123456789abcdef";
-    let mut child = Command::new(&host)
+    let mut child = Command::new(host)
         .args(["--serve", "--lifeline", "--listen", "127.0.0.1:0", "--url", &url])
         .env("CMUX_RB_CACHE_DIR", dir.join("cache"))
         .stdin(Stdio::piped())
@@ -233,5 +327,5 @@ fn the_hosts_renderer_and_gpu_run_sandboxed_and_pages_still_load_and_paint() {
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         panic!("the host did not quit at the lifeline's end");
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    procs
 }
