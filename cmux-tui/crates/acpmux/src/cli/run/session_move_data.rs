@@ -223,7 +223,163 @@ async fn validate(ssh: Option<&str>, top: &str, roots: &[String]) -> Result<()> 
     Ok(())
 }
 
-fn endpoint(ssh: Option<&str>, path: &str, sender: bool) -> Result<Child> {
+// Keep the group leader unreaped until the borrowed wait completes. On cancellation,
+// Child::id() is still Some and pins this group ID; never signal a cached/recycled PID.
+struct Endpoint {
+    child: Child,
+    _bridge: Option<LocalBridge>,
+}
+
+impl Endpoint {
+    fn spawn(mut cmd: Command, bridge: Option<LocalBridge>) -> Result<Self> {
+        #[cfg(unix)]
+        cmd.process_group(0);
+        cmd.kill_on_drop(true);
+        // bounded: copy's deadline/cancellation drops this owner and kills the group.
+        let child = cmd.spawn().context("starting the lane-data rsync endpoint")?;
+        Ok(Self { child, _bridge: bridge })
+    }
+}
+
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.child.id().and_then(|id| i32::try_from(id).ok()) {
+            // SAFETY: this child started its own group and has not been reaped. Its
+            // ID therefore cannot identify another caller's process group.
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
+        }
+        // Child's kill_on_drop is the non-Unix fallback and reaps the direct child.
+    }
+}
+
+// Cancellation can bypass the shell's EXIT trap. Pin this local bridge with directory
+// descriptors; remove only its two FIFO entries and its now-empty original directory.
+// Remote bridges live under the move-owned stage, reclaimed by Data::cleanup on error.
+struct LocalBridge {
+    #[cfg(unix)]
+    parent: std::fs::File,
+    #[cfg(unix)]
+    directory: std::fs::File,
+    #[cfg(unix)]
+    name: std::ffi::CString,
+}
+
+impl LocalBridge {
+    fn create(path: &Path) -> Result<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::{AsRawFd as _, FromRawFd as _};
+            use std::os::unix::{ffi::OsStrExt as _, fs::OpenOptionsExt as _};
+            let name = std::ffi::CString::new(
+                path.file_name().context("lane-data bridge has no name")?.as_bytes(),
+            )?;
+            let parent = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(path.parent().context("lane-data bridge has no parent")?)?;
+            // SAFETY: parent is an open directory and name is one NUL-terminated component.
+            if unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            // SAFETY: the newly created private directory is opened without following links.
+            let fd = unsafe {
+                libc::openat(
+                    parent.as_raw_fd(),
+                    name.as_ptr(),
+                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            };
+            if fd < 0 {
+                let error = std::io::Error::last_os_error();
+                // SAFETY: remove only the empty directory this call just created.
+                unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) };
+                return Err(error.into());
+            }
+            // SAFETY: openat returned this owned, valid descriptor.
+            let directory = unsafe { std::fs::File::from_raw_fd(fd) };
+            Ok(Self { parent, directory, name })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = path;
+            bail!("local lane-data bridges require a Unix host")
+        }
+    }
+}
+
+impl Drop for LocalBridge {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd as _;
+            use std::os::unix::fs::MetadataExt as _;
+            for name in [c"from-source", c"to-source"] {
+                let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+                // SAFETY: output points to a stat and lookup is relative to our pinned directory.
+                let rc = unsafe {
+                    libc::fstatat(
+                        self.directory.as_raw_fd(),
+                        name.as_ptr(),
+                        stat.as_mut_ptr(),
+                        libc::AT_SYMLINK_NOFOLLOW,
+                    )
+                };
+                if rc == 0 {
+                    // SAFETY: successful fstatat initialized stat.
+                    let stat = unsafe { stat.assume_init() };
+                    if stat.st_mode & libc::S_IFMT == libc::S_IFIFO {
+                        // SAFETY: unlink exactly this FIFO, never follow a symlink or recurse.
+                        unsafe { libc::unlinkat(self.directory.as_raw_fd(), name.as_ptr(), 0) };
+                    }
+                }
+            }
+            let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+            // SAFETY: compare the parent's entry without following links to our open directory.
+            let rc = unsafe {
+                libc::fstatat(
+                    self.parent.as_raw_fd(),
+                    self.name.as_ptr(),
+                    stat.as_mut_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            };
+            if rc == 0
+                && let Ok(owned) = self.directory.metadata()
+            {
+                // SAFETY: successful fstatat initialized stat.
+                let stat = unsafe { stat.assume_init() };
+                if stat.st_dev as u64 == owned.dev() && stat.st_ino as u64 == owned.ino() {
+                    // SAFETY: remove the original directory only if empty; no recursive cleanup.
+                    unsafe {
+                        libc::unlinkat(
+                            self.parent.as_raw_fd(),
+                            self.name.as_ptr(),
+                            libc::AT_REMOVEDIR,
+                        )
+                    };
+                }
+            }
+        }
+    }
+}
+
+fn endpoint(ssh: Option<&str>, path: &str, sender: bool) -> Result<Endpoint> {
+    let bridge = if sender {
+        None
+    } else {
+        Some(
+            Path::new(path)
+                .parent()
+                .context("lane-data target has no parent directory")?
+                .join(format!(".acpmux-rsync-{}", uuid::Uuid::now_v7())),
+        )
+    };
+    let local_bridge = if ssh.is_none_or(str::is_empty) {
+        bridge.as_deref().map(LocalBridge::create).transpose()?
+    } else {
+        None
+    };
     // One real receiver client and one sender server. The remote-shell child forwards
     // protocol bytes over SSH stdio through private pipes; it needs no peer connectivity.
     // Protocol 29 also supports the rsync bundled with older macOS installations.
@@ -233,11 +389,14 @@ fn endpoint(ssh: Option<&str>, path: &str, sender: bool) -> Result<Child> {
         // rsync owns its remote-shell child's descriptors, so a relay cannot rely on
         // arbitrary inherited fd numbers surviving that exec. Private named pipes
         // connect the remote shell to SSH stdio without descriptor inheritance.
-        let relay = r#"sh -c 'cat < "$1/from-source" & pump=$!; cat > "$1/to-source"; rc=$?; kill "$pump" 2>/dev/null || :; wait "$pump" 2>/dev/null || :; exit "$rc"' sh"#;
+        let bridge_path = bridge.as_deref().context("lane-data receiver bridge is absent")?;
+        let relay = r#"sh -c 'cat < "$ACPMUX_MOVE_RSYNC_BRIDGE/from-source" & pump=$!; cat > "$ACPMUX_MOVE_RSYNC_BRIDGE/to-source"; rc=$?; kill "$pump" 2>/dev/null || :; wait "$pump" 2>/dev/null || :; exit "$rc"' sh"#;
         format!(
             r#"set -eu
 umask 077
-bridge=$(mktemp -d /tmp/acpmux-rsync.XXXXXXXX)
+bridge={bridge}
+{create_bridge}
+export ACPMUX_MOVE_RSYNC_BRIDGE="$bridge"
 left=; right=
 cleanup() {{
   trap - EXIT HUP INT TERM
@@ -255,26 +414,30 @@ exec 5<&0 6>&1
 cat <&5 > "$bridge/from-source" & left=$!
 cat < "$bridge/to-source" >&6 & right=$!
 exec 5<&- 6>&-
-rsync --protocol=29 -rlptc --delete --blocking-io -e {relay}" $bridge" -- relay:/ {path}/ >/dev/null
+rsync --protocol=29 -rlptc --delete --blocking-io -e {relay} -- relay:/ {path}/ >/dev/null
 "#,
             relay = quote(relay),
             path = quote(path),
+            bridge = quote(bridge_path.to_str().context("lane-data bridge is not UTF-8")?),
+            create_bridge = if local_bridge.is_some() { ":" } else { "mkdir -- \"$bridge\"" },
         )
     };
     let mut cmd = command(ssh, &script)?;
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
-    cmd.spawn().context("starting the lane-data rsync endpoint")
+    Endpoint::spawn(cmd, local_bridge)
 }
 
 async fn copy(source: Option<&str>, target: &str, from: &str, to: &str) -> Result<u64> {
     let mut sender = endpoint(source, from, true)?;
     let mut receiver = endpoint(Some(target), to, false)?;
-    let mut send_out = sender.stdout.take().ok_or_else(|| anyhow!("rsync sender has no stdout"))?;
-    let mut send_in = sender.stdin.take().ok_or_else(|| anyhow!("rsync sender has no stdin"))?;
+    let mut send_out =
+        sender.child.stdout.take().ok_or_else(|| anyhow!("rsync sender has no stdout"))?;
+    let mut send_in =
+        sender.child.stdin.take().ok_or_else(|| anyhow!("rsync sender has no stdin"))?;
     let mut recv_out =
-        receiver.stdout.take().ok_or_else(|| anyhow!("rsync receiver has no stdout"))?;
+        receiver.child.stdout.take().ok_or_else(|| anyhow!("rsync receiver has no stdout"))?;
     let mut recv_in =
-        receiver.stdin.take().ok_or_else(|| anyhow!("rsync receiver has no stdin"))?;
+        receiver.child.stdin.take().ok_or_else(|| anyhow!("rsync receiver has no stdin"))?;
     let work = async {
         let to_receiver = async move {
             let n = tokio::io::copy(&mut send_out, &mut recv_in).await?;
@@ -291,14 +454,14 @@ async fn copy(source: Option<&str>, target: &str, from: &str, to: &str) -> Resul
         // A failed endpoint must end the relay immediately, rather than wait for
         // protocol EOF from a peer which can no longer complete its handshake.
         let left = async {
-            let status = sender.wait().await?;
+            let status = sender.child.wait().await?;
             if !status.success() {
                 bail!("lane-data rsync sender failed ({status})");
             }
             Ok::<_, anyhow::Error>(())
         };
         let right = async {
-            let status = receiver.wait().await?;
+            let status = receiver.child.wait().await?;
             if !status.success() {
                 bail!("lane-data rsync receiver failed ({status})");
             }
@@ -490,3 +653,117 @@ impl Data {
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "session_move_data_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_cli, unix))]
+mod endpoint_lifecycle_tests {
+    use super::*;
+    use tokio::io::AsyncReadExt as _;
+
+    async fn blocked_endpoint(
+        parent: &Path,
+    ) -> (Endpoint, tokio::process::ChildStdout, std::path::PathBuf) {
+        let path = parent.join(format!(".acpmux-rsync-{}", uuid::Uuid::now_v7()));
+        let bridge = LocalBridge::create(&path).unwrap();
+        // The background child holds stdout while blocked opening the FIFO. EOF
+        // after cancellation therefore proves the entire owned group was ended.
+        let script = format!(
+            "mkfifo {p}/from-source {p}/to-source; cat < {p}/from-source & printf ready; wait",
+            p = quote(path.to_str().unwrap())
+        );
+        let mut cmd = command(None, &script).unwrap();
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        let mut endpoint = Endpoint::spawn(cmd, Some(bridge)).unwrap();
+        let mut stdout = endpoint.child.stdout.take().unwrap();
+        let mut ready = [0; 5];
+        tokio::time::timeout(Duration::from_secs(2), stdout.read_exact(&mut ready))
+            .await
+            .expect("fixture starts within its bound")
+            .unwrap();
+        assert_eq!(&ready, b"ready");
+        (endpoint, stdout, path)
+    }
+
+    async fn assert_ended(mut stdout: tokio::process::ChildStdout, bridge: &Path) {
+        let mut remaining = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), stdout.read_to_end(&mut remaining))
+            .await
+            .expect("no descendant may retain the endpoint pipe")
+            .unwrap();
+        assert!(!bridge.exists(), "owned bridge must be reclaimed after cancellation");
+    }
+
+    #[tokio::test]
+    async fn cancellation_kills_owned_fifo_waiters_and_reclaims_the_bridge() {
+        let parent = tempfile::tempdir().unwrap();
+        let (endpoint, stdout, bridge) = blocked_endpoint(parent.path()).await;
+        let result = tokio::time::timeout(Duration::from_millis(10), async move {
+            let _endpoint = endpoint;
+            std::future::pending::<()>().await;
+        })
+        .await;
+        assert!(result.is_err());
+        assert_ended(stdout, &bridge).await;
+    }
+
+    #[tokio::test]
+    async fn receiver_spawn_failure_also_ends_the_already_started_sender() {
+        let parent = tempfile::tempdir().unwrap();
+        let (sender, stdout, bridge) = blocked_endpoint(parent.path()).await;
+        let result = (|| {
+            let _sender = sender;
+            Endpoint::spawn(Command::new(parent.path().join("absent-executable")), None)
+        })();
+        assert!(result.is_err());
+        assert_ended(stdout, &bridge).await;
+    }
+
+    #[tokio::test]
+    async fn a_reaped_endpoint_has_no_group_id_to_signal_on_drop() {
+        let cmd = command(None, "exit 0").unwrap();
+        let mut endpoint = Endpoint::spawn(cmd, None).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), endpoint.child.wait())
+                .await
+                .expect("fixture exit is bounded")
+                .unwrap()
+                .success()
+        );
+        assert!(endpoint.child.id().is_none());
+        drop(endpoint);
+    }
+
+    #[test]
+    fn bridge_cleanup_preserves_unexpected_files_and_symlink_targets() {
+        use std::os::unix::fs::symlink;
+        let parent = tempfile::tempdir().unwrap();
+        let outside = parent.path().join("outside");
+        std::fs::write(&outside, b"keep outside").unwrap();
+        let path = parent.path().join("bridge");
+        let bridge = LocalBridge::create(&path).unwrap();
+        std::fs::write(path.join("from-source"), b"unexpected file").unwrap();
+        symlink(&outside, path.join("to-source")).unwrap();
+        drop(bridge);
+        assert_eq!(std::fs::read(path.join("from-source")).unwrap(), b"unexpected file");
+        assert!(path.join("to-source").symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(outside).unwrap(), b"keep outside");
+    }
+    #[tokio::test]
+    async fn copy_accepts_source_and_bridge_paths_with_spaces_and_apostrophes() {
+        let source = tempfile::Builder::new().prefix("source with ' quote ").tempdir().unwrap();
+        let target = tempfile::Builder::new().prefix("target with ' quote ").tempdir().unwrap();
+        let from = std::fs::canonicalize(source.path()).unwrap();
+        let parent = std::fs::canonicalize(target.path()).unwrap();
+        let to = parent.join("destination with ' quote");
+        std::fs::create_dir(&to).unwrap();
+        std::fs::write(from.join("payload"), b"quoted paths").unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            copy(None, "", from.to_str().unwrap(), to.to_str().unwrap()),
+        )
+        .await
+        .expect("quoted-path fixture is bounded")
+        .unwrap();
+        assert_eq!(std::fs::read(to.join("payload")).unwrap(), b"quoted paths");
+        assert_eq!(std::fs::read_dir(parent).unwrap().count(), 1, "bridge was reclaimed");
+    }
+}
