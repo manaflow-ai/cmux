@@ -397,7 +397,7 @@ extension CloudStartChat {
             openSignInPage: { [weak services] url in services?.windows.active?.focusedPane == nil ? nil : services?.linkOpener.openSignInPage(url, beside: nil) })
         connector.onConnections = { [weak services] in services?.cloud.setup.connectionsChanged() }; connector.onSignInFailed = { [weak services] family, code in services?.cloud.setup.signInFailed(code, family: family) }
         services.cloud.setup.connectInPlace = { action in await connector.connectInPlace(action.rawValue) }
-        services.cloud.defaultMachineShape = { [weak services] in services?.settings.flatMap { CloudNewWorkspaceSetting().defaultMachineShape(in: $0.snapshot.root) } }
+        services.cloud.defaultMachineShape = { [weak services] in services?.settings.flatMap { CloudNewWorkspaceSetting().defaultMachineShape(in: $0.snapshot.root) } }; services.cloud.cloudTeam.follow(read: { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().activeTeam(in: $0.snapshot.root) } }, write: { [weak services] team in guard let settings = services?.settings else { return }; Task { try? await settings.setSetting(at: CloudNewWorkspaceSetting.activeTeamPath, to: .string(team), by: .user) } }) // task-owner: one settings write per team switch; nothing waits on it, and a failed write leaves the last choice
         services.cloud.signedIn = { [weak services] in if let services { warmSpare(services) } } // a sign-in in front, as an activation signed in: an activation before the sign-in (signed out) warmed nothing
     }
 
