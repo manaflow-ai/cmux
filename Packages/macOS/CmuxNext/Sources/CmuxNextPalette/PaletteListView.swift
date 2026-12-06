@@ -246,9 +246,16 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         return item.id
     }
 
-    private func activate(row: Int) {
-        guard rows.indices.contains(row), case .item(let item) = rows[row], item.item.isEnabled else { return }
-        onActivate?(item.id)
+    @discardableResult
+    private func activate(row: Int) -> Bool {
+        guard rows.indices.contains(row), case .item(let item) = rows[row], item.item.isEnabled,
+              let onActivate else { return false }
+        onActivate(item.id)
+        return true
+    }
+
+    func activate(cell: PaletteRowCell) -> Bool {
+        activate(row: table.row(for: cell))
     }
 
     // MARK: NSTableViewDataSource / Delegate
@@ -286,6 +293,7 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
             tableView.makeView(withIdentifier: PaletteRowCell.identifier, owner: nil) as? PaletteRowCell
                 ?? PaletteRowCell(frame: .zero)
         }
+        (cell as? PaletteRowCell)?.paletteList = self
         _ = fill(cell, row: row)
         return cell
     }

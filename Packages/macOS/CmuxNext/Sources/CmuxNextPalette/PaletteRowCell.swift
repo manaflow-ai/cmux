@@ -219,6 +219,7 @@ final class PaletteTableRowView: NSTableRowView {
 final class PaletteRowCell: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("palette.row")
 
+    weak var paletteList: PaletteListView?
     private let icon = NSImageView()
     let swatch = PaletteSwatchView()
     private let title = PaletteText.label(Typography.body, tone: nil)
@@ -245,6 +246,8 @@ final class PaletteRowCell: NSTableCellView {
         accessory.alignment = .right
         subtitle.lineBreakMode = .byTruncatingMiddle
         [icon, swatch, title, subtitle, accessory, toggleBadge, keycaps].forEach(addSubview)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
     }
 
     @available(*, unavailable)
@@ -291,9 +294,14 @@ final class PaletteRowCell: NSTableCellView {
         toggleBadge.isHidden = item.toggleState == nil || !toggleStyle.drawsBadge
         alphaValue = item.isEnabled ? 1 : 0.45
         setAccessibilityLabel(item.title)
+        setAccessibilityEnabled(item.isEnabled)
         // VoiceOver reads the state with the title in every style ("Toggle Left Sidebar, On").
         setAccessibilityValue(item.toggleState.map { $0 ? PaletteStrings.on : PaletteStrings.off })
         needsLayout = true
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        paletteList?.activate(cell: self) ?? false
     }
 
     func setSelected(_ selected: Bool) {
