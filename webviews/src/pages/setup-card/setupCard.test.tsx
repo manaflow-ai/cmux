@@ -109,6 +109,30 @@ describe("the Set Up cmux page", () => {
       [SETUP_OPS.run, { action: { kind: "declineClassic" } }],
     ]);
   });
+  test("a Classic user's first run before cmux read classic's files: the row asks the consent, Import answers it", async () => {
+    const classic = { workspaces: null, app: "cmux", savedAt: 0 };
+    const { client } = host({ ...fresh, classic });
+    const store = new SetupCardStore(client);
+    await store.start();
+    const words = text(renderToStaticMarkup(<SetupCardPage store={store} />));
+    for (const phrase of [
+      "Set Up cmux",
+      "cmux Classic",
+      "Import your settings, shortcuts, palette history, terminal configuration and saved workspaces.",
+      "Opening saved workspaces can reconnect SSH hosts, load pages and resume agent chats.",
+      "cmux account",
+      "Command line",
+    ])
+      expect(words).toContain(phrase);
+    expect(words).not.toContain("Import from classic cmux?");
+    expect(words).not.toMatch(/\d workspaces from/);
+
+    const page = await mounted({ ...fresh, classic });
+    await act(async () => page.button("Import").click());
+    expect(page.calls.filter(([op]) => op === SETUP_OPS.run)).toEqual([
+      [SETUP_OPS.run, { action: { kind: "importClassic" } }],
+    ]);
+  });
   test("draws nothing before the host answers, then follows its stream", async () => {
     const { client, push } = host(fresh);
     const store = new SetupCardStore(client);
