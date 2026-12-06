@@ -78,6 +78,11 @@ struct WorkspacesListModel: Equatable {
     var pageWindow: Range<Int>?
     var hasMore = false
     var pageBreaks: [String] = []
+    /// The rows of workspaces before the pages shown, in them and after them (all 0 with no
+    /// pages): where the pages are in the whole list (`WorkspacesKnobGeometry`).
+    var rowsBefore = 0
+    var rowsHeld = 0
+    var rowsAfter = 0
 
     static func == (a: Self, b: Self) -> Bool { a.sections == b.sections && a.items == b.items }
 
@@ -106,6 +111,9 @@ struct WorkspacesCollectionActions {
     /// Show these pages of workspaces (`WorkspacesListPages`): the next one near the list's end,
     /// the one before near its start, without the ones far from the screen.
     var page: ((Range<Int>) -> Void)? = nil
+    /// The page that holds a row of the whole list, counted over the rows that draw (the scroll
+    /// indicator dragged to a place outside the pages shown).
+    var pageOfRow: ((Int) -> Int)? = nil
     /// Whether the list moves too fast to read (the store's): the list says so as it scrolls, and
     /// holds a change of structure while it does (`holdsForFastScroll`).
     var motion: ListMotion? = nil
@@ -183,6 +191,26 @@ final class WorkspacesCollectionView: UICollectionView {
     var accessibilityRefresh: (() -> Bool)?
     /// After each layout pass (the live structure's settle: `WorkspacesListController.settleShownCells`).
     var didLayout: (() -> Void)?
+    /// Shows the list's own scroll indicator for a moment; false when the system's is in use.
+    var flashOwnIndicator: (() -> Bool)?
+
+    /// The list's own scroll indicator while it takes a finger (`WorkspacesScrollKnob`).
+    weak var ownIndicator: UIView?
+
+    override func flashScrollIndicators() {
+        if flashOwnIndicator?() == true { return }
+        super.flashScrollIndicators()
+    }
+
+    /// A touch on the list's own indicator is the indicator's. Hit testing goes by the order the
+    /// subviews were added in, and the cells come after it, so the list would give it to a cell.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if let ownIndicator, !ownIndicator.isHidden, ownIndicator.isUserInteractionEnabled, ownIndicator.frame.contains(point),
+           self.point(inside: point, with: event) {
+            return ownIndicator
+        }
+        return super.hitTest(point, with: event)
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -410,6 +438,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     private let control: WorkspacesListControl
     private var layout: WorkspacesListLayout?
+    /// The list's scroll indicator, drawn by the app (`WorkspacesScrollKnob`).
+    let knob = WorkspacesScrollKnob()
     /// Tests: the live structure switch, whatever the defaults say.
     var liveStructureOverride: Bool?
     var liveCompensation: LiveCompensation = .screenSpace
@@ -526,6 +556,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             guard let self else { return }
             // After every pass: the content's length is the layout's then (an apply, a row sized).
             self.askForPages()
+            self.knob.place()
             guard self.isLiveStructure, self.liveCompensation == .screenSpace else { return }
             self.settleShownCells(inLayout: true)
         }
@@ -543,9 +574,16 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 : collectionView.dequeueConfiguredReusableCell(using: otherCell, for: indexPath, item: id)
         }
         collectionView = view
+        knob.attach(to: view)
+        view.ownIndicator = knob.touchView
+        knob.grabbed = { [weak self] in self?.actions?.scrollBegan?() }
+        knob.pageOfRow = { [weak self] row in self?.actions?.pageOfRow?(row) ?? row / WorkspacesListPages.size }
+        knob.ask = { [weak self] pages in self?.showPages(pages) }
+        view.flashOwnIndicator = { [weak self] in self?.knob.flash() ?? false }
         #if DEBUG
         ListApplyProbe.shared.shownRows["workspaces"] = { [weak self] in self?.shownRowsForProbe() ?? [] }
         ListApplyProbe.shared.listView["workspaces"] = { [weak view] in view }
+        ListApplyProbe.shared.seek["workspaces"] = { [weak self] place in self?.knob.seek(place) }
         #endif
         return view
     }
@@ -652,6 +690,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func update(model: WorkspacesListModel, actions: WorkspacesCollectionActions, animated: Bool, membershipKey: Int) {
         self.actions = actions
+        knob.refreshMode()
         configureRefresh(actions.refresh != nil)
         // Rows coming or going animate; a live reorder or a content change does not.
         if let previous = self.membershipKey, previous != membershipKey { pendingAnimated = true }
@@ -708,6 +747,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             applyingRows = false
             askForPages()
         }
+        // (Before the ask above.) A place the scroll indicator was dragged to shows once its pages are in.
+        defer { knob.applied() }
         // Other pages (`askForPages`): the rows on screen stay where they are, with no animation,
         // as rows leave or come far above and below them.
         let pagesMoved = pageWindow != next.pageWindow
@@ -722,6 +763,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         pageWindow = next.pageWindow
         hasMore = next.hasMore
         pageBreaks = next.pageBreaks
+        knob.pageWindow = next.pageWindow
+        knob.rows = (next.rowsBefore, next.rowsHeld, next.rowsAfter)
         let changedItems = pendingItems
         let movedItems = pendingMoves
         lastMovedCount = movedItems.count
@@ -813,7 +856,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             unanimatedAboveReaderCount += 1
         }
         // Other pages: where the rows on screen were, to check after the apply that they stayed.
-        let pageAnchor = pagesMoved && !topAfterPages ? readingAnchor() : nil
+        // (Not for pages the scroll indicator was dragged to: the list goes to other rows there.)
+        let pageAnchor = pagesMoved && !topAfterPages && !knob.isSeeking ? readingAnchor() : nil
         pagesChanging = pagesMoved
         applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil, animated: animated, live: live)
         pagesChanging = false
@@ -1728,6 +1772,19 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
     }
 
+    /// The scroll indicator was dragged to a place outside the pages held (`WorkspacesScrollKnob.seek`):
+    /// the pages there, asked for once (the list's own asks wait for the model that brings them).
+    private func showPages(_ pages: Range<Int>) {
+        guard let page = actions?.page else { return }
+        pagesAskedAt = pageWindow
+        // Inside an apply (a place whose pages came, and the finger had moved on): on the next
+        // turn, as the list's own asks go, since the ask changes the owner's state.
+        guard applyingRows else { return page(pages) }
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated { self?.actions?.page?(pages) }
+        }
+    }
+
     /// At the top of the list (nothing scrolled under the bars) and on screen. The top of a window
     /// of pages that starts further down is not the list's: earlier rows come above it.
     private func isAtRestAtTop() -> Bool {
@@ -1943,6 +2000,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         coast = nil
+        knob.listDragged()
         actions?.scrollBegan?()
     }
 
@@ -1951,6 +2009,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         noteStep(scrollView)
         pullToRefresh?.scrolled()
         sweepLeavingCopies(now: lastScrolled)
+        knob.scrolled(byFinger: fingerMoves(scrollView))
     }
 
     /// The list is moving under the person: a finger on it, or coasting. An offset change the
@@ -2064,6 +2123,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         coast = nil
+        knob.rested()
         applyDeferredOrder(ended: true)
     }
 
@@ -2082,11 +2142,13 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate {
             coast = nil
+            knob.rested()
             applyDeferredOrder(ended: true)
         }
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        knob.rested()
         applyDeferredOrder(ended: true)
     }
 
@@ -2114,6 +2176,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                         point: CGPoint) -> UIContextMenuConfiguration? {
+        // A finger on the list's own indicator is the indicator's, one that caught the list's coast
+        // there too (`WorkspacesScrollKnob.pressed`): the row under it opens no menu.
+        if knob.takes(point) { return nil }
         guard indexPaths.count == 1, let (id, item) = item(at: indexPaths[0]) else { return nil }
         switch item {
         case .row, .group: break
