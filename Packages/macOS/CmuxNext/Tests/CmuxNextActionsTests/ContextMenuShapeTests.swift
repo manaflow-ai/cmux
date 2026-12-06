@@ -135,15 +135,20 @@ struct ContextMenuShapeTests {
         #expect(more.contains { $0.id == "palette.closeOtherWorkspaces" })
     }
 
-    /// The sidebar's Sort submenu is called Sort; a section's menu names what each Hide hides.
+    /// The sidebar background menu is one level since #50116: its sorts are a section of their own, each named for
+    /// what it sorts (no Sort ▸ around them); a section's menu names what its Hide hides.
     @Test func theSidebarMenusNameWhatTheyDo() throws {
         let background = rows(.sidebarBackground)
-        let sort = try #require(submenu("Sort", in: background))
-        #expect(ids(sort) == ["workspace.sortByName", "workspace.sortByLastUsed", "workspace.sortByDirectory"])
-        #expect(submenu("Move", in: background) == nil)
+        let sorts: [ActionID] = ["workspace.sortByName", "workspace.sortByLastUsed", "workspace.sortByDirectory"]
+        let start = try #require(background.firstIndex { $0.id == sorts[0] }, "no Sort by Name in \(background.map(\.title))")
+        let section = Array(background[start...].prefix { !$0.isSeparator })
+        #expect(section.map(\.id) == sorts, "the sorts are not one section: \(background.map(\.title))")
+        #expect(section.allSatisfy { $0.children == nil && $0.title.hasPrefix("Sort Workspaces by ") }, "\(section.map(\.title))")
+        #expect(start == 0 || background[start - 1].isSeparator)
+        #expect(!background.contains { $0.children != nil }, "the background menu has a submenu: \(background.map(\.title))")
+        // The section menu's one Hide is Hide Section; Hide App left the menus with #50116 (duplicateOfDefault: an item's Remove from Sidebar does it).
         let titles = flatten(rows(.sidebarSection)).map(\.row.title)
-        #expect(!titles.contains("Hide"))
-        #expect(titles.contains("Hide App"))
+        #expect(titles.filter { $0.hasPrefix("Hide") } == ["Hide Section"], "\(titles)")
     }
 
     /// A group's own menu drops the group's noun and uses the group editor's words for the
@@ -159,7 +164,9 @@ struct ContextMenuShapeTests {
         #expect(title("tabGroup.ungroup", in: .tabGroup) == "Ungroup")
         #expect(title("tabGroup.moveLeft", in: .tabGroup) == "Move Left")
         #expect(title("screenGroup.moveToNewWindow", in: .screenGroup) == "Move to New Window")
-        #expect(title("screen.moveRight", in: .screen) == "Move Right")
+        // Move Left and Move Right left the screen menu for the drag (#50116); its Move ▸ keeps the other moves.
+        #expect(title("screen.moveRight", in: .screen) == nil && title("screen.moveLeft", in: .screen) == nil)
+        #expect(title("screen.moveToNewWindow", in: .screen) == "Move to New Window")
         // The palette keeps the noun.
         #expect(byID["tabGroup.moveLeft"]?.title == "Move Tab Group Left")
     }

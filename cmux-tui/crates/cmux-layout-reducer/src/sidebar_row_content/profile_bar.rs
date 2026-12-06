@@ -98,7 +98,7 @@ pub fn strip(r: &StripRequest) -> Strip {
     let scrolled = total > room + 0.5;
     let mut start = r.min_leading.max((r.center - total / 2.0).min(plus_x - total));
     if scrolled && let Some(active) = active {
-        let active_end = r.min_leading + widths[..=active].iter().sum::<f64>();
+        let active_end = r.min_leading + widths.iter().take(active.saturating_add(1)).sum::<f64>();
         start = r.min_leading - (active_end - plus_x).max(0.0);
     }
     let mut x = start;
@@ -137,11 +137,14 @@ pub fn chip_rect(slot: Rect, inset: f64) -> Rect {
 
 /// The position a dot dragged from `from` takes with its centre at `x` (`dropPosition`).
 pub fn drop_position(from: i64, x: f64, centers: &[f64]) -> i64 {
-    let Some(index) = usize::try_from(from).ok().filter(|i| *i < centers.len()) else {
+    // `centers` split around the dragged dot, none when `from` names no dot.
+    let Some((before, [_, after @ ..])) =
+        usize::try_from(from).ok().and_then(|index| centers.split_at_checked(index))
+    else {
         return from;
     };
-    let left = centers[..index].iter().filter(|c| x <= **c).count();
-    let right = centers[index + 1..].iter().filter(|c| x >= **c).count();
+    let left = before.iter().filter(|c| x <= **c).count();
+    let right = after.iter().filter(|c| x >= **c).count();
     from - i64::try_from(left).unwrap_or(0) + i64::try_from(right).unwrap_or(0)
 }
 

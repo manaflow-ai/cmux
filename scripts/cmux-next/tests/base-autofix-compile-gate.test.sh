@@ -51,29 +51,29 @@ staged() { git -C "$tmp/remote.git" for-each-ref --format='%(refname)' | grep au
 # GitHub's case: every branch push refused. The non-branch ref lands first time, and the gate removes it.
 echo 0 > "$REFUSALS_LEFT"
 out="$(REFUSE_REF='^refs/heads/' "$script" "$tmp/remote.git" "$sha" 2>&1)" || fail "a refused branch should not cost the verdict: $out"
-grep -q "staged ${sha:0:12} at refs/autofix-compile/${sha:0:12}" <<<"$out" || fail "not staged at the non-branch ref: $out"
-grep -q "compiled" <<<"$out" || fail "no verdict: $out"
-grep -q refused <<<"$out" && fail "the first push should land: $out"
+grep -q "staged ${sha:0:12} at refs/autofix-compile/${sha:0:12}" < <(printf '%s\n' "$out") || fail "not staged at the non-branch ref: $out"
+grep -q "compiled" < <(printf '%s\n' "$out") || fail "no verdict: $out"
+grep -q refused < <(printf '%s\n' "$out") && fail "the first push should land: $out"
 [[ -z "$(staged)" ]] || fail "the staging ref was left behind: $(staged)"
 
 # A remote that refuses other refs: the branch is the fallback.
 out="$(REFUSE_REF='^refs/autofix-compile/' "$script" "$tmp/remote.git" "$sha" 2>&1)" || fail "the branch fallback should give a verdict: $out"
-grep -q "staged ${sha:0:12} at refs/heads/autofix-compile/${sha:0:12}" <<<"$out" || fail "not staged at the branch: $out"
-grep -q "compiled" <<<"$out" || fail "no verdict after the fallback: $out"
+grep -q "staged ${sha:0:12} at refs/heads/autofix-compile/${sha:0:12}" < <(printf '%s\n' "$out") || fail "not staged at the branch: $out"
+grep -q "compiled" < <(printf '%s\n' "$out") || fail "no verdict after the fallback: $out"
 [[ -z "$(staged)" ]] || fail "the staging branch was left behind: $(staged)"
 
 # Two one-off refusals (both refs in round 1): round 2 lands and the gate reaches a verdict.
 echo 2 > "$REFUSALS_LEFT"
 out="$("$script" "$tmp/remote.git" "$sha" 2>&1)" || fail "one-off refusals should still give a verdict: $out"
-grep -q 'refused (attempt 1 of 3)' <<<"$out" || fail "the retry was not reported: $out"
-grep -q "staged ${sha:0:12} at refs/autofix-compile/" <<<"$out" || fail "round 2 should land the first ref: $out"
-grep -q "compiled" <<<"$out" || fail "no verdict after the retry: $out"
+grep -q 'refused (attempt 1 of 3)' < <(printf '%s\n' "$out") || fail "the retry was not reported: $out"
+grep -q "staged ${sha:0:12} at refs/autofix-compile/" < <(printf '%s\n' "$out") || fail "round 2 should land the first ref: $out"
+grep -q "compiled" < <(printf '%s\n' "$out") || fail "no verdict after the retry: $out"
 
 # Refused on every attempt: no verdict (exit 2) after 3 rounds of both refs.
 echo 9 > "$REFUSALS_LEFT"
 set +e; out="$("$script" "$tmp/remote.git" "$sha" 2>&1)"; rc=$?; set -e
 [[ "$rc" == 2 ]] || fail "always refused should exit 2, got $rc: $out"
-grep -q '(3 attempts); no verdict' <<<"$out" || fail "missing the attempts count: $out"
+grep -q '(3 attempts); no verdict' < <(printf '%s\n' "$out") || fail "missing the attempts count: $out"
 [[ "$(cat "$REFUSALS_LEFT")" == 3 ]] || fail "expected exactly 6 push attempts, $(cat "$REFUSALS_LEFT") refusals left"
 
 echo "PASS base-autofix-compile-gate"

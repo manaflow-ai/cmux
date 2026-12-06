@@ -444,5 +444,78 @@ import UIKit
         let after = try #require(host.list.readingAnchor()?.ids.first { $0.id == anchor.id })
         #expect(abs(after.delta - anchor.delta) <= 0.5, "the row being read moved \(after.delta - anchor.delta) pt")
     }
+
+    /// At rest below the top, rows arrive above the one being read (gap audit A, SH-11): a new
+    /// workspace from the Mac at the top of Recent, or a row from below the screen into a Needs You
+    /// section over Recent. The row being read stays where it was on screen.
+    @Test(arguments: [Arrival.newWorkspace, .needsYou])
+    func rowsArrivingAboveTheRowBeingReadAtRestLeaveItInPlace(_ arrival: Arrival) throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        let base = Self.model(200, version: 1)
+        host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        measureRows(host, through: 2600)
+        host.view.contentOffset.y = 2000
+        host.view.layoutIfNeeded()
+        #expect(!host.list.isScrolling(now: CACurrentMediaTime()), "the list is not at rest")
+        let anchor = try #require(host.list.readingAnchor()?.ids.first)
+        host.list.update(model: arrival.model(from: base), actions: host.actions, animated: false, membershipKey: 1)
+        turn()
+        host.view.layoutIfNeeded()
+        let after = try #require(host.list.readingAnchor()?.ids.first { $0.id == anchor.id })
+        #expect(abs(after.delta - anchor.delta) <= 0.5, "the row being read moved \(after.delta - anchor.delta) pt (\(arrival))")
+    }
+
+    /// At rest below the top, a row arriving below the one being read changes nothing above it:
+    /// the change still animates in, and the row being read stays where it was.
+    @Test func aRowArrivingBelowTheRowBeingReadAtRestStillAnimates() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        let base = Self.model(200, version: 1)
+        host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        measureRows(host, through: 2600)
+        host.view.contentOffset.y = 2000
+        host.view.layoutIfNeeded()
+        let anchor = try #require(host.list.readingAnchor()?.ids.first)
+        let animated = host.list.animatedApplyCount
+        var next = base
+        let key = WorkspacesListModel.rowID("w999")
+        next.items[key] = Self.row(999, title: "new")
+        next.sections[0].items.append(key)
+        next.version = 2
+        host.list.update(model: next, actions: host.actions, animated: false, membershipKey: 1)
+        turn()
+        host.view.layoutIfNeeded()
+        #expect(host.list.animatedApplyCount == animated + 1, "a change below the reader stopped animating")
+        let after = try #require(host.list.readingAnchor()?.ids.first { $0.id == anchor.id })
+        #expect(abs(after.delta - anchor.delta) <= 0.5, "the row being read moved \(after.delta - anchor.delta) pt")
+    }
+
+    enum Arrival: String, CustomStringConvertible, CaseIterable {
+        case newWorkspace, needsYou
+        var description: String { rawValue }
+
+        /// `base` with the arrival: a new workspace at the top of Recent, or row 190 (below the
+        /// screen) into a Needs You section over Recent.
+        @MainActor func model(from base: WorkspacesListModel) -> WorkspacesListModel {
+            var next = base
+            switch self {
+            case .newWorkspace:
+                let key = WorkspacesListModel.rowID("w999")
+                next.items[key] = WorkspacesApplyPerFrameTests.row(999, title: "new")
+                next.sections[0].items.insert(key, at: 0)
+            case .needsYou:
+                let key = WorkspacesListModel.rowID("w190")
+                next.sections[0].items.removeAll { $0 == key }
+                next.sections.insert(ListSectionIDs(id: "needs", items: [key]), at: 0)
+            }
+            next.version = base.version + 1
+            return next
+        }
+    }
 }
 #endif

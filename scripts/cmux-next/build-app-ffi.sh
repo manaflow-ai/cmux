@@ -111,7 +111,7 @@ for arch in ${CMUX_APP_FFI_ARCHS:-$(uname -m)}; do
 done
 installed="$(cd "$crate_dir" && rustup target list --installed)"
 for target in "${targets[@]}"; do
-  grep -Fxq "$target" <<<"$installed" || { echo "error: Rust target $target is not installed" >&2; exit 1; }
+  grep -Fxq "$target" < <(printf '%s\n' "$installed") || { echo "error: Rust target $target is not installed" >&2; exit 1; }
 done
 
 export CARGO_TARGET_DIR="$out_root/cargo"

@@ -364,7 +364,10 @@ impl Hub {
         // first, each stop yields, and the pass ends at its own budget, which each scan also
         // checks line by line; a chat left over, or whose scan was cut short, keeps only a
         // retry its journal held that the startup had not restored yet.
-        if !preserve_auto_resume {
+        // An update's handover (the app's version handoff included, `supervision::shutdown_cause`)
+        // keeps them for the next daemon as a restart does: settled here, a rate-limited chat's
+        // wait was gone for good (2026-12-02 07:47Z: 15 chats stranded for 21 h).
+        if !preserve_auto_resume && !crate::daemon::supervision::handing_over() {
             let budget = tokio::time::Instant::now() + RETRY_STOP_BUDGET;
             // A cold-archived chat holds no retry (`cold_archive.rs` archives none with a mark),
             // and a read of its log would bring it back.

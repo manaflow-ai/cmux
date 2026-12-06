@@ -1,5 +1,6 @@
 #if os(iOS)
 @testable import CmuxMobileAgentChat
+import CmuxMobileDesign
 import Foundation
 import Testing
 import UIKit
@@ -27,18 +28,17 @@ import UIKit
     }
 
     /// A subagent's transcript: its task, then its rows. No session line, no action row, no
-    /// "Worked for" fold, no working, stopped or failed row; its prompt offers no Edit and Resend.
+    /// working, stopped or failed row; its prompt offers no Edit and Resend.
     @Test(arguments: [AgentSubagent.State.running, .completed, .failed])
     func aSubagentShowsItsTranscriptWithoutTheChatsTurnRows(_ state: AgentSubagent.State) throws {
         let store = Self.subagentStore(task: "Check the dialer", state: state)
         let list = ChatTranscriptList(store: store, surface: AgentChatSurface(), source: .subagent("s", store: store))
-        list.foldsWork = false
         let ids = Self.shown(list)
         let rows = ids.compactMap { list.row($0) }
         #expect(rows.count == ids.count)
         for row in rows {
             switch row.kind {
-            case .sessionStart, .actions, .worked, .working, .stopped, .failed, .editedFiles, .nextStep:
+            case .sessionStart, .actions, .working, .stopped, .failed, .editedFiles, .nextStep:
                 Issue.record("a chat row in a subagent's transcript: \(row.id)")
             default: break
             }
@@ -52,7 +52,8 @@ import UIKit
         guard case .prompt(let text, _, _, let isLast)? = rows.dropFirst().first?.kind else { Issue.record("no task second: \(ids)"); return }
         #expect(text == "Check the dialer")
         #expect(!isLast, "a subagent's task offers no Edit and Resend")
-        #expect(rows.contains { if case .thought = $0.kind { true } else { false } })
+        // Its thought draws no row, as the Mac's Normal level draws none (cmux#74479).
+        #expect(!rows.contains { if case .thought = $0.kind { true } else { false } })
         #expect(rows.contains { if case .toolGroup = $0.kind { true } else { false } })
         #expect(rows.contains { if case .block = $0.kind { true } else { false } })
         // The context reads the subagent's turn (a block's Copy takes its whole answer).
@@ -83,6 +84,47 @@ import UIKit
         #expect(SubagentFooter(agent, offline: false).glyph == .running)
         agent.state = .completed
         #expect(SubagentFooter(agent, offline: true).text == "Done", "a finished subagent's footer stays its state offline")
+    }
+
+    /// "Mac offline" waits the quiet bound: a drop shorter than it keeps the subagent's own line.
+    /// No wall clock: a gate inside its 10 s bound, and one whose bound is zero (shown at the drop).
+    @Test func anOfflineFooterWaitsTheQuietBound() throws {
+        let store = Self.subagentStore(task: "t", state: .running)
+        var agent = try #require(store.subagent("s"))
+        agent.action = "Read b.swift"
+        let inside = QuietStatusGate()
+        inside.update(down: true)
+        let early = SubagentFooter(agent, offline: true, quietStatus: inside)
+        #expect(early.text == "Read b.swift", "a drop inside the bound keeps the running line")
+        #expect(early.glyph == .running)
+        let past = QuietStatusGate(delay: .zero)
+        past.update(down: true)
+        #expect(SubagentFooter(agent, offline: true, quietStatus: past).text == "Mac offline")
+        #expect(SubagentFooter(agent, offline: true, quietStatus: past).glyph == .disconnected)
+        #expect(SubagentFooter(agent, offline: false, quietStatus: past).text == "Read b.swift", "online: no offline line")
+    }
+
+    /// A source whose Mac can't be reached.
+    final class Offline: AgentSessionSource {
+        let summary = AgentSessionSummary(id: "s", name: "S", harness: "codex", agentName: "Codex", cwd: "~", workspaceTitle: "w", macName: "m")
+        var isOffline: Bool { true }
+        func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
+        func send(_ intent: AgentClientIntent) {}
+        func loadEarlierHistory() {}
+    }
+
+    /// The subagent transcript draws its footer through its quiet gate: with the Mac just
+    /// dropped (inside the bound) the running line stays; past the bound it says "Mac offline".
+    @Test func theTranscriptFooterWaitsTheQuietBound() throws {
+        func footer(_ gate: QuietStatusGate) throws -> SubagentFooter {
+            let store = AgentChatStore(source: Offline())
+            store.nextFrame = nil
+            store.apply(.subagent(AgentSubagentChange(id: "s", name: "Probe", task: "t", state: .running, at: Self.at)))
+            #expect(store.isOffline)
+            return try #require(ChatTranscriptSource.subagent("s", store: store, offlineQuiet: gate).frame()?.footer)
+        }
+        #expect(try footer(QuietStatusGate()).text != "Mac offline", "inside the bound")
+        #expect(try footer(QuietStatusGate(delay: .zero)).text == "Mac offline", "past the bound")
     }
 
     /// Streamed text growing inside the subagent's answer reaches its row: the same row, its new

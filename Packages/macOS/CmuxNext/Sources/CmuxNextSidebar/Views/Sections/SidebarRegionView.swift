@@ -54,7 +54,7 @@ final class SidebarRegionView: NSView {
     var docSpentPress: LayoutItemID?
     var contextMenuProvider: ((SidebarContextTarget) -> NSMenu?)?
     /// The App's Pin/Unpin Workspace (`SidebarModel.workspacePin`, `workspaceSetPinned`) for a band region; a list block reads its list's.
-    var workspacePin: (() -> (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)?)?
+    var workspacePin: (() -> (isPinned: (WorkspaceID) -> Bool?, toggle: (WorkspaceID) -> Void)?)?
     var workspaceSetPinned: (() -> ((WorkspaceID, Bool) -> Void)?)?
     /// The App's Close Workspace for a band region's workspace rows (`SidebarIntent.close`); a list block sends its list's.
     var onCloseWorkspace: ((WorkspaceID) -> Void)?
@@ -448,7 +448,7 @@ final class SidebarRegionView: NSView {
         listWork.laidOut()
         view.setAccessibilityIdentifier("cmux.sidebar.item.\(id.rawValue)")
         view.activatesOnPress = item.ref.activatesOnPress
-        view.isMovable = item.isMovable(in: section.id) // Home's and a pinned workspace's press never drags
+        view.isMovable = item.isMovable // Home's press never drags (`LayoutItem.isMovable`)
         place(view, row.frame, new: new, fades: id != SidebarListBlocks.gapID)
         if id == SidebarListBlocks.gapID { view.alphaValue = 0 } // a drag's gap: the slot the others make way for
         edit(view, id)

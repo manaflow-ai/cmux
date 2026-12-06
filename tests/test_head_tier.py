@@ -1190,6 +1190,24 @@ KEEP_ON_EVERY_HEAD = {("backend.yml", "preview-cleanup"), ("cmux-next-guards.yml
                       # lints, so a land-tier gate on it would skip exactly the pull requests it guards.
                       # Its egress-new-sites step (a job of its own until 2026-11-30) inherits this.
                       ("cmux-next-guards.yml", "workflow-start-lint")}
+# The per-push compile tier (#67763, RFD 0200's per-push tier): compile-route reads the merge's two parents and starts
+# only the compile a head's diff can break, on every head, so a land-tier gate would move those breaks to land. Its
+# fail-fast and merged-past-red jobs follow the compiles they report on.
+KEEP_ON_EVERY_HEAD |= {("cmux-next-fast-gates.yml", job) for job in (
+    "compile-route",
+    "static-checks",
+    "compile-swift",
+    "compile-swift-tests",
+    "compile-rust",
+    "cargo-locks",
+    "compile-ts",
+    "compile-swift-fail-fast",
+    "compile-swift-tests-fail-fast",
+    "compile-rust-fail-fast",
+    "cargo-locks-fail-fast",
+    "compile-ts-fail-fast",
+    "merged-past-red",
+)}
 # The full-ci base merge carry job (head_tier.full_carry): runs only on the full-ci or ready-to-land label event the
 # land tier itself runs on, before that tier's jobs, so it carries the label condition instead of the land condition. It runs only
 # where those jobs would (full-ci or CI_LAND_FULL_PER_PR; ios-e2e's PR tailnet gate too), or its runner decides nothing.
@@ -1353,8 +1371,9 @@ class GatedWorkflowTests(unittest.TestCase):
         for base in ("feat-cmux-next", "main"):
             for action, label in (("synchronize", ""), ("labeled", "full-ci"), ("labeled", "other")):
                 for switch in ("1", "0"):
-                    env = {"PATH": os.environ["PATH"], "PR_BASE_REF": base, "EVENT_ACTION": action,
-                           "EVENT_LABEL": label, "CI_FULL_CI_ONE_SHOT": switch}
+                    env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "PR_BASE_REF": base,
+                                                       "EVENT_ACTION": action, "EVENT_LABEL": label,
+                                                       "CI_FULL_CI_ONE_SHOT": switch})
                     out = subprocess.run(["bash", "-euo", "pipefail", "-c",
                                           'labels="other,full-ci,ready-to-land"\n' + block + 'echo "$labels"'],
                                          env=env, capture_output=True, text=True, check=True).stdout.strip()
@@ -1889,12 +1908,10 @@ class RustWorkspacesTierTests(unittest.TestCase):
         self.assertLess(names.index("CI tier of this head"), names.index("Plan the workspaces this change reaches"))
 
     def test_only_none_skips_the_lock_check_and_the_plan(self) -> None:
-        # #61781 also skips them when the diff touches no Cargo manifest, lock or toolchain file. The post-merge
-        # tier's none still checks the locks: #67155 left cmux-tui/Cargo.lock stale under it.
+        # The lock check follows the diff alone, whatever the tier (#68223, after #67155 left cmux-tui/Cargo.lock
+        # stale under the post-merge tier's none); #61781 skips it when no manifest, lock or toolchain file moved.
         for name in ("Set up pinned Rust (lock check)", "Every Cargo.lock matches its manifests"):
-            self.assertEqual(self.steps[name].get("if"),
-                             "${{ (steps.tier.outputs.tier != 'none' || startsWith(steps.tier.outputs.reason, "
-                             "'post-merge tier')) && steps.diff.outputs.locks != 'false' }}", name)
+            self.assertEqual(self.steps[name].get("if"), "${{ steps.diff.outputs.locks != 'false' }}", name)
         plan = self.steps["Plan the workspaces this change reaches"]
         self.assertEqual(plan["env"]["TIER"], "${{ steps.tier.outputs.tier }}")
         self.assertIn('if [[ "$TIER" == none ]]; then\n  echo "jobs=[]" >> "$GITHUB_OUTPUT"', plan["run"])

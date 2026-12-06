@@ -20,8 +20,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public internal(set) var composerFilled = false
     /// The page commands the native palette may run in this chat now (`pane.commandAvailability`).
     public internal(set) var pageCommands: Set<String> = []
-    /// The page drew its first frame after the handshake (`pane.painted`), the
-    /// first that shows what it is. Until then its pane keeps what it showed.
+    /// The page drew its first frame (`pane.painted`).
     public internal(set) var hasPainted = false
     /// That first frame drew a chat from a kept tail (`pane.painted`'s
     /// `drewKeptTail`, tailCache.ts): it is already on screen, so the pane's
@@ -36,7 +35,7 @@ public final class AgentPaneModel {
     public internal(set) var paintedSettled = false
     /// The first reveal came from the page's after-render report, rather than the watchdog.
     @ObservationIgnored var pageReportedPaint = false
-    @ObservationIgnored var paintWaiters: [() -> Void] = []
+    @ObservationIgnored var paintWaiters: [() -> Void] = []; @ObservationIgnored var bootPaint = AgentPaneBootPaint()
     /// Told each paint report of a page reloading under its picture (``AgentPaneView/reloadUnderCover(_:)``),
     /// with whether that frame drew the chat as it stands (a kept tail or the settled view).
     @ObservationIgnored var reloadPaintWaiters: [(_ settled: Bool) -> Void] = []
@@ -143,6 +142,14 @@ public final class AgentPaneModel {
     @ObservationIgnored private var handoffSession: String?
     /// Shared web owns each compose's warm request; native only forwards it to Rust.
     @ObservationIgnored public var onCloudReservation: (@MainActor (AgentPaneCloudReservationRequest) async -> [String: Any])?
+    /// Called when the person picks or chooses a local folder on a composer with an active Cloud
+    /// reservation so the host can pre-warm that folder's projection cache and spare VM size.
+    @ObservationIgnored public var onCloudFolderChanged: (@MainActor (_ folder: String) -> Void)?
+    /// The local folder the person picked (`workspace.useFolder`) or chose (`workspace.chooseFolder`)
+    /// on this pane, if any.
+    public var composerFolder: String? { pickedFolder ?? chosenFolder }
+    /// Whether this pane currently holds an unsent Cloud compose reservation.
+    var hasActiveCloudReservation: Bool { cloudReservationComposeKey != nil && !cloudReservationSent }
     /// The one speculative Cloud lease this pane may own before its first chat. The page may
     /// retry the same compose key, but a second key must release the first one first.
     @ObservationIgnored private var cloudReservationComposeKey: String?
@@ -340,6 +347,10 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onTabRowToolMenuRequested: ((String, String?) -> Void)?
     /// Pops the app's Customizations menu at a point of the page (AgentPaneView); false when there is none.
     @ObservationIgnored public var onCustomizationsMenuRequested: ((CGPoint) -> Bool)?
+    /// Supplies host data for opening native New Tab omnibar menus (Extensions, Browser Profile, More).
+    @ObservationIgnored public var onNewTabToolbarMenu: (() -> AgentPaneNewTabToolbarMenuContext?)?
+    /// Maps a New Tab omnibar button's CSS rect into an AppKit anchor view (AgentPaneView).
+    @ObservationIgnored var onNewTabToolbarMenuRect: ((AgentPaneNewTabToolbarButton, CGRect) -> Bool)?
     /// Gets the composer's dictation requests (the pane's mic).
     @ObservationIgnored public var onDictation: ((AgentPaneDictationCommand) -> Void)?
     /// Takes back a long recording the pane's dictation gave the page, for chat `session`
@@ -659,7 +670,7 @@ public final class AgentPaneModel {
         newTab = nil
         // The spare's start folder was no tab's; the chat's folder comes with its session.
         handshakeCwd = nil
-        (hasPainted, paintedFromKeptTail, paintedSettled, pageReportedPaint) = (false, false, false, false)
+        (hasPainted, paintedFromKeptTail, paintedSettled, pageReportedPaint) = (false, false, false, false); bootPaint.reset()
         // The chat's open starts here: the page's own load and connection ran before any tab asked.
         openWaits = AgentPaneOpenWaits()
         return true
@@ -681,8 +692,8 @@ public final class AgentPaneModel {
              .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .miniSubject, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList), .cloudMachine(.recoveryList), .cloudMachine(.prewarm),
              .sandboxState, .subagentShown, .dictationSources: break
         // The composer reports whether its harness takes audio on every mount (dictation.ts), and the
-        // header, project notice and New Tab project list read their state on mount: boot traffic too (HQ#5914).
-        case .dictation(.recordAudio), .tabState, .projectInstructions, .listProjects, .gitHub(.status), .gitHub(.repos): break
+        // header, project notice, git folder badge and New Tab project list read their state on mount: boot traffic too (HQ#5914).
+        case .dictation(.recordAudio), .tabState, .projectInstructions, .listProjects, .gitHub(.status), .gitHub(.repos), .git(.status), .githubRepository: break
         // Every page reads its tip records on mount (featureTipsModel.ts); counted as a touch, it
         // kept every subagent, side chat and sender open off the prewarmed page ("touched by
         // featureTips"), each one making a cold page instead.
@@ -751,10 +762,9 @@ public final class AgentPaneModel {
             // A New Tab page's composer is not the launch's front chat.
             if newTab == nil { AgentPaneLaunchTimings.shared.inputEchoed(at: echoedAt) }
             return AgentPaneReply.success()
-        case .painted(let fromKeptTail, let settled, let copy, let live, let newTabDrawn):
-            // A context arrives before the lazy screen. Never release or capture the preserved
-            // composer on that empty frame; the page reports again after the screen mounts.
+        case .painted(let fromKeptTail, let settled, let copy, let live, let newTabDrawn, let boot):
             if newTab != nil, newTabDrawn == false { return AgentPaneReply.success() }
+            if boot { if let newTab, newTab.parked != true { AgentPaneLaunchTimings.shared.mark("agent_pane.newtab_boot_painted"); bootPaint.mark() }; return AgentPaneReply.success() }
             AgentPaneLaunchTimings.shared.mark(newTab != nil ? "agent_pane.newtab_painted" : "agent_pane.painted")
             if newTab == nil { pageStamps.mark("first_frame") }
             if settled, newTab == nil { AgentPaneLaunchTimings.shared.mark("agent_pane.painted_settled") }
@@ -1074,7 +1084,7 @@ public final class AgentPaneModel {
             } catch {
                 return AgentPaneReply.failure(code: "btw_failed", message: "Inline side question failed")
             }
-        case .paneAction, .moveToMachine, .diffTurn, .diffPatch, .preview, .setQuickActions, .tabState, .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .customizationsMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .copyText, .sideChat, .subagentBack, .subagentPane, .subagentShown, .processTerminal, .chatTab, .offerOpen, .asksOpen, .asksAnswer, .newChatHere: return await respondToHeader(request)
+        case .paneAction, .moveToMachine, .diffTurn, .diffPatch, .preview, .setQuickActions, .tabState, .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .customizationsMenu, .newTabToolbarMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .copyText, .sideChat, .subagentBack, .subagentPane, .subagentShown, .processTerminal, .chatTab, .offerOpen, .asksOpen, .asksAnswer, .newChatHere: return await respondToHeader(request)
         case .appAction(let id):
             // A row the page lists, never a person-only action (``AgentPaneOmnibar/Action/pageMayRun(_:)``): checked again here.
             guard AgentPaneOmnibar.Action.pageMayRun(id), let shown = newTab?.omnibar.actions.first(where: { $0.id == id }), let onAppAction else { return Self.unsupported("app.action") }
@@ -1187,6 +1197,9 @@ public final class AgentPaneModel {
         // is refused ("Couldn't start Claude Code: The app refused this request", cmux#55519).
         transport.replacements.endSandbox()
     }
+
+    /// Leaves the New Tab page in place (e.g. onboarding replay promoting the composer into a chat).
+    public func leaveNewTab() { newTab = nil }
 
     /// The page's chat became session `id` (it started, or the quick panel moved it); no longer a new tab page.
     func adoptSession(_ id: String) {

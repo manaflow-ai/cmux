@@ -5,7 +5,8 @@ use super::*;
 const NOW: i64 = 1_800_000_000_000;
 
 fn ask() -> Ask {
-    parse_ask(&json!({"surface": 7, "url": "https://app.example.co.uk/inbox", "trigger": TRIGGER})).unwrap()
+    parse_ask(&json!({"surface": 7, "url": "https://app.example.co.uk/inbox", "trigger": OPEN_ON_IPHONE}))
+        .unwrap()
 }
 
 fn cookie(name: &str, domain: &str, expires_ms: Option<i64>) -> Cookie {
@@ -34,23 +35,54 @@ fn only_the_persons_open_on_iphone_asks() {
         json!({"surface": 7, "url": "https://example.com/"}),
         json!({"surface": 7, "url": "https://example.com/", "trigger": "agent"}),
         json!({"surface": 7, "url": "https://example.com/", "trigger": ""}),
+        json!({"surface": 7, "url": "https://example.com/", "trigger": null}),
+        json!({"surface": 7, "url": "https://example.com/", "trigger": 1}),
+        json!({"surface": 7, "url": "https://example.com/", "trigger": "Open_On_iPhone"}),
+        json!({"surface": 7, "url": "https://example.com/", "trigger": "allowed"}),
+        json!({"surface": 7, "url": "https://example.com/", "trigger": ["open_on_iphone"]}),
     ] {
         assert_eq!(parse_ask(&args).unwrap_err().code, "no_person_action", "{args}");
     }
     assert_eq!(
         ask(),
-        Ask { surface: 7, url: "https://app.example.co.uk/inbox".into(), site: "example.co.uk".into() }
+        Ask {
+            surface: 7,
+            url: "https://app.example.co.uk/inbox".into(),
+            site: "example.co.uk".into(),
+            trigger: "open_on_iphone",
+        }
     );
+}
+
+#[test]
+fn the_persons_consent_on_the_phone_asks_too() {
+    // Allow in the phone's alert, or the person's Always Allow for this Mac, for a page that
+    // opened on the phone by its Open New Pages rule.
+    let url = "https://app.example.co.uk/inbox";
+    let args = json!({"surface": "s7", "url": url, "trigger": "allowed_on_iphone"});
+    assert_eq!(
+        parse_ask(&args).unwrap(),
+        Ask {
+            surface: 7,
+            url: "https://app.example.co.uk/inbox".into(),
+            site: "example.co.uk".into(),
+            trigger: ALLOWED_ON_IPHONE,
+        }
+    );
+    // The consent trigger passes only the person-action check: the rest still holds.
+    let other = json!({"surface": 7, "url": "file:///etc/passwd", "trigger": ALLOWED_ON_IPHONE});
+    assert_eq!(parse_ask(&other).unwrap_err().code, "bad_request");
+    assert_eq!(TRIGGERS, ["open_on_iphone", "allowed_on_iphone"]);
 }
 
 #[test]
 fn only_web_pages_have_site_data() {
     for url in ["file:///etc/passwd", "about:blank", "cmux://settings", "not a url", "data:text/html,hi"] {
-        let args = json!({"surface": 7, "url": url, "trigger": TRIGGER});
+        let args = json!({"surface": 7, "url": url, "trigger": OPEN_ON_IPHONE});
         assert_eq!(parse_ask(&args).unwrap_err().code, "bad_request", "{url}");
     }
     assert_eq!(
-        parse_ask(&json!({"url": "https://a.com/", "trigger": TRIGGER})).unwrap_err().code,
+        parse_ask(&json!({"url": "https://a.com/", "trigger": OPEN_ON_IPHONE})).unwrap_err().code,
         "bad_request"
     );
 }
@@ -58,11 +90,11 @@ fn only_web_pages_have_site_data() {
 #[test]
 fn the_tab_is_named_by_number_or_by_its_key() {
     for surface in [json!(7), json!("7"), json!("s7")] {
-        let args = json!({"surface": surface, "url": "https://a.com/", "trigger": TRIGGER});
+        let args = json!({"surface": surface, "url": "https://a.com/", "trigger": OPEN_ON_IPHONE});
         assert_eq!(parse_ask(&args).unwrap().surface, 7, "{args}");
     }
     for surface in [json!("sx"), json!(-1), json!(null)] {
-        let args = json!({"surface": surface, "url": "https://a.com/", "trigger": TRIGGER});
+        let args = json!({"surface": surface, "url": "https://a.com/", "trigger": OPEN_ON_IPHONE});
         assert_eq!(parse_ask(&args).unwrap_err().code, "bad_request", "{args}");
     }
 }
@@ -250,7 +282,31 @@ fn the_app_lines_parse() {
 }
 
 #[test]
-fn off_by_default() {
-    // No other test turns it on: the default before the app's line is off.
-    assert!(!enabled());
+fn version_lists_the_switch_once_reported_and_the_hand_off_while_on() {
+    // No `site_data_handoff` line yet: neither (an older Mac reads the same).
+    assert_eq!(capabilities_for(false, false, true), [] as [&str; 0]);
+    // The app said the switch is off: the phone can tell the person to turn it on.
+    assert_eq!(capabilities_for(true, false, true), ["site-data-switch-v1"]);
+    // On: the hand-off is served.
+    assert_eq!(capabilities_for(true, true, true), ["site-data-handoff-v1", "site-data-switch-v1"]);
+    // Unsupervised hostd has no app to read a store, whatever it was told.
+    for (reported, enabled) in [(false, false), (true, false), (true, true)] {
+        assert_eq!(capabilities_for(reported, enabled, false), [] as [&str; 0]);
+    }
+    assert_eq!((CAPABILITY, SWITCH_CAPABILITY), ("site-data-handoff-v1", "site-data-switch-v1"));
+}
+
+#[test]
+fn off_and_unreported_by_default_then_the_apps_line_rules() {
+    // The only test that touches the switch: the default before the app's line is off and
+    // unreported, and each line sets both.
+    assert!(!enabled() && !reported());
+    set_enabled(false);
+    assert!(!enabled() && reported());
+    set_enabled(true);
+    assert!(enabled() && reported());
+    set_enabled(false);
+    assert!(!enabled() && reported(), "turning it off keeps the switch reported");
+    // `version` reads this hostd's switch (and whether an app supervises it).
+    assert_eq!(capabilities(), capabilities_for(true, false, crate::control::enabled()));
 }

@@ -143,7 +143,8 @@ public final class LiveFloodRig {
 
     /// Binds the fake Mac and waits for its first list, then starts the flood.
     public func start() async {
-        await sync.bind(daemon, macID: macID)
+        // No link carries the fake Mac: an in-process one stands in as the line's owner.
+        await sync.bind(daemon, macID: macID, owner: MockMacLink())
         log.notice("FRAMELOG list-stress flood bound workspaces=\(self.store.workspaces.count, privacy: .public)")
         await daemon.startFlood()
         ticker = Task { @MainActor [weak self] in

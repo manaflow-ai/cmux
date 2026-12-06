@@ -135,7 +135,10 @@ struct PaneBrowserTabOpener {
                         try await browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice,
                                                    activate: !background && !beside, after: after)
                     }
-                    if let child { pageRequests.adopt(child, surface: surface) }
+                    // A tab that stays here in the background loads now; one a placement moves (`beside`, `placementOwner`:
+                    // opened in the background only until it lands) shows where it lands, as any shown tab.
+                    let daemon = services.daemon(for: model), staysBehind = background && !beside && !placementOwner
+                    if let child { pageRequests.adopt(child, surface: surface, on: daemon) } else if staysBehind { pageRequests.mountPage(on: surface, daemon: daemon) }
                     if beside {
                         linkOpener.moveBeside(surface, from: controller, focus: !background, target: url == nil ? .addressBar : .content,
                                               outbound: outbound)
@@ -263,7 +266,9 @@ extension PaneBrowserTabOpener {
             command.intendNow(on: controller.daemon) { try await cache.browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice) }
         }
         let keys = services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, tab: pending.tab, typesIntoTab: false)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         controller.selectWhenReported(surface: pending.surface)
+        CATransaction.commit()
         if focusesAddressBar { controller.workspace?.expectFocus(on: pending.surface, target: .addressBar, generation: intent) } // not after the reply, a round trip later
         services.registry.track(Task {
             var landed = false

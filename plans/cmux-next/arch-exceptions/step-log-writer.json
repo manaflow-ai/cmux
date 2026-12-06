@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-02",
+  "row": "stateful_singletons",
+  "allow": 1,
+  "why": "ResizeStepLog.writer (ResizeStepLines) writes the live-resize step log's debug lines off the main thread, in order, only while someone streams that log: a streamed run on a loaded Mac had the main thread blocked about 20 ms per os_log call. The sink is the unified log itself, which is process-wide. Every piece of state the writer orders already lives on the static ResizeStepLog enum (the step counter, the open step, the run-loop observers), and lines from every window and step kind share one numbering, one order and one drop count, so one serial writer per process is what keeps them coherent; a second would interleave lines arbitrarily. ResizeStepLog.log is static and is reached through ResizeStepTimes from static call sites (ShellWindow.setFrame, the layout roots, CEFInTreeHosting, ResizeCommitMarks) that have no init path to inject through, as perf-recorder-singletons.json records for its siblings ResizeCommitMarks.shared and ResizeGestureTicks.shared. No existing owner fits: those two have other jobs, ResizeStepTimes.live is a value-type static, and moving the lock and queue onto ResizeStepLog as statics would add two global_mutable_statics sites instead of one. It is created lazily, only once the log streams.",
+  "author": "page-thread lane (claude opus 5.5, in-tree pages)",
+  "owner": "page-thread lane (makes ResizeStepLog an instance, with the writer a stored property, when ResizeStepTimes' callers get an injection path, the same trigger as perf-recorder-singletons.json)",
+  "receipt": "Review (independent Claude Opus subagent, not the author): SHIP at 38a01aa4ffaed3014793976b5c42942d69cc4bf6",
+  "expiry": "2026-12-28"
+}

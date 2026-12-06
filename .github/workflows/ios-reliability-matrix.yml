@@ -248,6 +248,15 @@ jobs:
         working-directory: cmux-next-ios/rust
         run: |
           set -o pipefail
+          mkdir -p "$RUNNER_TEMP/matrix"
+          # Held while the tree has no such test: #73277 put the phone and its Mac host back to the 11-22 code, from
+          # before the bench (#51471, 11-23). It gates again by itself once a replay brings the test back.
+          if [ ! -f crates/cmux-mobile-host/tests/scroll_to_display.rs ]; then
+            echo "SCROLL-GATE held: crates/cmux-mobile-host/tests/scroll_to_display.rs is not in this tree (removed by #73277); gates again when it is back" \
+              | tee "$RUNNER_TEMP/matrix/scroll.log"
+            echo "::notice::scroll-to-display gate held: its test is not in this tree (removed by #73277)"
+            exit 0
+          fi
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --release --locked -p cmux-mobile-host --test scroll_to_display -- --ignored --nocapture --test-threads=1 \
             2>&1 | tee "$RUNNER_TEMP/matrix/scroll.log"
@@ -396,7 +405,7 @@ jobs:
           # The same derived data as the cells step (it read $RUNNER_TEMP/dd-ios-sim, not the slot, and so rebuilt on
           # a slotted runner): its products are reused with test-without-building, only the tests run (ask-8897af0345).
           derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}"
-          action=test
+          action="test"
           if compgen -G "$derived/Build/Products/*.xctestrun" >/dev/null; then action=test-without-building; fi
           echo "tick cells: xcodebuild $action"
           xcodebuild "$action" -scheme CmuxMobileKit-Package -destination "id=$UDID,arch=arm64" \

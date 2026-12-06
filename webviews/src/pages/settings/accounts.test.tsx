@@ -1,4 +1,4 @@
-// Settings > Accounts: cmux Account, unified GitHub card (App + CLI), Teams, and Slack.
+// Settings > Accounts: cmux Account, unified GitHub card (App + CLI), and Teams.
 // AI model provider groups (ChatGPT/Codex, Claude, Anthropic, Other Providers, Local Models)
 // stay off the Accounts page.
 import { act } from "react";
@@ -144,12 +144,13 @@ test("cmux's row shows the signed-in account and Sign Out runs cmux.signOut", as
   const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
   expect(row().querySelector(".accounts-status")).toBeNull();
   expect(row().textContent).not.toContain("Signed in");
-  expect(row().textContent).toContain("s…@e…");
+  expect(row().textContent).toContain("sam@example.com");
+  expect(page.container.querySelector('[data-card="slack-connection"]')).toBeNull();
   await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.signOut"]')!.click());
   await settle();
   expect(page.provider.accountRuns.at(-1)).toEqual({ action: "cmux.signOut" });
   expect(row().querySelector(".accounts-status")).toBeNull();
-  expect(row().textContent).toContain("Sign in to sync GitHub, Slack, teams, and Cloud machines");
+  expect(row().textContent).toContain("Sign in to sync GitHub, teams, and Cloud machines");
   expect(row().querySelector('[data-account-button="cmux.signIn"]')).not.toBeNull();
   page.unmount();
 });

@@ -12,7 +12,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { Api, CHAT_START_SIZE, claudeStubSettingsProgram, credentialSeen, directExec, judgeStubCredentials, MODEL_STUB_PY, freshAccountSignUp, http, INSTALLER_SWIFT, listAllMachines, loginPrograms, passwordSignIn, resolveBackend, STACK, waitPreflight, waitRunning } from "./cloud-journey.ts";
+import { Api, CHAT_START_SIZE, claudeStubSettingsProgram, credentialSeen, directExec, judgeStubCredentials, MODEL_STUB_PY, freshAccountSignUp, GUEST_AGENT_AUTH_DIR, http, INSTALLER_SWIFT, listAllMachines, loginPrograms, passwordSignIn, resolveBackend, STACK, waitPreflight, waitRunning } from "./cloud-journey.ts";
 import { mintInstallToken, Socket, type InstallState } from "./auto-journey.ts";
 
 const PRODUCT = "96ee46878c55c81ed64316b870a01cf6e3f2c71f";
@@ -129,8 +129,6 @@ export function stubClaudeLogin(seed = randomBytes(24).toString("hex")) {
   check(/^sk-ant-oat01-[\x21-\x7e]{20,}$/.test(token), "made-up login has the wrong form");
   return token;
 }
-/** The guest image's agent-auth folder (cloud-journey GUEST_AGENT_AUTH_DIR). */
-const GUEST_AGENT_AUTH_DIR = "/home/cmux/.config/cmux/agent-auth";
 export const STUB_LINE = "journal recovery retains the complete native conversation across a silent running tool";
 /**
  * The model stub's script for this test's three turns, as the real agent answered them: 700 numbered lines with no

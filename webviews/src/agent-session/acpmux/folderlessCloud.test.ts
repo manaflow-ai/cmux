@@ -86,6 +86,12 @@ test("an unsent Cloud chat has Cloud sources and an unsent Mac chat has local fo
     kind: "localFolders",
     addFolder: true,
   });
+  // Cloud picked on a page of this Mac: Folder on this Mac is offered beside the repositories (a folder of this
+  // Mac goes to Cloud as itself); never without this Mac's list, nor once the start is out.
+  const listsThisMac = { ...preStart, cloudStartOut: false, cloudListsThisMac: true };
+  expect(folderMenu(listsThisMac)).toEqual({ kind: "cloudSources", addFolder: true });
+  expect(folderMenu({ ...listsThisMac, localChoices: false }).addFolder).toBe(false);
+  expect(folderMenu({ ...listsThisMac, cloudStartOut: true }).addFolder).toBe(false);
   expect(folderMenu({ ...preStart, cloudStartOut: true })).toEqual({ kind: "label", addFolder: false });
   // A started chat on this Mac keeps Add folder… (a new chat in a folder this Mac's panel picks).
   expect(

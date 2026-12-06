@@ -283,7 +283,14 @@ impl SentRows {
 /// patches: the whole row as `session_changed` with its `rowSeq`, or `session_patch`. `notice` is
 /// the notification's other fields. False, with nothing sent, for a connection that did not ask:
 /// the caller sends the whole row as before.
-pub(super) fn send_row(conn: &Conn, key: &str, full: bool, row: &Value, notice: Value) -> bool {
+pub(super) fn send_row(
+    conn: &Conn,
+    key: &str,
+    full: bool,
+    attached: bool,
+    row: &Value,
+    notice: Value,
+) -> bool {
     if !conn.session_delta.load(Ordering::SeqCst) {
         return false;
     }
@@ -296,17 +303,24 @@ pub(super) fn send_row(conn: &Conn, key: &str, full: bool, row: &Value, notice: 
     // Held while it is queued: a resync (`resync`) and the fan-out send rows of one chat from
     // two tasks, and the client applies them in `rowSeq` order.
     let mut rows = conn.sent_rows.lock_or_recover();
+    let kind = if attached { super::outbound::Row::Attached } else { super::outbound::Row::None };
     match rows.change(key, full, row) {
         Change::Whole { row_seq } => {
             params.insert("session".into(), row.clone());
             params.insert("rowSeq".into(), json!(row_seq));
-            conn.send(&Message::notification(method::MUX_SESSION_CHANGED, Value::Object(params)));
+            conn.send_row(
+                &Message::notification(method::MUX_SESSION_CHANGED, Value::Object(params)),
+                kind,
+            );
         }
         Change::Patch { patch, row_seq } => {
             params.insert("patch".into(), patch);
             params.insert("rowSeq".into(), json!(row_seq));
             params.insert("baseRowSeq".into(), json!(row_seq - 1));
-            conn.send(&Message::notification(method::MUX_SESSION_PATCH, Value::Object(params)));
+            conn.send_row(
+                &Message::notification(method::MUX_SESSION_PATCH, Value::Object(params)),
+                kind,
+            );
         }
     }
     drop(rows);
@@ -334,7 +348,7 @@ pub(super) fn resync(
     let full = conn.sub_opts(id).is_some() || conn.watch_tools.load(Ordering::SeqCst);
     let row = if full { hub.session_summary(&s) } else { hub.session_list_summary(&s) };
     let notice = json!({"sessionId": id, "kind": "status", "recordKind": "resync", "seq": s.read_meta(|m| m.last_seq)});
-    Ok(json!({"sent": send_row(conn, id, full, &row, notice)}))
+    Ok(json!({"sent": send_row(conn, id, full, true, &row, notice)}))
 }
 
 /// `key`'s chat is gone from `conn`'s view: its next row goes out whole.

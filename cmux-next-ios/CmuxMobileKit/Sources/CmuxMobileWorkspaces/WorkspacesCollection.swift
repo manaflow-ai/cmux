@@ -1,20 +1,20 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import OSLog
 import SwiftUI
 import UIKit
 
 private let theme = CmuxMobileTheme.standard
+private let restoreLog = Logger(subsystem: "dev.cmux.mobile", category: "workspaces-list")
 
 /// One item of the Workspaces list, as plain values: a row's whole input, so
 /// the list reconfigures exactly the items whose value changed.
 enum WorkspacesListItem: Equatable {
     /// "Needs You", "Pinned", "Workspaces" / "Recent": a title that scrolls with the rows.
     case title(String)
-    /// Every Mac is asleep (All Macs, no search).
-    case asleep
-    /// The filtered Mac can't be used: what is wrong and Retry, above its last-known rows (cmux#52200).
-    case recovery(String)
+    /// Every Mac is offline (All Macs, no search), in the words the page shows.
+    case asleep(WorkspacesList.AllOfflineNote)
     /// A Mac workspace group's header.
     case group(WorkspaceGroupHeaderModel)
     /// Group by Folder: a folder's header over its loose rows.
@@ -95,6 +95,8 @@ struct WorkspacesCollectionActions {
     var swipe: (String, WorkspacesListItem) -> UISwipeActionsConfiguration?
     /// Pull to refresh (live only).
     var refresh: (() async -> Void)?
+    /// A finger began to scroll the list (a pressed row's warm ahead lets go).
+    var scrollBegan: (() -> Void)? = nil
 }
 
 /// Scrolls the Workspaces list from its owner (the close popover, a fold
@@ -158,13 +160,17 @@ struct WorkspacesCollection: UIViewRepresentable {
 final class WorkspacesCollectionView: UICollectionView {
     /// VoiceOver's three-finger scroll down at the top refreshes, as it does with `UIRefreshControl`.
     var accessibilityRefresh: (() -> Bool)?
-    /// The list came back on screen (its controller applies what it held).
-    var onWindow: (() -> Void)?
+    /// After each layout pass (the live structure's settle: `WorkspacesListController.settleShownCells`).
+    var didLayout: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        didLayout?()
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else { return }
-        onWindow?()
         var responder: UIResponder? = self
         while let next = responder?.next {
             if let controller = next as? UIViewController {
@@ -185,7 +191,9 @@ final class WorkspacesCollectionView: UICollectionView {
 /// Each item's height as SwiftUI measured it, for its value, the list's
 /// width and the text size: a cell that comes on screen with a value it was
 /// measured at before takes that height without a SwiftUI sizing pass (it
-/// cost most of the main thread while scrolling). Bounded by the list's items.
+/// cost most of the main thread while scrolling). One cache per text size, so a
+/// size the person switches back to keeps its heights (WS-18). Bounded by the
+/// list's items at each size the person used (`prune`).
 @MainActor
 final class WorkspacesHeightCache {
     struct Key {
@@ -199,46 +207,64 @@ final class WorkspacesHeightCache {
         var height: CGFloat
     }
 
-    private var entries: [String: Entry] = [:]
-    /// Row heights by shape: below the accessibility sizes a row is two
-    /// single-line texts, so its height depends on its icon, not its words.
-    private var shapes: [String: (width: CGFloat, height: CGFloat)] = [:]
-    var textSize: UIContentSizeCategory = .large {
-        didSet {
-            guard textSize != oldValue else { return }
-            entries.removeAll()
-            shapes.removeAll()
-        }
+    /// The heights measured at one text size.
+    private struct Sized {
+        var entries: [String: Entry] = [:]
+        /// Row heights by shape: below the accessibility sizes a row is two
+        /// single-line texts, so its height depends on its icon, not its words.
+        var shapes: [String: (width: CGFloat, height: CGFloat)] = [:]
     }
+
+    private var sizes: [UIContentSizeCategory: Sized] = [:]
+    /// The list's text size, for a caller that names none (a cell names its own: its traits
+    /// change with the person's text size before the list applies its next model).
+    var textSize: UIContentSizeCategory = .large
     private(set) var hits = 0
 
-    func height(_ key: Key, width: CGFloat) -> CGFloat? {
+    func height(_ key: Key, width: CGFloat, size: UIContentSizeCategory? = nil) -> CGFloat? {
         // A Mac line's "Last seen 4m ago" moves on in its own view (`OnMinute`) with no new
         // value, so its height is measured each time, never cached (a few lines, one per Mac).
         if case .fold = key.item { return nil }
-        if let shape = shape(key.item), let known = shapes[shape], known.width == width {
+        let size = size ?? textSize
+        guard let sized = sizes[size] else { return nil }
+        if let shape = shape(key.item, size: size), let known = sized.shapes[shape], known.width == width {
             hits += 1
             return known.height
         }
-        guard let entry = entries[key.id], entry.width == width, entry.item == key.item else { return nil }
+        guard let entry = sized.entries[key.id], entry.width == width, entry.item == key.item else { return nil }
         hits += 1
         return entry.height
     }
 
-    func store(_ key: Key, width: CGFloat, height: CGFloat) {
+    func store(_ key: Key, width: CGFloat, height: CGFloat, size: UIContentSizeCategory? = nil) {
         if case .fold = key.item { return }
-        if let shape = shape(key.item) {
-            shapes[shape] = (width, height)
+        let size = size ?? textSize
+        if let shape = shape(key.item, size: size) {
+            sizes[size, default: Sized()].shapes[shape] = (width, height)
         } else {
-            entries[key.id] = Entry(item: key.item, width: width, height: height)
+            sizes[size, default: Sized()].entries[key.id] = Entry(item: key.item, width: width, height: height)
         }
+    }
+
+    /// Drops the heights of items the list no longer has, at every text size: a closed
+    /// workspace's height never stays for the session.
+    func prune(keeping ids: Set<String>) {
+        for (size, sized) in sizes {
+            sizes[size]?.entries = sized.entries.filter { ids.contains($0.key) }
+        }
+    }
+
+    /// The items with a height of their own at `size` (tests).
+    func entryIDs(at size: UIContentSizeCategory) -> Set<String> {
+        guard let entries = sizes[size]?.entries else { return [] }
+        return Set(entries.keys)
     }
 
     /// A row's shape: what its height depends on below the accessibility sizes
     /// (one line each for the name and the status, or the name alone). Nil at accessibility sizes,
     /// where the name and the status wrap to two lines: measured per row.
-    private func shape(_ item: WorkspacesListItem) -> String? {
-        guard case let .row(model) = item, !textSize.isAccessibilityCategory else { return nil }
+    private func shape(_ item: WorkspacesListItem, size: UIContentSizeCategory) -> String? {
+        guard case let .row(model) = item, !size.isAccessibilityCategory else { return nil }
         let icon = model.workspace.icon ?? ""
         let iconKind = icon.isEmpty ? "none" : (WorkspaceSwatch.isSymbol(icon) ? "symbol" : "emoji")
         // One line (compact, or a blank status line that the row leaves out) or two.
@@ -256,7 +282,9 @@ final class WorkspacesListCell: UICollectionViewCell {
     var heights: WorkspacesHeightCache?
     var key: WorkspacesHeightCache.Key?
     /// The plain list's separator end, from the trailing edge.
-    static let separatorTrailing = CmuxMobileListRowMetrics.separatorTrailing
+    static let separatorTrailing: CGFloat = 16
+    /// The keys of a live structure apply's slides and fades (`LiveCompensation.screenSpace`).
+    static let liveAnimationPrefix = "live."
     /// A hairline under a row, from the rows' text column to 16 pt from the trailing edge.
     var showsSeparator = false {
         didSet { hairline.isHidden = !showsSeparator }
@@ -273,6 +301,14 @@ final class WorkspacesListCell: UICollectionViewCell {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        // A reused cell draws another row: a slide or fade left from the row it drew goes.
+        for key in layer.animationKeys() ?? [] where key.hasPrefix(Self.liveAnimationPrefix) {
+            layer.removeAnimation(forKey: key)
+        }
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -291,7 +327,9 @@ final class WorkspacesListCell: UICollectionViewCell {
         #if DEBUG
         ListApplyProbe.shared.count("ws.cell.fit")
         #endif
-        if let key, let heights, let height = heights.height(key, width: width) {
+        // The cell's own text size: its traits follow the person's text size at once.
+        let size = traitCollection.preferredContentSizeCategory
+        if let key, let heights, let height = heights.height(key, width: width, size: size) {
             let fitted = attributes.copy() as? UICollectionViewLayoutAttributes ?? attributes
             fitted.size = CGSize(width: width, height: height)
             return fitted
@@ -300,14 +338,84 @@ final class WorkspacesListCell: UICollectionViewCell {
         #if DEBUG
         ListApplyProbe.shared.count("ws.cell.measure")
         #endif
-        if let key, let heights { heights.store(key, width: width, height: fitted.size.height) }
+        if let key, let heights { heights.store(key, width: width, height: fitted.size.height, size: size) }
         return fitted
+    }
+}
+
+/// The Workspaces list's layout: the plain list, plus the offset a live structure apply asks for
+/// (`WorkspacesLiveStructure`, `LiveCompensation.layoutTarget`): UIKit asks the layout where the
+/// offset ends after an update, inside the update's own animation.
+final class WorkspacesListLayout: UICollectionViewCompositionalLayout {
+    /// While a live apply runs: the offset that keeps the row being read where it was on screen.
+    var anchorTarget: (() -> CGFloat?)?
+    /// Updates whose end offset the anchor set (tests).
+    private(set) var anchoredTargets = 0
+
+    override func targetContentOffset(forProposedContentOffset proposedContentOffset: CGPoint) -> CGPoint {
+        if let y = anchorTarget?() {
+            anchoredTargets += 1
+            return CGPoint(x: proposedContentOffset.x, y: y)
+        }
+        return super.targetContentOffset(forProposedContentOffset: proposedContentOffset)
     }
 }
 
 @MainActor
 final class WorkspacesListController: NSObject, UICollectionViewDelegate {
+    /// How a live structure apply (`WorkspacesLiveStructure` on) keeps the rows on screen in place
+    /// while it animates (the P1b prototype compares them; `screenSpace` is the one it ships on).
+    enum LiveCompensation: String, CaseIterable, CustomStringConvertible {
+        /// The snapshot and the offset at once, neither animated; then each row whose place on
+        /// screen changed slides there from where it was, a row that came fades in, and a row that
+        /// went fades out where it was. A row that kept its place on screen has no animation, and
+        /// the list's bounds never animate.
+        case screenSpace
+        /// The snapshot and the offset in one `UIView.animate`: the moved cells and the list's
+        /// bounds animate together, so a row that did not move should stay put on screen. Under a
+        /// real finger they fall out of step: the stress rig (diag 3, 2026-12-04) saw the row being
+        /// read drawn up to 57 pt off its place while the cell's position animation ran and the
+        /// list's bounds animation had been dropped or stacked differently.
+        case animationBlock
+        /// The snapshot animated, then the offset set at once (the naive order: rows that did not
+        /// move jump by the change and slide back).
+        case afterApply
+        /// The snapshot animated; the layout answers UIKit's end-offset question with the anchor's.
+        case layoutTarget
+        var description: String { rawValue }
+    }
+
     private let control: WorkspacesListControl
+    private var layout: WorkspacesListLayout?
+    /// Tests: the live structure switch, whatever the defaults say.
+    var liveStructureOverride: Bool?
+    var liveCompensation: LiveCompensation = .screenSpace
+    var isLiveStructure: Bool { liveStructureOverride ?? WorkspacesLiveStructure.isOn }
+    /// A live structure change's animation (UIKit's own update length).
+    static let structureDuration: TimeInterval = 0.3
+    /// Live structure applies: animated, and the ones that applied with no animation (Reduce Motion
+    /// counted apart: there no structure change animates, by the person's choice).
+    private(set) var liveAnimatedCount = 0
+    private(set) var unanimatedStructureCount = 0
+    private(set) var reduceMotionStructureCount = 0
+    /// `screenSpace` applies: rows on screen that slid to a new place, rows that faded in, and rows
+    /// that left the screen drawn out by a copy of them (tests).
+    private(set) var liveSlidRows = 0
+    private(set) var liveFadedInRows = 0
+    private(set) var liveLeavingRows = 0
+    /// Cells `settleShownCells` found off their row's laid-out frame after a live apply, and the
+    /// first one (tests).
+    private(set) var settledCells = 0
+    /// Of `settledCells`, the ones a layout pass after the apply found (`WorkspacesCollectionView.didLayout`).
+    private(set) var settledInLayout = 0
+    private(set) var firstSettledCell = ""
+    /// Copies of leaving rows still in the list, and when each one's animation ends (each goes then).
+    private var leavingCopies: [(view: UIView, ends: CFTimeInterval)] = []
+    /// Copies of leaving rows still in the list (tests).
+    var leavingCopiesShown: Int { leavingCopies.count }
+    /// Keys of the `screenSpace` animations: each one its own key, so one that starts while another
+    /// runs adds to it (it retargets from where the row is drawn) instead of replacing it.
+    private var liveAnimationSerial = 0
     private(set) var collectionView: WorkspacesCollectionView?
     private var dataSource: UICollectionViewDiffableDataSource<String, String>?
     private var actions: WorkspacesCollectionActions?
@@ -368,18 +476,14 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             self?.swipeActions(at: indexPath)
         }
         let listConfig = config
-        let layout = UICollectionViewCompositionalLayout { index, environment in
+        let layout = WorkspacesListLayout { index, environment in
             let section = NSCollectionLayoutSection.list(using: listConfig, layoutEnvironment: environment)
             // The gap SwiftUI's plain List drew between sections (`listSectionSpacing(4)`).
             section.contentInsets = NSDirectionalEdgeInsets(top: index == 0 ? 0 : Self.sectionSpacing, leading: 0, bottom: 0, trailing: 0)
             return section
         }
+        self.layout = layout
         let view = WorkspacesCollectionView(frame: .zero, collectionViewLayout: layout)
-        view.onWindow = { [weak self] in
-            // Before the frame that shows it again (a back swipe draws the list at once).
-            guard let self, self.pending != nil, !self.applyScheduled else { return }
-            self.applyPending()
-        }
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
         view.keyboardDismissMode = .onDrag
@@ -388,6 +492,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         view.allowsSelection = false
         view.delegate = self
         view.accessibilityIdentifier = "workspaces.list"
+        view.didLayout = { [weak self] in
+            guard let self, self.isLiveStructure, self.liveCompensation == .screenSpace else { return }
+            self.settleShownCells(inLayout: true)
+        }
 
         // Rows reuse row cells only: a reused cell keeps its SwiftUI graph and updates it in place.
         let rowCell = UICollectionView.CellRegistration<WorkspacesListCell, String> { [weak self] cell, _, id in
@@ -402,15 +510,39 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 : collectionView.dequeueConfiguredReusableCell(using: otherCell, for: indexPath, item: id)
         }
         collectionView = view
+        #if DEBUG
+        ListApplyProbe.shared.shownRows["workspaces"] = { [weak self] in self?.shownRowsForProbe() ?? [] }
+        #endif
         return view
     }
 
+    #if DEBUG
+    /// The row cells on screen and the workspace each was filled with (the volatility bench).
+    private func shownRowsForProbe() -> [ListApplyProbe.ShownRow] {
+        guard let collectionView else { return [] }
+        return collectionView.visibleCells.compactMap { cell -> ListApplyProbe.ShownRow? in
+            guard let cell = cell as? WorkspacesListCell, let indexPath = collectionView.indexPath(for: cell),
+                  let id = dataSource?.itemIdentifier(for: indexPath), items[id]?.isRow == true else { return nil }
+            guard let last = shown[ObjectIdentifier(cell)], last.id == id, case let .row(model) = last.item else {
+                return ListApplyProbe.ShownRow(id: id, value: nil)
+            }
+            return ListApplyProbe.ShownRow(id: id, value: AnyHashable(model.workspace))
+        }
+    }
+    #endif
+
     /// Fills a cell with its item's current value, and remembers what it shows.
     private func configure(_ cell: WorkspacesListCell, _ id: String) {
-        guard let item = items[id], let actions else { return }
         #if DEBUG
         ListApplyProbe.shared.count("ws.cell.configure")
+        ListApplyProbe.shared.phase("ws.cell") { fill(cell, id) }
+        #else
+        fill(cell, id)
         #endif
+    }
+
+    private func fill(_ cell: WorkspacesListCell, _ id: String) {
+        guard let item = items[id], let actions else { return }
         cell.heights = heights
         cell.key = WorkspacesHeightCache.Key(id: id, item: item)
         if case let .row(model) = item {
@@ -433,6 +565,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     /// Each item's measured height for its value, width and text size.
     private let heights = WorkspacesHeightCache()
+    /// The measured heights (tests).
+    var heightCache: WorkspacesHeightCache { heights }
 
     /// What each cell was last filled with: a prepared cell that missed a
     /// change is filled again when it comes on screen.
@@ -444,12 +578,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// Each item's insets in its cell, as the SwiftUI list's row insets were.
     static func margins(_ item: WorkspacesListItem) -> EdgeInsets {
         switch item {
-        case .row: CmuxMobileListRowMetrics.insets
+        case .row: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 20)
         case .title: EdgeInsets(top: 14, leading: 0, bottom: 2, trailing: 20)
         case .group: EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 20)
         case .folder: EdgeInsets(top: 10, leading: 0, bottom: 2, trailing: 20)
         case .fold: EdgeInsets(top: 10, leading: 0, bottom: 4, trailing: 20)
-        case .asleep, .recovery: EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
+        case .asleep: EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
         case .loading: EdgeInsets()
         }
     }
@@ -492,10 +626,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         #endif
         heights.textSize = collectionView?.traitCollection.preferredContentSizeCategory ?? .large
         guard let next = pending, let dataSource else { return }
-        // Off screen (a workspace is open over the list), the latest model waits
-        // for the list to come back: a busy Mac's pushes would otherwise diff and
-        // lay out the hidden list on main while the person types in a composer.
-        guard collectionView?.window != nil || dataSource.snapshot().numberOfSections == 0 else { return }
         pending = nil
         let changedItems = pendingItems
         let movedItems = pendingMoves
@@ -506,10 +636,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         shownVersion = next.version
         var animated = pendingAnimated && !UIAccessibility.isReduceMotionEnabled && collectionView?.window != nil
         pendingAnimated = false
-        // Never an animated whole-list snapshot under a moving list (a new workspace or a Needs
-        // You change from a busy Mac, mid-scroll): it animated every row, and the frame it ran
-        // in dropped. The change shows at once instead; at rest, rows still animate in.
-        if animated, isScrolling(now: CACurrentMediaTime()) {
+        let live = isLiveStructure
+        if live {
+            // Live structure: every structure change animates, a live one from the Mac and one
+            // under a moving list too (Reduce Motion aside); the rows on screen stay in place.
+            animated = !UIAccessibility.isReduceMotionEnabled && collectionView?.window != nil
+        } else if animated, isScrolling(now: CACurrentMediaTime()) {
+            // Never an animated whole-list snapshot under a moving list (a new workspace or a Needs
+            // You change from a busy Mac, mid-scroll): it animated every row, and the frame it ran
+            // in dropped. The change shows at once instead; at rest, rows still animate in.
             animated = false
             unanimatedWhileScrollingCount += 1
         }
@@ -535,23 +670,29 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             patchedApplyCount += 1
         } else {
             sections = ListSectionIDs.unique(next.sections)
-            plan = ListApplyPlan.make(old: shownSections, oldItems: items, new: sections, newItems: next.items)
+            plan = Self.timed("ws.plan") { ListApplyPlan.make(old: shownSections, oldItems: items, new: sections, newItems: next.items) }
         }
         items = next.items
         lastReconfigured = plan.reconfigure
+        // Rows came or went: the heights of rows the list no longer has go, at every text size.
+        if plan.membershipChanged { heights.prune(keeping: Set(next.items.keys)) }
         let now = CACurrentMediaTime()
         // A live reorder while the person scrolls (finger down or coasting) waits for the scroll
         // to rest: the rows update in place, and the order catches up in one apply at rest
         // (`applyDeferredOrder`). Rows coming or going, and a row into or out of Needs You (a
         // change of a section's rows), apply at once. Moving a row of a long list re-lays out
         // every row between its places, a frame's budget on a busy Mac's every tick.
-        if plan.orderChanged, !plan.membershipChanged, !shownSections.isEmpty, isScrolling(now: now),
+        // Live structure holds nothing: the order shows on the next frame, mid-scroll too.
+        if !live, plan.orderChanged, !plan.membershipChanged, !shownSections.isEmpty, isScrolling(now: now),
            changedItems != nil || Self.sameRows(shownSections, sections) {
             deferredSections = sections
             deferredReorderCount += 1
+            #if DEBUG
+            ListApplyProbe.shared.onHeld?("workspaces")
+            #endif
             noteReorderCounts()
             watchForRest()
-            reconfigureShown(plan.reconfigure)
+            reconfigureShown(plan.reconfigure, keepingReader: true)
             return
         }
         // At rest, or the model's order is the one shown again: nothing stays held.
@@ -561,12 +702,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             // At the top, at rest: a row moving to the top slides there.
             animated = !UIAccessibility.isReduceMotionEnabled
         }
-        applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil, animated: animated)
+        applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil, animated: animated, live: live)
         // Changed rows: the cells on screen take their new value in place (only a
         // cell whose height changes asks the layout again); every other cell is
         // filled when it is dequeued or comes on screen. A `reconfigureItems`
         // snapshot re-solved the whole list's layout for each change.
-        reconfigureShown(plan.reconfigure)
+        reconfigureShown(plan.reconfigure, keepingReader: live || !animated)
     }
 
     /// Shows `sections`: the moved items alone (`moved`, a patched model's, or a few found by
@@ -574,16 +715,33 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// `resting`: the held order applied as the scroll ends (UIKit's end callbacks still read as
     /// scrolling then), not a reorder under a moving list.
     private func applyOrder(_ sections: [ListSectionIDs], plan: ListApplyPlan, moved: Set<String>?, animated: Bool,
-                            resting: Bool = false) {
+                            resting: Bool = false, live: Bool = false) {
         guard let dataSource else { return }
-        let anchor = animated ? nil : readingAnchor()
-        if plan.orderChanged || dataSource.snapshot().numberOfSections == 0 {
+        // Live: the first list shows at once; every later structure change animates and keeps the
+        // rows on screen in place in the same pass.
+        let firstList = dataSource.snapshot().numberOfSections == 0
+        let animated = animated && !(live && firstList)
+        if live, animated, let collectionView {
+            // A live apply reads the row being read, and where each row on screen sits, from the
+            // layout: a pass still pending (the finger moved the list, a row on screen was sized)
+            // runs first, so the cells, the layout and the anchor agree. The next frame ran it anyway.
+            Self.timed("ws.ls.prelayout") { UIView.performWithoutAnimation { collectionView.layoutIfNeeded() } }
+        }
+        let anchor = animated && !live ? nil : readingAnchor()
+        if plan.orderChanged || firstList {
             // The rows that changed place: the row kept in place is never one of them (a row that
             // went to the top would take the list there with it).
             var travelled: Set<String> = []
+            var snapshot: NSDiffableDataSourceSnapshot<String, String>
             if let moved, !moved.isEmpty, !plan.membershipChanged {
-                travelled = moved
-                var snapshot = dataSource.snapshot()
+                // The snapshot below moves every row of `moved`, but the rows that travelled are only
+                // the ones that changed order. A patch's `moved` also holds each changed row whose
+                // index shifted because another row moved past it (a busy Mac: every working agent's
+                // spinner title changes a few times a second, so every row on screen can be in it).
+                // Skipping those left `restore` no row to keep, and the rows on screen jumped one
+                // row's height (61 pt on the stress rig, 2026-12-04).
+                travelled = Self.movedItems(from: shownSections, to: sections)
+                snapshot = dataSource.snapshot()
                 var places: [(section: Int, index: Int, id: String)] = []
                 for (s, section) in sections.enumerated() {
                     for (index, id) in section.items.enumerated() where moved.contains(id) { places.append((s, index, id)) }
@@ -598,12 +756,11 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                         snapshot.moveItem(place.id, afterItem: last)
                     }
                 }
-                dataSource.apply(snapshot, animatingDifferences: animated)
                 movedApplyCount += 1
             } else if !plan.membershipChanged, !shownSections.isEmpty, let moves = Self.moves(from: shownSections, to: sections) {
                 // A live reorder (a row went to the top): moved items only, in place.
                 travelled = Set(moves.map(\.id))
-                var snapshot = dataSource.snapshot()
+                snapshot = dataSource.snapshot()
                 for move in moves {
                     if let before = move.before {
                         snapshot.moveItem(move.id, beforeItem: before)
@@ -612,23 +769,335 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                         snapshot.appendItems([move.id], toSection: move.section)
                     }
                 }
-                dataSource.apply(snapshot, animatingDifferences: animated)
                 movedApplyCount += 1
             } else {
-                if anchor != nil { travelled = Self.movedItems(from: shownSections, to: sections) }
-                var snapshot = NSDiffableDataSourceSnapshot<String, String>()
-                for section in sections {
-                    snapshot.appendSections([section.id])
-                    snapshot.appendItems(section.items, toSection: section.id)
+                if anchor != nil { travelled = Self.timed("ws.travel") { Self.movedItems(from: shownSections, to: sections) } }
+                snapshot = Self.timed("ws.snap") {
+                    var snapshot = NSDiffableDataSourceSnapshot<String, String>()
+                    for section in sections {
+                        snapshot.appendSections([section.id])
+                        snapshot.appendItems(section.items, toSection: section.id)
+                    }
+                    return snapshot
                 }
+            }
+            if live, !firstList {
+                if animated {
+                    liveAnimatedCount += 1
+                } else if UIAccessibility.isReduceMotionEnabled {
+                    reduceMotionStructureCount += 1
+                } else {
+                    unanimatedStructureCount += 1
+                }
+            }
+            let liveApply = live && animated
+            if liveApply {
+                applyLive(snapshot, anchor: anchor, travelled: travelled)
+            } else {
                 dataSource.apply(snapshot, animatingDifferences: animated)
             }
             applyCount += 1
+            #if DEBUG
+            if !shownSections.isEmpty { ListApplyProbe.shared.onStructure?("workspaces", animated, plan.membershipChanged) }
+            #endif
             if !resting, isScrolling(now: CACurrentMediaTime()), !plan.membershipChanged { movedWhileScrollingCount += 1 }
-            if let anchor { restore(anchor, excluding: travelled) }
+            // After the counts, as before the switch: the restore's own offset change is not a scroll.
+            if !liveApply, let anchor { restore(anchor, excluding: travelled) }
         }
         shownSections = sections
         noteReorderCounts()
+    }
+
+    /// A live structure change, animated, with the rows on screen kept where they are (the first
+    /// row of `anchor` still listed and not in `travelled`), by `liveCompensation`.
+    private func applyLive(_ snapshot: NSDiffableDataSourceSnapshot<String, String>, anchor: ReadingAnchor?, travelled: Set<String>) {
+        guard let dataSource else { return }
+        switch liveCompensation {
+        case .screenSpace:
+            applyInScreenSpace(snapshot, anchor: anchor, travelled: travelled)
+        case .animationBlock:
+            UIView.animate(withDuration: Self.structureDuration, delay: 0, options: [.allowUserInteraction, .curveEaseInOut]) {
+                dataSource.apply(snapshot, animatingDifferences: true)
+                if let anchor { self.restore(anchor, excluding: travelled) }
+            }
+        case .afterApply:
+            dataSource.apply(snapshot, animatingDifferences: true)
+            if let anchor { restore(anchor, excluding: travelled) }
+        case .layoutTarget:
+            if let anchor, let layout, let collectionView {
+                layout.anchorTarget = { [weak layout, weak collectionView] in
+                    guard let layout, let collectionView,
+                          let kept = anchor.ids.first(where: { !travelled.contains($0.id) && dataSource.indexPath(for: $0.id) != nil }),
+                          let indexPath = dataSource.indexPath(for: kept.id),
+                          let frame = layout.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
+                    let minY = -collectionView.adjustedContentInset.top
+                    let maxY = max(minY, layout.collectionViewContentSize.height - collectionView.bounds.height
+                        + collectionView.adjustedContentInset.bottom)
+                    return min(max(frame.minY - kept.delta, minY), maxY)
+                }
+            }
+            dataSource.apply(snapshot, animatingDifferences: true)
+            layout?.anchorTarget = nil
+        }
+    }
+
+    /// `LiveCompensation.screenSpace`: the snapshot, and the offset that keeps the row being read in
+    /// place, apply at once with no animation of their own; then only what moved on screen animates,
+    /// in screen space. A row that kept its place on screen gets no animation, so nothing can draw it
+    /// away from that place, and the list's bounds never animate: a finger landing mid-animation, or
+    /// a second change mid-animation, has no bounds animation to drop or to stack out of step.
+    /// - A row on screen before and after slides from its old place on screen to its new one, on a
+    ///   key of its own: a later change adds its slide to it, from where the row is drawn then.
+    /// - A row that comes on screen past an edge (rows on screen went, or came above it) slides in
+    ///   with the rows beside it; a new row, or one that moved here from off screen, fades in. One
+    ///   the finger brought on (the rows beside it kept their places) just shows.
+    /// - A row that leaves the screen is drawn out by a copy of it: a removed row, or one that moved
+    ///   off screen, fades where it was; one pushed past an edge slides there with the rows beside it.
+    /// Places are the layout's (`layoutAttributesForItem`), before and after, as the anchor's are: a
+    /// cell's own frame can lag the layout by a pass (a row sized in the apply's layout pass moves
+    /// its cell in the next one), and a slide from that frame drew the row being read up to 61 pt
+    /// off its place under a finger (the stress rig, 2026-12-04).
+    private func applyInScreenSpace(_ snapshot: NSDiffableDataSourceSnapshot<String, String>, anchor: ReadingAnchor?,
+                                    travelled: Set<String>) {
+        guard let dataSource, let collectionView else { return }
+        sweepLeavingCopies()
+        let old = dataSource.snapshot()
+        let offsetBefore = collectionView.contentOffset.y
+        func laidTop(_ indexPath: IndexPath) -> CGFloat? { collectionView.layoutAttributesForItem(at: indexPath)?.frame.minY }
+        // The rows on screen, top first, and where each is laid out on screen.
+        var shown: [(id: String, cell: UICollectionViewCell)] = []
+        var before: [String: CGFloat] = [:]
+        var placed: [ShownRow] = []
+        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
+            guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath),
+                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
+            shown.append((id, cell))
+            before[id] = frame.minY - offsetBefore
+            placed.append(ShownRow(id: id, top: frame.minY - offsetBefore, height: frame.height))
+        }
+        // Copies of the rows on screen that may leave it, when one may: the rows on screen are no
+        // longer one run in the same order, or nothing keeps them in place (the top of the list).
+        // Only those rows (`mayLeave`): a copy is a round trip to the render server, and copying
+        // every row on screen for each new workspace cost the live apply most of its time.
+        var copies: [String: UIView] = [:]
+        if anchor == nil || Self.screenChanges(shown.map(\.id), in: snapshot) {
+            Self.timed("ws.ls.copies") {
+                let kept = anchor?.ids.first(where: { !travelled.contains($0.id) && snapshot.indexOfItem($0.id) != nil })?.id
+                let range = collectionView.contentSize.height + collectionView.adjustedContentInset.top
+                    + collectionView.adjustedContentInset.bottom - collectionView.bounds.height
+                let leaving = Self.mayLeave(placed, screen: collectionView.bounds.height, old: old.itemIdentifiers,
+                                            new: snapshot.itemIdentifiers, kept: kept, travelled: travelled,
+                                            nearEnd: offsetBefore + collectionView.adjustedContentInset.top
+                                                > range - collectionView.bounds.height)
+                for (id, cell) in shown where leaving.contains(id) {
+                    guard let copy = cell.snapshotView(afterScreenUpdates: false) else { continue }
+                    copy.frame = cell.layer.presentation()?.frame ?? cell.frame
+                    copy.isUserInteractionEnabled = false
+                    copies[id] = copy
+                }
+            }
+        }
+        UIView.performWithoutAnimation {
+            Self.timed("ws.ls.apply") { dataSource.apply(snapshot, animatingDifferences: false) }
+            if let anchor { Self.timed("ws.ls.restore") { restore(anchor, excluding: travelled) } }
+            Self.timed("ws.ls.layout") { collectionView.layoutIfNeeded() }
+        }
+        Self.timed("ws.ls.settle") { settleShownCells() }
+        let offsetAfter = collectionView.contentOffset.y
+        // The rows on screen now, top first, and how far each was from its new place on screen.
+        var after: [(id: String, cell: UICollectionViewCell, delta: CGFloat?)] = []
+        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
+            guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath),
+                  let top = laidTop(indexPath) else { continue }
+            after.append((id, cell, before[id].map { $0 - (top - offsetAfter) }))
+        }
+        for (index, row) in after.enumerated() {
+            if let delta = row.delta {
+                if abs(delta) > 0.5 { slide(row.cell.layer, from: delta, why: "moved") }
+                continue
+            }
+            if old.indexOfItem(row.id) == nil || travelled.contains(row.id) {
+                fadeIn(row.cell.layer)
+                continue
+            }
+            // Past an edge: it moves with the nearest row that was on screen (above it, else below);
+            // when that row kept its place, the finger brought this one on, and it just shows.
+            let beside = after[..<index].last(where: { $0.delta != nil })?.delta ?? after[(index + 1)...].first(where: { $0.delta != nil })?.delta
+            if let beside, abs(beside) > 0.5 { slide(row.cell.layer, from: beside, why: "beside") }
+        }
+        let still = Set(after.map(\.id))
+        for (id, copy) in copies where !still.contains(id) {
+            // Where it was on screen: the same place in the content, moved with the offset.
+            copy.frame.origin.y += offsetAfter - offsetBefore
+            collectionView.insertSubview(copy, at: 0)
+            let gone = snapshot.indexOfItem(id) == nil || travelled.contains(id)
+            var target = copy.frame
+            if !gone, let indexPath = dataSource.indexPath(for: id),
+               let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame {
+                let limit = collectionView.bounds.height
+                target.origin.y += min(max(frame.minY - copy.frame.minY, -limit), limit)
+            }
+            liveLeavingRows += 1
+            leavingCopies.append((copy, CACurrentMediaTime() + Self.structureDuration))
+            // A backstop for the completion below (a copy left in the list would show a row as it
+            // was): a run-loop timer in the common modes, not the main dispatch queue, as `watchForRest`.
+            let sweep = Timer(timeInterval: Self.structureDuration + 0.05, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sweepLeavingCopies() }
+            }
+            RunLoop.main.add(sweep, forMode: .common)
+            UIView.animate(withDuration: Self.structureDuration, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                copy.frame = target
+                if gone { copy.alpha = 0 }
+            } completion: { [weak self] _ in
+                self?.removeLeavingCopy(copy)
+            }
+        }
+    }
+
+    /// `body`, timed for the stress watch in DEBUG builds (`ListApplyProbe.phase`).
+    private static func timed<T>(_ name: String, _ body: () -> T) -> T {
+        #if DEBUG
+        ListApplyProbe.shared.phase(name, body)
+        #else
+        body()
+        #endif
+    }
+
+    /// Takes a leaving row's copy out of the list once its animation ended.
+    private func removeLeavingCopy(_ copy: UIView) {
+        copy.removeFromSuperview()
+        leavingCopies.removeAll { $0.view === copy }
+    }
+
+    /// Takes out the copies whose animation should have ended by now, when its completion has not
+    /// come (a timer just after each animation's end, the next apply, a scroll).
+    private func sweepLeavingCopies(now: CFTimeInterval = CACurrentMediaTime()) {
+        guard !leavingCopies.isEmpty else { return }
+        for copy in leavingCopies where copy.ends <= now { copy.view.removeFromSuperview() }
+        leavingCopies.removeAll { $0.ends <= now }
+    }
+
+    /// Puts each cell the list draws at the frame the layout gives its row. After the unanimated
+    /// apply and the offset that keeps the row being read in place, UIKit can leave a cell where its
+    /// row was in the content before the apply (the kit's coasting case: the cell of a row that had
+    /// just gone off the top, 104 pt below its row's place, the height of the two rows that went
+    /// above it, back on screen over another row), and its later passes do not move a cell whose row
+    /// is laid out off screen. Every cell the list shows (its visible cells, and any other cell not
+    /// hidden), after the apply and after each layout pass while the live structure is on. Counted
+    /// (tests): `settledCells`, `settledInLayout`.
+    private func settleShownCells(inLayout: Bool = false) {
+        guard let collectionView else { return }
+        var cells = collectionView.visibleCells
+        for case let cell as UICollectionViewCell in collectionView.subviews where !cell.isHidden && !cells.contains(cell) {
+            cells.append(cell)
+        }
+        UIView.performWithoutAnimation {
+            for cell in cells {
+                guard let indexPath = collectionView.indexPath(for: cell),
+                      let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
+                      abs(cell.frame.minY - frame.minY) > 0.25 || abs(cell.frame.height - frame.height) > 0.25 else { continue }
+                settledCells += 1
+                if inLayout { settledInLayout += 1 }
+                if firstSettledCell.isEmpty {
+                    firstSettledCell = String(format: "%@ item=%ld cell=%.1f+%.1f laid=%.1f+%.1f offset=%.1f",
+                                              inLayout ? "layout" : "apply", indexPath.item, Double(cell.frame.minY),
+                                              Double(cell.frame.height), Double(frame.minY), Double(frame.height),
+                                              Double(collectionView.contentOffset.y))
+                }
+                cell.frame = frame
+            }
+        }
+    }
+
+    /// Draws `layer` `delta` pt below its place on screen, and slides it there. `why` ends the
+    /// animation's key (`live.slide.N.why`), so the reader watch says which rule slid a row.
+    private func slide(_ layer: CALayer, from delta: CGFloat, why: String) {
+        let move = CABasicAnimation(keyPath: "position.y")
+        move.isAdditive = true
+        move.fromValue = delta
+        move.toValue = 0
+        move.duration = Self.structureDuration
+        move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        liveAnimationSerial += 1
+        layer.add(move, forKey: WorkspacesListCell.liveAnimationPrefix + "slide.\(liveAnimationSerial).\(why)")
+        liveSlidRows += 1
+    }
+
+    /// Fades `layer` in where it is.
+    private func fadeIn(_ layer: CALayer) {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = Self.structureDuration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        liveAnimationSerial += 1
+        layer.add(fade, forKey: WorkspacesListCell.liveAnimationPrefix + "fade.\(liveAnimationSerial)")
+        liveFadedInRows += 1
+    }
+
+    /// Whether the rows on screen (`shown`, top first) are no longer one run, in the same order, in
+    /// `snapshot`: one of them went, or a row came between two of them.
+    static func screenChanges(_ shown: [String], in snapshot: NSDiffableDataSourceSnapshot<String, String>) -> Bool {
+        var last: Int?
+        for id in shown {
+            guard let index = snapshot.indexOfItem(id) else { return true }
+            if let last, index != last + 1 { return true }
+            last = index
+        }
+        return false
+    }
+
+    /// A row on screen before a live apply: its top on screen (from the list's bounds) and height.
+    struct ShownRow: Equatable {
+        var id: String
+        var top: CGFloat
+        var height: CGFloat
+    }
+
+    /// The rows on screen (`shown`, top first) that a live apply from `old` to `new` may take off
+    /// the screen (`screen` points tall): each row that goes or travels, and each row that rows
+    /// coming or going between it and the row kept in place (`kept`; nil: the top of the list,
+    /// which stays) may push past an edge. A row that comes counts as `rowBound` tall (half again
+    /// the tallest row on screen); a row that goes, its own height when on screen. `nearEnd`: the
+    /// list shows its end, where the offset that keeps `kept` in place can be clamped, so any row
+    /// may move: all of them (at the top nothing clamps).
+    static func mayLeave(_ shown: [ShownRow], screen: CGFloat, old: [String], new: [String], kept: String?,
+                         travelled: Set<String>, nearEnd: Bool) -> Set<String> {
+        let all = Set(shown.map(\.id))
+        // At the top (no kept row) the offset stays at its least: no clamp moves anything.
+        guard !(nearEnd && kept != nil), let tallest = shown.map(\.height).max(), tallest > 0 else { return all }
+        let rowBound = tallest * 1.5
+        var oldIndex: [String: Int] = [:]
+        for (index, id) in old.enumerated() where oldIndex[id] == nil { oldIndex[id] = index }
+        var newIndex: [String: Int] = [:]
+        for (index, id) in new.enumerated() where newIndex[id] == nil { newIndex[id] = index }
+        func stays(_ id: String) -> Bool { oldIndex[id] != nil && newIndex[id] != nil && !travelled.contains(id) }
+        if let kept, !stays(kept) { return all }
+        let heights = Dictionary(shown.map { ($0.id, $0.height) }, uniquingKeysWith: { first, _ in first })
+        let keptOld = kept.flatMap { oldIndex[$0] } ?? -1
+        let keptNew = kept.flatMap { newIndex[$0] } ?? -1
+        var leaving: Set<String> = []
+        for row in shown {
+            guard stays(row.id), let was = oldIndex[row.id], let now = newIndex[row.id] else {
+                leaving.insert(row.id)
+                continue
+            }
+            if row.id == kept { continue }
+            // Between the kept row and this one: the rows that came push it away from the kept row,
+            // the rows that went pull it toward it.
+            var away: CGFloat = 0
+            let (newFrom, newTo) = now > keptNew ? (keptNew + 1, now) : (now + 1, keptNew)
+            if newFrom < newTo { for index in newFrom..<newTo where !stays(new[index]) { away += rowBound } }
+            var toward: CGFloat = 0
+            let (oldFrom, oldTo) = was > keptOld ? (keptOld + 1, was) : (was + 1, keptOld)
+            if oldFrom < oldTo { for index in oldFrom..<oldTo where !stays(old[index]) { toward += heights[old[index]] ?? rowBound } }
+            // Below the kept row, away is down; above it, up.
+            let below = now > keptNew
+            let down = below ? away : toward
+            let up = below ? toward : away
+            if row.top + down >= screen || row.top + row.height - up <= 0 { leaving.insert(row.id) }
+        }
+        return leaving
     }
 
     /// Reorders applied while the list moved (none: they wait for rest; tests and UI tests).
@@ -714,6 +1183,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         probe.count("ws.apply.redrawn", reconfigureCount - configuredBefore)
         layoutIfNeededForProbe()
         let ms = (CACurrentMediaTime() - started) * 1000
+        probe.onApplyTime?("workspaces", ms)
         if ms > 4 {
             probe.onSlowApply?(String(format: "ws-apply ms=%.1f redrawn=%d moved=%d patched=%d whole_items=%d sections=%d",
                                       ms, reconfigureCount - configuredBefore, lastMovedCount, lastWasPatched ? 1 : 0,
@@ -733,15 +1203,61 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         dataSource?.snapshot().itemIdentifiers(inSection: section) ?? []
     }
 
-    /// The changed rows on screen take their new value in place.
-    private func reconfigureShown(_ ids: [String]) {
-        guard let dataSource else { return }
+    /// Where the row `id` is drawn on screen this frame: its cell's top in the list's visible
+    /// bounds, both as the render shows them mid-animation (presentation layers); nil when the row
+    /// has no cell, or its cell is hidden (UIKit keeps some cells it does not draw) (tests, the live
+    /// structure probe).
+    func drawnTop(of id: String) -> CGFloat? {
+        guard let collectionView, let indexPath = dataSource?.indexPath(for: id),
+              let cell = collectionView.cellForItem(at: indexPath), !cell.isHidden else { return nil }
+        // Both from the same committed frame: a cell made since the last commit has no presentation
+        // yet, and the list's presentation then still holds the offset from before it.
+        if let cellLayer = cell.layer.presentation(), let listLayer = collectionView.layer.presentation() {
+            return cellLayer.frame.minY - listLayer.bounds.minY
+        }
+        return cell.layer.frame.minY - collectionView.layer.bounds.minY
+    }
+
+    /// The cell drawing row `id` this frame, if it is on screen (tests: a cell made mid-animation).
+    func drawnCell(of id: String) -> UICollectionViewCell? {
+        guard let collectionView, let indexPath = dataSource?.indexPath(for: id) else { return nil }
+        return collectionView.cellForItem(at: indexPath)
+    }
+
+    /// Whether the row `id`'s cell is drawn somewhere other than its laid-out place this frame
+    /// (an update animation moving it).
+    func isMoving(_ id: String) -> Bool {
+        guard let collectionView, let indexPath = dataSource?.indexPath(for: id),
+              let cell = collectionView.cellForItem(at: indexPath), let drawn = cell.layer.presentation() else { return false }
+        return abs(drawn.frame.minY - cell.layer.frame.minY) > 0.25
+    }
+
+    /// The changed rows on screen take their new value in place. `keepingReader`: a row that grows
+    /// or shrinks with it (its status line comes or goes, a name wraps) leaves the row being read
+    /// where it is on screen, in the same frame; rows below it move, and rows off screen change
+    /// silently when they come on (option B of the Workspaces list rewrite, Aziz 2026-12-03). Before,
+    /// a row above the reader gaining its status line pushed the row being read down a line.
+    private func reconfigureShown(_ ids: [String], keepingReader: Bool) {
+        guard let dataSource, !ids.isEmpty else { return }
+        let anchor = keepingReader ? readingAnchor() : nil
+        var redrawn = false
+        #if DEBUG
+        var redrawnIDs: [String] = []
+        defer {
+            if !redrawnIDs.isEmpty { ListApplyProbe.shared.onValues?("workspaces", redrawnIDs, UIView.inheritedAnimationDuration > 0) }
+        }
+        #endif
         for id in ids {
             guard let indexPath = dataSource.indexPath(for: id),
                   let cell = collectionView?.cellForItem(at: indexPath) as? WorkspacesListCell else { continue }
             configure(cell, id)
             reconfigureCount += 1
+            redrawn = true
+            #if DEBUG
+            redrawnIDs.append(id)
+            #endif
         }
+        if redrawn, let anchor { restore(anchor, excluding: []) }
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -826,9 +1342,14 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        actions?.scrollBegan?()
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         lastScrolled = CACurrentMediaTime()
         pullToRefresh?.scrolled()
+        sweepLeavingCopies(now: lastScrolled)
     }
 
     /// The list is moving under the person: a finger on it, or coasting. An offset change the
@@ -859,14 +1380,25 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// under the bar; nil at the top of the list (there a new row shows at the top). After an
     /// apply, the first one still listed that did not move keeps its place: nothing off screen,
     /// and no row the reader is not looking at, moves what the reader sees.
+    /// Also while the list is out of the window (another tab shown, a workspace pushed over it): it
+    /// keeps applying what the Mac sends, and the person comes back to the rows they left. Then the
+    /// rows are the layout's in the list's bounds (it lays out there but draws no cells).
     func readingAnchor() -> ReadingAnchor? {
-        guard let collectionView, let dataSource, collectionView.window != nil else { return nil }
+        guard let collectionView, let dataSource, collectionView.bounds.height > 0 else { return nil }
         let offset = collectionView.contentOffset.y
         let top = offset + collectionView.adjustedContentInset.top
         guard top > 0.5 else { return nil }
         var reading: [(id: String, delta: CGFloat)] = []
         var peeking: [(id: String, delta: CGFloat)] = []
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
+        let shown: [IndexPath]
+        if collectionView.window != nil {
+            shown = collectionView.indexPathsForVisibleItems
+        } else {
+            collectionView.layoutIfNeeded()
+            shown = (collectionView.collectionViewLayout.layoutAttributesForElements(in: collectionView.bounds) ?? [])
+                .filter { $0.representedElementCategory == .cell }.map(\.indexPath)
+        }
+        for indexPath in shown.sorted() {
             guard let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame, frame.maxY > top,
                   let id = dataSource.itemIdentifier(for: indexPath) else { continue }
             if frame.midY > top { reading.append((id, frame.minY - offset)) } else { peeking.append((id, frame.minY - offset)) }
@@ -876,31 +1408,58 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     /// Keeps the anchor's first row that is still listed and not in `moved` where it was on screen.
+    /// Moving the offset can bring rows on screen that the list then sizes (an estimate becomes a
+    /// measured height), which moves the rows below them: the list lays out again and puts the row
+    /// back, `restorePasses` times at most (a row moving into a new Needs You section above the
+    /// reader under a finger moved it 9.33 pt with one pass).
     private func restore(_ anchor: ReadingAnchor, excluding moved: Set<String>) {
         guard let collectionView, let dataSource else { return }
-        collectionView.layoutIfNeeded()
-        for (id, delta) in anchor.ids where !moved.contains(id) {
+        guard let kept = anchor.ids.first(where: { !moved.contains($0.id) && dataSource.indexPath(for: $0.id) != nil })
+        else { return }
+        let (id, delta) = (kept.id, kept.delta)
+        // Where the offset must be for the row to sit `delta` below it, within the list's scroll range.
+        func target() -> CGFloat? {
             guard let indexPath = dataSource.indexPath(for: id),
-                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
+                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
             let minY = -collectionView.adjustedContentInset.top
             let maxY = max(minY, collectionView.contentSize.height - collectionView.bounds.height
                 + collectionView.adjustedContentInset.bottom)
-            let y = min(max(frame.minY - delta, minY), maxY)
+            return min(max(frame.minY - delta, minY), maxY)
+        }
+        var moves = 0
+        for _ in 0..<Self.restorePasses {
+            collectionView.layoutIfNeeded()
+            guard let y = target() else { return }
             // Not `setContentOffset(_:animated:)`: a plain offset keeps a finger's drag and a coast going.
-            if abs(y - collectionView.contentOffset.y) > 0.25 {
-                collectionView.contentOffset.y = y
-                anchoredApplyCount += 1
+            guard abs(y - collectionView.contentOffset.y) > 0.25 else {
+                if moves > 0 { anchoredApplyCount += 1 }
+                return
             }
-            return
+            collectionView.contentOffset.y = y
+            moves += 1
+        }
+        anchoredApplyCount += 1
+        // Still moving after the last pass: the row is where the last layout put it, and the
+        // next apply or layout settles it. Counted (tests) and logged, never looped on.
+        collectionView.layoutIfNeeded()
+        if let y = target(), abs(y - collectionView.contentOffset.y) > 0.25 {
+            unsettledRestoreCount += 1
+            let passes = Self.restorePasses
+            let off = Double(y - collectionView.contentOffset.y)
+            restoreLog.error("the row being read did not settle in \(passes, privacy: .public) passes: \(off, privacy: .public) pt off")
         }
     }
+
+    /// Layout passes a restore takes at most (each sizes the rows the last one brought on screen).
+    static let restorePasses = 3
+    /// Restores whose row was still off its place after `restorePasses` passes (tests).
+    private(set) var unsettledRestoreCount = 0
 
     func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
         pullToRefresh?.scrolled()
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        pullToRefresh?.endedDecelerating()
         applyDeferredOrder(ended: true)
     }
 
@@ -910,11 +1469,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         applyDeferredOrder(ended: true)
-    }
-
-    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
-                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        pullToRefresh?.willEndDragging(targetContentOffset: targetContentOffset)
     }
 
     // MARK: Rows

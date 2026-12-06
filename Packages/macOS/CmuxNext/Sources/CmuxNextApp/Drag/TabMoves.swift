@@ -1,3 +1,4 @@
+import CmuxNextAgentLanes
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -7,6 +8,7 @@ import enum CmuxNextLayout.DockEdge
 import enum CmuxNextLayout.DropTarget
 import enum CmuxNextLayout.DockMode
 import enum CmuxNextLayout.DockRole
+import enum CmuxNextLayout.SplitAxis
 import CmuxNextWorkspaceNaming
 import Foundation
 import CmuxNextTabs
@@ -34,7 +36,8 @@ enum TabMoves {
         // The tab shows in its new pane in this turn (the intent), and a pane it empties leaves in it. Marked first (where the tab is).
         // A cross-pane move the daemon refuses answers `moved: false` (Home's pinned tab), not an error: it fails as one, the pane shows again.
         let leave = depart(tab, into: pane, from: source, services: services), send = daemon.intendNow("move-tab", .moveTab(surface: surface, toPane: target, index: index), transaction: transaction) { connection -> Void in
-            if try await connection.moveTab(surface, to: target, index: wire, transaction: echoes ? transaction : nil).moved == false, crosses { throw DaemonError.command(cmd: "move-tab", message: "not moved", code: nil) }
+            let daemonPane = try await daemon.store.daemonTarget(target)
+            if try await connection.moveTab(surface, to: daemonPane, index: wire, transaction: echoes ? transaction : nil).moved == false, crosses { throw DaemonError.command(cmd: "move-tab", message: "not moved", code: nil) }
         }, completion = leave(true, completion)
         services.registry.track(Task {
             let ok = await send() != nil
@@ -74,7 +77,7 @@ enum TabMoves {
     static func respawn(for tab: TabModel, in pane: PaneModel, services: AppServices) -> SplitRespawn? {
         switch tab.kind {
         case .pty:
-            return .terminal(SpawnOptions(cwd: tab.cwd, workspace: services.workspaceKey(of: pane)))
+            return .terminal(SpawnOptions(cwd: tab.cwd, size: services.paneController(for: pane)?.newTerminalSize ?? servicesSinglePaneTerminalSize(services), workspace: services.workspaceKey(of: pane)))
         case .browser:
             guard tab.isFrontendOwned, case let browserTabs = services.cache.browserTabs, !browserTabs.isIncognitoTab(tab.id),
                   case .open(let choice) = browserTabs.resolve(requested: nil, inherited: tab.browserEngine)
@@ -129,20 +132,18 @@ enum TabMoves {
         // tab still in its pane: the sizing then goes once the reply's events are in the store (below).
         let from = services.locateTab(model: tab)?.1.handle
         if echoes { daemon.store.whenApplied(transaction) { if let now = services.locateTab(model: tab)?.1.handle, now != from { sizing() } } }
-        // Its new split shows with the daemon's tree, and an emptied pane leaves in that same layout.
+        let resolvedRespawn: SplitRespawn? = respawn.map { value in
+            guard case .terminal(var opts) = value, opts.size == nil else { return value }
+            let src = services.locateTab(model: tab)?.1, axis: SplitAxis = edge == .left || edge == .right ? .horizontal : .vertical
+            opts.size = (src?.handle == pane.handle ? services.paneController(for: pane).flatMap { paneProjectedSplitTerminalSize($0, axis: axis) } : src.flatMap { services.paneController(for: $0)?.newTerminalSize }) ?? services.paneController(for: pane)?.newTerminalSize ?? servicesSinglePaneTerminalSize(services)
+            return .terminal(opts)
+        }
         let completion = depart(tab, services: services)(false, completion)
         services.registry.track(Task {
             let ok = await daemon.request("move-tab-to-split") { connection -> Void in
                 do {
-                    if let respawn {
-                        try await MoveTabToSplitRespawnRequest(surface: surface, pane: paneHandle, edge: edge, respawn: respawn,
-                                                               transaction: echoes ? transaction : nil).send(on: connection)
-                    } else {
-                        _ = try await connection.moveTabToSplit(surface, pane: paneHandle, edge: edge, keepFocus: keepFocus, transaction: echoes ? transaction : nil)
-                    }
-                } catch DaemonError.missingCapabilities where respawn == nil {
-                    try await fallbackSplit(surface, target: paneHandle, edge: edge, connection: connection)
-                }
+                    if let resolvedRespawn { try await MoveTabToSplitRespawnRequest(surface: surface, pane: paneHandle, edge: edge, respawn: resolvedRespawn, transaction: echoes ? transaction : nil).send(on: connection) } else { _ = try await connection.moveTabToSplit(surface, pane: paneHandle, edge: edge, keepFocus: keepFocus, transaction: echoes ? transaction : nil) }
+                } catch DaemonError.missingCapabilities where resolvedRespawn == nil { try await fallbackSplit(surface, target: paneHandle, edge: edge, connection: connection) }
             } != nil
             if ok { daemon.whenApplied(transaction) { sizing() } }
             completion(ok)
@@ -296,7 +297,10 @@ enum TabMoves {
         }
         let offTheRecord = tab.kind == .browser && (incognito ?? (services.cache.browserTabs.isIncognitoTab(tab.id) == true))
         let pageTitle = tab.kind == .browser && !offTheRecord ? services.cache.existingBrowser(tab.id)?.tab.state.title : nil
-        return NewWorkspaceName.Tab(kind: kind, userName: tab.name, title: tab.titleText, pageTitle: pageTitle,
+        // A terminal that reads as its chat (a hand-off's, `TerminalChatTabs.faces`) names its workspace as that chat does: one conversation, one name.
+        let kept = tab.kind != .pty ? nil : services.agentTabs.terminalChat.face(of: tab, machine: services.agentTabs.daemonListing(tab)?.machineID)
+        let title = kept.map { TerminalChatTabs.title(of: $0, lane: $0.run.flatMap { services.agentLanes.lane($0) }) } ?? tab.titleText
+        return NewWorkspaceName.Tab(kind: kind, userName: tab.name, title: title, pageTitle: pageTitle,
                                     url: tab.url, cwd: tab.cwd)
     }
 

@@ -123,24 +123,24 @@ host_fetch() { # <relative object path> <destination file>
   # object fails every reader); it holds nothing, so it is never served.
   [[ -f "$path" && ! -s "$path" ]] && rm -f "$path"
   if [[ ! -s "$path" ]]; then
-    exec {lock}>"$path.lock" 2>/dev/null || return 1
-    if ! flock -w 900 "$lock"; then exec {lock}>&-; return 1; fi
+    exec {lock}>"$path.lock" 2>/dev/null || return 1  # bash32-parse: ok (the Linux runner pool's host store)
+    if ! flock -w 900 "$lock"; then exec {lock}>&-; return 1; fi  # bash32-parse: ok (the Linux runner pool's host store)
     if [[ ! -s "$path" ]]; then
       local part="$path.part.$$"
       if bucket_fetch "$1" "$part" && [[ -s "$part" ]]; then
-        mv -f "$part" "$path" || { rm -f "$part"; exec {lock}>&-; return 1; }
+        mv -f "$part" "$path" || { rm -f "$part"; exec {lock}>&-; return 1; }  # bash32-parse: ok (the Linux runner pool's host store)
         echo "r2-cache: host store filled ${1##*/} ($(wc -c <"$path" | tr -d ' ') bytes)"
       else
         status=$?
         rm -f "$part"
-        exec {lock}>&-
+        exec {lock}>&-  # bash32-parse: ok (the Linux runner pool's host store)
         [[ "$status" == 22 ]] && return 22
         return 1
       fi
     else
       echo "r2-cache: host store hit ${1##*/} (filled by another job while this one waited)"
     fi
-    exec {lock}>&-
+    exec {lock}>&-  # bash32-parse: ok (the Linux runner pool's host store)
   else
     echo "r2-cache: host store hit ${1##*/}"
   fi
@@ -156,7 +156,7 @@ host_prune() {
   [[ "$max_kib" -gt 0 ]] || return 0
   used="$(du -sk "$CMUX_HOST_OBJECT_CACHE" 2>/dev/null | cut -f1)" || return 0
   [[ "${used:-0}" -gt "$max_kib" ]] || return 0
-  exec {plock}>"${CMUX_HOST_OBJECT_CACHE%/}/.prune.lock" 2>/dev/null || return 0
+  exec {plock}>"${CMUX_HOST_OBJECT_CACHE%/}/.prune.lock" 2>/dev/null || return 0  # bash32-parse: ok (the Linux runner pool's host store)
   if flock -n "$plock"; then
     local size f
     while IFS=' ' read -r _ size f; do
@@ -165,7 +165,7 @@ host_prune() {
     done < <(find "$CMUX_HOST_OBJECT_CACHE" -type f -path '*/objects/*' ! -name '*.lock' ! -name '*.part.*' \
                -printf '%T@ %s %p\n' 2>/dev/null | sort -n)
   fi
-  exec {plock}>&-
+  exec {plock}>&-  # bash32-parse: ok (the Linux runner pool's host store)
   return 0
 }
 host_drop() { # <relative object path>: an archive that would not unpack is never served again
@@ -314,11 +314,14 @@ request_to() { # <body file> <curl args...>
 # as a multipart upload instead; the object, its key and every restore stay the same. Parts go up
 # CI_CACHE_R2_PART_JOBS at a time: one stream moved the 5853 MB delta in 3 min 18 s (machine channel run
 # 45998862249, x86_64, 2026-11-27), all of it before the channel could point at the new build.
-multipart_bytes="${CI_CACHE_R2_MULTIPART_BYTES:-4294967296}"
-part_bytes="${CI_CACHE_R2_PART_BYTES:-536870912}"
+# One PUT is one stream: the cmux-tui darwin leg's 1942 MB workspace delta took 115-235 s as a single PUT
+# (~9 MB/s from the hetzner-2 runners, 2026-12-03), on the nightly's critical path because publish waits
+# on the whole build job. Anything above 256 MiB now goes up in 128 MiB parts, six at a time.
+multipart_bytes="${CI_CACHE_R2_MULTIPART_BYTES:-268435456}"
+part_bytes="${CI_CACHE_R2_PART_BYTES:-134217728}"
 part_jobs="${CI_CACHE_R2_PART_JOBS:-6}"
-[[ "$multipart_bytes" =~ ^[0-9]+$ ]] || multipart_bytes=4294967296
-[[ "$part_bytes" =~ ^[0-9]+$ ]] && ((part_bytes >= 5242880)) || part_bytes=536870912
+[[ "$multipart_bytes" =~ ^[0-9]+$ ]] || multipart_bytes=268435456
+[[ "$part_bytes" =~ ^[0-9]+$ ]] && ((part_bytes >= 5242880)) || part_bytes=134217728
 [[ "$part_jobs" =~ ^[0-9]+$ ]] && ((part_jobs >= 1)) || part_jobs=6
 
 # Uploads one part and writes "<status> <etag>" to <work>/part.<n>.result.
@@ -482,6 +485,21 @@ save() {
   work="$(mktemp -d)"
   url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/objects/$key.$extension"
   status="$(request --head --dump-header "$work/headers" "$url")" || status=000
+  # CI_CACHE_R2_SKIP_SUPERSEDED=1: a newer run already saved under this key's deepest prefix, so every
+  # pointer would be "left as is" and the archive would never be restored by prefix. Skip archiving and
+  # uploading it (the cmux-tui workspace delta: minutes on the publish path for an orphan object).
+  if [[ "$status" == 404 && "${CI_CACHE_R2_SKIP_SUPERSEDED:-}" == 1 && "$key" == *-* ]]; then
+    local newest
+    if [[ "$(request --head --dump-header "$work/latest" \
+      "${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/latest/${key%-*}-")" == 200 ]]; then
+      newest="$(header x-amz-meta-generation "$work/latest")"
+      if valid_generation "${newest:-0}" && (( 10#${newest:-0} > 10#$generation )); then
+        rm -rf "$work"
+        echo "r2-cache: ${key%-*}- already names a newer save (generation $newest > $generation); nothing to save"
+        return 0
+      fi
+    fi
+  fi
   local room_short=""
   if [[ "$status" == 404 ]] && ! room_for_archive "$work"; then
     rm -rf "$work"

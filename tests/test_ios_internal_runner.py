@@ -15,6 +15,7 @@ import gzip
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,14 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import ios_internal_runner as picker  # noqa: E402
 import workflow_jobs  # noqa: E402
+
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 LABEL = "glaeda-runner-mini-ios-internal"
 WORKFLOW = ROOT / ".github" / "workflows" / "ios-internal-nightly.yml"
@@ -272,9 +281,12 @@ class ArchiveSource(unittest.TestCase):
             input_file = "cmux-next-ios/App/Info.plist"
             catalog = "cmux-next-ios/verify/nested/example.xcstrings"
             media = "cmux-next-ios/verify/nested/recording.mp4"
-            build_dirs = ("Packages", "vendor/stack-auth-swift-sdk-prerelease", "AppIcon.icon", "cmux-tui",
-                          "schemas", "backend/catalog", "backend/packages", "plans/cmux-next", "skills", "mux", "samples")
-            build_inputs = [f"{directory}/input" for directory in build_dirs]
+            # The source step's own list (testflight-build.sh `paths=(...)`), read here rather than copied: #67207 added
+            # two files to it that a hand-kept copy lacked, and the step's `ls-files --error-unmatch` failed on them.
+            listed = re.search(r"^paths=\((.*?)\)", (ROOT / "cmux-next-ios/scripts/testflight-build.sh").read_text(),
+                               re.M | re.S)
+            build_inputs = [name if (ROOT / name).is_file() else f"{name}/input"
+                            for name in listed.group(1).split() if name != "cmux-next-ios"]
             for name in [input_file, catalog, media, "web/unrelated.bin", ".gitmodules", *build_inputs]:
                 path = seed / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -283,7 +295,7 @@ class ArchiveSource(unittest.TestCase):
             git(seed, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "fixture")
             sha = git(seed, "rev-parse", "HEAD")
             mirror = root / "cmux.git"
-            git(root, "clone", "-q", "--bare", "seed", str(mirror))
+            git_fixture_env.clone_repo("seed", mirror, "--bare", cwd=root)
             marker = mirror / "glaeda-verified"
             output = root / "output"
             env = dict(os.environ, ARCHIVE_PATHS=patterns, SHA=sha, RUNNER_TEMP=tmp,
@@ -297,8 +309,15 @@ class ArchiveSource(unittest.TestCase):
             (mirror / "glaeda-repair-pending").touch()
             self.assertEqual(warm(), "")
             (mirror / "glaeda-repair-pending").unlink()
+            # #69216: a commit the mirror lacks takes its commit and trees from GitHub. When that fetch fails the
+            # step fails (it is continue-on-error) with no directory, so "Checkout the commit" takes over.
             env["SHA"] = "1" * 40
-            self.assertEqual(warm(), "")
+            env["GH_TOKEN"] = "unused"
+            output.write_text("")
+            miss = subprocess.run(["bash", "-c", kept], cwd=root, env=env, capture_output=True, text=True)
+            self.assertNotEqual(miss.returncode, 0, miss.stdout)
+            self.assertIn(f"could not fetch {env['SHA']} from GitHub", miss.stdout)
+            self.assertEqual(output.read_text().strip(), "")
             env["SHA"] = sha
             for mode in ("full", "sparse", "mirror"):
                 start = time.monotonic()

@@ -57,6 +57,12 @@ PICKER_CONTEXTS = ("needs", "inputs", "steps", "matrix", "env", "jobs", "strateg
 # Jobs that keep the label as their literal last resort, and why. None today: the keyed signing jobs read a
 # stall-aware picker since cmux#27066. A new entry needs a reason; one no job needs any more fails the test.
 LARGE_MAC_LAST_RESORT: dict[str, str] = {}
+# Jobs that must run on one machine, and why. Each needs a declared outcome when that machine is away
+# (nightly_terminal_labels in .github/single-host-fallbacks.json); one no job needs any more fails the test.
+# None today: the macOS VM matrix left cmux-lawrence-2 for a pool of VM hosts with a fallback per major (2026-12-04,
+# docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md; Leo: "A host problem why dont we move them to more
+# macs too?").
+ONE_MACHINE_BY_DESIGN: dict[str, str] = {}
 
 # One machine: a per-runner glaeda label, or a mini or perf host's name.
 SINGLE_HOST = re.compile(
@@ -745,12 +751,16 @@ class RunsOnFallbackTests(unittest.TestCase):
 
     def test_no_runs_on_names_one_machine(self) -> None:
         failures = []
+        seen: set[str] = set()
         for path in workflows():
             for job_id, job in (load(path).get("jobs") or {}).items():
                 match = SINGLE_HOST.search(runs_on_text(job, path.name, job_id))
-                if match:
+                if match and f"{path.name} {job_id}" in ONE_MACHINE_BY_DESIGN:
+                    seen.add(f"{path.name} {job_id}")
+                elif match:
                     failures.append(f"{path.name} {job_id}: {match.group(0)}")
         self.assertEqual(failures, [], "a runs-on must name a pool, never one machine")
+        self.assertEqual(set(ONE_MACHINE_BY_DESIGN) - seen, set(), "an exception no job needs any more: drop it")
 
     def test_the_nightly_only_builder_is_reached_only_through_its_idle_pick(self) -> None:
         # One runner per dedicated Mac carries it, so a queue on it could wait a whole build. Only

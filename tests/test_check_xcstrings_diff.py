@@ -24,6 +24,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 CHECK = ROOT / "scripts/cmux-next/check-xcstrings-diff.py"
 EDIT = ROOT / "scripts/xcstrings-edit.py"
 GATE = ROOT / "scripts/cmux-next/prepush-gate.py"
@@ -68,6 +72,8 @@ class Repo:
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "CMUX_XCSTRINGS"))}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, HOME=str(root),
                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        # without_auto_maintenance: the test points GIT_CONFIG_GLOBAL at os.devnull itself.
+        git_fixture_env.without_auto_maintenance(self.env)
         self.git("init", "-q", "--initial-branch=feat-cmux-next")
 
     def git(self, *args: str) -> str:
