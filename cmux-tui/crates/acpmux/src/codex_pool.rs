@@ -110,10 +110,15 @@ const RESUME_WAIT: Duration = Duration::from_secs(30);
 mod rejoin;
 pub use rejoin::{INTERRUPTED, Rejoin, UNANSWERED};
 #[cfg(unix)]
+#[path = "codex_pool_exec.rs"]
+mod exec;
+#[cfg(unix)]
+use exec::exec_own;
+#[cfg(unix)]
 #[path = "codex_pool_server_exit.rs"]
 mod server_exit;
 #[cfg(unix)]
-use server_exit::{ServerExit, end_server};
+use server_exit::{ServerExit, end_server, reap_when_it_ends};
 
 /// Whether a chat's local Codex launch goes through the pool: on unless `ACPMUX_CODEX_POOL=0`
 /// in the profile's env or the daemon's.
@@ -770,18 +775,6 @@ pub fn take_seat(_home: &Path, _uid: u32, _key: &str, _chat: Option<&str>) -> Re
     Err(crate::platform::unsupported("the shared Codex app-server"))
 }
 
-/// Run the chat's own `codex app-server` in this process's place (`cmux_process::exec_replace`):
-/// `program` as [`resolve`] finds it on `PATH`, with this process's env less [`THREAD_ENV`].
-#[cfg(unix)]
-fn exec_own(program: &str, launch: &[String]) -> anyhow::Error {
-    let Some(found) = resolve(program, None) else {
-        return anyhow!("could not run {program}: not found on PATH");
-    };
-    let env = std::env::vars_os().filter(|(key, _)| key != THREAD_ENV);
-    let error = cmux_process::exec_replace(&found, launch, env);
-    anyhow!("could not run {program}: {error}")
-}
-
 type Ws = tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>;
 
 #[cfg(unix)]
@@ -849,11 +842,8 @@ async fn connect_or_start(
         }
     };
     drop(lock);
-    // Detached (`start_keeper`): it lives on after this relay. Reaped here when it ends first, so
-    // a relay that runs on leaves no zombie; the thread ends with that reap or with this process.
-    let _ = std::thread::Builder::new().name("codex-pool-keeper-reap".into()).spawn(move || {
-        let _ = keeper.wait();
-    });
+    // Detached (`start_keeper`): it lives on after this relay, which reaps it if it ends first.
+    drop(reap_when_it_ends(keeper));
     Ok(ws)
 }
 

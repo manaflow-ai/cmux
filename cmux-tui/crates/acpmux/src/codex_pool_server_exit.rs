@@ -1,10 +1,26 @@
-//! The keeper's hold on its shared Codex app-server (`codex_pool.rs`, `serve`): hearing that the
-//! server exited, and ending it. The server is a `cmux_process` child the keeper keeps: dropped
-//! while it runs, it and its process group are ended and reaped.
+//! The Codex pool's holds on the processes it starts (`codex_pool.rs`): the keeper's on its
+//! shared app-server (`serve`: hearing that the server exited, and ending it), and the relay's on
+//! the keeper it started (reaped when it ends). The server is a `cmux_process` child the keeper
+//! keeps: dropped while it runs, it and its process group are ended and reaped.
 
 use std::time::Duration;
 
 use super::signal_group;
+
+/// Reap `keeper`, detached (`start_keeper`: it outlives the relay that started it), whenever it
+/// ends while this relay still runs, so a relay that runs on leaves no zombie. The thread does
+/// only that wait: it ends with the keeper's reap (or with this process). `None` when no thread
+/// could start; the handle is the test's.
+pub(super) fn reap_when_it_ends(
+    mut keeper: cmux_process::Child,
+) -> Option<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("codex-pool-keeper-reap".into())
+        .spawn(move || {
+            let _ = keeper.wait();
+        })
+        .ok()
+}
 
 /// How often the keeper checks for the server's exit on a host with no exit event.
 const EXIT_CHECK: Duration = Duration::from_millis(100);

@@ -422,3 +422,33 @@ fn a_trip_holds_for_the_cooldown_and_then_lets_the_pool_back() {
     assert!(tripped(&home, now + TRIP_COOLDOWN.as_secs() + 1).is_none());
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// The relay's reap of the keeper it started (`connect_or_start`) ends when the keeper does: the
+/// thread waits on that one child and nothing else, so it cannot outlive it.
+#[cfg(unix)]
+#[test]
+fn the_keepers_reap_thread_ends_when_the_keeper_exits() {
+    use std::time::{Duration, Instant};
+    // As `start_keeper` starts and holds it: a session of its own, detached.
+    let mut keeper = cmux_process::Command::new("/bin/sh")
+        .args(["-c", "sleep 1"])
+        .stdin(cmux_process::Stdio::null())
+        .stdout(cmux_process::Stdio::null())
+        .stderr(cmux_process::Stdio::null())
+        .new_session()
+        .spawn()
+        .unwrap();
+    keeper.detach(KEEPER_OUTLIVES);
+    let pid = keeper.id() as libc::pid_t;
+    let reap = server_exit::reap_when_it_ends(keeper).expect("the reap thread starts");
+    assert!(!reap.is_finished(), "the reap thread ended while the keeper still ran");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !reap.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(reap.is_finished(), "the reap thread was still waiting 5 s after the keeper's exit");
+    reap.join().unwrap();
+    // Reaped by that thread, not left a zombie: the pid is no child of this process any more.
+    // SAFETY: waitpid with WNOHANG and no status pointer on this test's own child's pid.
+    assert_eq!(unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) }, -1);
+}
