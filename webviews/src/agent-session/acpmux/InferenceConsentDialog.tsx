@@ -7,6 +7,7 @@ import { Dialog, DialogDescription, DialogTitle } from "../../ui/Dialog";
 import { DialogButton } from "../../ui/DialogButton";
 import { useT } from "./i18n";
 import { agreeToSharedData, type ConsentPort, type ConsentView, type InferenceTiers } from "./inferenceConsent";
+import "./inferenceConsent.css";
 
 export function InferenceConsentDialog({
   view,
@@ -75,10 +76,13 @@ export function InferenceConsentDialog({
       {view.team === "ask_admin" && <p data-testid="inference-consent-team">{t("inferenceConsent.teamAsk")}</p>}
       {view.team === "admin_enables" && <p data-testid="inference-consent-team">{t("inferenceConsent.teamAdmin")}</p>}
       {failed && <p role="alert">{t("inferenceConsent.failed")}</p>}
-      <footer>
+      <div className="acpmux-inference-consent-actions">
         {/* Return presses "Not now": agreeing is never a key's default. */}
         <DialogButton
           dialogKey="return"
+          className="ui-button ui-btn"
+          data-variant="subtle"
+          data-size="md"
           ref={notNow}
           onClick={onClose}
           disabled={pending}
@@ -88,6 +92,9 @@ export function InferenceConsentDialog({
         </DialogButton>
         <DialogButton
           dialogKey={null}
+          className="ui-button ui-btn"
+          data-variant="solid"
+          data-size="md"
           onClick={agree}
           disabled={pending || !view.canAgree}
           title={view.canAgree ? undefined : t("inferenceConsent.teamAsk")}
@@ -95,7 +102,7 @@ export function InferenceConsentDialog({
         >
           {t(warn ? "inferenceConsent.turnOff" : "inferenceConsent.agree")}
         </DialogButton>
-      </footer>
+      </div>
     </Dialog>
   );
 }
