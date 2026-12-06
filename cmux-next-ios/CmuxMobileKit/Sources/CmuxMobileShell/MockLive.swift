@@ -43,6 +43,8 @@ enum MockLive {
         guard let mode = MockFaults.mode("live") else { return nil }
         // The account's data comes from the live path alone, as a live account's does.
         store.teams = []
+        // The Mac a filter picked in an earlier launch is not this launch's (each scene starts clean).
+        UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(teamID)")
         store.activeTeamID = ""
         store.workspaces = []
         // `chief=fail`: Home's rows kept from an earlier read (its cache), so the failed read shows over them.

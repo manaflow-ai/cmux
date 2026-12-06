@@ -12,7 +12,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     static let list = ["-cmux-mobile-tab", "workspaces"]
 
     /// Iteration only: the scenes still to verify (nil: every scene, the final run).
-    static let focus: Set<String>? = ["banner-pairing","banner-pairing-reset","banner-pairing-denied","banner-pairing-failed","banner-signed-out","link-status-line","pairing-failures","banner-refresh-failed","workspaces-scoped-connecting","workspace-tab-still-opening","workspace-tab-action-failed","terminal-chat-face-opening","screens-loading","screens-empty","panes-loading","panes-empty","tab-group-gone","move-tab-no-workspaces","command-palette-empty"]
+    static let focus: Set<String>? = ["banner-pairing","banner-pairing-reset","banner-refresh-failed","workspaces-scoped-connecting","workspace-tab-still-opening","workspace-tab-action-failed","terminal-chat-face-opening","screens-loading","screens-empty","panes-loading","panes-empty","command-palette-empty"]
 
     @MainActor
     func lane(_ scenes: [Scene]) {
@@ -28,9 +28,24 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
 
     @MainActor
     static func pageMenu(_ app: XCUIApplication) -> String? {
-        // The Page Menu glyph (horizontal tabs off), else the paged strip's active chip, which carries the tab's menu.
-        let glyph = app.buttons["Page Menu"].firstMatch
-        if glyph.waitForExistence(timeout: 2), glyph.isHittable { return C.tap(glyph, "Page Menu") }
+        // The paged strip (horizontal tabs on): the active chip carries the tab's menu.
+        let chips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'"))
+        if chips.firstMatch.waitForExistence(timeout: 2) {
+            let mid = app.frame.midX
+            var best: XCUIElement?
+            var bestDistance = CGFloat.infinity
+            for i in 0..<min(chips.count, 12) {
+                let chip = chips.element(boundBy: i)
+                guard C.onScreen(chip) else { continue }
+                let d = abs(chip.frame.midX - mid)
+                if d < bestDistance { bestDistance = d; best = chip }
+            }
+            if let best {
+                best.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                C.pause(1)
+                return nil
+            }
+        }
         // A terminal page: its title (`zsh, ~/…`) opens the page menu; a collapsed bar expands first.
         let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show toolbar'")).firstMatch
         if show.exists, C.onScreen(show) { show.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); C.pause(0.8) }
@@ -40,21 +55,10 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
             C.pause(1)
             return nil
         }
-        let chips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'"))
-        guard chips.firstMatch.waitForExistence(timeout: 8) else { return "no Page Menu or tab chip" }
-        let mid = app.frame.midX
-        var best: XCUIElement?
-        var bestDistance = CGFloat.infinity
-        for i in 0..<min(chips.count, 12) {
-            let chip = chips.element(boundBy: i)
-            guard C.onScreen(chip) else { continue }
-            let d = abs(chip.frame.midX - mid)
-            if d < bestDistance { bestDistance = d; best = chip }
-        }
-        guard let best else { return "no tab chip on screen" }
-        best.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        C.pause(0.8)
-        return nil
+        // Any other page: the toolbar's Page Menu glyph.
+        let glyph = app.buttons["Page Menu"].firstMatch
+        guard glyph.waitForExistence(timeout: 3) else { return "no Page Menu, tab chip or terminal title" }
+        return C.tap(glyph, "Page Menu")
     }
 
     /// A menu row by its title: the first matching button inside the window (a menu keeps
@@ -321,7 +325,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     @MainActor
     func testWorkspacePage() {
         let oneAtATime = Self.list + ["-cmux-mobile-mock-create-delay", "30", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
-        let quickOpen = Self.list + ["-cmux-mobile-mock-create-delay", "6", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
+        let quickOpen = Self.list + ["-cmux-mobile-mock-create-delay", "2.5", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
         let newTerminal: @MainActor (XCUIApplication) -> String? = { app in
             C.steps([{ C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(C.label(app, contains: "New Terminal"), "New Terminal") }])
         }
@@ -329,12 +333,12 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
             Scene(id: "workspace-tab-opening-toast", args: oneAtATime, reach: { app in
                 C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") }, { newTerminal(app) }])
             }, expect: "Opening a terminal", timeout: 10),
-            // New Terminal twice through the Command Palette while the first still opens (6 s). The
-            // refusal toast shows once the first tab's "Opening…" ends, for 4 s.
+            // A second New Terminal while the first still opens. The refusal shows once the first's
+            // "Opening…" ends and stays 4 s, so the create takes 2.5 s and the second pick follows at once.
             Scene(id: "workspace-tab-still-opening", args: quickOpen, reach: { app in
-                C.steps([{ Self.openZsh(app) }, { Self.palette(app, "New Terminal", row: "New Terminal") },
-                         { Self.palette(app, "New Terminal", row: "New Terminal") }])
-            }, expect: "Still opening", timeout: 12, hold: 0),
+                C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") }, { newTerminal(app) },
+                         { C.pause(0.2); return nil }, { newTerminal(app) }])
+            }, expect: "Still opening", timeout: 8, hold: 0),
             // Close Tab on a workspace the Mac no longer has (`tabs.fail=gone`).
             Scene(id: "workspace-tab-action-failed", args: oneAtATime, faults: "tabs.fail=gone", reach: { app in
                 C.steps([{ Self.openZsh(app) }, { Self.palette(app, "Close Tab", row: "Close Tab") }])
@@ -346,7 +350,13 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
             Scene(id: "terminal-chat-face-opening", args: Self.list + ["-cmuxMobile.settings.terminalChatToggle", "YES"],
                   env: ["CMUX_MOBILE_MOCK_TERMINAL_AGENTS": "1"], faults: "terminalChat.open=hang", reach: { app in
                 C.steps([{ C.tap(app.buttons["workspace.row.ws-term-claude"], "ws-term-claude row", timeout: 30) }, { C.pause(2); return nil },
-                         { Self.pageMenu(app) }, { Self.menuItem(app, "Show Chat") }])
+                         { Self.pageMenu(app) },
+                         {
+                             // The phone keeps the face it showed last (KeptTerminalChats): back to the terminal first.
+                             guard !C.label(app, contains: "Show Chat").waitForExistence(timeout: 2) else { return nil }
+                             return C.steps([{ Self.menuItem(app, "Show Terminal") }, { C.pause(1.5); return nil }, { Self.pageMenu(app) }])
+                         },
+                         { Self.menuItem(app, "Show Chat") }])
             }, expect: "Opening chat", timeout: 15),
             Scene(id: "screens-loading", args: Self.list, env: ["CMUX_MOBILE_MOCK_STRIP": "1"], faults: "mac.events=on,maclist=hang", reach: { app in
                 C.steps([{ C.tap(app.buttons["workspace.row.ws-strip"], "ws-strip row", timeout: 30) }, { C.pause(1.5); return nil },
@@ -372,10 +382,10 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                 C.steps([{ Self.openZsh(app) }, { Self.palette(app, "Move Tab to Workspace", row: "Move Tab to Workspace") },
                          { C.pause(1); Self.macEvent("drop-others"); return nil }])
             }, expect: "No Other Workspaces", timeout: 10),
-            Scene(id: "command-palette-empty", args: Self.list, reach: { app in
-                C.steps([{ Self.openCmux(app) }, { Self.pageMenu(app) }, { Self.menuItem(app, "Command Palette") }, { C.pause(1); return nil },
-                         { C.showKeyboard(app, field: app.searchFields.firstMatch, "palette search") }, { app.typeText("Search Tabs"); return nil },
-                         { Self.menuItem(app, "Search Tabs…") }, { C.wait(app.navigationBars["Search Tabs"], "Search Tabs", timeout: 8) },
+            // Search Tabs… (the palette's tab search): a query no tab matches.
+            Scene(id: "command-palette-empty", args: oneAtATime, reach: { app in
+                C.steps([{ Self.openZsh(app) }, { Self.palette(app, "Search Tabs", row: "Search Tabs") },
+                         { C.wait(app.navigationBars["Search Tabs"], "Search Tabs", timeout: 8) },
                          { C.showKeyboard(app, field: app.searchFields.firstMatch, "tab search") }, { app.typeText("zzqqxx"); return nil }])
             }, expect: "No Results", timeout: 10),
         ])

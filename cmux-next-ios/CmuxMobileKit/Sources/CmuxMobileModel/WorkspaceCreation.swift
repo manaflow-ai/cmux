@@ -1262,6 +1262,8 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     }
 
     public func closeTab(_ tab: WorkspaceTab, in workspace: Workspace) async throws {
+        // In-action states report: `tabs.fail=gone`, the Mac no longer has the workspace.
+        if MockFaults.mode("tabs.fail") == "gone" { throw WorkspaceCreationError("workspace not found") }
         try await settle()
     }
 
@@ -1434,11 +1436,6 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     private func settle() async throws {
         if latency > .zero { try await clock.sleep(for: latency) }
-        // In-action states report: `tabs.fail=gone`, the Mac no longer has the workspace (once).
-        if MockFaults.mode("tabs.fail") == "gone", !Self.faultSpent {
-            Self.faultSpent = true
-            throw WorkspaceCreationError("workspace not found")
-        }
         if let message = failNext {
             failNext = nil
             throw WorkspaceCreationError(message, isForPerson: failNextForPerson)
@@ -1458,7 +1455,6 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// (`-cmux-mobile-lose-next-create`: the link dropped; Retry then makes it;
     /// `-cmux-mobile-busy-next-create`, `-cmux-mobile-unreachable-next-create` likewise).
     public var failNextKind: WorkspaceCreationError.Kind?
-    nonisolated(unsafe) static var faultSpent = false
 }
 
 /// An error with no sentence of its own (in-action states report, `agents.catalog=raw`).
