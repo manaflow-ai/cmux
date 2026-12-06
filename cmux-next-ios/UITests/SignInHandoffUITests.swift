@@ -339,8 +339,11 @@ private struct MeterRun {
 /// - `first`: from the change to the first frame read after it: the update that changes the screen and
 ///   the next screen's first build. Home's is the largest (its tab bar, navigation and search bars,
 ///   list and sidebar).
-/// - `motion`: the largest hold between two frames after that one, while the screen still moves: frames
-///   the render server drew and the meter could not read.
+/// - `motion`: the largest hold between two frames while the screen moves (from a frame that already
+///   shows the next screen coming, `movingShare`, to the one where it arrived): frames the render server
+///   drew and the meter could not read. The gap into the motion's first frame is not one: the sheet's
+///   dismissal starts in the update after Home's first frame (UIKit's second layout pass and the
+///   presentation, 20 to 80 ms), and the frames judge any step across it.
 /// - `ranEarly`: work that waits for the motion (`ScreenHandoff.whenStill`) and ran before the screen
 ///   stopped moving (the last frame before the next screen arrived, or the motion's end, `still`, when
 ///   that comes first: Home's own content may change after it arrived). Home's warm-ups (New Message's
@@ -352,6 +355,8 @@ private struct HandoffStalls {
     /// Three display frames of the main thread's own work between two frames read while the screen moves.
     /// Home's warm-ups take 40 to 60 ms (New Message's views) and about 35 ms (the terminal engine).
     static let motionBudgetMs = 50.0
+    /// A frame showing this share of the next screen has started to move.
+    static let movingShare = 0.02
     /// Home's work that waits for the motion, by `ScreenHandoff.whenStill` name.
     static let homeWarmUps = ["new-message", "terminal-engine"]
 
@@ -370,7 +375,9 @@ private struct HandoffStalls {
         let arrived = verdict.arrivedAt ?? frames.count - 1
         // The last frame before the one that arrived: the screen was still moving there.
         let moving = min(frames[max(0, arrived - 1)].t, still ?? .infinity)
-        let motion = first < arrived ? frames[(first + 1)...arrived].filter { $0.t <= (still ?? .infinity) } : []
+        let motion = frames.indices.filter { index in
+            index > first && index <= arrived && verdict.newShares[index - 1] >= Self.movingShare && frames[index].t <= (still ?? .infinity)
+        }.map { frames[$0] }
         firstMs = frames[...first].map(\.gapMs).max() ?? 0
         firstCPUMs = frames[...first].map(\.cpuMs).reduce(0, +)
         motionMs = motion.map(\.gapMs).max() ?? 0
