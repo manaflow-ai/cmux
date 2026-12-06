@@ -464,8 +464,6 @@ struct PaletteResultsList: View {
     var top: AnyView? = nil
     var bottom: AnyView? = nil
     let pick: (PaletteCommand) -> Void
-    /// Where the list is scrolled; back to its resting edge (where the best match is) on each new query.
-    @State private var position = ScrollPosition()
 
     var body: some View {
         let typed = !query.trimmingCharacters(in: .whitespaces).isEmpty
@@ -486,10 +484,11 @@ struct PaletteResultsList: View {
                     .padding(.horizontal, 6)
             }
             .defaultScrollAnchor(reversed ? .bottom : .top)
-            .scrollPosition($position)
-            // A list scrolled before typing kept its offset, so the new best match (the row Return
-            // runs) was off screen (Spotlight and Thumb, PaletteStylesUITests' scrolled-then-typed frames).
-            .onChange(of: query) { position.scrollTo(edge: reversed ? .bottom : .top) }
+            // Each query gets a fresh list that rests at its edge, where the best match (the row
+            // Return runs) is. A list scrolled before typing kept its offset, so that row was off
+            // screen (Spotlight and Thumb). Scrolling the old list to its edge on the query change
+            // instead left Thumb's shrunken no-results list scrolled past its two rows: an empty card.
+            .id(query)
             .scrollDismissesKeyboard(.never)
             .scrollBounceBehavior(.basedOnSize)
             // On the scroll view itself, before its bars: set after them it also named the
