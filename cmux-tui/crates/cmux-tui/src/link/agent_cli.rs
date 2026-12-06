@@ -331,7 +331,7 @@ impl Clock {
 pub(super) fn run(args: &[String]) -> i32 {
     // `preflight`: whether the machine would take the chat, asked before anything moves.
     if args.first().map(String::as_str) == Some("preflight") {
-        return preflight::run(&args[1..]);
+        return preflight::run(args.get(1..).unwrap_or_default());
     }
     let help = args.first().map(String::as_str) == Some("help")
         || args.iter().any(|arg| matches!(arg.as_str(), "-h" | "--help"));

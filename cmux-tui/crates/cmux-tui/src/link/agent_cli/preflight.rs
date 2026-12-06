@@ -117,14 +117,17 @@ fn verdict(args: &Args, info: Result<Value, CallError>) -> Result<Said, Refused>
         Err(error) if predates(&error) => return Ok(Said::Unasked),
         Err(error) => return Err(refused("source", error)),
     };
-    let session = info["session"].as_str().unwrap_or_default();
-    let manifest = acpmux::transfer_preflight::manifest(session, &info["info"]);
+    let session = info.get("session").and_then(Value::as_str).unwrap_or_default();
+    let manifest =
+        acpmux::transfer_preflight::manifest(session, info.get("info").unwrap_or(&Value::Null));
     let mut params = json!({"manifest": manifest});
     if let Some(kind) = &args.vm_kind {
         params.set("vm_kind", json!(kind));
     }
     match target.call("agent-transfer-preflight", params, ASK_TIMEOUT) {
-        Ok(answer) if answer["unasked"] == json!(true) => Ok(Said::Unasked),
+        Ok(answer) if answer.get("unasked").and_then(Value::as_bool) == Some(true) => {
+            Ok(Said::Unasked)
+        }
         Ok(answer) => Ok(Said::Takes { lacking: lacking(&answer) }),
         Err(error) if predates(&error) => Ok(Said::Unasked),
         Err(error) => Err(refused("target", error)),
