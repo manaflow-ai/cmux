@@ -368,11 +368,9 @@ impl Hub {
         subagent: Option<&str>,
     ) -> Result<Value, RpcError> {
         self.receiver_check(caller, target).await?;
-        let web = Self::web_turn(caller) || Self::web_turn(target);
-        let control = if web { Control::Web } else { Control::Local };
+        let (control, full_access_device) = self.family_control(caller, target);
         let from = Some(caller.id.clone());
-        let by =
-            RetryBy { control, trust_gate: false, full_access_device: None, from, person: false };
+        let by = RetryBy { control, trust_gate: false, full_access_device, from, person: false };
         self.retry(target, subagent, by).await
     }
 

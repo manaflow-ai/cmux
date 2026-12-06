@@ -2733,6 +2733,14 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             swapShown(gone, for: mapped)
             return
         }
+        // A prompt that is not the person's (a background command's end, another agent's message)
+        // goes with what it is, as one change: drawn first as a prompt, acpmux's notice rose from
+        // the composer as the person's own bubble for 50 to 400 ms before its line replaced it
+        // (#75737, on an ios-live pair).
+        if mapped.contains(where: Self.recastsPrompt) {
+            emitTogether(mapped)
+            return
+        }
         for event in mapped {
             switch event {
             case .update(.sessionInfo) where keepsName:
@@ -2790,6 +2798,25 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     }
 
     fileprivate func receiveLocal(_ event: AgentSessionEvent) { emit(event) }
+
+    /// The record's prompt draws as something other than the person's message.
+    nonisolated static func recastsPrompt(_ event: AgentSessionEvent) -> Bool {
+        switch event {
+        case .promptFrom, .backgroundEnd: true
+        default: false
+        }
+    }
+
+    /// One record's events, which each reader applies as one change (`.together`). The replay
+    /// keeps them one by one, as `emit` does.
+    private func emitTogether(_ events: [AgentSessionEvent]) {
+        if history != nil {
+            history?.append(contentsOf: events)
+            return
+        }
+        for event in events { record(replay: event) }
+        for continuation in continuations.values { continuation.yield(.together(events)) }
+    }
 
     private func emit(_ event: AgentSessionEvent) {
         switch event {
