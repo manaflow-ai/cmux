@@ -1768,7 +1768,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_appstore_ensure_signing.py
 
-      - name: Validate the INTERNAL iOS archive never waits on the dedicated mini
+      - name: Validate the INTERNAL iOS archive asks the fleet scheduler for an Xcode 27 Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_runner.py
 
