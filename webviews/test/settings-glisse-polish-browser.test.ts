@@ -145,6 +145,8 @@ await requireBrowserLane("settings-glisse-polish-browser.test.ts", async () => {
           ...check(".search-input"),
           ...check(".row-control .button:not(.thumb-opt)"),
           ...check(".glisse-segmented"),
+          ...check(".crafted-seg"),
+          ...check(".crafted-seg-item"),
         ];
       });
       expect(radii.length).toBeGreaterThan(3);
