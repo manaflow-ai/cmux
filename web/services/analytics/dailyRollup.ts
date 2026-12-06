@@ -1,7 +1,8 @@
 // Anonymous daily usage counts, copied from PostHog into our own database
 // (`analytics_daily_rollups`) so usage history survives a later deletion of
 // the raw, person-linked events. Each row is a day and a few dimensions with
-// two numbers: how many events and how many distinct senders. No identifier,
+// two numbers: how many events and how many distinct people (PostHog person
+// ids, so one person's anonymous and signed-in events count once). No identifier,
 // IP address, or person property leaves PostHog through this path.
 
 /** First day with real event volume in the project (measured 2026-12-06). */
@@ -28,6 +29,10 @@ type QueryRow = ReadonlyArray<string | number | null>;
 
 export type RollupDependencies = {
   readonly now: () => Date;
+  /** Stop starting new days after this instant (the function's time limit). */
+  readonly deadline: Date;
+  /** A day that failed; the run goes on with the next day. */
+  readonly reportDayFailure: (day: string, error: unknown) => void;
   /** Days already rolled, with when. */
   readonly rolledDays: () => Promise<Map<string, Date>>;
   readonly query: (hogql: string) => Promise<ReadonlyArray<QueryRow>>;
@@ -54,8 +59,8 @@ export function rollupQueries(day: string): [string, string] {
   const lib = "coalesce(properties.$lib, '') as lib";
   const version = "coalesce(properties.$app_version, '') as app_version";
   return [
-    `select event, ${lib}, ${version}, count(), uniq(distinct_id) from events where ${dayWindow(day)} group by event, lib, app_version limit ${MAX_ROWS}`,
-    `select ${lib}, ${version}, coalesce(properties.$os, '') as os, coalesce(properties.$geoip_country_code, '') as country, count(), uniq(distinct_id) from events where ${dayWindow(day)} group by lib, app_version, os, country limit ${MAX_ROWS}`,
+    `select event, ${lib}, ${version}, count(), uniqExact(person_id) from events where ${dayWindow(day)} group by event, lib, app_version limit ${MAX_ROWS}`,
+    `select ${lib}, ${version}, coalesce(properties.$os, '') as os, coalesce(properties.$geoip_country_code, '') as country, count(), uniqExact(person_id) from events where ${dayWindow(day)} group by lib, app_version, os, country limit ${MAX_ROWS}`,
   ];
 }
 
@@ -78,7 +83,7 @@ export function rollupRowsFrom(
   ];
 }
 
-/** Missing days oldest first, then recent days that may have late events. */
+/** Recent days that may have late events first, then missing days oldest first. */
 export function daysToRoll(now: Date, rolled: Map<string, Date>, maxDays: number): string[] {
   const today = isoDay(now);
   const recentFrom = isoDay(new Date(now.getTime() - RECENT_DAYS * DAY_MS));
@@ -89,24 +94,39 @@ export function daysToRoll(now: Date, rolled: Map<string, Date>, maxDays: number
     if (!at) missing.push(day);
     else if (day >= recentFrom && now.getTime() - at.getTime() > REFRESH_AFTER_MS) stale.push(day);
   }
-  return [...missing, ...stale].slice(0, maxDays);
+  return [...stale, ...missing].slice(0, maxDays);
 }
 
 export async function runAnalyticsRollup(deps: RollupDependencies) {
-  const days = daysToRoll(deps.now(), await deps.rolledDays(), deps.maxDays);
+  const planned = daysToRoll(deps.now(), await deps.rolledDays(), deps.maxDays);
+  const days: string[] = [];
+  const failed: string[] = [];
   let rows = 0;
-  for (const day of days) {
-    const [byEvent, byAudience] = rollupQueries(day);
-    const results: [ReadonlyArray<QueryRow>, ReadonlyArray<QueryRow>] = [
-      await deps.query(byEvent),
-      await deps.query(byAudience),
-    ];
-    if (results.some((result) => result.length >= MAX_ROWS)) {
-      throw new Error(`analytics rollup for ${day} reached the ${MAX_ROWS}-row cap`);
+  for (const day of planned) {
+    if (deps.now() >= deps.deadline) break;
+    try {
+      rows += await rollDay(day, deps);
+      days.push(day);
+    } catch (error) {
+      // One bad day (a provider error, a day at the row cap) must not stop
+      // every later day; it stays unrolled and is tried again next run.
+      failed.push(day);
+      deps.reportDayFailure(day, error);
     }
-    const dayRows = rollupRowsFrom(day, results);
-    await deps.replaceDay(day, dayRows);
-    rows += dayRows.length;
   }
-  return { days, rows };
+  return { days, failed, rows };
+}
+
+async function rollDay(day: string, deps: RollupDependencies): Promise<number> {
+  const [byEvent, byAudience] = rollupQueries(day);
+  const results: [ReadonlyArray<QueryRow>, ReadonlyArray<QueryRow>] = [
+    await deps.query(byEvent),
+    await deps.query(byAudience),
+  ];
+  if (results.some((result) => result.length >= MAX_ROWS)) {
+    throw new Error(`analytics rollup for ${day} reached the ${MAX_ROWS}-row cap`);
+  }
+  const dayRows = rollupRowsFrom(day, results);
+  await deps.replaceDay(day, dayRows);
+  return dayRows.length;
 }
