@@ -699,10 +699,13 @@ impl Backup {
                 }
                 let mut seen: std::collections::HashSet<String> =
                     out.lines().map(str::to_owned).collect();
+                let here: Vec<&str> = kept
+                    .iter()
+                    .filter(|(f, _)| f == path)
+                    .map(|(_, w)| w.as_str())
+                    .collect();
                 for line in ours.lines() {
-                    let kept_line = kept
-                        .iter()
-                        .any(|(f, w)| f == path && *w == line_owner(line));
+                    let kept_line = !here.is_empty() && here.contains(&line_owner(line).as_str());
                     if !kept_line && seen.insert(line.to_owned()) {
                         out.push_str(line);
                         out.push('\n');
