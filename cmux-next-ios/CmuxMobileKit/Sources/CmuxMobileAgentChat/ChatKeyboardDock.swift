@@ -57,10 +57,19 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     let placement: ChatDockPlacement
     let surface: AgentChatSurface
     var topInset: CGFloat? { didSet { if oldValue != topInset { view.setNeedsLayout() } } }
+    /// A workspace tab's side safe-area insets (physical: left and right; iPhone Duo's vertical
+    /// bar on one side), which the page's UIKit views do not get as a safe area. The rows, the
+    /// dock, the jump button, the empty state and the scroll indicator keep between these or the
+    /// view's own side safe area, whichever is larger; the backdrop runs under them.
+    var sideInsets = UIEdgeInsets.zero { didSet { if oldValue != sideInsets { view.setNeedsLayout() } } }
     /// The tab chrome's bottom edge when `topInset` adds spacing under it: where the scroll
     /// indicator starts (`runIndicator`). Nil: the header's bottom edge.
     var chromeBottom: CGFloat? { didSet { if oldValue != chromeBottom { view.setNeedsLayout() } } }
     var onUserScroll: ((CGFloat) -> Void)?
+    /// The view between its side insets (`sideInsets`): where the controls center.
+    private let band = UILayoutGuide()
+    private var bandLeft: NSLayoutConstraint?
+    private var bandRight: NSLayoutConstraint?
 
     /// The transcript: a collection view of reused rows (`ChatTranscriptList`).
     private let list: ChatTranscriptList
@@ -310,6 +319,16 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         view.keyboardLayoutGuide.usesBottomSafeArea = false
         view.addLayoutGuide(dockGuide)
         view.addLayoutGuide(openArea)
+        view.addLayoutGuide(band)
+        let bandLeft = band.leftAnchor.constraint(equalTo: view.leftAnchor)
+        let bandRight = band.rightAnchor.constraint(equalTo: view.rightAnchor)
+        self.bandLeft = bandLeft
+        self.bandRight = bandRight
+        NSLayoutConstraint.activate([
+            bandLeft, bandRight,
+            band.topAnchor.constraint(equalTo: view.topAnchor),
+            band.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
 
         // The person's own text size changed: a chat's zoom steps from the new size.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ChatTranscriptController, _: UITraitCollection) in
@@ -384,9 +403,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             openArea.bottomAnchor.constraint(equalTo: dockGuide.topAnchor),
             openArea.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             openArea.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            emptyHost.view.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyHost.view.centerXAnchor.constraint(equalTo: band.centerXAnchor),
             emptyHost.view.centerYAnchor.constraint(equalTo: openArea.centerYAnchor),
-            emptyHost.view.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -40),
+            emptyHost.view.widthAnchor.constraint(lessThanOrEqualTo: band.widthAnchor, constant: -40),
         ])
 
         // Above a docked keyboard (the guide's top is the view's bottom when
@@ -435,8 +454,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 hosted.bottomAnchor.constraint(equalTo: dock.bottomAnchor),
                 hosted.leadingAnchor.constraint(equalTo: dock.leadingAnchor),
                 hosted.trailingAnchor.constraint(equalTo: dock.trailingAnchor),
-                dock.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                dock.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                dock.leadingAnchor.constraint(equalTo: band.leadingAnchor),
+                dock.trailingAnchor.constraint(equalTo: band.trailingAnchor),
                 dock.heightAnchor.constraint(equalToConstant: Self.dockHostHeight),
                 dock.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Self.dockGap),
                 rest,
@@ -463,7 +482,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             view.addSubview(jump)
             jump.isUserInteractionEnabled = surface.showJump
             NSLayoutConstraint.activate([
-                jump.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                jump.centerXAnchor.constraint(equalTo: band.centerXAnchor),
                 jump.bottomAnchor.constraint(equalTo: dockGuide.topAnchor, constant: -Self.jumpGap),
                 jump.widthAnchor.constraint(equalToConstant: Self.jumpHostSize),
                 jump.heightAnchor.constraint(equalToConstant: Self.jumpHostSize),
@@ -508,6 +527,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             lastLaidOutSize = view.bounds.size
         }
         #endif
+        applySideInsets()
         list.boundsMayHaveChanged()
         // Every row is laid out again at a new size (a rotation, a resized window).
         if view.bounds.size != lastBoundsSize {
@@ -543,6 +563,20 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     }
 
     // MARK: Insets and position
+
+    /// The side insets in effect (`applySideInsets`): the scroll indicator keeps inside them too.
+    private var bandInsetLeft: CGFloat { bandLeft?.constant ?? 0 }
+    private var bandInsetRight: CGFloat { 0 - (bandRight?.constant ?? 0) }
+
+    /// The side insets in effect, read each layout: a tab's (`sideInsets`) or the view's own
+    /// safe area (a pushed chat), side by side, never mirrored.
+    private func applySideInsets() {
+        let left = max(sideInsets.left, view.safeAreaInsets.left)
+        let right = max(sideInsets.right, view.safeAreaInsets.right)
+        if bandLeft?.constant != left { bandLeft?.constant = left }
+        if bandRight?.constant != -right { bandRight?.constant = -right }
+        list.setSideInsets(left: left, right: right)
+    }
 
     /// SwiftUI can consume the safe area before forwarding it to this full-screen
     /// controller. Resolve visible chrome in our coordinates as well, so neither
@@ -993,7 +1027,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// the composer's growth in the same animation as the content.
     private func runIndicator(headerBottom: CGFloat) {
         scrollView.runVerticalIndicator(chromeBottom: indicatorTop(headerBottom: headerBottom),
-                                        composerTop: view.bounds.maxY - max(0, pinnedBottom - Self.contentGap))
+                                        composerTop: view.bounds.maxY - max(0, pinnedBottom - Self.contentGap),
+                                        sides: (bandInsetLeft, bandInsetRight))
     }
 
     /// Where the indicator starts: the tab chrome's bottom edge when the host names it (its
@@ -1772,6 +1807,9 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
     let placement: ChatDockPlacement
     let surface: AgentChatSurface
     var topInset: CGFloat?
+    /// A workspace tab's side safe-area insets (directional), for `ChatTranscriptController.sideInsets`.
+    var leadingInset: CGFloat = 0
+    var trailingInset: CGFloat = 0
     var chromeBottom: CGFloat?
     var onUserScroll: ((CGFloat) -> Void)?
     var isEmpty: Bool
@@ -1786,6 +1824,7 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> ChatTranscriptController {
         let controller = ChatTranscriptController(placement: placement, surface: surface, store: store, empty: empty, dock: dock, jump: jump)
         controller.topInset = topInset
+        controller.sideInsets = sideInsets(context)
         controller.chromeBottom = chromeBottom
         controller.onUserScroll = onUserScroll
         controller.isEmpty = isEmpty
@@ -1796,6 +1835,7 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: ChatTranscriptController, context: Context) {
         controller.topInset = topInset
+        controller.sideInsets = sideInsets(context)
         controller.chromeBottom = chromeBottom
         controller.onUserScroll = onUserScroll
         // Read here so SwiftUI calls update when they change.
@@ -1807,6 +1847,12 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))
         // Read here so SwiftUI calls update when the Mac's chat look changes.
         controller.applyChatLook(CmuxMobileChatLook.current)
+    }
+
+    /// The side insets as UIKit's left and right.
+    private func sideInsets(_ context: Context) -> UIEdgeInsets {
+        UIEdgeInsets(EdgeInsets(top: 0, leading: leadingInset, bottom: 0, trailing: trailingInset),
+                     layoutDirection: context.environment.layoutDirection)
     }
 }
 
