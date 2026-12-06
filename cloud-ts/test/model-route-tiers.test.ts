@@ -11,6 +11,7 @@ import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { resolve } from "node:path";
 import { tierRefusal } from "../server/control/src/features/model-route/tiers.ts";
 import { jwtExpiry } from "../server/control/src/features/model-route/upstream.ts";
+import { includedOffers } from "../server/control/src/features/model-route.ts";
 import { FEATURES } from "../server/control/src/features/index.ts";
 import { start } from "../server/control/src/main.ts";
 
@@ -512,4 +513,30 @@ test("a default model served both ways needs no agreement from a person on zero 
     delete d.default_model;
     state.consentAt = was;
   }
+});
+
+test("the offer lists every included model with its own tier, the default first", () => {
+  // The router says which models a zero data retention route serves (`zdr`) and who serves each (`via`). A model
+  // only shared-data mode serves is offered as that, so the person agrees first; one neither serves is left out.
+  const read = {
+    ...included,
+    default_model: "particle-ai/particle-1",
+    models: [
+      { id: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash", zdr: true, via: "Particle" },
+      { id: "particle-ai/particle-1", name: "Particle-1", zdr: true, via: "Particle" },
+      { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", zdr: false, via: "Particle" },
+      { id: "anthropic/claude-opus-5.5", name: "Claude Opus 5.5", zdr: false },
+    ],
+  } as Exclude<IncludedModels, { state: "unavailable" }>;
+  const retention = { available: true, models: [{ id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" }] } as InferenceRetention;
+  expect(includedOffers(read, retention, "particle-ai/particle-1", false)).toEqual([
+    { id: "included:particle-ai/particle-1", agent: "claude", model: "particle-ai/particle-1", name: "Particle-1", provider: "Particle", tier: "zdr", rank: 0, preselect: "no_login" },
+    { id: "included:deepseek-ai/deepseek-v41-flash-1017", agent: "claude", model: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash", provider: "Particle", tier: "zdr", rank: 1 },
+    { id: "included:moonshotai/kimi-k3.1-pro", agent: "claude", model: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", provider: "Particle", tier: "retained", rank: 2 },
+  ]);
+  // A router that says neither (an earlier one): only the default is offered.
+  const earlier = { ...read, models: read.models.map(({ id, name }) => ({ id, name })) };
+  expect(includedOffers(earlier, retention, "particle-ai/particle-1", false).map((o) => [o.model, o.tier])).toEqual([["particle-ai/particle-1", "zdr"]]);
+  // No shared-data mode here: nothing is offered that zero data retention does not serve.
+  expect(includedOffers(read, null, "particle-ai/particle-1", false).map((o) => o.model)).toEqual(["particle-ai/particle-1", "deepseek-ai/deepseek-v41-flash-1017"]);
 });
