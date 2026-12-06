@@ -218,7 +218,7 @@ async function mount(list: List, given: Partial<VirtualTranscriptProps> = {}) {
         const event = new dom.window.WheelEvent("wheel", { bubbles: true, deltaY: delta });
         Object.defineProperty(event, "timeStamp", { value: now });
         (scroller.querySelector(".acpmux-row") ?? scroller).dispatchEvent(event);
-        // scroll-writer-ok: the reader's own scroll, as a browser moves the view.
+        // The reader's own scroll, as a browser moves the view.
         scroller.scrollTop += delta;
         scroller.dispatchEvent(new dom.window.Event("scroll"));
       });

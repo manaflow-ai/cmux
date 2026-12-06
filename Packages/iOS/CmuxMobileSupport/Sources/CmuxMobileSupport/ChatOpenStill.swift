@@ -97,7 +97,8 @@ private extension CGFloat {
 /// adjustment), told to whoever listens: `-cmux-mobile-kbd-pin-trace` writes each line beside the
 /// frame it was drawn in, so a row that moves on open names its writer.
 @MainActor
-public enum ChatMotionLog {
+public struct ChatMotionLog {
+    public init() {}
     public static var sink: (@MainActor (String) -> Void)?
 
     public static func note(_ line: @autoclosure () -> String) {

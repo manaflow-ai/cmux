@@ -14,6 +14,7 @@ import { LiveLinkProgressContext, LiveReconnectingContext } from "./reconnecting
 import { setChatDisplay } from "../chatDisplay";
 import { WRITING_MS } from "./thinkingModel";
 import { settleReact } from "../../../../test/support/domTeardown";
+import { LASTING_MS, setLastingGrace } from "../../../ui/lasting";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -461,20 +462,33 @@ test("a link on its way counts its time and an ended one counts down to the app'
   expect(line.querySelector(".is-shimmer")).not.toBeNull();
   expect(line.querySelector(".cv-worked__time")?.textContent).toBe("42s");
 
-  act(() =>
-    root!.render(
-      <LiveReconnectingContext.Provider value="Can't reach cloud-chats-11">
-        <LiveLinkProgressContext.Provider
-          value={{ failed: true, retryAt: Date.now() + 25_400, detail: "The machine's connection isn't ready yet" }}
-        >
-          <Thinking since={T0} now={() => T0} heardAt={T0} heardKey="h:1" turnTotal />
-        </LiveLinkProgressContext.Provider>
-      </LiveReconnectingContext.Provider>,
-    ),
-  );
+  const retryAt = Date.now() + 25_400;
+  const renderFailed = () =>
+    act(() =>
+      root!.render(
+        <LiveReconnectingContext.Provider value="Can't reach cloud-chats-11">
+          <LiveLinkProgressContext.Provider
+            value={{ failed: true, retryAt, detail: "The machine's connection isn't ready yet" }}
+          >
+            <Thinking since={T0} now={() => T0} heardAt={T0} heardKey="h:1" turnTotal />
+          </LiveLinkProgressContext.Provider>
+        </LiveReconnectingContext.Provider>,
+      ),
+    );
+  renderFailed();
   line = container.querySelector(".cv-worked")!;
-  const failed = line.querySelector("[data-link-failed]")!;
+  let failed = line.querySelector("[data-link-failed]")!;
   expect(failed.textContent).toContain("Can't reach cloud-chats-11");
+  // The countdown to the app's own retry is a state the person cannot act on: quiet until CONNECTION_QUIET_MS.
+  expect(failed.querySelector(".cv-worked__time")).toBeNull();
+  setLastingGrace(0);
+  try {
+    renderFailed();
+  } finally {
+    setLastingGrace(LASTING_MS);
+  }
+  line = container.querySelector(".cv-worked")!;
+  failed = line.querySelector("[data-link-failed]")!;
   expect(failed.querySelector(".cv-worked__time")?.textContent).toBe("Retrying in 25s");
   expect(failed.getAttribute("title")).toBe("The machine's connection isn't ready yet");
   expect(line.querySelector(".is-shimmer")).toBeNull();

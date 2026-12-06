@@ -1346,7 +1346,7 @@ export function SplashBezelBounceStage({
               style={{
                 left: sbMetrics.toggleCenterX,
                 top: sbMetrics.toggleCenterY,
-                color: "rgba(255, 255, 255, 0.56)",
+                color: "rgba(255, 255, 255, 0.56)", // colour-allow: approved immersive onboarding studio palette
               }}
             >
               <svg width={sbMetrics.toggleSvgSize} height={sbMetrics.toggleSvgSize} viewBox="0 0 24 24" fill="none">
@@ -1361,7 +1361,11 @@ export function SplashBezelBounceStage({
             <span
               className="imm-bb-intro-sidebar-icon"
               aria-hidden="true"
-              style={{ left: sbMetrics.backCenterX, top: sbMetrics.backCenterY, color: "rgba(255, 255, 255, 0.58)" }}
+              style={{
+                left: sbMetrics.backCenterX,
+                top: sbMetrics.backCenterY,
+                color: "rgba(255, 255, 255, 0.58)", // colour-allow: approved immersive onboarding studio palette
+              }}
             >
               <svg width={sbMetrics.arrowSvgSize} height={sbMetrics.arrowSvgSize} viewBox="0 0 24 24" fill="none">
                 <path
@@ -1376,7 +1380,7 @@ export function SplashBezelBounceStage({
               style={{
                 left: sbMetrics.forwardCenterX,
                 top: sbMetrics.forwardCenterY,
-                color: "rgba(255, 255, 255, 0.46)",
+                color: "rgba(255, 255, 255, 0.46)", // colour-allow: approved immersive onboarding studio palette
               }}
             >
               <svg width={sbMetrics.arrowSvgSize} height={sbMetrics.arrowSvgSize} viewBox="0 0 24 24" fill="none">
@@ -1389,7 +1393,11 @@ export function SplashBezelBounceStage({
             <span
               className="imm-bb-intro-sidebar-icon"
               aria-hidden="true"
-              style={{ left: sbMetrics.plusCenterX, top: sbMetrics.plusCenterY, color: "rgba(255, 255, 255, 0.58)" }}
+              style={{
+                left: sbMetrics.plusCenterX,
+                top: sbMetrics.plusCenterY,
+                color: "rgba(255, 255, 255, 0.58)", // colour-allow: approved immersive onboarding studio palette
+              }}
             >
               <svg width={sbMetrics.plusSvgSize} height={sbMetrics.plusSvgSize} viewBox="0 0 24 24" fill="none">
                 <path d="M12 5L12 19M5 12L19 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />

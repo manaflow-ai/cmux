@@ -254,7 +254,7 @@ async function mount(list: List, given: Partial<VirtualTranscriptProps> = {}) {
   scroller.style.overflowY = "auto";
   /// The browser's own move of the view by `delta` px. No event comes with it.
   const move = (delta: number) => {
-    // scroll-writer-ok: the reader's own scroll, as a browser moves the view.
+    // The reader's own scroll, as a browser moves the view.
     scroller.scrollTop += delta;
   };
   const mounted = {
@@ -961,7 +961,7 @@ for (const list of LISTS) {
         const event = new dom.window.WheelEvent("wheel", { deltaY, bubbles: true, cancelable: false });
         Object.defineProperty(event, "timeStamp", { value: now });
         over.dispatchEvent(event);
-        // scroll-writer-ok: the browser's own move of the view by the fling.
+        // The browser's own move of the view by the fling.
         chat.scroller.scrollTop += deltaY;
         chat.scroller.dispatchEvent(new dom.window.Event("scroll"));
         await nextFrame();
@@ -1002,7 +1002,7 @@ for (const list of LISTS) {
       // links.ts `scrollToRow`: the browser scrolls the row into view, and the momentum is held there.
       const target = chat.scroller.scrollTop - 500;
       await act(async () => {
-        // scroll-writer-ok: the browser's own scroll of a row into view.
+        // The browser's own scroll of a row into view.
         chat.scroller.scrollTop = target;
         holdMomentum(chat.scroller, () => target);
         chat.scroller.dispatchEvent(new dom.window.Event("scroll"));

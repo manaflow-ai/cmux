@@ -564,7 +564,8 @@ cat > "$B/scripts/cmux-next/await-tree-client.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "await wait=${CMUX_TUI_TREE_CLIENT_WAIT_SECONDS:-default} unreadable=${CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS:-unset} rebuild_ends=${CMUX_TUI_TREE_CLIENT_REBUILD_ENDS:-unset} $*" >> "$STUB_LOG"
 w="${CMUX_TUI_TREE_CLIENT_WAIT_SECONDS:-default}"
-[[ -z "${STUB_DISCOVERY_SLEEP:-}" ]] || sleep "$STUB_DISCOVERY_SLEEP"
+# A real stall: /bin/sleep, never the fake clock's `sleep` on PATH, which returns at once.
+[[ -z "${STUB_DISCOVERY_SLEEP:-}" ]] || /bin/sleep "$STUB_DISCOVERY_SLEEP"
 if [[ "$w" == 0 ]]; then [[ -n "${STUB_EXACT:-}" ]] && { echo "$STUB_EXACT"; exit 0; }; exit 1; fi
 found="${STUB_EXACT:-${STUB_WAIT_EXACT:-}}"
 [[ -z "$found" && $(grep -c '^await ' "$STUB_LOG") -ge 2 ]] && found="${STUB_LATE_EXACT:-}"

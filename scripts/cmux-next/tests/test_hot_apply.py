@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import plistlib
+import shutil
 import platform
 import subprocess
 import sys
@@ -1806,17 +1807,19 @@ class FindSocket(unittest.TestCase):
 
     @unittest.skipUnless(Path("/proc/self/exe").exists(), "Linux /proc")
     def test_a_linux_daemon_with_only_its_basename_in_ps_is_found_by_proc_exe(self):
-        # A real process whose executable is in the app: a copy of sleep at APP/Contents/Resources/bin.
+        # A real process whose executable is in the app: a copy of bash at APP/Contents/Resources/bin, running
+        # as cmux-tui. Not a copy of sleep: a multi-call coreutils (uutils, Ubuntu 25.10's default) picks its
+        # applet from argv[0] and exits at once as cmux-tui, taking /proc/PID/exe with it.
         tmp = Path(tempfile.mkdtemp(prefix="hot-apply-proc-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(tmp)])
         self.app = tmp / "cmux NIGHTLY.app"
         bin_dir = self.app / self.hot.BIN
         bin_dir.mkdir(parents=True)
         sleeper = bin_dir / "cmux-tui"
-        sleeper.write_bytes(Path(subprocess.run(["sh", "-c", "command -v sleep"], capture_output=True,
-                                                text=True).stdout.strip()).resolve().read_bytes())
+        sleeper.write_bytes(Path(shutil.which("bash")).resolve().read_bytes())
         sleeper.chmod(0o755)
-        child = subprocess.Popen(["cmux-tui", "30"], executable=str(sleeper))
+        # `; exit 0` keeps bash from exec-ing sleep in its place.
+        child = subprocess.Popen(["cmux-tui", "-c", "sleep 30; exit 0"], executable=str(sleeper))
         self.addCleanup(child.wait)
         self.addCleanup(child.kill)
 

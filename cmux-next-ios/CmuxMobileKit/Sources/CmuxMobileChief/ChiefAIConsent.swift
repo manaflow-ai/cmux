@@ -49,7 +49,7 @@ public enum ChiefAIConsent {
 
     static var message: String {
         let format = String(localized: "mobile.chief.aiConsent.message",
-                            defaultValue: "To answer, Chief sends what you write, attach or say to the third-party AI models that run it and your agents: %@. They process it to write replies, as cmux's Privacy Policy describes. You can turn this off in Chief's info.",
+                            defaultValue: "Chief sends what you write, attach or say to third-party AI models: %@. They use it to reply. Turn this off in Chief's info.",
                             bundle: .module)
         return String(format: format, providers)
     }

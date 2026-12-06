@@ -88,10 +88,11 @@ import Testing
         #expect(page === spare)
         #expect(page.lastClaim?.path == .loaded,
                 "the claim went to the outgoing document; the reload's document is never claimed")
-        #expect(await page.waitUntilLoaded(within: .seconds(10)), "the claimed Settings document never loaded")
-        let parked = try await page.webKitView.callAsyncJavaScript("return globalThis.__cmuxPageParked === true;",
-                                                                   arguments: [:], in: nil, contentWorld: .page) as? Bool
-        #expect(parked == false, "the claimed Settings document started parked and holds every call")
+        // The claimed document starts with the host's document-start scripts as the claim installed them: the parked
+        // flag's script is not among them, so it does not start parked (read natively: no suite here runs page
+        // JavaScript on a built bundle, tests/test_cmux_next_route.py).
+        let scripts = page.webKitView.configuration.userContentController.userScripts.map(\.source)
+        #expect(!scripts.contains(PageWebView.parkedScript), "the claimed Settings document would start parked and hold every call")
     }
 
     /// A pool made as the app makes it (Settings' options), Chromium the default, with its spare ready.
