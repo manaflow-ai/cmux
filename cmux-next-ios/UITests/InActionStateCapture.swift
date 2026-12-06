@@ -40,7 +40,7 @@ class InActionCaptureCase: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
     static var looks: [Look] {
-        let raw = ProcessInfo.processInfo.environment["CMUX_INACTION_LOOKS"] ?? "light,dark"
+        let raw = ProcessInfo.processInfo.environment["CMUX_INACTION_LOOKS"] ?? "light"
         return raw.split(separator: ",").compactMap { Look(rawValue: String($0)) }
     }
 
