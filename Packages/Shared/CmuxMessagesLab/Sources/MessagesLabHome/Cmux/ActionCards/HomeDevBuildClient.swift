@@ -180,9 +180,7 @@ final class HomeDevBuildClient {
             states[tag] = HomeActionCardState(phase: .opening)
             onChange?()
         }
-        var request = URLRequest(url: base.appendingPathComponent("_cmux-hq/builds/\(tag)/open"))
-        request.httpMethod = "POST"
-        request.setValue("open-build", forHTTPHeaderField: "X-Cmux-Hq-Control")
+        let request = HomeDevBuildLink.openRequest(tag, base: base)
         let session = session
         // task-owner: one open request per click; it ends with its response.
         Task { [weak self] in

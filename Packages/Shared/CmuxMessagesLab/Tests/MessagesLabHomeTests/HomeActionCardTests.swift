@@ -250,6 +250,47 @@ import Testing
         #expect(HomeDevBuildClient.retryDelay(attempt: 9) == .seconds(30))
     }
 
+    /// A dev build link clicked outside Home (an agent chat, a terminal): the opener opens the build and the
+    /// link does not open; an older opener (405) or no opener opens the link as before.
+    @Test func aLinkOutsideHomeAsksTheOpenerElseOpensTheLink() async throws {
+        #expect(HomeDevBuildLink.tag(try #require(URL(string: Self.link))) == Self.tag)
+        #expect(HomeDevBuildLink.tag(try #require(URL(string: Self.opener + "/tags"))) == nil)
+        // The app's link path (agent chats, terminals): a dev build link asks the opener, never a browser tab;
+        // Shift-Command and other links are not taken.
+        var asked: [String] = []
+        let devBuild = try #require(URL(string: Self.link))
+        #expect(HomeDevBuildLink.openClicked(devBuild, otherTarget: false) { asked.append($0) })
+        #expect(HomeDevBuildLink.openClicked(try #require(URL(string: Self.opener + "/open/" + Self.tag)), otherTarget: false) { asked.append($0) })
+        #expect(!HomeDevBuildLink.openClicked(devBuild, otherTarget: true) { asked.append($0) })
+        for raw in [Self.opener + "/healthz", Self.link + "?check=1", "http://127.0.0.1:3000/" + Self.tag,
+                    "https://github.com/manaflow-ai/cmux/pull/75670"] {
+            #expect(!HomeDevBuildLink.openClicked(try #require(URL(string: raw)), otherTarget: false) { asked.append($0) }, "\(raw)")
+        }
+        #expect(asked == [Self.tag, Self.tag])
+        func click(_ base: URL) async -> (opened: Bool, fellBack: Int) {
+            var fellBack = 0
+            let opened = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+                HomeDevBuildLink.open("t1", base: base, fallback: { fellBack += 1 }, done: { done.resume(returning: $0) })
+            }
+            return (opened, fellBack)
+        }
+        let opener = try FakeOpener(events: [])
+        await opener.start()
+        let answered = await click(try #require(URL(string: "http://127.0.0.1:\(opener.port)")))
+        #expect(answered.opened && answered.fellBack == 0 && opener.opens == 1, "\(answered)")
+        opener.listener.cancel()
+
+        let older = try FakeOpener(events: [], refuse: 405)
+        await older.start()
+        let refused = await click(try #require(URL(string: "http://127.0.0.1:\(older.port)")))
+        #expect(!refused.opened && refused.fellBack == 1 && older.opens == 1, "\(refused)")
+        older.listener.cancel()
+
+        // No opener: port 9 (discard) on loopback has no listener.
+        let none = await click(try #require(URL(string: "http://127.0.0.1:9")))
+        #expect(!none.opened && none.fellBack == 1, "\(none)")
+    }
+
     @Test func anEventSaysWhatTheCardShows() throws {
         let state = try #require(HomeDevBuildClient.state(fromEvent:
             #"{"percent":42,"receivedBytes":420,"state":"downloading","tag":"t","totalBytes":1000}"#))

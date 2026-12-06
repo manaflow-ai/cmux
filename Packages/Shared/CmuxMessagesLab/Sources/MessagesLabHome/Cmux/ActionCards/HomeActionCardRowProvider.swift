@@ -116,6 +116,10 @@ final class HomeActionCardRowProvider: TranscriptCustomRowProvider {
     static let buttonWidth: CGFloat = 300
     static let buttonHeight: CGFloat = 40
     static let shadowRoom: CGFloat = 4
+    /// Inner corners follow the card's (radius 16 minus the inset), so the shapes nest: the glyph tile
+    /// (inset 11) and the button (inset 10).
+    static let tileRadius: CGFloat = 5
+    static let buttonRadius: CGFloat = 6
 
     static func layout(_ style: HomeActionCardStyle, width: CGFloat) -> Layout {
         switch style {
@@ -170,7 +174,7 @@ final class HomeActionCardRowProvider: TranscriptCustomRowProvider {
         switch card.style {
         case .card:
             let button = l.button.offsetBy(dx: origin.x, dy: origin.y)
-            if let p = Self.progress(card.state) { glass.fill(ctx, button, radius: 9, fraction: p, dark: dark) }
+            if let p = Self.progress(card.state) { glass.fill(ctx, button, radius: Self.buttonRadius, fraction: p, dark: dark) }
             let textX = box.minX + 58, detailX = textX + (HomeGlass.statusDot(card.state.phase) == nil ? 0 : 10)
             let quiet = !card.state.isBusy && card.state.phase != .failed
             // Quiet: "tag · state". Working or failed: the state alone, so the percent or the reason shows.
@@ -228,7 +232,7 @@ final class HomeActionCardRowProvider: TranscriptCustomRowProvider {
         switch card.style {
         case .card:
             let tile = CGRect(x: box.minX + 11, y: box.midY - 18, width: 36, height: 36)
-            glass.tile(ctx, tile, radius: 10, dark: dark)
+            glass.tile(ctx, tile, radius: Self.tileRadius, dark: dark)
             glass.symbol(ctx, glyph, in: tile, pointSize: 15, color: ink.withAlphaComponent(0.9))
             let textX = tile.maxX + 11
             Self.text(key.title, font: Self.titleFont, color: ink, x: textX, baseline: box.minY + 25,
@@ -237,9 +241,11 @@ final class HomeActionCardRowProvider: TranscriptCustomRowProvider {
                 ctx.setFillColor(color.cgColor)
                 ctx.fillEllipse(in: CGRect(x: textX, y: box.minY + 37.5, width: 6, height: 6))
             }
-            glass.button(ctx, l.button, radius: 9, dark: dark, progress: nil)
+            glass.button(ctx, l.button, radius: Self.buttonRadius, dark: dark, progress: nil)
         case .button:
-            glass.symbol(ctx, glyph, in: CGRect(x: box.minX + 12, y: box.midY - 9, width: 18, height: 18), pointSize: 13, color: ink)
+            // A triangle's mass sits left of its box: one point right looks centred.
+            let nudge: CGFloat = glyph == "play.fill" ? 1 : 0
+            glass.symbol(ctx, glyph, in: CGRect(x: box.minX + 12 + nudge, y: box.midY - 9, width: 18, height: 18), pointSize: 13, color: ink)
             let font = Self.detailFont, w = Self.trailingWidth(card, box)
             Self.text(key.title, font: font, color: ink.withAlphaComponent(0.55), x: box.maxX - 12 - w,
                       baseline: box.midY + (Self.titleFont.ascender + Self.titleFont.descender) / 2, maxWidth: w, cut: .middle, in: ctx)
@@ -250,7 +256,8 @@ final class HomeActionCardRowProvider: TranscriptCustomRowProvider {
     }
 
     private static var titleFont: NSFont { HomeFonts.system(ofSize: 13, weight: .semibold) }
-    private static var detailFont: NSFont { HomeFonts.system(ofSize: 11) }
+    /// Digits of equal width: the percent and byte counts do not shift the line as they climb.
+    private static let detailFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
     private static let buttonFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
 
     /// The Button look's trailing label width ("#74371", or the tag), at most 40% of the button.
@@ -300,13 +307,14 @@ final class HomeGlass: @unchecked Sendable {
     func panel(_ ctx: CGContext, _ r: CGRect, radius: CGFloat, dark: Bool) {
         let shape = Self.path(r, radius)
         ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 8, color: NSColor.black.withAlphaComponent(dark ? 0.35 : 0.14).cgColor)
+        // Light: a soft shadow lifts the glass. Dark: a shadow does not show on a dark page; the rim's ring outlines it.
+        if !dark { ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 8, color: NSColor.black.withAlphaComponent(0.14).cgColor) }
         ctx.addPath(shape)
         ctx.setFillColor((dark ? NSColor(white: 0.16, alpha: 0.72) : NSColor(white: 1, alpha: 0.72)).cgColor)
         ctx.fillPath()
         ctx.restoreGState()
         sheen(ctx, shape, r, top: dark ? 0.10 : 0.35, bottom: 0)
-        rim(ctx, shape, r, radius: radius, top: dark ? 0.34 : 0.95, bottom: dark ? 0.08 : 0.35, outline: dark ? 0.06 : 0.08, dark: dark)
+        rim(ctx, shape, r, radius: radius, top: dark ? 0.34 : 0.95, bottom: dark ? 0.08 : 0.35, outline: dark ? 0.10 : 0.08, dark: dark)
     }
 
     /// A small glass square inside a card (the glyph tile).
@@ -316,7 +324,7 @@ final class HomeGlass: @unchecked Sendable {
         ctx.setFillColor((dark ? NSColor(white: 1, alpha: 0.08) : NSColor(white: 0, alpha: 0.04)).cgColor)
         ctx.fillPath()
         sheen(ctx, shape, r, top: dark ? 0.12 : 0.5, bottom: 0)
-        rim(ctx, shape, r, radius: radius, top: dark ? 0.30 : 0.9, bottom: dark ? 0.04 : 0.2, outline: dark ? 0.05 : 0.07, dark: dark)
+        rim(ctx, shape, r, radius: radius, top: dark ? 0.30 : 0.9, bottom: dark ? 0.04 : 0.2, outline: dark ? 0.06 : 0.07, dark: dark)
     }
 
     /// A glass button; `progress` fills it from the leading edge.
@@ -327,7 +335,7 @@ final class HomeGlass: @unchecked Sendable {
         ctx.fillPath()
         if let progress { fill(ctx, r, radius: radius, fraction: progress, dark: dark) }
         sheen(ctx, shape, r, top: dark ? 0.16 : 0.6, bottom: 0)
-        rim(ctx, shape, r, radius: radius, top: dark ? 0.42 : 1, bottom: dark ? 0.06 : 0.3, outline: dark ? 0.08 : 0.12, dark: dark)
+        rim(ctx, shape, r, radius: radius, top: dark ? 0.42 : 1, bottom: dark ? 0.06 : 0.3, outline: dark ? 0.10 : 0.12, dark: dark)
     }
 
     /// The progress fill: a brighter glass up to `fraction`, with a lit leading edge.
@@ -357,12 +365,12 @@ final class HomeGlass: @unchecked Sendable {
         ctx.restoreGState()
     }
 
-    /// The rim: a hairline outline for the edge on light grounds, and a lit inner edge that is
+    /// The rim: a hairline outline (dark on a light page, light on a dark one, where it stands in for the shadow), and a lit inner edge that is
     /// brightest along the top and fades down the sides (the glass's specular highlight).
     func rim(_ ctx: CGContext, _ shape: CGPath, _ r: CGRect, radius: CGFloat, top: CGFloat, bottom: CGFloat, outline: CGFloat, dark: Bool) {
         ctx.saveGState()
         ctx.addPath(shape)
-        ctx.setStrokeColor((dark ? NSColor(white: 0, alpha: outline * 4) : NSColor(white: 0, alpha: outline)).cgColor)
+        ctx.setStrokeColor(NSColor(white: dark ? 1 : 0, alpha: outline).cgColor)
         ctx.setLineWidth(0.5)
         ctx.strokePath()
         ctx.restoreGState()
