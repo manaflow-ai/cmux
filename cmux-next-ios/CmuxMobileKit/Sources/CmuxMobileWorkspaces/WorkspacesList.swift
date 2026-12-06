@@ -1402,7 +1402,7 @@ public struct WorkspacesList: View {
             EmptyState(
                 symbol: "macwindow",
                 title: "No workspaces on \(displayName(mac))",
-                message: canCreate ? "New workspaces open right away." : "\(displayName(mac)) can't take new workspaces from this iPhone.",
+                message: canCreate ? "New workspaces open right away." : "\(displayName(mac)) can't take new workspaces yet. Update cmux on the Mac.",
                 primaryTitle: canCreate ? "New Workspace" : nil,
                 primary: canCreate ? { createTapStart(on: mac.id) } : nil
             )

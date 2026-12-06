@@ -55,7 +55,20 @@ final class ConversationHeaderView: UIView {
         didSet {
             if let label = presentation.avatarAccessibilityLabel { avatarTapButton.accessibilityLabel = label }
             if let hint = presentation.avatarAccessibilityHint { avatarTapButton.accessibilityHint = hint }
+            if presentation.leading != oldValue.leading { applyLeading() }
         }
+    }
+
+    /// Back's chevron, or the host's own leading button (``ConversationHeaderPresentation/leading``).
+    private func applyLeading() {
+        let leading = presentation.leading
+        let symbol = leading?.symbol ?? "chevron.left"
+        // The chevron is Messages' semibold back glyph; a host's glyph is a bar button's (body, regular).
+        let weight: UIImage.SymbolWeight = leading == nil ? .semibold : .regular
+        backButton.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: weight)), for: .normal)
+        backButton.accessibilityLabel = leading?.accessibilityLabel
+            ?? String(localized: "conversation.header.back", defaultValue: "Back", bundle: .module)
+        backButton.accessibilityIdentifier = leading?.accessibilityIdentifier
     }
     private(set) var trailingMode: TrailingMode = .action
     /// The host's page menu: the trailing control opens it in the normal
@@ -83,9 +96,8 @@ final class ConversationHeaderView: UIView {
         super.init(frame: frame)
         addSubview(backGlass)
         backGlass.contentView.addSubview(backButton)
-        backButton.setImage(UIImage(systemName: "chevron.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)), for: .normal)
+        applyLeading()
         backButton.tintColor = .label
-        backButton.accessibilityLabel = String(localized: "conversation.header.back", defaultValue: "Back", bundle: .module)
         backButton.addAction(UIAction { [weak self] _ in self?.onBack?() }, for: .touchUpInside)
         // Dark: a near-white pill (243) under the count; light keeps the inverse.
         unreadPill.backgroundColor = UIColor.resolving { $0.userInterfaceStyle == .dark ? UIColor(white: 243.0 / 255, alpha: 1) : UIColor(white: 0.25, alpha: 1) }
@@ -95,6 +107,9 @@ final class ConversationHeaderView: UIView {
         backGlass.contentView.addSubview(unreadPill)
         unreadPill.addSubview(unreadLabel)
         unreadPill.isUserInteractionEnabled = false
+        // No count until `configure` gives one: a header whose conversation is not known yet
+        // (Chief before it answers) showed an empty pill beside its back glyph.
+        unreadPill.isHidden = true
         // The count is spoken as the back button's value, not as a stray "349".
         unreadPill.isAccessibilityElement = false
         unreadPill.accessibilityElementsHidden = true
