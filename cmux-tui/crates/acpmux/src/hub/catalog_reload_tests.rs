@@ -27,6 +27,8 @@ async fn reloaded_session_limits_survive_a_later_daemon_config_save() {
             lanes: Some(6),
             disk_mb: Some(8192),
             cpu_class: Some(crate::cpu_class::CpuClass::Normal),
+            tmp_max_mb: Some(512),
+            tmp_idle_minutes: Some(10),
         },
         SessionResourceConfig::default(),
     ] {
