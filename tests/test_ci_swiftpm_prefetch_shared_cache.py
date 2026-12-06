@@ -90,6 +90,67 @@ class SeedsTheSharedCache(unittest.TestCase):
             self.assertEqual(entry.read_bytes(), BODY)
             self.assertEqual([p.name for p in cache.iterdir()], [entry.name], "no temporary file left")
 
+    def test_seed_recovers_verified_url_cache_without_downloading(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store, cache, package = Path(tmp, "store"), Path(tmp, "cache"), Path(tmp, "pkg")
+            cache.mkdir()
+            package.mkdir()
+            (package / "Package.swift").write_text("// swift-tools-version:5.9\n")
+            entry = cache / PREFETCH.swiftpm_cache_key(URL)
+            entry.write_bytes(BODY)
+            inode = entry.stat().st_ino
+            download = mock.Mock(side_effect=AssertionError("network unavailable"))
+            collect = lambda *_args, **_kwargs: [(URL, CHECKSUM)]
+            with mock.patch.object(PREFETCH, "say") as say:
+                self.assertEqual(PREFETCH.seed([package], store, cache, download=download, collect=collect), 0)
+                blob = store / "sha256" / f"{CHECKSUM}.zip"
+                self.assertEqual(blob.read_bytes(), BODY)
+                self.assertEqual(entry.stat().st_ino, inode)
+                self.assertFalse(os.path.samefile(entry, blob))
+                self.assertEqual(PREFETCH.seed([package], store, cache, download=download, collect=collect), 0)
+                messages = [call.args[0] for call in say.call_args_list]
+                self.assertTrue(any("source=swiftpm-cache" in m for m in messages))
+                self.assertTrue(any("source=store" in m for m in messages))
+            download.assert_not_called()
+            entry.write_bytes(b"corrupted")
+            self.assertEqual(blob.read_bytes(), BODY)
+
+    def test_corrupt_or_symlink_url_cache_falls_back_to_verified_download(self) -> None:
+        for symlink in (False, True):
+            with self.subTest(symlink=symlink), tempfile.TemporaryDirectory() as tmp:
+                store, cache = Path(tmp, "store"), Path(tmp, "cache")
+                cache.mkdir()
+                entry = cache / PREFETCH.swiftpm_cache_key(URL)
+                if symlink:
+                    target = Path(tmp, "target")
+                    target.write_bytes(BODY)
+                    entry.symlink_to(target)
+                else:
+                    entry.write_bytes(b"x" * len(BODY))
+
+                def download(url, destination):
+                    self.assertEqual(url, URL)
+                    destination.write_bytes(BODY)
+
+                fetch = mock.Mock(side_effect=download)
+                blob = PREFETCH.stored_artifact(URL, CHECKSUM, store, fetch, cache=cache)
+                fetch.assert_called_once()
+                self.assertEqual(blob.read_bytes(), BODY)
+
+    def test_url_cache_copy_race_falls_back_and_bad_download_is_not_published(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store, cache = Path(tmp, "store"), Path(tmp, "cache")
+            cache.mkdir()
+            (cache / PREFETCH.swiftpm_cache_key(URL)).write_bytes(BODY)
+            def download(url, destination):
+                destination.write_bytes(b"invalid")
+            fetch = mock.Mock(side_effect=download)
+            with mock.patch.object(PREFETCH.shutil, "copyfile", side_effect=FileNotFoundError()):
+                with self.assertRaises(ValueError):
+                    PREFETCH.stored_artifact(URL, CHECKSUM, store, fetch, cache=cache)
+            fetch.assert_called_once()
+            self.assertEqual(list((store / "sha256").iterdir()), [])
+
     def test_a_good_cache_entry_is_left_in_place(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store, cache = Path(tmp, "store"), Path(tmp, "cache")
