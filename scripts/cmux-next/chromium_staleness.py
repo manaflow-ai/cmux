@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -34,13 +35,23 @@ STABLE_URL = (
     "?pageSize=20"
 )
 DEFAULT_MANIFEST = Path(__file__).resolve().parent / "cef-manifest.json"
+CEF_MAJOR_RE = re.compile(r"^cef-(\d+)\.")
 
 
 def parse_version(text: str) -> tuple[int, int, int, int]:
+    if not isinstance(text, str):
+        raise ValueError(f"not a Chromium version: {text!r}")
     parts = text.strip().split(".")
-    if len(parts) != 4 or not all(p.isdigit() for p in parts):
+    if len(parts) != 4 or not all(p.isascii() and p.isdigit() for p in parts):
         raise ValueError(f"not a Chromium version: {text!r}")
     return tuple(int(p) for p in parts)  # type: ignore[return-value]
+
+
+def parse_cef_major(text: str) -> int | None:
+    if not isinstance(text, str):
+        return None
+    match = CEF_MAJOR_RE.match(text.strip())
+    return int(match.group(1)) if match else None
 
 
 def newest_stable(payload: dict) -> str:
@@ -68,6 +79,11 @@ def verdict(
             f"cmux-next pins Chromium {pinned}: same stable major as Chrome {stable}, "
             f"but behind on security patch releases ({pinned} < {stable})."
         )
+    if behind > 0 and fail_on_patch_lag:
+        return True, (
+            f"cmux-next pins Chromium {pinned}, {behind} stable release behind Chrome "
+            f"{stable} (strict patch-lag check failed)."
+        )
     if behind <= 0:
         note = "the newest stable major"
     else:
@@ -82,16 +98,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fail-on-patch-lag",
         action="store_true",
-        help="also report stale when pinned on the newest major but behind a security patch release",
+        help="report stale whenever the pinned Chromium is older than latest Chrome stable (major or patch)",
     )
     parser.add_argument("--stable-json", type=Path, help="a saved API answer (tests)")
     args = parser.parse_args(argv)
 
-    manifest = json.loads(args.manifest.read_text())
-    pinned = manifest["chromium"]
-    x86 = manifest.get("x86_64") if isinstance(manifest.get("x86_64"), dict) else None
-    x86_pinned = x86.get("chromium") if x86 else None
     try:
+        manifest = json.loads(args.manifest.read_text())
+        if not isinstance(manifest, dict):
+            raise ValueError("manifest is not a JSON object")
+        pinned = manifest["chromium"]
+        parse_version(pinned)
+        x86 = manifest.get("x86_64")
+        if x86 is not None and not isinstance(x86, dict):
+            raise ValueError("manifest x86_64 entry is not a JSON object")
+        x86_pinned = None
+        x86_major = None
+        if x86 is not None:
+            if "chromium" in x86 and x86["chromium"] is not None:
+                x86_pinned = x86["chromium"]
+                parse_version(x86_pinned)
+            elif x86.get("version"):
+                x86_major = parse_cef_major(x86["version"])
         if args.stable_json:
             payload = json.loads(args.stable_json.read_text())
         else:
@@ -103,17 +131,27 @@ def main(argv: list[str] | None = None) -> int:
         print(f"cannot read the Chrome stable version: {error}")
         return 3
     stale, report = verdict(pinned, stable, args.max_behind, fail_on_patch_lag=args.fail_on_patch_lag)
-    print(report)
-    if x86:
+    parts = [report]
+    if x86 is not None:
         x86_ver = x86.get("version")
         if x86_ver and manifest.get("version") and x86_ver != manifest.get("version"):
-            print(f"x86_64 pin {x86_ver} differs from arm64 pin {manifest.get('version')}.")
-        if x86_pinned:
+            parts.append(f"x86_64 pin {x86_ver} differs from arm64 pin {manifest.get('version')}.")
+        if x86_pinned is not None:
             x86_stale, x86_report = verdict(
                 x86_pinned, stable, args.max_behind, fail_on_patch_lag=args.fail_on_patch_lag
             )
-            print(f"x86_64: {x86_report}")
+            parts.append(f"x86_64: {x86_report}")
             stale = stale or x86_stale
+        elif x86_major is not None:
+            top = parse_version(stable)
+            x86_behind = top[0] - x86_major
+            if x86_behind > args.max_behind or (args.fail_on_patch_lag and x86_behind > 0):
+                parts.append(
+                    f"x86_64 pin {x86_ver} (M{x86_major}) is {x86_behind} stable releases behind Chrome {stable}."
+                )
+                stale = True
+    # Keep stdout single-line so GitHub Actions ::warning annotations never truncate later lines.
+    print(" ".join(parts))
     return 1 if stale else 0
 
 

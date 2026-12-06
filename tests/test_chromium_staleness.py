@@ -46,25 +46,63 @@ class ChromiumStaleness(unittest.TestCase):
         )
         self.assertTrue(stale_strict)
         self.assertIn("158.0.8127.89", strict_report)
+        self.assertTrue(
+            staleness.verdict("157.0.8103.66", "158.0.8127.89", fail_on_patch_lag=True)[0]
+        )
         self.assertFalse(
             staleness.verdict("158.0.8127.89", "158.0.8127.89", fail_on_patch_lag=True)[0]
         )
 
-    def test_main_catches_stale_x86_64_pin(self):
+    def test_main_catches_stale_x86_64_pin_and_keeps_single_line_output(self):
+        import io
+        from contextlib import redirect_stdout
+
         with tempfile.TemporaryDirectory() as tmp:
             manifest = Path(tmp, "m.json")
             stable = Path(tmp, "s.json")
             stable.write_text(json.dumps(answer("158.0.8127.89")))
+            # Explicit x86_64.chromium two behind.
             manifest.write_text(
                 json.dumps(
                     {
+                        "version": "cef-158.0.0-cmux.62",
                         "chromium": "158.0.8127.89",
                         "x86_64": {"version": "cef-156.0.0-cmux.1", "chromium": "156.0.8078.80"},
                     }
                 )
             )
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = staleness.main(["--manifest", str(manifest), "--stable-json", str(stable)])
+            self.assertEqual(code, 1)
+            self.assertEqual(len(buf.getvalue().strip().splitlines()), 1)
+            # Real cef-manifest.json schema (x86_64 has version only, no chromium key).
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "version": "cef-158.0.0-cmux.62",
+                        "chromium": "158.0.8127.89",
+                        "x86_64": {"version": "cef-156.0.0-cmux.48"},
+                    }
+                )
+            )
             self.assertEqual(
                 staleness.main(["--manifest", str(manifest), "--stable-json", str(stable)]), 1
+            )
+            # --fail-on-patch-lag via CLI.
+            manifest.write_text(json.dumps({"chromium": "158.0.8127.36"}))
+            self.assertEqual(
+                staleness.main(
+                    ["--manifest", str(manifest), "--stable-json", str(stable), "--fail-on-patch-lag"]
+                ),
+                1,
+            )
+            # Malformed x86_64.chromium returns exit 3 (no verdict), not exit 1 (stale).
+            manifest.write_text(
+                json.dumps({"chromium": "158.0.8127.89", "x86_64": {"chromium": ""}})
+            )
+            self.assertEqual(
+                staleness.main(["--manifest", str(manifest), "--stable-json", str(stable)]), 3
             )
 
     def test_bad_versions_are_refused(self):
