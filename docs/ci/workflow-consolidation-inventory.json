@@ -178,14 +178,12 @@
         "fleet-compile-check.yml",
         "fleet-rd-host-macos.yml",
         "fleet-test-compile.yml",
-        "ios-base-bisect.yml",
         "ios-e2e.yml",
         "ios-launch-tti-hosted.yml",
         "ios-link-ffi-cache-seed.yml",
         "ios-link-ffi-linux.yml",
         "ios-reliability-matrix.yml",
         "ios-sim-linux-build.yml",
-        "ios-streamed-validate.yml",
         "macos-cross-parity.yml",
         "main-compile-probe.yml",
         "measure-swift-typecheck.yml",
@@ -216,7 +214,6 @@
         "cloud-journey-teammate.yml",
         "cloud-machine-channel-journey.yml",
         "cloud-machine-count-probe.yml",
-        "cloud-rd-link-readback.yml",
         "cloud-resume-matrix.yml",
         "cloud-staging-test-sweep.yml",
         "cloud-surge-proof.yml",
@@ -246,7 +243,6 @@
       "migration": "One manual performance selector, one gallery selector; retain performance scheduler, docs fallback and distinct protected/runtime report contracts. Combine report entrypoints only with event/job equivalence proof.",
       "files": [
         "chat-open-perf-report.yml",
-        "cmux-codecs-windows-bench.yml",
         "cmux-next-frame-pacing.yml",
         "cmux-next-perf-bench.yml",
         "cmux-next-perf-budgets.yml",
@@ -290,7 +286,6 @@
         "cmux-next-crash-class.yml",
         "cmux-next-fast-gates.yml",
         "cmux-next-guards.yml",
-        "cmux-next-notices.yml",
         "cmux-next-payload-advisories.yml",
         "cmux-next-quality-report.yml",
         "cmux-next-react-doctor.yml",
@@ -429,10 +424,8 @@
         "auto-journey.yml",
         "cas-replay.yml",
         "chief-evals.yml",
-        "classic-migration-staging.yml",
         "cmux-cas-replay.yml",
         "cmux-duress.yml",
-        "cmux-mobile-link-stats.yml",
         "cmux-next-degenerate-lab.yml",
         "cmux-next-ios-keyboard-motion.yml",
         "cmux-next-iphone-clips.yml",
@@ -746,7 +739,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/classic-migration-staging.yml",
       "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -854,7 +846,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cloud-rd-link-readback.yml",
       "area": "cloud-backend",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -980,7 +971,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-codecs-windows-bench.yml",
       "area": "performance-gallery-docs",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1010,7 +1000,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-mobile-link-stats.yml",
       "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1196,7 +1185,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-next-notices.yml",
       "area": "pr-routing-guards",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1718,7 +1706,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/ios-base-bisect.yml",
       "area": "app-platform",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1796,7 +1783,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/ios-streamed-validate.yml",
       "area": "app-platform",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"

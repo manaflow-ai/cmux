@@ -310,10 +310,6 @@
     "cloud-chat-proof.yml#proof-prod": {
       "class": "apple-app-build"
     },
-    "cloud-rd-link-readback.yml#readback": {
-      "class": "macos-runtime-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-mobile-ffi.yml#apple": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -456,10 +452,6 @@
     "pr-pipeline.yml#ios": "apple-ios",
     "cmux-next-pr-pipeline-ios-batch.yml#ios": "apple-ios",
     "ios-screenshots.yml#screenshots": "apple-ios",
-    "ios-streamed-validate.yml#validate": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "ios-testflight.yml#upload": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
@@ -784,10 +776,6 @@
     },
     "fleet-compile-check.yml#compile-check": {
       "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "ios-base-bisect.yml#bisect": {
-      "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
     "ios-fast-verdict-seed.yml#seed": {

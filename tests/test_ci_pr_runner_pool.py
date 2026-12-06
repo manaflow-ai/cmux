@@ -4623,14 +4623,11 @@ class IOSWiring(unittest.TestCase):
                  "head_repository": {"id": 1}, "repository": {"id": 1}}, []), name)
 
     def test_streamed_validation_and_signing_stay_on_blacksmith(self):
-        for name in ("ios-streamed-validate.yml", *SIGNING_WORKFLOWS):
+        for name in SIGNING_WORKFLOWS:
             text = (WORKFLOWS / name).read_text()
             for routed in ("python3 scripts/ci/ios_runner_pool.py", "needs.runner.outputs", "vars.CI_IOS_OWNED",
                            "vars.CI_PR_POOL_OWNED"):
                 self.assertNotIn(routed, text, f"{name} must not route to an owned Mac")
-        validate = self.workflow("ios-streamed-validate.yml")["jobs"]["validate"]
-        self.assertEqual(runs_on_of(validate), "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
-                                              "fromJSON(vars.RUNNER_POOLS).macos_26 }}")
 
     def test_home_secrets_are_removed_however_the_job_ends(self):
         # A reused runner keeps $HOME: every job that writes a secret file there
@@ -4647,7 +4644,7 @@ class IOSWiring(unittest.TestCase):
                                  and f'rm -f "$HOME/{secret}"' in str(other.get("run") or "")]
                         self.assertTrue(later, f"{path.name} {job_name}: {secret} is never removed")
                         checked.add(path.name)
-        self.assertTrue({"ios-streamed-validate.yml"} <= checked, checked)
+        self.assertTrue(checked)
 
 
 class LiveIdleRunners(unittest.TestCase):
