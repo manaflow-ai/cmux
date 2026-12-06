@@ -3973,16 +3973,21 @@ class LostRerunPlanTests(unittest.TestCase):
         edited = make_run(branch="feature", sha="aaa", status="completed", path=router, name="pr router")
         edited["conclusion"] = "skipped"
         listed = [run, green, edited]
-        cancelled_jobs = [{"name": "pr router", "conclusion": "success"},
-                          {"name": "pr pipeline / linux", "conclusion": "cancelled"},
+        # `pr status` stands for a job that ran in both and that the cancel cut: it says nothing about the lost one.
+        cancelled_jobs = [{"name": "pr router", "conclusion": "success", "runner_name": "ovh-4-el"},
+                          {"name": "pr status", "conclusion": "cancelled", "runner_name": "ovh-4-el"},
+                          {"name": "pr pipeline / linux", "conclusion": "cancelled", "runner_id": 0},
                           {"name": "head fail-fast after pr pipeline / head fail-fast", "conclusion": "cancelled"}]
         router_only = [{"name": "pr router", "conclusion": "success"},
+                       {"name": "pr status", "conclusion": "success"},
                        {"name": "cmux-next fast gates / compile route", "conclusion": "success"},
                        {"name": "pr pipeline", "conclusion": "skipped"}]
         self.assertEqual(janitor.takeover_job_reads({run["id"]: run}, {run["id"]: listed}, {}, 6),
                          [run["id"], green["id"]])
         self.assertEqual(janitor.takeover_job_reads({run["id"]: run}, {run["id"]: listed}, {}, 1), [run["id"]])
         self.assertEqual(janitor.takeover_job_reads({run["id"]: run}, {run["id"]: [run, edited]}, {}, 6), [])
+        self.assertEqual(janitor.takeover_job_reads({run["id"]: run}, {run["id"]: listed}, {run["id"]: []}, 6),
+                         [green["id"]])
 
         def plan(head_jobs):
             return janitor.plan_lost_reruns([pending_entry(run)], {run["id"]: run}, {"feature": [make_pr(5)]},
@@ -3996,16 +4001,19 @@ class LostRerunPlanTests(unittest.TestCase):
                 decisions = plan({run["id"]: cancelled_jobs, green["id"]: ran})
                 self.assertEqual([d.action for d in decisions], ["drop"])
                 self.assertIn(str(green["id"]), decisions[0].note)
-        # Jobs not read: the older rule stands, and a finished newer run takes over.
-        for head_jobs in (None, {run["id"]: cancelled_jobs}, {green["id"]: router_only}):
+        # No jobs asked for: the older rule stands, and a finished newer run takes over.
+        self.assertEqual([d.action for d in plan(None)], ["drop"])
+        # Asked for but not read (a failed read, the cap, the deadline): kept for a later sweep, never dropped.
+        for head_jobs in ({run["id"]: cancelled_jobs}, {green["id"]: router_only}, {}):
             with self.subTest(head_jobs=head_jobs):
-                self.assertEqual([d.action for d in plan(head_jobs)], ["drop"])
+                decisions = plan(head_jobs)
+                self.assertEqual([d.action for d in decisions], ["keep"])
+                self.assertIn("not read", decisions[0].note)
         # A newer run still in flight takes over whatever its jobs say: they may not exist yet.
         queued = make_run(branch="feature", sha="aaa", status="queued", path=router, name="pr router")
         queued["conclusion"] = None
-        self.assertIs(janitor.newer_run_at_head(run, [*listed, queued], {run["id"]: cancelled_jobs,
-                                                                         green["id"]: router_only, queued["id"]: []}),
-                      queued)
+        self.assertIs(janitor.newer_run_at_head(run, [*listed, queued], {}), queued)
+        self.assertEqual(janitor.takeover_job_reads({run["id"]: run}, {run["id"]: [*listed, queued]}, {}, 6), [])
 
     def test_new_pending_entries_come_only_from_cancels_that_took(self):
         runs = [make_run(branch=f"b{index}") for index in range(4)]
