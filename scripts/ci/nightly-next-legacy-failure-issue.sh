@@ -17,4 +17,4 @@ if ! rows="$(gh api -X GET search/issues -f q="repo:$repo is:issue is:open in:ti
   echo "could not search the issues of $repo" >&2
   exit 1
 fi
-awk -F '\t' -v t="$title" '$2 == t && $1 ~ /^[0-9]+$/ { print $1; exit }' <<<"$rows"
+awk -F '\t' -v t="$title" '$2 == t && $1 ~ /^[0-9]+$/ { print $1; exit }' < <(printf '%s\n' "$rows")

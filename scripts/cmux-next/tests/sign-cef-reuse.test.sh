@@ -61,11 +61,11 @@ case "$mode" in
     [[ -n "$s" ]] || { echo "$path: code object is not signed at all" >&2; exit 1; }
     echo "Executable=$path" >&2
     echo "Identifier=${path##*/}" >&2
-    echo "CDHash=$(printf '%s %s' "$(grep '^content=' <<<"$s")" "$(grep '^Authority=' <<<"$s")" | sha256sum | cut -c1-40)" >&2
-    grep -E '^(Authority|Timestamp)=' <<<"$s" >&2 || true
+    echo "CDHash=$(printf '%s %s' "$(grep '^content=' < <(printf '%s\n' "$s"))" "$(grep '^Authority=' < <(printf '%s\n' "$s"))" | sha256sum | cut -c1-40)" >&2
+    grep -E '^(Authority|Timestamp)=' < <(printf '%s\n' "$s") >&2 || true
     echo "Signature size=$RANDOM" >&2 ;;
   verify)
-    [[ -n "$s" && "$(grep '^content=' <<<"$s")" == "content=$(content "$path")" ]] ||
+    [[ -n "$s" && "$(grep '^content=' < <(printf '%s\n' "$s"))" == "content=$(content "$path")" ]] ||
       { echo "$path: invalid signature" >&2; exit 1; } ;;
 esac
 STUB

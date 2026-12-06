@@ -10,8 +10,9 @@ wasn'i that kind of stuff getting served evrey 16 seconds", then "ios takes prio
 really do much else". The fleet `simulator` queue waited p50 752 min (test) / 441 min (shots) before cmux#66380
 (hq docs/findings/2026-11-25-ios-devloop-no-build.md), while the ios-live slots sat warm. So a step a slot takes
 (MODE test, shots or build, no pinned host, no sign-in, no device app) runs as `ios-live test` on a slot of its
-own, and its evidence.zip lands at --artifact; anything else, no free slot, or slot tooling that failed before the
-step ran, goes to `cmux-ci run` with the same arguments. The step's verdict is the exit code either way.
+own, and its evidence.zip lands at --artifact; anything else, no free slot, slot tooling that failed before the
+step ran, or a slot step that ended with no verdict (SLOT_NO_VERDICT: a full disk on the slot's host, a kill), goes to
+`cmux-ci run` with the same arguments. The step's verdict is the exit code either way.
 
 --via (or CMUX_IOS_SIM_VIA): auto (default) = slot, then fleet; slot = slot only (exit 75 when none); fleet = fleet.
 """
@@ -37,6 +38,11 @@ SLOT_REFUSED_ARGS = re.compile(r"^(try|handoff)=")
 FLEET_ONLY_FLAGS = ("--target-worker", "--sign-in", "--label")
 SLOT_DONE = re.compile(r"^ios-live: test (\S+) exit (\d+); waited (\S+) s for the slot, ran (\S+) s; .*evidence: (\S+)$", re.M)
 NO_SLOT_EXIT = 75  # EX_TEMPFAIL: --via slot and no slot ran it
+# A slot step's exits that are no verdict on the change, as the build-fleet controller reads a simulator step's
+# (sim_stop_on_red.go simNoVerdictExits; scripts/ci/ios_verify.py SLOT_NO_VERDICT): 69 and 75 the script's own (75:
+# SwiftPM never resolved, or a full disk, scripts/ci/ios_sim_enospc.py), 124 a timeout, 137 and 143 a kill. Such a
+# step was the slot host's, not the change's: it runs again on the fleet (auto), or ends as no slot ran it (--via slot).
+SLOT_NO_VERDICT = {69, 75, 124, 137, 143}
 
 
 def via_mode(arg: str | None, environ=os.environ) -> str:
@@ -135,6 +141,10 @@ def slot_run(view: dict, lease_min: int, environ=os.environ) -> int | None:
         say(f"the slot gave no result (exit {proc.returncode})")
         return None
     rc = int(done.group(2))
+    if rc in SLOT_NO_VERDICT:
+        say(f"the slot's step gave no verdict (exit {rc}: a host fault such as a full disk; run {done.group(1)}, "
+            f"evidence {done.group(5)})")
+        return None
     evidence = REPO_ROOT / done.group(5) / "evidence.zip"
     if view["artifact"]:
         dest = Path(view["artifact"])
