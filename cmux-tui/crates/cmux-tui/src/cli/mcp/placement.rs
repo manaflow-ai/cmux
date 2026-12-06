@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use serde_json::{Map, Value, json};
 
-use super::transport::{self, CallFailure};
+use super::transport::{self, CallFailure, FailureKind};
 use super::{
     Backend, Server, caller_scope, envelope, failure_result, success, tool_error, v2_tools,
 };

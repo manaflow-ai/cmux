@@ -109,12 +109,14 @@ struct ControlSnapshotSequenceTests {
         let wsRes = ResourceID(rawValue: "ws_d04df3826a9cc6b5cd1200157fd943bd")
         let oldPaneRes = ResourceID(rawValue: "pane_d233e51c4c9b300b147b76ee93de642e")
         let newPaneRes = ResourceID(rawValue: "pane_e8423cdb39f1aa1d044c09d2a98a9d34")
-        let chatTab = TabSnapshot(
+        var chatTab = TabSnapshot(
             surface: SurfaceID(rawValue: 10),
-            resourceID: ResourceID(rawValue: "tab_chat1"),
+            tabResourceID: ResourceID(rawValue: "tab_chat1"),
             kind: .conversation,
-            title: "Chat",
-            conversation: ConversationTabRef(agentSession: AgentSessionRef(host: "local", session: "agent-restart"))
+            title: "Chat"
+        )
+        chatTab.conversation = ConversationTabRef(
+            agentSession: AgentSessionRef(host: "local", session: "agent-restart", harness: "claude")
         )
         let oldPane = PaneSnapshot(id: PaneID(rawValue: 10), resourceID: oldPaneRes, tabs: [chatTab])
         let oldScreen = ScreenSnapshot(id: ScreenID(rawValue: 10), resourceID: ResourceID(rawValue: "screen_1"),
@@ -193,8 +195,8 @@ struct ControlSnapshotSequenceTests {
         let splitPane = PaneSnapshot(id: PaneID(rawValue: 21), resourceID: splitPaneRes,
                                      tabs: [TabSnapshot(surface: SurfaceID(rawValue: 21))])
         let screenAfter = ScreenSnapshot(id: ScreenID(rawValue: 20), resourceID: ResourceID(rawValue: "screen_20"),
-                                         layout: .split(id: SplitID(rawValue: 1), direction: .horizontal, ratio: 0.5,
-                                                        first: .leaf(PaneID(rawValue: 20)), second: .leaf(PaneID(rawValue: 21))),
+                                         layout: .split(id: SplitID(rawValue: 1), resourceID: nil, direction: .right, ratio: 0.5,
+                                                        a: .leaf(PaneID(rawValue: 20)), b: .leaf(PaneID(rawValue: 21))),
                                          panes: [chatPane, splitPane])
         let wsAfter = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 20), key: WorkspaceKey(rawValue: wsID.uuidString.lowercased()),
                                         resourceID: wsRes, name: "Split", screens: [screenAfter])
