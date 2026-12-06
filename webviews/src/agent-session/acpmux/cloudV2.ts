@@ -41,7 +41,7 @@ export function cloudV2Model(harness: string | undefined, family: string | undef
 
 /// What the start needs from the pane: its harness switch and client (App.tsx wires it).
 export type CloudV2Port = {
-  /// Cloud v2 is on (`cloudV2On` of the catalog drawn now).
+  /// Whether this build has Cloud (`cloudV2On` of the catalog drawn now).
   on(): boolean;
   /// The harness family of a catalog entry (`claude-sr` is `claude`), if known.
   family(harness: string): string | undefined;
@@ -61,16 +61,16 @@ export type CloudV2Port = {
 
 type StartCloud = (start: CloudStart, key?: string) => Promise<CloudStartAnswer> | undefined;
 
-/// `startCloud` with Cloud v2 in front: on, the start opens a chat on the bridge harness and sends the prompt there;
-/// off, `start` runs exactly as before. One v2 start at a time, as `oneCloudStart` keeps for the host's.
+/// The pane's Cloud start: it opens a chat on the bridge harness and sends the prompt there. One start at a time.
+/// A build whose acpmux lists no bridge has no Cloud: the start ends `cloud_start_failed`.
 ///
-/// The answer keeps `cloud.startChat`'s contract, so the page's card, prompt hand-back and Retry work unchanged:
-/// ok once the chat is open and the prompt sent (the card then waits for the chat's first row,
-/// cloudStartOpened.ts), else `cloud_start_failed` with the reason.
-export function cloudV2Start(start: StartCloud, port: CloudV2Port): StartCloud {
+/// The answer is what the page's card, prompt hand-back and Retry read (cloudRun.ts `CloudStartAnswer`): ok once
+/// the chat is open and the prompt sent (the card then waits for the chat's first row, cloudStartOpened.ts), else
+/// `cloud_start_failed` with the reason.
+export function cloudV2Start(port: CloudV2Port): StartCloud {
   let waiting = false;
-  return (request, key) => {
-    if (!port.on()) return start(request, key);
+  return (request) => {
+    if (!port.on()) return Promise.resolve({ ok: false, code: "cloud_start_failed" });
     if (waiting) return undefined;
     waiting = true;
     return runCloudV2(request, port).finally(() => {
@@ -729,13 +729,15 @@ export function cloudV2StartPush(
 }
 
 /// Whether a `cloudMachine.list` answered from the bridge may say the person is signed in. The bridge signs in as
-/// the cmux account, so the app's own word stands: an app that says signed out is signed out whatever the bridge
-/// listed, and a list the bridge could not read (`error`: no account, a refused team) says nothing of sign-in.
-/// Only then does a bridge that answered count, for an app reply that names no state (an older app).
+/// the cmux account, so the app's own word stands either way: an app that says signed out is signed out whatever the
+/// bridge listed, and an app that says signed in stays signed in when the bridge could not read its list (`error`: a
+/// refused team, Cloud v2 down), which only empties the list (cmux#75337: the picker read Sign in for Cloud to a
+/// signed-in person). Only for an app reply that names no state (an older app) does the bridge decide: a list it read
+/// says signed in, one it could not read does not.
 export function cloudV2ListSignedIn(own: unknown, listError?: string): boolean {
   const said = (own as { signedIn?: unknown } | null | undefined)?.signedIn;
-  if (said === false || listError) return false;
-  return true;
+  if (typeof said === "boolean") return said;
+  return !listError;
 }
 
 /// The names a v2 chat's page lists for the App (`pane.commandAvailability`) while its Terminal and Browser are its

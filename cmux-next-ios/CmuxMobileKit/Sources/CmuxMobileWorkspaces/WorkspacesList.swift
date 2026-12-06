@@ -132,6 +132,12 @@ public struct WorkspacesList: View {
     /// A remembered Mac that is no longer listed reads as All Macs.
     var scope: MacScope { MacFilter.resolve(filter.scope(in: store.activeTeam), macs: macs) }
     private var scopedMac: MacDevice? { scope.macID.flatMap { id in macs.first { $0.id == id } } }
+    /// An offline Mac this phone can start cmux on (its standby helper is connected), the picked Mac first.
+    private var startableMac: MacDevice? {
+        guard store.startMac != nil else { return nil }
+        let offline = macs.filter { !$0.isOnline && store.macStarts.phase($0.id) != .unavailable }
+        return offline.first { $0.id == store.activeTeam?.pickedMacID } ?? offline.first
+    }
     private var target: MacDevice? {
         scope.newWorkspaceMac(available: creator.availableMacs, fallback: creator.targetMac)
     }
@@ -1165,25 +1171,29 @@ public struct WorkspacesList: View {
     /// TestFlight, 2026-12-04); the list now starts under the banner's slot (`BannerContentInset`),
     /// so the note keeps only some air above its moon.
     private func asleepNote(_ note: AllOfflineNote) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: note.symbol)
-                .font(.system(size: 28))
-                .foregroundStyle(theme.colors.label)
-                .accessibilityHidden(true)
-            Text(note.title)
-                .font(theme.type.emptyTitle)
-                .foregroundStyle(theme.colors.label)
-                .multilineTextAlignment(.center)
-            Text(note.message)
-                .font(theme.type.rowSubtitle)
-                .foregroundStyle(theme.colors.label2)
-                .multilineTextAlignment(.center)
+        VStack(spacing: 16) {
+            VStack(spacing: 8) {
+                Image(systemName: note.symbol)
+                    .font(.system(size: 28))
+                    .foregroundStyle(theme.colors.label)
+                    .accessibilityHidden(true)
+                Text(note.title)
+                    .font(theme.type.emptyTitle)
+                    .foregroundStyle(theme.colors.label)
+                    .multilineTextAlignment(.center)
+                Text(note.message)
+                    .font(theme.type.rowSubtitle)
+                    .foregroundStyle(theme.colors.label2)
+                    .multilineTextAlignment(.center)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("workspaces.asleep.note")
+            // A Mac whose standby helper is connected: start cmux on it from here.
+            if let mac = startableMac { MacStartLine(store: store, macID: mac.id, macName: displayName(mac)) }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 20)
         .padding(.bottom, 28)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("workspaces.asleep.note")
     }
 
     /// The list's empty state. Every Mac offline is the inbox's call (`asleepNote`): here only
@@ -1202,6 +1212,9 @@ public struct WorkspacesList: View {
                 primary: { createTapStart(on: target.id) }
             )
             .accessibilityIdentifier("workspaces.empty.all")
+        } else if inbox.asleepNote == .emptyPage, let mac = startableMac {
+            // A Mac whose standby helper is connected: Start cmux on it (``OfflineMacEmptyState``).
+            OfflineMacEmptyState(store: store, macID: mac.id, macName: displayName(mac), offline: offlineCopy(mac))
         } else if inbox.asleepNote == .emptyPage {
             // Same words as the note over rows (``allOfflineNote``).
             let note = allOfflineNote(inbox, overRows: false)
@@ -1222,10 +1235,9 @@ public struct WorkspacesList: View {
         switch MacEmptyState.resolve(isOnline: mac.isOnline, list: listState(mac.id), connection: store.macConnection[mac.id],
                                      tracksLive: store.tracksMacData, reach: linking?.reach(mac.id) ?? .none, canCreate: canCreate) {
         case .offline:
-            // Home's words for the same Mac (``MacOfflineCopy``), and why it went when it said.
-            let offline = offlineCopy(mac)
-            EmptyState(symbol: offline.symbol, title: "\(offline.title)", message: "\(offline.message)")
-                .accessibilityIdentifier("workspaces.empty.offline")
+            // Home's words for the same Mac (``MacOfflineCopy``), and why it went when it said; with
+            // Start cmux when the Mac's standby helper is connected (``OfflineMacEmptyState``).
+            OfflineMacEmptyState(store: store, macID: mac.id, macName: displayName(mac), offline: offlineCopy(mac))
         case .failed:
             EmptyState(
                 symbol: "bolt.horizontal.circle",
