@@ -316,6 +316,26 @@ impl Drop for Daemon {
                 }
             }
         }
+        if std::env::var_os("HG5_LOG_INFO").is_some() {
+            if let Ok(log) = std::fs::read_to_string(self.home.join("daemon.log")) {
+                for line in log.lines().filter(|l| {
+                    [
+                        "carrier",
+                        "handing",
+                        "handed",
+                        "shutting down",
+                        "stopped",
+                        "watchdog",
+                        "relay",
+                        "stopping",
+                    ]
+                    .iter()
+                    .any(|k| l.contains(k))
+                }) {
+                    eprintln!("HG5_LOG {line}");
+                }
+            }
+        }
         let _ = std::fs::remove_dir_all(&self.home);
     }
 }
