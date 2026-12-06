@@ -151,6 +151,14 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
         XCTAssertTrue(wait(picker, predicate: NSPredicate(format: "value BEGINSWITH %@ AND value ENDSWITH %@", "\(pickModel), ", ", \(effortName)"),
                            timeout: 15), "the started chat runs the picks: \(String(describing: picker.value))")
         attach(app, "\(shot)-7-started-with-picks")
+        // The started chat's modes: every mode the Mac reports, the ones that never ask included (T45).
+        let fullMode = harness == "Codex" ? "Agent (full access)" : "Bypass permissions"
+        picker.tap()
+        XCTAssertTrue(row(app, "Mode").waitForExistence(timeout: 5), "the Mode row\n\(app.debugDescription)")
+        row(app, "Mode").tap()
+        let offered = row(app, fullMode).waitForExistence(timeout: 5)
+        attach(app, "\(shot)-8-modes")
+        XCTAssertTrue(offered, "\(fullMode) is offered from the phone\n\(app.debugDescription)")
         app.terminate()
     }
 
