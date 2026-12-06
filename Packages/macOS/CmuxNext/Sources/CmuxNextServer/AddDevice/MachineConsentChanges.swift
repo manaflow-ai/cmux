@@ -65,3 +65,11 @@ public nonisolated struct MachineConsentChanges: Sendable {
         }
     }
 }
+
+extension MachineConsentChanges {
+    /// acpmux's consent folder, from the user's password entry (`getpwuid`), never `HOME` or `ACPMUX_HOME`.
+    public static var folder: URL? {
+        guard let home = getpwuid(geteuid())?.pointee.pw_dir else { return nil }
+        return URL(fileURLWithPath: String(cString: home), isDirectory: true).appending(path: ".acpmux/machine-consent", directoryHint: .isDirectory)
+    }
+}
