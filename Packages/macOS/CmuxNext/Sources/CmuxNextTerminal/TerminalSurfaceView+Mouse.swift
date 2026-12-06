@@ -47,7 +47,9 @@ extension TerminalSurfaceView {
 
     public override func mouseUp(with event: NSEvent) {
         previousPressureStage = 0
+        session?.model.linkClickFlags = event.modifierFlags
         defer {
+            session?.model.linkClickFlags = nil
             linkPressInCapture = false
             selectionHint.released()
             if let surface { ghostty_surface_mouse_pressure(surface, 0, 0) }
@@ -222,7 +224,7 @@ extension TerminalSurfaceView {
     /// The pointer state ``TerminalPointerMods`` decides from. The capture check takes the
     /// terminal's lock, so it runs only with Command alone held (or during a link click).
     func pointerMods(_ flags: NSEvent.ModifierFlags) -> TerminalPointerMods {
-        let asks = TerminalPointerMods.commandOnly(flags) || TerminalPointerMods.commandChord(flags) || linkPressInCapture
+        let asks = TerminalPointerMods.commandOnly(flags) || TerminalPointerMods.linkChord(flags) || linkPressInCapture
         let captured = asks && surface.map { ghostty_surface_mouse_captured($0) } == true
         return TerminalPointerMods(captured: captured, overLink: session?.model.hoveredLink != nil, linkPress: linkPressInCapture)
     }

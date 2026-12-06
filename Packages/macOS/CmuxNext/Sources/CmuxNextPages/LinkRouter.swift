@@ -46,6 +46,11 @@ public final class LinkRouter {
     /// The App sets it so a page of cmux's own site opens signed in (`SignedInWebPage`); the default opens now.
     public var prepareCmuxPage: (_ url: URL, _ source: String?, _ open: @escaping () -> Void) -> Void = { _, _, open in open() }
 
+    /// Opens a web link in the split on the right of `source` (a tab id, nil: the focused pane): a Shift-click
+    /// (``opensInSplit(_:)``). The App runs Open Link in Split Right (`browser.link.openInSplit`), so the
+    /// click, the menu row, the palette and the CLI take one path. False when nothing opened.
+    public var splitOpener: (_ url: URL, _ source: String?) -> Bool = { _, _ in false }
+
     /// Connect GitHub's page: the app's own panel (``openGitHubInstall``), else where a link goes.
     public func openGitHubConnect(_ url: URL) {
         if openGitHubInstall(url) { return }
@@ -86,6 +91,12 @@ public final class LinkRouter {
         flags.intersection(.deviceIndependentFlagsMask).isSuperset(of: [.command, .shift])
     }
 
+    /// Shift alone on a click: the link opens in the split on the right (Lawrence 2026-12-06: "hold shift click
+    /// should just open in split to right"). Shift with Command keeps picking the other browser.
+    public static func opensInSplit(_ flags: NSEvent.ModifierFlags) -> Bool {
+        flags.intersection([.command, .shift, .control, .option]) == .shift
+    }
+
     /// Command without Shift on a click: the link's tab opens in the background, as Chrome's
     /// Cmd-click does; a plain click's tab takes the focus (Leo 2026-10-21).
     public static func opensInBackground(_ flags: NSEvent.ModifierFlags) -> Bool {
@@ -118,16 +129,50 @@ public final class LinkRouter {
     /// Opens a link clicked in `view` (a chat transcript, a cmux page) where the rule sends it,
     /// beside the pane that shows `view` (``sourceTab``), not the focused pane: Cmd-click always
     /// lands right of what was clicked.
+    /// `split` (a Shift-click, ``opensInSplit(_:)``): a web link opens in the split on the right (``openInSplit(_:source:)``).
     @discardableResult
-    public func open(_ url: URL, otherTarget: Bool = false, from view: NSView) -> LinkRouting.Target? {
-        open(url, otherTarget: otherTarget, source: sourceTab(view))
+    public func open(_ url: URL, otherTarget: Bool = false, split: Bool = false, from view: NSView) -> LinkRouting.Target? {
+        let source = sourceTab(view)
+        if split, case let shifted = openSplitClick(url, source: source), shifted.handled { return shifted.target }
+        return open(url, otherTarget: otherTarget, source: source)
     }
 
     /// Opens a link clicked in `view` with `modifiers` held (``open(_:otherTarget:from:)``):
-    /// Shift-Command picks the other browser, Command alone opens the tab in the background.
+    /// Shift-Command picks the other browser, Command alone opens the tab in the background,
+    /// Shift alone opens it in the split on the right.
     @discardableResult
     public func open(_ url: URL, modifiers: NSEvent.ModifierFlags, from view: NSView) -> LinkRouting.Target? {
-        open(url, otherTarget: Self.isOtherTarget(modifiers), background: Self.opensInBackground(modifiers), source: sourceTab(view))
+        open(url, modifiers: modifiers, source: sourceTab(view))
+    }
+
+    /// ``open(_:modifiers:from:)`` from tab `source` (nil: the focused pane).
+    @discardableResult
+    public func open(_ url: URL, modifiers: NSEvent.ModifierFlags, source: String?) -> LinkRouting.Target? {
+        if Self.opensInSplit(modifiers), case let shifted = openSplitClick(url, source: source), shifted.handled { return shifted.target }
+        return open(url, otherTarget: Self.isOtherTarget(modifiers), background: Self.opensInBackground(modifiers), source: source)
+    }
+
+    /// A Shift-click: a link this app opens itself (``appLink``) as a click does, else a web link in the split on the
+    /// right (``openInSplit(_:source:)``), with where it went (nil: an app link). Not `handled` when neither took it:
+    /// the caller opens it as a plain click.
+    private func openSplitClick(_ url: URL, source: String?) -> (handled: Bool, target: LinkRouting.Target?) {
+        if appLink(url, Click(source: source)) { return (true, nil) }
+        return openInSplit(url, source: source) ? (true, .cmuxBrowser) : (false, nil)
+    }
+
+    /// A Shift-click's web link in the split on the right of `source` (``splitOpener``): the person asked for a
+    /// cmux browser split, so only the external rules and host list send it out (as Cmd-Option's `explicit`).
+    /// False, opening nothing, for any other link (a path, a `cmux://` link), a link those rules send out, or
+    /// while the cmux browser is off: the caller opens it as a plain click.
+    @discardableResult
+    public func openInSplit(_ url: URL, source: String?) -> Bool {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), routing().browserEnabled,
+              target(for: url, explicit: true) == .cmuxBrowser else { return false }
+        record("browser-split:" + url.absoluteString)
+        var ran = false, opened = false
+        prepareCmuxPage(url, source) { [self] in ran = true; opened = splitOpener(url, source) }
+        // A cmux site page readies its profile first and opens after: it is on its way.
+        return ran ? opened : true
     }
 
     /// Opens `url` in `target` whatever the link setting (a menu's Open in cmux Browser, Open in
