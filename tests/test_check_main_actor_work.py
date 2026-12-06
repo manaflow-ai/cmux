@@ -16,11 +16,15 @@ check = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(check)
 
 
-def hits(source: str, default_main: bool = True) -> list[tuple[int, str]]:
+def row(site: str, ui_type: str | None = None, lines: int = 1) -> "check.Row":
+    return check.Row("Fixture.swift", check.squash(site), "why", "unmeasured", ui_type, lines)
+
+
+def hits(source: str, default_main: bool = True, rows: list | None = None) -> list[tuple[int, str]]:
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "Fixture.swift"
         path.write_text(source, encoding="utf-8")
-        return [(line, rule) for line, rule, _ in check.scan_file(str(path), default_main)]
+        return [(line, rule) for line, rule, _ in check.scan_file(str(path), default_main, rows)]
 
 
 WRITE = "synchronous file write or file-system change"
@@ -108,36 +112,66 @@ class BlockingRuleTests(unittest.TestCase):
     def test_menu_remove_item_is_not_a_file_change(self):
         self.assertEqual(hits("func f(menu: NSMenu, item: NSMenuItem) {\n    menu.removeItem(item)\n    menu.removeItem(at: 0)\n}\n"), [])
 
-    def test_untyped_exception_silences_the_call_but_is_its_own_hit(self):
+    def test_untyped_row_silences_the_call_but_is_its_own_hit(self):
         # Lawrence, 2026-11-27: "The comment should have to name the UI type it touches, not how small the data is".
-        source = """func f() {
-    // main-actor-ok: a one-line pid file in the app's own container, written once at launch.
-    try? Data().write(to: url)
-}
-"""
-        self.assertEqual(hits(source), [(2, check.UNTYPED_RULE)])
+        source = "func f() {\n    try? Data().write(to: url)\n}\n"
+        self.assertEqual(hits(source, rows=[row("try? Data().write(to: url)")]), [(2, check.UNTYPED_RULE)])
 
-    def test_exception_naming_an_appkit_or_core_animation_type_passes(self):
-        for marker in ("main-actor-ok(NSView): walks the view tree on the picking move",
-                       "main-actor-ok(CATransaction): the commit's completion block"):
-            with self.subTest(marker=marker):
-                source = f"""func f() {{
-    // {marker}
-    let p = Process()
-}}
-"""
-                self.assertEqual(hits(source), [])
+    def test_row_naming_an_appkit_or_core_animation_type_passes(self):
+        for ui_type in ("NSView", "CATransaction"):
+            with self.subTest(ui_type=ui_type):
+                source = "func f() {\n    let p = Process()\n}\n"
+                self.assertEqual(hits(source, rows=[row("let p = Process()", ui_type)]), [])
 
-    def test_exception_naming_a_data_type_is_untyped(self):
-        for marker in ("main-actor-ok(NSData): a few bytes", "main-actor-ok(String): two keys",
-                       "main-actor-ok(): small"):
-            with self.subTest(marker=marker):
-                source = f"func f() {{\n    let p = Process() // {marker}\n}}\n"
-                self.assertEqual(hits(source), [(2, check.UNTYPED_RULE)])
+    def test_row_naming_a_data_type_is_untyped(self):
+        for ui_type in ("NSData", "String", "", None):
+            with self.subTest(ui_type=ui_type):
+                source = "func f() {\n    let p = Process()\n}\n"
+                self.assertEqual(hits(source, rows=[row("let p = Process()", ui_type)]), [(2, check.UNTYPED_RULE)])
 
-    def test_untyped_exception_counts_off_main_too(self):
-        source = "nonisolated func f() {\n    // main-actor-ok: why\n    fsync(fd)\n}\n"
-        self.assertEqual(hits(source), [(2, check.UNTYPED_RULE)])
+    def test_untyped_row_counts_off_main_too(self):
+        source = "nonisolated func f() {\n    fsync(fd)\n}\n"
+        self.assertEqual(hits(source, rows=[row("fsync(fd)")]), [(2, check.UNTYPED_RULE)])
+
+    def test_inline_comment_is_not_an_exemption(self):
+        # RFD 0226 piece 3: an exemption is a row in main-actor-exemptions.toml; the comment path is gone.
+        source = "func f() {\n    // main-actor-ok(NSView): why\n    let p = Process()\n}\n"
+        found = hits(source)
+        self.assertIn((2, check.INLINE_RULE), found)
+        self.assertTrue(any(line == 3 for line, _ in found), found)
+
+    def test_row_matching_no_line_or_two_is_stale(self):
+        source = "func f() {\n    fsync(fd)\n    fsync(fd)\n}\n"
+        self.assertIn((0, check.STALE_RULE), hits(source, rows=[row("fsync(other)", "NSView")]))
+        self.assertIn((0, check.STALE_RULE), hits(source, rows=[row("fsync(fd)", "NSView")]))
+        self.assertEqual(hits(source, rows=[row("fsync(fd)", "NSView", lines=2)]), [])
+
+    def test_row_site_ignores_the_trailing_comment_and_spacing(self):
+        source = 'func f() {\n    let   p = Process() // "x" launches\n    let u = "http://a" ; fsync(fd)\n}\n'
+        self.assertEqual(hits(source, rows=[row("let p = Process()", "NSView"),
+                                            row('let u = "http://a" ; fsync(fd)', "NSView")]), [])
+
+    def test_exemptions_file_rows_load_and_bad_rows_stop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / check.EXEMPTIONS
+            path.parent.mkdir(parents=True)
+            path.write_text('[[exemption]]\nfile = "A.swift"\nsite = "f(  x )"\nreason = "r"\nbound = "unmeasured"\n'
+                            'ui_type = "NSView"\n', encoding="utf-8")
+            loaded = check.load_exemptions(folder)
+            self.assertEqual(loaded["A.swift"][0].site, "f( x )")
+            self.assertTrue(loaded["A.swift"][0].typed)
+            path.write_text('[[exemption]]\nfile = "A.swift"\nsite = "f()"\nreason = "r"\n', encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                check.load_exemptions(folder)
+
+    def test_repo_exemptions_file_has_no_stale_row(self):
+        rows = check.load_exemptions(str(ROOT))
+        self.assertTrue(rows)
+        for relative, file_rows in rows.items():
+            source = ROOT / relative
+            self.assertTrue(source.exists(), relative)
+            _, stale = check.row_lines(source.read_text(encoding="utf-8").split("\n"), file_rows)
+            self.assertEqual(stale, [], relative)
 
     def test_same_calls_off_main_are_not_flagged(self):
         source = """nonisolated func f() {

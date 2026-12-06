@@ -50,7 +50,6 @@ extension BrowserTab {
     /// Gives each pick's marker the agent chat's number for it (`selector: number`), so the page's
     /// markers and the chat's annotations chip count alike.
     public func setDesignModePinNumbers(_ numbers: [String: Int]) async {
-        // main-actor-ok: one number per pick on one page, bounded by the runtime (500).
         let data = (try? JSONSerialization.data(withJSONObject: numbers, options: [.sortedKeys])) ?? Data("{}".utf8)
         _ = try? await evaluate("globalThis.__cmuxDesignMode?.setPinNumbers(\(String(decoding: data, as: UTF8.self))); true",
                                 world: .isolated, gesture: .cmux)
@@ -67,7 +66,6 @@ extension BrowserTab {
     /// thread card away.
     public func setDesignModeThread(_ selector: String, state: String?, reply: String?) async {
         let value: [String: Any] = state.map { ["state": $0, "reply": reply ?? ""] } ?? [:]
-        // main-actor-ok: one thread's state and one agent reply, bounded by the runtime.
         let data = (try? JSONSerialization.data(withJSONObject: value)) ?? Data("{}".utf8)
         let json = state == nil ? "null" : String(decoding: data, as: UTF8.self)
         _ = try? await evaluate("globalThis.__cmuxDesignMode?.setThread(\(jsString(selector)), \(json)); true",
@@ -80,7 +78,6 @@ extension BrowserTab {
     /// - Returns: False when no element has that selector now, or design mode is off.
     public func restoreDesignModeThread(_ selector: String, comment: String, state: String, reply: String?) async -> Bool {
         let value: [String: Any] = ["state": state, "reply": reply ?? ""]
-        // main-actor-ok: one thread's state and one agent reply, bounded by the runtime.
         let data = (try? JSONSerialization.data(withJSONObject: value)) ?? Data("{}".utf8)
         let script = "globalThis.__cmuxDesignMode?.restoreThread(\(jsString(selector)), \(jsString(comment)), "
             + String(decoding: data, as: UTF8.self) + ") === true"
@@ -100,7 +97,6 @@ extension BrowserTab {
 
 /// `text` as a JavaScript string literal (JSON's quoting, which JavaScript reads the same way).
 private func jsString(_ text: String) -> String {
-    // main-actor-ok: one design-mode comment draft the person typed into the bubble, a line or two.
     let data = (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8)
     return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
 }

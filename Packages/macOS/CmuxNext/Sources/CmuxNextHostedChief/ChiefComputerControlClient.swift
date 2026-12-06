@@ -123,7 +123,6 @@ public struct ChiefComputerControlClient: Sendable {
     @MainActor
     private func request(_ method: String, _ agent: String, _ route: String, body: [String: Any]?) async throws -> [String: Any] {
         guard let base = HomeChiefComputerRoute.base(of: agent) else { throw Failure(status: 0, code: "not_found", message: nil) }
-        // main-actor-ok: one request's action or op and its few args (a point, keys, a line of text).
         let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
         let reply = try await send(method, "\(base)/\(route)", data)
         let root = await Self.root(reply.body)
@@ -143,7 +142,6 @@ public struct ChiefComputerControlClient: Sendable {
 
     /// The status route's reply body as a snapshot; nil for anything but `{ok: true, value}`.
     public static func statusSnapshot(_ body: Data) -> Snapshot? {
-        // main-actor-ok: the status route's fixed-shape object (a few flags and the control lease), no list or blob.
         guard let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], root["ok"] as? Bool == true,
               let value = root["value"] as? [String: Any] else { return nil }
         return snapshot(value)

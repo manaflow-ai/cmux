@@ -140,11 +140,8 @@ public final class CloudPlaceFlows {
         self.clock = clock ?? { UInt64(ProcessInfo.processInfo.systemUptime * 1000) }
         if let kept = defaults.stringArray(forKey: key + ".autoMoved") { autoMoved = Set(kept) }
         if let kept = defaults.stringArray(forKey: key + ".evacuated") { evacuated = Set(kept) }
-        // main-actor-ok: read once at launch; one session id and one short word per chat the person picked a mode for.
         if let data = defaults.data(forKey: key), let kept = try? JSONDecoder().decode([String: String].self, from: data) { modes = kept }
-        // main-actor-ok: read once at launch; one session id and a timestamp per chat with Keep Running on.
         if let data = defaults.data(forKey: key + ".priority"), let kept = try? JSONDecoder().decode([String: UInt64].self, from: data) { priorities = kept }
-        // main-actor-ok: read once at launch; one session id and machine id per chat brought back from Cloud.
         if let data = defaults.data(forKey: key + ".lastMachine"), let kept = try? JSONDecoder().decode([String: String].self, from: data) { lastMachines = kept }
     }
 
@@ -172,7 +169,6 @@ public final class CloudPlaceFlows {
     public func setMode(_ mode: String, of session: String) {
         guard ["local", "cloud", "auto"].contains(mode), mode != "auto" || autoAllowed(), modes[session] != mode else { return }
         modes[session] = mode
-        // main-actor-ok: on the person's pick; one session id and one short word per chat the person picked a mode for.
         if let data = try? JSONEncoder().encode(modes) { defaults.set(data, forKey: modesKey) }
     }
 
@@ -186,7 +182,6 @@ public final class CloudPlaceFlows {
         case "normal" where priorities[session] != nil: priorities[session] = nil
         default: return
         }
-        // main-actor-ok: on the person's toggle; one session id and a timestamp per chat with Keep Running on.
         if let data = try? JSONEncoder().encode(priorities) { defaults.set(data, forKey: modesKey + ".priority") }
     }
 
@@ -209,7 +204,6 @@ public final class CloudPlaceFlows {
     }
 
     private func saveLastMachines() {
-        // main-actor-ok: on a committed move; one session id and machine id per chat brought back from Cloud.
         if let data = try? JSONEncoder().encode(lastMachines) { defaults.set(data, forKey: modesKey + ".lastMachine") }
     }
 
@@ -351,25 +345,19 @@ public final class CloudPlaceFlows {
 
     private func report(_ session: String, _ event: [String: Any]) -> Next {
         var request: [String: Any] = ["event": event]
-        // main-actor-ok: one chat's move reducer state, a fixed-shape object of a few hundred bytes.
         if let flow = flows[session], let object = try? JSONSerialization.jsonObject(with: flow) { request["flow"] = object }
-        // main-actor-ok: the same one chat's flow plus one event.
         guard let body = try? JSONSerialization.data(withJSONObject: request), let reply = core("cloud_move_place_reduce", body),
-              // main-actor-ok: the reducer's answer, that chat's next flow and one word.
               let answer = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return .go }
         // The reducer answers `"flow": null` for an event with no move to fold into (it ignored it): keep what
         // was there. `data(withJSONObject:)` raises an uncatchable exception on a bare NSNull (review of #51824, F1).
         guard let flow = answer["flow"] as? [String: Any], JSONSerialization.isValidJSONObject(flow),
-              // main-actor-ok: one chat's move reducer state, a fixed-shape object of a few hundred bytes.
               let kept = try? JSONSerialization.data(withJSONObject: flow) else {
             return (answer["next"] as? String).flatMap(Next.init(rawValue:)) ?? .go
         }
         flows[session] = kept
         let nowMs = nowMs
-        // main-actor-ok: one chat's move reducer state, a fixed-shape object of a few hundred bytes and a clock reading.
         if let viewRequest = try? JSONSerialization.data(withJSONObject: ["flow": flow, "nowMs": nowMs] as [String: Any]),
            let view = core("cloud_move_place_view", viewRequest) {
-            // main-actor-ok: one chat's view, a fixed-shape object of a few hundred bytes, parsed once per step, not per read.
             parsedViews[session] = try? JSONSerialization.jsonObject(with: view) as? [String: Any]
             views[session] = view
         }
@@ -424,7 +412,6 @@ public final class CloudPlaceFlows {
         if let status = keptStatus(session: session, place: place) { place["status"] = status }
         // The chat's AutoSize rows, off unless the person turns them on (`defaults write … cmux.cloud.autosizeRows -bool YES`).
         if let machine, defaults.bool(forKey: "cmux.cloud.autosizeRows"), let rows = autoSizeRows(machine: machine) { place["autosize"] = rows }
-        // main-actor-ok: this one chat's header place; the order is read: AgentPaneHeaderState compares placeData bytes.
         return try? JSONSerialization.data(withJSONObject: place, options: [.sortedKeys])
     }
 
@@ -435,10 +422,8 @@ public final class CloudPlaceFlows {
         for key in ["at", "move", "start"] { if let value = place[key] { facts[key] = value } }
         // A move is stamped on `nowMs` (uptime); the page counts on Unix ms. Rust puts the stamps on Unix ms.
         if facts["move"] != nil { facts["clock"] = ["monoMs": nowMs, "wallMs": UInt64(Date().timeIntervalSince1970 * 1000)] }
-        // main-actor-ok: the chat's at, move and start facts, three small objects, once per header read.
         guard JSONSerialization.isValidJSONObject(facts), let request = try? JSONSerialization.data(withJSONObject: facts),
               let reply = core("cloud_computer_status_live", request) else { return nil }
-        // main-actor-ok: Rust's one ComputerStatus for this chat (a status line and a few popover rows).
         return try? JSONSerialization.jsonObject(with: reply)
     }
 

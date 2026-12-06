@@ -79,10 +79,8 @@ public final class CloudMachineChanges {
         switch kind {
         case "record":
             // The crate's record: timestamps in epoch milliseconds, as every CloudMachineRules reply.
-            // main-actor-ok: one machine's record (a fixed-shape object of ids, names and timestamps).
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .millisecondsSince1970
-            // main-actor-ok: the same single record, re-encoded once to decode it as a CloudMachine.
             guard let value = payload["record"], let data = try? JSONEncoder().encode(value),
                   let shown = try? decoder.decode(CloudMachine.self, from: data) else { return }
             record(shown)
