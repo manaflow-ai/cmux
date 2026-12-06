@@ -123,6 +123,12 @@ final class TabHoverCardController: HoverCardSource {
         HoverTargetID("tab:\(id.rawValue)")
     }
 
+    /// Whether `id`'s card has a button (CMUX-2256): only such a card can be entered, to press it.
+    private func hasAction(_ id: TabID) -> Bool {
+        guard let strip, case .tab(let item)? = content(for: id) else { return false }
+        return TabHoverCardLines.action(item, report: resources.report ?? lastReport(for: id), selected: strip.model.selectedID == id) != nil
+    }
+
     /// The strip's tab id for a target id of this strip.
     private func tabID(_ id: HoverTargetID) -> TabID? {
         let raw = id.rawValue
@@ -147,7 +153,7 @@ final class TabHoverCardController: HoverCardSource {
         return HoverCardHit(
             target: HoverTarget(id: Self.targetID(target.id), window: window.windowNumber,
                                 delay: target.id.isGroupChip ? DesignSettings.shared.groupHoverCard.delay : delay, leave: leave,
-                                enterable: enterable),
+                                enterable: enterable || hasAction(target.id)),
             anchor: target.anchor
         )
     }
@@ -191,6 +197,8 @@ final class TabHoverCardController: HoverCardSource {
             body = next
         }
         self.body = body
+        body.selected = strip.model.selectedID == tab
+        body.actionButton.onAction = { [weak strip] action in strip?.model.send(.runTabAction(action.actionID, tab)) }
         body.configure(content)
         // Compact previews (Debug Settings `tabs.hoverPreviews`) show the facts without a thumbnail.
         // An agent chat's card shows its latest words instead: its page at card size was unreadable (Leo 2026-11-27).

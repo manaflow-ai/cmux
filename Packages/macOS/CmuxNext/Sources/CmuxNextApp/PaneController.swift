@@ -332,7 +332,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
                 if let link = requests.linkTitles.title(for: tab.url, showing: item.title, untitled: Strings.untitledBrowser), loading() { item.title = link }
             }
             browserIcon(key: tab.id, recordFavicon: incognito ? nil : tab.faviconURL, recordURL: tab.url, known: (tab, incognito)).apply(to: &item)
-            item.audio = BrowserTabAudio.badge(services.cache.existingBrowser(tab.id)?.tab.state)
+            let live = services.cache.existingBrowser(tab.id)?.tab.state; (item.audio, item.hover.unresponsive) = (BrowserTabAudio.badge(live), live?.isUnresponsive == true)
         }
         // `tabs.shellIconTheme` machine: a shell tab draws its machine's icon (a remote terminal's: the machine it runs on).
         let shellMachine = tab.kind == .remoteTerminal ? tab.remote.flatMap { services.machines.daemon(session: $0.sessionID)?.machineID } : daemon.machineID

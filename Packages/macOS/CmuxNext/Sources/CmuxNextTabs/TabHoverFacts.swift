@@ -34,6 +34,9 @@ public struct TabHoverFacts: Hashable, Sendable {
     /// tab card with a chat thumbnail too small to read: "this hover preview is a bit stuff"): the running turn's
     /// prompt while it works, else the chat's last message. Nil for other tabs and a chat with neither.
     public var latest: String?
+    /// A page whose renderer stopped answering (`BrowserTabState.isUnresponsive`): its card says so first and offers
+    /// Reload (CMUX-2256).
+    public var unresponsive = false
 
     public init(kind: Kind = .other, activity: Activity? = nil, since: Date? = nil, model: String? = nil,
                 branch: String? = nil, lastOutput: Date? = nil) {
