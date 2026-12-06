@@ -97,8 +97,8 @@ extension WorkspaceTabsSource {
     private func land(on id: String) {
         // The closed page's keyboard goes with it; the page landed on raises none of its own.
         dismissKeyboard()
-        if sceneActive, !UIAccessibility.isReduceMotionEnabled {
-            withAnimation(.snappy) { selectedTabID = id }
+        if sceneActive {
+            withAnimation(CmuxMobileTheme.standard.motion.snappy.animation.unlessReduceMotion) { selectedTabID = id }
         } else {
             selectedTabID = id
         }
@@ -112,7 +112,7 @@ extension WorkspaceTabsSource {
     private func tabGone(_ id: String, kind: WorkspaceTab.Kind?, macID: String) -> String? {
         var draft = terminal.unsentText(for: id)
         // Outside this rebuild: the page leaving may still read its host this frame.
-        Task { @MainActor [terminal] in terminal.tabClosed(id) }
+        Task { @MainActor [weak self] in self?.terminal.tabClosed(id) }
         if draft == nil, let surface = surfaces[id], !surface.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             draft = surface.text
         }
@@ -147,7 +147,7 @@ extension WorkspaceTabsSource {
         closeCovers()
         dismissKeyboard()
         let others = shown.tabs.map(\.id).filter { $0 != selectedTabID }
-        Task { @MainActor [terminal] in for id in others { terminal.tabClosed(id) } }
+        Task { @MainActor [weak self] in for id in others { self?.terminal.tabClosed(id) } }
         closedLog(selectedTabID ?? "-", landing: nil)
         store.closeNotice = notice
         exit()
@@ -182,7 +182,8 @@ extension WorkspaceTabsSource {
     /// The selected tab, held past the grace by a linked Mac that never said it closed
     /// (`holdSelectedTab`): its page went to its neighbour, and this says so.
     func heldTabGone(_ tab: WorkspaceTab) {
-        guard let macID = workspaceSnapshot?.macID else { return }
+        // Moved to another workspace on the Mac: not gone, and nothing to say here.
+        guard let macID = workspaceSnapshot?.macID, !listedElsewhere(tab.id, macID: macID) else { return }
         let draft = tabGone(tab.id, kind: tab.kind, macID: macID)
         show(CloseNotice(subject: .tab, title: tab.title, macName: macName, reason: .gone, draft: draft))
     }
@@ -195,7 +196,7 @@ extension WorkspaceTabsSource {
             // Its time counts from when it can be read: a close in the background waits for the app.
             while let self, !self.sceneActive, self.closeNotice?.id == notice.id { try? await Task.sleep(for: .milliseconds(250)) }
             try? await Task.sleep(for: lifetime)
-            if self?.closeNotice?.id == notice.id { withAnimation(.default.unlessReduceMotion) { self?.closeNotice = nil } }
+            if self?.closeNotice?.id == notice.id { withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { self?.closeNotice = nil } }
         }
     }
 
@@ -211,7 +212,7 @@ extension WorkspaceTabsSource {
     func copyCloseNoticeDraft() {
         guard let notice = closeNotice, notice.draft != nil else { return }
         notice.copyDraft()
-        withAnimation(.default.unlessReduceMotion) { closeNotice = nil }
+        withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { closeNotice = nil }
     }
 
     /// The screen left: a closed workspace's held row goes from the list now that the list
@@ -223,7 +224,7 @@ extension WorkspaceTabsSource {
         guard sceneActive else { return store.releaseClosedRow(id) }
         Task { @MainActor [store] in
             try? await Task.sleep(for: .milliseconds(450))
-            withAnimation(.default.unlessReduceMotion) { store.releaseClosedRow(id) }
+            withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { store.releaseClosedRow(id) }
         }
     }
 

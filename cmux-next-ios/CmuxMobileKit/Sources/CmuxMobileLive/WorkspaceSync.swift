@@ -694,12 +694,12 @@ public final class WorkspaceSync {
     /// A close event, read against the tree on screen before the list without it arrives.
     private func noteClose(_ delta: DaemonTreeDelta) {
         // The newest tree this phone holds: a frame's publication not handed on yet is newer.
-        guard let onClosed, let tree = pendingPublication?.tree ?? tree else { return }
-        let closes = tree.closes(of: delta)
+        guard let onClosed, let current = pendingPublication?.tree ?? self.tree else { return }
+        let closes = current.closes(of: delta)
         guard !closes.isEmpty else { return }
         let recent = Date().addingTimeInterval(-30)
         exitedSurfaces = exitedSurfaces.filter { $0.value > recent }
-        let exited = Set(closes.tabs.keys.filter { tab in tree.surfaces[tab].map { exitedSurfaces[$0] != nil } ?? false })
+        let exited = Set(closes.tabs.keys.filter { tab in current.surfaces[tab].map { exitedSurfaces[$0] != nil } ?? false })
         onClosed(closes, exited)
     }
 
