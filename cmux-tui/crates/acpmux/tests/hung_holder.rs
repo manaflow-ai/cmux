@@ -281,3 +281,39 @@ async fn supervised_take_over_replaces_a_hung_holder_and_serves() {
     eprintln!("replaced and served in {:?}", began.elapsed());
     shutdown(&dir);
 }
+
+// (g) A hung holder whose owner record still names the daemon before it is replaced within its
+// bound. huge-blue, 2026-12-02: a saturated disk held the new daemon's owner-record fsyncs, so
+// `daemon.owner.json` named the previous (exited) daemon while the hung one held the lock, and
+// the waiter refused it for 410 min ("the lock names pid 626844, the owner record pid 604828").
+// The holder's own lock identity proves it instead.
+#[tokio::test(flavor = "multi_thread")]
+async fn hung_holder_with_a_stale_owner_record_is_replaced() {
+    let dir = scratch("g");
+    let _ = socket(&dir);
+    let mut holder = hung_holder(&dir, "1").await;
+    let held_by = holder.id().unwrap();
+    // The record of a daemon that has exited: what the hung holder's start never overwrote.
+    let gone = std::process::Command::new("true").spawn().unwrap();
+    let gone_pid = gone.id();
+    let _ = gone.wait_with_output();
+    assert_ne!(gone_pid, held_by);
+    let mut record: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("daemon.owner.json")).unwrap()).unwrap();
+    assert_eq!(record["pid"], held_by, "the holder wrote its record first: {record}");
+    record["pid"] = gone_pid.into();
+    record["pgid"] = gone_pid.into();
+    std::fs::write(dir.join("daemon.owner.json"), record.to_string()).unwrap();
+    let began = Instant::now();
+    let mut waiter = daemon(&dir, STALL_MS).spawn().unwrap();
+    let ready = line(&mut waiter, None, Duration::from_secs(60)).await;
+    assert_eq!(ready["ready"], true, "{ready}");
+    assert_eq!(ready["pid"], waiter.id().unwrap(), "the waiter serves itself: {ready}");
+    let status = tokio::time::timeout(Duration::from_secs(20), holder.wait())
+        .await
+        .expect("the hung holder was stopped")
+        .unwrap();
+    assert!(!status.success(), "the hung holder {held_by} ended by a signal: {status:?}");
+    eprintln!("replaced and served in {:?}", began.elapsed());
+    shutdown(&dir);
+}
