@@ -1,9 +1,12 @@
 // Files Home stage: search bar aligned to the right-sidebar root header, quick actions, and Recents.
 import { memo, type RefObject } from "react";
 import { FileIcon } from "../../file-icons";
+import { DrivenList, DrivenRow } from "../../ui/DrivenList";
 import { FileOutlineIcon, FilePlusIcon, FolderIcon, SearchIcon } from "./FilesIcons";
 import { parentPath, type SearchHit } from "./store";
 
+/** A search match in a list its search field drives (ui/DrivenList): the field keeps the keyboard and
+ *  its arrows move `active`; a press or Return on the row picks it. */
 export function SearchHitRow({
   hit,
   active,
@@ -14,19 +17,19 @@ export function SearchHitRow({
   onPick(hit: SearchHit): void;
 }) {
   return (
-    <button
-      type="button"
-      role="option"
+    <DrivenRow
+      kind="option"
+      tabbable
       aria-selected={active}
       className={`fv-home-row${active ? " is-active" : ""}`}
-      onClick={() => onPick(hit)}
+      onPick={() => onPick(hit)}
     >
       <span className="fv-tree-ico">
         {hit.kind === "directory" ? <FolderIcon open={false} /> : <FileIcon path={hit.name} />}
       </span>
       <span className="fv-home-row-label">{hit.name}</span>
       {hit.folder ? <span className="fv-home-row-dir">{hit.folder}</span> : null}
-    </button>
+    </DrivenRow>
   );
 }
 
@@ -81,7 +84,7 @@ export const FilesHome = memo(function FilesHome({
         </label>
 
         {trimmed ? (
-          <div className="fv-search-results" role="listbox" aria-label="Matching files and folders">
+          <DrivenList kind="listbox" label="Matching files and folders" className="fv-search-results">
             {searchHits.length === 0 ? (
               <div className="fv-search-empty">No matching files or folders</div>
             ) : (
@@ -89,7 +92,7 @@ export const FilesHome = memo(function FilesHome({
                 <SearchHitRow key={hit.path} hit={hit} active={idx === searchIndex} onPick={onPickHit} />
               ))
             )}
-          </div>
+          </DrivenList>
         ) : (
           <>
             <div className="fv-home-actions">
