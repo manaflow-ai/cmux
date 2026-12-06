@@ -515,11 +515,16 @@ jobs:
   # tokens for repo-archive-store.yml), mints a token with Object Read and Write on that bucket only that expires
   # after 4 h, and hands the qcow2 job presigned URLs for exactly the five objects it writes or reads, never a key.
   # qcow2-revoke deletes the token when the export ends.
+  # qcow2-grant and qcow2-revoke run on the roll's own JIT pool, not cmux-linux. The roll's concurrency group is held
+  # until every job ends, so a side job queued for a busy pool holds the next roll after promote has landed: run
+  # 47673004612 (2026-12-06) promoted about 17:05Z, then qcow2-grant waited about 48 min for a cmux-linux runner (51 s of
+  # work), and the run held the group until 17:52Z while rolls 47676054588 and 47680541567 waited and were replaced.
+  # The production Cloud image went 3 h 20 min behind main (deploy-lag:cloud-image, bound 180 min).
   qcow2-grant:
     needs: [plan, bake]
     if: needs.plan.outputs.roll == 'true' && needs.bake.result == 'success' && needs.bake.outputs.candidate != '' && github.ref == 'refs/heads/feat-cmux-next'
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}
     timeout-minutes: 10
     environment: billing-e2e
     permissions:
@@ -565,7 +570,7 @@ jobs:
   qcow2-revoke:
     needs: [qcow2-grant, qcow2]
     if: ${{ always() && needs.qcow2-grant.outputs.token_id != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}
     timeout-minutes: 5
     environment: billing-e2e
     permissions:
