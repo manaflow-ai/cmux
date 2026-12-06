@@ -935,17 +935,8 @@ impl Hub {
         }
         // A fork keeps the name its chat showed, which no first prompt or harness title replaces (`titles.rs`).
         let (title, title_source) = super::titles::fork_title(&parent_meta);
-        // A plain fork opens next to its chat: it shows a name of its own. A model change forks the
-        // chat in its tab, which keeps the chat's name.
         let title = if target.is_none() && own_model.is_none() {
-            let taken: Vec<String> = self
-                .sessions
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .values()
-                .filter_map(|s| s.read_meta(super::titles::shown_name))
-                .collect();
-            super::titles::distinct_fork_title(title, &taken)
+            self.distinct_fork_title(title)
         } else {
             title
         };

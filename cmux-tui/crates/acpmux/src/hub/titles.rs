@@ -66,14 +66,27 @@ pub(super) fn fork_title(parent: &SessionMeta) -> (Option<String>, Option<String
 pub(super) fn distinct_fork_title(title: Option<String>, taken: &[String]) -> Option<String> {
     let title = title?;
     let base = base_of_fork_title(&title);
-    for n in 1.. {
-        let candidate =
-            if n == 1 { format!("{base}{FORK_MARK}") } else { format!("{base} (fork {n})") };
-        if !taken.contains(&candidate) {
-            return Some(candidate);
-        }
+    let name = |n: u32| match n {
+        1 => format!("{base}{FORK_MARK}"),
+        _ => format!("{base} (fork {n})"),
+    };
+    let n = (1..).find(|n| !taken.contains(&name(*n))).unwrap_or(1);
+    Some(name(n))
+}
+
+impl Hub {
+    /// [`distinct_fork_title`] among the names the open chats show. A plain fork opens next to its
+    /// chat; a model change forks the chat in its tab and keeps the chat's name.
+    pub(super) fn distinct_fork_title(&self, title: Option<String>) -> Option<String> {
+        let taken: Vec<String> = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter_map(|s| s.read_meta(shown_name))
+            .collect();
+        distinct_fork_title(title, &taken)
     }
-    unreachable!()
 }
 
 /// `title` without a trailing " (fork)" or " (fork N)": a fork of a fork is not "(fork) (fork)".
