@@ -557,6 +557,8 @@ impl Hub {
 
     /// Delivers the inbox when it may (module docs), else arms the wake timer.
     pub(in crate::hub) fn inbox_review(self: &Arc<Self>, session: &Arc<Session>) {
+        // A merge notice it already saw starts nothing (`inbox_seen_merge.rs`).
+        self.fold_seen_merges(session);
         let meta = session.meta();
         let now = now_ms();
         // Read before the inbox's lock: the retry's own lock is never taken under it.
