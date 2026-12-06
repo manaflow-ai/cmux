@@ -149,7 +149,9 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
 
     /// Why the proxy says the tunnel did not open, from its `X-Cmux-Reason` on a `502` (cloud-ts
     /// apps/cmux-bridge/src/browser.ts): `refused` is a port nothing listens on, `unreachable` a machine or control
-    /// plane that did not answer. Nil for an established tunnel and for an answer that names no reason.
+    /// plane that did not answer, `unsupported` a machine that carries only its own ports, `not-found` a name the
+    /// machine's resolver does not know, `forbidden` an address a tunnel may not end at. Nil for an established
+    /// tunnel and for an answer that names no reason.
     static func refusal(_ head: Data) -> LoopbackTunnelFailure? {
         guard !isEstablished(head), let text = String(data: head, encoding: .utf8) else { return nil }
         let reason = text.components(separatedBy: "\r\n").dropFirst().lazy.compactMap { line -> String? in
@@ -159,6 +161,9 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
         switch reason {
         case "refused": return .refused
         case "unreachable": return .unavailable("Cloud machine did not answer")
+        case "unsupported": return .unsupported
+        case "not-found": return .other("The machine found no address for that name")
+        case "forbidden": return .portNotAllowed
         default: return nil
         }
     }

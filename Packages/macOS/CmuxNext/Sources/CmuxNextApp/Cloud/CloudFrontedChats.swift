@@ -212,7 +212,7 @@ extension CloudFrontedChats {
               let source = services.paneController(for: pane) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return }
         if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return }
         let localhost = services.remoteLocalhost, id = RemoteLocalhostService.proxyMachinePrefix + machine.id
-        guard localhost.setProxyMachine(id, name: machine.name, port: machine.port, username: machine.username, password: machine.password) else {
+        guard localhost.setProxyMachine(id, name: machine.name, port: machine.port, username: machine.username, password: machine.password, everyHost: machine.everyHost) else {
             services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return
         }
         services.agentTabs.cloudTerminals.noteBrowser(machine: id, chat: (chat.machine, chat.key)); let cef = BrowserEngineTag.cef.rawValue, focus: FocusState.Target = url == nil ? .addressBar : .content, profile = source.signInProfile()
