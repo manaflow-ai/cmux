@@ -72,30 +72,51 @@ public nonisolated struct CmuxDaemonV2Bridge: Sendable {
         return false
     }
 
-    /// Resolves the `cmuxd` v2 Unix socket path (separate from the v1 daemon socket for safe coexistence).
+    /// Resolves the primary `cmuxd` v2 daemon binary from `CMUX_NEXT_DAEMON_V2_BIN` or `Contents/Resources/bin/cmuxd`.
+    static func resolveV2Binary(bundle: Bundle, environment: [String: String]) throws -> URL {
+        var searched: [String] = []
+        let fm = FileManager.default
+        if let override = environment[v2BinaryOverrideKey], !override.isEmpty {
+            searched.append(override)
+            if fm.isExecutableFile(atPath: override) { return URL(fileURLWithPath: override) }
+        }
+        if let resources = bundle.resourceURL {
+            let bundled = resources.appendingPathComponent("bin/cmuxd")
+            searched.append(bundled.path)
+            if fm.isExecutableFile(atPath: bundled.path) { return bundled }
+        }
+        throw DaemonError.binaryNotFound(searched: searched)
+    }
+
+    /// True when `binary` matches either `Contents/Resources/bin/cmuxd` or `Contents/Resources/bin/cmux-tui`.
+    static func isBundledDaemonBinary(_ binary: URL, bundle: Bundle) -> Bool {
+        guard let resources = bundle.resourceURL else { return false }
+        let resolved = binary.standardizedFileURL.resolvingSymlinksInPath().path
+        return ["bin/cmuxd", "bin/cmux-tui"].contains {
+            resolved == resources.appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path
+        }
+    }
+
+    /// Resolves the `cmuxd` v2 Unix socket path scoped per bundle id (never shares state with other builds).
     public static func socketPath(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String {
         if let explicit = environment["CMUXD_SOCKET_PATH"], !explicit.isEmpty {
             return explicit
         }
-        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            return appSupport.appendingPathComponent("cmux/cmuxd-v2.sock").path
-        }
-        return NSTemporaryDirectory() + "cmuxd-v2.sock"
+        let scope = Bundle.main.bundleIdentifier ?? "cmux"
+        return NSTemporaryDirectory() + "cmuxd-v2-\(scope).sock"
     }
 
-    /// Resolves the `cmuxd` v2 journal state directory.
+    /// Resolves the `cmuxd` v2 journal state directory scoped per bundle id.
     public static func stateDirectoryPath(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String {
         if let explicit = environment["CMUXD_STATE_DIR"], !explicit.isEmpty {
             return explicit
         }
-        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            return appSupport.appendingPathComponent("cmux/cmuxd-v2-state").path
-        }
-        return NSTemporaryDirectory() + "cmuxd-v2-state"
+        let scope = Bundle.main.bundleIdentifier ?? "cmux"
+        return NSTemporaryDirectory() + "cmuxd-v2-\(scope)-state"
     }
 
     /// Queries a running `cmuxd` v2 instance via `cmuxd-cli --socket <path> --json status`.
@@ -127,6 +148,7 @@ public nonisolated struct CmuxDaemonV2Bridge: Sendable {
         let daemonBin = BundledExecutable.cmuxd(resources: resources, work: work, environment: environment)
         let cliBin = BundledExecutable.cmuxdCLI(resources: resources, work: work, environment: environment)
 
+        // task-owner: one-shot opt-in side-by-side probe only active when CMUX_NEXT_DAEMON_V1=1 && CMUX_NEXT_DAEMON_V2=1
         Task.detached(priority: .utility) {
             guard let cliURL = await cliBin.resolve() else { return }
             if await probeStats(cli: cliURL, socketPath: sock) != nil {

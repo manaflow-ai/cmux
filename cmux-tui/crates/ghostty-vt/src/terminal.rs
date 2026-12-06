@@ -1700,11 +1700,6 @@ impl Terminal {
         result == sys::GHOSTTY_SUCCESS && config.value
     }
 
-    /// Active Kitty keyboard protocol flag bitmask on the active screen.
-    pub fn kitty_keyboard_flags(&self) -> u8 {
-        self.get::<u8>(sys::GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS).unwrap_or(0)
-    }
-
     pub fn scroll_delta(&mut self, delta: isize) {
         let behavior = sys::GhosttyTerminalScrollViewport {
             tag: sys::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA,

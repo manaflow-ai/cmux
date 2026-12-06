@@ -23,6 +23,11 @@ impl Terminal {
         )
         .ok_or(Error::InvalidValue)
     }
+
+    /// Active Kitty keyboard protocol flag bitmask on the active screen.
+    pub fn kitty_keyboard_flags(&self) -> u8 {
+        self.get::<u8>(sys::GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS).unwrap_or(0)
+    }
 }
 
 #[cfg(test)]

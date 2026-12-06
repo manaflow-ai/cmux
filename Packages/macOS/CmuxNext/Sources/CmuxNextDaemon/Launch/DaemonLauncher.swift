@@ -288,24 +288,13 @@ public struct DaemonLauncher: Sendable {
 
     // MARK: - Resolution
 
-    /// Resolves the primary daemon binary:
-    /// - Default (`cmuxd` v2 primary): `CMUX_NEXT_DAEMON_V2_BIN`, then `Contents/Resources/bin/cmuxd` (never silently falls back to v1).
-    /// - Escape hatch (`CMUX_NEXT_DAEMON_V1=1`): `CMUX_NEXT_TUI_BIN`, then `Contents/Resources/bin/cmux-tui`.
+    /// `CMUX_NEXT_DAEMON_V2_BIN`/`bin/cmuxd` by default, or `CMUX_NEXT_TUI_BIN`/`bin/cmux-tui` when `CMUX_NEXT_DAEMON_V1=1`.
     public static func resolveBinary(bundle: Bundle, environment: [String: String]) throws -> URL {
+        if CmuxDaemonV2Bridge.isV2PrimaryEnabled(environment: environment) {
+            return try CmuxDaemonV2Bridge.resolveV2Binary(bundle: bundle, environment: environment)
+        }
         var searched: [String] = []
         let fileManager = FileManager.default
-        if CmuxDaemonV2Bridge.isV2PrimaryEnabled(environment: environment) {
-            if let override = environment[CmuxDaemonV2Bridge.v2BinaryOverrideKey], !override.isEmpty {
-                searched.append(override)
-                if fileManager.isExecutableFile(atPath: override) { return URL(fileURLWithPath: override) }
-            }
-            if let resources = bundle.resourceURL {
-                let bundled = resources.appendingPathComponent("bin/cmuxd")
-                searched.append(bundled.path)
-                if fileManager.isExecutableFile(atPath: bundled.path) { return bundled }
-            }
-            throw DaemonError.binaryNotFound(searched: searched)
-        }
         if let override = environment[binaryOverrideKey], !override.isEmpty {
             searched.append(override)
             if fileManager.isExecutableFile(atPath: override) { return URL(fileURLWithPath: override) }
@@ -320,15 +309,7 @@ public struct DaemonLauncher: Sendable {
 
     /// True when `binary` is `bundle`'s bundled `bin/cmuxd` or `bin/cmux-tui`.
     static func isBundledBinary(_ binary: URL, bundle: Bundle) -> Bool {
-        guard let resources = bundle.resourceURL else { return false }
-        let resolved = binary.standardizedFileURL.resolvingSymlinksInPath().path
-        for name in ["bin/cmuxd", "bin/cmux-tui"] {
-            let bundled = resources.appendingPathComponent(name)
-            if resolved == bundled.standardizedFileURL.resolvingSymlinksInPath().path {
-                return true
-            }
-        }
-        return false
+        CmuxDaemonV2Bridge.isBundledDaemonBinary(binary, bundle: bundle)
     }
 
     /// The untagged channel builds (bundle id to channel), each with its own
