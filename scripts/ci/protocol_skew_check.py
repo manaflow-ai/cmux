@@ -25,9 +25,17 @@ fetched is a refusal instead: the channel holds rather than move unjudged agains
      unknown fields (`deny_unknown_fields`, `additionalProperties: false`, zod `.strict()`), and a resource
      operation the spec newly marks `"unknown_params": "refuse"` (`"extra": false` alone drops the field). Keep one strict on purpose (a token, a signature,
      a local config file) with `skew: strict <why>` on the line or the line above.
+  5. new version gates (RFD 0246 rule 2, "features gate on capabilities, never on a version number"): a line
+     that compares a peer's value with `==`, `!=`, `===` or `!==` against a protocol constant (`PROTOCOL`,
+     `PROTO`, `*_PROTOCOL_VERSION`, `PROVIDER_VERSION`, ...). One such gate means an old peer and a new peer
+     cannot talk at all. The gates already there are counted per file in GATES_ALLOWLIST, which can only
+     shrink: a file over its count fails, a file under it fails until the count is lowered, and the list's total
+     never grows (a rename moves an entry). Only files the pull request touches are read. A peer that is a child
+     process of the same app build says `compat: same-build <why>` on the line or the line above.
 
   protocol_skew_check.py --base SHA [--old SHA ...] [--nightly-feed URL] [--stable-feed URL] [--head REF]
   protocol_skew_check.py --channel-base URL ...
+  protocol_skew_check.py --measure-gates      (every rule-5 gate in the working tree, as the allowlist's JSON)
 
 --channel-base judges a Cloud machine build before its channel moves (cmux-tui-artifacts.yml point-machine-channel):
 the base is the commit the channel serves now (what running machines run), so a skew those machines already have
@@ -65,6 +73,19 @@ ESCAPE = "skew: strict"
 TEST_PATH = re.compile(r"(_tests\.rs|/tests\.rs|\.test\.tsx?|\.spec\.tsx?)$|/(tests|benches|__tests__)/")
 # A comment that names a strict decoder (prose about why a hello stays fixed) refuses nothing.
 COMMENT = re.compile(r"^\s*(//|/\*|\*)")
+# Rule 5 (RFD 0246 rule 2). A protocol constant: an upper-case name with PROTOCOL or PROTO as one of its
+# `_` words (not SUBPROTOCOL, IPPROTO, SWITCHING_PROTOCOLS), or a peer-version constant named otherwise. A
+# `*_NAME` constant names the protocol, not its version.
+GATES_ALLOWLIST = "scripts/ci/protocol_version_gates.json"
+GATE_CONST = re.compile(r"^(?:[A-Z0-9]+_)*(?:PROTOCOL|PROTO)(?:_[A-Z0-9]+)*$|^PROVIDER_VERSION$")
+GATE_OP = re.compile(r"(?<![=!<>])(?:===|!==|==|!=)(?!=)")
+GATE_HINT = re.compile(r"PROTO|PROVIDER_VERSION")
+GATE_PATHS = re.compile(r"\.(rs|ts|tsx|mts|swift|kt|go)$")
+GATE_SKIP = re.compile(r"(^|/)(vendor|ghostty|ghostty-next|node_modules|third_party)/|(^|/)[^/]*Tests?/|_test\.go$")
+GATE_ESCAPE = "compat: same-build"
+OPERAND_LEFT = re.compile(r"([\w:.]+)\s*$")
+OPERAND_RIGHT = re.compile(r"^\s*([\w:.]+)")
+CFG_TEST = re.compile(r"^\s*#\[cfg\(test\)\]\s*$")
 
 
 def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -304,7 +325,95 @@ def strict_ops(spec: str) -> dict[str, bool]:
     return found
 
 
+def _last(operand: str) -> str:
+    return re.split(r"::|\.", operand)[-1] if operand else ""
+
+
+def is_gate(text: str) -> bool:
+    """Whether TEXT compares a peer's value for equality with a protocol constant (and not two constants)."""
+    for op in GATE_OP.finditer(text):
+        left = OPERAND_LEFT.search(text[:op.start()])
+        right = OPERAND_RIGHT.search(text[op.end():])
+        sides = [_last(m.group(1)) if m else "" for m in (left, right)]
+        consts = [bool(GATE_CONST.match(side)) and not side.endswith("_NAME") for side in sides]
+        if any(consts) and not all(re.fullmatch(r"[A-Z0-9_]+", side or "x") for side in sides):
+            return True
+    return False
+
+
+def gates(path: str, text: str) -> list[tuple[int, str]]:
+    """(line, text) of each rule-5 gate in PATH's TEXT, outside tests, comments and `compat: same-build` lines."""
+    if not GATE_PATHS.search(path) or TEST_PATH.search(path) or GATE_SKIP.search(path):
+        return []
+    out: list[tuple[int, str]] = []
+    above = ""
+    for number, line in enumerate(text.splitlines(), 1):
+        if path.endswith(".rs") and CFG_TEST.match(line):
+            break  # a Rust file's `#[cfg(test)] mod tests` sits at its end: nothing below decodes a peer
+        if (GATE_HINT.search(line) and not COMMENT.match(line) and GATE_ESCAPE not in line
+                and GATE_ESCAPE not in above and is_gate(line)):
+            out.append((number, line.strip()))
+        above = line
+    return out
+
+
+def allowlist(ref: str) -> dict[str, int]:
+    text = show(ref, GATES_ALLOWLIST)
+    if not text:
+        return {}
+    return {path: int(entry["count"]) for path, entry in json.loads(text).get("gates", {}).items()}
+
+
+def judge_gates(base: str, head: str) -> list[str]:
+    """Rule 5 over the files BASE...HEAD touches, and the files whose allowlist entry it changes."""
+    changed = [p for p in git("diff", "--name-only", "--no-renames", f"{base}...{head}").stdout.splitlines()
+               if GATE_PATHS.search(p)]
+    allowed, before = allowlist(head), allowlist(base)
+    paths = sorted(set(changed) | {p for p in set(allowed) | set(before) if allowed.get(p) != before.get(p)})
+    top = git("rev-parse", "--show-toplevel", check=False).stdout.strip() or "."
+    head_sha = git("rev-parse", f"{head}^{{commit}}").stdout.strip()
+    blobs = git_batch.cat_file(Path(top), [f"{head_sha}:{p}" for p in paths]) if paths else {}
+    fail: list[str] = []
+    for path in paths:
+        blob = blobs.get(f"{head_sha}:{path}")
+        found = gates(path, blob.decode("utf-8", "replace")) if blob else []
+        limit = allowed.get(path, 0)
+        if len(found) > limit:
+            where = "; ".join(f"{path}:{n} ({t[:70]})" for n, t in found)
+            fail.append(f"{path}: {len(found)} protocol-version equality gate(s), {limit} allowed ({where}). "
+                        f"An old peer and a new one cannot talk across `==`/`!=` on a version: accept a range and "
+                        f"gate the feature on a capability (RFD 0246 rule 2), or, for a child process of the same "
+                        f"app build, say `{GATE_ESCAPE} <why>` beside it")
+        elif len(found) < limit:
+            fail.append(f"{path}: {GATES_ALLOWLIST} allows {limit} version gate(s), {len(found)} left; lower it "
+                        f"to {len(found)} (the allowlist only shrinks)")
+    if show(base, GATES_ALLOWLIST) is not None and show(head, GATES_ALLOWLIST) is None:
+        fail.append(f"{GATES_ALLOWLIST}: removed; it is the ratchet's list and only shrinks (RFD 0246 rule 2)")
+    # The pull request that adds the list has nothing to shrink from; its counts are still judged per file above.
+    elif show(base, GATES_ALLOWLIST) is not None and sum(allowed.values()) > sum(before.values()):
+        fail.append(f"{GATES_ALLOWLIST}: allows {sum(allowed.values())} version gates, the base {sum(before.values())}; "
+                    f"the allowlist only shrinks (RFD 0246 rule 2)")
+    return fail
+
+
+def measure_gates() -> dict:
+    """Every rule-5 gate in the working tree, shaped as GATES_ALLOWLIST's `gates`."""
+    listed = git("grep", "-l", "-I", "-E", GATE_HINT.pattern, check=False).stdout.splitlines()
+    out: dict = {}
+    for path in sorted(listed):
+        found = gates(path, Path(path).read_text(errors="replace"))
+        if found:
+            out[path] = {"count": len(found), "lines": [n for n, _ in found]}
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+    if "--measure-gates" in argv:
+        found = measure_gates()
+        print(json.dumps({"total": sum(e["count"] for e in found.values()), "gates": found}, indent=2))
+        return 0
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     base = parser.add_mutually_exclusive_group(required=True)
     base.add_argument("--base")
@@ -360,6 +469,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         for line in unjudged:
             print(f"protocol skew: {line}")
+    failures += judge_gates(args.base, args.head)
     for line in failures:
         print(f"::error::protocol skew: {line}")
     judged = ", ".join(label for _, label in olds)
