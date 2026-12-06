@@ -42,7 +42,11 @@ HOST_DIRS = [
     "cmux-tui/crates/cmux-remote-browser-host/csrc",
 ]
 # The one place that may append switches: it filters them first.
+# cmux-remote-browser-host keeps a byte-identical copy inside its crate so
+# sparse-checkout publish builds and crate_tree hashes include every input.
 SWITCH_WRITER = "Packages/macOS/CmuxNext/CEFShim/src/command_line_apply.h"
+RBH_SWITCH_WRITER = "cmux-tui/crates/cmux-remote-browser-host/csrc/command_line_apply.h"
+SWITCH_WRITERS = (SWITCH_WRITER, RBH_SWITCH_WRITER)
 SUFFIXES = (".mm", ".cc", ".cpp", ".h", ".m", ".c")
 CEF_INCLUDE = re.compile(r'#\s*include\s+"include/(cef_|wrapper/cef_|internal/cef_)')
 
@@ -123,7 +127,7 @@ def problems(path, text):
         for load in re.finditer(r"\bLoadInHelper\s*\(", before):
             if load.start() < enter:
                 out.append(f"{path}:{line_of(code, load.start())}: the framework loads before the sandbox context is entered")
-    if path != SWITCH_WRITER:
+    if path not in SWITCH_WRITERS:
         for m in re.finditer(r"\b(AppendSwitch|AppendSwitchWithValue)\s*\(", code):
             out.append(f"{path}:{line_of(code, m.start())}: {m.group(1)} outside cmux_shim::ApplySwitches skips the sandbox-weakening filter")
     return out
@@ -160,6 +164,16 @@ class CefSandboxGuardTest(unittest.TestCase):
                     self.assertIn(rel, found, f"{rel} is a CEF source the scan missed")
         bad = [p for rel, text in found.items() for p in problems(rel, text)]
         self.assertEqual(bad, [], "Chromium sandbox off or bypassed:\n" + "\n".join(bad))
+
+    def test_remote_browser_host_switch_headers_stay_byte_identical(self):
+        for name in ("command_line_apply.h", "command_line_switches.h"):
+            canonical = (ROOT / "Packages/macOS/CmuxNext/CEFShim/src" / name).read_bytes()
+            vendored = (ROOT / "cmux-tui/crates/cmux-remote-browser-host/csrc" / name).read_bytes()
+            self.assertEqual(
+                vendored,
+                canonical,
+                f"cmux-remote-browser-host/csrc/{name} drifted from CEFShim/src/{name}",
+            )
 
     def test_the_rules_catch_each_way_to_turn_the_sandbox_off(self):
         host = "x/host.mm"
