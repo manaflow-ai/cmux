@@ -9,7 +9,7 @@ import Foundation
 /// by the app's own `DaemonTree` into the store, with the Mac's data phase moved as `LiveCoordinator`
 /// moves it. The Mac's lazy start lists a plain shell of a workspace nobody shows `dead` with
 /// `relaunch.on_show` until the phone's attach starts it; the phone used to flash "The shell
-/// ended." for it. `shell-ended` is the real end: "Process exited" by the composer with Restart Shell Here, no card;
+/// ended." for it. `shell-ended` is the real end: "Process exited" in the top toast with Restart Shell Here, no card;
 /// Restart Shell Here starts the shell again (the Mac's next tree lists it running) and the line goes.
 /// `agent-tab-closed` is an open agent chat whose tab closes on the Mac: it goes back, no card.
 extension DemoDriver {
