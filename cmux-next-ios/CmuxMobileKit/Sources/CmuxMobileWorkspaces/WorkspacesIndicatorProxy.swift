@@ -71,7 +71,11 @@ final class WorkspacesIndicatorProxy: NSObject, UIScrollViewDelegate {
         view.automaticallyAdjustsScrollIndicatorInsets = false
         // The list answers a tap on the status bar; this view is no list.
         view.scrollsToTop = false
-        view.bounces = false
+        // It bounces, as the list does: a finger that holds the indicator past an end of its track
+        // has the view pulled past that end, and the list stays at its end (`seek` takes no place
+        // outside the list). With no bounce the view sat exactly at its end there, and a finger's
+        // least move back took the list with it: 260 rows up as the finger let go (2026-12-06).
+        view.bounces = true
         view.isAccessibilityElement = false
         view.accessibilityElementsHidden = true
         // Over the cells, whatever order the list adds them in.

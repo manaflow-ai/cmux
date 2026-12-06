@@ -747,6 +747,7 @@ public struct WorkspacesList: View {
             }
             model.patchedFrom = model.version
             model.version = version
+            model.serial = WorkspacesListModel.nextSerial()
             model.patchedItems = items
             model.patchedMoves = moved
             #if DEBUG
@@ -759,6 +760,7 @@ public struct WorkspacesList: View {
             #endif
             var model = buildListModel(inbox, input)
             model.version = version
+            model.serial = WorkspacesListModel.nextSerial()
             return model
         }
     }

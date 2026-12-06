@@ -68,6 +68,9 @@ struct WorkspacesListModel: Equatable {
     /// with the same sections, that model's version and the items it changed: the list applies
     /// those items alone instead of comparing every section and item.
     var version = 0
+    /// Which value this is: every model the owner builds or updates takes the next number
+    /// (`nextSerial`), so the list knows a model it is handed a second time. 0: not numbered.
+    var serial = 0
     var patchedFrom: Int?
     var patchedItems: Set<String> = []
     /// Of a patched model: the items that moved within their section (the rest kept their order).
@@ -78,6 +81,13 @@ struct WorkspacesListModel: Equatable {
     var pageWindow: Range<Int>?
     var hasMore = false
     var pageBreaks: [String] = []
+
+    @MainActor private static var serials = 0
+    /// The number of the next model built (`serial`).
+    @MainActor static func nextSerial() -> Int {
+        serials += 1
+        return serials
+    }
     /// The rows of workspaces before the pages shown, in them and after them (all 0 with no
     /// pages): where the pages are in the whole list (`WorkspacesListGeometry`).
     var rowsBefore = 0
@@ -545,6 +555,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// The items the last pass redrew in place (tests).
     private(set) var lastReconfigured: [String] = []
     private var shownVersion = 0
+    /// The number of the model shown (`WorkspacesListModel.serial`), and the times the owner
+    /// handed that model over again (`length`; tests, the bench).
+    private var shownSerial = 0
+    private(set) var sameModelCount = 0
     private var pendingItems: Set<String>?
     private var pendingMoves: Set<String> = []
     private var lastMovedCount = 0
@@ -601,6 +615,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             guard let self else { return }
             // After every pass: the content's length is the layout's then (an apply, a row sized).
             self.askForPages()
+            self.restWithinEnd()
             self.proxy.sync()
             self.measureRoomSoon()
             guard self.isLiveStructure, self.liveCompensation == .screenSpace else { return }
@@ -763,6 +778,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             pendingItems = nil
             pendingMoves = []
         }
+        // `length`: the model the list shows already. `showNow` took it from the owner in the
+        // frame the screen reached its pages, and the owner's next pass hands the same one over:
+        // nothing to apply. (Real flings, 10 down and 10 up, 2026-12-06: one apply more a page
+        // turn than the list with no room kept, 505 and 479 against 448 and 438.)
+        if indicatorMode == .length, pending == nil, deferredSections == nil, model.serial != 0, model.serial == shownSerial {
+            pendingAnimated = false
+            sameModelCount += 1
+            return
+        }
         pending = model
         if shownSections.isEmpty, !model.sections.isEmpty {
             // The list's first items, over a list that draws nothing: the page's placeholder rows or
@@ -845,6 +869,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         pendingItems = nil
         pendingMoves = []
         shownVersion = next.version
+        shownSerial = next.serial
         var animated = pendingAnimated && !UIAccessibility.isReduceMotionEnabled && collectionView?.window != nil
         pendingAnimated = false
         let live = isLiveStructure
@@ -1823,6 +1848,13 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         var travel = coastTravel()
         let carried = max(-Self.speedReach * screen, min(Self.speedReach * screen, speed * Self.speedLead))
         if abs(carried) > abs(travel) { travel = carried }
+        // `length`: past an end the list is on its way back to it (the system's bounce), not to
+        // where that speed would carry it. (A finger let go of the scroll indicator past the end
+        // of its track: the way back read as a coast of 7,400 pt, and four pages before the last
+        // came in a tenth of a second, 2026-12-06.)
+        if indicatorMode == .length, collectionView.contentOffset.y < lowest - 0.5 || collectionView.contentOffset.y > highest + 0.5 {
+            travel = 0
+        }
         // The screen now and where the coast leaves it: the nearest and the furthest it reaches.
         let top = collectionView.contentOffset.y + min(0, travel)
         let bottom = collectionView.contentOffset.y + screen + max(0, travel)
@@ -1969,13 +2001,21 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             if length.differs(by: 0.5) { length.commit() }
             return
         }
-        // With each change of the rows held (other pages, or rows that came or went in them), and
-        // of what their heights follow (the text size, the list's width).
+        // One row's height is measured once for what heights follow (the text size, the list's
+        // width), from the first rows held whose height is known, and kept. Measured again with
+        // each page it moved by a fraction of a point wherever rows differ in height (a large
+        // text size, titles among the rows), and the list's length by that for every row not
+        // held: 8,000 pt a page of 10,000 rows at a large text size. The system's drag of the
+        // indicator goes by the length the list had when it began: there a finger short of the
+        // end of the track had the list past its last row, and the list went 400 rows back when
+        // the finger let go (2026-12-06).
         let basis = RowMeasureBasis(size: heights.textSize, width: collectionView.bounds.width)
-        if pagesMoved || rowsCame || !length.isMeasured || basis != measuredOn {
-            measureRow(next.sections, next.items, in: collectionView)
+        if basis != measuredOn {
+            length.forget()
+            roomMeasureTries = 0
             measuredOn = basis
         }
+        if !length.isMeasured { measureRow(next.sections, next.items, in: collectionView) }
         length.want(rowsBefore: next.rowsBefore, rowsAfter: next.rowsAfter)
         if pagesMoved || length.differs(by: max(1, collectionView.bounds.height)) { length.commit() }
     }
@@ -2186,6 +2226,29 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         heightsTimer?.invalidate()
         heightsTimer = nil
     }
+
+    /// `length`: at rest the list is never past its end. Its length follows the rows it holds (a
+    /// row that sizes itself on screen, heights given at rest), so a list left at its end can be
+    /// past it a moment later (a finger that let go of the scroll indicator at the end of its
+    /// track at a large text size: the list rested 5 pt past its last row, its indicator
+    /// shortened as it is in a pull past the end, 2026-12-06). The system brings a list back
+    /// from past its end only as a finger lifts. Not under a finger or a coast: there the
+    /// system's own pull past the end, and its way back, stay.
+    private func restWithinEnd() {
+        guard indicatorMode == .length, !applyingRows, !filling, let collectionView, collectionView.window != nil,
+              !fingerMoves(collectionView) else { return }
+        let lowest = -collectionView.adjustedContentInset.top
+        let highest = max(lowest, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
+        guard collectionView.contentOffset.y > highest + 0.5 else { return }
+        collectionView.contentOffset.y = highest
+        pastEndCount += 1
+        #if DEBUG
+        ListApplyProbe.shared.count("ws.room.pastEnd")
+        #endif
+    }
+
+    /// Times the list was found at rest past its end and brought back (`restWithinEnd`; tests, the bench).
+    private(set) var pastEndCount = 0
 
     /// `length`: after other pages came with none of the rows on screen among them (Reveal in
     /// List, pages the owner chose), the list is as far into the rows held as it was, which is
@@ -2423,7 +2486,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             + " room=\(f(length.laidOut.before)),\(f(length.laidOut.after)) row=\(f(length.row))"
             + " told=\(roomToldCount) sized=\(presizedCount) fills=\(pageFillCount) jumps=\(pageJumpCount) misses=\(pageFillMissCount)"
             + " fillms=\(Int(fillMs.all)),\(Int(fillMs.model)),\(Int(fillMs.apply)),\(Int(fillMs.presize)),\(Int(fillMs.settle))"
-            + " waiting=\(heightsWaiting.count)"
+            + " waiting=\(heightsWaiting.count) same=\(sameModelCount) pastend=\(pastEndCount)"
     }
     #endif
 
@@ -2786,6 +2849,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         coast = nil
         applyDeferredOrder(ended: true)
+        restWithinEnd()
     }
 
     /// The finger lifts with a speed: the list knows now how far it will coast, and prepares the
@@ -2804,6 +2868,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         if !decelerate {
             coast = nil
             applyDeferredOrder(ended: true)
+            restWithinEnd()
         }
     }
 

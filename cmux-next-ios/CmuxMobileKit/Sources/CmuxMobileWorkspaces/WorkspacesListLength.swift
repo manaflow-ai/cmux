@@ -47,11 +47,16 @@ enum WorkspacesIndicatorMode: String, CaseIterable {
 /// layout, and the layout reads it when it next asks for its sections (`laidOut`).
 ///
 /// `row` is the mean of the heights the items held were measured at, over the rows among them
-/// (so a title's or a group header's height counts toward the rows around it), taken again with
-/// each change of pages. The room and the rows held are then in one measure: the list is `row`
-/// times all its rows long, and the screen is at the same share of that length as the row at its
-/// top is of all the rows, whatever the rows held measure. So the indicator stays where it is
-/// when a page comes or goes, though the list's length in points changes with it.
+/// (so a title's or a group header's height counts toward the rows around it), taken once for a
+/// text size and a width, from the first rows whose height is known (`forget`). The list is
+/// then `row` times the rows it does not hold, plus the rows it holds, long: its length in
+/// points stays when a page comes or goes, but for what the rows of that page differ from
+/// `row` by. The system's drag of the indicator goes by the length the list had when the
+/// finger took it, so a length that changed under it by a share of every row not held (the
+/// mean taken again with each page) put the end of the track off the list's end. What the
+/// rows held differ from `row` by moves the indicator at a page's turn by at most their share
+/// of all the rows times that difference (a page of 100 rows a point off the measure, in
+/// 10,000 rows of 61 pt: a tenth of a point of the track).
 @MainActor
 final class WorkspacesListLength {
     /// One row's height, for the rows the list does not hold. A guess until rows were measured.
@@ -80,6 +85,12 @@ final class WorkspacesListLength {
         row = mean
         isMeasured = true
         return true
+    }
+
+    /// What the heights follow changed (the text size, the list's width): the row is measured
+    /// again from the rows at the new one. Until then the last measure stands in.
+    func forget() {
+        isMeasured = false
     }
 
     /// The room for `rowsBefore` rows before the rows held and `rowsAfter` after them.
