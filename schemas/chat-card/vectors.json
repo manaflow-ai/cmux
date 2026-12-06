@@ -1,5 +1,5 @@
 {
-  "description": "Chat cards: a ```cmux-card fence whose body is one JSON object (docs/cmux-next/chat-cards.md). Read by every client that parses cards: the Mac Home transcript and the iPhone (CmuxHomeCore Cards/), the agent chat pane (webviews conversation/chatCard.ts) and the `cmux chat card` CLI (cmux-tui cli/chat_card.rs). `card` null: the body is refused (`refusal` names the field) and the fence stays code. `fallback` is the Markdown a client without that card kind shows in the fence's place.",
+  "description": "Chat cards: a ```cmux-card fence whose body is one JSON object (docs/cmux-next/chat-cards.md). Read by every client that parses cards: the Mac Home transcript and the iPhone (CmuxHomeCore Cards/), the agent chat pane (webviews conversation/chatCard.ts) and the `cmux chat card` CLI (cmux-tui cli/chat_send/card.rs). `card` null: the body is refused (`refusal` names the field) and the fence stays code. `fallback` is the Markdown a client without that card kind shows in the fence's place.",
   "cases": [
     {
       "name": "screen sharing to a named machine",

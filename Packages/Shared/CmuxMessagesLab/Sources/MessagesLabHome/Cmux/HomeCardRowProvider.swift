@@ -42,9 +42,9 @@ final class HomeCardRowProvider: TranscriptCustomRowProvider {
 
     /// Thumbnails read from their files, by path (row bitmaps draw off the main thread).
     // Lock carve-out: drawRow is a synchronous call on the row bitmap threads; a tiny map read and written briefly.
-    private static let images = OSAllocatedUnfairLock<[String: CGImage]>(initialState: [:])
+    private let images = OSAllocatedUnfairLock<[String: CGImage]>(initialState: [:])
 
-    static func image(_ path: String) -> CGImage? {
+    func image(_ path: String) -> CGImage? {
         if let cached = images.withLock({ $0[path] }) { return cached }
         guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
@@ -80,7 +80,7 @@ final class HomeCardRowProvider: TranscriptCustomRowProvider {
         case .screen:
             Self.drawScreenIcon(ctx, at(l.picture), ink: ink)
         case .preview(let page):
-            Self.drawThumbnail(ctx, at(l.picture), payload.live, local: page.isLocal, bubble: rect)
+            drawThumbnail(ctx, at(l.picture), payload.live, local: page.isLocal)
         case .question:
             if let text = l.text { PartRenderer.drawText(ctx, text, in: rect, outgoing: false) }
         case .compare:
@@ -141,7 +141,7 @@ final class HomeCardRowProvider: TranscriptCustomRowProvider {
 
     /// The page's thumbnail filling the card's top (the bubble's top corners clip it), or a quiet placeholder
     /// that says what a click does.
-    static func drawThumbnail(_ ctx: CGContext, _ r: CGRect, _ live: HomeCardPayload.Live, local: Bool, bubble: CGRect) {
+    func drawThumbnail(_ ctx: CGContext, _ r: CGRect, _ live: HomeCardPayload.Live, local: Bool) {
         ctx.saveGState()
         let radius = Fixture.bubbleRadius
         let clip = CGMutablePath()
@@ -151,14 +151,14 @@ final class HomeCardRowProvider: TranscriptCustomRowProvider {
         ctx.clip(using: .evenOdd)
         ctx.setFillColor(Fixture.incomingText.withAlphaComponent(0.06).cgColor)
         ctx.fill(r)
-        if let path = live.thumbnail, let image = image(path) {
+        if let path = live.thumbnail, let picture = self.image(path) {
             // The page's top, as wide as the card (a tall page is cut at the bottom, never squeezed).
-            let scale = r.width / CGFloat(image.width)
-            let drawn = CGRect(x: r.minX, y: r.minY, width: r.width, height: CGFloat(image.height) * scale)
+            let scale = r.width / CGFloat(picture.width)
+            let drawn = CGRect(x: r.minX, y: r.minY, width: r.width, height: CGFloat(picture.height) * scale)
             ctx.interpolationQuality = .high
             ctx.translateBy(x: 0, y: drawn.minY + drawn.maxY)
             ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(image, in: drawn)
+            ctx.draw(picture, in: drawn)
         } else {
             let words = live.failed ? CmuxStrings.cardPageNoPreview
                 : live.loading || local ? CmuxStrings.cardPageLoading : CmuxStrings.cardPageShowPreview

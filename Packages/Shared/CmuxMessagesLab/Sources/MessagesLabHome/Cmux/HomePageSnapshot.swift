@@ -53,7 +53,7 @@ final class HomePageSnapshot: NSObject, WKNavigationDelegate {
         finished = nil
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { resume(true) }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { resume(false) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { resume(false) }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) { resume(true) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: Error) { resume(false) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: Error) { resume(false) }
 }

@@ -1,6 +1,6 @@
 // Chat cards (docs/cmux-next/chat-cards.md): a ```cmux-card fence whose body is one JSON object. The schema is
 // one for every client (schemas/chat-card/vectors.json; the Mac and iPhone read it in CmuxHomeCore's Cards/, the
-// CLI writes it in cmux-tui cli/chat_card.rs). The Mac's Home transcript draws the cards; this pane shows each
+// CLI writes it in cmux-tui cli/chat_send/card.rs). The Mac's Home transcript draws the cards; this pane shows each
 // card's Markdown (its link, its picture table, its question and replies), so a reader never sees the JSON.
 
 export const CHAT_CARD_FENCE = "cmux-card";

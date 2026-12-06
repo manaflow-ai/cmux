@@ -1,0 +1,63 @@
+{
+  "caption": "The Chief sends cards you can click: Open starts Screen Sharing to a machine, and a question's buttons answer it.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "A fixed window",
+      "rpc": {
+        "method": "debug.window_frame",
+        "params": {
+          "frame": [
+            80,
+            80,
+            1200,
+            800
+          ]
+        }
+      },
+      "wait": 0.5
+    },
+    {
+      "title": "The Home fixture",
+      "rpc": {
+        "method": "debug.home_native_fixture.open",
+        "params": {}
+      },
+      "wait": 3
+    },
+    {
+      "title": "The Chief sends two cards",
+      "rpc": {
+        "method": "debug.home.drive",
+        "params": {
+          "action": "stream",
+          "text": "Here is the dev build and the shots.\n\n```cmux-card\n{\"card\": \"screen\", \"machine\": \"cmux-mac-mini\", \"address\": \"127.0.0.1\", \"note\": \"Icon Composer is open\"}\n```\n\n```cmux-card\n{\"card\": \"question\", \"id\": \"mobbin\", \"question\": \"Buy Mobbin for the design gallery ($120/year)?\", \"reason\": \"money\", \"options\": [{\"label\": \"Buy it\", \"reply\": \"buy Mobbin\"}, {\"label\": \"Skip\", \"reply\": \"skip Mobbin\"}]}\n```",
+          "done": true
+        }
+      },
+      "wait": 3,
+      "clip": true
+    },
+    {
+      "title": "The cards",
+      "wait": 1.5,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [
+    0.0,
+    0.2,
+    0.6,
+    0.8
+  ],
+  "lead": 0.6,
+  "hold": 1.5
+}

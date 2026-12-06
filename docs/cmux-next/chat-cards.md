@@ -109,6 +109,6 @@ fallback. Every implementation reads it in its tests:
 
 - CmuxHomeCore `Cards/` (Mac and iPhone): `ChatCardVectorTests`
 - webviews `conversation/chatCard.ts`: `chatCard.test.ts`
-- cmux-tui `cli/chat_card.rs`: `chat_card/tests.rs`
+- cmux-tui `cli/chat_send/card.rs`: `chat_send/card/tests.rs`
 
 A change to a rule changes the vectors first, then each implementation.

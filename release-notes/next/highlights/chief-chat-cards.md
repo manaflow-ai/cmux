@@ -1,5 +1,6 @@
 title: Cards in the Chief chat you can click
 category: new
+docs: https://cmux.com/docs/next/home-and-chief
 
-Agents can send a Screen Sharing card that opens a machine you set up, a live page preview with Open, a compare of
-before and after shots, and, rarely, a question with buttons whose answer goes back as your reply.
+The Chief can send a Screen Sharing card that opens a machine you set up, a live page preview, before and after
+shots side by side, and, rarely, a question whose buttons send your answer.

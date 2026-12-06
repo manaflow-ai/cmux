@@ -11,7 +11,7 @@ mod tests;
 
 use serde_json::{Map, Value, json};
 
-use super::{OutputMode, UsageError};
+use super::super::{OutputMode, UsageError};
 
 pub(super) const USAGE: &str = "\
 usage: cmux chat card screen MACHINE [--address HOST] [--note TEXT] [--json]
@@ -56,7 +56,7 @@ const REASONS: &[&str] = &["money", "legal", "destructive", "credential", "setup
 const MAX_BODY_BYTES: usize = 16 * 1024;
 
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (global, command) = super::parse_globals(args).ok()?;
+    let (global, command) = super::super::parse_globals(args).ok()?;
     let [scope, verb, rest @ ..] = command.as_slice() else { return None };
     if scope != "chat" || verb != "card" {
         return None;
@@ -77,7 +77,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let card = match build(&words) {
         Ok(card) => card,
         Err(error) => {
-            return Some(super::app::failure(
+            return Some(super::super::app::failure(
                 "usage.invalid",
                 &format!("cmux: {}\n{USAGE}", error.0),
                 output,
@@ -89,7 +89,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let fallback = match check(&body) {
         Ok(checked) => checked.fallback,
         Err(field) => {
-            return Some(super::app::failure(
+            return Some(super::super::app::failure(
                 "card.refused",
                 &format!("cmux: the card's {field} is not allowed (docs/cmux-next/chat-cards.md)"),
                 output,
