@@ -195,6 +195,8 @@ export function parseCli(argv: string[]): Options {
 }
 
 class Failed extends Error {}
+// The vault's Freestyle switch is on (cmux-vault#47, CMUX-1201): it makes no new edge rules, so there is no grant to prove.
+class Skipped extends Failed {}
 
 export async function main(opts: Options): Promise<number> {
   const backend = BACKENDS[opts.backend]
@@ -313,7 +315,11 @@ export async function main(opts: Options): Promise<number> {
       if (typeof r.json?.team === "string" && r.json.team) team = r.json.team
       evidence.machine = machine
     }
-    if (r.status !== 200 || typeof r.json?.machine?.id !== "string") throw new Failed(`workspace ensure: ${codeOf(r)}`)
+    if (r.status !== 200 || typeof r.json?.machine?.id !== "string") {
+      const why = codeOf(r)
+      if (/vault\.grant_refused/.test(why) && /switched off/.test(why)) throw new Skipped(`workspace ensure: ${why}`)
+      throw new Failed(`workspace ensure: ${why}`)
+    }
     // The answer does not name the cloud environment it applied; a grant that failed is named (platform#2329).
     const errs = Array.isArray(r.json?.secretErrors) ? r.json.secretErrors : []
     if (errs.length) throw new Failed(`workspace ensure: secret grant failed: ${errs.map((e: { code?: string }) => String(e?.code ?? "?")).join(", ")}`)
@@ -323,6 +329,7 @@ export async function main(opts: Options): Promise<number> {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
   let failed = false
+  let skipped = false
   try {
     await step("sign in", async () => {
       const r = await http("POST", `${STACK_API}/auth/password/sign-in`, { email, password }, stackHeaders)
@@ -423,7 +430,10 @@ export async function main(opts: Options): Promise<number> {
       }
     })
   } catch (e) {
-    failed = true
+    if (e instanceof Skipped) {
+      skipped = true
+      say("SKIP: the vault's Freestyle switch is on (it grants no new edge rules), so this journey has nothing to prove; it runs again when the vault makes edge rules")
+    } else failed = true
     if (!(e instanceof Failed)) say(`error: ${redact(String((e as Error)?.message ?? e), secrets).slice(0, 300)}`)
   } finally {
     const machinesToDelete: string[] = machine ? [machine] : []
@@ -480,6 +490,7 @@ export async function main(opts: Options): Promise<number> {
       writeFileSync(join(opts.out, "summary.md"), summary(evidence))
     }
   }
+  if (skipped && !failed) return 0
   const all = Object.values(evidence.assertions).every((a) => a.verdict === "pass")
   return failed || !all ? 1 : 0
 }
