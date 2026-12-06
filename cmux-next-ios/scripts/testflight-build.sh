@@ -14,13 +14,17 @@
 # (ios-appstore-next-review.yml on rc/cnx-ios-appstore-review), which archives
 # with --unsigned --no-asc and signs with --from-archive. The bundle id must be the one
 # project.yml gives the configuration, and the App Store Connect record must
-# have exactly that name and bundle id, or nothing is built.
+# have exactly that name and bundle id, or nothing is built. `--config Beta`
+# (bundle com.cmux.app.beta, App Store Connect app "cmux β") is the public
+# TestFlight beta: AppStore's production build under its own identity, a
+# TestFlight build (never --submittable), built from the dispatch-only RC
+# workflow .github/workflows/ios-beta-testflight.yml (verify/public-beta.md).
 #
 # usage: cmux-next-ios/scripts/testflight-build.sh [--ref <git ref>] [--marketing-version X.Y.Z]
 #          [--build-number N] [--internal-only | --submittable] [--allow-backend-down]
 #          [--unsigned] [--skip-validate] [--upload]
 #          [--no-asc] [--from-archive <CmuxMobileApp.xcarchive>]
-#          [--config TestFlight|TestFlightStaging|AppStore]
+#          [--config TestFlight|TestFlightStaging|AppStore|Beta]
 #          [--app-id <ASC app id>] [--bundle-id <id>] [--app-name <ASC record name>]
 #          [--what-to-test <text>]
 #
@@ -49,7 +53,8 @@
 #                         record and signing, with the development Stack project, the dev
 #                         cmux-mobile-api Worker and cloud-api-staging; project.yml), or
 #                         AppStore (production, bundle com.cmux.app: pass the production
-#                         identity below)
+#                         identity below), or Beta (production, bundle com.cmux.app.beta,
+#                         "cmux β": the public TestFlight beta, never --submittable)
 #   --app-id              App Store Connect app id (default 6791408425, cmux INTERNAL;
 #                         env CMUX_MOBILE_ASC_APP_ID)
 #   --bundle-id           the app's bundle id (default dev.cmux.app.internal; env
@@ -163,12 +168,12 @@ fi
 # production: the production Worker (its address may be overridden with
 # CMUX_MOBILE_PROD_API_BASE and is stamped into the build).
 case "$config" in
-  TestFlight|AppStore)
+  TestFlight|AppStore|Beta)
                      stack_project=$prod_stack_project cloud_api_base=https://cloud-api.cmux.dev
                      api_key=CMUX_MOBILE_PROD_API_BASE stack_env="" binary_mode=--shipping production=1 ;;
   TestFlightStaging) stack_project=$dev_stack_project cloud_api_base=https://cloud-api-staging.cmux.dev
                      api_key=CMUX_MOBILE_STAGING_API_BASE stack_env=development binary_mode=--staging-shipping production=0 ;;
-  *) echo "error: --config must be TestFlight, TestFlightStaging or AppStore" >&2; exit 2 ;;
+  *) echo "error: --config must be TestFlight, TestFlightStaging, AppStore or Beta" >&2; exit 2 ;;
 esac
 [[ "$app_id" =~ ^[0-9]+$ ]] || { echo "error: app id '$app_id' is not an App Store Connect app id" >&2; exit 2; }
 [[ "$bundle_id" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "error: bundle id '$bundle_id' is not a bundle id" >&2; exit 2; }
