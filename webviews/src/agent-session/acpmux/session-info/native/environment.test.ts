@@ -25,11 +25,7 @@ const CLOUD_SUMMARY = { sessionId: "s", hostKind: "cloud", host: "swift-otter", 
 function rows(input: Partial<EnvironmentInput>) {
   return (
     environmentSection(
-      {
-        summary: { sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" },
-        machineName: "Studio Mac",
-        ...input,
-      },
+      { summary: { sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }, machineName: "Studio Mac", ...input },
       new NativeInfoActions(),
       translate,
     )?.rows ?? []
@@ -63,11 +59,7 @@ test("a Cloud chat's card: the size and state, its meters, and Wake machine when
         name: "swift-otter",
         specs: { cpu: 4, memoryGB: 16, diskGB: 64 },
         status: "awake",
-        usage: {
-          kind: "readings",
-          load: { load: 1, cores: 4, fraction: 0.25 },
-          memory: { freeGB: 8, totalGB: 16, fraction: 0.5 },
-        },
+        usage: { kind: "readings", load: { load: 1, cores: 4, fraction: 0.25 }, memory: { freeGB: 8, totalGB: 16, fraction: 0.5 } },
       },
     },
   });
