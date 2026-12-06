@@ -1,4 +1,4 @@
-import CmuxNextAgentPane
+public import CmuxNextAgentPane
 import MessagesLabHome // through CmuxNextHome, as the App imports it (Package.swift is unchanged)
 
 extension AgentPaneAttentionTabs {
@@ -13,7 +13,7 @@ extension AgentPaneAttentionTabs {
 extension AgentPaneDevBuilds {
     /// The builds the agent chats' cards show are watched through `feed` (Home's card words, one event stream per
     /// build); each change sets ``builds``. The hub holds the feed through its watch.
-    public func follow(_ feed: HomeDevBuildFeed) {
+    func follow(_ feed: HomeDevBuildFeed) {
         onWatch = { feed.watch($0) }
         feed.onChange = { [weak self] faces in
             self?.builds = faces.mapValues(Build.init)
