@@ -56,11 +56,13 @@ import {
   useModelMenuWidth,
 } from "./modelMenuWidth";
 import {
+  MODEL_LIST_ESTIMATES,
   familyTabs,
   heldTab,
   initialOf,
   leadRoute,
   menuSizeNames,
+  namesKeyOf,
   otherTabRoutes,
   plainModelList,
   runsOffers,
@@ -92,9 +94,6 @@ const HUES = [250, 160, 30, 300, 200, 90];
 
 /// The Starred tab's id when the picker sends none (nothing starred yet).
 const STARRED_TAB = "\u0000starred";
-/// A models-column heading's and row's height before they are drawn and measured (px).
-const HEADING_ESTIMATE = 24;
-const ROW_ESTIMATE = 28;
 
 /// A search's list, kept by its sections (the same array for a query read before): a deleted letter
 /// lists the groups and rows it made before.
@@ -814,7 +813,9 @@ function Columns({
       fonts.removeEventListener("loadingdone", loaded);
     };
   }, [open, popupNode]);
-  const namesKey = `${names.join("\u0000")}\u0001${fontLoads}`;
+  // The names' content as a short key, read once a list (cmux#74194: every name joined, on each render).
+  const namesContent = useMemo(() => namesKeyOf(names), [names]);
+  const namesKey = `${namesContent}\u0001${fontLoads}`;
   // Every row the effort column can show for every model of every tab (catalog levels, Ultracode where
   // the harness offers it, the running chat's levels, providers, Fast): the column takes the widest once,
   // so it never moves as the highlight changes model (effortColumnWidth).
@@ -1777,7 +1778,15 @@ function Columns({
   // The models column's entries: a search's harness headings and their matches, else the tab's rows.
   // Only those near the viewport are drawn (ListWindow): "o" matches most of a router's catalog.
   const activeEntry = hl < 0 ? -1 : rows.entryOfRow(hl);
-  const estimateEntry = useCallback((index: number) => (rows.heading(index) ? HEADING_ESTIMATE : ROW_ESTIMATE), [rows]);
+  const estimateEntry = useCallback(
+    (index: number) =>
+      !rows.heading(index)
+        ? MODEL_LIST_ESTIMATES.row
+        : index === 0
+          ? MODEL_LIST_ESTIMATES.firstHeading
+          : MODEL_LIST_ESTIMATES.heading,
+    [rows],
+  );
   const models = (
     <ListWindow
       scroller={modelsListElement}

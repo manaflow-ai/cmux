@@ -3,7 +3,7 @@
 // versions under one More models row, so a new release is always in view.
 import { isDefaultChoice } from "./defaultChoice";
 import { classify } from "./modelTaxonomy";
-import { olderInMenu } from "./relevantModels";
+import { nameVersion, olderInMenu } from "./relevantModels";
 
 /** `family` is the catalog's ("Opus", "Sol"); without one the name and id decide it. */
 export type SectionModel = { id: string; name: string; family?: string };
@@ -13,12 +13,10 @@ export type CuratedModel = { id: string; name: string; release?: string; family?
 
 /** The version a model's name states before any " · " detail ("Opus 5.5 · 1M context" is [5, 5]);
  *  none for "Opus", "Opus · 1M context" or "Opus plan". */
-function versionOf(model: SectionModel): number[] {
-  const match = /\d+(?:\.\d+)*/.exec(model.name.split(" · ")[0] ?? "");
-  return match ? match[0].split(".").map(Number) : [];
-}
+const versionOf = (model: SectionModel): readonly number[] => nameVersion(model.name) ?? NONE;
+const NONE: readonly number[] = [];
 
-function compare(a: number[], b: number[]): number {
+function compare(a: readonly number[], b: readonly number[]): number {
   for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
     const difference = (a[index] ?? -1) - (b[index] ?? -1);
     if (difference !== 0) return difference;
@@ -29,6 +27,9 @@ function compare(a: number[], b: number[]): number {
 /**
  * Splits a harness's models into `latest` (the defaults, then every model of its family's newest
  * version or with no version, in list order) and `older` (the rest, newest first, then list order).
+ * A router's thousands of models are read once each, into arrays by place: an object, a split name and
+ * a copy of the list per model were garbage that outlived the young generation's collections as the
+ * menu opened (cmux#74194).
  */
 export function modelSections<T extends SectionModel>(
   models: readonly T[],
@@ -36,27 +37,36 @@ export function modelSections<T extends SectionModel>(
 ): { latest: T[]; older: T[] } {
   const seen = new Set<string>();
   const unique = models.filter((model) => !seen.has(model.id) && seen.add(model.id));
-  const entries = unique.map((model, order) => {
+  const count = unique.length;
+  const families = new Array<string>(count);
+  const versions = new Array<readonly number[]>(count);
+  const defaults = new Uint8Array(count);
+  const newest = new Map<string, readonly number[]>();
+  for (let at = 0; at < count; at++) {
+    const model = unique[at]!;
     const family = (model.family ?? classify(model, harnessName).family).toLowerCase();
-    return { model, order, family, version: versionOf(model) };
-  });
-  const newest = new Map<string, number[]>();
-  for (const entry of entries) {
-    if (isDefaultChoice(entry.model) || entry.version.length === 0) continue;
-    const best = newest.get(entry.family);
-    if (!best || compare(entry.version, best) > 0) newest.set(entry.family, entry.version);
+    const version = versionOf(model);
+    families[at] = family;
+    versions[at] = version;
+    if (isDefaultChoice(model)) {
+      defaults[at] = 1;
+      continue;
+    }
+    if (version.length === 0) continue;
+    const best = newest.get(family);
+    if (!best || compare(version, best) > 0) newest.set(family, version);
   }
-  const isLatest = (entry: (typeof entries)[number]) =>
-    entry.version.length === 0 || compare(entry.version, newest.get(entry.family) ?? []) === 0;
-  const defaults = entries.filter((entry) => isDefaultChoice(entry.model));
-  const rest = entries.filter((entry) => !isDefaultChoice(entry.model));
-  return {
-    latest: [...defaults, ...rest.filter(isLatest)].map((entry) => entry.model),
-    older: rest
-      .filter((entry) => !isLatest(entry))
-      .sort((a, b) => compare(b.version, a.version) || a.order - b.order)
-      .map((entry) => entry.model),
-  };
+  const latest: T[] = [];
+  for (let at = 0; at < count; at++) if (defaults[at] === 1) latest.push(unique[at]!);
+  const older: number[] = [];
+  for (let at = 0; at < count; at++) {
+    if (defaults[at] === 1) continue;
+    const version = versions[at]!;
+    if (version.length === 0 || compare(version, newest.get(families[at]!) ?? NONE) === 0) latest.push(unique[at]!);
+    else older.push(at);
+  }
+  older.sort((a, b) => compare(versions[b]!, versions[a]!) || a - b);
+  return { latest, older: older.map((at) => unique[at]!) };
 }
 
 /// With a curated list (topModels/): its models first, in its order, each followed by its variants

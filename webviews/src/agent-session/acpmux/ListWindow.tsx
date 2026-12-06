@@ -14,7 +14,14 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } 
 /** The entries' identities, read by place: `key` reads one (the caller may make its entry for it), `known`
  * only one made already, else undefined (the entry counts its estimate): a search's thousand matches are
  * made only where the list draws them. */
-export type WindowKeys = { count: number; key(index: number): string; known(index: number): string | undefined };
+export type WindowKeys = {
+  count: number;
+  key(index: number): string;
+  known(index: number): string | undefined;
+  /** Optional: every entry `known` gives a key for, in increasing order (any other gives undefined), so
+   * placing a search's 10,000 entries reads the few made, not each one (cmux#74194). */
+  knownIndices?(): readonly number[];
+};
 
 export type ListWindowProps = {
   /** The element that scrolls the entries (the list holding them, with rows before them). */
@@ -119,10 +126,33 @@ function placeEntries(
   // A typed array: one object however long the list (cmux#74194: a search over 10,000 router models
   // placed 10,000 entries on each key, an array the garbage collector then traced).
   const at = new Float64Array(keys.count + 1);
+  // An entry below `reach` counts a height of its own only when one is kept for its key: with none kept
+  // (every drawn entry was the height of its kind), its key is not read (cmux#74194: reading whether each of
+  // a search's 10,000 entries was made took half a millisecond of a key). Most entries share an estimate,
+  // so the last one's height is kept.
+  const anySize = sizes.size > 0;
+  // The made entries, when the keys list them: the next one at or after `index` is `listed[next]`.
+  const listed = anySize ? keys.knownIndices?.() : undefined;
+  let next = 0;
+  let lastGuess = Number.NaN;
+  let lastHeight = 0;
   for (let index = 0; index < keys.count; index++) {
-    const key = at[index]! < reach ? keys.key(index) : keys.known(index);
-    at[index + 1] =
-      at[index]! + ((key === undefined ? undefined : sizes.get(key)) ?? unmeasured(learned, estimate(index)));
+    let key: string | undefined;
+    if (at[index]! < reach) key = keys.key(index);
+    else if (listed) {
+      while (next < listed.length && listed[next]! < index) next += 1;
+      if (listed[next] === index) key = keys.known(index);
+    } else if (anySize) key = keys.known(index);
+    let height = key === undefined ? undefined : sizes.get(key);
+    if (height === undefined) {
+      const guess = estimate(index);
+      if (guess !== lastGuess) {
+        lastGuess = guess;
+        lastHeight = unmeasured(learned, guess);
+      }
+      height = lastHeight;
+    }
+    at[index + 1] = at[index]! + height;
   }
   return at;
 }

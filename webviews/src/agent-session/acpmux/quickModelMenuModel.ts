@@ -409,6 +409,26 @@ export function menuSizeNames(list: readonly QuickFamily[]): string[] {
   return [...new Set(names)].sort();
 }
 
+/// A short key for `names`' content (menuSizeNames): equal lists give one key, a changed name another. The
+/// menu measures its default width again only when the key changes; it read every name joined into one
+/// string on each render, about 0.1 MB a copy over a router's 11,000 models, and kept several (cmux#74194).
+/// Two 32-bit hashes and the count: lists that differ share a key about once in 2^64.
+export function namesKeyOf(names: readonly string[]): string {
+  let a = 0x811c9dc5;
+  let b = 0x9e3779b9;
+  for (const name of names) {
+    for (let at = 0; at < name.length; at++) {
+      const code = name.charCodeAt(at);
+      a = Math.imul(a ^ code, 0x01000193);
+      b = Math.imul(b ^ code, 0x5bd1e995) ^ (b >>> 15);
+    }
+    // A separator, so ["ab", "c"] and ["a", "bc"] differ.
+    a = Math.imul(a ^ 0x1f, 0x01000193);
+    b = Math.imul(b ^ 0x1f, 0x5bd1e995) ^ (b >>> 15);
+  }
+  return `${names.length}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
+}
+
 /// The tab a held pick of another harness opens the menu on, when the rail lists it.
 export function heldTab(families: QuickFamilies | undefined): string | undefined {
   const held = families?.held;
@@ -511,6 +531,8 @@ export type QuickSearchSection = {
   row(index: number): QuickModel;
   /** The row at `index` when made already, else undefined (nothing is made). */
   made(index: number): QuickModel | undefined;
+  /** Optional: the indices of the rows made so far, in order. */
+  madeIndices?(): readonly number[];
   /** Whether the row at `index` reads the same as another of its rows (`twinRows`), told without making
    * rows. */
   twin(index: number): boolean;
@@ -562,6 +584,8 @@ export type QuickSearchListGroup = {
   row(index: number): QuickModel;
   /** The row at `index` when made already, else undefined (nothing is made). */
   made(index: number): QuickModel | undefined;
+  /** Optional: the indices of the rows made so far, in order. */
+  madeIndices?(): readonly number[];
   /** Whether the row at `index` reads the same as another row of the group (`twinRows`). */
   twin(index: number): boolean;
 };
@@ -623,6 +647,7 @@ export function searchSectionGroups(
           rows: () => only.rows(),
           row: (index) => only.row(index),
           made: (index) => only.made(index),
+          ...(only.madeIndices ? { madeIndices: only.madeIndices } : {}),
           twin: (index) => only.twin(index),
         };
         return { group, rank: only.rank ?? 0 };
@@ -647,6 +672,8 @@ export function searchSectionGroups(
         families: new Set(holders.map((section) => section.family)),
         size: holder.size,
         made: (index) => made?.[index],
+        // Its rows are made all at once, on the first read.
+        madeIndices: () => (made ? Array.from({ length: made.length }, (_, index) => index) : []),
         row: (index) => group.rows()[index]!,
         twin: (index) => (twins ??= twinRows([{ id, name, rows: [...group.rows()] }])).has(group.rows()[index]!),
         rows() {
@@ -696,6 +723,8 @@ export type ModelList = {
   key(index: number): string;
   /** The entry's key when its rows were made, else undefined: nothing is made. */
   known(index: number): string | undefined;
+  /** Every entry `known` gives a key for, in order (ListWindow `knownIndices`). */
+  knownIndices(): readonly number[];
   row(row: number): QuickModel | undefined;
   entryOfRow(row: number): number;
   /** The first row `test` passes; with `family`, only groups that list that route are read. */
@@ -706,9 +735,16 @@ export type ModelList = {
 
 const rowKey = (model: QuickModel) => `${model.family}\u0000${model.id}`;
 
+/// A models-column entry's height before it is drawn and measured (px), by kind (ListWindow `estimate`). The
+/// list's first heading is its own kind (quickModelColumns.css `.acpmux-cols-group:first-child` pads it
+/// less): counted as the first heading measured, each later heading was taller than counted and drew the
+/// list again on the key that showed it (cmux#74194).
+export const MODEL_LIST_ESTIMATES = { firstHeading: 23, heading: 27, row: 28 } as const;
+
 /// A tab's rows, made already.
 export function plainModelList(rows: readonly QuickModel[]): ModelList {
   let twins: Set<QuickModel> | undefined;
+  let all: number[] | undefined;
   return {
     count: rows.length,
     rowCount: rows.length,
@@ -716,6 +752,7 @@ export function plainModelList(rows: readonly QuickModel[]): ModelList {
     entry: (index) => ({ model: rows[index]!, row: index }),
     key: (index) => rowKey(rows[index]!),
     known: (index) => rowKey(rows[index]!),
+    knownIndices: () => (all ??= Array.from({ length: rows.length }, (_, index) => index)),
     row: (row) => rows[row],
     entryOfRow: (row) => row,
     findRow: (test) => rows.findIndex(test),
@@ -777,6 +814,19 @@ export function searchModelList(groups: readonly QuickSearchListGroup[]): ModelL
       if (headingAt[at] === index) return headingKey(groups[at]!);
       const model = groups[at]!.made(index - headingAt[at]! - 1);
       return model && rowKey(model);
+    },
+    knownIndices() {
+      // Each heading, and each group's rows made so far (a group without `madeIndices` is read row by row).
+      const out: number[] = [];
+      for (let at = 0; at < groups.length; at++) {
+        const group = groups[at]!;
+        const heading = headingAt[at]!;
+        out.push(heading);
+        const made = group.madeIndices?.();
+        if (made) for (const index of made) out.push(heading + 1 + index);
+        else for (let index = 0; index < group.size; index++) if (group.made(index)) out.push(heading + 1 + index);
+      }
+      return out;
     },
     row(row) {
       if (row < 0 || row >= rowCount) return undefined;

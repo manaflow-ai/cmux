@@ -52,7 +52,18 @@ export function effortWords(models: Iterable<{ efforts?: string[] }>): Set<strin
   return words;
 }
 
+/// The last query parsed, by its text and efforts: a key parses its text in several places (the menu's
+/// search, its sections, the list), and the same text gives the same words (read, never changed).
+let lastParsed: { query: string; efforts: ReadonlySet<string>; parsed: ParsedQuery } | undefined;
+
 export function parseQuery(query: string, efforts: ReadonlySet<string>): ParsedQuery {
+  if (lastParsed?.query === query && lastParsed.efforts === efforts) return lastParsed.parsed;
+  const parsed = parseQueryNow(query, efforts);
+  lastParsed = { query, efforts, parsed };
+  return parsed;
+}
+
+function parseQueryNow(query: string, efforts: ReadonlySet<string>): ParsedQuery {
   const parsed: ParsedQuery = { words: [] };
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const typing = typingWords(query, words, efforts);

@@ -1,9 +1,9 @@
 // The compact model menu's search over a catalog of any size (a router's thousands of models): the
 // matches of a query (ModelSearchIndex), one section per harness, a model several providers serve
 // grouped into one row. Moved out of ModelPicker.tsx so its cost per key is tested on its own.
-import { matchStrength, newestFirst, readName } from "./modelRank";
+import { matchStrength, newestFirst, newestFirstRanked, rankTable, readName, type RankTable } from "./modelRank";
 import { fitsQuery, modelEffort, settledWords, type ParsedQuery } from "./modelQuery";
-import { groupName, groupVariants, variantClass } from "./modelVariants";
+import { groupName, groupVariants, providerOf } from "./modelVariants";
 import type { SearchRow } from "./modelSearch";
 import type { HarnessChoice } from "./modelPickerModel";
 import type { QuickModel, QuickSearchSection } from "./quickModelMenuModel";
@@ -91,12 +91,21 @@ export function groupedChoices(models: readonly ModelChoice[], running: string |
 /// numbered, so a key counts each class's matches in a typed array (cmux#74194: a Map of string keys and
 /// an array per class, made again on each key, took 2 ms of a key over 10,000 router models).
 export type ChoiceClasses = {
-  /** Each model's class number. */
-  classOf: ReadonlyMap<ModelChoice, number>;
+  /** The list the classes were read from, in its order. */
+  models: readonly ModelChoice[];
+  /** Each model's class number, by its place in `models`: a search row knows its model's place
+   * (SearchRow `at`), so a key reads its matches' classes by place, not by looking each match up
+   * (cmux#74194: a Map lookup for each of 10,000 matches on a key, and a Map entry kept per model). */
+  classAt: Int32Array;
   /** Each class's size, by number. */
   sizes: Int32Array;
   /** Each model's group within its whole class. */
   wholeGroup: ReadonlyMap<ModelChoice, ModelChoice>;
+  /** The same by place in `models`, with each group's number (one a group, below `groupTotal`): a key lists
+   * the groups of its matches by place, marking each group's number, with no lookup or set per match. */
+  groupAt: readonly ModelChoice[];
+  groupNumberAt: Int32Array;
+  groupTotal: number;
   /** How many groups each class makes, by number. */
   groupCounts: Int32Array;
   /** No two of the harness's models share an id, so no two of its groups do (searchSectionGroups). */
@@ -104,6 +113,10 @@ export type ChoiceClasses = {
   /** The names two or more of the harness's models give a group (modelVariants.ts `groupName`): only a row
    * of one of these can read as another row (a twin), so a drawn row of any other name reads no other. */
   sharedNames: ReadonlySet<string>;
+  /** The groups' names by number as one rank table (modelRank.ts `rankTable`), read as the menu opens: a key
+   * orders a harness's matches from it (cmux#74194: made on the key that first ordered them, half a
+   * millisecond of it). */
+  ranks: RankTable;
 };
 
 export function choiceClasses(
@@ -111,18 +124,24 @@ export function choiceClasses(
   running: string | undefined,
   grouped?: GroupedChoices,
 ): ChoiceClasses {
-  const numbers = new Map<string, number>();
-  const classOf = new Map<ModelChoice, number>();
+  // Numbered by class (variantClass): a provider's row by its model key, a bare id by itself, each kind in
+  // its own map so no class key string is made per model (cmux#74194).
+  const byKey = new Map<string, number>();
+  const byId = new Map<string, number>();
+  const classAt = new Int32Array(models.length);
   const counts: number[] = [];
-  for (const model of models) {
-    const key = variantClass(model);
-    let at = numbers.get(key);
+  for (let place = 0; place < models.length; place++) {
+    const model = models[place]!;
+    const { provider, key } = providerOf(model);
+    const numbers = provider ? byKey : byId;
+    const name = provider ? key : model.id;
+    let at = numbers.get(name);
     if (at === undefined) {
       at = counts.length;
-      numbers.set(key, at);
+      numbers.set(name, at);
       counts.push(0);
     }
-    classOf.set(model, at);
+    classAt[place] = at;
     counts[at]! += 1;
   }
   const sizes = Int32Array.from(counts);
@@ -134,22 +153,32 @@ export function choiceClasses(
     if (named.has(name)) sharedNames.add(name);
     else named.add(name);
   }
+  const uniqueIds = new Set(models.map((model) => model.id)).size === models.length;
   if (grouped) {
     // The list's own groups: each is one class's, counted once, in the class of its first model.
-    const counted = new Set<ModelChoice>();
-    for (const model of models) {
-      const group = grouped.groupOf.get(model);
-      if (!group || counted.has(group)) continue;
-      counted.add(group);
-      groupCounts[classOf.get(model)!]! += 1;
+    const { groupAt, groupNumberAt, groupTotal } = groupsByPlace(models, grouped.groupOf, (place, group) => {
+      groupCounts[classAt[place]!]! += 1;
       readName(group.name);
-    }
-    const uniqueIds = new Set(models.map((model) => model.id)).size === models.length;
-    return { classOf, sizes, wholeGroup: grouped.groupOf, groupCounts, uniqueIds, sharedNames };
+    });
+    const wholeGroup = grouped.groupOf;
+    const ranks = groupRanks(models, groupAt, groupNumberAt, groupTotal);
+    return {
+      models,
+      classAt,
+      sizes,
+      wholeGroup,
+      groupAt,
+      groupNumberAt,
+      groupTotal,
+      groupCounts,
+      uniqueIds,
+      sharedNames,
+      ranks,
+    };
   }
   // Each class grouped on its own: its members in the list's order.
   const members = counts.map((): ModelChoice[] => []);
-  for (const model of models) members[classOf.get(model)!]!.push(model);
+  for (let place = 0; place < models.length; place++) members[classAt[place]!]!.push(models[place]!);
   const wholeGroup = new Map<ModelChoice, ModelChoice>();
   members.forEach((list, at) => {
     const groupOf = groupsOf(list, running);
@@ -159,25 +188,112 @@ export function choiceClasses(
     // Their names' rank keys, read now (menu open), not on the key that first orders them.
     for (const group of groups) readName(group.name);
   });
-  const uniqueIds = new Set(models.map((model) => model.id)).size === models.length;
-  return { classOf, sizes, wholeGroup, groupCounts, uniqueIds, sharedNames };
+  const { groupAt, groupNumberAt, groupTotal } = groupsByPlace(models, wholeGroup);
+  const ranks = groupRanks(models, groupAt, groupNumberAt, groupTotal);
+  return {
+    models,
+    classAt,
+    sizes,
+    wholeGroup,
+    groupAt,
+    groupNumberAt,
+    groupTotal,
+    groupCounts,
+    uniqueIds,
+    sharedNames,
+    ranks,
+  };
+}
+
+/// The groups' names by number, as one rank table.
+function groupRanks(
+  models: readonly ModelChoice[],
+  groupAt: readonly ModelChoice[],
+  groupNumberAt: Int32Array,
+  groupTotal: number,
+): RankTable {
+  const names = new Array<string>(groupTotal);
+  for (let place = 0; place < models.length; place++) {
+    const number = groupNumberAt[place]!;
+    if (names[number] === undefined) names[number] = choiceName(groupAt[place]!);
+  }
+  return rankTable(names);
+}
+
+/// Each place's group (`groupOf` of the model there, else the model) and the group's number, numbered as
+/// first met; `first` sees each group once, at its first place.
+function groupsByPlace(
+  models: readonly ModelChoice[],
+  groupOf: ReadonlyMap<ModelChoice, ModelChoice>,
+  first?: (place: number, group: ModelChoice) => void,
+): { groupAt: ModelChoice[]; groupNumberAt: Int32Array; groupTotal: number } {
+  const groupAt = new Array<ModelChoice>(models.length);
+  const groupNumberAt = new Int32Array(models.length);
+  const numbers = new Map<ModelChoice, number>();
+  for (let place = 0; place < models.length; place++) {
+    const listed = groupOf.get(models[place]!);
+    const group = listed ?? models[place]!;
+    let number = numbers.get(group);
+    if (number === undefined) {
+      numbers.set(group, (number = numbers.size));
+      if (listed) first?.(place, listed);
+    }
+    groupAt[place] = group;
+    groupNumberAt[place] = number;
+  }
+  return { groupAt, groupNumberAt, groupTotal: numbers.size };
+}
+
+/// A model's whole-class group's number by the model, for a match whose place is not the classes' list's.
+const groupNumberByModel = new WeakMap<ChoiceClasses, Map<ModelChoice, number>>();
+function groupNumberOf(known: ChoiceClasses, model: ModelChoice): number {
+  let byModel = groupNumberByModel.get(known);
+  if (!byModel) {
+    byModel = new Map();
+    for (let place = 0; place < known.models.length; place++)
+      byModel.set(known.models[place]!, known.groupNumberAt[place]!);
+    groupNumberByModel.set(known, byModel);
+  }
+  return byModel.get(model)!;
+}
+
+/// Each model's class by the model, for matches whose places are not the classes' list's (a caller that
+/// lists the harness's models in another array): made once per classes, only then.
+const classByModel = new WeakMap<ChoiceClasses, Map<ModelChoice, number>>();
+function classOfModel(known: ChoiceClasses, model: ModelChoice): number {
+  let byModel = classByModel.get(known);
+  if (!byModel) {
+    byModel = new Map();
+    for (let place = 0; place < known.models.length; place++) byModel.set(known.models[place]!, known.classAt[place]!);
+    classByModel.set(known, byModel);
+  }
+  return byModel.get(model) ?? -1;
 }
 
 /// One harness's matches as its groups: how many (`size`) on each key, and which, each once in the place
 /// of its first match, only when the menu reads the harness's rows (cmux#74194: listing every match's
 /// group took 1 ms of a key over 10,000 router models, for harnesses the menu never drew).
-type MatchGroups = { size: number; list(): readonly ModelChoice[] };
+type MatchGroups = {
+  size: number;
+  list(): readonly ModelChoice[];
+  /** Each listed group's number in the classes (`groupNumberAt`), when every one is a whole class's. */
+  numbers(): Int32Array | undefined;
+};
 
 /// A class all of whose models matched reads its groups made once; the classes some matched are grouped
 /// from those, in one pass as before (a class's groups are its own, variantClass). Without the classes, or
 /// when two models share an id, the groups are listed at once, each once across harnesses (`seen`).
 function matchGroups(
-  matches: readonly ModelChoice[],
+  run: MatchRun,
   known: ChoiceClasses | undefined,
   running: string | undefined,
   seen: Set<ModelChoice>,
 ): MatchGroups {
+  const { rows, start, end } = run;
+  const count = end - start;
   if (!known?.uniqueIds) {
+    const matches = new Array<ModelChoice>(count);
+    for (let at = 0; at < count; at++) matches[at] = rows[start + at]!.model;
     const listed: ModelChoice[] = [];
     const grouped = groupsOf(matches, running);
     for (const match of matches) {
@@ -186,47 +302,90 @@ function matchGroups(
       seen.add(group);
       listed.push(group);
     }
-    return { size: listed.length, list: () => listed };
+    return { size: listed.length, list: () => listed, numbers: () => undefined };
   }
   // Each match's class, how many of each class matched, and the classes in the order first matched.
-  const classes = new Int32Array(matches.length);
+  const classes = new Int32Array(count);
   const hits = new Int32Array(known.sizes.length);
   const touched: number[] = [];
-  matches.forEach((match, at) => {
-    const number = known.classOf.get(match) ?? -1;
+  const { models, classAt, sizes } = known;
+  // Whether every match's class matched whole: a match of no class (-1) is grouped with the partial ones.
+  let wholeOnly = true;
+  for (let at = 0; at < count; at++) {
+    const { model: match, at: place } = rows[start + at]!;
+    const number = models[place] === match ? classAt[place]! : classOfModel(known, match);
     classes[at] = number;
-    if (number < 0) return;
+    if (number < 0) {
+      wholeOnly = false;
+      continue;
+    }
     if (hits[number] === 0) touched.push(number);
     hits[number]! += 1;
-  });
-  const whole = (at: number) => classes[at]! >= 0 && hits[classes[at]!] === known.sizes[classes[at]!];
+  }
   let size = 0;
-  for (const number of touched) if (hits[number] === known.sizes[number]) size += known.groupCounts[number]!;
+  for (const number of touched)
+    if (hits[number] === sizes[number]) size += known.groupCounts[number]!;
+    else wholeOnly = false;
+  // The matches of classes some matched (none matched whole), marked in `classes` as -1: read only when a
+  // class matched in part (a router's classes are one model each, so its matches hold them whole).
   let partial: ModelChoice[] | undefined;
-  matches.forEach((match, at) => {
-    if (!whole(at)) (partial ??= []).push(match);
-  });
+  for (let at = 0; !wholeOnly && at < count; at++) {
+    const number = classes[at]!;
+    if (number >= 0 && hits[number] === sizes[number]) continue;
+    classes[at] = -1;
+    (partial ??= []).push(rows[start + at]!.model);
+  }
   // The classes some matched, grouped now: their groups are counted on each key. Fresh objects, as the
   // whole classes' are this harness's own: no other harness lists them.
   const partialGroups = partial ? groupsOf(partial, running) : undefined;
   if (partialGroups) size += new Set(partialGroups.values()).size;
   let listed: ModelChoice[] | undefined;
+  // Each listed group's number, when every one is a whole class's.
+  let numbers: Int32Array | undefined;
+  // Whether the groups are listed in their numbers' order (the classes' list's), as a rank table breaks ties.
+  let increasing = true;
   return {
     size,
+    numbers() {
+      this.list();
+      return partial || !increasing ? undefined : numbers;
+    },
     list() {
       if (listed) return listed;
-      const own = new Set<ModelChoice>();
-      listed = [];
-      matches.forEach((match, at) => {
-        const group = whole(at) ? known.wholeGroup.get(match)! : partialGroups!.get(match)!;
-        if (own.has(group)) return;
-        own.add(group);
-        listed!.push(group);
-      });
-      return listed;
+      if (!partial) numbers = new Int32Array(Math.min(count, known.groupTotal));
+      // A whole class's group by its match's place, marked by its number; a partial class's (fresh) groups
+      // in a set of their own.
+      const own = new Uint8Array(known.groupTotal);
+      const partialOwn = new Set<ModelChoice>();
+      const out: ModelChoice[] = [];
+      for (let at = 0; at < count; at++) {
+        const { model: match, at: place } = rows[start + at]!;
+        if (classes[at] === -1) {
+          const group = partialGroups!.get(match)!;
+          if (partialOwn.has(group)) continue;
+          partialOwn.add(group);
+          out.push(group);
+          continue;
+        }
+        const byPlace = models[place] === match;
+        const number = byPlace ? known.groupNumberAt[place]! : groupNumberOf(known, match);
+        if (own[number] === 1) continue;
+        own[number] = 1;
+        if (numbers) {
+          if (out.length > 0 && numbers[out.length - 1]! > number) increasing = false;
+          numbers[out.length] = number;
+        }
+        out.push(byPlace ? known.groupAt[place]! : known.wholeGroup.get(match)!);
+      }
+      return (listed = out);
     },
   };
 }
+
+/// One harness's matches: `rows[start..end)`, the search's own rows where the harness's are together (as a
+/// catalog's are), else a list of its own. A key reads them in place: no array of matches and of places
+/// made per harness (cmux#74194: 10,000 of each on a key over ten times Lawrence's router lists).
+type MatchRun = { rows: readonly { model: ModelChoice; at: number }[]; start: number; end: number };
 
 /// A search row by what it reads, its group and how it matched: a row another key listed the same way
 /// is the same object, so a key builds rows only for the matches it lists anew.
@@ -264,17 +423,28 @@ export function quickSearchSections(
   const { harness, model: running, harnessFixed, fastText, signInNoteFor, needsSetup } = reads;
   // Each harness's matches: they come in catalog order, a harness's together, so a match of the same
   // harness as the last one needs no lookup.
-  const byEntry = new Map<HarnessChoice, ModelChoice[]>();
+  // Each match's place in its harness's list too (SearchRow `at`): its class is read by place.
+  const byEntry = new Map<HarnessChoice, MatchRun>();
   let lastEntry: HarnessChoice | undefined;
-  let lastMatches: ModelChoice[] = [];
-  for (const { model, entry } of found) {
-    if (entry !== lastEntry) {
-      lastEntry = entry;
-      const matches = byEntry.get(entry);
-      if (matches) lastMatches = matches;
-      else byEntry.set(entry, (lastMatches = []));
+  let last: MatchRun | undefined;
+  for (let at = 0; at < found.length; at++) {
+    const row = found[at]!;
+    if (row.entry !== lastEntry) {
+      lastEntry = row.entry;
+      last = byEntry.get(row.entry);
+      if (!last) {
+        byEntry.set(row.entry, (last = { rows: found, start: at, end: at + 1 }));
+        continue;
+      }
+      // A harness met again: its matches become a list of their own.
+      if (last.rows === found) last = { rows: found.slice(last.start, last.end), start: 0, end: last.end - last.start };
+      byEntry.set(row.entry, last);
     }
-    lastMatches.push(model);
+    if (last!.rows === found) last!.end = at + 1;
+    else {
+      (last!.rows as { model: ModelChoice; at: number }[]).push(row);
+      last!.end += 1;
+    }
   }
   let kept = quickRowKept.get(reads);
   if (!kept) quickRowKept.set(reads, (kept = new WeakMap()));
@@ -310,9 +480,9 @@ export function quickSearchSections(
   };
   const seen = new Set<ModelChoice>();
   const sections: QuickSearchSection[] = [];
-  for (const [entry, matches] of byEntry) {
+  for (const [entry, run] of byEntry) {
     const known = reads.classes?.get(entry);
-    const groups = matchGroups(matches, known, entry.ids.includes(harness ?? "") ? running : undefined, seen);
+    const groups = matchGroups(run, known, entry.ids.includes(harness ?? "") ? running : undefined, seen);
     if (groups.size === 0) continue;
     const setup = signInNoteFor(entry);
     // Harnesses set up here first, then those a pick signs in first.
@@ -321,10 +491,29 @@ export function quickSearchSections(
     // first), ordered on the first read; a row is made only when read (cmux#74194: making and ordering
     // the rows of a router's 4,000 matches took 3 ms of a key that draws a dozen).
     let ordered: readonly ModelChoice[] | undefined;
-    const order = () =>
-      (ordered ??= newestFirst(groups.list(), choiceName, (model) => matchStrength(model.name, words)));
+    // A harness whose matches are all whole groups orders them from its classes' rank table: a few passes
+    // over arrays (cmux#74194: each key read the version key, strength and line of a router's 4,000
+    // matches from maps).
+    const order = () => {
+      if (ordered) return ordered;
+      const list = groups.list();
+      const numbers = known && groups.numbers();
+      return (ordered =
+        known && numbers
+          ? newestFirstRanked(list, numbers, known.ranks, words)
+          : newestFirst(list, choiceName, (model) => matchStrength(model.name, words)));
+    };
     const made: (QuickModel | undefined)[] = [];
-    const row = (index: number) => (made[index] ??= searchRow(entry, order()[index]!, setup, rank));
+    // The rows made, by index: a window reads where they are without asking each of thousands (ListWindow).
+    const madeAt: number[] = [];
+    let madeSorted = true;
+    const row = (index: number) => {
+      const listed = made[index];
+      if (listed) return listed;
+      if (madeAt.length > 0 && madeAt[madeAt.length - 1]! > index) madeSorted = false;
+      madeAt.push(index);
+      return (made[index] = searchRow(entry, order()[index]!, setup, rank));
+    };
     let all: readonly QuickModel[] | undefined;
     // Rows that read the same (twinRows: name, harness and hint), told from the models: the harness is
     // the section's, and the hint is read without making the row. Only models that share a name can,
@@ -371,6 +560,13 @@ export function quickSearchSections(
       rows: () => (all ??= order().map((_, index) => row(index))),
       row,
       made: (index) => made[index],
+      madeIndices: () => {
+        if (!madeSorted) {
+          madeAt.sort((a, b) => a - b);
+          madeSorted = true;
+        }
+        return madeAt;
+      },
       twin: (index) => {
         const model = order()[index]!;
         return (!shared || shared.has(model.name)) && twinsOf().has(model);
@@ -396,25 +592,17 @@ export function quickSearchRows(
 
 /// A model as a row of compact-menu tab `family`, with its providers' rows if several.
 export function quickRow(family: string, model: ModelChoice): QuickModel {
-  return {
-    id: model.id,
-    name: model.name,
-    family,
-    ...((model.efforts?.length ?? 0) > 0 || (model.effortsDeclared !== false && model.efforts !== undefined)
-      ? { efforts: model.efforts }
-      : {}),
-    ...(model.unavailable || model.defaultChoice ? { disabled: true } : {}),
-    ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
-    ...(model.fast ? { canFast: true } : {}),
-    ...(model.tag ? { tag: model.tag } : {}),
-    ...(model.provider ? { provider: model.provider } : {}),
-    ...(model.offers
-      ? {
-          offers: model.offers.map((offer) => ({
-            ...quickRow(family, offer),
-            provider: offer.provider,
-          })),
-        }
-      : {}),
-  };
+  // Each field set only when it holds, in this order (cmux#74194: an empty object made for each field
+  // a row lacks was most of what the menu's open made for a router's thousands of rows).
+  const row: QuickModel = { id: model.id, name: model.name, family };
+  if ((model.efforts?.length ?? 0) > 0 || (model.effortsDeclared !== false && model.efforts !== undefined))
+    row.efforts = model.efforts;
+  if (model.unavailable || model.defaultChoice) row.disabled = true;
+  if (model.defaultEffort) row.defaultEffort = model.defaultEffort;
+  if (model.fast) row.canFast = true;
+  if (model.tag) row.tag = model.tag;
+  if (model.provider) row.provider = model.provider;
+  if (model.offers)
+    row.offers = model.offers.map((offer) => ({ ...quickRow(family, offer), provider: offer.provider }));
+  return row;
 }

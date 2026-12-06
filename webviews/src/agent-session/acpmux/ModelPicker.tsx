@@ -28,7 +28,7 @@ import { WaitSpinner } from "./conversation/WaitSpinner";
 import { FORK_ICON } from "./icons/forkIcon";
 import { Icon } from "./icons/Icon";
 import { usePromptFocus } from "./promptFocus";
-import { currentLanguage, translate, usePaneLanguage, useT } from "./i18n";
+import { currentLanguage, translate, usePaneLanguage, useT, type Translate } from "./i18n";
 import { BoltIcon } from "./BoltIcon";
 import { setModelChipIcon, useModelChipIcon } from "./modelChipIcon";
 import { useModelPickerStyle } from "./chatDisplay";
@@ -120,36 +120,38 @@ function sectionsFor(
   const cached = choiceCache.get(entry);
   if (cached?.lang === lang) return cached.sections;
   const seen = new Set<string>();
-  const choices = entry.models.flatMap((model): ModelChoice[] => {
+  const choices: ModelChoice[] = [];
+  const named: Translate = (key, vars) => translate(key, vars, lang);
+  for (const model of entry.models) {
     const defaultChoice = entry.family === "prime" && isDefaultChoice(model);
-    if (isDefaultChoice(model) && !defaultChoice) return [];
-    if (seen.has(model.id)) return [];
+    if (isDefaultChoice(model) && !defaultChoice) continue;
+    if (seen.has(model.id)) continue;
     seen.add(model.id);
     const rawName = readableShortName(model.shortName) || model.name || model.id;
     const name = defaultChoice
       ? translate("picker.default", {}, lang)
       : rawName === model.id
-        ? modelIdName(model.id, (key, vars) => translate(key, vars, lang))
+        ? modelIdName(model.id, named)
         : rawName;
-    return [
-      {
-        id: model.id,
-        name,
-        ...(defaultChoice ? { defaultChoice: true } : {}),
-        ...(model.family ? { family: model.family } : {}),
-        ...(model.unavailable ? { unavailable: model.unavailable, codexUpdateVersion: model.codexUpdateVersion } : {}),
-        // Catalog normalization turns omitted capabilities into [] marked false; direct entries without
-        // provenance keep their explicit empty declaration.
-        ...((model.efforts?.length ?? 0) > 0 || (model.effortsDeclared !== false && model.efforts !== undefined)
-          ? { efforts: model.efforts }
-          : {}),
-        ...(model.effortsDeclared !== undefined ? { effortsDeclared: model.effortsDeclared } : {}),
-        ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
-        ...(model.fast !== undefined ? { fast: model.fast } : {}),
-        ...(model.release ? { release: model.release } : {}),
-      },
-    ];
-  });
+    // Each field set only when it holds, in this order: no empty object made for each one a model
+    // lacks (cmux#74194: a router's thousands of models).
+    const choice: ModelChoice = { id: model.id, name };
+    if (defaultChoice) choice.defaultChoice = true;
+    if (model.family) choice.family = model.family;
+    if (model.unavailable) {
+      choice.unavailable = model.unavailable;
+      choice.codexUpdateVersion = model.codexUpdateVersion;
+    }
+    // Catalog normalization turns omitted capabilities into [] marked false; direct entries without
+    // provenance keep their explicit empty declaration.
+    if ((model.efforts?.length ?? 0) > 0 || (model.effortsDeclared !== false && model.efforts !== undefined))
+      choice.efforts = model.efforts;
+    if (model.effortsDeclared !== undefined) choice.effortsDeclared = model.effortsDeclared;
+    if (model.defaultEffort) choice.defaultEffort = model.defaultEffort;
+    if (model.fast !== undefined) choice.fast = model.fast;
+    if (model.release) choice.release = model.release;
+    choices.push(choice);
+  }
   const curated = curatedSections(modelSections(choices, entry.name), entry.top);
   // Each line's bigger version first, in the place the list gave the line (modelRank.ts).
   const { shown: latest, more: older } = newestFirstInPlaces(curated.latest, curated.older, choiceName, {

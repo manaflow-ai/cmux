@@ -11,9 +11,20 @@ type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 const DEFAULT_ID = "default";
 const DEFAULT_NAME = /^default\b/i;
 
-/// Whether a model or effort choice is the agent's own default.
+/// Whether a model or effort choice is the agent's own default. Read for each of a router's thousands of
+/// models as the menu opens: an id of another length is never "default", so it is lowercased only at that
+/// length (cmux#74194: a lowercased copy of every id the menu read).
 export function isDefaultChoice(choice: { id: string; name?: string }): boolean {
-  return choice.id.toLowerCase() === DEFAULT_ID || DEFAULT_NAME.test(choice.name ?? "");
+  return (
+    (choice.id.length === DEFAULT_ID.length && choice.id.toLowerCase() === DEFAULT_ID) ||
+    isDefaultName(choice.name ?? "")
+  );
+}
+
+/// Whether a name alone names the agent's default (`isDefaultChoice` of a choice with no id). Read for each
+/// row a key orders: a name whose first letter is no "d" runs no pattern (only "d" and "D" fold to it).
+export function isDefaultName(name: string): boolean {
+  return (name.charCodeAt(0) | 32) === 100 && DEFAULT_NAME.test(name);
 }
 
 /// A readable name for a Claude model id the catalog does not list: "claude-opus-5-5" is

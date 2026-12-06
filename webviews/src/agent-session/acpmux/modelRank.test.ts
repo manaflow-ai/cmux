@@ -9,8 +9,11 @@ import { isDefaultChoice } from "./defaultChoice";
 import {
   compareVersions,
   matchStrength,
+  nameForms,
   newestFirst,
   newestFirstInPlaces,
+  newestFirstRanked,
+  rankTable,
   versionKey,
   type VersionKey,
 } from "./modelRank";
@@ -118,6 +121,8 @@ const names = [
   "DeepSeek V3",
   "GPT-6.1 Sol 2026-01-14",
   "GPT-6.1 Sol 2025-11",
+  "Claude Fable 5 · ",
+  "Claude Fable 5.2 ·  · 1M",
 ];
 
 describe("newestFirst", () => {
@@ -136,6 +141,64 @@ describe("newestFirst", () => {
       const scaled = (row: { name: string }) => strength(row) - 0.5;
       expect(newestFirst(subset, nameOf, scaled), query).toEqual(reference(subset, nameOf, scaled));
     }
+  });
+
+  // A search orders a harness's matches from its rank table (cmux#74194): the order is the reference's for
+  // any rows of the table in its order, alias names that join a numbered line only when one is listed too.
+  test("orders rows read from a rank table as before", () => {
+    const listed = [
+      ...names,
+      "Default (recommended)",
+      "Mistral Large Latest",
+      "Mistral Large 2",
+      "Claude Fable Preview",
+      "Claude Fable Preview Beta",
+      "Opus 5.0",
+      "Opus 5",
+      "Opus Latest",
+      "Fable Experimental",
+    ];
+    const table = rankTable(listed);
+    const rows = listed.map((name, index) => ({ name, index }));
+    const nameOf = (row: { name: string }) => row.name;
+    for (const query of [
+      "",
+      "o",
+      "op",
+      "opus",
+      "gpt 5",
+      "fable",
+      "claude",
+      "latest",
+      "large",
+      "pi",
+      "copy1",
+      "default",
+    ]) {
+      const words = query === "" ? [] : query.split(" ");
+      const strength = (row: { name: string }) => matchStrength(row.name, words);
+      for (const keep of [
+        () => true,
+        (row: { index: number }) => row.index % 3 !== 1,
+        (row: { index: number }) => row.index % 5 === 0,
+      ]) {
+        const subset = rows.filter((row) => (words.length === 0 || strength(row) < 3) && keep(row));
+        const ids = Int32Array.from(subset, (row) => row.index);
+        expect(newestFirstRanked(subset, ids, table, words), query).toEqual(reference(subset, nameOf, strength));
+      }
+    }
+    // Without its numbered line listed, an alias name stays in its own.
+    const alias = rows.filter((row) =>
+      /^(Claude Fable Latest|Claude Fable Preview|Mistral Large Latest)$/u.test(row.name),
+    );
+    expect(
+      newestFirstRanked(
+        alias,
+        Int32Array.from(alias, (row) => row.index),
+        table,
+        ["l"],
+      ),
+    ).toEqual(reference(alias, nameOf, (row) => matchStrength(row.name, ["l"])));
   });
 
   test("gives the same array back when nothing moves", () => {
@@ -186,5 +249,50 @@ describe("newestFirstInPlaces", () => {
     expect(shown.length).toBeGreaterThan(300);
     expect(reads).toBeLessThanOrEqual(8 * total);
     expect(checks).toBeLessThanOrEqual(4 * total);
+  });
+});
+
+describe("versionKey", () => {
+  // A name's key as it was read before cmux#74194 (its line read in place, no key string made to share it).
+  const DATE = /(?<!\d)((?:19|20)\d{2})[-./]?(0[1-9]|1[0-2])(?:[-./]?(0[1-9]|[12]\d|3[01]))?(?!\d)/u;
+  const VERSION = /\d+(?:\.\d+)*(?![\p{L}\d])/u;
+  const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const referenceKey = (name: string) => {
+    const head = name.split(" · ")[0] ?? name;
+    const dated = DATE.exec(head);
+    const date = dated ? Number(dated[1]) * 10_000 + Number(dated[2]) * 100 + Number(dated[3] ?? 0) : 0;
+    const undated = dated ? head.slice(0, dated.index) + " " + head.slice(dated.index + dated[0].length) : head;
+    const found = VERSION.exec(undated);
+    const line = words(undated)
+      .map((word) => (/\d/u.test(word) ? (/^\p{L}+(?=\d)/u.exec(word)?.[0] ?? "") : word))
+      .filter(Boolean)
+      .join(" ");
+    const version = found?.[0] ?? "";
+    return { line, version: version ? version.split(".").map(Number) : [], date };
+  };
+  const odd = [
+    "Qwen3 Coder 480B A35B",
+    "DeepSeek R1 0528",
+    "DeepSeek V3.1 Terminus",
+    "Ünïcode Modell 5.1",
+    "ＧＰＴ５ Ｍｉｎｉ",
+    "𝐀𝐁 2 𝟐",
+    "Claude Fable Latest",
+    "gpt-4o-2024-08-06",
+    "o3 · high",
+    "Model 1234567890123456789",
+    "70B",
+    "  spaced   out  9.9  ",
+    "",
+  ];
+  test("reads each name's line, version and date as it did, and its words", () => {
+    for (const name of [...names, ...odd]) {
+      const key = versionKey(name);
+      expect({ line: key.line, version: [...key.version], date: key.date }, name).toEqual(referenceKey(name));
+      const forms = nameForms(name) as { text: string; flatName: string; wordLengths: readonly number[] };
+      expect(forms.text, name).toBe(name.toLowerCase());
+      expect(forms.flatName, name).toBe(words(name).join(""));
+      expect([...forms.wordLengths], name).toEqual(words(name).map((word) => word.length));
+    }
   });
 });

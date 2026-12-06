@@ -13,6 +13,7 @@
 //   itself, counted the same on every runner: "o" mounting every match (977 rows) instead of the rows
 //   in view (the second test).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { MODEL_LIST_ESTIMATES } from "../src/agent-session/acpmux/quickModelMenuModel";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import type { VisibleListsServer } from "./support/visibleLists";
 
@@ -154,6 +155,76 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
       `model-menu heap: x1 ${(one / 1e6).toFixed(2)} MB, x10 ${(ten / 1e6).toFixed(2)} MB, ${perModel} bytes for each of ${added} models added`,
     );
     expect(perModel, "JS heap bytes per router model").toBeLessThanOrEqual(MODEL_BYTES_MAX);
+  });
+
+  // A heading not drawn yet is counted at its kind's estimate (quickModelMenuModel MODEL_LIST_ESTIMATES), and
+  // one drawn at another height is measured and the list drawn again. Every
+  // heading was counted as the first one measured, 23 px: the list's first child, padded less. Each later
+  // heading, 27 px, drew the list again on the key that showed it, "p" after "o" among them (cmux#74194).
+  test("the headings of a search are drawn at the heights they were counted at", async () => {
+    const open = await server!.open("model-menu", 1);
+    try {
+      await open.page.focus(".acpmux-cols input");
+      for (const key of ["o", "p"]) {
+        await open.page.keyboard.press(key);
+        await open.page.evaluate(
+          () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+        );
+      }
+      const headings = await open.page.evaluate(() =>
+        [...document.querySelectorAll('.acpmux-cols-list[role="listbox"] > .acpmux-cols-group')].map((element) => ({
+          first: element.previousElementSibling === null,
+          height: element.getBoundingClientRect().height,
+        })),
+      );
+      console.log(
+        `model-menu "op": headings ${headings.map(({ first, height }) => `${first ? "first " : ""}${height}`).join(", ")}`,
+      );
+      expect(headings.length, "headings drawn").toBeGreaterThan(1);
+      for (const { first, height } of headings)
+        expect(
+          Math.abs(height - (first ? MODEL_LIST_ESTIMATES.firstHeading : MODEL_LIST_ESTIMATES.heading)),
+          `a ${first ? "first" : "later"} heading's height off its estimate`,
+        ).toBeLessThan(1);
+    } finally {
+      await open.close();
+    }
+  });
+
+  // The page's first full collection fell on a key of a search over a catalog ten times Lawrence's
+  // (cmux#74194): opening the menu left 19 to 23 MB in V8's old generation (each tab's lists, groups and
+  // search keys made for 11,000 models, and their garbage that outlived the young generation's
+  // collections), past where V8 starts a full collection (less than its young generation's 16 MiB left
+  // under the old generation's first 32 MiB limit), which it holds until the page has loaded: about
+  // 0.6 s after the menu opened, 6 ms of the 14th key. Read from V8's own trace, with the heap left
+  // after each young collection printed (the old generation and what survived).
+  test("the open menu ten times over starts no full collection while 32 keys are typed", async () => {
+    const open = await server!.open("model-menu", 10);
+    try {
+      const cdp = await open.page.context().newCDPSession(open.page);
+      type Event = { name: string; ts: number; args?: { value?: Record<string, unknown>; usedHeapSizeAfter?: number } };
+      const events: Event[] = [];
+      cdp.on("Tracing.dataCollected", (data: { value: object[] }) => events.push(...(data.value as Event[])));
+      await cdp.send("Tracing.start", {
+        categories: "disabled-by-default-v8.gc,v8,devtools.timeline",
+        transferMode: "ReportEvents",
+      });
+      await open.measureKeys(32);
+      const done = new Promise<void>((resolve) => cdp.once("Tracing.tracingComplete", () => resolve()));
+      await cdp.send("Tracing.end");
+      await done;
+      const full = events.filter((event) => event.name === "V8.GCIncrementalMarkingStart" || event.name === "MajorGC");
+      const young = events
+        .filter((event) => event.name === "MinorGC")
+        .map((event) => event.args?.usedHeapSizeAfter ?? 0);
+      console.log(
+        `model-menu x10 over 32 keys: ${full.length} full collections ${JSON.stringify(full.map((event) => event.args?.value ?? event.args))}, ` +
+          `heap after each young one ${young.map((bytes) => (bytes / 1e6).toFixed(1)).join(", ")} MB`,
+      );
+      expect(full.length, "full collections started while 32 keys were typed").toBe(0);
+    } finally {
+      await open.close();
+    }
   });
 
   // Printed, not asserted: where a key spends its time (self time by function, from a CPU profile,

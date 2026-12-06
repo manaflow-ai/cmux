@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import routers from "../../../test/fixtures/lawrence-router-models.json";
+import { namesKeyOf } from "./quickModelMenuModel";
 import {
   sizeStore,
   fitEffortWidth,
@@ -171,4 +172,27 @@ test("the default width fits the widest of thousands of names, measuring a few o
   expect(width).toBeGreaterThan(0);
   expect(naturalMenuWidth([longest], list as unknown as HTMLElement)).toBe(width!);
   expect(used, "texts measured for the menu's default width").toBeLessThanOrEqual(150);
+});
+
+// The menu measures its default width again when its names change (QuickModelColumns `namesKey`). That key
+// joined every name into one string on each render, about 0.1 MB over a router's 11,000 models, and the
+// menu's closures and effects kept several (cmux#74194, the catalog ten times over): a short key of their
+// content tells the same.
+test("the names' size key is short whatever the count, and tells their content apart", () => {
+  const names = [
+    ...routers.pi,
+    ...Array.from({ length: 9 }, (_, copy) => routers.pi.map((id) => `${id}-copy${copy}`)).flat(),
+  ]
+    .slice()
+    .sort();
+  expect(names.length).toBeGreaterThan(4_000);
+  const key = namesKeyOf(names);
+  expect(key.length).toBeLessThan(32);
+  expect(namesKeyOf([...names])).toBe(key);
+  const renamed = [...names];
+  renamed[names.length >> 1] += "x";
+  expect(namesKeyOf(renamed)).not.toBe(key);
+  expect(namesKeyOf(names.slice(1))).not.toBe(key);
+  expect(namesKeyOf(["ab", "c"])).not.toBe(namesKeyOf(["a", "bc"]));
+  expect(namesKeyOf([])).not.toBe(namesKeyOf([""]));
 });

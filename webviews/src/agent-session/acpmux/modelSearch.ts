@@ -19,7 +19,8 @@ import {
   type SearchKeys,
 } from "./modelQuery";
 
-export type SearchRow<M, E> = { model: M; entry: E; keys: SearchKeys };
+/** A model of the index: its harness (`entry`), its place in that harness's list (`at`) and its keys. */
+export type SearchRow<M, E> = { model: M; entry: E; at: number; keys: SearchKeys };
 
 /// A query's matches in catalog order (`rows`, what a narrowing query filters) and as listed (`ranked`,
 /// ordered when first asked for: the compact menu groups the matches and orders its rows itself).
@@ -46,7 +47,9 @@ function keptHarness(harnessName: string): HarnessKept {
 function keptKeys(model: QueryModel, harness: HarnessKept): SearchKeys {
   const known = harness.byId.get(model.id);
   if (known?.of === model.name) return known;
-  const keys: KeptKeys = { ...searchKeys(model, harness.keys), of: model.name };
+  // The keys made for this model, marked with its name: no copy of them (one object a model).
+  const keys = searchKeys(model, harness.keys) as KeptKeys;
+  keys.of = model.name;
   if (!known) keptCount += 1;
   harness.byId.set(model.id, keys);
   return keys;
@@ -65,7 +68,11 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     const rows: SearchRow<M, E>[] = [];
     for (const entry of entries) {
       const harness = keptHarness(harnessName(entry));
-      for (const model of models(entry)) rows.push({ model, entry, keys: keptKeys(model, harness) });
+      const list = models(entry);
+      for (let at = 0; at < list.length; at++) {
+        const model = list[at]!;
+        rows.push({ model, entry, at, keys: keptKeys(model, harness) });
+      }
     }
     this.rows = rows;
   }

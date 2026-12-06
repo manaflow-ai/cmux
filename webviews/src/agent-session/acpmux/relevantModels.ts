@@ -17,18 +17,26 @@ type Model = {
   offers?: readonly { id: string; release?: string; unavailable?: string }[];
 };
 
-/** Unknown family names stay data: remove version tokens, not a maintained list of model names. */
+/** Unknown family names stay data: remove version tokens, not a maintained list of model names. Read
+ *  for each of a router's thousands of models as its tab opens: the id's last two parts are read in
+ *  place, and a declared family is not inferred too (cmux#74194: an array and an inferred name for
+ *  each model were garbage that outlived the young generation's collections). */
 function familyKey(model: Model): string {
-  const parts = (model.release ?? model.id).split("/");
-  const vendor = parts.length > 1 ? parts.at(-2) : "";
-  const inferred = (parts.at(-1) ?? model.name)
+  const source = model.release ?? model.id;
+  const slash = source.lastIndexOf("/");
+  const vendor = slash < 0 ? "" : source.slice(source.lastIndexOf("/", slash - 1) + 1, slash);
+  const family = model.family ?? inferredFamily(slash < 0 ? source : source.slice(slash + 1));
+  return `${vendor}\u0000${family}`.toLowerCase();
+}
+
+/** The family an id's last part names without its versions ("claude-opus-4-5" is "claude-opus"). */
+const inferredFamily = (last: string) =>
+  last
     .replace(/\[[^\]]*\]/g, "")
     .replace(/(?:^|[-_])v?\d+(?:[.-]\d+)*(?=[-_]|$)/gi, "-")
     .replace(/\d+(?:\.\d+)*/g, "")
     .replace(/[-_]+/g, "-")
     .replace(/^-|-$/g, "");
-  return `${vendor}\u0000${model.family ?? inferred}`.toLowerCase();
-}
 
 // This orders known families, never limits their number or pins a reported family's version.
 const familyOrder = new Map(
@@ -40,12 +48,56 @@ const familyOrder = new Map(
     ]),
 );
 
-const version = (model: Model) =>
-  (
-    (model.name.split(" · ")[0] ?? "").match(/\d+(?:\.\d+)*/)?.[0]?.split(".") ??
-    (model.release ?? model.id).match(/\d+/g) ??
-    []
-  ).map(Number);
+/** A model's version numbers: the first dotted number of its name before any " · " detail ("5.10" of
+ *  "Opus 5.10 · 1M"), else every number of its release or id. Read in place, one array a model. */
+function version(model: Model): number[] {
+  const named = nameVersion(model.name);
+  if (named) return named;
+  const source = model.release ?? model.id;
+  const numbers: number[] = [];
+  for (let at = 0; at < source.length;) {
+    if (!digitAt(source, at)) {
+      at += 1;
+      continue;
+    }
+    const start = at;
+    while (at < source.length && digitAt(source, at)) at++;
+    numbers.push(numberIn(source, start, at));
+  }
+  return numbers;
+}
+
+/** The first dotted number of a name before any " · " detail ("5.10" of "Opus 5.10 · 1M" is [5, 10]), as
+ *  the pattern digits-then-dot-digits finds it; undefined for a name without one. Read in place: no part
+ *  of the name is made. */
+export function nameVersion(name: string): number[] | undefined {
+  const cut = name.indexOf(" · ");
+  const end = cut < 0 ? name.length : cut;
+  for (let at = 0; at < end; at++) {
+    if (!digitAt(name, at)) continue;
+    const numbers: number[] = [];
+    for (;;) {
+      const start = at;
+      while (at < end && digitAt(name, at)) at++;
+      numbers.push(numberIn(name, start, at));
+      if (at + 1 < end && name.charCodeAt(at) === 46 && digitAt(name, at + 1)) at += 1;
+      else return numbers;
+    }
+  }
+  return undefined;
+}
+const digitAt = (text: string, at: number) => {
+  const code = text.charCodeAt(at);
+  return code >= 48 && code <= 57;
+};
+/** The number the digits `text[start, end)` write, as `Number` reads them. */
+function numberIn(text: string, start: number, end: number): number {
+  // Up to 15 digits are exact either way; longer ones round as Number rounds them.
+  if (end - start > 15) return Number(text.slice(start, end));
+  let value = 0;
+  for (let at = start; at < end; at++) value = value * 10 + (text.charCodeAt(at) - 48);
+  return value;
+}
 
 /** `a` (version `left`) is newer than `b` (version `right`). */
 function newer(a: Model, left: readonly number[], b: Model, right: readonly number[]): boolean {
@@ -133,16 +185,20 @@ export function relevantModelSections<T extends Model>(
     for (const model of olderInMenu(chosen, running)) chosen.delete(model);
   } else {
     // Each model's version read once, not again for each comparison (cmux#74194: a router's thousands).
-    const families = new Map<string, { model: T; version: readonly number[] }>();
+    // Each family's place read once, as it is first seen, not twice per comparison.
+    const families = new Map<string, { model: T; version: readonly number[]; place: number }>();
     for (const model of models) {
       if (!available(model)) continue;
       const key = familyKey(model);
       const previous = families.get(key);
       const own = version(model);
-      if (!previous || newer(model, own, previous.model, previous.version)) families.set(key, { model, version: own });
+      if (!previous) families.set(key, { model, version: own, place: familyOrder.get(key) ?? Infinity });
+      else if (newer(model, own, previous.model, previous.version)) {
+        previous.model = model;
+        previous.version = own;
+      }
     }
-    // Each family's place read once, not twice per comparison.
-    const ordered = [...families].map(([key, { model }]) => ({ model, place: familyOrder.get(key) ?? Infinity }));
+    const ordered = [...families.values()];
     ordered.sort((a, b) => a.place - b.place);
     for (const { model } of ordered) chosen.add(model);
   }

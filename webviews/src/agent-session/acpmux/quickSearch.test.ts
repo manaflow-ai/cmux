@@ -170,3 +170,87 @@ describe("compact menu search over 11,000 models", () => {
     expect(reads, "models read to find a tab's lead route").toBeLessThanOrEqual(8);
   });
 });
+
+describe("a key's classes", () => {
+  // Each match's class was a Map lookup by the model, ten thousand on "op" over a catalog ten times
+  // Lawrence's (cmux#74194); a search row knows its model's place in its harness's list, and the classes
+  // are numbered by place.
+  test("are read by the matches' places, not looked up by model", () => {
+    const { index, reads } = catalog(10);
+    const typed = parseQuery("op", new Set());
+    const found = index.matches(typed);
+    expect(found.length).toBeGreaterThan(9_000);
+    const get = Map.prototype.get;
+    let lookups = 0;
+    Map.prototype.get = function (this: Map<unknown, unknown>, key: unknown) {
+      lookups += 1;
+      return get.call(this, key);
+    };
+    try {
+      quickSearchSections(found, typed, reads);
+    } finally {
+      Map.prototype.get = get;
+    }
+    expect(lookups, "Map lookups to group a key's matches").toBeLessThan(found.length / 2);
+  });
+
+  // A key ordered each of a harness's matches by its version key, strength and line, each read from a map:
+  // three lookups or more for each of a router's 4,000 matches of "op" (cmux#74194). They are read from the
+  // harness's rank table, made once for the catalog.
+  test("are ordered without a lookup for each match", () => {
+    const { index, reads } = catalog(10);
+    const first = (query: string) => {
+      const typed = parseQuery(query, new Set());
+      const sections = quickSearchSections(index.matches(typed), typed, reads);
+      return { section: sections[0]!, list: searchModelList(searchSectionGroups(sections, [], undefined)) };
+    };
+    // "o" orders the first harness's matches first, as the menu's first key does.
+    first("o").list.row(0);
+    const { section, list } = first("op");
+    expect(section.size).toBeGreaterThan(1_000);
+    const get = Map.prototype.get;
+    let lookups = 0;
+    Map.prototype.get = function (this: Map<unknown, unknown>, key: unknown) {
+      lookups += 1;
+      return get.call(this, key);
+    };
+    try {
+      list.row(0);
+    } finally {
+      Map.prototype.get = get;
+    }
+    expect(lookups, `Map lookups to order ${section.size} matches`).toBeLessThan(section.size / 2);
+  });
+
+  test("read for a list in another place give the rows and twins of the classes' own list", () => {
+    for (const query of ["o", "op", "pi", "claude"]) {
+      const typed = parseQuery(query, new Set());
+      const read = (shift: boolean) => {
+        const { index, reads } = catalog(10);
+        const classes = new Map(
+          [...reads.classes!].map(([entry, known]) => {
+            if (!shift) return [entry, known] as const;
+            // The same classes, read from a list with one more model first: no match's place is its own.
+            const extra = { id: `extra/${entry.id}`, name: `extra ${entry.id}` };
+            return [entry, choiceClasses([extra, ...known.models], undefined)] as const;
+          }),
+        );
+        const list = searchModelList(
+          searchSectionGroups(quickSearchSections(index.matches(typed), typed, { ...reads, classes }), [], undefined),
+        );
+        const rows: QuickModel[] = [];
+        const twins: boolean[] = [];
+        for (let row = 0; row < list.rowCount; row++) {
+          rows.push(list.row(row)!);
+          twins.push(list.twin(row));
+        }
+        return { count: list.count, rows, twins };
+      };
+      const own = read(false);
+      const shifted = read(true);
+      expect(shifted.count, query).toBe(own.count);
+      expect(shifted.rows, query).toEqual(own.rows);
+      expect(shifted.twins, query).toEqual(own.twins);
+    }
+  });
+});
