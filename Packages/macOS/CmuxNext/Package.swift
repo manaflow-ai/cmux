@@ -265,6 +265,8 @@ let uiLayerPreviewProducts: [Product] = [
     .library(name: "CmuxNextUiActionsModules", targets: ["CmuxNextActions"]),
     // The Accounts section host (cmux-ui-accounts --shoot): AccountsSectionView over MockAccountsServices.
     .library(name: "CmuxNextUiAccountsModules", targets: ["CmuxNextAccounts"]),
+    // The extension scene host (cmux-ui-apps --shoot): AppSceneHostingView over a fixed scene tree.
+    .library(name: "CmuxNextUiAppsModules", targets: ["CmuxNextApps"]),
 ]
 
 // Debug-only: the preview leaf and its tests share this one condition.
