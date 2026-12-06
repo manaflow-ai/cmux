@@ -16,6 +16,11 @@ name: signer key handoff (one-shot)
 # only their count. Other signing Macs get the keys from this one over the LAN, never a second GitHub copy.
 on:
   workflow_dispatch:
+  # A push of this file registers the workflow so its dispatch does not answer 404; the job runs only on a
+  # workflow_dispatch of nightly-next (its if:), so a push run skips it.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/signer-key-handoff.yml]
 
 permissions: {}
 
