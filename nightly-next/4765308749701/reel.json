@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "build": "4765308749701",
+  "notes": "notes/4765308749701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": null,
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 75366,
+      "title": "feat(window-rules): close_key, the one rule for Cmd-W and Shift-Cmd-W naming no object (step A)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75641,
+      "title": "fix(acpmux): recover adopted elicitations and enforce schema bounds",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75486,
+      "title": "CEF: match Variations switches in any case or dash form; block accept-empty-variations-seed-signature",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75490,
+      "title": "tests: the production-secrets guard reads decide's moved script (base red from #73996)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75420,
+      "title": "cmux-next base autofix: the ObjC probe flag survives the check's exit 1",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75305,
+      "title": "Search Bar Layout menu: the choices are registry rows (cmux-next guards base red)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75349,
+      "title": "whats-new: three highlights link their docs page (whats-new-highlights base red)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74871,
+      "title": "ui-preview worker: build without debug info, and drop the native build system's stale .build tree",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74815,
+      "title": "macos matrix: read OCR's Cyrillic lookalikes as Latin",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
