@@ -166,11 +166,12 @@ enum TabHandlers {
         // tab.focus and Go to Tab focus by purpose (`focuses`); any other
         // caller only with the run's view-change permission.
         guard ActionRunScope.viewChangeAllowed() else { return }
-        guard let paneModel = ctx.services.locateTab(tabID)?.1 ?? ctx.services.windows.controllers.lazy.compactMap({ $0.content?.panes.values.first { $0.stripModel.tab(StripTabID(tabID)) != nil }?.pane }).first ?? ctx.notFound(RefusalStrings.noTab(tabID)),
+        let located = ctx.services.locateTab(tabID)
+        guard let paneModel = located?.1 ?? ctx.services.windows.controllers.lazy.compactMap({ $0.content?.panes.values.first { $0.stripModel.tab(StripTabID(tabID)) != nil }?.pane }).first ?? ctx.notFound(RefusalStrings.noTab(tabID)),
               let (workspace, screen) = owner(of: paneModel, ctx) ?? ctx.notFound(RefusalStrings.noTab(tabID)) else { return }  // a strip-only tab: local-page:mac-screen:… (run 46125220823)
-        let chat = ctx.services.locateTab(tabID)?.0, tabs = ctx.services.madeAgentTabs, key = chat.flatMap { tabs?.tabKey(of: $0) } // an agent chat's page is made at focus, not a turn later (show-tab --wait)
+        let chat = located?.0, tabs = ctx.services.madeAgentTabs, key = chat.flatMap { tabs?.tabKey(of: $0) } // an agent chat's page is made at focus, not a turn later (show-tab --wait)
         if chat?.agentSession != nil, let tabs, let key { tabs.pageStampBook.mark("focus_requested", "\(key)", page: tabs.views[key]?.model) }
-        reveal(workspace: workspace, screen: screen, pane: paneModel, tab: ctx.services.locateTab(tabID)?.0.id ?? tabID, ctx: ctx)
+        reveal(workspace: workspace, screen: screen, pane: paneModel, tab: located?.0.id ?? tabID, ctx: ctx)
         if chat?.agentSession != nil, let tabs, let key, tabs.views[key] == nil, ctx.services.launchReveal.isReady(.pane), !tabs.isNewTabPage(key.key, machine: key.machine) { _ = tabs.view(for: key.key, machine: key.machine) }
     }
 
