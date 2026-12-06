@@ -465,3 +465,143 @@ async fn handoff_gap_initialized_across_take_overs_under_load() {
     daemon.rpc().await.send("session/cancel", json!({"sessionId": watched})).await;
     release_load(&daemon, &running);
 }
+
+// ---- RFD 0082 path 1: the app update's version handoff ----
+//
+// An app update today never takes the home over: the new app finds the old build's daemon, asks it
+// to stop (`_acpmux/shutdown`, agents kept; SIGTERM when that misses its deadline,
+// `AcpmuxVersionHandoff.handOffShutdown`), waits for it to exit and only then starts the bundled
+// build, which adopts the agents. Between the two no daemon serves the home. This measures that
+// stop-then-start from the same harness, load and initialized client as above, so the fix (the new
+// app launches beside the old one and the daemon is handed over, never stopped first) compares
+// against it. The new daemon starts the moment the old one exits: no app relaunch time is in these
+// numbers, so they are the floor of what a phone or a chat pane sees today. It asserts nothing.
+
+/// How many version handoffs a run makes ([`TAKE_OVERS`] unless `ACPMUX_HANDOFF_GAP_PATH1_N`).
+fn path1_handoffs() -> usize {
+    std::env::var("ACPMUX_HANDOFF_GAP_PATH1_N")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(TAKE_OVERS)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn handoff_gap_path1_across_version_handoffs_under_load() {
+    let mut daemon = Daemon::new("hgap1", "approve-all");
+    let (running, idle) = start_load(&daemon).await;
+    let watched = new_session(&daemon).await;
+    let prompter = tokio::spawn(hold_prompt(daemon.socket.clone(), watched.clone()));
+    daemon.wait_event(&watched, "tick3", |e| chunk(e, "tick3 "));
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let heard = Arc::new(AtomicU64::new(0));
+    let prober = tokio::spawn(initialized_probe(
+        daemon.socket.clone(),
+        watched.clone(),
+        stop.clone(),
+        heard.clone(),
+    ));
+    let mut pids = vec![daemon.child.as_ref().unwrap().id() as u64];
+    assert!(reached(&heard, pids[0]).await, "the client never heard the first daemon");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let handoffs = path1_handoffs();
+    let mut unreached = 0;
+    // From the stop's ask to the new daemon's ready line: the time no daemon serves the home.
+    let mut dark_ms = Vec::new();
+    for n in 0..handoffs {
+        let asked = Instant::now();
+        let mut rpc = daemon.rpc().await;
+        rpc.call(
+            "_acpmux/shutdown",
+            json!({"reason": "version handoff: another build (handoff-gap-path1)"}),
+        )
+        .await;
+        drop(rpc);
+        tokio::task::block_in_place(|| {
+            daemon.wait_exit();
+            daemon.start();
+        });
+        dark_ms.push(asked.elapsed().as_millis());
+        let pid = daemon.child.as_ref().unwrap().id() as u64;
+        pids.push(pid);
+        if !reached(&heard, pid).await {
+            unreached += 1;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        eprintln!("handoff_gap_path1: handoff {n} done");
+    }
+    stop.store(true, Ordering::Relaxed);
+    let seen = prober.await.unwrap();
+
+    let mut gaps = Vec::new();
+    for (n, pair) in pids.windows(2).enumerate() {
+        match gap_ms(&seen.answers, pair[0], pair[1]) {
+            Some(gap) => {
+                eprintln!("handoff_gap_path1: handoff {n}: {gap} ms");
+                gaps.push(gap);
+            }
+            None => eprintln!("handoff_gap_path1: handoff {n}: not heard from both"),
+        }
+    }
+    assert!(!gaps.is_empty(), "the client heard no handoff through");
+    let mut sorted = gaps.clone();
+    sorted.sort_unstable();
+    let (p50, p95, max) =
+        (percentile(&sorted, 50), percentile(&sorted, 95), sorted[sorted.len() - 1]);
+    let mut dark = dark_ms.clone();
+    dark.sort_unstable();
+    let dark_p95 = percentile(&dark, 95);
+
+    let got: std::collections::HashMap<u64, usize> =
+        seen.seqs.iter().fold(Default::default(), |mut m, s| {
+            *m.entry(*s).or_default() += 1;
+            m
+        });
+    let (lo, hi) = (*got.keys().min().unwrap_or(&0), *got.keys().max().unwrap_or(&0));
+    let logged: Vec<u64> = daemon
+        .events(&watched)
+        .iter()
+        .filter_map(|e| e["seq"].as_u64())
+        .filter(|s| (lo..=hi).contains(s))
+        .collect();
+    let lost = logged.iter().filter(|s| !got.contains_key(s)).count();
+    let duplicated: usize = got.values().map(|n| n - 1).sum();
+    let sessions = running.iter().map(|(s, _)| s).chain(&idle).chain(std::iter::once(&watched));
+    let unknown_turns = sessions
+        .map(|s| {
+            daemon.events(s).iter().filter(|e| e["msg"]["detail"] == "outcome_unknown").count()
+        })
+        .sum::<usize>();
+    let prompt_cut = prompter.is_finished();
+
+    println!(
+        "handoff-gap-path1: p50_ms={p50} p95_ms={p95} max_ms={max} failed={} redials={} \
+         lost_events={lost} dup_events={duplicated} unknown_turns={unknown_turns} \
+         dark_p95_ms={dark_p95} unreached={unreached} n={}",
+        seen.failed,
+        seen.redials,
+        gaps.len()
+    );
+    let result = json!({
+        "schema": "acpmux.handoff-gap-path1.v1", "path": "app-update-version-handoff",
+        "n": gaps.len(), "handoffs": handoffs, "p50_ms": p50, "p95_ms": p95, "max_ms": max,
+        "failed_requests": seen.failed, "redials": seen.redials, "lost_events": lost,
+        "duplicate_events": duplicated, "unknown_turns": unknown_turns, "unreached": unreached,
+        "events_seen": seen.seqs.len(), "prompt_cut": prompt_cut, "dark_p95_ms": dark_p95,
+        "dark_ms": dark_ms, "gaps_ms": gaps,
+    });
+    println!("HANDOFF_GAP_PATH1 {result}");
+    if let Some(dir) = std::env::var_os("ACPMUX_HANDOFF_GAP_OUT") {
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("handoff-gap-path1.json"),
+            serde_json::to_vec_pretty(&result).unwrap(),
+        )
+        .unwrap();
+    }
+
+    daemon.rpc().await.send("session/cancel", json!({"sessionId": watched})).await;
+    release_load(&daemon, &running);
+}
