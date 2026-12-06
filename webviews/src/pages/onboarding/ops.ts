@@ -6,8 +6,7 @@
 import type { AccountFamily, AccountRowWire, AccountRunParams, AccountRunReply } from "../shared/signIn/accountSignIn";
 
 /** The one tool a window shows; fixed per window. */
-/** `makeItYours` is a new person's one setup screen: work style, density, background (cmux#48416). */
-export type OnboardingStep = "agents" | "importData" | "computerUse" | "makeItYours";
+export type OnboardingStep = "agents" | "importData" | "computerUse";
 
 /** The footer's filled button label (OnboardingModel.primaryTitle). */
 export type PrimaryAction = "continue" | "done" | "detecting" | "findBrowsers" | "import" | "beginImporting";
@@ -207,56 +206,6 @@ export interface ComputerUseState {
   confirmsCapture: boolean;
 }
 
-// MARK: Make cmux Yours
-
-/** GUI-first (recommended: chats, browsers, terminals side by side; Cmd-T opens New Tab page) or terminal-first (Cmd-T opens a terminal). */
-export type WorkStyle = "gui" | "terminal";
-/** Where a new chat runs (`agentPane.newChatsIn`): this Mac (default) or Cloud, which needs nothing installed here. */
-export type ChatsRunIn = "local" | "cloud";
-/** An offered density: `appearance.density` preset id (`cozy` is Settings' Default) and its Settings name. Covers every Settings density (cmux#49636). */
-export interface MakeItYoursDensity {
-  id: string;
-  name: string;
-}
-
-/** Window material under a background (`appearance.backgroundBlur`), as Settings offers. */
-export type MakeItYoursMaterial = "none" | "frosted" | "glass" | "glass-clear";
-
-/** A background offered: Shuffle Paintings (`daily`, no name: the page names it) or a built-in work. */
-export interface MakeItYoursBackground {
-  id: string;
-  /** The work's "Title — Artist"; empty for Shuffle Paintings. */
-  name: string;
-  preview: HostImage | null;
-}
-
-export interface MakeItYoursState {
-  workStyle: WorkStyle;
-  /** The density's preset id. */
-  density: string;
-  densities: MakeItYoursDensity[];
-  /** The background's id; null: none. */
-  background: string | null;
-  backgrounds: MakeItYoursBackground[];
-  /** Opacity slider value, 0 to 1: the set one, else what the window shows; null: unknown. */
-  opacity: number | null;
-  /** Settings set the Opacity (else the theme's). */
-  opacitySet: boolean;
-  /** `appearance.backgroundBlur`; null: unset (theme's). */
-  material: MakeItYoursMaterial | null;
-  materials: MakeItYoursMaterial[];
-  /** Intro walk's other settings by dotted path (walk.ts `WALK_PATHS`); absent: unset. */
-  walk?: Record<string, string | number | boolean | null>;
-  /** `experiments.introWalk`: step is the intro walk's four screens; absent/false: one screen. */
-  introWalk?: boolean;
-  /** `experiments.setupShelf`: step offers the setups shelf (setupShelf.ts); absent/false: none. */
-  setupShelf?: boolean;
-  /** Where a new chat runs; older hosts omit it and the row is not drawn. */
-  chatsRunIn?: ChatsRunIn;
-  /** The backgrounds' previews were read. */
-  loaded: boolean;
-}
-
 // MARK: Sign-in (logins done right)
 
 /** A provider's standing as the daemon decides it: the page never re-derives installed/ready, only overlays its own moments (installing from `agents`, sign-in progress from shared/signIn/useAccountSignIn.ts). */
@@ -281,8 +230,6 @@ export interface OnboardingState {
   agents: AgentsState | null;
   importer: ImportState | null;
   computerUse: ComputerUseState | null;
-  /** Make cmux Yours state; null on other steps (absent from older hosts). */
-  makeItYours?: MakeItYoursState | null;
   /** In-place sign-in accounts, same rows Settings reads (`accounts.signInAccounts`); absent from older hosts. */
   signInAccounts?: AccountRowWire[] | null;
   /** Each provider's readiness (GitHub, ChatGPT, Claude); absent from older hosts, then the agents step is unchanged. */
@@ -295,10 +242,9 @@ export interface OnboardingOps {
   /** Page gained focus (back from Sign In): host rechecks sign-ins. A read, so no click or key needed (the page engine keys its own child window, not the onboarding window). */
   "cmux.onboarding.focused": [Record<string, never>, unknown];
   /** Footer's filled button, or Return (cmux Tools: Turn On, then Done). */
-  "cmux.onboarding.next": [{ screen?: number }, unknown];
+  "cmux.onboarding.next": [Record<string, never>, unknown];
   /** Skip / Skip Importing / Not Now, or Escape (cmux Tools' Not Now answers no). */
-  /** `screen`: Make cmux Yours walk screen index, logged at walk end (IntroWalkSplit). */
-  "cmux.onboarding.skip": [{ screen?: number }, unknown];
+  "cmux.onboarding.skip": [Record<string, never>, unknown];
   "cmux.onboarding.back": [Record<string, never>, unknown];
   "cmux.onboarding.agents.signIn": [{ id: string }, unknown];
   "cmux.onboarding.agents.install": [{ id: string }, unknown];
@@ -316,20 +262,6 @@ export interface OnboardingOps {
   "cmux.onboarding.import.skipPasswords": [Record<string, never>, unknown];
   "cmux.onboarding.computerUse.allow": [{ pane: ComputerUsePane }, unknown];
   "cmux.onboarding.computerUse.restart": [Record<string, never>, unknown];
-  /** Make cmux Yours: each pick is written at once, so the window behind shows it. */
-  "cmux.onboarding.makeItYours.workStyle": [{ value: WorkStyle }, unknown];
-  "cmux.onboarding.makeItYours.density": [{ value: string }, unknown];
-  "cmux.onboarding.makeItYours.chatsRunIn": [{ value: ChatsRunIn }, unknown];
-  /** `id` null: no background. */
-  "cmux.onboarding.makeItYours.background": [{ id: string | null }, unknown];
-  /** Window Opacity, 0 to 1 (Settings > Appearance's row). */
-  "cmux.onboarding.makeItYours.opacity": [{ value: number }, unknown];
-  "cmux.onboarding.makeItYours.material": [{ value: MakeItYoursMaterial }, unknown];
-  /** Intro walk (look bundle, trust and noise rows, Tidy): one publish; null value removes. */
-  "cmux.onboarding.makeItYours.walk": [
-    { writes: { path: string; value: string | number | boolean | null }[] },
-    unknown,
-  ];
 }
 
 export interface OnboardingEvents {
@@ -356,12 +288,5 @@ export const OPS = {
   skipPasswords: "cmux.onboarding.import.skipPasswords",
   allow: "cmux.onboarding.computerUse.allow",
   restart: "cmux.onboarding.computerUse.restart",
-  workStyle: "cmux.onboarding.makeItYours.workStyle",
-  density: "cmux.onboarding.makeItYours.density",
-  chatsRunIn: "cmux.onboarding.makeItYours.chatsRunIn",
-  background: "cmux.onboarding.makeItYours.background",
-  opacity: "cmux.onboarding.makeItYours.opacity",
-  material: "cmux.onboarding.makeItYours.material",
-  walk: "cmux.onboarding.makeItYours.walk",
   changed: "cmux.onboarding.changed",
 } as const satisfies Record<string, keyof OnboardingOps | keyof OnboardingEvents>;

@@ -14,7 +14,7 @@ name: first run setup check
 # verdict as the check run named in REPORT_CHECK on the head; the step's report.tgz (per-side text, the Accessibility
 # reads and a screenshot) stays in the fleet store: `cmux-ci artifact STEP report.tgz`, STEP from this job's log.
 #
-# Narrow on purpose, as intro-walk-check.yml is: it runs only when the first-run sources or the harness change. No
+# Narrow on purpose: it runs only when the first-run sources or the harness change. No
 # ruleset requires it, so the path filter never leaves a pull request waiting. Off switch: repository variable
 # CI_FIRST_RUN_SETUP_CHECK=0.
 

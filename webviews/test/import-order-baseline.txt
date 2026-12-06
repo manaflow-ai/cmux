@@ -521,12 +521,7 @@ src/pages/home-channels/presentation.test.tsx
 src/pages/markdown/frontmatter.test.ts
 src/pages/markdown/outline.test.tsx
 src/pages/onboarding/agentsReadiness.test.tsx
-src/pages/onboarding/makeItYours.test.tsx
 src/pages/onboarding/offline.test.tsx
-src/pages/onboarding/setupShelf.test.tsx
-src/pages/onboarding/walk.test.tsx
-src/pages/onboarding/walkArms.test.tsx
-src/pages/onboarding/walkScreens.test.tsx
 src/pages/settings/accountSignIn.test.tsx
 src/pages/settings/appFont.test.tsx
 src/pages/settings/betaChips.test.tsx

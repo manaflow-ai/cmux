@@ -10,6 +10,12 @@ import Foundation
 /// directly from the live native `ImmersiveOnboardingState`, real models, and `OnboardingSoundEngine`.
 @MainActor
 final class ImmersiveOnboardingPageProvider: PageProvider {
+    /// The Dev toggle and its bar: DEBUG builds only, so a release build's first run never shows "Dev".
+    #if DEBUG
+    static let devTools = true
+    #else
+    static let devTools = false
+    #endif
     enum Surface: String, Sendable {
         case overlay
         case tourTop
@@ -108,6 +114,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             nudgeMessage: state.nudgeMessage,
             isMuted: state.isMuted,
             showDevBar: state.showDevBar,
+            devTools: Self.devTools,
             safeInsets: .init(
                 top: Double(state.safeTopInset),
                 bottom: Double(state.safeBottomInset),
@@ -225,6 +232,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         case "toggleMute":
             state.toggleMute()
         case "toggleDevBar":
+            guard Self.devTools else { break }
             state.showDevBar.toggle()
             state.sound.play(.interact)
         case "toggleAuto":
@@ -472,6 +480,8 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var nudgeMessage: String?
     var isMuted: Bool
     var showDevBar: Bool
+    /// The Dev toggle shows: DEBUG builds only (a release build's first run is a new person's onboarding).
+    var devTools: Bool
     var safeInsets: SafeInsets
     var showcaseRect: RectBox
     var splashWindowRect: RectBox

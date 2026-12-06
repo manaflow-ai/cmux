@@ -9226,14 +9226,6 @@
           "group": "Experiments"
         },
         {
-          "key": "experiments.introWalk",
-          "title": "Intro Walk",
-          "help": "Make cmux Yours becomes four short screens: a whole look, how you work, trust and notifications, then density and background.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Experiments"
-        },
-        {
           "key": "experiments.lookDescriptions",
           "title": "Look Descriptions",
           "help": "How each look in the Looks gallery is described.",
@@ -9304,14 +9296,6 @@
           "key": "experiments.seeThroughDock",
           "title": "See-Through Dock",
           "help": "The conversation stays visible behind the notices and the Needs your input row above the composer.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Experiments"
-        },
-        {
-          "key": "experiments.setupShelf",
-          "title": "Setups in Make cmux Yours",
-          "help": "Make cmux Yours offers four setups, such as Calm or Dense. Try one, then keep it or put your settings back.",
           "kind": "toggle",
           "default": false,
           "group": "Experiments"

@@ -12,7 +12,8 @@ public import Observation
 public final class OnboardingModel {
     public enum Step: String, CaseIterable, Sendable {
         // Agents comes first at a first run. importData is the browser importer (Import from Browser).
-        // makeItYours: a new person's one setup screen (how they work, density, background), cmux#48416.
+        // makeItYours: the immersive onboarding's personalize choices (how they work, density, text size, background).
+        // It is never a tool window (``OnboardingWindowPresenter/show(step:quietly:prepare:)`` refuses it).
         case agents, importData, computerUse, makeItYours
     }
 
@@ -25,14 +26,8 @@ public final class OnboardingModel {
     public let agents: AgentsStepModel
     public let makeItYours: MakeItYoursStepModel
     @ObservationIgnored public let services: any OnboardingServices
-    /// Make cmux Yours' split, read once so a walk's start and end go to the same log.
-    @ObservationIgnored private let walkSplit: (any IntroWalkSplitSource)?
     /// Set once the window ended, so a second close does not report twice.
     public private(set) var ended = false
-    /// Make cmux Yours' bundle for this install, read when the step first shows (nil: no split source).
-    public private(set) var walkBundle: String?
-    /// The walk's screen index the page last reported (`screen` on its next or skip); logged with the end.
-    public var walkScreen = 0
     /// The window asks to close (the controller observes this).
     public var onEnd: ((Bool) -> Void)?
 
@@ -42,7 +37,6 @@ public final class OnboardingModel {
                 clock: any Clock<Duration> = ContinuousClock()) {
         self.services = services
         self.step = step
-        walkSplit = step == .makeItYours ? services.introWalkSplit : nil
         importer = ImportStepModel(services: services)
         computerUse = ComputerUseStepModel(source: services.computerUsePermissions, clock: clock)
         agents = AgentsStepModel(source: services.agentSignIns)
@@ -147,23 +141,8 @@ public final class OnboardingModel {
         case .importData: importer.detect()
         case .computerUse: computerUse.start()
         case .agents: agents.start()
-        case .makeItYours:
-            makeItYours.start()
-            recordWalkStart()
+        case .makeItYours: makeItYours.start()
         }
-    }
-
-    /// The walk's start, once per window, against this install's bundle.
-    private func recordWalkStart() {
-        guard walkBundle == nil, let split = walkSplit, let bundle = split.bundle() else { return }
-        walkBundle = bundle
-        split.record(bundle: bundle, ending: .started, screen: walkScreen)
-    }
-
-    /// The walk's end: Continue is completed; Skip, the close button and quit are skipped.
-    private func recordWalkEnd(completed: Bool) {
-        guard step == .makeItYours, let bundle = walkBundle else { return }
-        walkSplit?.record(bundle: bundle, ending: completed ? .completed : .skipped, screen: walkScreen)
     }
 
     /// The window became key: back from an agent's sign-in, the Agents step reads again.
@@ -176,7 +155,6 @@ public final class OnboardingModel {
     public func leave() {
         guard !ended else { return }
         ended = true
-        recordWalkEnd(completed: false)
         computerUse.stop()
         importer.stopDetecting()
         agents.stop()
@@ -186,7 +164,6 @@ public final class OnboardingModel {
     public func finish(completed: Bool) {
         guard !ended else { return }
         ended = true
-        recordWalkEnd(completed: completed)
         computerUse.stop()
         importer.stopDetecting()
         agents.stop()

@@ -1130,7 +1130,6 @@ webviews/scripts/gallery/**
 webviews/scripts/gallery/capture-window-chrome.ts
 webviews/scripts/gallery/manifest.ts
 webviews/scripts/gallery/touched.ts
-webviews/scripts/intro-walk.mjs
 webviews/scripts/lint/**
 webviews/scripts/lint/bundle-breakers.json
 webviews/scripts/pages/**

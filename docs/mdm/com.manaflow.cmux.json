@@ -5101,12 +5101,6 @@
       "title" : "Tooltip Refresh",
       "type" : "boolean"
     },
-    "experiments.introWalk" : {
-      "default" : false,
-      "description" : "Make cmux Yours becomes four short screens: a whole look, how you work, trust and notifications, then density and background.",
-      "title" : "Intro Walk",
-      "type" : "boolean"
-    },
     "experiments.lookDescriptions" : {
       "default" : "phrase",
       "description" : "How each look in the Looks gallery is described.",
@@ -5164,12 +5158,6 @@
       "default" : false,
       "description" : "The conversation stays visible behind the notices and the Needs your input row above the composer.",
       "title" : "See-Through Dock",
-      "type" : "boolean"
-    },
-    "experiments.setupShelf" : {
-      "default" : false,
-      "description" : "Make cmux Yours offers four setups, such as Calm or Dense. Try one, then keep it or put your settings back.",
-      "title" : "Setups in Make cmux Yours",
       "type" : "boolean"
     },
     "experiments.startedTaskTitleChip" : {

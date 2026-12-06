@@ -1,16 +1,15 @@
+import AppKit
 import CmuxNextActions
 import CmuxNextDesign
-import CmuxNextPages
 @testable import CmuxNextSettings
 @testable import CmuxNextOnboarding
 import Foundation
 import Testing
 
-/// Make cmux Yours (cmux#48416, cmux#49636), the first run's one setup screen: it reads the person's
-/// settings, writes only what they change (each pick at once, as a change from what was set), offers
-/// every density Settings has, a background with Settings' Opacity and Material, refuses what it does
-/// not offer, takes its picks only from the page's own ops on its own step, and Skip puts back what
-/// was set when it opened.
+/// The onboarding's personalize choices (cmux#48416, cmux#49636; the immersive onboarding's personalize stage):
+/// they read the person's settings, write only what they change (each pick at once, as a change from what was
+/// set), offer every density Settings has, a background with Settings' Opacity and Material, refuse what is not
+/// offered, and Skip puts back what was set when they opened.
 @MainActor @Suite(.serialized) struct OnboardingMakeItYoursStepTests {
     @MainActor final class Source: FirstRunChoicesSource {
         var current: FirstRunChoices
@@ -38,8 +37,18 @@ import Testing
         }
     }
 
-    private func clicked(_ event: TimeInterval) -> PageCallContext {
-        PageCallContext(page: "cmux.onboarding", userGesture: true, gestureEvent: event)
+    /// One pick, as the immersive onboarding's personalize stage makes it (`op` names the choice).
+    private static func pick(_ model: OnboardingModel, _ op: String, _ params: JSONValue) {
+        let step = model.makeItYours
+        switch op {
+        case "workStyle": step.setWorkStyle(WorkStyle(rawValue: params["value"]?.stringValue ?? "") ?? .gui)
+        case "density": _ = step.setDensity(params["value"]?.stringValue ?? "")
+        case "chatsRunIn": step.setChatsRunIn(ChatsRunIn(rawValue: params["value"]?.stringValue ?? "") ?? .local)
+        case "background": _ = step.setBackground(params["id"]?.stringValue)
+        case "opacity": _ = step.setOpacity(params["value"]?.doubleValue ?? -1)
+        case "material": step.setMaterial(FirstRunMaterial(rawValue: params["value"]?.stringValue ?? "") ?? .none)
+        default: Issue.record("unknown pick \(op)")
+        }
     }
 
     @Test func showingTheStepReadsTheSettingsAndWritesNothing() async {
@@ -100,28 +109,26 @@ import Testing
         let opened = FirstRunChoices(workStyle: .gui, density: "comfortable", background: nil)
         let skipped = Source(opened)
         let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: skipped)
-        let provider = OnboardingPageProvider(model: model)
         model.stepDidAppear()
         await Self.until { model.makeItYours.loaded }
-        _ = try await provider.call("cmux.onboarding.makeItYours.workStyle", params: ["value": "terminal"], context: clicked(400))
-        _ = try await provider.call("cmux.onboarding.makeItYours.density", params: ["value": "spacious"], context: clicked(401))
-        _ = try await provider.call("cmux.onboarding.makeItYours.background", params: ["id": "daily"], context: clicked(402))
-        _ = try await provider.call("cmux.onboarding.makeItYours.opacity", params: ["value": 0.4], context: clicked(403))
-        _ = try await provider.call("cmux.onboarding.makeItYours.material", params: ["value": "glass"], context: clicked(404))
+        Self.pick(model, "workStyle", ["value": "terminal"])
+        Self.pick(model, "density", ["value": "spacious"])
+        Self.pick(model, "background", ["id": "daily"])
+        Self.pick(model, "opacity", ["value": 0.4])
+        Self.pick(model, "material", ["value": "glass"])
         var ended: Bool?
         model.onEnd = { ended = $0 }
-        _ = try await provider.call("cmux.onboarding.skip", params: [:], context: clicked(405))
+        model.skipStep()
         #expect(skipped.current == opened)
         #expect(skipped.applied.last?.old == FirstRunChoices(workStyle: .terminal, density: "spacious", background: "daily", opacity: 0.4, material: .glass))
         #expect(ended == false)
 
         let continued = Source(opened)
         let other = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: continued)
-        let page = OnboardingPageProvider(model: other)
         other.stepDidAppear()
         await Self.until { other.makeItYours.loaded }
-        _ = try await page.call("cmux.onboarding.makeItYours.density", params: ["value": "ultraCompact"], context: clicked(500))
-        _ = try await page.call("cmux.onboarding.next", params: [:], context: clicked(501))
+        Self.pick(other, "density", ["value": "ultraCompact"])
+        other.next()
         #expect(continued.current.density == "ultraCompact")
         #expect(other.ended)
     }
@@ -156,52 +163,22 @@ import Testing
         #expect(source.current == opening)
     }
 
-    @Test func thePagesOpsSetTheChoicesOnTheirStepOnly() async throws {
-        let source = Source()
-        let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source)
-        let provider = OnboardingPageProvider(model: model)
-        model.stepDidAppear()
-        await Self.until { model.makeItYours.loaded }
-        let state = try await provider.call("cmux.onboarding.state", params: [:], context: PageCallContext(page: "cmux.onboarding"))
-        let make = try #require(state["makeItYours"])
-        #expect(state["step"]?.stringValue == "makeItYours")
-        #expect(make["workStyle"]?.stringValue == "gui")
-        #expect(make["density"]?.stringValue == "cozy")
-        #expect(make["densities"]?.arrayValue?.compactMap { $0["id"]?.stringValue } == DensityPreset.allCases.map(\.rawValue))
-        #expect(make["background"] == .null)
-        #expect(make["opacity"]?.doubleValue == 0.8)
-        #expect(make["opacitySet"]?.boolValue == false)
-        #expect(make["material"] == .null)
-        #expect(make["chatsRunIn"]?.stringValue == "local", "chats stay on this Mac until the person picks Cloud")
-        #expect(make["materials"]?.arrayValue?.compactMap(\.stringValue) == ["none", "frosted", "glass", "glass-clear"])
-        #expect(state["footer"]?["primary"]?.stringValue == "continue")
-
-        _ = try await provider.call("cmux.onboarding.makeItYours.workStyle", params: ["value": "terminal"], context: clicked(300))
-        _ = try await provider.call("cmux.onboarding.makeItYours.density", params: ["value": "spacious"], context: clicked(301))
-        _ = try await provider.call("cmux.onboarding.makeItYours.background", params: ["id": "daily"], context: clicked(302))
-        _ = try await provider.call("cmux.onboarding.makeItYours.opacity", params: ["value": 0.55], context: clicked(303))
-        _ = try await provider.call("cmux.onboarding.makeItYours.material", params: ["value": "frosted"], context: clicked(304))
-        #expect(source.current == FirstRunChoices(workStyle: .terminal, density: "spacious", background: "daily", opacity: 0.55, material: .frosted))
-        _ = try await provider.call("cmux.onboarding.makeItYours.chatsRunIn", params: ["value": "cloud"], context: clicked(307))
-        #expect(source.current.chatsRunIn == .cloud)
-        #expect(source.applied.last?.old.chatsRunIn == .local)
-        let after = try await provider.call("cmux.onboarding.state", params: [:], context: PageCallContext(page: "cmux.onboarding"))
-        #expect(after["makeItYours"]?["opacity"]?.doubleValue == 0.55)
-        #expect(after["makeItYours"]?["opacitySet"]?.boolValue == true)
-        #expect(after["makeItYours"]?["material"]?.stringValue == "frosted")
-        #expect(after["makeItYours"]?["chatsRunIn"]?.stringValue == "cloud")
-        for (op, params) in [("background", ["id": "elsewhere"]), ("density", ["value": "huge"]), ("material", ["value": "chrome"]),
-                             ("opacity", ["value": 2]), ("chatsRunIn", ["value": "moon"])] as [(String, JSONValue)] {
-            await #expect(throws: PageError.self) {
-                _ = try await provider.call("cmux.onboarding.makeItYours.\(op)", params: params, context: clicked(310))
-            }
-        }
-        _ = try await provider.call("cmux.onboarding.makeItYours.background", params: ["id": .null], context: clicked(305))
-        #expect(source.current.background == nil, "null is no background")
-
-        let other = OnboardingPageProvider(model: OnboardingModel(services: MockOnboardingServices(), step: .agents, choices: Source()))
-        await #expect(throws: PageError.self) {
-            _ = try await other.call("cmux.onboarding.makeItYours.workStyle", params: ["value": "terminal"], context: clicked(306))
+    /// Make cmux Yours replays the immersive onboarding at its personalize stage (Settings' Replay the Intro, the
+    /// palette): Skip there puts back what was set when it opened, as the old window's Skip did; finishing keeps the picks.
+    @Test func skippingTheImmersivePersonalizeStagePutsBackTheOpeningChoices() async {
+        _ = NSApplication.shared
+        for completed in [false, true] {
+            let opening = FirstRunChoices(workStyle: .terminal, density: "compact", background: nil)
+            let source = Source(opening)
+            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source),
+                                                 host: nil, showDevBar: false)
+            state.stage = .personalize
+            state.model.makeItYours.start()
+            await Self.until { state.model.makeItYours.loaded }
+            _ = state.model.makeItYours.setDensity("spacious")
+            state.finish(completed: completed)
+            #expect(source.current.density == (completed ? "spacious" : "compact"), "completed=\(completed)")
+            state.stop()
         }
     }
 
@@ -288,13 +265,12 @@ import Testing
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let source = FirstRunChoicesSettingsSource(settings: { settings })
         let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source)
-        let provider = OnboardingPageProvider(model: model)
         model.stepDidAppear()
         await Self.until { model.makeItYours.loaded }
         await source.settled()
         #expect(writer.publishes == 0, "opening the step reads, it writes nothing")
 
-        _ = try await provider.call("cmux.onboarding.makeItYours.density", params: ["value": "spacious"], context: clicked(600))
+        Self.pick(model, "density", ["value": "spacious"])
         await source.settled()
         #expect(writer.publishes == 1)
         var file = try JSONC.parse(String(contentsOf: url, encoding: .utf8))
@@ -302,7 +278,7 @@ import Testing
         #expect(file.value(at: ["appearance", "customDensity"]) == nil, "the built-in ends the custom density in the same write")
         #expect(settings.snapshot.density == "spacious")
 
-        _ = try await provider.call("cmux.onboarding.makeItYours.opacity", params: ["value": 0.4], context: clicked(601))
+        Self.pick(model, "opacity", ["value": 0.4])
         await source.settled()
         #expect(writer.publishes == 2)
         file = try JSONC.parse(String(contentsOf: url, encoding: .utf8))
@@ -311,7 +287,7 @@ import Testing
 
         for (index, (op, params)) in ([("workStyle", ["value": "terminal"]), ("background", ["id": "daily"]), ("material", ["value": "glass"])]
                                       as [(String, JSONValue)]).enumerated() {
-            _ = try await provider.call("cmux.onboarding.makeItYours.\(op)", params: params, context: clicked(602 + Double(index)))
+            Self.pick(model, op, params)
             await source.settled()
             #expect(writer.publishes == 3 + index, "\(op) is one publish")
         }
@@ -320,102 +296,6 @@ import Testing
         source.apply(FirstRunChoices(workStyle: .gui, density: "cozy", background: nil, opacity: 0.7, material: .frosted), from: model.makeItYours.choices)
         await source.settled()
         #expect(writer.publishes == 6)
-    }
-
-    /// The intro walk's screens (a look bundle, the trust and noise rows, Tidy) write their settings in
-    /// one publish per click, refuse a path the walk does not own, and Skip puts them back with the picks.
-    @Test func walkWritesAreOnePublishAndSkipPutsThemBack() async throws {
-        let (settings, writer, url) = try await countedSettings(Self.ownSettings)
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        let source = FirstRunChoicesSettingsSource(settings: { settings })
-        let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source)
-        let provider = OnboardingPageProvider(model: model)
-        model.stepDidAppear()
-        await Self.until { model.makeItYours.loaded }
-        await source.settled()
-
-        let bundle: JSONValue = ["writes": .array([
-            ["path": "appearance.twoTone", "value": "auto"],
-            ["path": "ui.calm", "value": "calm"],
-            ["path": "appearance.density", "value": "ultraCompact"],
-            ["path": "agents.defaultPermissionMode", "value": "ask"],
-            ["path": "notifications.sound", "value": .null],
-            ["path": "agentPane.composerLook", "value": "studio"],
-            ["path": "sidebar.groupBy", "value": "folder"],
-        ])]
-        _ = try await provider.call("cmux.onboarding.makeItYours.walk", params: bundle, context: clicked(650))
-        await source.settled()
-        #expect(writer.publishes == 1, "a bundle is one publish")
-        let file = try JSONC.parse(String(contentsOf: url, encoding: .utf8))
-        #expect(file.value(at: ["appearance", "twoTone"])?.stringValue == "auto")
-        #expect(file.value(at: ["ui", "calm"])?.stringValue == "calm")
-        #expect(file.value(at: ["agents", "defaultPermissionMode"])?.stringValue == "ask")
-        #expect(file.value(at: ["agentPane", "composerLook"])?.stringValue == "studio", "the Studio tile's composer")
-        #expect(file.value(at: ["sidebar", "groupBy"])?.stringValue == "folder", "the Studio tile's sidebar")
-        #expect(file.value(at: ["appearance", "customDensity"]) == nil, "a bundle's density carries its linked edit")
-        await Self.until { model.makeItYours.choices.density == "ultraCompact" }
-        #expect(model.makeItYours.walk["appearance.twoTone"]?.stringValue == "auto")
-
-        await #expect(throws: (any Error).self) {
-            _ = try await provider.call("cmux.onboarding.makeItYours.walk",
-                                        params: ["writes": .array([["path": "terminal.fontSize", "value": 20]])], context: clicked(651))
-        }
-        await source.settled()
-        #expect(writer.publishes == 1, "a path the walk does not own writes nothing")
-
-        _ = try await provider.call("cmux.onboarding.skip", params: [:], context: clicked(652))
-        await source.settled()
-        #expect(writer.publishes == 2, "Skip is one publish")
-        #expect(try String(contentsOf: url, encoding: .utf8) == Self.ownSettings)
-    }
-
-    /// The setups shelf (`experiments.setupShelf`, off by default): with it off a setup's key is one the
-    /// walk op refuses, as before; with it on a setup is one publish, and Skip puts it back.
-    @Test func setupShelfPathsOnlyWithTheSwitchOn() async throws {
-        let dense: JSONValue = ["writes": .array([
-            ["path": "sidebar.style", "value": "rail"],
-            ["path": "tabs.barPosition", "value": "bottom"],
-            ["path": "layout.panePadding", "value": 2],
-        ])]
-        do {
-            let (settings, writer, url) = try await countedSettings(Self.ownSettings)
-            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-            let source = FirstRunChoicesSettingsSource(settings: { settings })
-            let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source)
-            let provider = OnboardingPageProvider(model: model)
-            model.stepDidAppear()
-            await Self.until { model.makeItYours.loaded }
-            await source.settled()
-            #expect(!model.makeItYours.setupShelf)
-            await #expect(throws: (any Error).self) {
-                _ = try await provider.call("cmux.onboarding.makeItYours.walk", params: dense, context: clicked(660))
-            }
-            await source.settled()
-            #expect(writer.publishes == 0, "with the switch off a setup's key writes nothing")
-        }
-        let on = JSONValue.object([
-            "experiments": .object(["setupShelf": .bool(true)]),
-            "tabs": .object(["barPosition": .string("top")]),
-        ]).prettyText() + "\n"
-        let (settings, writer, url) = try await countedSettings(on)
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        let source = FirstRunChoicesSettingsSource(settings: { settings })
-        let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source)
-        let provider = OnboardingPageProvider(model: model)
-        model.stepDidAppear()
-        await Self.until { model.makeItYours.loaded }
-        await source.settled()
-        #expect(model.makeItYours.setupShelf)
-        #expect(model.makeItYours.walk["tabs.barPosition"]?.stringValue == "top", "the page reads the shelf's keys")
-        _ = try await provider.call("cmux.onboarding.makeItYours.walk", params: dense, context: clicked(661))
-        await source.settled()
-        #expect(writer.publishes == 1, "a setup is one publish")
-        let file = try JSONC.parse(String(contentsOf: url, encoding: .utf8))
-        #expect(file.value(at: ["sidebar", "style"])?.stringValue == "rail")
-        #expect(file.value(at: ["tabs", "barPosition"])?.stringValue == "bottom")
-        _ = try await provider.call("cmux.onboarding.skip", params: [:], context: clicked(662))
-        await source.settled()
-        #expect(try String(contentsOf: url, encoding: .utf8) == on, "Skip puts the shelf's keys back")
     }
 
     /// A reopen from the palette right after Skip (its restore still queued behind a pick's write)
@@ -444,20 +324,19 @@ import Testing
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let source = FirstRunChoicesSettingsSource(settings: { settings })
         let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source)
-        let provider = OnboardingPageProvider(model: model)
         model.stepDidAppear()
         await Self.until { model.makeItYours.loaded }
         let opened = model.makeItYours.choices
-        for (index, (op, params)) in ([("workStyle", ["value": "terminal"]), ("density", ["value": "spacious"]), ("background", ["id": "daily"]),
-                                       ("opacity", ["value": 0.4]), ("material", ["value": "glass"])] as [(String, JSONValue)]).enumerated() {
-            _ = try await provider.call("cmux.onboarding.makeItYours.\(op)", params: params, context: clicked(700 + Double(index)))
+        for (op, params) in [("workStyle", ["value": "terminal"]), ("density", ["value": "spacious"]), ("background", ["id": "daily"]),
+                             ("opacity", ["value": 0.4]), ("material", ["value": "glass"])] as [(String, JSONValue)] {
+            Self.pick(model, op, params)
         }
         await source.settled()
         let beforeSkip = writer.publishes
         #expect(beforeSkip >= 1 && beforeSkip <= 5)
         var ended: Bool?
         model.onEnd = { ended = $0 }
-        _ = try await provider.call("cmux.onboarding.skip", params: [:], context: clicked(710))
+        model.skipStep()
         await source.settled()
         #expect(ended == false)
         #expect(writer.publishes == beforeSkip + 1, "Skip is one publish")
@@ -481,18 +360,17 @@ import Testing
 
         let picked = FirstRunChoicesSettingsSource(settings: { blank })
         let walked = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: picked)
-        let page = OnboardingPageProvider(model: walked)
         walked.stepDidAppear()
         await Self.until { walked.makeItYours.loaded }
-        _ = try await page.call("cmux.onboarding.makeItYours.workStyle", params: ["value": "terminal"], context: clicked(720))
-        _ = try await page.call("cmux.onboarding.makeItYours.opacity", params: ["value": 0.3], context: clicked(721))
+        Self.pick(walked, "workStyle", ["value": "terminal"])
+        Self.pick(walked, "opacity", ["value": 0.3])
         await picked.settled()
         walked.skipStep()
         await picked.settled()
         #expect(try JSONC.parse(String(contentsOf: blankURL, encoding: .utf8)) == .object([:]))
     }
 
-    /// The walk replayed (the palette's Make cmux Yours) opens on the person's current settings, not
+    /// The personalize step replayed (the palette's Make cmux Yours) opens on the person's current settings, not
     /// the defaults, and its Skip leaves everything as it was when it opened: the picks a first walk
     /// kept stay.
     @Test func aReplayedWalkOpensOnTheCurrentSettingsAndSkipKeepsThem() async throws {
@@ -500,27 +378,25 @@ import Testing
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let source = FirstRunChoicesSettingsSource(settings: { settings })
         let first = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source)
-        let page = OnboardingPageProvider(model: first)
         first.stepDidAppear()
         await Self.until { first.makeItYours.loaded }
-        _ = try await page.call("cmux.onboarding.makeItYours.workStyle", params: ["value": "terminal"], context: clicked(800))
-        _ = try await page.call("cmux.onboarding.makeItYours.density", params: ["value": "spacious"], context: clicked(801))
-        _ = try await page.call("cmux.onboarding.next", params: [:], context: clicked(802))
+        Self.pick(first, "workStyle", ["value": "terminal"])
+        Self.pick(first, "density", ["value": "spacious"])
+        first.next()
         await source.settled()
         #expect(first.ended)
         let kept = try String(contentsOf: url, encoding: .utf8)
 
         let replay = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source)
-        let again = OnboardingPageProvider(model: replay)
         replay.stepDidAppear()
         await Self.until { replay.makeItYours.loaded }
         #expect(replay.makeItYours.choices.workStyle == .terminal, "the replay opens on what is set now")
         #expect(replay.makeItYours.choices.density == "spacious")
-        _ = try await again.call("cmux.onboarding.makeItYours.background", params: ["id": "daily"], context: clicked(810))
-        _ = try await again.call("cmux.onboarding.makeItYours.opacity", params: ["value": 0.3], context: clicked(811))
+        Self.pick(replay, "background", ["id": "daily"])
+        Self.pick(replay, "opacity", ["value": 0.3])
         await source.settled()
         let beforeSkip = writer.publishes
-        _ = try await again.call("cmux.onboarding.skip", params: [:], context: clicked(812))
+        replay.skipStep()
         await source.settled()
         #expect(writer.publishes == beforeSkip + 1)
         #expect(try String(contentsOf: url, encoding: .utf8) == kept, "Skip puts back the replay's opening, not the defaults")
@@ -555,21 +431,4 @@ import Testing
         #expect(offered.dropFirst().allSatisfy { !$0.name.isEmpty })
     }
 
-    /// Once per install and only on a first run: an upgrade marks it and never shows it.
-    @Test func theStepShowsOnceOnAFirstRunAndNeverOnAnUpgrade() async throws {
-        var shown: [OnboardingModel.Step] = []
-        let presenter = OnboardingWindowPresenter(makeModel: { OnboardingModel(services: MockOnboardingServices(), step: $0, choices: Source()) },
-                                                  activeLook: nil, present: { shown.append($0.model.step) })
-        let upgraded = try #require(UserDefaults(testSuiteName: "cmux-make-yours-\(UUID().uuidString)"))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: false, defaults: upgraded)
-        #expect(shown.isEmpty && upgraded.bool(forKey: OnboardingWindowPresenter.makeItYoursShownKey))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: upgraded)
-        #expect(shown.isEmpty, "a later launch that looks like a first run still skips it")
-
-        let fresh = try #require(UserDefaults(testSuiteName: "cmux-make-yours-\(UUID().uuidString)"))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: fresh)
-        #expect(shown == [.makeItYours])
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: fresh)
-        #expect(shown == [.makeItYours], "once per install")
-    }
 }
