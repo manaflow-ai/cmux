@@ -2532,7 +2532,7 @@ function TranscriptView({
           known &&
           known.sessionId === sessionId &&
           known.width === rowWidthRef.current &&
-          Boolean(known.actions) === Boolean(actions) &&
+          (versionOnly === "reply-room" || Boolean(known.actions) === Boolean(actions)) &&
           known.status === (status || undefined) &&
           (row === undefined || (known.open ?? "") === rowOpenState(sessionId, row))
         ) {

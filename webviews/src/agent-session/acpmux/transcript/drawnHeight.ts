@@ -36,14 +36,15 @@ export type ReportDrawn = (
 
 /// Enqueues a row's pre-paint measurement after all sibling content layout effects have written.
 /// `versionOnly`: only the row's version changed since its last queue (a streamed token), which the
-/// row's ResizeObserver reports if it changed the row's size (queueDrawn).
+/// row's ResizeObserver reports if it changed the row's size (queueDrawn). `reply-room` marks the
+/// footer-to-reply-room class swap, whose border-box change is likewise reported by the observer.
 export type QueueDrawn = (
   node: HTMLElement,
   id: string,
   version: number,
   actions?: boolean,
   status?: string,
-  versionOnly?: boolean,
+  versionOnly?: boolean | "reply-room",
   row?: AcpmuxRow,
 ) => () => void;
 

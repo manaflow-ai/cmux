@@ -396,7 +396,7 @@ export const RowFrame = React.memo(function RowFrame({
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || !observer) return;
-    observer.observe(node);
+    observer.observe(node, { box: "border-box" });
     return () => observer.unobserve(node);
   }, [observer]);
   // What the last queue was for, but the version: a commit that changed only the version (a streamed
@@ -436,10 +436,25 @@ export const RowFrame = React.memo(function RowFrame({
       node.className,
     ];
     queuedFor.current = now;
+    const previousClassName = was?.[was.length - 1];
+    const footerToReplyRoom =
+      was !== undefined &&
+      was[7] === true &&
+      replyActions &&
+      typeof previousClassName === "string" &&
+      previousClassName.replace(" acpmux-row--before-footer", " acpmux-row--reply-room") === node.className;
     const versionOnly = was !== undefined && now.every((value, at) => value === was[at]);
     // The row is read for its open state; its id and version say when that changed, so a new object
     // with the same version queues nothing again (a toggle inside it is its observer's report).
-    return queueDrawn(node, row.id, row.version, replyActions, status, versionOnly, drawnRow.current);
+    return queueDrawn(
+      node,
+      row.id,
+      row.version,
+      replyActions,
+      status,
+      footerToReplyRoom ? "reply-room" : versionOnly,
+      drawnRow.current,
+    );
   }, [
     row.id,
     row.version,
