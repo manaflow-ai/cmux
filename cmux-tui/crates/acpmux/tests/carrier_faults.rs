@@ -1180,7 +1180,7 @@ impl MeshHub for OutageHub {
             self.unavailable()?;
             self.state.lock().unwrap().heartbeats.push(beat.clone());
             self.changed.notify_waiters();
-            Ok(HeartbeatReply { daemon_id: "inst_b".into(), ttl_seconds: 90 })
+            Ok(HeartbeatReply { daemon_id: "inst_b".into(), ttl_seconds: 90, ..Default::default() })
         })
     }
 

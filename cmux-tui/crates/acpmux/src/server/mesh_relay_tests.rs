@@ -20,7 +20,11 @@ impl MeshHub for Beats {
     ) -> BoxFuture<'a, Result<crate::mesh::HeartbeatReply, HubError>> {
         self.0.lock().unwrap().push((tokio::time::Instant::now(), beat.clone()));
         Box::pin(async {
-            Ok(crate::mesh::HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90 })
+            Ok(crate::mesh::HeartbeatReply {
+                daemon_id: "inst_a".into(),
+                ttl_seconds: 90,
+                ..Default::default()
+            })
         })
     }
     fn send<'a>(

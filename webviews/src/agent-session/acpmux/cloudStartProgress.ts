@@ -9,6 +9,7 @@ import {
   type CloudPlanId,
   type CloudSizeLocked,
 } from "./cloudPlans";
+import { CLOUD_LIMIT_CODES, cloudLimit, cloudLimitWords, type CloudLimit } from "./cloudLimit";
 import { translate, type StringKey } from "./i18n";
 import { errorMessage } from "./transportErrors";
 import { sliceWhole } from "../../ui/wholeChars";
@@ -115,6 +116,9 @@ export type CloudStartProgress = {
   /// The folder needs a larger machine than the plan includes (`cloud_size_locked`): the card names the size and
   /// offers the plan that has it (none: already the largest), This Mac and Retry.
   sizeLocked?: CloudSizeLocked;
+  /// A plan limit refused the start (cloudLimit.ts: machines, machine minutes, the model allowance, a spend cap): the
+  /// card says what was hit and offers the upgrade, credits, the person's own login, Retry and This Mac.
+  limit?: CloudLimit;
   /// What failed and the step offered (host `details.surface`, cmux-cloud-start-core `surface::surface`;
   /// ask-17e4ae3662): the card's headline and next line above the failure's words.
   surface?: CloudStartSurface;
@@ -662,7 +666,38 @@ export function cloudStartEnded(
   const spend = refusedHere ? undefined : spendRefusal(answer.code, answer.message);
   if (spend) {
     const { signingIn: _s, ask: _a, retryable: _r, ...rest } = current;
-    return { ...rest, state: "failed", code: spend, message: translate(SPEND_WORDS[spend]) };
+    const limit = cloudLimit(spend, answer.details);
+    return {
+      ...rest,
+      state: "failed",
+      code: spend,
+      message: translate(SPEND_WORDS[spend]),
+      ...(limit ? { limit } : {}),
+    };
+  }
+  // A plan limit (machines, machine minutes, the model allowance): the card says it and offers the ways past it.
+  const limit = refusedHere ? undefined : cloudLimit(answer.code, answer.details);
+  if (limit) {
+    const {
+      signingIn: _s,
+      ask: _a,
+      retryable: _r,
+      planTeam: _p,
+      plans: _pl,
+      stalled: _st,
+      sizeLocked: _sl,
+      surface: _su,
+      cloudSetup: _cs,
+      ...rest
+    } = current;
+    return {
+      ...rest,
+      state: "failed",
+      code: answer.code,
+      // The server's words name the plan and the amount; without them the card's own line says what was hit.
+      message: line(answer.message, 240) ?? cloudLimitWords(limit).headline,
+      limit,
+    };
   }
   // The folder needs a larger machine than the plan includes (platform size check before any machine): show the size
   // and the plan with it; Retry stays for after an upgrade.
@@ -779,6 +814,7 @@ const OWN_RECOVERY = new Set([
   "cloud_member_budget",
   "cloud_folder_too_big",
   "cloud_size_locked",
+  ...CLOUD_LIMIT_CODES,
 ]);
 const FOLDER_REFUSALS = new Set([
   "cloud_folder_missing",
@@ -791,7 +827,7 @@ const RETRY_REFUSALS = new Set(["transport.gesture_required", "cloud_team_switch
 
 export function cloudStartWayOn(start: CloudStartProgress): readonly CloudStartWayOn[] {
   const code = start.code ?? "";
-  if (start.state !== "failed" || start.retryable || OWN_RECOVERY.has(code)) return [];
+  if (start.state !== "failed" || start.limit || start.retryable || OWN_RECOVERY.has(code)) return [];
   if (FOLDER_REFUSALS.has(code)) return ["pick-folder", "no-folder"];
   if (code === CLOUD_CHAT_NOT_SHOWN) return ["reload", "dismiss"];
   if (code === "unavailable_now") return ["new-cloud-chat"];

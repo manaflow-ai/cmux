@@ -56,6 +56,7 @@ pub mod additions_thread;
 pub mod agent_home_pull;
 #[cfg(all(test, unix))]
 mod agent_home_pull_tests;
+pub mod agent_risk;
 pub mod agent_scope;
 #[cfg(target_os = "linux")]
 mod agent_socket;
@@ -96,6 +97,7 @@ mod hotplug_tests;
 pub mod keep_warm;
 pub mod machine_preview;
 pub mod machine_request;
+pub mod machine_resize;
 pub mod machine_self;
 pub mod mcp_call;
 #[cfg(all(test, unix))]
@@ -104,6 +106,9 @@ pub mod page_cache;
 pub mod page_in;
 #[cfg(all(test, unix))]
 mod page_in_tests;
+pub mod pausing_mark;
+#[cfg(test)]
+mod pausing_mark_tests;
 #[cfg(target_os = "linux")]
 mod poster_http;
 pub mod pressure;
