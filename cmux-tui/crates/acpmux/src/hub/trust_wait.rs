@@ -227,7 +227,7 @@ impl Hub {
     ) -> Result<Option<bool>, RpcError> {
         let Some(paths) = self.trust_gate() else { return Ok(Some(false)) };
         let family = self.trust_family(harness).await;
-        let web = Self::web_turn(parent);
+        let web = self.held_web_turn(parent);
         let asked = cwd.to_string_lossy().into_owned();
         let key = match self.trust_level_of(&paths, &asked, &family).await {
             Ok(read) if passes(&read, web) => return Ok(Some(!read.by_rule_only())),
