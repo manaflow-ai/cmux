@@ -1022,8 +1022,8 @@ app_cache_install() {
 # for days can lose a runtime it still lists as available: every create in a device set says "runtime path not found"
 # with the runtime mounted and Ready (cmux25 pair 1, 2026-12-05: this user's service up 4d11h; a restart fixed it).
 # Only when no simulator of this user runs (no launchd_sim), so no booted device of another slot or pair goes down.
-# The service is signalled through launchd by its job label in this user's domain, never by a name or pattern
-# (tests/test_ci_fleet_rule_lints.py): a pattern also matches any other process whose arguments name the service.
+# The service is signalled through launchd by its job label in this user's domain, never by a name or pattern:
+# a pattern also matches any other process whose arguments name the service (the fleet rule lint).
 sim_create() {
   local err out
   err="$(mktemp -t sim-create)"
