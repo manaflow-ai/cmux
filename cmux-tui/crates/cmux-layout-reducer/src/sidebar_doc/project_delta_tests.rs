@@ -5,6 +5,7 @@ use super::doc::Doc;
 use super::model::*;
 use super::order_key;
 use super::project::{Projection, project};
+use super::node_diff::NodeEdit;
 use super::project_delta::{apply, diff, normalized};
 use super::reduce::apply_in_place;
 use super::view::{LiveWorkspace, ViewRequest, view};
@@ -115,13 +116,13 @@ fn a_pins_delta_does_not_grow_with_the_sidebar() {
 }
 
 #[test]
-fn a_splice_on_another_base_does_not_fit() {
+fn an_edit_on_another_base_does_not_fit() {
     let (mut doc, live) = fixture(6);
     let before = projected(&doc, &live);
     run(&mut doc, json!([{"op": "pin", "items": [item_id("w5")]}]));
     let delta = diff(&before, &projected(&doc, &live));
     let mut other = Projection::default();
     other.machines.insert(S.into(), vec![]);
-    assert!(delta.machines.iter().any(|edit| edit.delete > 0));
+    assert!(delta.machines.iter().any(|edit| edit.edits.iter().any(|e| matches!(e, NodeEdit::Remove { .. }))));
     assert!(!apply(&mut other, &delta));
 }
