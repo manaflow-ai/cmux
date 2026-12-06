@@ -31,7 +31,9 @@
 //! Rows: `lan` (the direct path), `turn` (relay only, TURN over UDP),
 //! `turn-tls` (UDP blocked: TURN over TLS), `relay` (cmux's WebSocket
 //! relay). `--consume-mbit` reads the flood no faster than that, as a phone
-//! that parses and draws it. Prints one JSON line.
+//! that parses and draws it. `--upload 1` sends the bytes the other way
+//! instead (the phone uploads a file and the Mac reads it), with the ping
+//! beside it. Prints one JSON line.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -73,6 +75,9 @@ struct Args {
     consume_mbit: f64,
     idle_keys: u32,
     limit_s: u64,
+    /// `--upload 1`: the phone sends the bytes and the Mac reads them (a
+    /// file upload), instead of the Mac's flood.
+    upload: bool,
 }
 
 fn args() -> Args {
@@ -86,6 +91,7 @@ fn args() -> Args {
         consume_mbit: 0.0,
         idle_keys: 60,
         limit_s: 90,
+        upload: false,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
@@ -102,6 +108,7 @@ fn args() -> Args {
             "--consume-mbit" => parsed.consume_mbit = real(),
             "--idle-keys" => parsed.idle_keys = u32::try_from(number()).unwrap_or(u32::MAX),
             "--limit" => parsed.limit_s = number(),
+            "--upload" => parsed.upload = number() != 0,
             other => eprintln!("ignoring unknown flag {other}"),
         }
     }
@@ -284,6 +291,11 @@ fn stamp_of(bytes: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
 }
 
+/// Upload timeline (`BENCH_TIMELINE=1`): bytes the Mac's sink has read and
+/// the last ping's round trip.
+static SINK_GOT: AtomicU64 = AtomicU64::new(0);
+static LAST_PING_US: AtomicU64 = AtomicU64::new(0);
+
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() {
     // RUST_LOG=cmux_mobile_link=debug shows the route changes, on stderr.
@@ -392,6 +404,22 @@ async fn main() {
                             while receiver.recv().await.is_some() {}
                         });
                     }
+                    "sink" => {
+                        // An upload: read what the phone was asked to send,
+                        // then say it all arrived.
+                        tokio::spawn(async move {
+                            let Some(ChannelEvent::Data(ask)) = receiver.recv().await else { return };
+                            let total = stamp_of(&ask, 0).unwrap_or(0);
+                            let mut got = 0u64;
+                            while got < total {
+                                let Some(ChannelEvent::Data(bytes)) = receiver.recv().await else { return };
+                                got += bytes.len() as u64;
+                                SINK_GOT.store(got, Ordering::Relaxed);
+                            }
+                            let _ = sender.send(Bytes::copy_from_slice(&got.to_be_bytes())).await;
+                            while receiver.recv().await.is_some() {}
+                        });
+                    }
                     "echo" => {
                         *lock(&other) = Some(Arc::new(sender));
                         tokio::spawn(async move { while receiver.recv().await.is_some() {} });
@@ -486,8 +514,89 @@ async fn main() {
     let path_at_start = *connected.path.borrow();
     let changes_before = path_changes.load(Ordering::Relaxed);
 
-    // The flood.
     let total = args.megabytes * 1024 * 1024 / CHUNK as u64 * CHUNK as u64;
+    if args.upload {
+        // The phone's upload, with a ping beside it (the keepalive's view).
+        let sink = connected.link.open("sink", serde_json::json!({})).await.expect("open sink");
+        let (sink_sender, mut sink_receiver) = sink.split();
+        let done = Arc::new(AtomicBool::new(false));
+        let pinging = {
+            let (record, link, done) = (Arc::clone(&record), connected.link.clone(), Arc::clone(&done));
+            tokio::spawn(async move {
+                while !done.load(Ordering::Relaxed) {
+                    let took = match tokio::time::timeout(Duration::from_secs(20), link.ping()).await {
+                        Ok(Ok(rtt)) => rtt,
+                        Ok(Err(_)) => break,
+                        Err(_) => Duration::from_secs(20),
+                    };
+                    let took_us = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+                    lock(&record).ping_us.push(took_us);
+                    LAST_PING_US.store(took_us, Ordering::Relaxed);
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            })
+        };
+        let began = Instant::now();
+        if std::env::var("BENCH_TIMELINE").is_ok() {
+            // Each half second: megabytes the Mac has read, the rate over
+            // that half second and the last ping's round trip.
+            tokio::spawn(async move {
+                let mut before = 0u64;
+                loop {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    let got = SINK_GOT.load(Ordering::Relaxed);
+                    eprintln!(
+                        "UPTL t={:.1} mb={:.2} mbit={:.1} ping_ms={:.0}",
+                        began.elapsed().as_secs_f64(),
+                        got as f64 / 1048576.0,
+                        (got - before) as f64 * 16.0 / 1e6,
+                        LAST_PING_US.load(Ordering::Relaxed) as f64 / 1000.0,
+                    );
+                    before = got;
+                }
+            });
+        }
+        let sending = async {
+            sink_sender.send(Bytes::copy_from_slice(&total.to_be_bytes())).await.ok()?;
+            let mut sent = 0u64;
+            while sent < total {
+                sink_sender.send(Bytes::from(vec![0x5a; CHUNK])).await.ok()?;
+                sent += CHUNK as u64;
+            }
+            match sink_receiver.recv().await {
+                Some(ChannelEvent::Data(_)) => Some(()),
+                _ => None,
+            }
+        };
+        let complete =
+            matches!(tokio::time::timeout(Duration::from_secs(args.limit_s), sending).await, Ok(Some(())));
+        let seconds = began.elapsed().as_secs_f64();
+        done.store(true, Ordering::Relaxed);
+        pinging.abort();
+        let closed =
+            connected.link.is_closed().then(|| connected.link.closed_state().borrow().clone()).flatten();
+        let mut record = std::mem::take(&mut *lock(&record));
+        println!(
+            "{{\"row\":\"{}\",\"upload\":true,\"relay_rtt_ms\":{},\"mbit\":{},\"mb\":{},\"path\":\"{:?}\",\
+             \"path_end\":\"{:?}\",\"path_changes\":{},\"complete\":{},\"seconds\":{:.2},\
+             \"mbit_delivered\":{:.2},\"ping_ms\":{},\"link_closed\":{},\"mac_closed\":{}}}",
+            args.row,
+            args.relay_rtt_ms,
+            args.mbit,
+            args.megabytes,
+            path_at_start,
+            *connected.path.borrow(),
+            path_changes.load(Ordering::Relaxed) - changes_before,
+            complete,
+            seconds,
+            if complete { total as f64 * 8.0 / 1e6 / seconds } else { 0.0 },
+            percentiles(&mut record.ping_us),
+            closed.map_or_else(|| "null".to_owned(), |why| format!("{why:?}")),
+            mac_closed.load(Ordering::Relaxed),
+        );
+        return;
+    }
+    // The flood.
     let (flood_sender, mut flood_receiver) = flood.split();
     flooding.store(true, Ordering::Relaxed);
     let began_us = clock.us();
