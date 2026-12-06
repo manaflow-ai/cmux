@@ -11,8 +11,9 @@ import UniformTypeIdentifiers
 
 /// The composer row (classic cmux iOS's terminal composer): a paperclip
 /// menu (Photo Library, Choose Files, Paste, Camera) and voice mode in 40 pt
-/// glass circles, then the growing field in a rounded glass container with the send
-/// circle inside it, riding the last line. Send delivers the draft as one
+/// glass circles, then the growing field in a rounded container with the send
+/// circle inside it, riding the last line. The field is Liquid Glass on iOS 27 and
+/// draws the one-line glass's look on iOS 26 (`ComposerFieldSurface`). Send delivers the draft as one
 /// paste plus Return (`ComposerSubmit`); Return in the field starts a new line.
 /// It sits below the key row, nearest the keyboard, and is open by default.
 /// Jump to bottom is its own row above the key row (`TerminalJumpToBottomRow`).
@@ -198,7 +199,7 @@ struct TerminalComposer: View {
             .frame(width: TerminalDockMetrics.sendDiameter, height: TerminalDockMetrics.sendDiameter)
             // ↑ (send) is the primary action: a plain filled circle in the monochrome accent, never
             // blue (design/ios.md) and never Liquid Glass of its own (Aziz 2026-12-03: "The white
-            // send button should not be liquid glass, just a normal material"); the field's glass
+            // send button should not be liquid glass, just a normal material"); the field's surface
             // around it stays. Empty at a shell prompt (disabled): the plain fill of a control with nothing to do.
             .cmuxMobilePressBackground(failed ? Color.red
                                        : canSend || model.isUploading ? Color.cmuxMobileAccent
@@ -340,8 +341,8 @@ struct ComposerCircleLabel: View {
 }
 
 extension View {
-    /// The composer's Liquid Glass (classic: the field container and the
-    /// round buttons). No opaque backing: the screen's own backing under the
+    /// The composer's Liquid Glass (classic: the round buttons and the find
+    /// row's field; the composer's field is `ComposerFieldSurface`). No opaque backing: the screen's own backing under the
     /// dock keeps scrolled rows from showing through (SPEC M3).
     func glassSurface(in shape: some Shape) -> some View {
         glassEffect(.regular.interactive(), in: shape)

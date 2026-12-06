@@ -9,7 +9,8 @@ import SwiftUI
 /// one 34 and 63-70, a 161 pt one 26 and 53-60, and from about 200 pt on the rim is 68 on every
 /// edge (Aziz, 2026-12-06, TestFlight on iOS 26.4: "I still [see the] glass border change after
 /// 7 lines"). SwiftUI and UIKit glass, interactive or not, in a container or not, and a fixed-size
-/// view whose glass shape is a taller or shorter path all do the same (GlassSizeLab, 13 variants).
+/// view whose glass shape is a taller or shorter path all do the same (a lab screen that stepped one
+/// glass field through 20 heights, 13 variants).
 ///
 /// The dock's backing is solid (`TerminalViewController.bottomBacking`): nothing scrolls behind
 /// the field, so the glass has nothing to bend, and its look there is a fill and a 1 pt rim. This
@@ -37,7 +38,7 @@ struct ComposerFieldSurface: ViewModifier {
                             .strokeBorder(look.rim[ring], lineWidth: ComposerFieldLook.ringWidth)
                     }
                 }
-                .allowsHitTesting(false)
+                // Hit-testable, as the glass was: a touch on the field's edge stays in the field.
             }
         } else {
             content.glassSurface(in: shape)

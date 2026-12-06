@@ -80,6 +80,9 @@ final class ComposerTallRimUITests: XCTestCase {
         // The page's top bar: a field grown under it (the largest text size reaches it at 8 lines)
         // has its top edge under the bar's own edge, so that edge is not read.
         let back = app.buttons["Back"].firstMatch
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(!back.exists || back.frame.maxY < window.minY + window.height / 4,
+                      "\(look): the page's Back button is in its top bar, \(back.frame)")
         let pageTop = back.exists ? back.frame.maxY + 24 : 0
         var readings: [Reading] = []
         func read(_ state: String) {

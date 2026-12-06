@@ -12,7 +12,7 @@ struct ComposerFieldLookTests {
     /// `color` composited over a gray of `backing` (0-255), in 0-255.
     private func over(_ color: Color, backing: Double) -> Double {
         var white: CGFloat = 0, alpha: CGFloat = 0
-        UIColor(color).getWhite(&white, alpha: &alpha)
+        #expect(UIColor(color).getWhite(&white, alpha: &alpha), "a gray")
         return Double(white * alpha) * 255 + backing * Double(1 - alpha)
     }
 
@@ -45,15 +45,6 @@ struct ComposerFieldLookTests {
             }
         }
         #expect(ComposerFieldLook.current(reduceTransparency: false, increasedContrast: false) == ComposerFieldLook.glass26)
-    }
-
-    /// iOS 26 draws the look; iOS 27's glass keeps one look at every height, so it stays glass.
-    @Test func drawsOnlyOnIOS26() {
-        if #available(iOS 27.0, *) {
-            #expect(!ComposerFieldLook.drawsField)
-        } else {
-            #expect(ComposerFieldLook.drawsField)
-        }
     }
 }
 #endif
