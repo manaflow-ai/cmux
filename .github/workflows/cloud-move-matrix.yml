@@ -138,7 +138,8 @@ jobs:
           fi
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           if ! [[ -x "$client" ]]; then
-            echo "::error::$client is not installed on runner $RUNNER_NAME; nothing ran."; exit 1
+            echo "::error::$client is not installed on runner $RUNNER_NAME; nothing ran."
+            exit 1
           fi
           out="$RUNNER_TEMP/cloud-move-matrix"
           mkdir -p "$out"
