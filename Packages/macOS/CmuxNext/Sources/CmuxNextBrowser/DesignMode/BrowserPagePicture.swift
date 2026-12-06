@@ -9,7 +9,8 @@ import UniformTypeIdentifiers
 /// (without design mode's outlines), framed on a backdrop with rounded corners and a shadow, and put on
 /// the clipboard as PNG. The page asks with a `type: "picture"` message through design mode's handler;
 /// the cut, the frame and the encoding run off the main thread.
-public nonisolated enum BrowserPagePicture {
+public nonisolated struct BrowserPagePicture {
+    public nonisolated init() {}
     /// What the page asked for: `rect` in viewport points, the viewport `viewportWidth` points wide.
     public struct Request: Equatable, Sendable {
         public let rect: CGRect
