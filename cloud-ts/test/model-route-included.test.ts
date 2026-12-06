@@ -40,7 +40,7 @@ async function jwt(claims: Record<string, unknown>) {
 // (`pay: included`), the plan's read, and a 402 once the month's credits are used.
 type Seen = { path: string; auth: string | null; body: Record<string, unknown> };
 const seen: Seen[] = [];
-const plan = { used: 0, monthly: 1_000 };
+const plan = { used: 0, monthly: 1_000, byDefault: undefined as string | undefined };
 const included = (): IncludedModels => ({
   state: "included",
   plan: "next_pro",
@@ -59,6 +59,7 @@ const included = (): IncludedModels => ({
   used_credits: plan.used,
   used_today_credits: plan.used,
   resets_at: Date.UTC(2027, 0, 1),
+  ...(plan.byDefault ? { default_model: plan.byDefault } : {}),
 });
 const router = Bun.serve({
   port: 0,
@@ -201,6 +202,14 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     const read = (await (await fetch(`${app.url}/v1/model-route/included`, { headers: as(token) })).json()) as IncludedModels;
     expect(read).toMatchObject({ state: "included", plan: "next_pro", plan_label: "Pro", monthly_credits: 1_000, used_credits: 68 });
 
+    // The router says Particle-1 serves on zero data retention: a chat with no model login now starts on it (the
+    // status read says so, and Claude Code's default name is routed to it), with nothing to agree to.
+    plan.byDefault = "particle-ai/particle-1";
+    const status = (await (await fetch(`${app.url}/v1/model-route/inference`, { headers: as(token) })).json()) as { default?: { model: string; tier: string; consent_needed: boolean } };
+    expect(status.default).toEqual({ agent: "claude", model: "particle-ai/particle-1", tier: "zdr", consent_needed: false } as never);
+    expect((await fromMachine(thread!, "claude-sonnet-5-5")).stdout).toContain('"model":"particle-ai/particle-1"');
+    plan.byDefault = undefined;
+
     // The month's credits used up: the router's 402 reaches the harness as it is, with its words.
     plan.used = plan.monthly;
     const over = await fromMachine(thread!, "claude-opus-5-5");
@@ -209,6 +218,7 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
   } finally {
     b.stop();
     plan.used = 0;
+    plan.byDefault = undefined;
   }
 });
 

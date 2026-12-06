@@ -33,7 +33,7 @@ import type { InferenceRetention, InferenceRetentionChange, InferenceStatus } fr
 import { PLAN_PRICING } from "@cloud-ts/protocol/ext/pricing";
 import type { AccountUsage, CreditBalance, LimitDetails, PricedPlanId, UsageBar } from "@cloud-ts/protocol/ext/pricing";
 import { CREDIT_PACKS, PRICING_VERSION } from "@cloud-ts/protocol/ext/pricing";
-import { INFERENCE_CONSENT_CODE, INFERENCE_SPEND_CAP_CODE } from "@cloud-ts/protocol/ext/model-route";
+import { INFERENCE_CONSENT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE } from "@cloud-ts/protocol/ext/model-route";
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
 import { type TierRefusal, tierRefusal } from "./model-route/tiers.ts";
 
@@ -428,6 +428,21 @@ export function modelRoute(): ModelRouteFeature {
    * One call to the cmux model router as the person: with the token their bridge handed on, or the one this
    * request carries (MODEL_ROUTE_ACCOUNT_HEADER, kept like `account.token`). The router's answer is passed on.
    */
+  /**
+   * The model the router said a person's chat with no model login starts on (its `/included` read's `default_model`:
+   * Particle-1 where its zero data retention key is set), kept five minutes; nothing where it said none.
+   */
+  const defaults = new Map<string, { model: string | undefined; at: number }>();
+  const defaultOf = async (userId: string | null | undefined): Promise<string | undefined> => {
+    if (ctx.env.CLOUD_TS_INCLUDED_MODEL || !userId) return undefined;
+    const known = defaults.get(userId);
+    if (known && Date.now() - known.at < 300_000) return known.model;
+    // One read at most per five minutes, whatever it answers: a router that is down must not slow every call.
+    defaults.set(userId, { model: known?.model, at: Date.now() });
+    await router(null, userId, "/included");
+    return defaults.get(userId)?.model;
+  };
+
   const router = async (
     req: Request | null,
     userId: string | null | undefined,
@@ -450,6 +465,10 @@ export function modelRoute(): ModelRouteFeature {
       });
       const body = (await res.json().catch(() => null)) as unknown;
       if (res.status >= 500 || body === null) return { reason: "upstream" };
+      if (path === "/included" && res.status === 200 && userId) {
+        const said = (body as { default_model?: unknown }).default_model;
+        defaults.set(userId, { model: typeof said === "string" ? said : undefined, at: Date.now() });
+      }
       return { status: res.status, body };
     } catch {
       return { reason: "upstream" };
@@ -464,7 +483,7 @@ export function modelRoute(): ModelRouteFeature {
   const upgradeOf = (plan: string | null | undefined) => (plan && Object.hasOwn(PLAN_PRICING, plan) ? PLAN_PRICING[plan as PricedPlanId].upgrade_to : null);
   /** `details.limit` of a model-usage refusal (pricing.ts LimitDetails): the plan, what lifts it, and the credits there are. */
   const limitOf = async (userId: string | null | undefined, refusal: TierRefusal): Promise<LimitDetails | null> => {
-    if (refusal.code === INFERENCE_CONSENT_CODE) return null;
+    if (refusal.code === INFERENCE_CONSENT_CODE || refusal.code === INFERENCE_UNAVAILABLE_CODE) return null;
     const [inc, credits, ret] = await Promise.all([
       routerRead<IncludedModels>(null, userId, "/included"),
       routerRead<RouterCredits>(null, userId, "/credits"),
@@ -606,7 +625,7 @@ export function modelRoute(): ModelRouteFeature {
       const read = req.method === "GET" ? undefined : await req.arrayBuffer().catch(() => null);
       if (read === null) return routeError(family, 400, "invalid_request_error", "The request body could not be read.");
       // The router names models `vendor/model`: a Claude harness's model is named its way.
-      const body = r.source === "included" ? includedBody(ctx.env, read) : read;
+      const body = r.source === "included" ? includedBody(ctx.env, read, await defaultOf(thread?.createdBy)) : read;
       const abort = new AbortController();
       const onAbort = () => abort.abort();
       req.signal.addEventListener("abort", onAbort);
@@ -639,9 +658,9 @@ export function modelRoute(): ModelRouteFeature {
         // with the code a client shows its sign-in for, in place of the agent's own "authentication required".
         if (api.metered) failLogin(thread, family, "rejected", REFUSED[family]);
       }
-      // The router's own refusal of an included call (a quota, a spend cap, an agreement still needed) is small JSON:
-      // read whole, said on the thread, and handed to the harness as it came.
-      if (source === "included" && (up.status === 402 || up.status === 403 || up.status === 429)) {
+      // The router's own refusal of an included call (a quota, a spend cap, an agreement still needed, or no provider
+      // able to take it now) is small JSON: read whole, said on the thread, and handed to the harness as it came.
+      if (source === "included" && (up.status === 402 || up.status === 403 || up.status === 429 || up.status === 503)) {
         const text = await up.text().catch(() => "");
         done(up.status, "error", null, ttfbMs);
         if (thread) await failIncluded(thread, up.status, text);
@@ -1014,7 +1033,7 @@ export function modelRoute(): ModelRouteFeature {
           const retention = !("reason" in ret) && ret.status === 200 ? (ret.body as InferenceRetention) : null;
           // A chat with no model login of its own: Claude Code on this model (CLOUD_TS_INCLUDED_MODEL, else the router's
           // default). When only the retained provider serves it, the person agrees once before the first chat.
-          const model = includedModel(ctx.env, "");
+          const model = includedModel(ctx.env, "", included.default_model);
           const kept = !!retention?.available && retention.models.some((m) => m.id === model);
           return json({
             state: included.state,

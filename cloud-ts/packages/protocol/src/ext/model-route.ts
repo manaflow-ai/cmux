@@ -103,6 +103,8 @@ export type IncludedModels =
       used_credits: number;
       used_today_credits: number;
       resets_at: number | null;
+      /** The model a chat with no model login starts on, where the router says one (Particle-1 on its zero data retention key). */
+      default_model?: string;
     }
   | { state: "unavailable"; reason: "not_configured" | "signed_out" | "upstream" };
 
@@ -171,11 +173,17 @@ export const MODEL_ROUTE_ACCOUNT_HEADER = "x-cmux-account-token";
  * The `code` of a thread's `error` event when the cmux model router refused an included call (features/model-route/
  * tiers.ts): a quota is used (`details.tier`, `resets_at`), the person's spend cap is reached, or the model needs the
  * person's agreement first (`details.reason`: `consent` or `team`). The turn is ended.
+ *
+ * `cloud_inference_unavailable` is none of the person's limits: no provider could take the call now (a provider is
+ * down or full, or cmux's own balance with it ran out). `details.retryable` is true; the same message sent again in a
+ * few minutes passes, and a chat on the person's own login is not affected.
  */
 export const INFERENCE_LIMIT_CODE = "cloud_inference_limit";
 export const INFERENCE_SPEND_CAP_CODE = "cloud_spend_cap";
 export const INFERENCE_CONSENT_CODE = "cloud_inference_consent_needed";
-export const INFERENCE_REFUSAL_CODES = [INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_CONSENT_CODE] as const;
+export const INFERENCE_UNAVAILABLE_CODE = "cloud_inference_unavailable";
+export const INFERENCE_UNAVAILABLE_MESSAGE = "Included models are briefly unavailable — use your own login or try again later.";
+export const INFERENCE_REFUSAL_CODES = [INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_CONSENT_CODE, INFERENCE_UNAVAILABLE_CODE] as const;
 
 /** control -> machine, type "env": new values for future harness starts (after a token rotation). */
 export type MachineEnvUpdate = { set: Record<string, string> };

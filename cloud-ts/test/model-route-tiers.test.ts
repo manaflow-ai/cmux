@@ -4,7 +4,7 @@ import type { StoredEvent, ThreadInfo } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import type { AccountUsage } from "@cloud-ts/protocol/ext/pricing";
 import type { IncludedModels, InferenceRetention, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
-import { INFERENCE_CONSENT_CODE, INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, MODEL_ROUTE_ACCOUNT_HEADER, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import { INFERENCE_CONSENT_CODE, INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE, MODEL_ROUTE_ACCOUNT_HEADER, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import { CLOUD_OPS, cloudContext } from "../apps/cmux-bridge/src/cli-cloud.ts";
 import { gateRefusal } from "../apps/cmux-bridge/src/refusals.ts";
 import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
@@ -36,7 +36,7 @@ async function jwt(sub: string) {
 const RESET = Date.UTC(2027, 0, 1);
 const credits = { inference: 0, machine_minutes: 0, grants: new Set<string>() };
 const balances = () => (["inference", "machine_minutes"] as const).map((kind) => ({ kind, balance: credits[kind], granted: 0, spent: 0, expires_at: null }));
-const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr", puts: [] as unknown[], calls: [] as string[] };
+const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[] };
 const retention = (): InferenceRetention => ({
   available: true,
   providers: ["Particle"],
@@ -114,6 +114,8 @@ const router = Bun.serve({
       if (state.refuse === "quota")
         return refuse(402, "inference.retained.window", "you used the Particle usage included with Pro for these 5 hours", { limit_usd: 4, window_hours: 5, resets_at: RESET });
       if (state.refuse === "zdr") return refuse(402, "inference.included.window", "you used your included model usage for the last 5 hours", { limit_usd: 2.5, window_hours: 5, resets_at: RESET });
+      // No provider can take it now (the router's words; cmux's own balance with a provider, or its queue).
+      if (state.refuse === "down") return refuse(503, "inference.included.unavailable", "included models are briefly unavailable; use your own login, or try again later");
       if (state.refuse === "cap") return refuse(402, "inference.overage.cap_reached", "you reached your $25 spend cap for this month", { cap_usd: 25, resets_at: RESET });
       return Response.json({ type: "message", model: body.model, content: [{ type: "text", text: "ok" }], usage: { input_tokens: 30, output_tokens: 2 } });
     }
@@ -267,7 +269,16 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
   state.refuse = "cap";
   expect((await fromMachine(ready)).stdout.trim().endsWith("402")).toBe(true);
   expect((await errorsOf(token, thread.id)).at(-1)).toMatchObject({ code: INFERENCE_SPEND_CAP_CODE, details: { cap_usd: 25, resets_at: RESET, limit: { kind: "spend_cap", limit: 25 } } });
+  // No provider can take the call now: a code of its own that is none of the person's limits, with no `limit` to act
+  // on, said once in fixed words; the same message passes later.
+  state.refuse = "down";
+  expect((await fromMachine(ready)).stdout.trim().endsWith("503")).toBe(true);
+  const down = (await errorsOf(token, thread.id)).at(-1)!;
+  expect(down).toMatchObject({ code: INFERENCE_UNAVAILABLE_CODE, message: "Included models are briefly unavailable — use your own login or try again later.", details: { retryable: true } });
+  expect(down.details).not.toHaveProperty("limit");
+  expect(tierRefusal(503, JSON.stringify({ error: { code: "provider.unavailable" } }))).toBeNull();
   state.refuse = "";
+  expect((await fromMachine(ready)).stdout.trim().endsWith("200")).toBe(true);
   // A cap past the plan's maximum is the router's 400, passed on.
   expect((await put({ overage_cap_usd: 1_000 })).status).toBe(400);
   // Another person reads nothing of this one: no token of theirs was handed on.

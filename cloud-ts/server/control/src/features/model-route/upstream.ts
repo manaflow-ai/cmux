@@ -129,18 +129,19 @@ export function downstreamHeaders(from: Headers): Headers {
 /**
  * The router's catalog id for the model a Claude harness asks for (cmux-platform inference/Catalog.ts names models
  * `vendor/model` and knows no Claude Code alias): a catalog id is kept; an Opus name is Claude Opus; a Haiku name (Claude
- * Code's quick background calls) is the fast model; any other is the default model.
+ * Code's quick background calls) is the fast model; any other is the default model: CLOUD_TS_INCLUDED_MODEL, else what
+ * the router said a chat with no model login starts on (`byDefault`, its `/included` read), else DeepSeek V4 Pro.
  */
-export function includedModel(env: Env, model: string): string {
+export function includedModel(env: Env, model: string, byDefault?: string): string {
   if (model.includes("/")) return model;
   const m = model.toLowerCase();
   if (m.includes("opus")) return env.CLOUD_TS_INCLUDED_OPUS_MODEL ?? "anthropic/claude-opus-5.5";
   if (m.includes("haiku")) return env.CLOUD_TS_INCLUDED_FAST_MODEL ?? "deepseek/deepseek-v4-flash";
-  return env.CLOUD_TS_INCLUDED_MODEL ?? "deepseek/deepseek-v4-pro";
+  return env.CLOUD_TS_INCLUDED_MODEL ?? byDefault ?? "deepseek/deepseek-v4-pro";
 }
 
 /** A Messages body with its `model` named the router's way (`includedModel`); any other body is left as it is. */
-export function includedBody(env: Env, body: ArrayBuffer | undefined): ArrayBuffer | undefined {
+export function includedBody(env: Env, body: ArrayBuffer | undefined, byDefault?: string): ArrayBuffer | undefined {
   if (!body?.byteLength) return body;
   let json: unknown;
   try {
@@ -151,7 +152,7 @@ export function includedBody(env: Env, body: ArrayBuffer | undefined): ArrayBuff
   if (!json || typeof json !== "object" || Array.isArray(json)) return body;
   const o = json as Record<string, unknown>;
   if (typeof o.model !== "string") return body;
-  const model = includedModel(env, o.model);
+  const model = includedModel(env, o.model, byDefault);
   if (model === o.model) return body;
   return new TextEncoder().encode(JSON.stringify({ ...o, model })).buffer as ArrayBuffer;
 }
