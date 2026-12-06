@@ -29,7 +29,7 @@ mode), [module-store-threat-model.md](module-store-threat-model.md), [chief-tool
 - **Prototype:** [examples/extensions/text-stats](../../examples/extensions/text-stats): one definition
   gives the agent tool `local_text_stats_count` on the Mac and in Cloud, the CLI verb
   `cmux text-stats count`, and the Mac palette action "Text Stats: Count Words in Workspace Titles".
-  Cold start and memory per plugin: section 8.
+  Cold start and memory per plugin: section 8 (17.9 to 23.7 ms, 5.8 to 14 MB; the plugin itself adds 0.2 MB).
 
 ## 2. What exists
 
@@ -219,7 +219,7 @@ as the shared definition layer. Order of work:
 | --- | --- |
 | A new plugin system next to the extension platform | two manifests, two permission models and two stores for one idea; the extension platform already does tools, palette, CLI and MCP from one declaration |
 | Plugins in Rust (native or WebAssembly components) | authors write TS; a Rust plugin is a compile step and a toolchain per author. WebAssembly stays for daemon-internal hot modules ([acpmux-hot-modules-DESIGN.md](acpmux-hot-modules-DESIGN.md)), where the code is ours |
-| One Bun (or Node) process per plugin | about 10 times the memory of a QuickJS host and a full runtime (files, network, processes) to sandbox from outside; section 8 has the numbers |
+| One Bun (or Node) process per plugin | 1.7 to 2.2 times the private memory of a standalone QuickJS host (section 8), no per-VM memory cap or CPU budget, and a full runtime (files, network, processes) to sandbox from outside; Cloud cannot run it |
 | A webview per plugin | a browser process per plugin; UI only; the browser engine's process cost |
 | QuickJS inside the daemon process | one plugin's runaway loop or engine fault would stop the daemon; the process boundary is what makes a crash cost one plugin |
 | Cloud-only plugins in a server-side isolate per plugin | not available on the Mac; two runtimes for one plugin |
@@ -239,14 +239,43 @@ as the shared definition layer. Order of work:
 
 ## 8. Measurements
 
-Prototype: [examples/extensions/text-stats](../../examples/extensions/text-stats) on dev build `TAG_TBD`.
-Cold start is spawn to `ready` of one `cmux-app-host` process with the packed plugin; first call is `run`
-to `done` for `tool_count`; memory is the host process's resident size after the call.
+Measured 2026-12-05 on this Mac (Apple silicon, macOS 27.0), 30 runs each, medians. The plugin is
+[text-stats](../../examples/extensions/text-stats), packed by `cmux ext dev --once --headless` (7,762 bytes);
+the shipped validator accepted its manifest and catalog. Cold start is spawn to `ready` (the app host:
+`init` with the script, which evaluates the runtime and the plugin); first call is `run` to `done` of
+`tool_count`; memory is resident size (RSS) and `phys_footprint` (private memory, what the plugin costs the
+Mac) after the call.
 
-| Runtime | Cold start (median of N) | First call | Memory (RSS) |
-| --- | ---: | ---: | ---: |
-| cmux-app-host, QuickJS (chosen) | TBD | TBD | TBD |
-| Bun process (rejected) | TBD | TBD | TBD |
+| Runtime | Cold start | First call | Warm call | RSS | Footprint |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `cmux-app-host` as shipped today: a link to the multicall `cmux` (163 MB) | 23.7 ms | 0.20 ms | 0.17 ms | 20.3 MB | 14 MB |
+| `cmux-app-host` as its own binary (2.2 MB, an older dev build) | **17.9 ms** | 0.25 ms | 0.20 ms | **7.6 MB** | **5.8 MB** |
+| Empty extension (no plugin code), shipped host | 23.8 ms | | | 20.1 MB | |
+| Bun 1.4.4 process per plugin (rejected) | 22.1 ms | 2.8 ms | 0.16 ms | 20.2 MB | 9.7 MB |
+| Node process per plugin (rejected) | 33.5 ms | 2.2 ms | 0.17 ms | 41.7 MB | 13 MB |
+
+What the numbers say:
+
+- **The plugin code costs almost nothing.** The text-stats plugin adds 0.2 MB and no measurable start time
+  over an empty extension; a call takes 0.2 ms. The cost is the host process.
+- **Root cause of most of the host's memory: the multicall fold.** Since
+  [#43340](https://github.com/manaflow-ai/cmux/pull/43340), `bin/cmux-app-host` is a link to the 163 MB
+  `cmux` binary. Every plugin process then maps it and dyld's fixups dirty 7.0 MB of its `__DATA_CONST`
+  (`footprint`: 337 regions), plus 0.8 MB of `__DATA`. The same host built alone dirties 48 KB there. Per
+  plugin: 14 MB against 5.8 MB, and 6 ms slower to start. Ten active plugins: 140 MB against 58 MB.
+- **Recommendation (a follow-up, not in this pull request):** ship `cmux-app-host` as its own binary again
+  (take it out of `FIRST_FOLD` in [link-folded-hosts.sh](../../scripts/cmux-next/link-folded-hosts.sh) and
+  the daemon's folded-host list, and in the Cloud build's packaging). It costs about 2.2 MB on disk once,
+  and saves 8 MB for every running plugin. The fold still suits single-instance programs (the browser host
+  runs once).
+- **QuickJS is not chosen for memory against Bun:** a standalone QuickJS host is 40% smaller than Bun
+  (5.8 against 9.7 MB) and 4 ms faster to start, but the folded one is larger. It is chosen because it is
+  the engine Cloud's code-mode sandbox already runs (the same plugin bytes in both places), because the host
+  enforces a memory cap and a CPU budget per VM (Bun has neither), and because the VM has no ambient file,
+  network or process access to take away (Bun has all three and needs an OS sandbox around everything).
+- Further cuts, measured later: evaluate the 126 KB runtime from QuickJS bytecode instead of source (part
+  of the 4.2 MB of small allocations), and stop an idle plugin's host (activation already starts it again on
+  the next op).
 
 ## 9. Prototype
 
