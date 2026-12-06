@@ -87,7 +87,12 @@ final class SignInHandoffUITests: XCTestCase {
             XCTAssertTrue(checkEmail.waitForExistence(timeout: 40), "\(name): the code step\n\(app.debugDescription)")
             let field = app.textFields["Code"].firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 10), "\(name): the code field\n\(app.debugDescription)")
-            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+            // The code step focuses its field as it opens; once in a few dozen runs on a loaded host it had not
+            // yet, and typing found no keyboard focus.
+            if !app.keyboards.firstMatch.waitForExistence(timeout: 5) {
+                field.tap()
+                _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+            }
             // A fresh simulator covers its first letter keyboard with the "slide to type" tip.
             let tip = app.buttons["Continue"].firstMatch
             if tip.waitForExistence(timeout: 1.5) { tip.tap() }
