@@ -131,6 +131,29 @@ struct OverviewLayoutTests {
         #expect(abs(g.cardPageHeight - 402 * 249.3 / 177) < 1e-9)
     }
 
+    /// A regular width and height (iPhone Duo's inner display): a card has the page's own aspect,
+    /// so the page zooms into it whole, with no empty band under a near-square page beside the
+    /// Workspaces list and no cut-off bottom of a tall one. A compact class keeps Safari's iPhone
+    /// card even with `wholePageCards` off, whatever the page.
+    @Test func aRegularPageZoomsIntoACardOfItsOwnShape() {
+        for page in [CGSize(width: 590, height: 669), CGSize(width: 951, height: 669), CGSize(width: 349, height: 951),
+                     CGSize(width: 669, height: 951)] {
+            var g = OverviewLayout(size: page, safeTop: 24, safeBottom: 20, count: 5)
+            #expect(abs(g.cardAspect - 249.3 / 177) < 1e-9)
+            g.wholePageCards = true
+            #expect(abs(g.cardAspect - page.height / page.width) < 1e-9)
+            #expect(abs(g.cardPageHeight - page.height) < 1e-9)
+            #expect(abs(g.card(0).height / g.card(0).width - page.height / page.width) < 1e-9)
+            // The lone card too.
+            g.count = 1
+            #expect(abs(g.card(0).height / g.card(0).width - page.height / page.width) < 1e-9)
+        }
+        // An iPhone's page is unchanged.
+        let phone = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 5)
+        #expect(phone.card(0).origin == CGPoint(x: 16, y: 122) && phone.card(0).width == 177)
+        #expect(abs(phone.card(0).height - 249.3) < 1e-9)
+    }
+
     /// The bars' bands the grid scrolls under (T29, Aziz 2026-12-05: "affected by top and
     /// bottom boundaries"): the top band ends where the first row starts and the bottom band
     /// starts where the last row stops, so a resting grid has no card under either.

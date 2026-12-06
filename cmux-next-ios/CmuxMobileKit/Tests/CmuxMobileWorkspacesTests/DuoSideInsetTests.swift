@@ -150,7 +150,7 @@ import Testing
         #expect(grid.card(1).minX == 209)
         // A lone card: two thirds of the screen, centred.
         let lone = OverviewLayout(size: size, safeTop: 62, safeBottom: 34, count: 1)
-        #expect(lone.card(0) == CGRect(x: (402 - 268) / 2, y: lone.top, width: 268, height: 268 * OverviewLayout.cardAspect))
+        #expect(lone.card(0) == CGRect(x: (402 - 268) / 2, y: lone.top, width: 268, height: 268 * OverviewLayout.safariCardAspect))
     }
 
     // MARK: Quick slide (A5, A6)

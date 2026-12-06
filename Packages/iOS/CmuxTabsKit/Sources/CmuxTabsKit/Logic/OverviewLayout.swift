@@ -21,13 +21,24 @@ struct OverviewLayout: Equatable, Sendable {
     /// mirrored.
     var safeLeading: CGFloat = 0
     var safeTrailing: CGFloat = 0
+    /// A regular width and height (iPhone Duo's inner display, an iPad): a card has the page's own
+    /// aspect and shows all of it, as Safari's tab overview on iPad does, so a page zooms into its
+    /// card with no band of empty card under it (beside the Workspaces list the page is near
+    /// square). Otherwise Safari's iPhone card, which shows the top of a taller page.
+    var wholePageCards = false
 
     static let pinnedHeight: CGFloat = 30
 
     static let gridInset: CGFloat = 16
     static let titleRow: CGFloat = 23
     static let rowGap: CGFloat = 16
-    static let cardAspect: CGFloat = 249.3 / 177.0
+    /// Safari's iPhone card: height over width.
+    static let safariCardAspect: CGFloat = 249.3 / 177.0
+    /// The card's height over its width: the page's own with `wholePageCards`, else Safari's.
+    var cardAspect: CGFloat {
+        guard wholePageCards, size.width > 0, size.height > 0 else { return Self.safariCardAspect }
+        return size.height / size.width
+    }
     /// 15.2 pt at 196 pt wide on an iPhone 17 Pro Max device screenshot
     /// (continuous corner fitted to the edge profile); scaled with the card.
     static let baseCardRadius: CGFloat = 13.7
@@ -50,9 +61,9 @@ struct OverviewLayout: Equatable, Sendable {
     /// The card width: two thirds of the screen for a lone tab, else the
     /// column width.
     var cardWidth: CGFloat { isLone ? (bandWidth * 2 / 3).rounded() : columnWidth }
-    var cardHeight: CGFloat { cardWidth * Self.cardAspect }
+    var cardHeight: CGFloat { cardWidth * cardAspect }
     /// Page points (from the page's top) a card shows.
-    var cardPageHeight: CGFloat { size.width * Self.cardAspect }
+    var cardPageHeight: CGFloat { size.width * cardAspect }
 
     /// How far a rect `width` wide is from full screen (0) to a grid card
     /// (1): a card's content anchor moves with the zoom, so it never jumps.

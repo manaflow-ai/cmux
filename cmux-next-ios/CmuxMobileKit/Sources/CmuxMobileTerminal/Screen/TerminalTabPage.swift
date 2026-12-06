@@ -155,8 +155,12 @@ public struct TerminalTabCard: View {
     /// the page at its real scale (Aziz, 2026-12-03: a 120-column Mac screen fitted to the phone's
     /// width drew the terminal tiny in the card's corner).
     let prefersFrame: Bool
+    /// The grid card's height over its width (TabsKit's `tabsKitCardAspect`): how much of the page it shows.
+    let cardAspect: CGFloat
 
-    public init(model: TerminalModel, insets: EdgeInsets, prefersFrame: Bool = false) {
+    public init(model: TerminalModel, insets: EdgeInsets, prefersFrame: Bool = false,
+                cardAspect: CGFloat = TerminalCardCrop.cardAspect) {
+        self.cardAspect = cardAspect
         self.model = model
         self.insets = insets
         self.prefersFrame = prefersFrame
@@ -184,7 +188,8 @@ public struct TerminalTabCard: View {
                     TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot)
                 case .screenText:
                     TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
-                                           pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil)
+                                           pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil,
+                                           cardAspect: cardAspect)
                 case .snapshot, .savedFrame:
                     if let image = model.snapshot {
                     let scale = geo.size.width / max(1, image.size.width)
@@ -194,7 +199,7 @@ public struct TerminalTabCard: View {
                         lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight,
                         visibility: TerminalDockVisibility(chromeHidden: model.chromeHidden, composerPresented: model.composerPresented))
                     let crop = TerminalCardCrop(width: geo.size.width, imageHeight: image.size.height * scale,
-                                                bottomTrim: max(0, insets.bottom + composer - 6) * scale)
+                                                bottomTrim: max(0, insets.bottom + composer - 6) * scale, aspect: cardAspect)
                     // The newest rows and the prompt at the card's bottom edge (V5-6). A frozen
                     // preview is the page as the page shows it: the frame's top on the card's top. Cut
                     // to the grid card's bottom, a fresh shell's prompt (on the page's first rows) went
@@ -244,6 +249,8 @@ struct TerminalCardScreenText: View {
     /// The page's height above its composer (a frozen preview laid out as the page): the rows that
     /// fit there show, not the grid card's share of it.
     var pageHeight: CGFloat? = nil
+    /// The grid card's height over its width (`TerminalCardCrop.aspect`).
+    var cardAspect: CGFloat = TerminalCardCrop.cardAspect
 
     /// The font size the rows are drawn at: the page's (`pageFont`), else one that fits
     /// `columns` across `width` (a Menlo cell is about 0.6 em wide), between 5 and 13.
@@ -258,7 +265,7 @@ struct TerminalCardScreenText: View {
         // Only the card's visible part counts: the last rows that fit, the prompt at the bottom (qa11).
         let lineHeight = UIFont.monospacedSystemFont(ofSize: size, weight: .regular).lineHeight
         let shown = TerminalCardScreenLines.shown(text, capacity: TerminalCardScreenLines.capacity(
-            visibleHeight: pageHeight ?? width * TerminalCardCrop.cardAspect, topInset: topInset, lineHeight: lineHeight))
+            visibleHeight: pageHeight ?? width * cardAspect, topInset: topInset, lineHeight: lineHeight))
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
                 Text(String(line).isEmpty ? " " : String(line))

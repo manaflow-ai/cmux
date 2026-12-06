@@ -255,6 +255,10 @@ extension EnvironmentValues {
     /// out at its own size (its long-press menu preview and its drag preview), so a card never
     /// takes its own size for the page's.
     @Entry public var tabsKitCardPageSize: CGSize? = nil
+    /// A grid card's height over its width: the card shows its page from the top, `width x aspect`
+    /// points of it. Safari's iPhone card (249.3 / 177, the top of a taller page) in a compact size
+    /// class; the page's own aspect (all of it) in a regular width and height (`OverviewLayout`).
+    @Entry public var tabsKitCardAspect: CGFloat = 249.3 / 177.0
     /// The card is drawn as the quick slide's frozen preview (`QuickSlidePreviewStore`): show the
     /// page's own last frame where there is one, as the page looked, rather than a stand-in.
     @Entry public var tabsKitFrozenPreview: Bool = false

@@ -300,15 +300,15 @@ struct AgentTabCard: View {
         var drawn: Bool
     }
 
-    /// TabsKit's card aspect (`OverviewLayout.cardAspect`): the page height a card shows per page width.
-    static let cardAspect: CGFloat = 249.3 / 177.0
+    /// TabsKit's card aspect (`tabsKitCardAspect`): the page height a card shows per page width.
+    @Environment(\.tabsKitCardAspect) private var cardAspect
 
     var body: some View {
         if still {
             AgentChatPreview(store: feed.store, topInset: topInset, bottomInset: bottomInset)
         } else {
             onScreen(AgentCardRasterKey.current(feed, colorScheme: colorScheme, page: page,
-                                                visibleHeight: min(page.height, page.width * Self.cardAspect),
+                                                visibleHeight: min(page.height, page.width * cardAspect),
                                                 topInset: topInset, bottomInset: bottomInset, scale: displayScale * cardScale,
                                                 textSize: textSize))
         }

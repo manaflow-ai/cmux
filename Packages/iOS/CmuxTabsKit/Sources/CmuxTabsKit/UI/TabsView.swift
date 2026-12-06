@@ -68,6 +68,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     let isShowingOverview: Binding<Bool>?
     let size: CGSize
     let safeTop: CGFloat
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// A regular width and height: grid cards take the page's aspect (`OverviewLayout.wholePageCards`).
+    private var wholePageCards: Bool { horizontalSizeClass == .regular && verticalSizeClass == .regular }
     let safeBottom: CGFloat
     /// The screen's side safe-area insets, each its own (0 on iPhones without a side bar).
     let safeLeading: CGFloat
@@ -208,7 +212,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private var overviewLayout: OverviewLayout {
         OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: tabs.map(\.id)) ?? tabs.count,
-                       pinned: pinnedCount, safeLeading: safeLeading, safeTrailing: safeTrailing)
+                       pinned: pinnedCount, safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards)
     }
 
     private var toolbarLayout: ToolbarLayout {
@@ -409,6 +413,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        // Every card under the screen (the grid's, the zoom's, the swipe's) shows this much of its page.
+        .environment(\.tabsKitCardAspect, overviewLayout.cardAspect)
         // A sideways swipe on the page moves to the tab beside it (`ContentPaging`).
         .background { ContentPagingInstaller(handlers: contentPagingHandlers) }
         .coordinateSpace(.named(TabsScreenSpace.name))
@@ -841,7 +847,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if let id = newTabZoomID, id == zoomTabId {
             guard newTabZoom.fromLoneSlot else { return newTabZoom.rect(in: fullRect) }
             let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1,
-                                      safeLeading: safeLeading, safeTrailing: safeTrailing)
+                                      safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards)
             return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown, variant: zoomState.motion)
         }
         let index: Int
@@ -975,7 +981,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
         let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount,
-                                  safeLeading: safeLeading, safeTrailing: safeTrailing)
+                                  safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards)
         let offset = grid.offset(revealing: index, from: overviewScroll)
         if abs(offset - overviewScroll) > 0.5 {
             var t = Transaction()
