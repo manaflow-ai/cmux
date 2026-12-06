@@ -357,7 +357,11 @@ enum QuickSlideLanding {
 
     /// The curve's progress at `t` of its duration (0...1): what the card's rect is drawn at.
     static func timing(_ t: CGFloat) -> CGFloat {
-        let x = min(max(t, 0), 1)
+        // The ends are exact: the bisection below lands within 2^-40 of u = 0 or 1, not on it, so the
+        // first frame drew the card 1e-13 of the way off its start (#74534).
+        if t <= 0 { return 0 }
+        if t >= 1 { return 1 }
+        let x = t
         let c = curve
         func bezier(_ a: CGFloat, _ b: CGFloat, _ u: CGFloat) -> CGFloat {
             3 * (1 - u) * (1 - u) * u * a + 3 * (1 - u) * u * u * b + u * u * u

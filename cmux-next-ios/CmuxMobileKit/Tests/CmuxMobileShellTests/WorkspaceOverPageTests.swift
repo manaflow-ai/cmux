@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxMobileAuth
 import CmuxMobileFeed
 import CmuxMobileModel
@@ -7,7 +8,6 @@ import Testing
 import UIKit
 @testable import CmuxMobileShell
 
-#if os(iOS)
 /// A link, a notification or a Feed event that shows a workspace while another workspace's page
 /// is up puts the new page in the path in the same change: the path never empties on the way.
 ///

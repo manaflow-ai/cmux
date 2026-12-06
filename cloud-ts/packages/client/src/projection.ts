@@ -1,16 +1,52 @@
 import { execFile } from "node:child_process";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, type Stats } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readlinkSync,
+  realpathSync,
+  type Stats,
+  type FSWatcher,
+  watch,
+} from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { FromControl } from "@cloud-ts/protocol";
-import type { FolderProjection, ProjectedEntry, ProjectionAsk, ProjectionErrorCode, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
-import { FOLDER_NS, PROJECTION_FORGOT_PATHS, PROJECTION_LIST_ENTRIES, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import type {
+  FolderProjection,
+  ProjectedEntry,
+  ProjectionAsk,
+  ProjectionBulk,
+  ProjectionErrorCode,
+  ProjectionFetch,
+  ProjectionListing,
+  ProjectionWalk,
+  ProjectionChanged,
+  ProjectionChanges,
+} from "@cloud-ts/protocol/ext/folder";
+import {
+  FOLDER_NS,
+  PROJECTION_BULK_FILE_BYTES,
+  PROJECTION_BULK_FILES,
+  PROJECTION_FORGOT_PATHS,
+  PROJECTION_LIST_ENTRIES,
+  PROJECTION_READ_BYTES,
+  PROJECTION_CHANGED_DIRS,
+} from "@cloud-ts/protocol/ext/folder";
 import type { CloudClient, LiveSocket } from "./index.ts";
 
 // This computer's half of a projected folder (protocol/src/ext/folder.ts): a folder too big to
 // copy is served to its chat's machine as the machine reads it. Nothing is walked up front: a
 // directory is listed when the machine first opens it, a file is read when the machine first
 // reads it. Nothing is ever written here.
+//
+// The folder is watched from the first time the machine asks what changed (`changes`): the
+// directories the machine was sent, and that changed since, are named, and the machine reads
+// them again. So a file made, edited, renamed or deleted here shows there within a few seconds.
 //
 // What a machine may see is exactly what is inside the folder:
 // - a path is plain names from the folder down (no empty part, ".", ".." or NUL), resolved
@@ -110,13 +146,15 @@ const SCAN_MS = 20_000;
 /** How long an answer is filled past the asked directory before it goes as it is. */
 const PROJECTION_FILL_MS = 1200;
 type Filled = { dirs: Record<string, ProjectedEntry[]>; next?: string };
+/** Changed directories remembered between two questions at most; past it the next answer says `all`. */
+const CHANGED_MAX = 50_000;
 const inHeavy = (rel: string) => rel.split("/").some((p) => HEAVY.has(p));
 
 export class ProjectionSource {
   readonly root: string;
   readonly name: string;
   /** Counted for the log: listings, directories listed, reads, bytes read. */
-  readonly stats = { lists: 0, dirs: 0, reads: 0, bytes: 0, refused: 0, ready: 0 };
+  readonly stats = { lists: 0, dirs: 0, reads: 0, bytes: 0, refused: 0, ready: 0, bulks: 0 };
   /** Credential-named files that were listed after all, by full path: git tracks them. */
   private readonly shown = new Set<string>();
   /** Set to hear of every listing (`CMUX_CLOUD_V2_PROJECTION_TRACE`). */
@@ -305,7 +343,7 @@ export class ProjectionSource {
   async list(path: string, budget = PROJECTION_LIST_ENTRIES, forgot: string[] = [], walk?: ProjectionWalk, fillMs = PROJECTION_FILL_MS): Promise<ProjectionListing> {
     // What the machine dropped unopened is not "sent" any more: it comes again with what is near it.
     for (const f of forgot.slice(0, PROJECTION_FORGOT_PATHS)) {
-      if (f === "") this.sent.clear();
+      if (f === "") this.forgetSent();
       else if (typeof f === "string") this.sent.delete(f);
     }
     const at = this.locate(path);
@@ -343,8 +381,8 @@ export class ProjectionSource {
         void r.result.then((o) => { for (const k of Object.keys(o.dirs)) this.sent.delete(k); }, () => {}); // prettier-ignore
       }
       // The folder itself is what a machine asks first: one that asks again starts over (it restarted), knowing nothing.
-      if (path === "") this.sent.clear();
-      if (this.sent.size > SENT_MAX) this.sent.clear();
+      if (path === "") this.forgetSent();
+      if (this.sent.size > SENT_MAX) this.forgetSent();
       out = await this.fill(path, budget, walk, scan, { stop: false }, fillMs);
     }
     if (out.next !== undefined) {
@@ -355,6 +393,98 @@ export class ProjectionSource {
     }
     this.trace?.(`list ${path || "."} walk=${walk ?? "-"} scan=${scan} forgot=${forgot.length} ${r && r.path === path ? "ready" : r ? `expected ${r.path}` : "cold"} -> ${Object.keys(out.dirs).length} dirs, ${Object.values(out.dirs).reduce((n, e) => n + e.length, 0)} entries, ${Math.round(performance.now() - t0)} ms, next ${out.next ?? "-"}`);
     return { dirs: out.dirs };
+  }
+
+  /** `path`'s entries as they are now, and nothing else (`only`): a directory the machine holds, read again. */
+  async listOnly(path: string): Promise<ProjectionListing> {
+    const at = this.locate(path);
+    const st = lstatSync(at.full, { throwIfNoEntry: false });
+    if (!st) throw new ProjectionError("ENOENT");
+    if (!st.isDirectory()) throw new ProjectionError("ENOTDIR");
+    this.stats.lists++;
+    this.stats.dirs++;
+    const entries = await this.listOne(at.full);
+    this.sent.set(path, entries.filter((e) => e.t === "d").map((e) => e.n));
+    return { dirs: { [path]: entries } };
+  }
+
+  // ---- what changed here since the machine was told ----
+
+  /** New with each start of this process: a `since` of another one cannot be answered from this one's memory. */
+  private readonly epoch = Math.random().toString(36).slice(2, 10);
+  private seq = 0;
+  /** Directories the machine was sent in which something changed, with the count at their last change. */
+  private readonly changed = new Map<string, number>();
+  /** The count at which what changed could last not be said (too many, the watch failed, the memory of what was sent started over). */
+  private allAt = 0;
+  private watcher: FSWatcher | null = null;
+  /** The watch could not be kept: every answer says `all`, and the machine reads again what it uses. */
+  private blind = false;
+  /** Called when something changed that the machine would be told of (`serveProjections` says so to the machine). */
+  onChange?: () => void;
+
+  /** The memory of what was sent starts over: which of the machine's directories a change is in can no longer be said. */
+  private forgetSent() {
+    this.sent.clear();
+    this.changed.clear();
+    this.allAt = ++this.seq;
+  }
+
+  /** A name changed at `rel` (from the folder): its directory is one the machine reads again, if it was sent it. */
+  private note(rel: string | null) {
+    this.seq++;
+    if (rel === null) {
+      this.allAt = this.seq;
+      return void this.onChange?.();
+    }
+    const at = rel.split(sep).join("/");
+    const dir = at.includes("/") ? at.slice(0, at.lastIndexOf("/")) : "";
+    // A directory that came or went shows in the one above it; one that changed inside is named by what changed in it.
+    if (!this.sent.has(dir)) return;
+    this.changed.set(dir, this.seq);
+    if (this.changed.size > CHANGED_MAX) {
+      this.changed.clear();
+      this.allAt = this.seq;
+    }
+    this.onChange?.();
+  }
+
+  /** Begins the watch (the first `changes` question does too): begun when the folder is first served, nothing the machine is sent changes unseen. */
+  watchFolder() {
+    if (this.watcher || this.blind) return;
+    try {
+      this.watcher = watch(this.root, { recursive: true, persistent: false }, (_event, name) => this.note(typeof name === "string" ? name : null));
+      this.watcher.on("error", () => {
+        this.stopWatching();
+        this.blind = true;
+      });
+    } catch {
+      this.blind = true;
+    }
+    // What changed before the watch began is not known.
+    this.allAt = ++this.seq;
+  }
+
+  stopWatching() {
+    this.watcher?.close();
+    this.watcher = null;
+  }
+
+  /** The directories the machine was sent that changed since the answer that gave `since`. */
+  changes(since: string): ProjectionChanges {
+    this.watchFolder();
+    const at = `${this.epoch}:${this.seq}`;
+    const [epoch, n] = since.split(":");
+    const from = Number(n);
+    if (this.blind || epoch !== this.epoch || !Number.isSafeInteger(from) || from < this.allAt) return { at, all: true };
+    const dirs: string[] = [];
+    for (const [dir, seq] of this.changed) {
+      // The machine asked with `since`: it has what changed up to there.
+      if (seq <= from) this.changed.delete(dir);
+      else dirs.push(dir);
+    }
+    if (dirs.length > PROJECTION_CHANGED_DIRS) return { at, all: true };
+    return { at, dirs };
   }
 
   /** One answer's directories; `next`: the directory a walk in order asks for after them. */
@@ -506,15 +636,52 @@ export class ProjectionSource {
       }
       this.stats.reads++;
       this.stats.bytes += got;
+      this.trace?.(`read ${path} off=${off} len=${got}`);
       return got === want ? buf : buf.subarray(0, got);
     } finally {
       closeSync(fd);
     }
   }
 
-  async answer(ask: ProjectionFetch): Promise<{ json: ProjectionListing } | { bytes: Uint8Array }> {
+  /**
+   * Many small files at once (`ProjectionFetch` `bulk`): each by the same rules as `read`, so nothing comes this
+   * way that a read would refuse. A file that cannot be read is left out, and so is everything past the answer's size.
+   */
+  bulk(paths: string[]): ProjectionBulk {
+    const files: Record<string, string> = {};
+    let total = 0;
+    let read = 0;
+    for (const path of paths.slice(0, PROJECTION_BULK_FILES)) {
+      if (typeof path !== "string" || !path) continue;
+      const before = { reads: this.stats.reads, bytes: this.stats.bytes };
+      const trace = this.trace;
+      this.trace = undefined; // one line for the question, not one per file
+      try {
+        const bytes = this.read(path, 0, PROJECTION_BULK_FILE_BYTES);
+        if (total + bytes.length > PROJECTION_READ_BYTES) {
+          Object.assign(this.stats, before);
+          break;
+        }
+        total += bytes.length;
+        read++;
+        files[path] = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+      } catch {
+        // Gone, hidden, or not a file: the machine asks for it by itself if something reads it.
+      } finally {
+        this.trace = trace;
+      }
+    }
+    this.stats.bulks++;
+    this.trace?.(`bulk ${paths.length} asked -> ${read} files, ${total} bytes (first ${paths[0] ?? "-"})`);
+    return { files };
+  }
+
+  async answer(ask: ProjectionFetch): Promise<{ json: ProjectionListing | ProjectionBulk | ProjectionChanges } | { bytes: Uint8Array }> {
+    if (ask.op === "changes") return { json: this.changes(typeof ask.since === "string" ? ask.since : "") };
+    if (ask.op === "list" && ask.only === true) return { json: await this.listOnly(ask.path) };
     if (ask.op === "list") return { json: await this.list(ask.path, undefined, Array.isArray(ask.forgot) ? ask.forgot : [], ask.walk) };
     if (ask.op === "read") return { bytes: this.read(ask.path, ask.off, ask.len) };
+    if (ask.op === "bulk" && Array.isArray(ask.paths)) return { json: this.bulk(ask.paths) };
     throw new ProjectionError("EIO");
   }
 }
@@ -533,16 +700,28 @@ export type ProjectionServer = {
  * Answer the machines' questions about this computer's projected folders until `stop()`. One
  * live socket carries the questions; each answer goes back as one HTTP request.
  */
-export function serveProjections(client: CloudClient, o: { log?: (line: string) => void; refreshMs?: number; trace?: boolean } = {}): ProjectionServer {
+export function serveProjections(client: CloudClient, o: { log?: (line: string) => void; refreshMs?: number; trace?: boolean; tellMs?: number } = {}): ProjectionServer {
   const sources = new Map<string, ProjectionSource>();
   let socket: LiveSocket | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   const said = new Map<string, string>();
+  /** Folders with a change the machine was not told of yet, said together a moment later: a save is several events. */
+  const dirty = new Set<string>();
+  let telling: ReturnType<typeof setTimeout> | null = null;
+  const tell = (id: string) => {
+    dirty.add(id);
+    telling ??= setTimeout(() => {
+      telling = null;
+      const ids = [...dirty].filter((x) => sources.has(x));
+      dirty.clear();
+      if (socket && ids.length) socket.send({ op: "ext", ns: FOLDER_NS, type: "changed", body: { ids } satisfies ProjectionChanged });
+    }, o.tellMs ?? 200);
+  };
   const register = () => {
     if (socket && sources.size) socket.send({ op: "ext", ns: FOLDER_NS, type: "serve", body: { ids: [...sources.keys()] } });
     // What each folder was asked for since the last line, for the log.
     for (const [id, src] of sources) {
-      const line = `${src.stats.lists} listings (${src.stats.dirs} directories, ${src.stats.ready} ready before asked), ${src.stats.reads} reads (${src.stats.bytes} bytes), ${src.stats.refused} refused`;
+      const line = `${src.stats.lists} listings (${src.stats.dirs} directories, ${src.stats.ready} ready before asked), ${src.stats.reads} reads (${src.stats.bytes} bytes, ${src.stats.bulks} questions for many), ${src.stats.refused} refused`;
       if (said.get(id) !== line && src.stats.lists + src.stats.reads > 0) o.log?.(`projection ${src.name} ${id}: ${line}`);
       said.set(id, line);
     }
@@ -584,6 +763,8 @@ export function serveProjections(client: CloudClient, o: { log?: (line: string) 
     add(id, cwd) {
       const src = new ProjectionSource(cwd);
       if (o.trace) src.trace = (line) => o.log?.(`projection ${src.name}: ${line}`);
+      src.onChange = () => tell(id);
+      src.watchFolder();
       sources.set(id, src);
       start();
       register();
@@ -594,8 +775,11 @@ export function serveProjections(client: CloudClient, o: { log?: (line: string) 
     ids: () => [...sources.keys()],
     stop() {
       if (timer) clearInterval(timer);
+      if (telling) clearTimeout(telling);
+      telling = null;
       socket?.close();
       socket = null;
+      for (const src of sources.values()) src.stopWatching();
       sources.clear();
     },
   };

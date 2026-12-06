@@ -109,14 +109,14 @@ test("a machine's state reads as a stage of cmux's list; a spare and a deleted m
       thread({ id: "t1", cwd: "/home/ubuntu/chats/a", createdAt: 1 }),
       thread({ id: "t2", cwd: "/home/ubuntu/paint", createdAt: 3 }),
       thread({ id: "t3", cwd: "/home/ubuntu/paint", createdAt: 2 }),
-      thread({ id: "t4", cwd: "/home/ubuntu/other", machineId: "m_4" }),
+      thread({ id: "t4", cwd: "/home/ubuntu/other", machineId: "m_4", title: "  Fix the login page  " }),
       thread({ id: "t5", cwd: null }),
     ],
   );
   expect(rows).toEqual([
-    // The folders its chats ran in, newest first, each once.
+    // The folders its chats ran in, newest first, each once; and the title of the chat it ran last, when it has one.
     { id: "m_1", name: "paint", stage: "ready", size: { cpu: 4, memoryMb: 8192, diskMb: 32768 }, folders: ["/home/ubuntu/paint", "/home/ubuntu/chats/a"] },
-    { id: "m_4", name: "big", stage: "paused", size: { cpu: 16, memoryMb: 32768, diskMb: 131072 }, folders: ["/home/ubuntu/other"] },
+    { id: "m_4", name: "big", stage: "paused", size: { cpu: 16, memoryMb: 32768, diskMb: 131072 }, folders: ["/home/ubuntu/other"], last: "Fix the login page" },
   ]);
 });
 

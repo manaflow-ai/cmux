@@ -74,11 +74,13 @@ export type BridgeHost = {
   busy(s: ExtSession): boolean;
   /** Make the chat show `thread`, and draw the thread's log after `from` as its history. */
   bind(s: ExtSession, thread: ThreadInfo, from: number): Promise<void>;
+  /** Tells cmux the chat's `_meta` again (a `session_info_update`): a move's start and end are said this way. */
+  announce?(s: ExtSession): void;
   /** The person's model login for a chat (`key`: the chat whose connection is asked for), as a start sends it. */
   login?(key: string, agent: AgentKind, model?: string): Promise<ModelCredentials | undefined>;
 };
 
-type Job = { state: "moving" | "returning" | "done" | "failed"; to: "cloud" | "local"; error?: MoveFailure; backupRef?: string | null; skipped?: string[] };
+type Job = { state: "moving" | "returning" | "done" | "failed"; to: "cloud" | "local"; /** When the move was asked for: names this move among the chat's. */ at?: number; error?: MoveFailure; backupRef?: string | null; skipped?: string[] };
 type Env = Record<string, string | undefined>;
 
 export class Extras {
@@ -189,12 +191,20 @@ export class Extras {
   private run(s: ExtSession, job: Job, work: () => Promise<Partial<Job> | void>) {
     const running = this.jobs.get(s.id);
     if (running?.state === "moving" || running?.state === "returning") throw new Error("this chat is already moving");
-    this.jobs.set(s.id, job);
+    // The page may ask a chat only on the person's press, so it cannot poll `cloud_move status`: the move's start
+    // and its end are said to the chat unasked, and the page reads them from the chat's journal. `at` names this
+    // move there, so an earlier move's end is never read as this one's.
+    job = { ...job, at: Date.now() };
+    const set = (next: Job) => {
+      this.jobs.set(s.id, next);
+      this.host.announce?.(s);
+    };
+    set(job);
     void work().then(
-      (r) => this.jobs.set(s.id, { ...job, ...r, state: "done" }),
+      (r) => set({ ...job, ...r, state: "done" }),
       (e) => {
         this.host.log(`move failed: ${(e as Error).message}`);
-        this.jobs.set(s.id, { ...job, state: "failed", error: failureOf(e) });
+        set({ ...job, state: "failed", error: failureOf(e) });
       },
     );
   }
@@ -322,9 +332,22 @@ export class Extras {
     return thread;
   }
 
-  /** The start's fields beyond the picks: environment, snapshot, variables, GitHub login. */
-  async startFields(s: ExtSession): Promise<Partial<CreateThreadRequest> & GithubThreadOptions> {
-    const out: Partial<CreateThreadRequest> & GithubThreadOptions = { ...this.github.startFields() };
+  /** Begins what a start reads from this computer (the GitHub login and git identity), before the start asks. */
+  warmStart(): void {
+    this.github.warm();
+  }
+
+  /** The start's GitHub field, read without holding the bridge still (github.ts `startFieldsSoon`). */
+  githubFields(): Promise<GithubThreadOptions> {
+    return this.github.startFieldsSoon();
+  }
+
+  /**
+   * The start's fields beyond the picks: environment, snapshot, variables, GitHub login. `github` is the GitHub
+   * field when the caller read it already (`githubFields`, side by side with the start's other reads).
+   */
+  async startFields(s: ExtSession, github?: GithubThreadOptions): Promise<Partial<CreateThreadRequest> & GithubThreadOptions> {
+    const out: Partial<CreateThreadRequest> & GithubThreadOptions = { ...(github ?? (await this.github.startFieldsSoon())) };
     if (s.start?.environmentId) out.environmentId = s.start.environmentId;
     // Variables by reference are read on this computer now; a value given outright wins. Names only are logged.
     const read = s.start?.envRefs ? resolveRefs(s.start.noFolder ? undefined : s.cwd, s.start.envRefs) : undefined;
@@ -383,7 +406,7 @@ export class Extras {
       ...(picker ? { githubPicker: picker } : {}),
       ...(catalog ? { catalog } : {}),
       ...(entry ? { moved: { chatId: entry.chatId, local: entry.local ?? null, place: entry.place, policy: entry.policy } } : {}),
-      ...(job ? { move: { state: job.state, to: job.to, ...(job.error ?? {}), ...(job.backupRef ? { backupRef: job.backupRef } : {}), ...(job.skipped?.length ? { skipped: job.skipped } : {}) } } : {}),
+      ...(job ? { move: { state: job.state, to: job.to, ...(job.at ? { at: job.at } : {}), ...(job.error ?? {}), ...(job.backupRef ? { backupRef: job.backupRef } : {}), ...(job.skipped?.length ? { skipped: job.skipped } : {}) } } : {}),
       ...(github ? { github } : {}),
     };
   }

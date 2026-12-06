@@ -10,7 +10,7 @@ import { MoveError } from "../../../packages/client/src/move-git.ts";
 import { EXIT, OpError, Ops, toOpError } from "../../../packages/client/src/ops.ts";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import type { BridgeOptions } from "./bridge.ts";
-import { backendMissing, optionsFromEnv } from "./config.ts";
+import { optionsFromEnv } from "./config.ts";
 import { folderStart, resumeProjections } from "./folders.ts";
 import { GithubLogin, defaultMachineSize, gitIdentity } from "./github.ts";
 import { Prewarmer } from "./prewarm.ts";
@@ -197,6 +197,15 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     },
   });
   await sent;
+  // What the start could not do and went on without (an environment's secrets the vault would not grant, say): the
+  // chat's own start steps say it, and a caller that reads only this answer is told too.
+  if (a.wait === true && typeof out.thread_id === "string") {
+    const notes = startNotes(out.thread_id, await c.client.events(out.thread_id).catch(() => []));
+    if (notes.length) {
+      out.notes = notes;
+      for (const n of notes) c.log(`note: ${n.title}: ${n.detail}`);
+    }
+  }
   // Which names went with the start, never a value.
   if (login) out.model_login = Object.keys(login.env);
   if (folder && folderPath) {
@@ -216,6 +225,19 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   return out;
 }
 
+/**
+ * The start's own steps that failed while the chat went on, in their words: the control plane writes them as tool
+ * rows named after the thread (`env-<thread>`, `repo-<thread>`), which no agent's tool call is.
+ */
+export function startNotes(threadId: string, events: readonly { ev: { t: string; id?: string; title?: string; status?: string; detail?: string } }[]): { title: string; detail: string }[] {
+  const last = new Map<string, { title: string; detail: string } | null>();
+  for (const { ev } of events) {
+    if (ev.t !== "tool" || typeof ev.id !== "string" || !ev.id.endsWith(threadId)) continue;
+    last.set(ev.id, ev.status === "failed" && ev.detail ? { title: ev.title ?? "", detail: ev.detail } : null);
+  }
+  return [...last.values()].filter((n) => n !== null);
+}
+
 async function doctor(c: CloudContext, a: Json): Promise<Json> {
   const url = c.opts.baseUrl;
   const out: Json = {
@@ -232,7 +254,6 @@ async function doctor(c: CloudContext, a: Json): Promise<Json> {
     admitted: null,
   };
   const fail = (code: string, error: string, exit: number) => ({ ...out, code, error, exit });
-  if (backendMissing(url)) return fail("backend.missing", "no Cloud v2 backend is configured for this build: sign in to cmux (a development or staging account names its own backend), or set CMUX_CLOUD_V2_URL to the backend's origin and, for a tagged dev build, CMUX_BUILD_SPACE=dev:<tag>", EXIT.unavailable);
   try {
     const r = await fetch(`${url}/v1/health`, { signal: AbortSignal.timeout(10_000) });
     out.reachable = r.ok;
@@ -439,7 +460,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     tool: "cloud_machine_delete",
     cli: [["machines", "delete"], ["delete-machine"]],
     summary: "Delete a machine and everything on it.",
-    props: { machine },
+    props: { machine, yes: b("Accepted and not needed: the command asks nothing.", { flags: ["y", "force"] }) },
     required: ["machine"],
     positional: ["machine"],
     kind: "destroy",

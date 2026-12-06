@@ -150,7 +150,7 @@ class Local implements LocalChats {
   }
 }
 
-type Meta = { threadId: string | null; move?: { state: string; to: string; code?: string; message?: string; files?: string[]; backupRef?: string }; moved?: { local: string; place: string; policy: string }; github?: Json };
+type Meta = { threadId: string | null; move?: { state: string; to: string; at?: number; code?: string; message?: string; files?: string[]; backupRef?: string }; moved?: { local: string; place: string; policy: string }; github?: Json };
 const bridges: { close(): void }[] = [];
 
 /** A bridge in this process and the cmux side of its ACP. */
@@ -198,7 +198,13 @@ function bridge(local: Local, name: string, env: Record<string, string> = {}) {
       .join("");
   };
   const deps = { client, registry: new MoveRegistry(movePaths(statePath).registry), local, hostId: `host-${name}`, home: localHome };
-  return { cmux, open, option, moved, text, prompt, deps, statePath };
+  /** What the chat was told unasked of its move (`session_info_update`'s `_meta`), oldest first. */
+  const told = (sessionId: string) =>
+    (perSession.get(sessionId) ?? [])
+      .filter((u) => u.sessionUpdate === "session_info_update")
+      .map((u) => ((u as { _meta?: Record<string, Meta> })._meta?.["cmux.cloud"] ?? {}) as Meta)
+      .filter((m) => m.move);
+  return { cmux, open, option, moved, told, text, prompt, deps, statePath };
 }
 
 async function onMachine(threadId: string, ...cmd: string[]): Promise<string> {
@@ -263,6 +269,30 @@ test("Move to Cloud, Bring Back with its conflict and force, and a second move, 
   expect(app.control.getThread(threadId)!.machineId).toBe(machine);
   expect(b.text(cloud, "user_message_chunk")).toBe("the word is heron|home again");
   expect(await b.prompt(cloud, "third leg")).toBe("turn 6: third leg");
+  local.close();
+}, 400_000);
+
+test("a move's start and end are said to the chat unasked, stamped as that move: the page may ask only on a press", async () => {
+  const local = new Local();
+  const b = bridge(local, "told-bridge");
+  const repo = makeRepo("told");
+  const chat = await local.start(repo);
+  expect(await local.say(chat, "the word is wren")).toBe("turn 1: the word is wren");
+  const cloud = await b.open(repo);
+  // One ask, the press's own. No `cloud_move status` follows it.
+  const asked = (await b.option(cloud, CLOUD.moveFrom, chat)).move!;
+  expect(asked).toMatchObject({ state: "moving", to: "cloud" });
+  expect(typeof asked.at).toBe("number");
+  const end = await until(async () => b.told(cloud).find((m) => m.move!.at === asked.at && m.move!.state !== "moving"));
+  expect(end.move).toMatchObject({ state: "done", to: "cloud", at: asked.at });
+  expect(end.moved).toMatchObject({ local: chat, place: "cloud" });
+  expect(b.told(cloud)[0]!.move).toMatchObject({ state: "moving", at: asked.at });
+  // Bring Back is a later move with a stamp of its own, said the same way.
+  const back = (await b.option(cloud, CLOUD.move, "here")).move!;
+  expect(back.at).not.toBe(asked.at);
+  const home = await until(async () => b.told(cloud).find((m) => m.move!.at === back.at && m.move!.state !== "returning"));
+  expect(home.move).toMatchObject({ state: "done", to: "local" });
+  expect(home.moved).toMatchObject({ place: "local" });
   local.close();
 }, 400_000);
 

@@ -18,6 +18,7 @@ import {
   type CloudV2MachinesPort,
 } from "./cloudV2Machines";
 import { CLOUD_V2_OPTION, splitCloudV2Options } from "./cloudV2Moves";
+import { menuCloudFolders } from "./sourcePickerModel";
 
 beforeEach(() => resetCloudV2MachinesForTest());
 
@@ -159,8 +160,27 @@ test("Add project's Folder on a Cloud machine lists each v2 machine's folders un
       rows,
     ),
   ).toEqual([
-    { id: "/home/ubuntu/paint", label: "paint", peer: "cloud-machine:m_1", machine: "paint", stage: "ready" },
-    { id: "/srv/app", label: "app", peer: "cloud-machine:m_2", machine: "big", stage: "paused" },
+    { id: "/home/ubuntu/paint", label: "paint", peer: "cloud-machine:m_1", machine: "paint" },
+    { id: "/srv/app", label: "app", peer: "cloud-machine:m_2", machine: "big" },
+  ]);
+  // The machine's state is the machine list's own words for it (none for one that is up), never the raw stage;
+  // the chat a machine ran last rides along, to tell it from the others.
+  expect(
+    cloudV2MachineFolders(
+      (id) => `cloud-machine:${id}`,
+      (path) => path.split("/").pop()!,
+      cloudV2MachineRows(meta([{ ...sleeper, folders: ["/srv/app"], last: "  Fix the login page  " }]))!,
+      (peer) => (peer === "cloud-machine:m_2" ? "Paused" : undefined),
+    ),
+  ).toEqual([
+    {
+      id: "/srv/app",
+      label: "app",
+      peer: "cloud-machine:m_2",
+      machine: "big",
+      stage: "Paused",
+      note: "Fix the login page",
+    },
   ]);
 });
 
@@ -170,7 +190,7 @@ test("a picked machine rides the next Cloud v2 start as the bridge's option, wit
     "m_1:/home/ubuntu/paint",
   );
   const opened: { harness: string; folder: string | null; options: Record<string, string> }[] = [];
-  const start = cloudV2Start(() => undefined, {
+  const start = cloudV2Start({
     on: () => true,
     family: () => "claude",
     open: async (harness, folder, picks) => {
@@ -194,9 +214,15 @@ test("a picked machine rides the next Cloud v2 start as the bridge's option, wit
   await start({ task: "go", cwd: "/Users/me/paint", harness: "claude" } as never);
   expect(opened[1]).toMatchObject({ folder: "/Users/me/paint" });
   expect(opened[1]!.options[CLOUD_V2_OPTION.machine]).toBe("m_1");
+  // The machine's own home picked (Add project's Folder on a Cloud machine): the chat starts where the machine
+  // starts chats, and this Mac's folder is not brought there (it was copied to the machine before).
+  setCloudV2MachinePick({ id: "m_1", name: "paint", home: true });
+  await start({ task: "go", cwd: "/Users/me/paint", harness: "claude" } as never);
+  expect(opened[2]).toMatchObject({ folder: null });
+  expect(opened[2]!.options[CLOUD_V2_OPTION.machine]).toBe("m_1");
   // No pick: no option.
   await start({ task: "go", harness: "claude" } as never);
-  expect(CLOUD_V2_OPTION.machine in opened[2]!.options).toBe(false);
+  expect(CLOUD_V2_OPTION.machine in opened[3]!.options).toBe(false);
 });
 
 const sizes = (allowed: string[]) =>
@@ -241,12 +267,62 @@ test("a machine with no folder worth a row is still listed, with its home", () =
     rows,
   );
   expect(listed).toEqual([
-    { id: "/home/dev", label: "~", peer: "cloud-machine:m_1", machine: "chatty", stage: "ready" },
-    { id: "/root", label: "~", peer: "cloud-machine:m_2", machine: "brought", stage: "paused" },
-    { id: "~", label: "~", peer: "cloud-machine:m_3", machine: "new", stage: "ready" },
+    { id: "/home/dev", label: "~", home: true, peer: "cloud-machine:m_1", machine: "chatty" },
+    { id: "/root", label: "~", home: true, peer: "cloud-machine:m_2", machine: "brought" },
+    { id: "~", label: "~", home: true, peer: "cloud-machine:m_3", machine: "new" },
   ]);
+  // Those rows are Add project's alone: the folder menu itself lists only folders a chat worked in, so machines
+  // with nothing but a home are no sections of it (each read "~ /home/cmux", all the same).
+  expect(menuCloudFolders(listed)).toEqual([]);
+  const worked = { id: "/home/dev/work/site", label: "site", peer: "cloud-machine:m_5", machine: "site" };
+  expect(menuCloudFolders([...listed, worked])).toEqual([worked]);
   // A home nobody named is no folder for the bridge: the pick names the machine alone.
   expect(cloudV2PickFolder("~")).toBeUndefined();
   expect(cloudV2PickFolder("/home/dev")).toBe("/home/dev");
   expect(cloudV2PickFolder(undefined)).toBeUndefined();
+});
+
+test("a read that could not ask (the page's connection is not up yet) asks again, and never holds the next reads back", async () => {
+  // v15: a fresh New Tab's first read came before its connection; the list then stayed the current Cloud's for a
+  // minute (every size pickable, "None yet" under Folder on a Cloud machine).
+  let tries = 0;
+  const waits: number[] = [];
+  const told: CloudV2MachinesPort["told"] = async (heard) => {
+    tries += 1;
+    if (tries < 3) throw new Error("no client");
+    heard(meta([paint]));
+  };
+  const host = async () => ({ signedIn: true, loaded: true, machines: [{ id: "v1", name: "old", stage: "ready" }] });
+  const port: CloudV2MachinesPort = { on: () => true, told, ask: async () => ({}), confirmDelete: () => true };
+  const call = cloudV2MachinesCall(
+    port,
+    host,
+    () => 1_000,
+    async (ms) => void waits.push(ms),
+  );
+  expect(cloudMachinesFromReply(await call("cloudMachine.list", {}))).toEqual([
+    { id: "m_1", name: "paint", stage: "ready", size },
+  ]);
+  expect(waits).toEqual([300, 600]);
+
+  // Never reachable: the app's own list is the answer, and the very next read asks again (no minute's hold).
+  let never = 0;
+  const down = cloudV2MachinesCall(
+    {
+      ...port,
+      told: async () => {
+        never += 1;
+        throw new Error("no client");
+      },
+    },
+    host,
+    () => 1_000,
+    async () => {},
+  );
+  expect(cloudMachinesFromReply(await down("cloudMachine.list", {}))).toEqual([
+    { id: "v1", name: "old", stage: "ready" },
+  ]);
+  const after = never;
+  await down("cloudMachine.list", {});
+  expect(never).toBeGreaterThan(after);
 });

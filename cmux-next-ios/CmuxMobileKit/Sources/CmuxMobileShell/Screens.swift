@@ -96,6 +96,9 @@ struct WorkspacesScreen: View {
     /// The split's sidebar: shown, or hidden by the page's sidebar toggle. DEBUG captures start
     /// it hidden with `-cmux-mobile-workspaces-list-hidden`.
     @State private var columns: NavigationSplitViewVisibility = Self.initialColumns
+    /// The list's refresh over its rows has run the quiet bound: "Updating…" in the top toast,
+    /// when no connection banner applies (``WorkspacesList/updatingNotice``).
+    @State private var listUpdating = false
 
     var body: some View {
         if layoutClass == .wide {
@@ -126,7 +129,7 @@ struct WorkspacesScreen: View {
                     // WorkspacesList owns the title and the Mac chip row.
                     SidebarToolbarItem(sidebar: shell.sidebar)
                 }
-                .cmuxMobileBanner(shell.banner, retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
+                .cmuxMobileBanner(banner, retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
         }
     }
 
@@ -139,7 +142,7 @@ struct WorkspacesScreen: View {
                 .toolbar {
                     SidebarToolbarItem(sidebar: shell.sidebar)
                 }
-                .cmuxMobileBanner(shell.banner, retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
+                .cmuxMobileBanner(banner, retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
                 // The list is always the split's root: New Task stays with it.
                 .newTaskButton(creator: shell.creator, store: shell.store, atRoot: true,
                                started: { shell.startedTask($0) })
@@ -169,6 +172,12 @@ struct WorkspacesScreen: View {
         .environment(\.horizontalSizeClass, .regular)
     }
 
+    /// One toast over the list, in both containers: a connection banner ("Reconnecting…", "Offline",
+    /// pairing) wins over "Updating…", which says only that the rows are being read again.
+    private var banner: ConnectionBannerState? {
+        shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil)
+    }
+
     /// The list, as both containers show it; `selected` is the workspace open beside it.
     private func list(selected: String?, open: @escaping (Workspace) -> Void) -> some View {
         WorkspacesList(
@@ -187,6 +196,7 @@ struct WorkspacesScreen: View {
             terminal: shell.terminalTabs,
             filter: shell.macFilter,
             selectedWorkspaceID: selected,
+            updating: $listUpdating,
             open: open
         )
             .background(theme.colors.bg.color.ignoresSafeArea())
