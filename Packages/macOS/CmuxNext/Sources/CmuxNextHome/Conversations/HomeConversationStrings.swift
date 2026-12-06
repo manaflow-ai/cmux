@@ -9,6 +9,8 @@ import Foundation
 enum HomeConversationStrings {
     /// The sidebar search section of teammates the user has no DM with yet.
     static var teammatesSection: String { String(localized: "home.list.teammates", defaultValue: "Teammates", bundle: .localizedModule) }
+    /// The sidebar search section of messages whose text matches (Messages' search).
+    static var messagesSection: String { String(localized: "home.list.searchMessages", defaultValue: "Messages", bundle: .localizedModule) }
     static var newMessage: String { String(localized: "home.list.newMessage", defaultValue: "New Message…", bundle: .localizedModule) }
     /// The chat's Chats button while the conversation list is folded (`HomeChatListButton`).
     static var showChats: String { String(localized: "home.list.showChats", defaultValue: "Show Chats", bundle: .localizedModule) }

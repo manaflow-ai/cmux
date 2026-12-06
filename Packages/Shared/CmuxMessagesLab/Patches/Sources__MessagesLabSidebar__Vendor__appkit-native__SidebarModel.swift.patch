@@ -13,7 +13,65 @@
  }
  
  /// v1.1: the context-menu actions an owner supports for one conversation. An action that is
-@@ -116,6 +122,8 @@
+@@ -73,8 +79,10 @@
+     var title: String
+     var subtitle: String
+     var avatar: AvatarSpec
+-    init(id: String, title: String, subtitle: String = "", avatar: AvatarSpec) {
+-        self.id = id; self.title = title; self.subtitle = subtitle; self.avatar = avatar
++    /// cmux: the row's time (a matching message's), nil for none.
++    var date: Date?
++    init(id: String, title: String, subtitle: String = "", avatar: AvatarSpec, date: Date? = nil) {
++        self.id = id; self.title = title; self.subtitle = subtitle; self.avatar = avatar; self.date = date
+     }
+ }
+ 
+@@ -85,22 +93,36 @@
+     init(title: String, results: [SidebarSearchResult]) { self.title = title; self.results = results }
+ }
+ 
+-/// v1.1: one query to a `SidebarSearchProvider`. Answer once, from any thread, with
++/// v1.1: one query to a `SidebarSearchProvider` (cmux: answered with any number of sections, in
++/// order, and more than once: a fuller answer replaces the last). Answer from any thread with
+ /// `complete(_:)`. The next keystroke cancels it (`isCancelled` turns true and a later answer
+ /// is dropped), so a long search should check `isCancelled` and stop.
+ final class SidebarSearchRequest: @unchecked Sendable {
+     let query: String
+     private let lock = NSLock()
+     private var cancelled = false
+-    private var handler: ((SidebarSearchSection?) -> Void)?
+-    init(query: String, handler: @escaping (SidebarSearchSection?) -> Void) { self.query = query; self.handler = handler }
++    private var handler: (([SidebarSearchSection]) -> Void)?
++    private var cancelHandlers: [() -> Void] = []
++    init(query: String, handler: @escaping ([SidebarSearchSection]) -> Void) { self.query = query; self.handler = handler }
+     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+-    func cancel() { lock.lock(); cancelled = true; handler = nil; lock.unlock() }
+-    /// The section for this query (nil or no results: no section). Any thread; once.
+-    func complete(_ section: SidebarSearchSection?) {
+-        lock.lock(); let h = cancelled ? nil : handler; handler = nil; lock.unlock()
+-        h?(section)
++    func cancel() {
++        lock.lock(); cancelled = true; handler = nil; let run = cancelHandlers; cancelHandlers = []; lock.unlock()
++        for h in run { h() }
+     }
++    /// cmux: runs `body` when the request is cancelled (a newer keystroke, an emptied field); at
++    /// once when it already is. The provider stops its work there.
++    func onCancel(_ body: @escaping () -> Void) {
++        lock.lock()
++        guard !cancelled else { lock.unlock(); body(); return }
++        cancelHandlers.append(body)
++        lock.unlock()
++    }
++    /// The sections for this query, in order (an empty one shows no title). Any thread; a later
++    /// answer replaces an earlier one (cmux: the quick sections first, then the slow ones).
++    func complete(_ sections: [SidebarSearchSection]) {
++        lock.lock(); let h = cancelled ? nil : handler; lock.unlock()
++        h?(sections)
++    }
+ }
+ 
+ /// v1.1: extra search results from the host (`SidebarController.searchProvider`).
+@@ -126,6 +148,8 @@
      func sidebar(_ sidebar: SidebarController, delete id: ConversationID) {}
      /// v1.2: a pinned tile was dragged to `index` in the pinned order (default: the tiles go back).
      func sidebar(_ sidebar: SidebarController, movePinned id: ConversationID, to index: Int) {}
@@ -22,7 +80,7 @@
  }
  
  /// v1.1: where the sidebar's strings come from. Every sidebar string is in one catalog,
-@@ -156,6 +164,9 @@
+@@ -166,6 +190,9 @@
      static var showAlerts: String { s("sidebar.menu.showAlerts", "Show Alerts") }
      static var delete: String { s("sidebar.menu.delete", "Delete Conversation…") }
      static var noResults: String { s("sidebar.noResults", "No Results") }
@@ -32,7 +90,7 @@
      static var conversations: String { s("sidebar.list", "Conversations") }
      static var pinned: String { s("sidebar.pinned", "Pinned") }
      static var typing: String { s("sidebar.typing", "Typing") }
-@@ -222,9 +233,12 @@
+@@ -232,9 +259,12 @@
      // Width. The host owns the width, its storage and its reset; the list reads only the
      // width it gets and reports these two (SidebarController.minimumWidth / preferredWidth).
      static let preferredWidth: CGFloat = 320
@@ -48,7 +106,7 @@
      static let compactBelow: CGFloat = 180
      /// A pinned column needs this much width: 3 columns from 260 pt, 2 from 180 pt.
      static let minTileWidth: CGFloat = 80
-@@ -238,21 +252,25 @@
+@@ -248,21 +278,25 @@
      static let searchBottomGap: CGFloat = 10
  
      // Rows.
@@ -83,7 +141,7 @@
      static let timeSize: CGFloat = 12
      static let timeGap: CGFloat = 6
  
-@@ -260,24 +278,44 @@
+@@ -270,24 +304,44 @@
      static let pinColumns = 3
      static let pinInsetX: CGFloat = 10
      static let pinTopPad: CGFloat = 12
@@ -132,7 +190,7 @@
      var compact: Bool { width < Self.compactBelow }
      /// 3 at normal widths, 2 when 3 do not fit, 1 in the compact list.
      var columns: Int {
-@@ -286,29 +324,79 @@
+@@ -296,29 +350,79 @@
      }
      var tileWidth: CGFloat { ((width - 2 * Self.pinInsetX) / CGFloat(columns)).rounded(.down) }
      /// Grows with the tile in the 3-column grid, from 52 pt at its narrowest to 76 pt; with fewer
@@ -220,7 +278,7 @@
  }
  
  /// Colors resolved for one appearance and window state (CGColors: the background renderer
-@@ -323,6 +411,8 @@
+@@ -333,6 +437,8 @@
      var selectionActive: CGColor
      var selectionInactive: CGColor
      var selectedText: CGColor
@@ -229,7 +287,7 @@
      var monogramTop: CGColor
      var monogramBottom: CGColor
      var groupDisc: CGColor
-@@ -349,17 +439,21 @@
+@@ -359,17 +465,21 @@
              }
              return SidebarPalette(
                  dark: dark,
@@ -256,3 +314,38 @@
                  groupDisc: dark ? p3(72, 72, 74) : p3(209, 209, 214),
                  // Messages' incoming bubble grey (the transcript palette, dark 59/59/61) for the
                  // pinned preview bubble; light: #E9E9EB (the transcript's light link card).
+@@ -385,3 +495,34 @@
+         return palette ?? build()
+     }
+ }
++
++/// cmux: where the host's search sections start in a row list (each title sits above its first
++/// row) and the row geometry they shift. Values only: the search queue reads it too.
++struct SidebarSectionMarks: Equatable {
++    struct Mark: Equatable {
++        var start: Int
++        var title: String
++    }
++    /// In row order; no two share a start (a section with no rows has no mark).
++    var marks: [Mark] = []
++
++    /// True when a section's title sits above row `r`.
++    func starts(at r: Int) -> Bool { marks.contains { $0.start == r } }
++
++    /// Row `r`'s top below the pinned grid: the rows above it and every title at or above it.
++    func top(of r: Int, rowHeight: CGFloat, headerHeight: CGFloat) -> CGFloat {
++        CGFloat(r) * rowHeight + CGFloat(marks.count { $0.start <= r }) * headerHeight
++    }
++
++    /// The fractional row at `y` below the pinned grid, the inverse of `top(of:)`: a y on a title
++    /// gives its section's first row.
++    func position(_ y: CGFloat, rowHeight: CGFloat, headerHeight: CGFloat) -> CGFloat {
++        var d = y
++        for mark in marks {
++            let start = CGFloat(mark.start) * rowHeight
++            guard d > start else { break }
++            d = max(start, d - headerHeight)
++        }
++        return d / rowHeight
++    }
++}

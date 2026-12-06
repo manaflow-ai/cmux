@@ -135,8 +135,7 @@ final class TopHomePageView: NSView {
             guard id != HomeSidebarView.draftRowID, home.homeStore.rows.contains(where: { $0.id == id }) else { return }
             _ = registry.perform("home.hideConversation", invocation: ActionInvocation(arguments: ["conversation": .string(id.rawValue)], origin: .user))
         }
-        // Search: teammates with no DM yet, under the conversations; choosing one starts the DM.
-        list.teammates = { [weak sidebar] query in
+        list.teammates = { [weak sidebar] query in // Search under the conversations: teammates with no DM yet (choosing one starts the DM), then messages.
             guard let sidebar else { return [] }
             return HomeSidebarModel(rows: home.homeStore.rows, pins: sidebar.pins, me: home.homeStore.me?.id, query: query,
                                     contacts: home.contacts()).people
@@ -148,6 +147,7 @@ final class TopHomePageView: NSView {
                 self?.openWhenListed(id)
             }
         }
+        list.messageSearch.connect(search: { query in (try? await home.homeStore.search(query, limit: 20)) ?? [] }) { [weak self] hit in self?.show(HomeDockSelection(conversation: hit.conversation.rawValue, message: hit.message.id.rawValue)) }
         list.onNewMessage = { [weak self] in self?.presentNewMessage() }
         list.onCloseDraft = { [weak self] in self?.performCloseNewMessage() }
         list.onOpenRequests = { [weak self] in self?.presentRequests() }
