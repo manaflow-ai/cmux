@@ -131,6 +131,10 @@ public struct SetupFlow: View {
             }
         }
         .tint(theme.colors.label.color)
+        // Setup's first page has nothing to type in: a keyboard over it is sign-in's, going down with
+        // the email sheet. Laid out under it, the page holds still as the sheet slides away; laid
+        // out above it, the page grew as the keyboard went (T48, `SignInHandoffUITests`).
+        .ignoresSafeArea(path.isEmpty && steps.first == .intro ? .keyboard : [], edges: .bottom)
         .onChange(of: steps, initial: true) { _, steps in plan = steps }
         #if DEBUG
         .onChange(of: DemoDirector.shared.serial) {
