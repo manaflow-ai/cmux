@@ -145,28 +145,28 @@ fn every_agent_prompt_groups_by_topic_only_and_lands_by_the_users_rule() {
     }
 }
 
-/// #27712: the Chief may ask only for the user's own "Chief agents" group, and the spawn tool
-/// says the host ignores any other `Group:` value; the only group the host makes is the collapsed
-/// "Chief's workspaces" one (Aziz, relayed 2026-11-11: two kinds of workspace, none hidden).
+/// The default Chief makes no group for its own work (Lawrence 2026-12-05: "as default system
+/// prompt we dont want chief workspace group anymore"): every subagent gets a normal sidebar
+/// workspace, and neither the prompt nor the spawn tool offers the "Chief's workspaces" group or a
+/// `Group:` line. The group stays only for a user who asks (the spawn `sidebar` field says so).
 #[test]
-fn the_chief_asks_only_for_chief_agents() {
+fn the_default_chief_makes_no_group_for_its_own_work() {
     for (name, text) in prompts()
         .into_iter()
         .filter(|(n, _)| n.starts_with("chief"))
     {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(flat.contains("`Group: Chief agents`"), "{name}");
-        assert!(!flat.contains("`Group: <name>`"), "{name}");
+        assert!(!flat.contains("Chief's workspaces"), "{name}");
+        assert!(!flat.contains("`Group: "), "{name}");
+        assert!(flat.contains("Every subagent gets a normal sidebar workspace"), "{name}");
+        assert!(flat.contains("set `chief.subagentSidebar` to `never`"), "{name}");
     }
     let spawn = optchat_chief::prompt::SPAWN_DESCRIPTION;
-    assert!(
-        spawn.contains("any other `Group:` value is ignored"),
-        "{spawn}"
-    );
-    assert!(
-        spawn.contains("joins \"Chief's workspaces\", the one group the host makes"),
-        "{spawn}"
-    );
+    assert!(!spawn.contains("Chief's workspaces"), "{spawn}");
+    assert!(spawn.contains("a normal sidebar workspace"), "{spawn}");
+    let sidebar = optchat_chief::prompt::SPAWN_SIDEBAR_DESCRIPTION;
+    assert!(sidebar.starts_with("Leave it out"), "{sidebar}");
+    assert!(sidebar.contains("only when the user asked"), "{sidebar}");
 }
 
 #[test]
