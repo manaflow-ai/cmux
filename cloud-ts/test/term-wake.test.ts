@@ -13,8 +13,12 @@ import { removeDir, tempDir } from "./tmp.ts";
 class SleepyDriver extends LocalDriver {
   override readonly capabilities = { pause: true, snapshot: true, resize: true, exec: false, pausesIdle: true };
   resumes = 0;
+  /** "deaf": a wake that does nothing (the machine stays paused). "fails": the provider refuses it. */
+  wake: "works" | "deaf" | "fails" = "works";
   override async resume(providerId: string, boot: MachineBoot) {
     this.resumes++;
+    if (this.wake === "fails") throw new Error("provider said no");
+    if (this.wake === "deaf") return;
     return super.resume(providerId, boot);
   }
 }
@@ -82,6 +86,12 @@ async function until<T>(f: () => T | undefined | false | null, ms = 20_000): Pro
     if (Date.now() > end) throw new Error("timeout");
     await Bun.sleep(5);
   }
+}
+
+type Refusal = { status: number; body: { error?: string; code?: string; stdout?: string } };
+async function execHttp(a: App, id: string, cmd: string[]): Promise<Refusal> {
+  const r = await fetch(`${a.url}/v1/machines/${id}/exec`, { method: "POST", body: JSON.stringify({ cmd }) });
+  return { status: r.status, body: (await r.json()) as Refusal["body"] };
 }
 
 async function machine(a: App = app): Promise<MachineInfo> {
@@ -269,3 +279,124 @@ test("typing in a terminal keeps its machine from this plane's idle pause; a mac
     removeDir(plainDir);
   }
 });
+
+test("a command for a paused machine whose link is gone: the machine is woken for it", async () => {
+  const m = await machine();
+  const link = await app.control.waitLink(m.id);
+  await driver.pause(app.control.providerId(m.id)!);
+  // Its silent link was dropped (the plane's own pings do that, and a restarted plane has none): nothing to ask on.
+  link.close!();
+  await until(() => !app.control.isLinked(m.id));
+  expect(app.control.getMachine(m.id)!.state).toBe("ready");
+  const before = driver.resumes;
+  const r = await execHttp(app, m.id, ["echo", "linkless"]);
+  expect(r.status).toBe(200);
+  expect(r.body.stdout!.trim()).toBe("linkless");
+  expect(driver.resumes).toBe(before + 1);
+});
+
+test("what a person does in a chat on a quiet link (a cancel, an answer) wakes a paused machine and is delivered", async () => {
+  process.env.ECHO_TOKEN_MS = "1";
+  const r = await fetch(`${app.url}/v1/threads`, { method: "POST", body: JSON.stringify({ agent: "echo", prompt: "Reply with exactly: ok" }) });
+  const { thread } = (await r.json()) as { thread: { id: string } };
+  await until(() => app.control.events(thread.id, 0).some((e) => e.ev.t === "turn_end"));
+  const t = app.control.getThread(thread.id)!;
+  const ops = (from: number) => sent.slice(from).filter((s) => "sessionId" in s.msg && s.msg.sessionId === t.sessionId).map((s) => `${s.link}:${s.msg.op}`);
+  // Awake and just heard from: at once.
+  await app.control.exec(t.machineId!, ["true"]);
+  const fast = sent.length;
+  app.control.cancel(t.id);
+  expect(ops(fast).map((o) => o.split(":")[1])).toEqual(["session.cancel"]);
+  const old = Number(ops(fast)[0]!.split(":")[0]);
+
+  await driver.pause(app.control.providerId(t.machineId!)!);
+  await Bun.sleep(QUIET + 150);
+  const before = driver.resumes;
+  const from = sent.length;
+  app.control.cancel(t.id);
+  app.control.answer(t.id, "rq-1", "cancel");
+  app.control.permission(t.id, "rq-2", "allow");
+  expect(ops(from)).toEqual([]);
+  await until(() => ops(from).length === 3);
+  expect(driver.resumes).toBe(before + 1);
+  const link = Number(ops(from)[0]!.split(":")[0]);
+  expect(link).not.toBe(old);
+  expect(ops(from)).toEqual([`${link}:session.cancel`, `${link}:session.answer`, `${link}:session.permission`]);
+});
+
+test("stream bytes for a paused machine (a terminal's keys in the app) wake it", async () => {
+  const m = await machine();
+  await driver.pause(app.control.providerId(m.id)!);
+  await Bun.sleep(QUIET + 150);
+  const before = driver.resumes;
+  const old = await Promise.race([app.control.waitLink(m.id).then(() => "asked"), Promise.resolve("held")]);
+  expect(old).toBe("held");
+  // That question woke it; bytes sent while it wakes ask nothing more.
+  expect(app.control.ctx.sendBinToMachine(m.id, "streams", new Uint8Array(8))).toBe(true);
+  expect(app.control.ctx.sendBinToMachine(m.id, "streams", new Uint8Array(8))).toBe(true);
+  await until(() => driver.resumes === before + 1);
+  expect((await app.control.exec(m.id, ["echo", "up"])).stdout.trim()).toBe("up");
+  expect(driver.resumes).toBe(before + 1);
+
+  // With nothing else asking: the bytes alone wake it.
+  await driver.pause(app.control.providerId(m.id)!);
+  await Bun.sleep(QUIET + 150);
+  expect(app.control.ctx.sendBinToMachine(m.id, "streams", new Uint8Array(8))).toBe(true);
+  await until(() => driver.resumes === before + 2);
+  expect((await app.control.exec(m.id, ["echo", "up2"])).stdout.trim()).toBe("up2");
+});
+
+test("a machine that does not come back: a command and a terminal are told so within the wait, not left waiting", async () => {
+  const boundDir = tempDir("term-wake-bound");
+  let d!: SleepyDriver;
+  const logs: string[] = [];
+  const bound = await start({
+    port: 0,
+    dataDir: boundDir,
+    pool: {},
+    warmAgents: "",
+    idlePauseMs: 0,
+    development: false,
+    linkWaitMs: 1_200,
+    driver: (dataDir: string) => (d = new SleepyDriver(`${dataDir}/machines`)),
+    log: (l) => logs.push(l),
+    env: { ...process.env, CLOUD_TS_WARM: "", CLOUD_TS_API_TOKEN: undefined, CLOUD_TS_LINK_PING_MS: "0", CLOUD_TS_LINK_QUIET_MS: String(QUIET), CLOUD_TS_LINK_PROBE_MS: "300" },
+  });
+  try {
+    // The wake does nothing: the machine stays paused and never dials in.
+    const m = await machine(bound);
+    const t = await terminal(m.id, bound);
+    await d.pause(bound.control.providerId(m.id)!);
+    await Bun.sleep(QUIET + 150);
+    d.wake = "deaf";
+    const started = Date.now();
+    t.type("echo lost\n");
+    const r = await execHttp(bound, m.id, ["echo", "never"]);
+    expect(r.status).toBe(503);
+    expect(r.body.code).toBe("cloud_machine_unreachable");
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(d.resumes).toBe(1);
+    await until(() => t.errors.length > 0);
+    expect(t.errors[0]).toContain("did not answer");
+    expect(logs.some((l) => l.includes(`terminal ${t.termId}`) && l.includes("dropped"))).toBe(true);
+    // Asked again a moment later: refused again in time, and the provider is not asked on every request.
+    const again = await execHttp(bound, m.id, ["echo", "never"]);
+    expect(again.status).toBe(503);
+    expect(d.resumes).toBe(1);
+
+    // The provider refuses the wake: the reason is said.
+    const f = await machine(bound);
+    await d.pause(bound.control.providerId(f.id)!);
+    await Bun.sleep(QUIET + 150);
+    d.wake = "fails";
+    const no = await execHttp(bound, f.id, ["echo", "never"]);
+    expect(no.status).not.toBe(200);
+    expect(no.body.error).toContain("provider said no");
+    const noAgain = await execHttp(bound, f.id, ["echo", "never"]);
+    expect(noAgain.status).toBe(503);
+    expect(noAgain.body.error).toContain("could not be woken");
+  } finally {
+    bound.stop();
+    removeDir(boundDir);
+  }
+}, 30_000);

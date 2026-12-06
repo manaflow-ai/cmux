@@ -201,6 +201,9 @@ export class Control {
         const l = self.links.get(id);
         if (!l?.sendBin) return false;
         l.sendBin(binFrame(ns, payload));
+        // Stream bytes (a terminal's keys, a transfer) to a machine that has said nothing lately: it is asked, and
+        // woken when its provider paused it. What went on the paused link is the stream's own to send again.
+        if (self.linkQuiet(id, l)) self.rt.waitUntil(self.probed(id, l).catch(() => {}));
         return true;
       },
       requestMachine: <T>(id: string, ns: string, type: string, body?: unknown, timeoutMs = 120_000) => {
@@ -739,7 +742,7 @@ export class Control {
   }
 
   private async requestMachine<T>(machineId: string, ns: string, type: string, body: unknown, timeoutMs: number): Promise<T> {
-    const link = await this.waitLink(machineId);
+    const link = await this.wakeLink(machineId, Math.max(timeoutMs, this.o.linkWaitMs ?? 60_000));
     const id = newId("rq");
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -791,11 +794,97 @@ export class Control {
   private cancelledStart = new Set<string>();
   private execWaiters = new Map<string, (r: Extract<FromMachine, { op: "exec.result" }>) => void>();
   async exec(machineId: string, cmd: string[], cwd?: string) {
-    const link = await this.waitLink(machineId);
+    // A machine asleep wakes for a command, as it does for a prompt: sent on its link as it was, it was never run.
+    if (this.machines.get(machineId)?.state === "paused") await this.resumeMachine(machineId);
+    const link = await this.wakeLink(machineId);
     const reqId = newId("x");
-    const p = new Promise<Extract<FromMachine, { op: "exec.result" }>>((res) => this.execWaiters.set(reqId, res));
-    link.send({ op: "exec", reqId, cmd, cwd, timeoutMs: 120_000 });
+    const p = new Promise<Extract<FromMachine, { op: "exec.result" }>>((res, rej) => {
+      // The machine ends the command itself at `timeoutMs`; one that went away after taking it never answers.
+      const timer = setTimeout(() => {
+        this.execWaiters.delete(reqId);
+        rej(unreachable("The machine did not answer the command. Try again in a moment."));
+      }, EXEC_TIMEOUT_MS + 30_000);
+      this.execWaiters.set(reqId, (r) => {
+        clearTimeout(timer);
+        res(r);
+      });
+    });
+    link.send({ op: "exec", reqId, cmd, cwd, timeoutMs: EXEC_TIMEOUT_MS });
     return p;
+  }
+
+  /** When the driver was last asked to wake each machine that has no link, and the asks under way. */
+  private wokeAt = new Map<string, number>();
+  private waking = new Map<string, Promise<void>>();
+  private probesSeen = new WeakSet<Promise<Link>>();
+
+  /**
+   * A machine's link for what a person asked of it now (a command, a terminal, a file): `waitLink`, within
+   * `waitMs`, and then a refusal that says so instead of a request that never ends. A machine still being made is
+   * waited for as long as it takes, as before.
+   */
+  private async wakeLink(machineId: string, waitMs = this.o.linkWaitMs ?? 60_000): Promise<Link> {
+    const m = this.machines.get(machineId);
+    if (!m) throw machineDeleted();
+    if (m.state === "creating" || m.state === "booting") return this.waitLink(machineId);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, rej) => {
+      timer = setTimeout(() => rej(unreachable()), waitMs);
+    });
+    try {
+      return await Promise.race([this.wokenLink(m), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * `waitLink`, for a machine that may have no link at all. With a provider that pauses machines unasked, a running
+   * machine without a link (its silent link was dropped, or this plane restarted while it slept) may be asleep:
+   * nothing dials in, and there is no link to ask on. The driver is asked to wake it, at most once in ten seconds.
+   */
+  private async wokenLink(m: Machine): Promise<Link> {
+    if (!this.links.has(m.id) && this.o.driver.capabilities.pausesIdle && (m.state === "ready" || m.state === "busy")) {
+      // A quiet link that did not answer is being woken already (`probe`): that is the ask, counted from now.
+      const asking = this.probing.get(m.id);
+      if (asking && !this.probesSeen.has(asking)) {
+        this.probesSeen.add(asking);
+        this.wokeAt.set(m.id, Date.now());
+      }
+      let p = this.waking.get(m.id);
+      if (!p && Date.now() - (this.wokeAt.get(m.id) ?? 0) >= 10_000) {
+        this.wokeAt.set(m.id, Date.now());
+        this.log(`machine ${m.id} has no link and is asked for: waking it`);
+        p = (async () => this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)))().finally(() => this.waking.delete(m.id));
+        this.waking.set(m.id, p);
+      }
+      try {
+        await p;
+      } catch (e) {
+        this.log(`machine ${m.id}: not woken: ${(e as Error).message}`);
+        throw unreachable(`The machine could not be woken: ${(e as Error).message}`);
+      }
+    }
+    return this.waitLink(m.id);
+  }
+
+  /**
+   * What a person did in a chat (an answer, a permission, a cancel), to the chat's machine. With a provider that
+   * pauses machines unasked, a link that has been quiet (a turn that waited long for its answer) is asked first
+   * and the machine woken: sent on the link as it was, the answer was lost and the turn waited for ever.
+   */
+  private threadSend(t: ThreadInfo, msg: ToMachine) {
+    if (!t.machineId) return;
+    const m = this.machines.get(t.machineId);
+    const l = this.links.get(t.machineId);
+    // A machine this plane paused has no turn that waits; a driver that does not pause unasked is as before.
+    if (!m || m.state === "paused" || !this.o.driver.capabilities.pausesIdle || (l && !this.linkQuiet(m.id, l))) return void l?.send(msg);
+    this.rt.waitUntil(
+      this.threadLink(t).then(
+        (link) => link.send(msg),
+        (e) => this.log(`thread ${t.id}: ${msg.op} not delivered: ${(e as Error).message}`),
+      ),
+    );
   }
 
   // ---------- threads ----------
@@ -1070,7 +1159,7 @@ export class Control {
       timer = setTimeout(() => rej(new Refused("cloud_machine_unreachable", "This chat's machine did not answer. Try again in a moment.", { retryable: true }, 503)), this.o.linkWaitMs ?? 60_000);
     });
     try {
-      return await Promise.race([this.waitLink(t.machineId), late]);
+      return await Promise.race([this.wokenLink(m), late]);
     } finally {
       clearTimeout(timer);
     }
@@ -1133,13 +1222,13 @@ export class Control {
   /** Answers an ask-user question (`question` event). */
   answer(threadId: string, requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) {
     const t = this.threads.get(threadId);
-    if (t?.machineId) this.links.get(t.machineId)?.send({ op: "session.answer", sessionId: t.sessionId, requestId, action, content });
+    if (t) this.threadSend(t, { op: "session.answer", sessionId: t.sessionId, requestId, action, content });
   }
 
   /** Drops a prompt that is still queued behind the running turn. */
   unqueue(threadId: string, promptId: string) {
     const t = this.threads.get(threadId);
-    if (t?.machineId) this.links.get(t.machineId)?.send({ op: "session.unqueue", sessionId: t.sessionId, promptId });
+    if (t) this.threadSend(t, { op: "session.unqueue", sessionId: t.sessionId, promptId });
   }
 
   /**
@@ -1191,12 +1280,12 @@ export class Control {
     if (!t) return;
     // Before the session start has gone out there is nothing on a machine to cancel yet: remember it.
     if (t.status === "starting" && t.marks.session_sent === undefined) return void this.cancelledStart.add(threadId);
-    if (t.machineId) this.links.get(t.machineId)?.send({ op: "session.cancel", sessionId: t.sessionId });
+    this.threadSend(t, { op: "session.cancel", sessionId: t.sessionId });
   }
 
   permission(threadId: string, requestId: string, optionId: string) {
     const t = this.threads.get(threadId);
-    if (t?.machineId) this.links.get(t.machineId)?.send({ op: "session.permission", sessionId: t.sessionId, requestId, optionId });
+    if (t) this.threadSend(t, { op: "session.permission", sessionId: t.sessionId, requestId, optionId });
   }
 
   // ---------- subscribers ----------
@@ -1284,7 +1373,7 @@ export class Control {
   /** A machine's link for a terminal. A machine asleep wakes for it, as it does for a prompt: waiting for its link alone never ends. */
   private async termLink(machineId: string): Promise<Link> {
     if (this.machines.get(machineId)?.state === "paused") await this.resumeMachine(machineId);
-    return this.waitLink(machineId);
+    return this.wakeLink(machineId);
   }
 
   /**
@@ -1358,4 +1447,7 @@ export class Control {
 
 /** The code of the end of a chat whose machine was deleted: an `error` event's, and a refused request's. */
 export const MACHINE_DELETED = "cloud_machine_deleted";
+/** What a command may run for on a machine before the machine ends it. */
+const EXEC_TIMEOUT_MS = 120_000;
+const unreachable = (message = "The machine did not answer. Try again in a moment.") => new Refused("cloud_machine_unreachable", message, { retryable: true }, 503);
 const machineDeleted = () => new Refused(MACHINE_DELETED, "This chat's machine was deleted, and the chat ended with it. Start a new chat to go on.", undefined, 410);
