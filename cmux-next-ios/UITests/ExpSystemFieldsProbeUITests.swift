@@ -26,7 +26,7 @@ final class ExpSystemFieldsProbeUITests: XCTestCase {
         let sms = XCUIApplication(bundleIdentifier: "com.apple.MobileSMS")
         for (look, appearance) in [("dark", XCUIDevice.Appearance.dark), ("light", .light)] {
             XCUIDevice.shared.appearance = appearance
-            for lines in [1, 3, 20] {
+            for lines in [1, 3, 6, 10, 20] {
                 sms.terminate()
                 let text = body(lines).addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
                 XCUIDevice.shared.system.open(URL(string: "sms:5555550100&body=\(text)")!)
