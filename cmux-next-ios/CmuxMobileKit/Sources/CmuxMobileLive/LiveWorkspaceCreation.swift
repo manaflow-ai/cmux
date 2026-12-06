@@ -1618,17 +1618,51 @@ extension LiveWorkspaceCreationBackend {
         return result
     }
 
+    /// The daemon records an app tab's folder trust where its start reads it (`agent-session-trust`
+    /// with the `app_host` hostd fills in): its own acpmux, which the phone's acpmux channel need
+    /// not reach (another app endpoint, or a workspace on another machine).
+    nonisolated static let appTabTrustCapability = "agent-session-trust-app-tab-v1"
+
+    /// The daemon client and the tab's surface for `agent-session-trust`, when the daemon behind
+    /// this Mac's line records an app tab's trust; nil: the acpmux channel, as before.
+    private func appTabTrustRoute(tabID: String, macID: String) -> (DaemonClient, Int)? {
+        guard daemonCapabilities(macID)?.contains(Self.appTabTrustCapability) == true,
+              let client = sync.daemon, let surface = sync.tree?.surfaces[tabID] else { return nil }
+        return (client, surface)
+    }
+
     /// Trust Folder for the folder an app tab's start (``startAppTab(tabID:macID:cwd:homeConfirmed:picks:choice:)``)
-    /// was refused in: recorded on the Mac's acpmux (`acp.trust.set`, `trusted`); `homeConfirmed`
-    /// once the person said yes to starting in the home folder itself.
+    /// was refused in, recorded where that start reads it (T45 review of #75803: recorded on the
+    /// acpmux channel, the retried start could be refused again): through the same daemon, for the
+    /// tab the start used (`agent-session-trust {surface, cwd, level: trusted, home_confirmed?}`;
+    /// hostd names the app tab), else on the Mac's acpmux (`acp.trust.set`). `homeConfirmed` once
+    /// the person said yes to starting in the home folder itself (the Mac trusts it only then).
     public func trustAppTabFolder(_ cwd: String, tabID: String, macID: String, homeConfirmed: Bool = false) async throws {
+        if case let (client, surface)? = appTabTrustRoute(tabID: tabID, macID: macID) {
+            var params: [String: Any] = ["surface": surface, "cwd": cwd, "level": "trusted"]
+            if homeConfirmed { params["home_confirmed"] = true }
+            do {
+                try WorkspaceSync.check(await client.request("agent-session-trust", params: params))
+            } catch let error as DaemonReplyError {
+                // The Mac's own refusal, as it comes.
+                throw WorkspaceCreationError(error.message)
+            }
+            return
+        }
         guard let acpmux else { throw LinkError(code: "offline", message: "Not connected to the Mac") }
         try await acpmux.trustFolder(cwd)
     }
 
     /// Whether the person marked the folder an app tab's start was refused in Don't Trust (the
-    /// Mac's own decision, `untrusted`). A read that fails is false: the plain question.
+    /// Mac's own decision, `untrusted`), read where that start reads it, as Trust Folder records
+    /// it (`agent-session-trust {surface, cwd}`, else acpmux `acp.trust.get`). A read that fails
+    /// is false: the plain question.
     public func appTabFolderMarkedUntrusted(_ cwd: String, tabID: String, macID: String) async -> Bool {
+        if case let (client, surface)? = appTabTrustRoute(tabID: tabID, macID: macID) {
+            guard let reply = try? WorkspaceSync.check(await client.request("agent-session-trust", params: ["surface": surface, "cwd": cwd])),
+                  let answer = reply["data"] as? [String: Any] else { return false }
+            return answer["decided"] as? Bool == true && answer["level"] as? String == "untrusted"
+        }
         guard let acpmux else { return false }
         return (try? await acpmux.isMarkedUntrusted(cwd)) == true
     }
