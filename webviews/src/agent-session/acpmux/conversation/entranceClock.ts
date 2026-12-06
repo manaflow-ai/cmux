@@ -72,6 +72,39 @@ function isEntrance(animation: Animation): boolean {
   return end !== undefined && Number.isFinite(Number(end));
 }
 
+/// The mark `holdRowEntranceForFirstFrame` puts on a row (conversation.css pauses the row's own
+/// animations under it).
+export const ENTRANCE_HOLD = "data-entrance-hold";
+
+/// Holds `row`'s own entrance at its start through the next frame, then plays it from there, as
+/// `holdEntranceForFirstFrame` does, without reading the row: the layout effect marks it
+/// (`data-entrance-hold`, `animation-play-state: paused` in conversation.css) before its first style
+/// is resolved, so the entrance starts paused at its first keyframe, and the task after the next
+/// frame takes the mark off. `getAnimations()` there resolved the whole page's dirty style in the
+/// commit, about 8 ms a turn's end under a streaming chat, once per entering row (Leo, 2026-11-30:
+/// "we should be abel to get a buttry 120hz even when s***'s going terribly"). Returns the
+/// cancel, which also takes the mark off.
+export function holdRowEntranceForFirstFrame(row: Element, frames: Frames | undefined = windowFrames()): () => void {
+  if (!frames) return () => {};
+  row.setAttribute(ENTRANCE_HOLD, "");
+  const release = () => row.removeAttribute(ENTRANCE_HOLD);
+  let cancelPosted: (() => void) | undefined;
+  let handle: number | undefined = frames.request(() => {
+    handle = undefined;
+    cancelPosted = frames.post(() => {
+      cancelPosted = undefined;
+      release();
+    });
+  });
+  return () => {
+    if (handle !== undefined) frames.cancel(handle);
+    handle = undefined;
+    cancelPosted?.();
+    cancelPosted = undefined;
+    release();
+  };
+}
+
 /// Holds `row`'s entrance at its start through the next frame, then plays it from there. Called in
 /// the layout effect of the commit that mounts the row, before it paints. Returns the cancel.
 /// `subtree`: also the row's descendants' entrances (a sent prompt's pop is on its presentation wrapper).
