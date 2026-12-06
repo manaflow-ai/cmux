@@ -71,8 +71,11 @@ env:
 # run already judges the same head), so in the PR's shared group it cancelled the draft's run and left the
 # head with no guard verdict (4 of the 10 heads marked ready while their run was going, 03:34Z-04:40Z
 # 2026-11-27; tests/test_cmux_next_guards_route.py).
+# An added full-ci or ready-to-land gets a group per label and head, as cmux-next-fast-gates.yml's: since #75106 this
+# runs as pr-router.yml's callee, whose labeled run has a group of its own there, so in this push run's group the
+# label's call cancelled the push run's guards at the same head (tests/test_ci_pr_runs_cancel_superseded.py).
 concurrency:
-  group: cmux-next-guards-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: cmux-next-guards-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

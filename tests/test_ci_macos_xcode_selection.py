@@ -35,6 +35,13 @@ BELOW_FLOOR = "CMUX_CI_XCODE_ALLOW_BELOW_FLOOR"
 
 # (workflow, job) -> why the job does not go through select-ci-xcode.sh.
 EXEMPT = {
+    ("cmux-next-base-autofix.yml", "objc-probe"):
+        "asks the system Objective-C runtime and frameworks through ctypes (check-objc-selectors.py --probe); builds nothing, no Xcode",
+    ("cmux-next-objc-probe-heal.yml", "probe"):
+        "asks the system Objective-C runtime and frameworks through ctypes (check-objc-selectors.py --probe); builds nothing, no Xcode",
+    ("nightly.yml", "macos-matrix-vm-fallback"):
+        "reruns the legs of macos-matrix-vm (steps: *macos-matrix-leg-steps), which drive the published NIGHTLY in "
+        "macOS VMs; builds nothing, no Xcode",
     ("build-ghosttykit.yml", "build-ghosttykit"):
         "Zig-only GhosttyKit xcframework build on the background lane; it takes "
         "the image's SDK, and moving it changes a published artifact",
@@ -85,7 +92,7 @@ EXEMPT = {
         "as the nightly and release callers always have; pinning it would "
         "change published artifacts",
     ("relay-publish-npm.yml", "smoke"): "npm package smoke test; no Xcode",
-    ("stable-next.yml", "perf-budgets"):
+    ("stable-next.yml", "perf-budgets-fleet"):
         "only submits the perf budgets to the build fleet (cmux-ci run, exclusive measure step); "
         "builds nothing here",
     ("stable-next.yml", "smoke-27"): "launches the signed cmux NEXT Stable DMG; builds nothing, no Xcode",

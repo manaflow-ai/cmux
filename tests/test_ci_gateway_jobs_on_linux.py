@@ -83,6 +83,8 @@ GATEWAY_MAC = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
+    # Submits the stable perf budgets measurement to an M4 Pro and waits (#73290 moved it here from mac-gui).
+    "stable-next.yml#perf-budgets-fleet",
 })
 
 MOVED = {
@@ -100,9 +102,9 @@ MOVED = {
 # swift" and "... compile" on every batch until #56548 renamed them swift-fleet and compile-fleet.
 # A repository variable can name the gateway too (vars.*GATEWAY).
 GATEWAY_VAR = re.compile(r"vars\.\w*GATEWAY\b")
-# Known: ci-macos.yml (called from ci.yml) takes vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY on pull requests when
-# that opt-in variable is set (hq#794); its id has about 70 references, so its rename is its own change.
-REUSABLE_GATEWAY_KNOWN = frozenset({"ci-macos.yml#swift-package-tests"})
+# None known. ci-macos.yml#swift-package-tests read vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY (hq#794) until #75070
+# folded that variable, set nowhere, out of its runs-on; a new entry here needs its own reason.
+REUSABLE_GATEWAY_KNOWN: frozenset[str] = frozenset()
 
 
 # The gateway runner's job-started hook (glaeda-cmux-runner-hook) names the jobs it takes, as "FILE JOB", and takes
