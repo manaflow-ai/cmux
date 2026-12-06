@@ -3266,8 +3266,11 @@ jobs:
     if: ${{ !cancelled() && (needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success') && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
     needs: [build-linux, linux-retry-plan, build-linux-retry, build, darwin-fallback-plan, build-darwin-fallback]
     # vars.CMUX_TUI_PUBLISH_RUNNER (then vars.CMUX_TUI_NIGHTLY_RUNNER) pins publish to a named runner on every
-    # attempt, so it never depends on which idle runner happens to carry the nightly label; unset keeps the old route.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && (vars.CMUX_TUI_PUBLISH_RUNNER || vars.CMUX_TUI_NIGHTLY_RUNNER) || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && (vars.CMUX_TUI_NIGHTLY_RUNNER || 'cmux-gcp-nightly-x64') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # attempt. Unset, publish takes its Blacksmith size (linux_sizes: 8) on every run: it holds only R2 credentials,
+    # and on cmux-gcp-nightly-x64 (attempt 1) it lost its runner 17 min in with no log after all three legs were green
+    # (run 47627694623 job 146016165519, 2026-12-06 08:36-08:54Z), while a rerun queued on the starved cmux-linux.
+    # RFD 0021: the nightly path takes capacity that starts in seconds.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CMUX_TUI_PUBLISH_RUNNER || vars.CMUX_TUI_NIGHTLY_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }} # frozen-label: credentialed job (R2 publish)
     # 15 minutes of work, plus the 50 minutes the attestation retry may wait for the API budget, plus the
     # downloads' stall bounds and retries (DOWNLOAD_STALL_RETRY).
     timeout-minutes: 90
