@@ -112,14 +112,17 @@ jobs:
     if: ${{ inputs.web != 'false' || inputs.force_web }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Budget: a cache hit or an unchanged web source is under 30 s; a cold build on a warm runner about 2 min
-    # (bun install from the runner's own package cache, then the four bundles).
-    timeout-minutes: 8
+    # (bun install from the runner's own package cache, then the four bundles). On a shared owned host it is more:
+    # cmux#75859 run 47697346686 job 146255478816 (cherry-chi-2, beside a cargo clippy) spent 248 s making the root
+    # checkout's worktree and 115 s building, and the 8 min bound ended it as cancelled at 8m19s with no verdict, 2
+    # min before it would have finished. 12 min keeps the bound a backstop, not the verdict.
+    timeout-minutes: 12
     outputs:
       key: ${{ steps.web-bundle-key.outputs.key }}
       transport: ${{ steps.artifact-transport.outputs.transport }}
       artifact: ${{ steps.artifact-name.outputs.name }}
     env:
-      GH_HTTP_DEADLINE_S: "420"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
+      GH_HTTP_DEADLINE_S: "660"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       CMUX_WEB_BUN_VERSION: "1.4.4"
       # publish false (pr-router.yml when no job reads the bundles): the live base is the one build, so the root

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import re
 import unittest
 from pathlib import Path
 
@@ -92,6 +93,16 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("--max-wait 900", step["run"])
         # The wait fits its step bound, and the job keeps room for a full compile after it.
         self.assertGreater(int(step["timeout-minutes"]) * 60, 900)
+
+    def test_the_job_bound_never_ends_a_compile_inside_its_own_bound(self):
+        # cmux#75859 (run 47697346686, job 146255479273): 32 min of setup, then the 70 min job bound cancelled the
+        # compile 38 min in, below the bound compile-size gave it, so the head got no verdict.
+        doc = yaml.safe_load((ROOT / ".github/workflows/cmux-next-fast-gates.yml").read_text(encoding="utf-8"))
+        job = doc["jobs"]["compile-rust"]
+        size = next(s for s in job["steps"] if s.get("id") == "compile-size")
+        cap = int(re.search(r"\(\( minutes <= (\d+) \)\)", size["run"]).group(1))
+        measured_setup = 35
+        self.assertGreaterEqual(int(job["timeout-minutes"]), measured_setup + cap + 10)
 
 
 if __name__ == "__main__":

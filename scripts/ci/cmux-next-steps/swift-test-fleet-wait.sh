@@ -23,7 +23,8 @@ status=0
 "$client" run --class isolated --script scripts/ci/cmux-next-steps/swift-test-fleet-step.sh --ref "$REF" \
   --timeout 8100 --queue-timeout 1800 \
   --env "SWIFT_TARGETS=${SWIFT_TARGETS:-}" --env "SWIFT_FILTER=${SWIFT_FILTER:-}" \
-  --env "SWIFT_PRIORITY_FILTER=${SWIFT_PRIORITY_FILTER:-}" --env "CMUX_CI_XCODE_APP=${XCODE_APP:-}" \
+  --env "SWIFT_PRIORITY_FILTER=${SWIFT_PRIORITY_FILTER:-}" --env "SWIFT_SUITES_ONLY=${SWIFT_SUITES_ONLY:-}" \
+  --env "CMUX_CI_XCODE_APP=${XCODE_APP:-}" \
   --env "CMUX_CI_REQUIRED_MACOS_SDK_MAJOR=$sdk" --env LAYOUT_REDUCER=1 \
   2>&1 | tee "$log" || status=${PIPESTATUS[0]}
 # The step script prints this line last; without it the step never finished, so there is no verdict.

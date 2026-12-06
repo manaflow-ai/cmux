@@ -1272,7 +1272,12 @@ jobs:
     needs: [compile-route, resolve]
     if: ${{ !cancelled() && (needs.compile-route.outputs.rust == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'ready-to-land') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && format('{0}', vars.CI_COMPILE_RUST_LAND_TIER) != '0') || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.rust == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 70
+    # The compile step sizes its own bound (compile-size: up to 60 min); the job's bound is only the backstop and must
+    # leave the steps before it their time. At 70 it was the bound that ended the compile: cmux#75859 run 47697346686
+    # job 146255479273 spent 32 min before the compile (15 of them reading the controller's verdict) and the job
+    # was cancelled 38 min into a compile bounded at more, so the head got no verdict. 110 = about 35 min of setup
+    # measured on a busy owned host, the step's 60 min, and room for the -j1 finish to start.
+    timeout-minutes: 110
     permissions:
       contents: read
     env:
@@ -2016,7 +2021,7 @@ jobs:
         run: scripts/ci/ensure-setup-node.sh "$([ -f .node-version ] && tr -d '[:space:]' < .node-version || echo 24.22.1)"
 
       - name: The routed TypeScript workspaces typecheck on the merge
-        timeout-minutes: 20
+        timeout-minutes: 28
         env:
           WORKSPACES: ${{ needs.compile-route.outputs.ts_workspaces || needs.resolve.outputs.ts_workspaces }}
           # Bun waits on a registry connection that stops answering with no limit of its own; a connection idle this

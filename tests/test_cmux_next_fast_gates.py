@@ -52,6 +52,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_cmux_next_expr():
+    spec = importlib.util.spec_from_file_location("cmux_next_expr", ROOT / "tests/cmux_next_expr.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 NOT_POOL = "!startsWith(runner.name, 'cmux-runner-pool-')"
 WORKFLOW = ROOT / ".github/workflows/cmux-next-fast-gates.yml"
 GUARDS = ROOT / ".github/workflows/cmux-next-guards.yml"
@@ -3096,9 +3103,9 @@ class MergedTreeCompile(unittest.TestCase):
                      "Packages/macOS/X/Sources/C/include/a.h", "Packages/macOS/X/Sources/C/module.modulemap"):
             self.assertEqual(route([path])["swift"], "true", path)
         self.assertEqual(route(["Packages/macOS/CmuxNext/README.md"])["swift"], "false")
-        # webviews/ has its own typecheck (the fast-gates job's webviews checks): no TypeScript route.
+        # webviews/ routes its typecheck here: its other typechecks skip a pull request into feat-cmux-next (land tier).
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
-                         {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})
+                         {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": "webviews"})
 
     def test_no_file_list_runs_both_compiles(self):
         self.assertEqual(self.module.compile_route(None),
@@ -3263,8 +3270,8 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(route(["libs/svix-webhook/src/a.ts"]), ["backend", "cmux-vm"])
         self.assertEqual(route(["cmux-tui/bindings/typescript/src/a.ts"]),
                          ["cmux-tui-bindings-ts", "cmux-tui-frontends-web"])
-        # Prose, webviews/ and web/ (their own typechecks) route nothing.
-        self.assertEqual(route(["mux/README.md", "webviews/src/a.ts", "web/app/page.tsx"]), [])
+        # Prose and web/ (its own typecheck, a land_gate step) route nothing.
+        self.assertEqual(route(["mux/README.md", "web/app/page.tsx"]), [])
         self.assertEqual(route(None), list(self.module.TS_WORKSPACES))
         self.assertEqual(self.module.compile_route(["mux/src/a.ts", "backend/apps/api/x.ts"])["ts_workspaces"],
                          "backend,mux")
@@ -3275,6 +3282,40 @@ class MergedTreeCompile(unittest.TestCase):
                 self.assertIn(command.split()[-1], pkg.get("scripts", {}), name)
             for path in extra:
                 self.assertTrue((ROOT / path).exists(), (name, path))
+
+    # The webviews/ paths of the four pull requests that merged into feat-cmux-next with type errors on 2026-12-06 (base
+    # fixed in #76102): ci-web.yml's webviews-typecheck and the fast-gates job's webviews checks both skip a head not
+    # handed to land, and compile-ts left webviews/ out as "typechecked already".
+    WEBVIEWS_TYPE_ERROR_PRS = {
+        "#75371": ["webviews/src/agent-session/acpmux/newtab/NewTabScreen.tsx",
+                   "webviews/src/agent-session/acpmux/newtab/suggestionsAnchor.ts"],
+        "#75699": ["webviews/scripts/pages/bundle.mjs", "webviews/src/agent-session/acpmux/newTabModel.ts"],
+        "#75574": ["webviews/src/agent-session/acpmux/App.tsx", "webviews/src/agent-session/acpmux/ForkPendingLine.tsx"],
+        "#74960": ["webviews/src/agent-session/acpmux/conversation/conversation.css",
+                   "webviews/test/focus-within-reveal.test.ts"],
+    }
+
+    def test_a_webviews_change_typechecks_webviews_on_every_pull_request(self):
+        expr = _load_cmux_next_expr()
+        for pr, paths in self.WEBVIEWS_TYPE_ERROR_PRS.items():
+            with self.subTest(pr=pr):
+                self.assertIn("webviews", self.module.compile_route(paths)["ts_workspaces"].split(","))
+        self.assertEqual(self.module.ts_route(["cmux-tui/crates/acpmux/spec/acpmux-protocol.json"]), ["webviews"])
+        self.assertEqual(self.module.ts_route(["webviews/README.md"]), [])
+        # A plain pull request head into feat-cmux-next (no label, not handed to land) runs the route and the typecheck.
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        context = {"github.event_name": "pull_request", "github.event.action": "synchronize",
+                   "github.event.pull_request.base.ref": "feat-cmux-next", "github.event.pull_request.draft": False,
+                   "github.event.pull_request.labels.*.name": [],
+                   "github.event.pull_request.head.repo.full_name": "manaflow-ai/cmux",
+                   "github.repository": "manaflow-ai/cmux", "needs.compile-route.outputs.ts_workspaces": "webviews"}
+        self.assertTrue(expr.evaluate(jobs["compile-route"]["if"], context))
+        self.assertTrue(expr.evaluate(jobs["compile-ts"]["if"], context))
+        for word in ("ready-to-land", "full-ci", "CI_LAND"):
+            self.assertNotIn(word, jobs["compile-ts"]["if"])
+        directory, _setup, command, extra = self.module.TS_WORKSPACES["webviews"]
+        self.assertEqual(command, "bun run typecheck")
+        self.assertGreaterEqual(self.module.TS_TIMEOUTS["webviews"], 900)
 
     def test_ts_judge_fails_only_what_the_change_adds(self):
         judge = self.module.ts_judge
