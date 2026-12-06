@@ -68,13 +68,13 @@ impl Store {
         let all = c.records.as_ref().map_or(0, BTreeMap::len);
         let (mut events, mut bytes) = (Vec::new(), 0usize);
         for r in c.records.iter().flat_map(|r| r.values().rev()) {
-            let b = usize::try_from(record_bytes(r)).unwrap_or(usize::MAX);
+            let b = usize::try_from(r.bytes()).unwrap_or(usize::MAX);
             if events.len() >= limit || (!events.is_empty() && bytes.saturating_add(b) > max_bytes)
             {
                 break;
             }
             bytes += b;
-            events.push(r.clone());
+            events.push(r.value());
         }
         events.reverse();
         let h = &c.head;
@@ -89,14 +89,22 @@ impl Store {
                 c.records
                     .as_ref()
                     .and_then(|records| {
-                        records.range(..before).rev().map(|(_, r)| r).find(|r| starts_turn(r))
+                        records
+                            .range(..before)
+                            .rev()
+                            .map(|(_, r)| r)
+                            .find(|r| r.starts_turn())
+                            .map(Rec::value)
                     })
                     .or_else(|| {
-                        h.turn_opener.as_ref().filter(|r| {
-                            starts_turn(r)
-                                && of_session(r, key)
-                                && seq_of(r).is_some_and(|s| s < before)
-                        })
+                        h.turn_opener
+                            .as_ref()
+                            .filter(|r| {
+                                starts_turn(r)
+                                    && of_session(r, key)
+                                    && seq_of(r).is_some_and(|s| s < before)
+                            })
+                            .cloned()
                     })
             })
             .filter(|r| {
