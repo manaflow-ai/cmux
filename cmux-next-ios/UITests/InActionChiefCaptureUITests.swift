@@ -75,6 +75,21 @@ final class InActionChiefCaptureUITests: InActionCaptureCase {
         return nil
     }
 
+    /// The permission row's swipe Allow (the row's leading swipe action), as a person allows from the Feed.
+    @MainActor static func swipeAllow(_ app: XCUIApplication) -> String? {
+        let list = app.tables["feed.list"]
+        if let miss = C.wait(list, "Feed list") { return miss }
+        let row = list.cells["feed.row.f-permission"]
+        for _ in 0..<8 {
+            if row.exists, row.isHittable { break }
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
+            C.pause(0.4)
+        }
+        C.pause(1.0)
+        return C.steps([{ C.swipeLeft(row, "permission row") }, { C.tap(list.buttons["Allow"].firstMatch, "Allow action") }])
+    }
+
     /// A menu row by its label (UIKit menus do not carry SwiftUI identifiers).
     @MainActor static func menuRow(_ app: XCUIApplication, _ label: String) -> String? {
         C.tap(app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch, label, timeout: 8)
@@ -264,9 +279,9 @@ final class InActionChiefCaptureUITests: InActionCaptureCase {
     @MainActor func testFeedB() {
         run([
             Scene(id: "feed-permission-sending", args: Self.feed, faults: "feed.respond=hang",
-                  reach: { Self.feedRowButton($0, "f-permission", "Allow once") }, hold: 1.0),
+                  reach: { Self.swipeAllow($0) }, hold: 1.0),
             Scene(id: "feed-row-error", args: Self.feed, faults: "feed.respond=fail",
-                  reach: { Self.feedRowButton($0, "f-permission", "Allow once") }, hold: 1.5),
+                  reach: { Self.swipeAllow($0) }, hold: 1.5),
             Scene(id: "feed-reply-sending", args: Self.feed + ["-cmux-mobile-feed-marks"], faults: "feed.terminalReply=hang",
                   reach: { Self.reply($0, on: "f-marks-terminal") }, hold: 1.2),
             Scene(id: "feed-reply-failed", args: Self.feed + ["-cmux-mobile-feed-marks"],
