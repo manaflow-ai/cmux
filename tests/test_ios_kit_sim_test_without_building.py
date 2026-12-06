@@ -25,9 +25,16 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/ios-kit-sim-mac-test.sh"
 WORKFLOW = ROOT / ".github/workflows/cmux-next-ios-kit.yml"
 
+# xcresulttool: every result bundle holds the measured test, passed, so the measured pass after the main run
+# (scripts/ci/ios_kit_measured_alone.py, T43) sees it run.
 FAKE_XCRUN = """#!/bin/bash
 if [[ "$1 $2" == "simctl list" ]]; then
   echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-26-0": [{"name": "iPhone 17", "udid": "U-1"}]}}'
+fi
+if [[ "$1 $2 $3" == "xcresulttool get test-results" ]]; then
+  echo '{"testNodes": [{"nodeType": "Unit test bundle", "name": "CmuxMobileLiveTests", "children": [
+    {"nodeType": "Test Case", "result": "Passed", "name": "aRowThatScrollsInAndMeasuresCostsTheMovingFeedNoFrame()",
+     "nodeIdentifier": "FeedWebEngineBoundTests/aRowThatScrollsInAndMeasuresCostsTheMovingFeedNoFrame()"}]}]}'
 fi
 exit 0
 """
@@ -67,13 +74,14 @@ class ScriptTest(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             return log.read_text(encoding="utf-8").split()
 
+    # The second xcodebuild is the measured tests' own pass, on the products the first one built or reused.
     def test_pool_build_products_run_without_building(self):
-        self.assertEqual(self.run_script("success", True), ["test-without-building"])
+        self.assertEqual(self.run_script("success", True), ["test-without-building", "test-without-building"])
 
     def test_no_products_build_and_test_as_before(self):
-        self.assertEqual(self.run_script("success", False), ["test"])
-        self.assertEqual(self.run_script("skipped", True), ["test"])
-        self.assertEqual(self.run_script("", True), ["test"])
+        self.assertEqual(self.run_script("success", False), ["test", "test-without-building"])
+        self.assertEqual(self.run_script("skipped", True), ["test", "test-without-building"])
+        self.assertEqual(self.run_script("", True), ["test", "test-without-building"])
 
 
 class WorkflowTest(unittest.TestCase):

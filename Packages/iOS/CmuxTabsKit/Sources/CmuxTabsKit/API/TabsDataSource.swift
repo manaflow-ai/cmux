@@ -132,6 +132,12 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// preview of it (`QuickSlidePreviewStore`) is the page as it was left. Cheap; off the main
     /// thread where it can be. Default: nothing.
     func refreshCardStill(for id: TabsKitTab.ID)
+    /// Whether `id`'s page, while it is the tab on screen, can be copied from the screen for the
+    /// quick slide's preview of it (`QuickSlidePreviewStore.captureActive`): true for a page that
+    /// keeps changing and whose card is costly to build (a chat that streams), so its preview is
+    /// never built again while the person reads it. False for a page the screen copy may miss (a
+    /// terminal or a web view drawn by its own surface). Default false.
+    func capturesLivePage(for id: TabsKitTab.ID) -> Bool
     /// The touch that warmed a card became a scroll of the overview: let go of
     /// what ``warmAhead(_:)`` started. Default: nothing.
     func letGoWarmAhead()
@@ -211,6 +217,7 @@ extension TabsDataSource {
     public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
     public func warmAhead(_ id: TabsKitTab.ID) {}
     public func refreshCardStill(for id: TabsKitTab.ID) {}
+    public func capturesLivePage(for id: TabsKitTab.ID) -> Bool { false }
     public func letGoWarmAhead() {}
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public var supportsReordering: Bool { false }

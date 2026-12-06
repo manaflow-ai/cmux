@@ -647,6 +647,8 @@ struct PagedTabStrip: View {
         // back into the dock on the dock's spring from wherever it is (`QuickSlideLayer.land`).
         let interrupting = q.state.phase == .landing
         if interrupting { q.state.interruptLanding() }
+        // The dock opens over a page at rest: its preview of that tab is the screen as it is now.
+        if q.mode == .dock, q.state.phase == .idle { q.state.previews?.captureActive() }
         q.state.begin(phase, hover: activeIndex)
         q.state.frames.start()
         guard q.mode == .dock else { return }
