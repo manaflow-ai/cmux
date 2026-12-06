@@ -1,6 +1,7 @@
 /// Localized tab drop messages (Refusals table, en + ja reviewed): drops
 /// that fail, and the note of a drop that keeps the tabs in place.
-public nonisolated enum TabDropStrings {
+public nonisolated struct TabDropStrings {
+    public nonisolated init() {}
     public static var otherMachine: String { RefusalStrings.text("refusal.tabDrop.otherMachine", "Tabs can't move to a pane on another machine.") }
     public static var targetGone: String { RefusalStrings.text("refusal.tabDrop.targetGone", "The drop target closed before the drop.") }
     public static var noTarget: String { RefusalStrings.text("refusal.tabDrop.noTarget", "Nothing here can take the tab.") }
