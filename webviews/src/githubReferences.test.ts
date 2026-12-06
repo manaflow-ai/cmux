@@ -206,7 +206,13 @@ describe("a repository named before the number", () => {
 
   test("an unknown repository-shaped name is kept for the transcript, never the folder's link", () => {
     expect(reply("as dev-notes #19225. I")).toEqual([["dev-notes #19225", "", 19225, "dev-notes"]]);
-    expect(reply("dev-notes#843")).toEqual([]);
+    // Glued, the same (Leo 2026-12-06, of "leo-workspace#19700": "this isn't getting properly linked").
+    expect(reply("in leo-workspace#19700, which")).toEqual([["leo-workspace#19700", "", 19700, "leo-workspace"]]);
+    expect(reply("dev-notes#843")).toEqual([["dev-notes#843", "", 843, "dev-notes"]]);
+    // A prose word glued to a number stays text.
+    expect(reply("foo#12 and F#7")).toEqual([]);
+    // The markdown editor (no aliases) keeps the glued form text too.
+    expect(githubReferences("see dev-notes#12", REPO)).toEqual([]);
     // The markdown editor has no transcript: the number is text.
     expect(githubReferences("see dev-notes #12", REPO)).toEqual([]);
   });
