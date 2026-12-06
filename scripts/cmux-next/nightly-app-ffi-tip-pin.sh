@@ -141,7 +141,10 @@ for _ in 1 2 3 4 5 6 7 8; do
   [[ -n "$last" ]] || break
   git rev-parse --verify --quiet "$last^" >/dev/null && break
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] || break
-  git fetch --no-recurse-submodules --quiet --deepen=200 "$remote" 2>/dev/null || break
+  # Deepen only this commit's history. With no refspec the fetch takes the remote's default refspec, every
+  # branch (over 50,000), each to depth 200: in the golden compile that took 40-64 min before the Swift compile,
+  # and the 75-min job timeout cut three runs on 2026-12-06. One commit's history deepens in seconds.
+  git fetch --no-recurse-submodules --no-tags --quiet --deepen=200 "$remote" "$(git rev-parse "$rev")" 2>/dev/null || break
 done
 [[ "$last" =~ ^[0-9a-f]{40}$ ]] || { echo "error: no commit on HEAD's history changed the FFI inputs" >&2; exit 1; }
 git diff --quiet "$last" "$rev" -- "${specs[@]}" \
