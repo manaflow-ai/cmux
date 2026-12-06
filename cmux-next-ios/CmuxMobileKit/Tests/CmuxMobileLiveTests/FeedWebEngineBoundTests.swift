@@ -539,7 +539,8 @@ import UIKit
         Self.report("own-count", "made=\(made) madeWhileTheyAsked=\(madeWhileTheyAsked) madeInProcess=\(madeInProcess) room=\(room) before{\(before)} lent{\(lent)} after{\(after)}")
         #expect(made == madeWhileTheyAsked, "the hosts count \(made) web views made for them; \(madeWhileTheyAsked) were made while they asked: \(lent)")
         if room {
-            #expect(hosts.allSatisfy(\.isShowing), "\(hosts.filter(\.isShowing).count) of 2 hosts hold a web view with room under the cap: \(lent)")
+            let showing = hosts.filter(\.isShowing).count
+            #expect(showing == 2, "\(showing) of 2 hosts hold a web view with room under the cap: \(lent)")
             #expect(made == 2, "the hosts count \(made) web views made for them, not 2: \(after)")
             #expect(madeInProcess == 3, "the process made \(madeInProcess) web views, not the hosts' 2 and the warm-up's 1: \(after)")
         }
