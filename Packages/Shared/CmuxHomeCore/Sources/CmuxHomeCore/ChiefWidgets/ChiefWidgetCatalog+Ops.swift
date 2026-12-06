@@ -74,7 +74,7 @@ extension ChiefWidgetCatalog {
             blocks: [.slider(ChiefWidgetSlider(id: "cap", label: "Stop new work at", min: 10, max: 200, step: 10, value: 80,
                                                format: "${v}/day", minLabel: "$10", maxLabel: "$200")),
                      .text(ChiefWidgetText("Today: $41 of $80. Running work always finishes."))],
-            actions: [primary("Set $80/day limit", "set the daily limit", touchID: true)]))])
+            actions: [primary("Set $80/day limit", "set the daily limit", risk: .money)]))])
 
     static let diff = ChiefWidgetUseCase(
         id: "diff", title: "Diff summary",

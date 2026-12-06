@@ -92,9 +92,7 @@ struct ChiefWidgetCard: View {
                 if let symbol = Self.symbol(action) { Image(systemName: symbol).font(.title3.weight(.semibold)) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: action.label).font(.body.weight(.semibold)).lineLimit(1)
-                    if let detail = action.detail {
-                        Text(verbatim: detail).font(.footnote).opacity(0.8).lineLimit(2).multilineTextAlignment(.leading)
-                    }
+                    if let detail = action.detail { ChiefWidgetDetailLines(detail: detail).font(.footnote).opacity(0.8) }
                 }
                 Spacer(minLength: 4)
                 if action.opens { Image(systemName: "arrow.up.right").font(.footnote.weight(.bold)).opacity(0.85) }
@@ -109,10 +107,8 @@ struct ChiefWidgetCard: View {
         .accessibilityIdentifier("chiefWidget.action.\(action.id)")
     }
 
-    /// The phone proves with Face ID where the Mac uses Touch ID.
-    private static func symbol(_ action: ChiefWidgetAction) -> String? {
-        action.confirm == .touchID ? "faceid" : action.symbol
-    }
+    /// The phone proves with Face ID where the Mac uses Touch ID; the action's typed risk decides.
+    private static func symbol(_ action: ChiefWidgetAction) -> String? { action.glyph(faceID: true) }
 
     private func label(_ action: ChiefWidgetAction) -> some View {
         HStack(spacing: 6) {
@@ -120,6 +116,31 @@ struct ChiefWidgetCard: View {
             Text(verbatim: action.label).lineLimit(1)
         }
         .font(.body.weight(action.role == .secondary ? .regular : .semibold))
+    }
+}
+
+/// A big button's detail line, broken only between its " · " phrases: the first of
+/// ``ChiefWidgetPhrases/layouts(_:maxLines:)`` whose lines all fit, each line on one line that never wraps,
+/// so "built 4 min ago" is never split. Only the last layout (the first phrase alone) may truncate.
+struct ChiefWidgetDetailLines: View {
+    let detail: String
+
+    var body: some View {
+        let layouts = ChiefWidgetPhrases.layouts(detail)
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(layouts.dropLast().enumerated()), id: \.offset) { _, lines in
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        Text(verbatim: line).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+            }
+            if let last = layouts.last?.first {
+                Text(verbatim: last).lineLimit(1).truncationMode(.tail)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: detail))
     }
 }
 

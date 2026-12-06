@@ -22,7 +22,7 @@ extension ChiefWidgetCatalog {
                                        value: "a1184"),
                     ]),
                 ],
-                actions: [openButton("Open dev build", "hook-error-fix · 2af1f65 · 6 min ago", target: "http://127.0.0.1:17320/hook-error-fix",
+                actions: [openButton("Open dev build", "hook-error-fix · 2af1f65 · built 6 min ago", target: "http://127.0.0.1:17320/hook-error-fix",
                                     symbol: "play.fill"),
                                quiet("diff", "View diff · +86 −12", "open the diff", symbol: "plus.forwardslash.minus",
                                      target: "https://github.com/manaflow-ai/cmux/pull/75190/files")])),
@@ -165,8 +165,8 @@ extension ChiefWidgetCatalog {
                 id: "approve-compact", title: "Delete 2 idle machines?", subtitle: "build-lane-14, build-lane-22 · saves $3.80/day",
                 symbol: "trash", tone: .danger,
                 actions: [quiet("deny", "Keep", "deny", symbol: "xmark"),
-                          ChiefWidgetAction(id: "allow", label: "Delete both", role: .destructive, confirm: .touchID,
-                                            reply: "delete both machines", symbol: "touchid")])),
+                          ChiefWidgetAction(id: "allow", label: "Delete both", role: .destructive,
+                                            reply: "delete both machines", symbol: "trash")])),
         ])
 
     // 6. Everything that waits on the person, in one place.

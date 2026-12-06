@@ -34,7 +34,7 @@ extension ChiefWidgetCatalog {
                     option("spot", "Spot", "Can be taken back", value: "$9/day", symbol: "leaf"),
                     option("ondemand", "On-demand", "Always there", value: "$50/day", symbol: "bolt"),
                 ], picked: ["spot"], recommended: "spot"))],
-                actions: [primary("Add spot machines · $9/day", "add spot machines", detail: "Queue wait drops to about 12 min", touchID: true),
+                actions: [primary("Add spot machines · $9/day", "add spot machines", detail: "Queue wait drops to about 12 min", risk: .money),
                                quiet("none", "Not now", "no new spend", symbol: "xmark")],
                 footnote: "Default picked: spot covers the queue at night.")),
             .init(name: "Budget slider", lead: "Builds wait 40 min. More machines would cut that.", widget: ChiefWidget(
@@ -44,7 +44,7 @@ extension ChiefWidgetCatalog {
                                               format: "${v}/day", minLabel: "Slower", maxLabel: "Faster")),
                     .metrics([ChiefWidgetMetric(id: "wait", label: "Queue wait", value: "~12 min", delta: "−70%")]),
                 ],
-                actions: [primary("Set $9/day", "set the build budget", detail: "Starts now · change it any time", touchID: true)])),
+                actions: [primary("Set $9/day", "set the build budget", detail: "Starts now · change it any time", risk: .money)])),
         ])
 
     static let devBuild = ChiefWidgetUseCase(
@@ -60,11 +60,11 @@ extension ChiefWidgetCatalog {
                     ChiefWidgetRow(id: "2", symbol: "2.circle", title: "Press Cmd+Enter on the second",
                                    detail: "It sends now, ahead of the first"),
                 ])],
-                actions: [openButton("Open dev build", "cmd-enter-steer · 6a2e569 · 4 min ago", target: "http://127.0.0.1:17320/cmd-enter-steer",
+                actions: [openButton("Open dev build", "cmd-enter-steer · 6a2e569 · built 4 min ago", target: "http://127.0.0.1:17320/cmd-enter-steer",
                                     symbol: "play.fill")])),
             .init(name: "Button only", lead: "The dev build for #74358 is up.", widget: ChiefWidget(
                 id: "build-line", title: "#74358 dev build", subtitle: "Built 4 min ago", symbol: "hammer",
-                actions: [openButton("Open dev build", "cmd-enter-steer · 6a2e569 · 4 min ago", target: "http://127.0.0.1:17320/cmd-enter-steer",
+                actions: [openButton("Open dev build", "cmd-enter-steer · 6a2e569 · built 4 min ago", target: "http://127.0.0.1:17320/cmd-enter-steer",
                                     symbol: "play.fill")])),
         ])
 
@@ -138,7 +138,7 @@ extension ChiefWidgetCatalog {
                 ChiefWidgetRow(id: "use", symbol: "lock", title: "Stored in your keychain", detail: "Agents use it; no one reads it back"),
                 ChiefWidgetRow(id: "scope", symbol: "person.crop.circle.badge.checkmark", title: "Only a1509 and Chief"),
             ])],
-            actions: [primary("Add key with Touch ID", "open the private key field", detail: "Goes to your keychain, not the chat", touchID: true),
+            actions: [primary("Add key to keychain", "open the private key field", detail: "Goes to your keychain, not the chat", risk: .secret),
                        quiet("no", "Not now", "skip the key", symbol: "xmark")]))])
 
     static let settings = ChiefWidgetUseCase(
@@ -181,6 +181,6 @@ extension ChiefWidgetCatalog {
                 ChiefWidgetRow(id: "s3", status: .success, title: "Error rate", value: "0.02%"),
             ])],
             actions: [primary("Promote 9d589a1 to production", "promote to production", detail: "Staging green 22 min · rollback ready",
-                               touchID: true),
+                               symbol: "arrow.up.circle"),
                        quiet("hold", "Hold", "hold the deploy", symbol: "pause")]))])
 }

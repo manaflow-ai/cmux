@@ -17,7 +17,7 @@ func cwButton(_ action: ChiefWidgetAction, ink: ChiefWidgetInk, send: @escaping 
     }
     let textColor = filled ? ink.onAccent : ink.text
     var parts: [NSView] = []
-    if let symbol = action.symbol {
+    if let symbol = action.glyph(faceID: false) {
         parts.append(cwSymbol(symbol, filled ? textColor : ink.secondary, size: 12, weight: .semibold))
     }
     parts.append(cwLabel(action.label, filled ? ink.bodyStrong : ink.body, textColor))
@@ -34,9 +34,9 @@ func cwButton(_ action: ChiefWidgetAction, ink: ChiefWidgetInk, send: @escaping 
 func cwBigButton(_ action: ChiefWidgetAction, ink: ChiefWidgetInk, send: @escaping @MainActor (String) -> Void) -> NSView {
     let fill = action.role == .destructive ? ink.tone(.danger) : ink.accent
     var parts: [NSView] = []
-    if let symbol = action.symbol { parts.append(cwSymbol(symbol, ink.onAccent, size: 16, weight: .semibold)) }
+    if let symbol = action.glyph(faceID: false) { parts.append(cwSymbol(symbol, ink.onAccent, size: 16, weight: .semibold)) }
     var words: [NSView] = [cwLabel(action.label, ink.bodyStrong, ink.onAccent)]
-    if let detail = action.detail { words.append(cwLabel(detail, ink.detail, ink.onAccent.withAlphaComponent(0.78), lines: 2)) }
+    if let detail = action.detail { words.append(CWPhraseLines(detail, font: ink.detail, color: ink.onAccent.withAlphaComponent(0.78))) }
     parts.append(cwColumn(words, spacing: 1, fill: false))
     parts.append(cwSpacer())
     if action.opens { parts.append(cwSymbol("arrow.up.right", ink.onAccent.withAlphaComponent(0.85), size: 12, weight: .bold)) }
@@ -54,6 +54,60 @@ private func cwClickable(_ box: NSView, action: ChiefWidgetAction, send: @escapi
     area.setAccessibilityLabel([action.label, action.detail].compactMap(\.self).joined(separator: ", "))
     area.setAccessibilityIdentifier("chiefWidget.action.\(action.id)")
     return area
+}
+
+/// A big button's detail line, broken only between its " · " phrases: at each width it shows
+/// ``ChiefWidgetPhrases/pick(_:maxLines:width:measure:)``, each line on one line that never wraps, so
+/// "built 4 min ago" is never split. It asks for the one-line width and gives way when the card is narrower.
+final class CWPhraseLines: NSView {
+    private let detail: String
+    private let font: NSFont
+    private let color: NSColor
+    private let stack = NSStackView()
+    private var shown: [String] = []
+
+    init(_ detail: String, font: NSFont, color: NSColor) {
+        self.detail = detail
+        self.font = font
+        self.color = color
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        show(ChiefWidgetPhrases.layouts(detail).first ?? [])
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: ceil(measure(ChiefWidgetPhrases.layouts(detail).first?.first ?? "")), height: NSView.noIntrinsicMetric)
+    }
+
+    override func layout() {
+        let picked = ChiefWidgetPhrases.pick(detail, width: Double(bounds.width)) { Double(self.measure($0)) }
+        if picked != shown { show(picked) }
+        super.layout()
+    }
+
+    /// The line's width as a label draws it: the text plus the label cell's 2 pt inset on each side.
+    private func measure(_ line: String) -> CGFloat { ceil((line as NSString).size(withAttributes: [.font: font]).width) + 4 }
+
+    private func show(_ lines: [String]) {
+        shown = lines
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for line in lines { stack.addArrangedSubview(cwLabel(line, font, color)) }
+    }
 }
 
 /// A segmented pick: a quiet track, the picked segment on a lifted lens.

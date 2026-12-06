@@ -287,13 +287,26 @@ public struct ChiefWidgetImageGrid: Codable, Hashable, Sendable {
 
 public struct ChiefWidgetAction: Codable, Hashable, Sendable {
     public enum Role: String, Codable, Hashable, Sendable { case primary, secondary, destructive }
-    /// What the person proves before the reply is sent.
-    public enum Confirm: String, Codable, Hashable, Sendable { case none, touchID }
+    /// What the step puts at stake. Any risk but `none` makes the person prove it is them (Touch ID on the
+    /// Mac, Face ID on the iPhone) before the reply is sent: the requirement follows from this type, never
+    /// from the button's words.
+    public enum Risk: String, Codable, Hashable, Sendable {
+        /// Nothing to prove: a merge, a rerun, an answer.
+        case none
+        /// It spends money: a budget, a spend limit, paid machines.
+        case money
+        /// It deletes or stops something that cannot be undone.
+        case destructive
+        /// It hands over a credential or changes one: a key, a sign-in, a certificate.
+        case secret
+    }
     public var id: String
     /// Verb and the real object: "Open dev build", "Merge #74358", "Restart a329", never "OK" or "Open".
     public var label: String
     public var role: ChiefWidgetRole
-    public var confirm: Confirm
+    /// Never `none` on a destructive button: ``init`` and decoding raise it to `destructive`, so a card that
+    /// forgets it still asks for Touch ID or Face ID.
+    public private(set) var risk: Risk
     /// The words sent to Chief as the person's answer ("merge #74358").
     public var reply: String
     public var symbol: String?
@@ -305,12 +318,12 @@ public struct ChiefWidgetAction: Codable, Hashable, Sendable {
     /// an arrow and opens it; its reply still goes in the chat.
     public var target: String?
 
-    public init(id: String, label: String, role: ChiefWidgetRole = .secondary, confirm: Confirm = .none, reply: String,
+    public init(id: String, label: String, role: ChiefWidgetRole = .secondary, risk: Risk = .none, reply: String,
                 symbol: String? = nil, detail: String? = nil, target: String? = nil) {
         self.id = id
         self.label = label
         self.role = role
-        self.confirm = confirm
+        self.risk = Self.floor(risk, role: role)
         self.reply = reply
         self.symbol = symbol
         self.detail = detail
@@ -321,6 +334,29 @@ public struct ChiefWidgetAction: Codable, Hashable, Sendable {
     public var isBig: Bool { role != .secondary && detail != nil }
     /// It goes somewhere (a page, a build, a workspace) rather than answering in the chat.
     public var opens: Bool { target != nil }
+    /// The person proves it is them (Touch ID, Face ID) before the reply is sent.
+    public var requiresBiometrics: Bool { risk != .none }
+
+    /// The glyph to draw: the biometric one when the step needs it (Face ID on the phone, Touch ID on the
+    /// Mac), else the action's own.
+    public func glyph(faceID: Bool) -> String? {
+        requiresBiometrics ? (faceID ? "faceid" : "touchid") : symbol
+    }
+
+    private static func floor(_ risk: Risk, role: ChiefWidgetRole) -> Risk {
+        role == .destructive && risk == .none ? .destructive : risk
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, label, role, risk, reply, symbol, detail, target }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let role = try c.decode(ChiefWidgetRole.self, forKey: .role)
+        try self.init(id: c.decode(String.self, forKey: .id), label: c.decode(String.self, forKey: .label), role: role,
+                      risk: c.decodeIfPresent(Risk.self, forKey: .risk) ?? .none, reply: c.decode(String.self, forKey: .reply),
+                      symbol: c.decodeIfPresent(String.self, forKey: .symbol), detail: c.decodeIfPresent(String.self, forKey: .detail),
+                      target: c.decodeIfPresent(String.self, forKey: .target))
+    }
 }
 
 public typealias ChiefWidgetRole = ChiefWidgetAction.Role

@@ -250,7 +250,7 @@ extension ChiefWidgetCatalog {
                 ChiefWidgetRow(id: "what", symbol: "doc.badge.gearshape", title: "1 certificate in cert.pem", detail: "Found on this Mac"),
                 ChiefWidgetRow(id: "else", symbol: "checkmark.shield", title: "Nothing else uses it"),
             ])],
-            actions: [primary("Fix on this Mac", "remove the certificate", detail: "Needs your admin password once", touchID: true),
+            actions: [primary("Fix on this Mac", "remove the certificate", detail: "Needs your admin password once", risk: .secret),
                       quiet("read", "Read advisory", "open the advisory", symbol: "arrow.up.right",
                             target: "https://support.apple.com/en-us/149555")]))])
 

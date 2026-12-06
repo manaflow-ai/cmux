@@ -147,13 +147,22 @@ Rules every card follows (from the review of the mocks):
    second line saying exactly what it opens or touches ("cmd-enter-steer · 6a2e569 · built 4 min ago",
    "Frees 61 GB on mini-4", "Each resumes in its own tab, same task"). A button that goes somewhere
    (`target`: a dev build, a page, a workspace) ends in an arrow. Quiet buttons sit under a big one, also with
-   a glyph and a real label ("View diff · +86 −12", "Open log", "Keep them").
+   a glyph and a real label ("View diff · +86 −12", "Open log", "Keep them"). The second line is phrases
+   joined by " · " and breaks **only between phrases**, never inside one: the app shows the first of
+   `ChiefWidgetPhrases.layouts` that fits (all on one line, then two lines split as late as possible, then
+   the same without the last phrases), each line on one line that never wraps, and a number keeps the word
+   after it ("4 min"). Only the first phrase alone may be cut at its end. SwiftUI picks with `ViewThatFits`,
+   the Mac by measuring; `ChiefWidgetDetailLinesTests` measures the SwiftUI pick at many widths and records
+   the dev-build card at iPhone widths.
 2. **Quiet by default**: grays; the accent only on the primary button and a picked option; status colors only
    on a dot, a tone glyph or a delta.
 3. **The default is already picked** and marked, so one tap confirms Chief's pick (the person's rule: pick the
    sensible default, say which).
 4. **Self-contained**: every option is written in full in the card; nothing points to text elsewhere.
-5. **Touch ID** on the button for money, deletion and credentials. The app enforces it, not Chief.
+5. **Touch ID / Face ID** follows the action's typed `risk`: `money` (a budget, paid machines), `destructive`
+   (deletes or stops something) or `secret` (a key, a sign-in, a certificate); `none` asks for nothing. The
+   app enforces it, not Chief, and draws the glyph from the risk (Touch ID on the Mac, Face ID on the
+   iPhone). A destructive button's risk is never `none`: the schema raises it, in code and from JSON.
 6. **Glass, not solid**: the card is the app's glass (`GlassPanelView` at the popover level, tinted with the
    theme's glass tint; `glassEffect(.regular)` on the iPhone). Controls are small-radius rectangles, never
    capsules. Inner radii are derived (card 18, padding 14 on the Mac; 24 and 16 on the iPhone).
@@ -181,7 +190,7 @@ Codable JSON:
                     "picked": ["merge"], "recommended": "merge" } }
     ] }
   ],
-  "actions": [{ "id": "primary", "label": "Merge 3, hold 2", "role": "primary", "confirm": "none",
+  "actions": [{ "id": "primary", "label": "Merge 3, hold 2", "role": "primary", "risk": "none",
                 "symbol": "arrow.triangle.merge", "detail": "#74358 · #74323 · #74889 merge now",
                 "reply": "apply the merge and hold picks" }],
   "footnote": "Defaults: small and green merge; big or pending hold.",
@@ -231,7 +240,9 @@ sends the reply, so Chief knows it was opened:
 4. **The React agent chat**: draw the same cards there too? Default: yes, from the same JSON, after the Mac and
    iPhone settle.
 5. **Charts**: keep the existing chart fences for real charts; metrics with sparklines cover the small ones.
-6. **Touch ID scope**: money, deletion and credentials only (not merges). Default as stated; a test holds it.
+6. **Touch ID scope**: the typed `risk` (money, destructive, secret) only, not merges and not a production
+   promote with rollback ready (the person approved production deploys). Default as stated; tests hold the
+   type, not the button's words.
 7. **Density**: one card per turn at most, and the card replaces the prose it covers (not both). Default: yes.
 8. **Opening a target**: a button with `target` opens it at once and sends its reply after. Default: yes, and
    the big button's detail line names the target, so the person sees where it goes before the tap.

@@ -76,9 +76,8 @@ public struct ChiefWidgetCatalog: Sendable {
 
     /// The main button. With a `detail` line it is the big two-line button.
     static func primary(_ label: String, _ reply: String, detail: String? = nil, symbol: String? = nil,
-                        touchID: Bool = false) -> ChiefWidgetAction {
-        ChiefWidgetAction(id: "primary", label: label, role: .primary, confirm: touchID ? .touchID : .none, reply: reply,
-                          symbol: touchID ? "touchid" : symbol, detail: detail)
+                        risk: ChiefWidgetAction.Risk = .none) -> ChiefWidgetAction {
+        ChiefWidgetAction(id: "primary", label: label, role: .primary, risk: risk, reply: reply, symbol: symbol, detail: detail)
     }
 
     /// The big button that opens something real, as a pull request's "Open dev build": what it opens, the tag or
@@ -88,10 +87,9 @@ public struct ChiefWidgetCatalog: Sendable {
                           detail: detail, target: target)
     }
 
-    /// The big red button for a step that deletes or stops something, behind Touch ID.
+    /// The big red button for a step that deletes or stops something; its role makes its risk `destructive`.
     static func destroy(_ label: String, _ reply: String, detail: String) -> ChiefWidgetAction {
-        ChiefWidgetAction(id: "destroy", label: label, role: .destructive, confirm: .touchID, reply: reply, symbol: "touchid",
-                          detail: detail)
+        ChiefWidgetAction(id: "destroy", label: label, role: .destructive, reply: reply, symbol: "trash", detail: detail)
     }
 
     static func quiet(_ id: String, _ label: String, _ reply: String, symbol: String? = nil, target: String? = nil) -> ChiefWidgetAction {

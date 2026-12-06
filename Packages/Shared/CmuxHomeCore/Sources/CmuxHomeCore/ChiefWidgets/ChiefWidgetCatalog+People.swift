@@ -137,7 +137,7 @@ extension ChiefWidgetCatalog {
                 ChiefWidgetRow(id: "why", symbol: "person.crop.circle", title: "a1509 needs it to update issues"),
             ])],
             actions: [primary("Allow for linear.app", "import the sign-in", detail: "One time · you can remove it in Settings",
-                              touchID: true),
+                              risk: .secret),
                       quiet("no", "Not now", "skip it", symbol: "xmark")]))])
 
     // "invite ... to every testflight", "a builder that keeps churning out new testflight builds".
