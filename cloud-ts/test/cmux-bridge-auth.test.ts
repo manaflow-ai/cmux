@@ -140,7 +140,7 @@ test("cmux signed out: the chat says to sign in, in words", async () => {
     const sessionId = await b.open();
     // The chat's answer, in words (and `not_signed_in` on the chat for the page's card: plans.test.ts).
     expect((await b.prompt(sessionId, "anyone there")).stopReason).toBe("end_turn");
-    expect(b.text()).toContain("Sign in to cmux to use Cloud v2");
+    expect(b.text()).toContain("Sign in to cmux to use Cloud");
   } finally {
     b.stop();
   }
@@ -152,7 +152,7 @@ test("an account the control plane does not know is told so, not asked for a tok
   try {
     const sessionId = await b.open();
     expect((await b.prompt(sessionId, "anyone there")).stopReason).toBe("end_turn");
-    expect(b.text()).toContain("Cloud v2 did not accept this cmux account");
+    expect(b.text()).toContain("Cloud did not accept this cmux account");
   } finally {
     b.stop();
   }

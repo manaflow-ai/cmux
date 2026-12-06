@@ -334,6 +334,13 @@ public struct RootView: View {
             #else
             _ = text
             #endif
+        case .devPerf(let host, let query):
+            #if DEBUG
+            log.notice("dev perf link: \(host, privacy: .public)")
+            PerfTools.shared.open(host: host, query: query)
+            #else
+            _ = (host, query)
+            #endif
         }
     }
 
@@ -474,12 +481,14 @@ public struct RootView: View {
     /// Fixes setup's steps once the account's teams are known.
     private func planSetup() {
         // The review demo's space is local: setup never waits on the Stack team list for it. Its
-        // demo Mac has no live link, so it counts as allowed (`setupApprovals`) and Connect your
-        // Mac is planned only when it is offline, as before.
+        // demo Mac has no live link, so it counts as allowed (`setupApprovals`). Connect your Mac
+        // is still planned for it, already showing "MacBook Pro is ready" with Continue
+        // (`SetupFlow`), as the review notes tell the reviewer (Aziz 2026-12-06). Presentation
+        // only: nothing dials, pairs or asks a Mac for that account.
         guard auth.teamList.isLoaded || auth.isReviewDemo, setupPlan == nil, let asksNotifications else { return }
         let count = auth.isMock || auth.isReviewDemo ? store.teams.count : auth.teamList.teams.count
         let steps = SetupFlow.plan(teamCount: count,
-                                   macReady: MacApproval.anyAllowed(setupApprovals()),
+                                   macReady: !auth.isReviewDemo && MacApproval.anyAllowed(setupApprovals()),
                                    asksNotifications: asksNotifications,
                                    sellsPlans: offeredBilling != nil,
                                    permissions: PermissionsOnboardingVariant.current())
