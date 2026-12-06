@@ -77,7 +77,7 @@ CHILD_TOOLS = (
     "tr", "xargs", "touch", "wc", "date", "id", "which", "tar", "gzip",
     # git runs it for a lazy fetch of a missing blob in a partial clone whose
     # promisor is the lane-gh broker (lanegh::OWNER/REPO); stubbed, the fetch failed
-    # with "git-remote-lanegh isn't in CHILD_TOOLS" (2026-12-06).
+    # with the not-listed stub for git-remote-lanegh (2026-12-06).
     "git-remote-lanegh",
 )
 # The stubs for every other name, the second entry of the PATH children get.
