@@ -62,6 +62,9 @@ const MIRROR_SCROLLBACK_BYTES: usize = 10_000_000;
 const STATUS_ROWS: u64 = 3;
 /// How long the probe waits for the daemon's snap after it types a key.
 const INPUT_SNAP_WAIT: Duration = Duration::from_secs(3);
+/// How long the probe waits for a scroll from the bottom to show its first
+/// scrolled-back frame (over a Cloud link it queues behind the stream's output).
+const SCROLL_SHOW_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Clone)]
 struct Options {
@@ -650,10 +653,14 @@ struct Probe<'s, 'e> {
 }
 
 impl<'s, 'e> Probe<'s, 'e> {
-    fn run(o: &Options, scope: &'s std::thread::Scope<'s, 'e>) -> Result<Value, String> {
-        let (sender, events) = mpsc::channel();
-        let control = open(scope, &o.socket, Conn::Control, &sender)?;
-        let mut probe = Probe {
+    fn new(
+        o: &Options,
+        scope: &'s std::thread::Scope<'s, 'e>,
+        sender: mpsc::Sender<(Conn, Option<Value>)>,
+        events: mpsc::Receiver<(Conn, Option<Value>)>,
+        control: Link,
+    ) -> Self {
+        Probe {
             scope,
             o: o.clone(),
             events,
@@ -683,7 +690,13 @@ impl<'s, 'e> Probe<'s, 'e> {
             overflow: 0,
             max_scrollback_seen: 0,
             newest: 0,
-        };
+        }
+    }
+
+    fn run(o: &Options, scope: &'s std::thread::Scope<'s, 'e>) -> Result<Value, String> {
+        let (sender, events) = mpsc::channel();
+        let control = open(scope, &o.socket, Conn::Control, &sender)?;
+        let mut probe = Probe::new(o, scope, sender, events, control);
         let started = Instant::now();
         // A link socket (`remote connect --local-socket`) answers before its
         // first dial ends: retry identify on a fresh connection for up to 60 s.
@@ -1244,17 +1257,32 @@ impl<'s, 'e> Probe<'s, 'e> {
             Conn::Control,
             json!({"cmd": "scroll-surface", "surface": self.surface, "delta": delta}),
         )?;
-        // From the bottom the first scroll's target is not known before it shows.
+        // From the bottom the first scroll's target is not known before it shows. Its top is the
+        // first scrolled-back frame's, not whatever rows are held after a fixed wait: over a Cloud
+        // link `scroll-changed` and its frame come on the bulk lane behind the stream's output, so
+        // 100 ms after the request the held rows could still be the bottom's (top 727), and the
+        // scroll's own frame (top 667, offset 667) then read as a jump (cloud-journey-prod run
+        // 46636541782). `check_daemon` takes the top of the first frame judged scrolled back
+        // while `top` is unknown; a frame judged at the bottom leaves it unknown.
         if self.daemon.top.is_none() || self.daemon.at_bottom && delta < 0 {
             self.daemon.expect_top = None;
-            self.pump_for(Duration::from_millis(100))?;
-            self.daemon.top = self.daemon_top_now();
+            self.daemon.top = None;
+            let sent = Instant::now();
+            while self.daemon.top.is_none()
+                && self.daemon.alive
+                && sent.elapsed() < SCROLL_SHOW_WAIT
+            {
+                self.pump_for(Duration::from_millis(20))?;
+            }
+            if self.daemon.top.is_none() && self.daemon.alive {
+                self.d.jumps += 1;
+                self.d.note(format!(
+                    "daemon scroll by {delta} from the bottom never showed in {} ms",
+                    SCROLL_SHOW_WAIT.as_millis()
+                ));
+            }
         }
         Ok(())
-    }
-
-    fn daemon_top_now(&self) -> Option<u64> {
-        check_viewport(&self.daemon.rows, self.daemon.at_bottom, self.daemon.cols, &self.ordinals).1
     }
 
     /// Types a key while both views are scrolled back. The daemon viewport
