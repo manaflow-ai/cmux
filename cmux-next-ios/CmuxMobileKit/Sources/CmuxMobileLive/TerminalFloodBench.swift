@@ -701,6 +701,9 @@ final class FloodChannel: LinkChannel, @unchecked Sendable {
         }
     }
 
+    /// The app closed this channel (a reattach, a stopped session).
+    var isClosed: Bool { lock.withLock { closed } }
+
     func close(code: String, reason: String) async {
         let waiter: CheckedContinuation<Data?, any Error>? = lock.withLock {
             closed = true
