@@ -382,13 +382,36 @@ impl Hub {
                 super::start_defaults::model_applied(session, model_id);
                 return Ok(json!({"applied": "whenQuiet"}));
             }
+            // An agent still starting is not between turns: its start holds `spawn_lock`, not the
+            // turn lock. A fork's priming prompt ("This session was just forked") runs there, a
+            // minute or more under a rate limit's retries, and ending the process under it failed
+            // the fork ("claude did not start: agent process closed", a Fable fork of an Opus
+            // chat, 2026-12-03). The start finishes; the agent restarts on the new model once
+            // quiet, and the next prompt waits for that restart (`respawn_required`).
+            // Held through the end below, as `detach_idle_route_child` holds it: a start that
+            // begins after this check waits for it, so this switch never ends it either.
+            let spawning = session.spawn_lock.try_lock();
+            if session.turn().is_none() && spawning.is_err() {
+                self.respawn_when_quiet_required(session);
+                self.append(
+                    session,
+                    "mux",
+                    "model",
+                    json!({"modelId": model_id, "atSpawn": true, "applied": "whenQuiet"}),
+                );
+                super::start_defaults::model_applied(session, model_id);
+                return Ok(json!({"applied": "whenQuiet"}));
+            }
             // A switch never stops a running turn or cuts an open permission prompt (Leo
             // 2026-10-22: "switching model/harness/whatever shouldnt immediately stop
             // things"): the agent restarts on the new model when the turn ends, as a route
             // switch does (`route_switch.rs`), so the next prompt runs on it. Between turns
             // the process ends now, under the turn lock, and the next prompt starts it.
             let idle = || {
-                if session.turn().is_none() && session.pending_permissions().is_empty() {
+                if spawning.is_ok()
+                    && session.turn().is_none()
+                    && session.pending_permissions().is_empty()
+                {
                     session.turn_lock.try_lock().ok()
                 } else {
                     None
@@ -408,6 +431,7 @@ impl Hub {
             } else {
                 "afterTurn"
             };
+            drop(spawning);
             self.append(
                 session,
                 "mux",
@@ -521,3 +545,7 @@ impl Hub {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "set_model_starting_tests.rs"]
+mod set_model_starting_tests;

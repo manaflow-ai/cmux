@@ -17030,8 +17030,9 @@ export class AcpmuxDirectClient {
     if (!sessionId) throw new Error(translate("error.notOpen"));
     return this.request("_acpmux/context_override", { sessionId, ...change });
   }
-  async setModel(modelId: string): Promise<void> {
-    if (this.actingSessionId) await this.request("session/set_model", { sessionId: this.actingSessionId, modelId });
+  /// `sessionId`: the chat the pick was made in (harnessSwitch.ts), else the acting one.
+  async setModel(modelId: string, sessionId = this.actingSessionId): Promise<void> {
+    if (sessionId) await this.request("session/set_model", { sessionId, modelId });
   }
   /// `ticket`: a gesture ticket from a held pick (pane-native transport, `transport.gesture`); sent
   /// as `_meta.cmuxGesture`, stripped by the host before acpmux.
