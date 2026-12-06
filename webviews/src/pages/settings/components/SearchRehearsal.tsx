@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { preparedSearchOptions } from "../preparedSearch";
 import type { SettingsState } from "../store";
+import { SearchField } from "./SearchField";
 import { buildSidebarSearch, SidebarSearchResults } from "./SidebarSearchResults";
 
-/** The rehearsed query: one letter that finds many settings, so most of the result code runs. */
+/** The rehearsed letter: one that finds many settings, so most of the result code runs. */
 const SAMPLE = "s";
 /** How long the drawn rows stay: two frames, so their style and layout run. */
 const HOLD_FRAMES = 2;
@@ -11,29 +13,56 @@ const ignore = () => {};
 
 /**
  * One search, rehearsed unseen (agent-session spareRehearsal.tsx does the same for the chat): the
- * sample query is scored and its result rows are drawn offscreen, inert and hidden, for two frames,
- * then `onDone`. The session's first search key then runs code that already ran (searchRehearsal.test).
- * Its rows carry none of the results' roles or data attributes, so no lookup of the page finds them.
+ * sample letter is typed into a search field of the rehearsal's own, a key as a person's, through the
+ * field's key and change handlers to an update of the page; the rows it asks for are drawn offscreen,
+ * inert and hidden, for two frames, then `onDone`. The session's first search key then runs code that
+ * already ran (searchRehearsal.test). The field sits off the page, in an element never attached:
+ * no listener of the page or window hears its key, no lookup finds it and it never takes the focus.
+ * The rows carry none of the results' roles or data attributes, so no lookup of the page finds them.
  */
 export function SearchRehearsal({ state, onDone }: { state: SettingsState; onDone: () => void }) {
+  const [offPage] = useState(() => document.createElement("div"));
+  const [query, setQuery] = useState("");
   // The page state of the moment it starts: a change meanwhile needs no second rehearsal.
-  const [model] = useState(() => buildSidebarSearch(SAMPLE, state));
+  const [shown] = useState(state);
+  const model = useMemo(() => (query ? buildSidebarSearch(query, shown) : null), [query, shown]);
+  useEffect(() => {
+    const input = offPage.querySelector("input");
+    if (input) typeKey(input, SAMPLE);
+  }, [offPage]);
   useFrameHold(HOLD_FRAMES, onDone);
-  // A sample that finds nothing draws only the empty state: nothing to warm.
-  if (model.sections.length === 0) return null;
   return (
-    <div className="sidebar-search-rehearsal" aria-hidden="true" inert data-search-rehearsal="">
-      <SidebarSearchResults
-        rehearsal
-        query={SAMPLE}
-        model={model}
-        activeIndex={0}
-        selectedId={null}
-        onSelect={ignore}
-        onHover={ignore}
-      />
-    </div>
+    <>
+      {createPortal(<SearchField query={query} onQuery={setQuery} onSubmit={ignore} />, offPage)}
+      {/* A sample that finds nothing draws only the empty state: nothing to warm. */}
+      {model && model.sections.length > 0 && (
+        <div className="sidebar-search-rehearsal" aria-hidden="true" inert data-search-rehearsal="">
+          <SidebarSearchResults
+            rehearsal
+            query={query}
+            model={model}
+            activeIndex={0}
+            selectedId={null}
+            onSelect={ignore}
+            onHover={ignore}
+          />
+        </div>
+      )}
+    </>
   );
+}
+
+/** One key typed into `input` as the system types it: down, the edit, its change, up. */
+function typeKey(input: HTMLInputElement, key: string): void {
+  const view = input.ownerDocument.defaultView!;
+  const pressed = { key, code: `Key${key.toUpperCase()}`, bubbles: true, cancelable: true };
+  const edit = { inputType: "insertText", data: key, bubbles: true };
+  input.dispatchEvent(new view.KeyboardEvent("keydown", pressed));
+  input.dispatchEvent(new view.InputEvent("beforeinput", { ...edit, cancelable: true }));
+  // The prototype's setter, past React's value tracker: the change reads as typed.
+  Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, "value")!.set!.call(input, input.value + key);
+  input.dispatchEvent(new view.InputEvent("input", edit));
+  input.dispatchEvent(new view.KeyboardEvent("keyup", pressed));
 }
 
 /** Calls `onDone` after `frames` frames, or after the options' bound when no frame comes. */

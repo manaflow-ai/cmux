@@ -87,6 +87,38 @@ test("once the search text is ready, the page rehearses one search unseen, then 
   expect(rehearsal()).toBeNull();
 });
 
+test("the rehearsal types its letter into a field off the page, out of every page listener's reach", async () => {
+  rehearsing();
+  const proto = (window as unknown as typeof globalThis).EventTarget.prototype;
+  const dispatch = proto.dispatchEvent;
+  const typed: Array<{ type: string; value: string }> = [];
+  proto.dispatchEvent = function (this: EventTarget, event: Event) {
+    if (this instanceof HTMLInputElement && !this.isConnected) typed.push({ type: event.type, value: this.value });
+    return dispatch.call(this, event);
+  };
+  const heard: string[] = [];
+  const hear = (event: Event) => heard.push(event.type);
+  const types = ["keydown", "beforeinput", "input", "keyup"];
+  for (const type of types) window.addEventListener(type, hear, true);
+  try {
+    page = await renderPage({ path: "/settings/general" });
+    const href = window.location.href;
+    expect(await until(() => typed.some(({ type }) => type === "keyup"))).toBe(true);
+    expect(await until(() => rehearsal() === null)).toBe(true);
+    expect(window.location.href).toBe(href);
+  } finally {
+    proto.dispatchEvent = dispatch;
+    for (const type of types) window.removeEventListener(type, hear, true);
+  }
+  // One key, as a person's: down, the edit, its change, up; the change reads the new letter.
+  expect(typed.map(({ type }) => type)).toEqual(types);
+  expect(typed.find(({ type }) => type === "input")!.value).toBe("s");
+  // No listener of the page or window heard it; the person's field keeps its text and the focus.
+  expect(heard).toEqual([]);
+  expect(field().value).toBe("");
+  expect(document.activeElement).toBe(field());
+});
+
 test("a person who searched before the text was ready gets no rehearsal", async () => {
   rehearsing();
   const flush = manualIdle();
