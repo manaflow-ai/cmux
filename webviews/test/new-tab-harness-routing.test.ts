@@ -78,6 +78,17 @@ describe("predictHarness: the agent the page preselects", () => {
     expect(predictHarness(model, "fix the swift compile error", AGENTS, at())?.reason).toEqual({ kind: "word", word: "fix" });
   });
 
+  test("a word that is not the first reads as prompts like this, never as how the prompt starts", () => {
+    let model = EMPTY_ROUTING;
+    for (let index = 0; index < 20; index += 1) {
+      model = learnHarness(model, `please review item ${index}`, "codex", AGENTS, at(undefined, "claude"));
+      model = learnHarness(model, `please write item ${index}`, "claude", AGENTS, at(undefined, "codex"));
+    }
+    const predicted = predictHarness(model, "please review the diff", AGENTS, at(undefined, "claude"));
+    expect(predicted?.harness).toBe("codex");
+    expect(predicted?.reason).toEqual({ kind: "habit" });
+  });
+
   test("a folder's habit: prompts in one folder go to one agent", () => {
     let folders = EMPTY_ROUTING;
     for (let index = 0; index < 30; index += 1) {

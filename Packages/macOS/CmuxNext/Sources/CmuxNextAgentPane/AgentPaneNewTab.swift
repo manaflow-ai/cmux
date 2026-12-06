@@ -269,46 +269,46 @@ public nonisolated struct AgentPaneOmnibar: Codable, Sendable, Equatable {
         }
     }
 
-    /// A site the person visits, by host (`gmail.com`, no `www.`): its typed and plain visits and its
-    /// last visit, ms since 1970. What the page's short text completes to (newtab/siteCompletion.ts).
+    /// A site the person visits, by host (`gmail.com`, no `www.`; with its port): its typed and plain visits and its
+    /// last visit, ms since 1970. What the page's short text completes to (newtab/siteCompletion.ts). `http`: its
+    /// latest visit was over http, so it opens over http (a local dev server); nil for https.
     public struct Site: Codable, Sendable, Equatable {
         public var host: String
         public var typed: Int
         public var visits: Int
         public var last: Double
+        public var http: Bool?
 
-        public init(host: String, typed: Int, visits: Int, last: Double) {
+        public init(host: String, typed: Int, visits: Int, last: Double, http: Bool? = nil) {
             self.host = host
             self.typed = typed
             self.visits = visits
             self.last = last
+            self.http = http == true ? true : nil
+        }
+
+        /// The page's JSON for this site (`http` only when true).
+        var reply: [String: Any] {
+            var out: [String: Any] = ["host": host, "typed": typed, "visits": visits, "last": last]
+            if http == true { out["http"] = true }
+            return out
         }
     }
 
-    /// The sites of `visits` (url, typed visits, all visits, last visit), most weighted first as the page
-    /// weighs them (a typed visit counts 10, halving every 30 days from `now`), at most ``maximumSites``.
-    /// Web pages only; one row per host, its counts summed.
-    public static func sites(of visits: [(url: URL, typed: Int, visits: Int, last: Date)], now: Date) -> [Site] {
-        var byHost: [String: Site] = [:]
-        for visit in visits {
-            guard let scheme = visit.url.scheme?.lowercased(), scheme == "https" || scheme == "http",
-                  var host = visit.url.host()?.lowercased(), !host.isEmpty else { continue }
-            if host.hasPrefix("www.") { host.removeFirst(4) }
-            if let port = visit.url.port { host += ":\(port)" }
-            let last: Double = visit.last.timeIntervalSince1970 * 1_000
-            var site = byHost[host] ?? Site(host: host, typed: 0, visits: 0, last: 0)
-            site.typed += visit.typed
-            site.visits += visit.visits
-            site.last = max(site.last, last)
-            byHost[host] = site
-        }
+    /// The sites of `visits` (one per host, its visits already summed: the browser history's sites), most weighted
+    /// first as the page weighs them (a typed visit counts 10, halving every 30 days from `now`), at most
+    /// ``maximumSites``.
+    public static func sites(of visits: [(host: String, http: Bool, typed: Int, visits: Int, last: Date)], now: Date) -> [Site] {
         let nowMS: Double = now.timeIntervalSince1970 * 1_000
         func weight(_ site: Site) -> Double {
             let count = Double(10 * site.typed + site.visits)
             let age: Double = max(0, nowMS - site.last)
             return count * pow(0.5, age / siteHalfLifeMS)
         }
-        let weighed: [(site: Site, weight: Double)] = byHost.values.map { (site: $0, weight: weight($0)) }
+        let weighed: [(site: Site, weight: Double)] = visits.map { visit in
+            let site = Site(host: visit.host, typed: visit.typed, visits: visit.visits, last: visit.last.timeIntervalSince1970 * 1_000, http: visit.http)
+            return (site: site, weight: weight(site))
+        }
         let ordered = weighed.sorted { left, right in
             left.weight != right.weight ? left.weight > right.weight : left.site.host < right.site.host
         }
@@ -451,7 +451,7 @@ public nonisolated struct AgentPaneOmnibar: Codable, Sendable, Equatable {
             "history": history.map { optional([("url", $0.url), ("title", $0.title), ("icon", $0.icon)]) },
             "bookmarks": bookmarks.map { optional([("url", $0.url), ("title", $0.title), ("icon", $0.icon)]) },
             "uses": uses,
-            "sites": sites.map { ["host": $0.host, "typed": $0.typed, "visits": $0.visits, "last": $0.last] as [String: Any] },
+            "sites": sites.map(\.reply),
         ].merging(profiles.map { ["profiles": $0.map { optional([("id", $0.id), ("name", $0.name), ("color", $0.color)]) }] } ?? [:]) { left, _ in left }
     }
 }

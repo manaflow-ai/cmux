@@ -8,8 +8,9 @@
 // agent chats. With these rules no search or prompt got an address, and every one-letter pick did.
 
 /// One site the person visited, as the host sends it (`newTab.omnibar.sites`): its host without
-/// `www.`, the visits typed into an address field, all visits, and the last visit (ms since 1970).
-export type OmnibarSite = { host: string; typed: number; visits: number; last: number };
+/// `www.` (with its port), the visits typed into an address field, all visits, the last visit (ms since
+/// 1970), and `http` when its latest visit was over http (a local dev server opens over http).
+export type OmnibarSite = { host: string; typed: number; visits: number; last: number; http?: true };
 
 /// Text shorter than this completes only from the person's history (the replay's best n: from 3
 /// characters the top sites list adds 9 right picks for 5 wrong ones and no wrong submission).
@@ -32,14 +33,19 @@ export function siteWeight(site: OmnibarSite, now: number): number {
   return (TYPED_WEIGHT * site.typed + site.visits) * 0.5 ** (age / HALF_LIFE_MS);
 }
 
-/// The host `text` completes to from history, or undefined. Only lowercase text with no space: a
+/// The host `text` completes to from history, or undefined (``leadingSite``).
+export function siteCompletion(text: string, sites: readonly OmnibarSite[], now: number): string | undefined {
+  return leadingSite(text, sites, now)?.host;
+}
+
+/// The site `text` completes to from history, or undefined. Only lowercase text with no space: a
 /// capital or a space starts a sentence (the replay's one wrong prompt was a capital "A"). A host
 /// equal to the text needs no completion.
 // perf-hot: 1ms new-tab-omnibar-keystroke
-export function siteCompletion(text: string, sites: readonly OmnibarSite[], now: number): string | undefined {
+export function leadingSite(text: string, sites: readonly OmnibarSite[], now: number): OmnibarSite | undefined {
   if (!text || text.length >= SHORT_INPUT_LENGTH || /\s/.test(text) || text !== text.toLowerCase()) return undefined;
   const minVisits = text.length === 1 ? MIN_VISITS_ONE_CHAR : MIN_VISITS;
-  let best: string | undefined;
+  let best: OmnibarSite | undefined;
   let bestWeight = 0;
   let total = 0;
   for (const site of sites) {
@@ -49,7 +55,7 @@ export function siteCompletion(text: string, sites: readonly OmnibarSite[], now:
     total += weight;
     if (weight > bestWeight) {
       bestWeight = weight;
-      best = site.host;
+      best = site;
     }
   }
   return best && bestWeight >= MIN_WEIGHT && bestWeight > LEAD_SHARE * total ? best : undefined;
@@ -68,7 +74,13 @@ export function omnibarSites(value: unknown): OmnibarSite[] {
     const entry = item as Record<string, unknown>;
     const host = typeof entry.host === "string" ? entry.host.trim().toLowerCase().replace(/^www\./, "") : "";
     if (!host || /\s/.test(host)) continue;
-    sites.push({ host, typed: count(entry.typed), visits: count(entry.visits), last: count(entry.last) });
+    sites.push({
+      host,
+      typed: count(entry.typed),
+      visits: count(entry.visits),
+      last: count(entry.last),
+      ...(entry.http === true ? { http: true as const } : {}),
+    });
     if (sites.length === MAX_NEW_TAB_SITES) break;
   }
   return sites;
@@ -98,12 +110,19 @@ export function readTypedSites(store: Store | undefined = pageStore()): OmnibarS
   }
 }
 
-/// `sites` after the person opened `host` at `now`: one more typed visit, newest first, bounded.
-export function withTypedSite(sites: readonly OmnibarSite[], host: string, now: number): OmnibarSite[] {
+/// `sites` after the person opened `host` at `now` (over http when `http`): one more typed visit, newest
+/// first, bounded.
+export function withTypedSite(sites: readonly OmnibarSite[], host: string, now: number, http = false): OmnibarSite[] {
   const key = host.trim().toLowerCase().replace(/^www\./, "");
   if (!key || /\s/.test(key)) return [...sites];
   const known = sites.find((site) => site.host === key);
-  const next = { host: key, typed: (known?.typed ?? 0) + 1, visits: (known?.visits ?? 0) + 1, last: now };
+  const next: OmnibarSite = {
+    host: key,
+    typed: (known?.typed ?? 0) + 1,
+    visits: (known?.visits ?? 0) + 1,
+    last: now,
+    ...(http ? { http: true as const } : {}),
+  };
   return [next, ...sites.filter((site) => site.host !== key)].slice(0, MAX_NEW_TAB_SITES);
 }
 
@@ -116,19 +135,25 @@ export function writeTypedSites(sites: readonly OmnibarSite[], store: Store | un
 }
 
 /// The host's visited sites and the page's typed ones, one row per host: counts add (they count different
-/// visits: a page load, an address typed here), the later visit stands.
+/// visits: a page load, an address typed here), the later visit stands, with its scheme.
 export function mergedSites(host: readonly OmnibarSite[] | undefined, typed: readonly OmnibarSite[]): OmnibarSite[] {
   if (!typed.length) return host ? [...host] : [];
   const byHost = new Map<string, OmnibarSite>();
   for (const site of host ?? []) byHost.set(site.host, site);
   for (const site of typed) {
     const known = byHost.get(site.host);
-    byHost.set(
-      site.host,
-      known
-        ? { host: site.host, typed: known.typed + site.typed, visits: known.visits + site.visits, last: Math.max(known.last, site.last) }
-        : site,
-    );
+    if (!known) {
+      byHost.set(site.host, site);
+      continue;
+    }
+    const later = site.last >= known.last ? site : known;
+    byHost.set(site.host, {
+      host: site.host,
+      typed: known.typed + site.typed,
+      visits: known.visits + site.visits,
+      last: later.last,
+      ...(later.http ? { http: true as const } : {}),
+    });
   }
   return [...byHost.values()];
 }

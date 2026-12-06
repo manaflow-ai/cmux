@@ -23,7 +23,7 @@ import type { HarnessIconSpec } from "../../shared/harnessIcons";
 import { DEFAULT_SUGGESTION_ORDER, type SuggestionOrder } from "./suggestionOrder";
 import type { ScreenSections } from "./templates";
 import { TOP_SITES } from "./topSites";
-import { SHORT_INPUT_LENGTH, siteCompletion } from "./siteCompletion";
+import { leadingSite, SHORT_INPUT_LENGTH } from "./siteCompletion";
 import { translateNewTab, type NewTabTranslate } from "./strings";
 import { type FolderListing, launchRows, type LaunchAgent, type LaunchRow } from "./launchRows";
 
@@ -536,11 +536,11 @@ function completions(query: string, omnibar: OmnibarContext, short: ShortComplet
   if (/\s/.test(query) || short.refused === query) return [];
   if (query.length < MIN_COMPLETION_LENGTH) {
     if (!omnibar.sites?.length) return [];
-    const host = siteCompletion(query, omnibar.sites, short.now ?? Date.now());
-    if (!host) return [];
+    const site = leadingSite(query, omnibar.sites, short.now ?? Date.now());
+    if (!site) return [];
     // The visited page of that site, with its title and icon, when the recent pages hold it.
-    const page = omnibar.history.find((entry) => /^https?:/i.test(entry.url) && canonicalAddress(entry.url) === host);
-    return [page ? historyRow(page) : { type: "open", url: `https://${host}`, text: host }];
+    const page = omnibar.history.find((entry) => /^https?:/i.test(entry.url) && canonicalAddress(entry.url) === site.host);
+    return [page ? historyRow(page) : { type: "open", url: `${site.http ? "http" : "https"}://${site.host}`, text: site.host }];
   }
   const needle = bareAddress(query.toLowerCase());
   const visited = omnibar.history

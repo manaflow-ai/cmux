@@ -2,27 +2,37 @@
 // as an address bar shows it. The text is no part of the document: a widget at the end of the last
 // line, drawn only while the caret is there with nothing selected. Tab, → or End take it (the page's
 // keys); Backspace drops it (newtab/NewTabScreen.tsx).
+//
+// The page computes a ghost for one text; the field draws it only while its own text is that text. So a
+// key draws no stale ghost before the page ranks again, and a change that leaves the text as it was (an
+// inline token's redraw) keeps the ghost the page still acts on: what Tab and Backspace act on is what shows.
 import { Plugin, PluginKey, type EditorState } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 import { useLayoutEffect, useState } from "react";
 
-const ghostKey = new PluginKey<string>("acpmux-ghost-text");
+/// A ghost: the `suffix` drawn after `text`, the field's text it was computed for.
+export type Ghost = { suffix: string; text: string };
 
-/// The suffix the page wants drawn: set from React, read by the plugin.
+const NO_GHOST: Ghost = { suffix: "", text: "" };
+
+export const ghostKey = new PluginKey<Ghost>("acpmux-ghost-text");
+
+/// The ghost the page wants drawn: set from React, read by the plugin.
 export type GhostSource = {
-  get(): string;
-  set(suffix: string): void;
+  get(): Ghost;
+  set(suffix: string, text: string): void;
   subscribe(listener: () => void): () => void;
 };
 
 export function ghostSource(): GhostSource {
-  let suffix = "";
+  let ghost = NO_GHOST;
   const listeners = new Set<() => void>();
   return {
-    get: () => suffix,
-    set(next) {
-      if (next === suffix) return;
-      suffix = next;
+    get: () => ghost,
+    set(suffix, text) {
+      const next = suffix ? { suffix, text } : NO_GHOST;
+      if (next.suffix === ghost.suffix && next.text === ghost.text) return;
+      ghost = next;
       for (const listener of listeners) listener();
     },
     subscribe(listener) {
@@ -41,17 +51,35 @@ function ghostAt(state: EditorState): number | undefined {
   return end;
 }
 
-/// Draws `source`'s suffix after the caret. One plugin per field.
+/// The ghost's widget in `state`, or null: only while the field's text is the ghost's text and the caret ends it.
+export function ghostDecorations(state: EditorState, ghost: Ghost): DecorationSet | null {
+  if (!ghost.suffix || state.doc.textContent !== ghost.text) return null;
+  const at = ghostAt(state);
+  if (at === undefined) return null;
+  const { suffix } = ghost;
+  return DecorationSet.create(state.doc, [
+    Decoration.widget(
+      at,
+      () => {
+        const span = document.createElement("span");
+        span.className = "acpmux-ghost-text";
+        span.textContent = suffix;
+        span.setAttribute("aria-hidden", "true");
+        span.contentEditable = "false";
+        return span;
+      },
+      { side: 1, key: `ghost:${suffix}`, ignoreSelection: true },
+    ),
+  ]);
+}
+
+/// Draws `source`'s ghost after the caret. One plugin per field.
 export function ghostTextPlugin(source: GhostSource): Plugin {
   return new Plugin({
     key: ghostKey,
     state: {
       init: () => source.get(),
-      // A typed key clears it at once; the page sets the next one after it ranks the new text.
-      apply: (tr, value) => {
-        const meta = tr.getMeta(ghostKey) as string | undefined;
-        return meta !== undefined ? meta : tr.docChanged ? "" : value;
-      },
+      apply: (tr, value) => (tr.getMeta(ghostKey) as Ghost | undefined) ?? value,
     },
     view: (view) => {
       const stop = source.subscribe(() => {
@@ -61,23 +89,7 @@ export function ghostTextPlugin(source: GhostSource): Plugin {
     },
     props: {
       decorations(state) {
-        const suffix = ghostKey.getState(state);
-        const at = suffix ? ghostAt(state) : undefined;
-        if (!suffix || at === undefined) return null;
-        return DecorationSet.create(state.doc, [
-          Decoration.widget(
-            at,
-            () => {
-              const span = document.createElement("span");
-              span.className = "acpmux-ghost-text";
-              span.textContent = suffix;
-              span.setAttribute("aria-hidden", "true");
-              span.contentEditable = "false";
-              return span;
-            },
-            { side: 1, key: `ghost:${suffix}`, ignoreSelection: true },
-          ),
-        ]);
+        return ghostDecorations(state, ghostKey.getState(state) ?? NO_GHOST);
       },
     },
   });
@@ -92,8 +104,8 @@ export function useGhostText(): { source: GhostSource; plugins: Plugin[] } {
   return made;
 }
 
-/// Shows `suffix` (empty: none) in the field after each render that changes it: the editor's own
-/// transaction, never a React state of the field.
-export function useGhostSuffix(source: GhostSource, suffix: string): void {
-  useLayoutEffect(() => source.set(suffix), [source, suffix]);
+/// Shows `suffix` (empty: none) after `text` in the field, after each render that changes either: the editor's
+/// own transaction, never a React state of the field.
+export function useGhostSuffix(source: GhostSource, suffix: string, text: string): void {
+  useLayoutEffect(() => source.set(suffix, text), [source, suffix, text]);
 }

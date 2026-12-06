@@ -17,7 +17,13 @@ Rule, below `SHORT_INPUT_LENGTH` (3) characters: lowercase text with no space co
 whose weight `(10 × typed + visits) × 0.5^(age / 30 days)` is above half the weight of every site that
 starts with it and at least 1. A site with no typed visit needs 5 visits for one letter, 2 for two.
 From 3 characters the rules before this change hold (recent pages, then the built-in top sites).
-A space after the word, a capital, or Backspace over the ghost keeps the text a prompt.
+A space after the word, a capital, Backspace over the ghost (until the text changes) or a dismissed list
+(Escape: the ghost hides with it, so Return asks as the screen shows) keeps the text a prompt. The site
+opens over its latest visit's scheme (a local dev server stays http). The ghost shows only while the
+field's text is the text the page computed it for, so Tab and Backspace act on what shows.
+
+The host keeps the per-site sums cached in the browser history (`BrowserHistorySite`, summed again only
+after a visit, an import or a removal), so a New Tab opening never walks every visit.
 
 ### How n was picked
 
@@ -52,8 +58,11 @@ teaches a small online logistic model (one weight row per agent, at most 3,000 w
 localStorage only, nothing sent anywhere). Features: the first three words by place and as a set, a
 length band, a link, a pull request link, the folder's name, a 4-hour band of the day and the last
 pick. After 12 picks, when another agent than the last pick has probability 0.6 or more, it is the
-composer's preselected agent; the chips' hover names the reason (the word, the folder, or "prompts
-like this"). A pick on the page, a split's own start or shell mode always wins.
+composer's preselected agent; the chips' hover names the reason (the first word, the folder, or
+"prompts like this"). A pick on the page, a split's own start or shell mode always wins. A prompt is
+learned once, when its chat starts (a held GitHub checkout learns when it sends; a refused send never),
+against the pick in place when the page opened (never against a pick made on the page, which is the
+answer), from the stored model (another page's picks stay).
 
 Replay on 3,695 first prompts of Claude and Codex chats over 267 days (automation and repeated text
 left out), predict then learn:

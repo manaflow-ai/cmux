@@ -33,7 +33,7 @@ const SITES: OmnibarSite[] = [
   site("gist.github.com", 0, 6, 3),
   site("news.ycombinator.com", 12, 20),
   site("netflix.com", 0, 1),
-  site("localhost:5173", 9, 40),
+  { ...site("localhost:5173", 9, 40), http: true },
   site("linear.app", 9, 40),
   site("reddit.com", 0, 3, 200),
 ];
@@ -76,8 +76,13 @@ describe("siteCompletion: which site short text completes to", () => {
   });
 
   test("the host's list is read with its bounds", () => {
-    const read = omnibarContext({ sites: [{ host: "WWW.Gmail.com", typed: 2, visits: 3, last: 5 }, { host: "a b" }, 7] });
-    expect(read?.sites).toEqual([{ host: "gmail.com", typed: 2, visits: 3, last: 5 }]);
+    const read = omnibarContext({
+      sites: [{ host: "WWW.Gmail.com", typed: 2, visits: 3, last: 5 }, { host: "a b" }, 7, { host: "localhost:3000", http: true }],
+    });
+    expect(read?.sites).toEqual([
+      { host: "gmail.com", typed: 2, visits: 3, last: 5 },
+      { host: "localhost:3000", typed: 0, visits: 0, last: 0, http: true },
+    ]);
     expect(omnibarContext({})?.sites).toBe(undefined);
   });
 });
@@ -105,6 +110,11 @@ describe("screenRows: the completed site leads and the field ghosts its rest", (
       expect(ghostSuffix(text, rows)).toBe(ghost);
     });
   }
+
+  test("an http-only site opens over http, any other over https", () => {
+    expect(top(rowsFor("lo"))).toMatchObject({ type: "open", url: "http://localhost:5173" });
+    expect(top(rowsFor("gm"))).toMatchObject({ type: "open", url: "https://gmail.com" });
+  });
 
   test("a visited page of that site gives the row its title", () => {
     const rows = rowsFor("gm", { history: [{ url: "https://gmail.com/", title: "Gmail" }] });
@@ -135,6 +145,13 @@ describe("typed sites: what the person typed, not where it redirected", () => {
     const typed = withTypedSite(withTypedSite([], "gmail.com", NOW - DAY), "www.gmail.com", NOW);
     expect(typed).toEqual([{ host: "gmail.com", typed: 2, visits: 2, last: NOW }]);
     expect(siteCompletion("gm", mergedSites(history, typed), NOW)).toBe("gmail.com");
+  });
+
+  test("a site opened over http is kept as http; the later visit's scheme stands", () => {
+    const typed = withTypedSite([], "localhost:3000", NOW, true);
+    expect(typed).toEqual([{ host: "localhost:3000", typed: 1, visits: 1, last: NOW, http: true }]);
+    expect(mergedSites([site("localhost:3000", 0, 5, 3)], typed)[0]?.http).toBe(true);
+    expect(mergedSites([site("localhost:3000", 0, 5, 0)], [{ ...typed[0]!, last: NOW - 2 * DAY }])[0]?.http).toBe(undefined);
   });
 
   test("counts add per host and the later visit stands", () => {

@@ -53,6 +53,8 @@ type PageEvent =
 
 type HookState = {
   stored: Stored;
+  /// `stored` as the page opened (or was adopted or seeded), before any pick made on it.
+  opened: Stored;
   pageSeq: number;
   seqAtOpen: number;
   version: number;
@@ -82,10 +84,10 @@ function emit(event: PageEvent): void {
 function applyPageEvent(state: HookState, event: PageEvent, version: number): HookState {
   if (version <= state.version) return state;
   if (event.kind === "adopt") {
-    return { stored: event.stored, pageSeq: event.pageSeq, seqAtOpen: event.pageSeq, version };
+    return { stored: event.stored, opened: event.stored, pageSeq: event.pageSeq, seqAtOpen: event.pageSeq, version };
   }
   if (event.kind === "seed") {
-    return { ...state, stored: event.stored, version };
+    return { ...state, stored: event.stored, opened: event.stored, version };
   }
   if (event.kind === "harness") {
     return {
@@ -114,7 +116,8 @@ function applyPageEvent(state: HookState, event: PageEvent, version: number): Ho
 }
 
 function createPageStore() {
-  let state: HookState = { stored: read(), pageSeq, seqAtOpen: pageSeq, version: pageEventVersion };
+  const stored = read();
+  let state: HookState = { stored, opened: stored, pageSeq, seqAtOpen: pageSeq, version: pageEventVersion };
   let subscribed = false;
   pendingSubscribes += 1;
   return {
@@ -250,6 +253,13 @@ export function useChipPick(folder?: string, startAs?: LastPick): LastPick | und
       ),
     [state.stored, state.pageSeq, state.seqAtOpen, folder, startHarness, startModel],
   );
+}
+
+/// The folder's pick as the page opened (a split's `startAs` first), before any pick made on this page:
+/// what New Tab compares a sent prompt's agent with when it learns the person's picks (harnessRouting.ts).
+export function useOpeningPick(folder?: string, startAs?: LastPick): LastPick | undefined {
+  const state = usePageStored();
+  return startAs?.harness ? startAs : pickIn(state.opened, folder);
 }
 
 /// `harnesses` with `pick` as its newest entry (a re-pick moves to the end), oldest dropped past the cap.

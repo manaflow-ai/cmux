@@ -94,10 +94,10 @@ import { ArrowUpIcon } from "../ComposerPickers";
 import { cloudV2On } from "../cloudV2";
 import { Spinner } from "../conversation/icons";
 import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
-import { DEFAULT_PICK_MODEL, useChipPick, useLastModelLookup } from "../lastPick";
+import { DEFAULT_PICK_MODEL, useChipPick, useLastModelLookup, useOpeningPick } from "../lastPick";
 import { useGhostSuffix, useGhostText } from "../composer/ghostText";
 import { learnHarness, predictHarness, readRouting, type RoutingReason, writeRouting } from "./harnessRouting";
-import { mergedSites, readTypedSites, withTypedSite, writeTypedSites } from "./siteCompletion";
+import { mergedSites, readTypedSites, SHORT_INPUT_LENGTH, withTypedSite, writeTypedSites } from "./siteCompletion";
 import { holdCloudAgentPick } from "../cloudAgentPick";
 import type { ChatStartPick } from "../chatStartPick";
 import { useDeviceChats } from "./deviceChats";
@@ -1143,8 +1143,15 @@ export function NewTabScreen(props: Props) {
       done();
     }
   };
-  /// False only when a Sandboxed send started nothing, so the caller's one-shot guards stay open.
+  /// False only when a Sandboxed send started nothing, so the caller's one-shot guards stay open. A send
+  /// that starts teaches the page this prompt's agent (harnessRouting.ts): once, never a held or refused one
+  /// (a GitHub checkout's held send learns when it goes).
   const askChat = (agent: string, prompt: string, cwd?: string, model?: string): boolean | void => {
+    const started = startAsk(agent, prompt, cwd, model);
+    if (started !== false) learnPick(agent, prompt);
+    return started;
+  };
+  const startAsk = (agent: string, prompt: string, cwd?: string, model?: string): boolean | void => {
     // Held for Computer Use before anything starts (an Ask row's click too): the prompt stays.
     // cmux's own commands go first (`/import @computer-use` opens its picker); an address is no prompt.
     if (command.intercept(prompt, agent, attachments.length, true)) return false;
@@ -1184,7 +1191,6 @@ export function NewTabScreen(props: Props) {
     }
     if (command.intercept(prompt, agent, attachments.length)) return false;
     if (cloudFolderWaiting || (localGitHubPick && !localGitHubPick.cwd)) return false;
-    learnPick(agent, prompt);
     // A GitHub repository on the chip with This Mac picked: Return checks it out here, then sends.
     const checkoutRepo =
       !cloudMode && props.runMode?.mode !== "sandboxed" && !machine && !environment && !newProject
@@ -1254,7 +1260,7 @@ export function NewTabScreen(props: Props) {
   const [typedSites, setTypedSites] = useState(readTypedSites);
   const rememberOpened = (url: string) => {
     if (!/^https?:/i.test(url.trim())) return;
-    const next = withTypedSite(readTypedSites(), shortHost(url), Date.now());
+    const next = withTypedSite(readTypedSites(), shortHost(url), Date.now(), /^http:/i.test(url.trim()));
     setTypedSites(next);
     writeTypedSites(next);
   };
@@ -1263,7 +1269,9 @@ export function NewTabScreen(props: Props) {
     () => snapshot.catalog.filter((entry) => !entry.folder && !entry.unavailable).map((entry) => entry.id),
     [snapshot.catalog],
   );
-  const routingLast = basePick?.harness ?? lastAgent;
+  // The pick the prompt's agent is compared with: the one in place when the page opened, never a pick made
+  // here (that pick is the answer the page learns, not a hint to it).
+  const routingLast = useOpeningPick(chatFolder, startAsLocal)?.harness ?? lastAgent;
   const predicted = useMemo(
     () =>
       startAsLocal || shell || !/\S\s+\S/.test(text)
@@ -1281,7 +1289,8 @@ export function NewTabScreen(props: Props) {
   /// Learns that `prompt` went to `agent` (each prompt sent from this page), on this Mac only.
   const learnPick = (agent: string, prompt: string) => {
     if (!prompt.trim() || shell) return;
-    const next = learnHarness(routing, prompt, agent, routable, {
+    // From the store, not this page's copy: another page's picks since this one read it stay learned.
+    const next = learnHarness(readRouting(), prompt, agent, routable, {
       ...(chatFolder ? { cwd: chatFolder } : {}),
       ...(routingLast ? { last: routingLast } : {}),
       now: Date.now(),
@@ -1550,8 +1559,9 @@ export function NewTabScreen(props: Props) {
   // A dismiss (outside press, Escape, or the host's: another app, a resize) hides the rows until
   // the text changes or the field is pressed; the text stays (Leo 10-13).
   const [dismissed, setDismissed] = useState<string>();
-  // Text whose inline completion Backspace dropped: it stays a prompt until the text changes.
-  const [refusedCompletion, setRefusedCompletion] = useState<string>();
+  // Text whose inline completion Backspace dropped (`text`: the field's value then): it stays a prompt until
+  // the text changes (``edit`` clears it).
+  const [refusedCompletion, setRefusedCompletion] = useState<{ text: string; query: string }>();
   const textRef = useRef(text);
   /// The field's value is Markdown, which escapes typed punctuation (`http\:`, `\*`, `\[`). The page
   /// acts on the text as typed, as the chat composer sends it (`agentText`).
@@ -1595,6 +1605,14 @@ export function NewTabScreen(props: Props) {
   );
   // The host's lists, with the sites this page saw typed merged in; a new object only when either changes.
   const barSites = useMemo(() => mergedSites(omnibar.sites, typedSites), [omnibar.sites, typedSites]);
+  // Short text that completes nothing: Backspace dropped its completion, or the list is dismissed, which hides
+  // the ghost too, so Return asks as the screen shows (Escape, then Return on "gm" never opens gmail.com unseen).
+  const shortRefused =
+    refusedCompletion?.text === text
+      ? refusedCompletion.query
+      : text === dismissed && typed.trim().length < SHORT_INPUT_LENGTH
+        ? typed.trim()
+        : undefined;
   const barOmnibar = useMemo(
     () => ({ ...omnibar, sites: barSites, ...(profiles ? {} : { profiles: undefined }) }),
     [omnibar, barSites, profiles],
@@ -1615,7 +1633,7 @@ export function NewTabScreen(props: Props) {
             ...(barListing ? { listing: barListing } : {}),
             ...(props.suggestionOrder ? { order: props.suggestionOrder } : {}),
             now: now ?? clock,
-            ...(refusedCompletion ? { refused: refusedCompletion } : {}),
+            ...(shortRefused !== undefined ? { refused: shortRefused } : {}),
           }),
           (words) => withoutInlineTokens(words),
         )
@@ -1646,7 +1664,7 @@ export function NewTabScreen(props: Props) {
   // a row the arrows picked, in shell mode or with the list dismissed.
   const ghost = useGhostText();
   const ghostText = !shell && kept < 0 && current === defaultSelection(rows) ? ghostSuffix(typed, rows) : "";
-  useGhostSuffix(ghost.source, ghostText);
+  useGhostSuffix(ghost.source, ghostText, typed);
   // Where the pointer last moved over a suggestion. WebKit sends a same-spot mousemove when the list
   // opens or scrolls under a still pointer (an arrow key's keepInView), which must not retake the
   // selection. So a move selects only when the spot is known and changed; the first move records it.
@@ -2000,6 +2018,7 @@ export function NewTabScreen(props: Props) {
   };
   const edit = (next: string) => {
     touch();
+    if (refusedCompletion && next !== refusedCompletion.text) setRefusedCompletion(undefined);
     if (!routingRead.current) {
       routingRead.current = true;
       setRouting(readRouting());
@@ -2406,7 +2425,7 @@ export function NewTabScreen(props: Props) {
     // Backspace or Delete over the ghost drops the completion, not a letter: the text stays a prompt.
     if ((event.key === "Backspace" || event.key === "Delete") && plain && ghostText && completion) {
       event.preventDefault();
-      setRefusedCompletion(typed.trim());
+      setRefusedCompletion({ text, query: typed.trim() });
       return;
     }
     // ← and → on an arrow-picked row return to the text, moving the caret at once (default action,

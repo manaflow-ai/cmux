@@ -122,12 +122,18 @@ function strongest(model: RoutingModel, harness: string, agents: readonly string
       best = feature;
     }
   }
-  return reasonOf(best);
+  const first = features.find((feature) => feature.startsWith("w0:"))?.slice(3);
+  return reasonOf(best, first);
 }
 
-function reasonOf(feature: string | undefined): RoutingReason {
+/// The hover's reason for `feature`. A word reason says the prompt starts with it, so only the first word
+/// gives one; another word that led reads as "prompts like this".
+function reasonOf(feature: string | undefined, first: string | undefined): RoutingReason {
   if (!feature) return { kind: "habit" };
-  if (feature.startsWith("w")) return { kind: "word", word: feature.slice(feature.indexOf(":") + 1) };
+  if (feature.startsWith("w")) {
+    const word = feature.slice(feature.indexOf(":") + 1);
+    return feature.startsWith("w0:") || (feature.startsWith("w:") && word === first) ? { kind: "word", word } : { kind: "habit" };
+  }
   if (feature.startsWith("cwd:")) return { kind: "folder", folder: feature.slice(4) };
   if (feature === "url" || feature === "pr") return { kind: "link" };
   if (feature.startsWith("len:")) return { kind: "length", long: feature === "len:l" || feature === "len:xl" };
