@@ -372,6 +372,8 @@ async function inferenceStatus(c: CloudContext): Promise<Json> {
     // The tier a call for a model only the retained provider serves would use now. Every other model: zero data retention.
     tier: st.tier,
     plan: "plan" in inc ? inc.plan : null,
+    // Said only where the deployment's zero data retention route runs on another kind of key for now.
+    ..."zdr_key" in inc && inc.zdr_key ? { zdr_key: inc.zdr_key } : {},
     zdr: "monthly_usd" in inc ? { used_usd: inc.used_usd, monthly_usd: inc.monthly_usd, used_today_usd: inc.used_today_usd, daily_usd: inc.daily_usd, resets_at: inc.resets_at } : null,
     retained: r
       ? { available: r.available, providers: r.providers, models: r.models.map((m) => m.id), agreed: r.consented_at !== null, agreed_at: r.consented_at, team_required: r.team_required, team_enabled: r.team_enabled, active: r.active, quota: r.quota }

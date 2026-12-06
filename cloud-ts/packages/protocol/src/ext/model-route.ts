@@ -105,6 +105,11 @@ export type IncludedModels =
       resets_at: number | null;
       /** The model a chat with no model login starts on, where the router says one (Particle-1 on its zero data retention key). */
       default_model?: string;
+      /**
+       * Present only while this deployment's zero data retention route runs on a key that is not a zero data
+       * retention one (a development state): what is called zero data retention there is not, yet.
+       */
+      zdr_key?: "temporary_shared";
     }
   | { state: "unavailable"; reason: "not_configured" | "signed_out" | "upstream" };
 

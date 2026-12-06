@@ -38,7 +38,7 @@ const RESET = Date.UTC(2027, 0, 1);
 // One balance, spent on model usage or machine time.
 const credits = { balance: 0, grants: new Set<string>() };
 const balance = () => ({ balance: credits.balance, granted: 0, spent: 0, expires_at: null });
-const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[], spends: [] as { credits: number; apply?: boolean }[], pool: true, shop: true, checkouts: [] as unknown[] };
+const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[], spends: [] as { credits: number; apply?: boolean }[], pool: true, shop: true, checkouts: [] as unknown[], zdrKey: "" as "" | "temporary_shared" };
 const retention = (): InferenceRetention => ({
   available: true,
   providers: ["Particle"],
@@ -85,7 +85,7 @@ const router = Bun.serve({
     const url = new URL(req.url);
     const auth = req.headers.get("authorization");
     if (!auth?.startsWith("Bearer ") || jwtExpiry(auth.slice(7)) === null) return Response.json({ error: { code: "auth.unauthorized", message: "sign in" } }, { status: 401 });
-    if (url.pathname === "/v1/inference/included") return Response.json(included);
+    if (url.pathname === "/v1/inference/included") return Response.json(state.zdrKey ? { ...included, zdr_key: state.zdrKey } : included);
     if (url.pathname === "/v1/inference/retention" && req.method === "GET") return Response.json(retention());
     if (url.pathname === "/v1/inference/retention" && req.method === "PUT") {
       const b = (await req.json()) as { consent?: boolean; overage_cap_usd?: number | null };
@@ -350,6 +350,11 @@ test("the commands: status, agreeing only with --yes, taking it back, the cap", 
       retained: { available: true, providers: ["Particle"], agreed: false, active: false },
       overage: { cap_usd: 25, max_cap_usd: 250 },
     });
+    // A deployment whose zero data retention route runs on another kind of key for now says so, and only then.
+    expect(await run("cloud_inference_status")).not.toHaveProperty("zdr_key");
+    state.zdrKey = "temporary_shared";
+    expect(await run("cloud_inference_status")).toMatchObject({ ok: true, zdr_key: "temporary_shared" });
+    state.zdrKey = "";
     // Without --yes: what would be agreed to, and nothing sent.
     const asked = await run("cloud_inference_consent");
     expect(asked).toMatchObject({ ok: false, code: "inference.consent.unconfirmed" });
