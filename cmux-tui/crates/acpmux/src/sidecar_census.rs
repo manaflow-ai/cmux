@@ -705,12 +705,11 @@ fn relays_for(who: &crate::agent_host::tree::Identity, wrapper: &Wrapper) -> boo
 }
 
 /// Whether an agent's `args` hold its wrapper's `passed` in one run, unchanged. A wrapper's own
-/// flags (`--autocompact N`, `--app`: sr2 draws or consumes them, `terminal_autocompact.rs`) may
+/// flags (`--autocompact N`, `--app`: the wrapper draws or consumes them, `terminal_autocompact.rs`) may
 /// be gone or moved in the agent's argv, so the run without them counts too, when something is
 /// left to tell the agent apart (`--session-id S`, `--mcp-config F`). Before, a wrapper started
-/// as `sr2 claude2 --autocompact N --app ...` never matched its own `claude`, and idle chats whose
-/// tree was only that `claude` and one MCP server stayed up (cosmic-gray, 2026-12-06: wave-37,
-/// wave-48, 190-204 MB each).
+/// with `--autocompact N --app ...` never matched its own `claude`, and idle chats whose
+/// tree was only that `claude` and one MCP server stayed up (190-204 MB each).
 #[cfg(unix)]
 fn carries_wrapper_args(args: &[String], passed: &[String]) -> bool {
     let carries = |run: &[String]| !run.is_empty() && args.windows(run.len()).any(|w| w == run);
