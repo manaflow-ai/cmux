@@ -67,6 +67,9 @@ import Testing
         #expect(ChiefLocalVideo.isMovie(Data([0, 0, 0, 0x18]) + Data("ftypisom".utf8)))
         #expect(ChiefLocalVideo.isMovie(Data([0, 0, 0, 0x14]) + Data("ftypqt  ".utf8)))
         #expect(!ChiefLocalVideo.isMovie(Data([0, 0, 0, 0x18]) + Data("ftypM4A ".utf8)))
+        // The Mac serves a QuickTime file that begins with its `wide` or `moov` atom: the phone plays it too.
+        #expect(ChiefLocalVideo.isMovie(Data([0, 0, 0, 0x08]) + Data("wide".utf8)))
+        #expect(ChiefLocalVideo.isMovie(Data([0, 0, 0, 0x08]) + Data("moov".utf8)))
         #expect(!ChiefLocalVideo.isMovie(Data("# notes".utf8)))
     }
 
@@ -92,6 +95,19 @@ import Testing
         #expect(video.file?.byteCount == 1_234_567)
         #expect(video.file?.formattedLength == "0:10")
         #expect(message.links.isEmpty, "the recording's line left with its link")
+    }
+
+    /// A mention's place counts the text's lines, so a message with one keeps its recording's line (and still
+    /// shows the video).
+    @Test func aMessageWithAMentionKeepsItsLines() throws {
+        let wire = ChiefWire(identity: .standard)
+        let movie = ChiefMacMovie(url: URL(fileURLWithPath: "/var/tmp/x.mp4"), byteCount: 1, duration: 1)
+        var object = object("Recorded:\n/tmp/a.mp4\n@You look", author: ChiefIdentity.standard.chiefID)
+        object["parts"] = [["type": "text", "text": "Recorded:\n/tmp/a.mp4\n@You look",
+                            "runs": [["mention": "user_local", "start": 21, "length": 4]]]]
+        let message = try #require(wire.message(object, peerReadSeq: 0, movies: ["/tmp/a.mp4": movie]))
+        #expect(message.text.contains("/tmp/a.mp4"))
+        #expect(message.attachments.count == 1)
     }
 
     @Test func aRecordingNotLoadedStaysALink() throws {
@@ -153,5 +169,17 @@ private final class AskedPaths: @unchecked Sendable {
         #expect(message.attachments.map(\.url) == [copy])
         #expect(message.attachments.first?.file?.formattedLength == "0:04")
         #expect(asked.all == ["/tmp/cmux-record/sidebar-fix.mp4"])
+
+        // Recorded again to the same path: a later message reads its own copy.
+        daemon.queueChiefMessage("Again:\n/tmp/cmux-record/sidebar-fix.mp4")
+        let second = try await backend.history(beforeSeq: nil, limit: 50)
+        _ = try await backend.history(beforeSeq: nil, limit: 50)
+        let again = try #require(second.messages.last)
+        var redrawnAgain: ConversationMessage?
+        while redrawnAgain == nil, let event = await events.next() {
+            if case .message(let message, _) = event, message.id == again.id, !message.attachments.isEmpty { redrawnAgain = message }
+        }
+        #expect(asked.all.count == 2)
+        #expect(redrawnAgain?.attachments.first?.id != message.attachments.first?.id)
     }
 }

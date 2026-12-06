@@ -78,9 +78,17 @@ enum ChiefLocalVideo {
         }
     }
 
-    /// Whether `head` (a file's first bytes) begins a movie AVFoundation plays (mp4 or mov; never audio only).
+    /// Whether `head` (a file's first bytes) begins a movie, by the Mac's own rule (cmux-mobile-host
+    /// `local_video::movie_bytes`): an ISO base media `ftyp` box that is not audio only, or a QuickTime file's
+    /// leading atom (an older or camera `.mov` may begin with `moov`, `mdat`, `wide`, `free`, `skip` or `pnot`).
     static func isMovie(_ head: Data) -> Bool {
-        ["mp4", "mov"].contains(WebMedia.container(head) ?? "")
+        let bytes = [UInt8](head.prefix(12))
+        guard bytes.count >= 8, let kind = String(bytes: bytes[4..<8], encoding: .ascii) else { return false }
+        if kind == "ftyp" {
+            let brand = bytes.count >= 12 ? String(bytes: bytes[8..<12], encoding: .ascii) : nil
+            return !["M4A ", "M4B ", "M4P "].contains(brand ?? "")
+        }
+        return ["moov", "mdat", "wide", "free", "skip", "pnot"].contains(kind)
     }
 }
 
@@ -117,10 +125,11 @@ public struct ChiefMacMovie: Sendable {
         return ChiefMacMovie(url: url, byteCount: size, duration: duration, keep: keep)
     }
 
-    /// The video bubble for the recording at `path` (the Mac's path names it, so one file is one bubble).
-    func attachment(path: String) -> ConversationAttachment {
+    /// The video bubble for the recording at `path` in message `messageID` (the same path in a later message
+    /// is a new recording, with its own first frame).
+    func attachment(path: String, messageID: String) -> ConversationAttachment {
         ConversationAttachment(
-            id: "mac-video:\(path)", kind: .file, width: 0, height: 0, url: url,
+            id: "mac-video:\(messageID):\(path)", kind: .file, width: 0, height: 0, url: url,
             file: ConversationFileInfo(name: (path as NSString).lastPathComponent, mimeType: nil, byteCount: byteCount,
                                        duration: duration)
         )

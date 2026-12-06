@@ -156,13 +156,16 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         static let chunkBytes = 2 * 1024 * 1024
         /// Reads the Mac's recordings (``ChiefLocalVideo``); nil: they stay links.
         private let movieSource: ChiefMacMovies?
-        /// Recordings read, by the Mac's path; every path asked for once, read or not.
-        private var movies: [String: ChiefMacMovie] = [:]
+        /// Recordings read, by message id, then by the Mac's path.
+        private var movies: [String: [String: ChiefMacMovie]] = [:]
+        /// "message id \n path": each message asks for each of its recordings once, read or not.
         private var moviesAsked: Set<String> = []
-        /// Recordings being read now.
-        private var inFlight: Set<String> = []
-        /// The newest wire form of each message waiting for a recording, by id, decoded again once it is read.
+        /// The newest wire form of each message whose recordings are being read, drawn again as each is read.
         private var waitingForMovies: [String: [String: Any]] = [:]
+        /// Reads running per message id.
+        private var movieReads: [String: Int] = [:]
+        /// The reads, cancelled when the conversation closes.
+        private var movieTasks: [Task<Void, Never>] = []
 
         init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences,
              movies: ChiefMacMovies? = nil) {
@@ -289,57 +292,67 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         }
 
         /// A wire message, its attachments' bytes read first. Its recordings are read after it shows (a link
-        /// until then), so a large file never holds the transcript back.
-        private func decode(_ object: [String: Any]) async -> ConversationMessage? {
+        /// until then), so a large file never holds the transcript back. `fromPage`: the object came from a
+        /// history page, which may be older than an event this actor took while the page was on its way.
+        private func decode(_ object: [String: Any], fromPage: Bool = false) async -> ConversationMessage? {
             await hydrate(object)
             let asked = ChiefQuestionFeed.questions(in: object)
             questionFeed.update(asked.questions, seq: asked.seq, messageID: object["id"] as? String)
             if let id = object["id"] as? String { failureLog.record(wire.failure(object), messageID: id) }
-            readMovies(for: object)
-            return wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies)
+            readMovies(for: object, fromPage: fromPage)
+            let id = object["id"] as? String ?? ""
+            return wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies[id] ?? [:])
         }
 
-        /// Starts reading the recordings `object` names that were never asked for; when one is read, the
-        /// message is drawn again with its video bubble.
-        private func readMovies(for object: [String: Any]) {
+        /// The most recordings one message reads on its own, and how far back in the conversation (by seq) a
+        /// message still reads them: scrolling back through old pages never starts downloads.
+        static let moviesPerMessage = 3
+        static let movieMessagesBack = 50
+
+        /// Starts reading the recordings `object` names that this message never asked for; when one is read,
+        /// the message is drawn again with its video bubble. Each message reads its own copy (a path recorded
+        /// again for a later message is read again).
+        private func readMovies(for object: [String: Any], fromPage: Bool) {
             guard let movieSource, let id = object["id"] as? String else { return }
-            // An edit or unsend replaces what waits: an older form is never drawn again.
-            waitingForMovies[id] = nil
-            guard object["author"] as? String != identity.meID,
-                  object["retracted_at"] == nil || object["retracted_at"] is NSNull else { return }
+            let current = object["author"] as? String != identity.meID
+                && (object["retracted_at"] == nil || object["retracted_at"] is NSNull)
+            // The newest form waits for the reads (an edit or unsend replaces it); a page never replaces an
+            // event's form, which may be newer.
+            if waitingForMovies[id] != nil, !fromPage || !current { waitingForMovies[id] = current ? object : nil }
+            guard current else { return }
+            let seq = (object["seq"] as? NSNumber)?.intValue ?? 0
+            guard seq > lastSeq - Self.movieMessagesBack else { return }
             let named = ChiefLocalVideo.paths(in: wire.text(parts: object["parts"] as? [[String: Any]] ?? []))
-            let paths = named.filter { !moviesAsked.contains($0) }
-            if !paths.isEmpty || named.contains(where: { movies[$0] == nil && inFlight.contains($0) }) { waitingForMovies[id] = object }
+                .prefix(Self.moviesPerMessage)
+            let paths = named.filter { moviesAsked.insert("\(id)\n\($0)").inserted }
             guard !paths.isEmpty else { return }
-            moviesAsked.formUnion(paths)
-            inFlight.formUnion(paths)
-            Task {
+            if waitingForMovies[id] == nil { waitingForMovies[id] = object }
+            movieReads[id, default: 0] += 1
+            let task = Task {
                 for path in paths {
+                    guard !Task.isCancelled else { break }
                     guard let movie = await movieSource.load(path) else { continue }
-                    await self.movieRead(movie, path: path)
+                    await self.movieRead(movie, path: path, messageID: id)
                 }
-                await self.moviesSettled(paths)
+                await self.moviesSettled(messageID: id)
             }
+            movieTasks.append(task)
         }
 
-        private func movieRead(_ movie: ChiefMacMovie, path: String) async {
-            movies[path] = movie
-            for (id, object) in waitingForMovies {
-                let named = ChiefLocalVideo.paths(in: wire.text(parts: object["parts"] as? [[String: Any]] ?? []))
-                guard named.contains(path) else { continue }
-                if named.allSatisfy({ movies[$0] != nil }) { waitingForMovies[id] = nil }
-                if let message = wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies) {
-                    yieldMessage(message)
-                }
-            }
+        private func movieRead(_ movie: ChiefMacMovie, path: String, messageID id: String) {
+            movies[id, default: [:]][path] = movie
+            guard let object = waitingForMovies[id],
+                  let message = wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies[id] ?? [:])
+            else { return }
+            yieldMessage(message)
         }
 
-        /// Drops the messages that wait for no recording still being read (one not read stays a link).
-        private func moviesSettled(_ paths: [String]) {
-            inFlight.subtract(paths)
-            waitingForMovies = waitingForMovies.filter { _, object in
-                ChiefLocalVideo.paths(in: wire.text(parts: object["parts"] as? [[String: Any]] ?? []))
-                    .contains { movies[$0] == nil && inFlight.contains($0) }
+        /// A message whose reads all ended waits no more (a recording not read stays a link).
+        private func moviesSettled(messageID id: String) {
+            movieReads[id, default: 1] -= 1
+            if movieReads[id] ?? 0 <= 0 {
+                movieReads[id] = nil
+                waitingForMovies[id] = nil
             }
         }
 
@@ -436,7 +449,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             }
             var messages: [ConversationMessage] = []
             for object in objects {
-                if let message = await decode(object) { messages.append(message) }
+                if let message = await decode(object, fromPage: true) { messages.append(message) }
             }
             messages.forEach(remember)
             return ConversationHistoryPage(messages: messages, hasMore: (messages.first?.seq ?? 1) > 1)
@@ -602,6 +615,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         /// channel's close its read loop and the Mac's connection stayed up
         /// for every conversation screen Home replaced.
         func close() async {
+            movieTasks.forEach { $0.cancel() }
+            movieTasks = []
             continuation?.finish()
             continuation = nil
             await client.close()

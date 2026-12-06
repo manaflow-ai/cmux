@@ -51,6 +51,11 @@ extension ScriptedBackend: ConversationFileBackend {
         #expect(movie.formattedLength == "0:10")
         movie.duration = 3725
         #expect(movie.formattedLength == "1:02:05")
+        movie.duration = 9.223372036854776e18
+        #expect(movie.formattedLength == nil, "a broken movie's length never traps")
+        movie.duration = .nan
+        #expect(movie.formattedLength == nil)
+        movie.duration = 3725
         #expect(!ConversationFileInfo(name: "notes.txt", mimeType: nil, byteCount: 1).isMovie)
         let old = try JSONDecoder().decode(ConversationFileInfo.self, from: Data(#"{"name":"a.mp4","uti":"public.mpeg-4","byteCount":3}"#.utf8))
         #expect(old.duration == nil)

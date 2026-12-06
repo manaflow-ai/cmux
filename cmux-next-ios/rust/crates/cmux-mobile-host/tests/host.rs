@@ -1960,6 +1960,10 @@ async fn a_recording_outside_the_shared_folders_plays_and_nothing_else_there_is_
     std::fs::write(videos.join("notes.txt"), "# not a movie\n").unwrap();
     std::fs::write(videos.join(".ssh/clip.mp4"), &movie).unwrap();
     std::fs::write(videos.join(".env.mp4"), &movie).unwrap();
+    std::fs::create_dir_all(videos.join("a folder.mov")).unwrap();
+    // A QuickTime movie that begins with its `wide` atom (older and camera `.mov` files) plays too.
+    let quicktime = b"\0\0\0\x08wide\0\0\x01\0mdat the movie's bytes".to_vec();
+    std::fs::write(videos.join("camera.mov"), &quicktime).unwrap();
     std::fs::write(fixture.outside.join("elsewhere.mp4"), &movie).unwrap();
     std::fs::write(fixture.outside.join("secret.txt"), "nope").unwrap();
     std::os::unix::fs::symlink(fixture.outside.join("elsewhere.mp4"), videos.join("link out.mp4")).unwrap();
@@ -1976,9 +1980,14 @@ async fn a_recording_outside_the_shared_folders_plays_and_nothing_else_there_is_
     let mut file = link.open("file", path(videos.join("cmux-record/sidebar fix.mp4"))).await.unwrap();
     assert_eq!(drain(&mut file).await, (movie.clone(), "eof".into()));
 
-    // Refused, with no size and no bytes: a non-movie named like one, a non-movie, a credential folder,
-    // a secret's name, a symlink out of the roots, a non-movie behind a movie's name, a movie outside.
+    let mut camera = link.open("file-preview", path(videos.join("camera.mov"))).await.unwrap();
+    assert_eq!(json_frame(camera.recv().await), serde_json::json!({"size": quicktime.len()}));
+    assert_eq!(drain(&mut camera).await, (quicktime.clone(), "eof".into()));
+    // Refused, with no size and no bytes, and all with one answer (a phone learns nothing of what is there):
+    // a non-movie named like one, a non-movie, a credential folder, a secret's name, a folder named like a
+    // movie, a symlink out of the roots, a non-movie behind a movie's name, a movie outside.
     for refused in [
+        videos.join("a folder.mov"),
         videos.join("notes.mp4"),
         videos.join("notes.txt"),
         videos.join(".ssh/clip.mp4"),
@@ -1992,7 +2001,7 @@ async fn a_recording_outside_the_shared_folders_plays_and_nothing_else_there_is_
             let mut channel = link.open(service, path(refused.clone())).await.unwrap();
             let (bytes, code) = drain(&mut channel).await;
             assert!(bytes.is_empty(), "{service} {refused:?} sent {} bytes", bytes.len());
-            assert_ne!(code, "eof", "{service} served {refused:?}");
+            assert_eq!(code, "forbidden", "{service} {refused:?}");
         }
     }
 }

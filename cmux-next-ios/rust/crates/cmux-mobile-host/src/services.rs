@@ -1663,6 +1663,10 @@ async fn file(
         }
         Err(refusal) => return Err(refusal),
     };
+    // Outside the shared folders every refusal is the same one, so a phone learns nothing about the
+    // Mac's other files (whether a path exists, is a folder, or holds a movie) from the answer.
+    let outside = || Refusal::new("forbidden", "path is outside the workspace roots");
+    let refuse = |refusal: Refusal| if video.is_some() { outside() } else { refusal };
     // Non-blocking, so a FIFO inside a root cannot hold the open; the checks below
     // refuse anything that is not a regular file.
     let file = tokio::fs::OpenOptions::new()
@@ -1670,13 +1674,13 @@ async fn file(
         .custom_flags(libc::O_NONBLOCK)
         .open(&resolved)
         .await
-        .map_err(|_| Refusal::new("not_found", "cannot open"))?;
+        .map_err(|_| refuse(Refusal::new("not_found", "cannot open")))?;
     // A path component swapped for a symlink between the check and the open would
     // escape the roots: check again where the open descriptor really points.
-    confine_open(&roots, &file)?;
-    let metadata = file.metadata().await.map_err(|_| Refusal::new("not_found", "cannot stat"))?;
+    confine_open(&roots, &file).map_err(refuse)?;
+    let metadata = file.metadata().await.map_err(|_| refuse(Refusal::new("not_found", "cannot stat")))?;
     if !metadata.is_file() {
-        return Err(Refusal::new("bad_request", "not a regular file"));
+        return Err(refuse(Refusal::new("bad_request", "not a regular file")));
     }
     let mut file = file;
     if let Some((video_roots, home)) = &video {
@@ -1684,19 +1688,19 @@ async fn file(
         // bytes a movie's: a key or a page renamed `.mp4` is never served. Both before the size header.
         let home = stored_spelling(home).unwrap_or_else(|| home.clone());
         if opened_path(&file).is_some_and(|opened| !crate::local_video::allowed(&opened, video_roots, &home)) {
-            return Err(Refusal::new("forbidden", "path is outside the workspace roots"));
+            return Err(outside());
         }
         let mut head = [0u8; 12];
         let mut filled = 0;
         while filled < head.len() {
-            let read = file.read(&mut head[filled..]).await.map_err(|e| Refusal::new("io", e.to_string()))?;
+            let read = file.read(&mut head[filled..]).await.map_err(|_| outside())?;
             if read == 0 {
                 break;
             }
             filled += read;
         }
         if !crate::local_video::movie_bytes(&head[..filled]) {
-            return Err(Refusal::new("forbidden", "not a movie"));
+            return Err(outside());
         }
         use tokio::io::AsyncSeekExt;
         file.seek(std::io::SeekFrom::Start(0)).await.map_err(|e| Refusal::new("io", e.to_string()))?;

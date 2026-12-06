@@ -104,6 +104,8 @@ struct ChiefWire {
         var shown = retracted == nil ? text(parts: parts) : ""
         if author == identity.chiefID, let failure = ChiefTurnFailure(text: shown) { shown = failure.displayText }
         // Their recordings on lines of their own play as video bubbles; my own text stays as typed.
+        // A message with mentions keeps its lines (the mentions' offsets count them).
+        let shownMentions = retracted == nil ? mentions(parts: parts) : []
         var videos: [ConversationAttachment] = []
         if !mine, !movies.isEmpty {
             var kept: [Substring] = []
@@ -112,15 +114,16 @@ struct ChiefWire {
                     kept.append(line)
                     continue
                 }
-                if !videos.contains(where: { $0.id == "mac-video:\(path)" }) { videos.append(movie.attachment(path: path)) }
+                if !videos.contains(where: { $0.id == movie.attachment(path: path, messageID: id).id }) {
+                    videos.append(movie.attachment(path: path, messageID: id))
+                }
             }
-            if !videos.isEmpty {
+            if !videos.isEmpty, shownMentions.isEmpty {
                 shown = kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
         // Chief and agents write Markdown links; the bubble shows each label as
         // a link. My own text stays as typed (Edit must get it back verbatim).
-        let shownMentions = retracted == nil ? mentions(parts: parts) : []
         // Their `**bold**` draws bold, as on the Mac (CMUX-20), after the links.
         let linked: (text: String, links: [ConversationTextLink], mentions: [ConversationMention]) = mine
             ? (shown, [], shownMentions)

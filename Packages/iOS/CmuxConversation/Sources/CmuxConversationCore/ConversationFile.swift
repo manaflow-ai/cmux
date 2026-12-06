@@ -35,7 +35,8 @@ public struct ConversationFileInfo: Sendable, Hashable, Codable {
 
     /// "0:10", "1:02:05": a movie's length as Messages and Photos write it; nil when unknown.
     public var formattedLength: String? {
-        guard let duration, duration.isFinite, duration >= 0 else { return nil }
+        // A broken movie may claim any length: past about 31 years it is not a length (and Int() would trap).
+        guard let duration, duration.isFinite, duration >= 0, duration < 1e9 else { return nil }
         let seconds = Int(duration.rounded(.down))
         let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
         return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)

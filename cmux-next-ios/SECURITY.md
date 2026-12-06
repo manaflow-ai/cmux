@@ -209,7 +209,12 @@ channel needs a fresh app snapshot.
     deny list of schemas/web-media/policy.json `local`, which the Mac's own panes follow), and lies in no
     tree of `SENSITIVE_HOME_TREES`; its name is not a key, a certificate or an environment file;
   - the open descriptor's real path (`F_GETPATH`) passes the same rule again.
-  It stays read-only, and only a phone the Mac paired reaches it, as every service. Tests:
+  Every refusal here is the same `forbidden`, so a phone learns nothing of what else is there (whether
+  a path is a folder or holds a movie). It stays read-only, and only a supervised hostd serves it (a
+  hostd with no pairing has no video roots), so only a phone the Mac paired reaches it. The phone asks
+  only for a recording a Chief message names on a line of its own, at most 3 per message, in the newest
+  50 messages, up to 32 MiB each (`ChiefLocalVideo`). Leo reviews this trust change on its PR before it
+  merges. Tests:
   `a_recording_outside_the_shared_folders_plays_and_nothing_else_there_is_served`,
   `an_unpaired_phone_gets_no_recording` (`tests/host.rs`), `the_policy_file_decides_every_local_case`.
   This widens what a paired phone can read: any movie under home or /tmp, not only one a chat named.
