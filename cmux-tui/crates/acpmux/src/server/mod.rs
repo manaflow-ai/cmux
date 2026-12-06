@@ -97,6 +97,7 @@ mod fanout_encode_tests;
 #[cfg(test)]
 #[path = "fanout_row_tests.rs"]
 mod fanout_row_tests;
+mod read_grant;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
 #[path = "ephemeral_restart_tests.rs"]
@@ -311,7 +312,13 @@ mod workflow_runs;
 mod worktrees;
 mod ws_peek;
 pub use ws_peek::Replayed as WsReplayed;
+mod ws_listener_health;
 mod ws_read_ahead;
+#[cfg(unix)]
+pub(crate) use ws_listener_health::local_addr as ws_listener_local_addr;
+#[cfg(test)]
+#[path = "ws_listener_health_tests.rs"]
+mod ws_listener_health_tests;
 mod ws_shutdown;
 pub(crate) use ws_shutdown::DRAIN_BUDGET as WS_DRAIN_BUDGET;
 pub use ws_shutdown::WsShutdown;
@@ -1700,7 +1707,26 @@ pub async fn serve_ws_gated(
     hub.web_token.set_if_unset(token);
     let handshake_slots = Arc::new(Semaphore::new(WS_HANDSHAKE_CONCURRENCY));
     let mut connections = tokio::task::JoinSet::new();
+    // A listener whose receive side was shut answers every connection with EOF, and every daemon
+    // it is handed to after this one would serve it so too: it is checked as the loop starts and
+    // after each accept, and bound again when dead (`ws_listener_health.rs`). `None` once the
+    // daemon stopped while its address was not bound yet.
+    let mut serving = Some(listener);
+    let mut dead = serving.as_ref().and_then(ws_listener_health::listener_receive_shut);
     loop {
+        if let Some(why) = dead.take() {
+            // The tailnet listener is bound by its own loop, which checks the address is still
+            // this node's (`tailnet_carrier::serve_peers`): it binds that one again.
+            if gate.is_some() {
+                anyhow::bail!("the tailnet listener {bound} can no longer receive: {why}");
+            }
+            let Some(old) = serving.take() else { break };
+            match ws_listener_health::replace(old, bound, why, &shutdown).await {
+                Some(fresh) => serving = Some(fresh),
+                None => break,
+            }
+        }
+        let Some(listener) = serving.as_ref() else { break };
         let accepted = tokio::select! {
             biased;
             () = shutdown.requested() => break,
@@ -1711,6 +1737,12 @@ pub async fn serve_ws_gated(
             _ = connections.join_next(), if !connections.is_empty() => continue,
             accepted = listener.accept() => accepted,
         };
+        dead = ws_listener_health::listener_receive_shut(listener);
+        if dead.is_some() {
+            // An accepted connection inherited the dead state: it can read nothing. Its client
+            // retries against the listener bound in this one's place.
+            continue;
+        }
         let (stream, peer) = match accepted {
             Ok(s) => s,
             Err(e) => {
@@ -2069,7 +2101,9 @@ pub async fn serve_ws_gated(
     }
     // Close admission before clients see 1012, so their immediate retry cannot reconnect to
     // this dying listener. Already accepted upgrades also see the latched shutdown signal.
-    ws_shutdown::close_admission(listener);
+    if let Some(listener) = serving {
+        ws_shutdown::close_admission(listener);
+    }
     shutdown.close_clients();
     if tokio::time::timeout(ws_shutdown::DRAIN_BUDGET, async {
         while connections.join_next().await.is_some() {}

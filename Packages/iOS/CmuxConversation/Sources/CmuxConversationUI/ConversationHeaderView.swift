@@ -250,10 +250,25 @@ final class ConversationHeaderView: UIView {
         setNeedsLayout()
     }
 
+    /// Back's and the trailing button's margins: the navigation bar's layout margin, and past the
+    /// window controls' corner on iPad (an iPhone app in a window: close, minimize and arrange sit
+    /// in the top-leading corner over the header), as a navigation bar's items move.
+    private var sideMargins: (left: CGFloat, right: CGFloat) {
+        var left = ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.left)
+        var right = ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.right)
+        if #available(iOS 26.0, *) {
+            let adapted = edgeInsets(for: .margins(cornerAdaptation: .horizontal))
+            left = max(left, adapted.left)
+            right = max(right, adapted.right)
+        }
+        return (left, right)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let top = safeAreaInsets.top
-        let margin = ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.left)
+        let margins = sideMargins
+        let margin = margins.left
         let hasUnread = !unreadPill.isHidden
         unreadLabel.sizeToFit()
         let unreadWidth = hasUnread ? unreadLabel.bounds.width : nil
@@ -267,7 +282,7 @@ final class ConversationHeaderView: UIView {
             unreadLabel.frame = unreadPill.bounds
         }
 
-        trailingGlass.frame = CGRect(x: bounds.width - ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.right) - 44, y: top, width: 44, height: 44)
+        trailingGlass.frame = CGRect(x: bounds.width - margins.right - 44, y: top, width: 44, height: 44)
         trailingButton.frame = trailingGlass.bounds
 
         if isCompact {

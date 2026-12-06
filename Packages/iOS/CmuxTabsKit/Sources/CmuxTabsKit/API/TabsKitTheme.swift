@@ -85,6 +85,9 @@ public struct TabsKitTheme: Sendable {
         public var quickSlide: TabsKitQuickSlide = .off
         /// How the dock's preview card becomes the page when the finger lifts (`TabsKitQuickSlideLanding`).
         public var quickSlideLanding: TabsKitQuickSlideLanding = .snapshot
+        /// The strip along the leading edge where a page swipe to the next tab never starts: the
+        /// host's back swipe starts there (`ContentPaging`; set it to that swipe's own strip).
+        public var pageSwipeEdge: CGFloat = 20
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.
@@ -132,6 +135,16 @@ public struct TabsKitTheme: Sendable {
         public var menuGroupGap: CGFloat = 21
 
         public init() {}
+
+        /// Where a top row's first control starts: `topSideInset`, past the window's top-leading
+        /// corner (`GeometryProxy.containerCornerInsets.topLeading`) when that corner reaches down
+        /// to the row (`rowY`, its top in window points). On iPad the window controls (close,
+        /// minimize, arrange) sit in that corner over an iPhone app's window, and a navigation bar
+        /// moves its leading items clear of them the same way; on iPhone the corner is empty.
+        /// The page's Back, the grid's Back and Select's Close use it, so they stay in one place.
+        public func topLeading(rowY: CGFloat, corner: CGSize) -> CGFloat {
+            corner.width > 0 && corner.height > rowY ? topSideInset + corner.width : topSideInset
+        }
     }
 
     /// Springs fitted to the Safari reference recordings. The tab zoom's
@@ -256,6 +269,10 @@ public enum TabsKitQuickSlide: String, Sendable, Equatable, CaseIterable {
 extension EnvironmentValues {
     /// The kit's theme (`.tabsKitTheme(_:)`).
     @Entry public var tabsKitTheme = TabsKitTheme()
+    /// The screen's top-leading container corner (`GeometryProxy.containerCornerInsets`): the
+    /// iPad window controls over an iPhone app's window, empty on iPhone. `TabsView` sets it; the
+    /// top row's leading controls start past it (`ToolbarLayout.topLeading`).
+    @Entry var tabsKitLeadingCorner: CGSize = .zero
 }
 
 extension View {

@@ -40,5 +40,15 @@ extension DevSwitches {
         .featuresVoice,
         .browserKeybar,
         .perfDashboard,
+        .perfMonitor,
+        .workspacesFirstList,
+        .workspacesPaging,
+        .workspacesFastScrollHold,
+        .workspacesLiveCopies,
+        .workspacesLiveCull,
+        .workspacesRowDisk,
+        .workspacesRowWindow,
+        .tabsContentPaging,
+        .onboardingPermissions,
     ]
 }

@@ -209,11 +209,12 @@ for (const status of ["cancelled", "interrupted"])
     expect(closed.rows.some((row) => row.id === call.id)).toBe(false);
   });
 
-test("commentary folds beside an explicit final receipt once the turn ends, and opens with the fold", () => {
-  // 2026-11-14: a marked final answer is the answer, however short; marked commentary before it
+test("short commentary folds beside an explicit final receipt; a substantive finding stays in sight", () => {
+  // 2026-11-14: a marked final answer is the answer, however short; short commentary before it
   // folds with the work, as the Codex app draws it (Lucas: "shouldnt that stuff have been in the
-  // Worked for"). This takes back Leo's 2026-11-13 rule that kept substantive commentary beside a
-  // short receipt.
+  // Worked for"). A finding with a table is an answer a person reads, whatever its phase: it stays
+  // beside the closed fold (Leo, 2026-11-13, and again: "bro the text getting overly hidden bug is
+  // here again").
   const finding = {
     ...commentary,
     id: "finding",
@@ -229,12 +230,13 @@ test("commentary folds beside an explicit final receipt once the turn ends, and 
   const reloaded = turnViewFrom(completed, new Set(), settled);
   for (const view of [done, reloaded]) {
     expect(view.rows.filter((row) => row.id === receipt.id)).toHaveLength(1);
-    expect(view.rows.some((row) => row.id === finding.id)).toBe(false);
+    expect(view.rows.filter((row) => row.id === finding.id)).toHaveLength(1);
     expect(view.rows.some((row) => row.id === commentary.id)).toBe(false);
     expect(view.rows.some((row) => row.id === call.id)).toBe(false);
   }
   const opened = turnViewFrom(completed, toggleTurnFold(completed, new Set(), foldId), settled);
   expect(opened.rows.filter((row) => row.id === finding.id)).toHaveLength(1);
+  expect(opened.rows.filter((row) => row.id === commentary.id)).toHaveLength(1);
 });
 
 // A Codex turn that failed before its final answer has no answer to keep in sight. Its last reply

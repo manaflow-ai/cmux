@@ -66,7 +66,12 @@ struct AgentTabContent {
         if !view.model.hasPainted { drawLastPage(key, until: view) }
         // A hold that gives up on the page before it paints (a workspace switch's two frames) asks for its picture again.
         view.drawsLastPage = { [weak pane, weak view] in guard let pane, let view, pane.currentTabKey == key else { return false }; if pane.view.launchImageView == nil { AgentTabContent(pane: pane).drawLastPage(key, until: view) }; return pane.view.launchImageView != nil }
-        if view.model.newTab != nil { AgentPaneNewTabFrame.shared.capture(view, in: pane.view.contentHost); BenchSpans.mark(view.superview is PageOffscreenParking ? "newTab.show.parked" : "newTab.show") }
+        if view.model.newTab != nil {
+            // Attach the omnibar row before `coverMove` reads `topBar.pageFrame` so `movedPageWaits` sees the inset height.
+            view.attachOmnibarRow(key: key, machine: pane.daemon.machineID, services: services)
+            AgentPaneNewTabFrame.shared.capture(view, in: pane.view.contentHost)
+            BenchSpans.mark(view.superview is PageOffscreenParking ? "newTab.show.parked" : "newTab.show")
+        }
         if view.model.hasPainted, view.superview is PageOffscreenParking { coverMove(of: view) }
         AgentReplySites(services: services).wire(view.model.replyLinks)
         return .agent(view)
@@ -109,7 +114,7 @@ struct AgentTabContent {
     /// the page stays clear, until its next frame there. Its own parked frame first, at the size it shows at.
     private func coverMove(of view: AgentPaneView) {
         let paneView = pane.view
-        let size = pane.services.newTabSpares.openingSize(of: view) ?? paneView.contentHost.bounds.size
+        let size = pane.services.newTabSpares.openingSize(of: view) ?? paneTargetTerminalContentSize(pane, addingTab: false) ?? paneView.contentHost.bounds.size
         view.coverMove(in: paneView, size: size, limit: paneLaunchImageLimit, mark: { BenchSpans.mark($0) })
     }
 }

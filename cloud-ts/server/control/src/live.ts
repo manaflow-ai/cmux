@@ -1,0 +1,66 @@
+import type { ToControl } from "@cloud-ts/protocol";
+import { type Control, type Subscriber, visibleTo } from "./control.ts";
+
+/** Two sockets of one signed-in person in one team (a socket with no principal is nobody's). */
+function samePerson(a: Subscriber["principal"], b: Subscriber["principal"]): boolean {
+  return !!a && !!b && a.kind === b.kind && a.userId === b.userId && a.teamId === b.teamId;
+}
+
+/** Handle one client socket message. Runtime-neutral: the Bun server and the edge object both call it. */
+export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
+  // Every thread op is scoped to the principal's team, and a terminal to the socket that opened it.
+  const mine = (threadId: string) => {
+    const t = control.getThread(threadId);
+    if (t && visibleTo(sub.principal, t.teamId)) return true;
+    sub.send({ op: "error", message: `no thread ${threadId}` });
+    return false;
+  };
+  const myTerm = (termId: string) => control.termOwner(termId) === sub;
+  switch (m.op) {
+    case "sub":
+      if (m.threadId === "*") return control.subscribeAll(sub);
+      return control.subscribe(m.threadId, sub, m.since);
+    case "unsub":
+      return control.unsubscribe(m.threadId, sub);
+    case "prompt":
+      if (!mine(m.threadId)) return;
+      return void control.prompt(m.threadId, m.text, { content: m.content, steer: m.steer }).catch((e) => sub.send({ op: "error", message: e.message }));
+    case "cancel":
+      if (!mine(m.threadId)) return;
+      return control.cancel(m.threadId);
+    case "permission":
+      if (!mine(m.threadId)) return;
+      return control.permission(m.threadId, m.requestId, m.optionId);
+    case "config":
+      if (!mine(m.threadId)) return;
+      return void control.configure(m.threadId, m).catch((e) => sub.send({ op: "error", message: e.message }));
+    case "answer":
+      if (!mine(m.threadId)) return;
+      return control.answer(m.threadId, m.requestId, m.action, m.content);
+    case "unqueue":
+      if (!mine(m.threadId)) return;
+      return control.unqueue(m.threadId, m.promptId);
+    case "term.open": {
+      const mach = control.getMachine(m.machineId);
+      if (!mach || !visibleTo(sub.principal, mach.teamId)) return sub.send({ op: "error", message: "no machine" });
+      // The same person on another socket takes the terminal over: a client whose socket died opens its terminal
+      // again on a new one, often before this side has seen the old socket close.
+      const held = control.termOwner(m.termId);
+      if (held && held !== sub && !samePerson(held.principal, sub.principal)) return sub.send({ op: "error", message: "terminal id taken" });
+      // A chat named with it places the terminal; one the caller may not see places nothing (and says nothing).
+      const chat = typeof m.threadId === "string" ? control.getThread(m.threadId) : undefined;
+      return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub, chat && visibleTo(sub.principal, chat.teamId) ? chat.id : undefined).catch((e) => sub.send({ op: "error", message: (e as Error).message }));
+    }
+    case "term.input":
+      if (!myTerm(m.termId)) return;
+      return control.termInput(m.termId, m.data);
+    case "term.resize":
+      if (!myTerm(m.termId)) return;
+      return control.termResize(m.termId, m.cols, m.rows);
+    case "term.close":
+      if (!myTerm(m.termId)) return;
+      return control.termClose(m.termId);
+    case "ext":
+      return control.onClientExt(sub, m);
+  }
+}
