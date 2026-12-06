@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Rewrite every Linux x64 runner picker in the workflows to the one label, `cmux-linux`.
 
-Leo, 2026-11-20: "you shouldn't have to think about sizing your f*** CI. Like 4V CPU, 8, 16, 32, who
-gives a shit? Just send it somewhere. It'll scale up if it needs to. Scale down if it doesn't need
+Leo, 2026-11-20: "you shouldn't have to think about sizing your CI. Like 4V CPU, 8, 16, 32, who
+cares? Just send it somewhere. It'll scale up if it needs to. Scale down if it doesn't need
 anything."
 
 A Linux x64 picker (a size pool `fromJSON(vars.RUNNER_POOLS).linux_N`, `vars.LINUX_RUNNER`, a literal
@@ -103,7 +103,7 @@ FRESH_VM_JOBS = {
                                             "keeps it off any runner the measuring job may have touched",
 }
 # A runner whose label is what it measures: it probes the vendor runner pool, so it keeps its picker.
-PROBE_JOBS = {("ci-cloud-overflow-probe.yml", "probe")}
+PROBE_JOBS: set[tuple[str, str]] = set()
 NOT_LINUX_X64 = re.compile(r"'(?:macos|windows)[\w.-]*'|-arm'|ubuntu-latest|RUNNER_POOLS\)\.provenance")
 EXCEPTION_COMMENT = re.compile(r"ephemeral-required|github-hosted-required|owned-pool-unfit|frozen-label")
 # A credentialed job that leads with its one-job GCP JIT label behind that label's switch

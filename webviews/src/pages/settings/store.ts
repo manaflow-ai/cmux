@@ -3,6 +3,7 @@
 // (native host today, a Rust config service later). Other host ops go through the page client.
 // This class drives the fetches and owns only UI state: the owner link and per-row refusals,
 // which components read via useSettingsState (context.ts).
+import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { MutationObserver, type QueryClient } from "@tanstack/react-query";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import { userMessage } from "../shared/userMessage";
@@ -138,6 +139,11 @@ import {
   type DeveloperTokensRun,
   type DeveloperTokensState,
   type CloudPlanLimits,
+  type CloudInferenceChange,
+  type VaultRun,
+  type VaultRunReply,
+  type VaultState,
+  type CloudEnvironmentMethod,
 } from "./ops";
 
 /** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
@@ -205,6 +211,14 @@ export type UiState = { connected: boolean; errors: ReadonlyMap<string, RowError
 /** How long a dropped link may stay down before the page shows it. A reconnect inside it
  * changes nothing on screen. */
 export const DISCONNECT_GRACE_MS = 5000;
+
+/** Settings > Models' automatic re-reads while this Mac's connections are unavailable (acpmux not
+ * up yet on the window's first open, cmux#74437): `delayMs` apart, and the first `quietReads`
+ * unavailable reads draw as loading, not as the card's error. */
+export type ModelsRetry = { delayMs: number; quietReads: number };
+export const MODELS_RETRY: ModelsRetry = { delayMs: 2000, quietReads: 3 };
+/** The longest wait between re-reads once the quiet reads are spent. */
+const MODELS_RETRY_MAX_MS = 30_000;
 
 /** What the query cache holds, as the page composes it. */
 export type CacheView = {
@@ -284,11 +298,19 @@ export class SettingsStore {
   private disposed = false;
   /** Ends a disconnect's grace (``DISCONNECT_GRACE_MS``). */
   private graceTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly modelsRetry: ModelsRetry;
+  /** The next automatic Models re-read (``modelsRead``). */
+  private modelsRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Models reads in a row that found the connections unavailable. */
+  private modelsMisses = 0;
   private readonly disconnectGraceMs: number;
   private openingThemeFile = false;
   private themeColorsRequested = false;
   /** The last composed state and its inputs (getSnapshot returns it while they are equal). */
   private composed: { ui: UiState; cache: CacheView; state: SettingsState } | null = null;
+  /** The cache changed since `composed` was made: getSnapshot reads the cache again only then
+   * (every row's useSyncExternalStore calls it on every render, so the read stays O(1)). */
+  private cacheChanged = true;
   /** The newest revision a finished or running scope read is sure to show. */
   private covered = 0;
   /** Settings > Appearance's undo stack (appearanceHistory.ts): page state, never written. */
@@ -308,9 +330,15 @@ export class SettingsStore {
 
   constructor(
     private readonly client: SettingsClient,
-    options: { transport?: SettingsTransport; queryClient?: QueryClient; disconnectGraceMs?: number } = {},
+    options: {
+      transport?: SettingsTransport;
+      queryClient?: QueryClient;
+      disconnectGraceMs?: number;
+      modelsRetry?: ModelsRetry;
+    } = {},
   ) {
     this.disconnectGraceMs = options.disconnectGraceMs ?? DISCONNECT_GRACE_MS;
+    this.modelsRetry = options.modelsRetry ?? MODELS_RETRY;
     this.transport = options.transport ?? pageTransport(client);
     this.queryClient = options.queryClient ?? createSettingsQueryClient();
     // Per-key reads, for cache observers and refetches.
@@ -329,9 +357,14 @@ export class SettingsStore {
     this.queryClient.setQueryDefaults(settingsKeys.devices, {
       queryFn: () => this.native("cmux.settings.devices.state"),
     });
+    // No observer watches this query (reads are fetchQuery/ensureQueryData), so a `refetchInterval`
+    // never fires: the store schedules its own re-read while the connections are unavailable.
     this.queryClient.setQueryDefaults(settingsKeys.models, {
-      queryFn: () => this.native("cmux.settings.models.state"),
-      refetchInterval: (query) => modelsRetryMs(query.state.data as ModelsState | undefined),
+      queryFn: async () => {
+        const models = await this.native("cmux.settings.models.state");
+        this.modelsRead(models.personal.available);
+        return models;
+      },
       retry: false,
     });
     this.queryClient.setQueryDefaults(settingsKeys.themeColors, {
@@ -339,7 +372,12 @@ export class SettingsStore {
         new Map((await this.native("cmux.settings.theme.colors")).themes.map((theme) => [theme.name, theme])),
     });
     // Any cache change is a new page state.
-    this.unsubscribers.push(this.queryClient.getQueryCache().subscribe(() => this.emit()));
+    this.unsubscribers.push(
+      this.queryClient.getQueryCache().subscribe(() => {
+        this.cacheChanged = true;
+        this.emit();
+      }),
+    );
   }
 
   /** Subscribes to changes and the connection, then reads everything once. */
@@ -356,9 +394,10 @@ export class SettingsStore {
       this.listen("cmux.settings.devices.changed", (devices) =>
         this.queryClient.setQueryData(settingsKeys.devices, devices),
       ),
-      this.listen("cmux.settings.models.changed", (models) =>
-        this.queryClient.setQueryData(settingsKeys.models, models),
-      ),
+      this.listen("cmux.settings.models.changed", (models) => {
+        if (models.personal.available) this.modelsRead(true);
+        this.queryClient.setQueryData(settingsKeys.models, models);
+      }),
       // Extension installed, removed or saved (hot reload): Extensions re-reads.
       this.listen("cmux.settings.extensions.changed", () => {
         for (const listener of this.extensionListeners) listener();
@@ -1116,10 +1155,30 @@ export class SettingsStore {
     return reply;
   }
 
+  /** Settings > Cloud > Cloud Environments: one request of the shared Cloud environment editor. Rejects
+   * with the host's `{code, message}`, which the editor maps to its own sentences. */
+  async cloudEnvironment<T>(method: CloudEnvironmentMethod, params: Record<string, unknown> = {}): Promise<T> {
+    const reply = await this.request("cmux.settings.cloud_environment", { method, params });
+    if (!reply.ok) throw reply.error;
+    return reply.value as T;
+  }
+
   /** Settings > Accounts > Cloud Environments: the host's state (null when the host has none). */
   async environments(): Promise<CloudEnvironmentsState | null> {
     const reply = await this.request("cmux.settings.environments.state", {});
     return reply.ok ? reply.value : null;
+  }
+
+  /** Settings > Cloud > Environment: the vault's entries and grants, null when the host has none. */
+  async vault(): Promise<VaultState | null> {
+    const reply = await this.request("cmux.settings.vault.state", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** One vault write: the host's answer, or its refusal as `error` (`code` names it). */
+  async runVault(run: VaultRun): Promise<VaultRunReply> {
+    const reply = await this.request("cmux.settings.vault.run", run);
+    return reply.ok ? (reply.value ?? {}) : { error: reply.error.message, code: reply.error.code };
   }
 
   /** Settings > Agents > Worktree Setup: the session host's projects with their saved recipes,
@@ -1222,6 +1281,16 @@ export class SettingsStore {
     return this.request("cmux.settings.billing.summary", {});
   }
 
+  /** Settings > Models > Included models: the backend's inference status; the refusal where the host has none. */
+  async cloudInference(): Promise<Reply<InferenceTiers>> {
+    return this.request("cmux.settings.cloud.inference.get", {});
+  }
+
+  /** The person's click there: agree, revoke, or the team admin's switch; the status after it. */
+  async cloudInferenceSet(change: CloudInferenceChange): Promise<Reply<InferenceTiers>> {
+    return this.request("cmux.settings.cloud.inference.set", { change });
+  }
+
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits; null when unavailable. */
   async cloudPlan(): Promise<CloudPlanLimits | null> {
     const reply = await this.request("cmux.settings.cloud.plan.get", {});
@@ -1277,6 +1346,13 @@ export class SettingsStore {
       ? null
       : (answer.message ?? (answer.code ? t("settingsPage.customizeLibrary.notChanged") : null));
     return { library: answer.library ?? null, refusal };
+  }
+
+  /** Settings > Accounts > Delete Account: the app's dialog, then the deletion and sign-out. The reply's
+   * `message` is the refusal in the person's words (`cmux.page.cancelled` when they said no on the dialog). */
+  async deleteAccount(confirmation: string): Promise<Reply<{ deleted: boolean }> & { message: string }> {
+    const reply = await this.request("cmux.settings.account.delete", { confirmation });
+    return { ...reply, message: reply.ok ? "" : userMessage(reply.error, SETTINGS_SENTENCES) };
   }
 
   /** Settings > Appearance > Looks: one `cmux setup` verb. Answers its JSON, the consent card an
@@ -1426,6 +1502,7 @@ export class SettingsStore {
   dispose(): void {
     this.disposed = true;
     clearTimeout(this.graceTimer);
+    clearTimeout(this.modelsRetryTimer);
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
     this.listeners.clear();
     this.commandListeners.clear();
@@ -1456,7 +1533,15 @@ export class SettingsStore {
       devices: this.queryClient.getQueryData<DevicesData>(settingsKeys.devices),
       models: this.queryClient.getQueryData<ModelsData>(settingsKeys.models),
       modelsSettled:
-        modelsState !== undefined && modelsState.status !== "pending" && modelsState.fetchStatus !== "fetching",
+        modelsState !== undefined &&
+        modelsState.status !== "pending" &&
+        modelsState.fetchStatus !== "fetching" &&
+        // An unavailable read the store is still quietly re-reading draws as loading.
+        !(
+          this.modelsMisses > 0 &&
+          this.modelsMisses <= this.modelsRetry.quietReads &&
+          this.modelsRetryTimer !== undefined
+        ),
       themeColors: this.queryClient.getQueryData<ThemeColorsData>(settingsKeys.themeColors),
     };
   }
@@ -1464,8 +1549,10 @@ export class SettingsStore {
   /** The page's state; the same object until the UI state or a cached part changes, so
    * useSyncExternalStore subscribers render only on a real change. */
   getSnapshot = (): SettingsState => {
-    const cache = this.cacheView();
     const last = this.composed;
+    if (last && last.ui === this.ui && !this.cacheChanged) return last.state;
+    this.cacheChanged = false;
+    const cache = this.cacheView();
     if (
       last &&
       last.ui === this.ui &&
@@ -2009,6 +2096,27 @@ export class SettingsStore {
     }
   }
 
+  /** One Models read's outcome: an available one ends the re-reads; an unavailable one schedules
+   * the next (quietly for the first few, then backing off to ``MODELS_RETRY_MAX_MS``). */
+  private modelsRead(available: boolean): void {
+    clearTimeout(this.modelsRetryTimer);
+    this.modelsRetryTimer = undefined;
+    if (available || this.disposed) {
+      this.modelsMisses = 0;
+      return;
+    }
+    this.modelsMisses += 1;
+    this.modelsRetryTimer = setTimeout(
+      () => {
+        this.modelsRetryTimer = undefined;
+        if (this.disposed) return;
+        this.cacheChanged = true;
+        void this.fetchNative(settingsKeys.models);
+      },
+      modelsRetryMs(this.modelsMisses, this.modelsRetry),
+    );
+  }
+
   private setError(key: string, error: RowError | null): void {
     if (!error && !this.ui.errors.has(key)) return;
     const errors = new Map(this.ui.errors);
@@ -2073,11 +2181,19 @@ export function managedOf(state: SettingsState, key: string): ManagedInfo | null
 
 /** The current value of a row, falling back to the schema default before the first list. */
 export function valueOf(state: SettingsState, key: string): unknown {
-  const row = state.rows.get(key);
+  return valueOfRows(state.rows, key);
+}
+
+/** `valueOf` from the rows alone: the owner's value, else the schema's default. The search reads it,
+ * so its prepared text and its scoring read the same values. */
+export function valueOfRows(rows: SettingsState["rows"], key: string): unknown {
+  const row = rows.get(key);
   return row ? row.value : rowsByKey.get(key)?.default;
 }
 
-/** Refresh while this Mac's model connections are unavailable. */
-export function modelsRetryMs(state: ModelsState | undefined): number | false {
-  return state && !state.personal.available ? 2000 : false;
+/** The wait before the next Models re-read after `misses` unavailable reads in a row: `delayMs`
+ * through the quiet reads, then doubling up to ``MODELS_RETRY_MAX_MS``. */
+export function modelsRetryMs(misses: number, retry: ModelsRetry = MODELS_RETRY): number {
+  const extra = Math.max(0, misses - retry.quietReads);
+  return Math.min(retry.delayMs * 2 ** Math.min(extra, 10), Math.max(retry.delayMs, MODELS_RETRY_MAX_MS));
 }

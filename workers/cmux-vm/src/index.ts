@@ -3,6 +3,7 @@
  * Redacted immediately; they are never logged or returned.
  */
 import { Effect, Layer, Redacted } from "effect";
+import { setCloudCreatorRule } from "./domain/principal.ts";
 import { makeWebHandler } from "./app.ts";
 import { stackLayers } from "./auth/credentials.ts";
 import { ciTrustLayer, parseCiTrust } from "./auth/ci-trust.ts";
@@ -63,6 +64,8 @@ export interface Env {
   readonly PAUSED_REPLICAS: DurableObjectNamespace<PausedReplicaObject>;
   /** local, preview, staging or production; anything else counts as production. */
   readonly ENVIRONMENT?: string;
+  /** "off" restores the team-wide rule for Cloud machines (domain/principal.ts reachesCloudResource); unset keeps the creator rule. */
+  readonly CMUX_VM_CLOUD_CREATOR_RULE?: string;
   /** Production tenants (Stack team ids) treated as dev/test: comma or space separated. */
   readonly DEV_TEST_TENANT_IDS?: string;
   /** The manaflow-team flag (cx-b4h.16): Stack team ids entitled without billing; comma or space separated. */
@@ -122,6 +125,7 @@ export interface Env {
 }
 
 const liveServices = (env: Env) => {
+  setCloudCreatorRule(env.CMUX_VM_CLOUD_CREATOR_RULE !== "off");
   const sql = withDbFault(
     hyperdriveSqlLayer(env.HYPERDRIVE.connectionString),
     parseDbFault(env.CMUX_VM_DB_FAULT, parseEnvironment(env.ENVIRONMENT)),
