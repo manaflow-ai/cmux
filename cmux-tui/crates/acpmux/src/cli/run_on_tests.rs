@@ -10,14 +10,14 @@ struct Cli {
 #[test]
 fn the_command_after_the_dashes_is_one_shell_line_bounded_by_the_timeout() {
     let cli =
-        Cli::parse_from(["run-on", "cmux16", "--timeout", "30", "--", "ls", "-la", "|", "wc"]);
+        Cli::parse_from(["run-on", "studio", "--timeout", "30", "--", "ls", "-la", "|", "wc"]);
     let (params, bound) = request(&cli.args);
     assert_eq!(params, json!({"command": "ls -la | wc", "timeout_ms": 30_000}));
     assert_eq!(bound, Duration::from_secs(40));
-    let cli = Cli::parse_from(["run-on", "cmux16", "--cwd", "/tmp", "--", "hostname"]);
+    let cli = Cli::parse_from(["run-on", "studio", "--cwd", "/tmp", "--", "hostname"]);
     let (params, _) = request(&cli.args);
     assert_eq!(params, json!({"command": "hostname", "timeout_ms": 120_000, "cwd": "/tmp"}));
-    assert!(Cli::try_parse_from(["run-on", "cmux16"]).is_err());
+    assert!(Cli::try_parse_from(["run-on", "studio"]).is_err());
 }
 
 #[test]

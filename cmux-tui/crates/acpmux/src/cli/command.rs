@@ -455,7 +455,7 @@ pub enum Command {
     #[command(name = "run-elsewhere-carrier", hide = true)]
     RunElsewhereCarrier(crate::cli::run_elsewhere_carrier::RunElsewhereCarrierArgs),
     /// Run one shell line on another of your machines over this machine's kept link to it (no
-    /// ssh): its output prints here and this exits with its code. `acpmux run-on cmux16 --
+    /// ssh): its output prints here and this exits with its code. `acpmux run-on studio --
     /// hostname`. That machine's own grant and policy decide (`cli/run_on.rs`)
     #[command(name = "run-on")]
     RunOn(crate::cli::run_on::RunOnArgs),

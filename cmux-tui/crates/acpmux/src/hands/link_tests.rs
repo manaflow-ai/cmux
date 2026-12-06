@@ -17,16 +17,16 @@ fn a_bash_call_runs_inside_its_bound() {
 
 #[test]
 fn the_socket_request_names_machine_action_params_and_bound() {
-    let r = socket_request("cmux16", "hands.bash", json!({"command": "hostname"}), MAX_BOUND);
+    let r = socket_request("studio", "hands.bash", json!({"command": "hostname"}), MAX_BOUND);
     assert_eq!(
         r,
-        json!({"machine": "cmux16", "action": "hands.bash",
+        json!({"machine": "studio", "action": "hands.bash",
                "params": {"command": "hostname"}, "bound_ms": 630_000})
     );
 }
 
 #[tokio::test]
 async fn an_unknown_action_is_refused_before_anything_is_sent() {
-    let e = call("cmux16", "exec", json!({}), Duration::from_secs(1)).await.unwrap_err();
+    let e = call("studio", "exec", json!({}), Duration::from_secs(1)).await.unwrap_err();
     assert!(e.to_string().contains("unknown hands action"), "{e}");
 }
