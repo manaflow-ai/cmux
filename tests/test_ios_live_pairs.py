@@ -138,6 +138,9 @@ class IosLivePairs(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0, f"ios-live {' '.join(args)}: {r.stdout}")
             self.assertIn("no reach", r.stderr)
             self.assertNotIn("no answer", r.stdout)
+        # Help needs no host, so it needs no reach.
+        r = self.call("a", "pair", "help", **self.without_reach(self.tmp / "empty-home"))
+        self.assertNotIn("no reach", r.stderr)
 
     def test_a_reach_where_ws_sync_deploys_it_is_the_one_every_call_uses(self) -> None:
         # pool_flag found a reach there, but every call ran a bare `reach` off PATH, which was not there.
@@ -158,7 +161,8 @@ class IosLivePairs(unittest.TestCase):
         reach.chmod(0o755)
         r = self.call("a", "pair", "list", PATH=f"{down}{os.pathsep}{self.env['PATH']}")
         listed = [json.loads(line) for line in r.stdout.splitlines() if line.startswith("{")]
-        self.assertEqual([p["pair"] for p in listed], ["fakehost/1", "fakehost/2"], r.stdout + r.stderr)
+        # The fields host.sh's own line has: the pair's number and its host.
+        self.assertEqual([(p["pair"], p["host"]) for p in listed], [(1, "fakehost"), (2, "fakehost")], r.stdout + r.stderr)
         for p in listed:
             self.assertFalse(p["up"])
             self.assertIn('Connection "refused"', p["error"])
