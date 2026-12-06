@@ -97,14 +97,14 @@ struct AcpmuxRecords {
         }
     }
 
-    /// Claude Code's to-do tools, by the name acpmux gives the call (`_meta.claude.tool`).
     /// A background command's end that acpmux sends its chat (hub/bg_notify.rs `PROMPT_PREFIX`).
     static let backgroundEndPrefix = "bg-done-"
 
     /// Whether `promptID` is a background command's end, never a prompt of the person's.
     static func isBackgroundEnd(_ promptID: String) -> Bool { promptID.hasPrefix(backgroundEndPrefix) }
 
-    private static let todoTools: Set<String> =["TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
+    /// Claude Code's to-do tools, by the name acpmux gives the call (`_meta.claude.tool`).
+    private static let todoTools: Set<String> = ["TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
 
     /// A `tool_call` the Mac's chat never draws (webviews `hiddenTools.ts`): a harness's to-do tool
     /// (Claude Code's TodoWrite, one acpmux marked `planTool`, Muse's `write_todos`; cmux keeps no
