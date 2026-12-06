@@ -24,7 +24,7 @@ import { MODEL_LOGIN_EVENT } from "@cloud-ts/protocol/ext/model-route";
 import type { Refusal } from "@cloud-ts/protocol/ext/plan";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import { type ProxyOwner, SharedBrowser } from "./browser-shared.ts";
-import { BrowserProxy, type BrowserRoute, streamDial } from "./browser.ts";
+import { BrowserProxy, type BrowserRoute, egressAsk, streamDial } from "./browser.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
@@ -239,6 +239,9 @@ export class Bridge {
   private readonly extras: Extras;
   /** The Cloud browser's proxy on this computer (browser.ts), and its port once it listens. */
   private readonly browser: BrowserProxy | SharedBrowser;
+  /** Whether the Cloud browser's proxy carries every host of a tab to the machine (browser.ts `egressAsk`). */
+  private readonly egress: () => Promise<boolean>;
+  private egressYes = false;
   private browserPort: number | undefined;
   private readonly browserAsked = new Set<string>();
   /** The person's own model login, sent with a start and kept fresh (model-login.ts). */
@@ -255,7 +258,8 @@ export class Bridge {
     this.account = opts;
     this.auth = accountAuth(opts, o.tokenCommand, { log: o.log });
     this.client = new CloudClient(opts);
-    const own = new BrowserProxy(streamDial(opts), (line) => this.log(line));
+    this.egress = egressAsk(() => this.client.call("GET", "/v1/capabilities"));
+    const own = new BrowserProxy(streamDial(opts), (line) => this.log(line), undefined, this.egress);
     this.browser = o.sharedBrowser ? new SharedBrowser({ ...o.sharedBrowser, fallback: own, log: (line) => this.log(line) }) : own;
     this.store = new SessionStore(o.statePath);
     this.harnessFile = join(dirname(o.statePath), "harnesses.json");
@@ -692,12 +696,13 @@ export class Bridge {
     const machine = s.thread?.machineId;
     if (!machine) return null;
     const known = this.browser.known(machine, this.browserPort);
-    if (known) return { ...known, machine };
+    if (known) return { ...known, machine, ...(this.egressYes ? { egress: true as const } : {}) };
     if (!this.browserAsked.has(machine)) {
       this.browserAsked.add(machine);
-      void this.browser.route(machine).then(
-        (route) => {
+      void Promise.all([this.browser.route(machine), this.egress()]).then(
+        ([route, egress]) => {
           this.browserPort = route.port;
+          this.egressYes = egress;
           this.announce(s);
         },
         (e) => this.log(`browser: no proxy: ${(e as Error).message}`),

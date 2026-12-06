@@ -47,7 +47,7 @@ export function capabilitiesFeature(o: CapabilitiesOpts = {}): Feature {
             harnesses: ctx.control.harnesses(undefined, rc.principal),
             caps: { folderBytes: FOLDER_MAX_BYTES, moveBytes: MOVE_MAX_BYTES },
             // `folderLink`: a folder of the person's computer is linked (read from there, live), not copied, by default.
-            features: { ...Object.fromEntries(ctx.control.features.map((f) => [f.name, true])), folderLink: ctx.control.linksFolders() },
+            features: { ...Object.fromEntries(ctx.control.features.map((f) => [f.name, true])), folderLink: ctx.control.linksFolders(), netEgress: true },
             refusalCodes: [...PLAN_REFUSAL_CODES],
           };
           return Response.json(o.extend ? await o.extend(base, rc.principal, ctx) : base);

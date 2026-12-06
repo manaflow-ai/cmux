@@ -237,7 +237,7 @@ export class SharedBrowser {
 export async function serveShared(
   file: string,
   dial: Dial,
-  d: { exit: (code: number) => void; log?: (line: string) => void; pollMs?: number; idleMs?: number; now?: () => number } = { exit: (code) => process.exit(code) },
+  d: { exit: (code: number) => void; log?: (line: string) => void; pollMs?: number; idleMs?: number; now?: () => number; egress?: () => Promise<boolean> } = { exit: (code) => process.exit(code) },
 ): Promise<"served-by-another" | { port: number; check: () => Promise<void>; stop: () => void }> {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   let state = readShared(file);
@@ -254,7 +254,7 @@ export async function serveShared(
     state = fresh;
   } else if (state.pid !== process.pid && (await serving(state))) return "served-by-another";
   const { secret } = state;
-  const proxy = new BrowserProxy(dial, d.log, { secret, machine: sharedMachine });
+  const proxy = new BrowserProxy(dial, d.log, { secret, machine: sharedMachine }, d.egress);
   let port: number;
   try {
     // The port it had: the tabs opened on it go on. Taken means another proxy of this file just took it.
