@@ -28,6 +28,9 @@ public final class AgentPaneAttentionTabs {
     /// The places a pasted cmux link names (``AgentPaneLinkPlaces``), app-wide like the marks and
     /// pushed to the same pages.
     public let places = AgentPaneLinkPlaces()
+    /// The dev build cards' state (``AgentPaneDevBuilds``), app-wide like the opener; each page this list
+    /// reaches is added at its handshake.
+    public let devBuilds = AgentPaneDevBuilds()
     /// The pages pushed so far, held weakly, for the pushes on a change.
     private let views = NSHashTable<AgentPaneView>.weakObjects()
 
@@ -63,12 +66,14 @@ public final class AgentPaneAttentionTabs {
     /// The list, read now, as a page host event; `view` then also gets every change.
     func event(for view: AgentPaneView) -> AgentPageEvent {
         views.add(view)
+        devBuilds.add(view)
         return .attentionTabs(items)
     }
 
     /// Pushes the list, read now, to `view`'s page; `view` then also gets every change.
     func push(to view: AgentPaneView) {
         views.add(view)
+        devBuilds.add(view)
         send(to: view)
     }
 

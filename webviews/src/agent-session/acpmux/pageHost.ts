@@ -17,6 +17,7 @@ import { setNowPlaying } from "./newtab/nowPlaying";
 import { setReadAloudState } from "./conversation/readAloud";
 import { setAttentionTabs } from "./needsYou/attentionTabs";
 import { setLinkPlaces, updateLinkPlaces } from "./chips/cmuxLinkPlaces";
+import { setDevBuilds } from "./conversation/devBuilds";
 import { setHeaderState } from "./header/headerState";
 import { setTabRow } from "./header/tabRow";
 import { receiveNativeRowToolInvocation } from "./header/nativeRowTools";
@@ -150,6 +151,9 @@ export function applyHostEvent(event: HostEvent, view: string | null = null): vo
     case "attentionTabs":
       // Keep a push that arrives before the Needs you header mounts.
       return setAttentionTabs(event.value);
+    case "devBuilds":
+      // The dev build cards' state (conversation/devBuilds.ts): each change of a build a card here shows.
+      return setDevBuilds(event.value);
     case "linkPlaces":
       // The workspaces and tabs a pasted cmux link can name (chips/cmuxLinkPlaces.ts), kept before
       // the transcript mounts.

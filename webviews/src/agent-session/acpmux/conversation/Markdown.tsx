@@ -20,6 +20,8 @@ import { renderFence } from "./renderCall";
 import { TourBlock } from "../repoTour/TourBlock";
 import { isTourFence } from "../repoTour/tourBlockModel";
 import { CompareButton, RemoteMedia } from "../chips/ReplyMedia";
+import { DevBuildCard } from "./DevBuildCard";
+import { devBuildLink } from "./devBuildCardModel";
 import { isRemoteMedia } from "../chips/replyMediaModel";
 import { CodeHandoff, PlainCode } from "./StreamingCode";
 import { MathDisplay } from "./Math";
@@ -104,6 +106,15 @@ function Block({
   const inline = (text: string) => (
     <InlineTail trailing={trailing}>{tail ? renderFresh(text, tail, opts) : renderInline(text, opts)}</InlineTail>
   );
+  // A heading or paragraph that is only a dev build link is the build's card (DevBuildCard.tsx), as in Home.
+  const devBuild = block.type === "heading" || block.type === "paragraph" ? devBuildLink(block.text) : undefined;
+  if (devBuild)
+    return (
+      <div className={`cv-devbuild-row${motion}`}>
+        <DevBuildCard link={devBuild} />
+        {trailing}
+      </div>
+    );
   switch (block.type) {
     case "heading": {
       // h5 and h6 draw as h4, the smallest heading the column has.

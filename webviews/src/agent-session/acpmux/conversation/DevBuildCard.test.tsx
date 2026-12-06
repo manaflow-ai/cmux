@@ -14,6 +14,11 @@ const TAG = "pr-74371-0ff6350e";
 const LINK = `http://127.0.0.1:17320/${TAG}`;
 const REPORT = `Fixed at the cause.\n\n## [▶ Open dev build](${LINK})\n\nCheck the rows.`;
 
+/** Lets the queued watch and its answer run (each is a chain of microtasks, no timer). */
+async function settled(): Promise<void> {
+  for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+}
+
 afterEach(() => {
   resetDevBuilds();
   setChipHost(undefined);
@@ -113,16 +118,36 @@ test("the cards on the page ask the app to watch their builds once per change, n
   const releaseA = watchDevBuild("older-a");
   const releaseB = watchDevBuild(TAG);
   const releaseB2 = watchDevBuild(TAG);
-  await Promise.resolve();
-  await Promise.resolve();
+  await settled();
   expect(calls).toEqual([{ method: "devBuild.watch", params: { tags: [TAG, "older-a"] } }]);
   // The answer carries the state now; later changes come as pushes.
   expect(devBuild(TAG)?.status).toBe(`${TAG} · Not downloaded`);
   releaseB();
-  await Promise.resolve();
+  await settled();
   expect(calls.length).toBe(1);
   releaseB2();
   releaseA();
-  await Promise.resolve();
+  await settled();
   expect(calls.at(-1)).toEqual({ method: "devBuild.watch", params: { tags: [] } });
+});
+
+test("a watch the app did not answer is asked again by the next card", async () => {
+  let ready = false;
+  const calls: unknown[] = [];
+  setChipHost(async (method, params) => {
+    calls.push(params);
+    // The first ask comes before the app is ready: no answer.
+    return ready ? { builds: {} } : undefined;
+  });
+  const releaseA = watchDevBuild(TAG);
+  await settled();
+  expect(calls).toEqual([{ tags: [TAG] }]);
+  ready = true;
+  // Another card comes and goes in one render: the set is the same.
+  const releaseB = watchDevBuild("other-b");
+  releaseB();
+  await settled();
+  // The set is the same, but it was never answered: asked again.
+  expect(calls).toEqual([{ tags: [TAG] }, { tags: [TAG] }]);
+  releaseA();
 });

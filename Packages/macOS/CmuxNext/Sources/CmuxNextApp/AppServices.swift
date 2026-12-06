@@ -555,8 +555,8 @@ final class AppServices {
     var updateFeedObservation: Task<Void, Never>?
     /// Reads the plan again a few times after a return from the payment page (`paidPlanReturned`).
     let paidPlanReread = DemandTimer(owner: "AppServices.paidPlanReread")
-    /// One marked-tab list for the palette and every agent page.
-    let attentionTabs = AgentPaneAttentionTabs()
+    /// One marked-tab list for the palette and every agent page; its dev build cards follow the opener.
+    let attentionTabs = AgentPaneAttentionTabs().followingDevBuilds()
     /// Keeps Needs you's marked tabs and Go to What Needs Me current (`AttentionTabsWatch`).
     var attentionTabsWatch: AttentionTabsWatch?
     let menuTextSize = MenuTextSize(tracking: MenuTracking()) // native menus at the person's Text Size (MenuTextSize)

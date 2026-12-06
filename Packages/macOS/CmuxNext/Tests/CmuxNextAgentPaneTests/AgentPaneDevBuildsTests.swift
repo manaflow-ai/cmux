@@ -28,7 +28,9 @@ struct AgentPaneDevBuildsTests {
         let hub = AgentPaneDevBuilds()
         var watched: [[String]] = []
         hub.onWatch = { watched.append($0) }
-        let one = ObjectIdentifier(NSObject()), two = ObjectIdentifier(NSObject())
+        let pages = (NSObject(), NSObject())
+        let one = ObjectIdentifier(pages.0), two = ObjectIdentifier(pages.1)
+        defer { withExtendedLifetime(pages) {} }
         _ = hub.watch(["a", "b"], page: one)
         _ = hub.watch(["c", "a"], page: two)
         #expect(watched.last == ["c", "a", "b"])
@@ -41,10 +43,31 @@ struct AgentPaneDevBuildsTests {
         #expect(watched.last == [])
     }
 
+    /// Review fix: a closed pane's cards stop their watch at once, not at the next page's watch.
+    @Test func aClosedPagesBuildsAreNoLongerWatched() {
+        let hub = AgentPaneDevBuilds()
+        var watched: [[String]] = []
+        hub.onWatch = { watched.append($0) }
+        let pages = (NSObject(), NSObject())
+        let one = ObjectIdentifier(pages.0), two = ObjectIdentifier(pages.1)
+        defer { withExtendedLifetime(pages) {} }
+        _ = hub.watch(["a"], page: one)
+        _ = hub.watch(["b"], page: two)
+        #expect(watched.last == ["b", "a"])
+        hub.drop(page: two)
+        #expect(watched.last == ["a"])
+        hub.drop(page: two)
+        #expect(watched.count == 3, "a second close changes nothing")
+        hub.drop(page: one)
+        #expect(watched.last == [])
+    }
+
     @Test func aWatchIsAnsweredWithTheStateNowAndOnlyItsPagesHearAChange() {
         let hub = AgentPaneDevBuilds()
         hub.builds = ["pr-1-a": downloading, "other": ready]
-        let one = ObjectIdentifier(NSObject()), two = ObjectIdentifier(NSObject())
+        let pages = (NSObject(), NSObject())
+        let one = ObjectIdentifier(pages.0), two = ObjectIdentifier(pages.1)
+        defer { withExtendedLifetime(pages) {} }
         let reply = hub.watch(["pr-1-a", "gone"], page: one)
         #expect(JSONValue(foundation: reply) == ["builds": ["pr-1-a": downloading.json]])
         _ = hub.watch(["other"], page: two)

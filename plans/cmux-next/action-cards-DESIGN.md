@@ -27,6 +27,24 @@ opener lacks the route or is not running, the link opens where it went before; w
 is logged (opening its page would start the same failed restore again). A Markdown file page still opens the link
 as a web page.
 
+## The same card in an agent chat
+
+An agent chat (the React page) draws a dev build line that is only the link (`## [▶ Open dev build](...)`, a
+heading or a paragraph) as the same card: `webviews/src/agent-session/acpmux/conversation/DevBuildCard.tsx`, on the
+pane's own glass. The words are the app's, so both cards say the same:
+
+- the cards on a page name their builds once per change of that set (`devBuild.watch {tags}`, at most 16, newest
+  first); the answer carries their state now;
+- the app keeps one hub for every agent page (`AgentPaneDevBuilds`, held by `AgentPaneAttentionTabs`). It watches
+  the newest pages' builds, at most 8, through `HomeDevBuildFeed`, which streams each from the opener as Home does
+  and puts each state in the words of Home's card;
+- each change goes only to the pages that show that build (`devBuilds`, `{tag: state | null}`), at most once per
+  turn per pane and never while the pane is hidden (`AgentPaneShownPushes`);
+- the click is the link's own: `CmuxAppLinks` asks the opener, so no browser tab opens.
+
+Home's cards keep their own client, so a build shown in Home and in a chat has two streams from the opener (a local
+socket each, idle between events).
+
 ## The one renderer
 
 `HomeActionCard` is a small model (kind, id, link, label, state, look) and `HomeActionCardRowProvider` is the one
