@@ -49,15 +49,12 @@ extension AppDelegate {
                     guard let panel = workspace.panels[panelID] else { continue }
                     let key = "\(windowID.uuidString):\(workspace.id.uuidString):\(panel.id.uuidString)"
                     guard seenPanelKeys.insert(key).inserted else { continue }
-                    let panelTitle = panel.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                     contexts.append(
                         GlobalSearchPanelContext(
                             windowID: windowID,
                             windowTitle: windowTitle,
-                            workspaceID: workspace.id,
+                            workspace: workspace,
                             workspaceTitle: workspaceTitle,
-                            panelID: panel.id,
-                            panelTitle: panelTitle.isEmpty ? workspaceTitle : panelTitle,
                             panel: panel
                         )
                     )
@@ -122,14 +119,11 @@ extension AppDelegate {
                         ? String(localized: "workspace.displayName.fallback", defaultValue: "Workspace")
                         : trimmed
                 }()
-                let panelTitle = panel.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                 let context = GlobalSearchPanelContext(
                     windowID: windowID,
                     windowTitle: windowTitle,
-                    workspaceID: workspace.id,
+                    workspace: workspace,
                     workspaceTitle: workspaceTitle,
-                    panelID: panel.id,
-                    panelTitle: panelTitle.isEmpty ? workspaceTitle : panelTitle,
                     panel: panel
                 )
 

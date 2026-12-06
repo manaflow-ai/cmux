@@ -75,11 +75,31 @@ enum GlobalSearchTerminalText {
     /// value untestable; this stays deterministic.
     nonisolated static func fingerprint(_ text: String) -> UInt64 {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        mix(text, into: &hash)
+        return hash
+    }
+
+    /// The key a terminal's indexed row is skipped on: its scrollback plus the
+    /// title and location the row shows.
+    ///
+    /// The row's title and location are stored with its text, so a renamed
+    /// tab or workspace has to rewrite the row even when nothing was printed.
+    nonisolated static func fingerprint(_ text: String, title: String, location: String) -> UInt64 {
+        var hash = fingerprint(text)
+        for field in [title, location] {
+            // 0xFF never occurs in UTF-8, so it keeps the fields apart.
+            hash ^= 0xFF
+            hash &*= 0x1000_0000_01b3
+            mix(field, into: &hash)
+        }
+        return hash
+    }
+
+    private nonisolated static func mix(_ text: String, into hash: inout UInt64) {
         for byte in text.utf8 {
             hash ^= UInt64(byte)
             hash &*= 0x1000_0000_01b3
         }
-        return hash
     }
 
     private nonisolated static func isStrippableControl(_ scalar: Unicode.Scalar) -> Bool {
