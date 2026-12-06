@@ -449,9 +449,8 @@ public final class AgentPaneView: NSView {
         installContextMenu()
         ground.install(in: self); performWithTheme { ground.paint(AgentPaneTheme.pageBackground(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds)) }
         if page == nil {
-            navigation.view = self
-            webView.navigationDelegate = navigation
-            webView.uiDelegate = fileChooser
+            navigation.view = self; webView.navigationDelegate = navigation; webView.uiDelegate = fileChooser
+            performWithTheme { AgentPaneTheme.refreshLegacyDocumentStartTheme(in: webView, tokens: themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }
             addSubview(webView)
             model.pageStamps.mark("webview_load")
             source.load(into: webView)
@@ -821,9 +820,9 @@ public final class AgentPaneView: NSView {
                 model.transport.close(connection: connection)
             }
         } else {
+            AgentPaneTheme.refreshLegacyDocumentStartTheme(in: webView, tokens: tokens, surface: surface, backgrounds: themeScope.surfaceBackgrounds)
             if let script = AgentPaneTheme.script(tokens, surface: surface), force || script != deliveredThemeScript {
-                deliveredThemeScript = script
-                evaluateScript(script)
+                deliveredThemeScript = script; evaluateScript(script)
             }
             // After the theme, which sets `data-glass`; a forced push is a new document or its handshake.
             glassFeed.refresh(newDocument: force)

@@ -111,8 +111,10 @@ import { refreshLastPickForAdoption } from "./lastPick";
 import { forgetNewChatMode, refreshNewChatModesForAdoption, useNewChatModes } from "./newChatMode";
 import { cachedStartMode } from "./startMode";
 import {
+  cloudAgentPick,
   cloudPickShown,
   cloudStartPick,
+  holdCloudAgentPick,
   dropCloudAgentPickForAdoption,
   localPickForCloud,
   useCloudAgentPicked,
@@ -139,6 +141,16 @@ import { hatPillPlace } from "./hatPillPlace.experiment";
 import { cloudV2CatalogCall, routeCloudCatalog } from "./cloudV2Catalog";
 import { cloudV2GitHubCall } from "./cloudV2GitHub";
 import { cloudV2MachinePick, cloudV2MachinesCall } from "./cloudV2Machines";
+import {
+  CLOUD_INFERENCE_OPTION,
+  cloudInference,
+  includedNeedsConsent,
+  includedOffer,
+  includedPreselected,
+  ownCloudLogin,
+  useCloudInference,
+} from "./cloudV2Inference";
+import { InferenceConsentHost } from "./InferenceConsentHost";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
 import { CLOUD_V2_PREWARM_KEEP_MS, CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
 import { cloneFolderPickKept, githubFolder, isCloneFolder, routeGitHubPicker } from "./githubRepos";
@@ -147,6 +159,7 @@ import { useSendAfterCheckout } from "./sendAfterCheckout";
 import { composerPlace } from "./composerPlace.experiment";
 import { useSessionCommands } from "./newtab/useSessionCommands";
 import { shownTemplate } from "./newtab/templates";
+import { dismissNewTabBoot, markDocumentBecameChat } from "./newtab/bootHandoff";
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
 import { PendingPaneDraw } from "./paneSnapshotLane";
@@ -605,6 +618,9 @@ import {
   cloudV2LocalHarness,
   cloudV2RefusalCarded,
   cloudV2RefusedCard,
+  cloudV2ConsentAgreed,
+  cloudV2ConsentCard,
+  cloudV2ConsentDeclined,
   cloudV2RefusedConnected,
   cloudV2SetupAwaited,
   cloudV2SetupConnected,
@@ -5334,7 +5350,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudV2GitHubCall(
         {
           on: () => cloudV2On(catalogRef.current),
-          told: (heard) => directClient.current?.cloudV2Told(CLOUD_V2_HARNESS, heard) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
+          told: (heard) =>
+            directClient.current?.cloudV2Told(CLOUD_V2_HARNESS, (meta) => {
+              // The bridge may say included inference beside what it tells unasked (cloudV2Inference.ts).
+              cloudInference.hear(meta);
+              return heard(meta);
+            }) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
           ask: (value) =>
             directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_V2_OPTION.github, value) ??
             Promise.reject(new Error("")), // l10n-allow: never shown.
@@ -5350,7 +5371,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudV2CatalogCall(
         {
           on: () => cloudV2On(catalogRef.current),
-          told: (heard) => directClient.current?.cloudV2Told(CLOUD_V2_HARNESS, heard) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
+          told: (heard) =>
+            directClient.current?.cloudV2Told(CLOUD_V2_HARNESS, (meta) => {
+              // The bridge may say included inference beside what it tells unasked (cloudV2Inference.ts).
+              cloudInference.hear(meta);
+              return heard(meta);
+            }) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
         },
         postNative,
       ),
@@ -5363,7 +5389,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudV2MachinesCall(
         {
           on: () => cloudV2On(catalogRef.current),
-          told: (heard) => directClient.current?.cloudV2Told(CLOUD_V2_HARNESS, heard) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
+          told: (heard) =>
+            directClient.current?.cloudV2Told(CLOUD_V2_HARNESS, (meta) => {
+              // The bridge may say included inference beside what it tells unasked (cloudV2Inference.ts).
+              cloudInference.hear(meta);
+              return heard(meta);
+            }) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
           ask: (value) =>
             directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_V2_OPTION.machines, value) ??
             Promise.reject(new Error("")), // l10n-allow: never shown.
@@ -5380,6 +5411,81 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     );
     return () => routeCloudMachines(undefined);
   }, []);
+  /// Included inference (cloudV2Inference.ts): the bridge's `cloud_inference` option, asked on a session nobody
+  /// sees. Its consent sheet, the picker's included row and the limit card's switches all go through this store.
+  useEffect(() => {
+    cloudInference.connect({
+      ask: (value, pressed) =>
+        directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_INFERENCE_OPTION, value, 0, pressed) ??
+        Promise.reject(new Error("")), // l10n-allow: never shown.
+      ticket: (value) =>
+        postNative<{ ticket?: string }>("transport.gesture", {
+          intent: { method: "session/set_config_option", params: { configId: CLOUD_INFERENCE_OPTION, value } },
+        }).then(
+          (reply) => reply?.ticket,
+          () => undefined,
+        ),
+    });
+    return () => cloudInference.connect(undefined);
+  }, []);
+  const cloudIncluded = useCloudInference();
+  const cloudIncludedOffer = cloudPicked && cloudV2On(snapshot.catalog) ? includedOffer(cloudIncluded) : undefined;
+  /// Whether the person has a model login of their own serving Cloud, for any agent (`cloud.setup.state`, the read
+  /// the Set up Cloud card's watch uses); undefined until it answers.
+  const [ownCloudModelLogin, setOwnCloudModelLogin] = useState<boolean | undefined>(undefined);
+  const cloudV2Picked = cloudPicked && cloudV2On(snapshot.catalog);
+  useEffect(() => {
+    if (!cloudV2Picked) return;
+    // Cloud was just picked (a press): the status is asked while that press still stands. With none (a page that
+    // opened on Cloud) the ask is refused and the picker's own open asks again.
+    void cloudInference.refresh();
+    let live = true;
+    void callNative<unknown>("cloud.setup.state", {}).then(
+      (answer) => live && setOwnCloudModelLogin(ownCloudLogin(answer)),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [cloudV2Picked]);
+  /// The included model is the new Cloud chat's model for a person with no model login of their own who picked
+  /// nothing on this page: held as the page's Cloud pick (never remembered: it is the backend's default, not theirs).
+  const includedOfferId = cloudIncludedOffer?.id;
+  useEffect(() => {
+    if (!cloudIncludedOffer || !includedPreselected(cloudIncludedOffer, ownCloudModelLogin, cloudAgentPick())) return;
+    includedPreselectedHere.current = true;
+    holdCloudAgentPick({ harness: cloudIncludedOffer.agent, model: cloudIncludedOffer.model }, { remember: false });
+  }, [includedOfferId, ownCloudModelLogin]);
+  /// The person picked the included model themselves and it runs in shared-data mode they have not agreed to: the
+  /// consent sheet asks at the pick. (The backend's own default is not their pick: its start asks instead.)
+  const includedPreselectedHere = useRef(false);
+  /// The page showed the offer while something else was picked: only a pick made after that is the person's own
+  /// here (a pick remembered from an earlier page asks at its start instead, never as the page opens).
+  const includedSeenUnpicked = useRef(false);
+  const includedPicked =
+    cloudIncludedOffer !== undefined &&
+    cloudAgentPicked?.harness === cloudIncludedOffer.agent &&
+    cloudAgentPicked.model === cloudIncludedOffer.model;
+  useEffect(() => {
+    if (!includedPicked) {
+      includedPreselectedHere.current = false;
+      if (includedOfferId) includedSeenUnpicked.current = true;
+      return;
+    }
+    if (includedPreselectedHere.current || !includedSeenUnpicked.current) return;
+    if (includedNeedsConsent(cloudInference.get(), includedOffer(cloudInference.get())))
+      void cloudInference.askConsent();
+  }, [includedPicked, includedOfferId]);
+  // A press in the chips row while Cloud's included models are not known yet: asked on that press (the host lets
+  // the ask through only on one).
+  useEffect(() => {
+    if (!cloudV2Picked || cloudIncluded) return;
+    const pressed = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest(".acpmux-chips")) void cloudInference.refresh();
+    };
+    document.addEventListener("click", pressed, true);
+    return () => document.removeEventListener("click", pressed, true);
+  }, [cloudV2Picked, cloudIncluded]);
   /// A Cloud start (cloudV2.ts): it opens a chat on the bridge harness through the harness switch and sends the
   /// prompt there. A build whose acpmux lists no bridge has no Cloud, and the start says so.
   const [startCloud] = useState(() =>
@@ -8324,6 +8430,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const adoptSession = useCallback(
     (adoption: SessionAdoption) => {
+      markDocumentBecameChat();
+      dismissNewTabBoot();
       // The tail the host sent with the event: the switch draws it with no round trip.
       keepAdoptedTail(adoption);
       directClient.current?.bindToSession(adoption.sessionId);
@@ -9388,6 +9496,39 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       throw error;
     });
   };
+  /// A start the backend refused until the person agrees to shared-data mode (`cloud_inference_consent_needed`):
+  /// the consent sheet asks in place of the Set up Cloud card. Agree records it (the sheet, on that press) and the
+  /// kept prompt goes to a new Cloud chat (the refused chat's machine is gone); "Not now", or a mode this account is
+  /// not offered, leaves the plain Set up Cloud card. Asked once per card; the card's Review button asks again.
+  const consentCardKey = cloudV2ConsentCard(cloudStart) ? cloudStart.key : undefined;
+  const consentAskedFor = useRef<string | undefined>(undefined);
+  const consentAnswered = useEffectEvent((agreed: boolean) => {
+    const start = readCloudStart();
+    if (!cloudV2ConsentCard(start)) return;
+    const summary = snapshotRef.current?.summary;
+    const sessionId = snapshotRef.current?.sessionId;
+    if (!agreed) {
+      setCloudStart((current) => cloudV2ConsentDeclined(current, sessionId, summary?.family ?? "claude"));
+      return;
+    }
+    setCloudStart((current) => cloudV2ConsentAgreed(current, sessionId));
+    const cwd = isAgentHome(summary?.cwd) ? undefined : summary?.cwd;
+    // The card (now Retry) stays when the new chat did not open: the Agree press may be spent by then.
+    void openCloudChatWith({ prompt: start.task, ...(cwd ? { cwd } : {}) }).then(dismissCloudFailure, () => undefined);
+  });
+  useEffect(() => {
+    if (!consentCardKey) return;
+    cloudInference.setStartHandlers({
+      onAgreed: () => consentAnswered(true),
+      onClosed: () => consentAnswered(false),
+      onUnavailable: () => consentAnswered(false),
+    });
+    if (consentAskedFor.current !== consentCardKey) {
+      consentAskedFor.current = consentCardKey;
+      void cloudInference.reviewForStart();
+    }
+    return () => cloudInference.setStartHandlers(undefined);
+  }, [consentCardKey]);
   /// A start refused because a chat is already starting in this tab (`unavailable_now`): its prompt and
   /// folder go to a new Cloud chat, as the held send's refusal offers; the card closes, the composer keeps the prompt.
   const openNewCloudChatForStart = () => {
@@ -10173,6 +10314,22 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (newTabStartPage === newTabGeneration ||
       ((sessionSelection?.state === "pending" || !snapshot.sessionId) && snapshot.rows.length === 0)) &&
     (handshaken || hostError === undefined);
+  // If `#nt-boot` was shown at parse time but this page ended up rendering a chat, host error,
+  // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it
+  // never covers `#root`.
+  useLayoutEffect(() => {
+    if (!showsWhatItIs) return;
+    const rendersMinimalNewTab =
+      showNewTab &&
+      !harnessesOpen &&
+      !contextOpen &&
+      newTab !== undefined &&
+      !newTab.history &&
+      !newTab.app &&
+      !newTab.clock &&
+      shownTemplate(newTab) !== "classic";
+    if (!rendersMinimalNewTab) dismissNewTabBoot();
+  }, [showsWhatItIs, showNewTab, newTab, harnessesOpen, contextOpen]);
   // The extension picked to draw over the composer (`tabs.newTabApp`), until it could not show.
   const newTabApp = showNewTab ? pickedNewTabApp(newTab, newTabAppGone, newTabAdoptions) : undefined;
   /// The chat view (header, transcript, dock, composer) shows: no page or screen stands in.
@@ -12864,6 +13021,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                 <ClaudeConnectContext.Provider value={modelConnect}>
                   <TranscriptRowsContext.Provider value={rowsRef}>
                     <NoticeSlot>{pane}</NoticeSlot>
+                    {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
+                    <InferenceConsentHost />
                   </TranscriptRowsContext.Provider>
                 </ClaudeConnectContext.Provider>
               </OpenBackgroundTasks.Provider>
