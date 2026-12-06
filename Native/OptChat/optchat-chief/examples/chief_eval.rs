@@ -54,7 +54,7 @@ struct Model {
 impl Model {
     fn new(base_url: &str, key: String) -> Model {
         Model {
-            agent: ureq::AgentBuilder::new()
+            agent: optchat_host::tls::agent_builder()
                 .timeout_connect(Duration::from_secs(20))
                 .timeout(Duration::from_secs(600))
                 .build(),
@@ -1648,7 +1648,7 @@ fn main() {
             "system": [{"type": "text", "text": CLAUDE_CODE}],
             "messages": [{"role": "user", "content": "Say ok."}]});
         let mut model = Model::new(&config.base_url, config.api_key.clone());
-        model.agent = ureq::AgentBuilder::new()
+        model.agent = optchat_host::tls::agent_builder()
             .timeout_connect(Duration::from_secs(5))
             .timeout(Duration::from_secs(30))
             .build();

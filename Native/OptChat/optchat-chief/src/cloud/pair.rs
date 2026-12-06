@@ -165,6 +165,7 @@ fn wait_once(
     deadline_ms: u64,
 ) -> Result<Option<Waited>, String> {
     let request = wait_request(url, secret, space)?;
+    optchat_host::tls::install_provider();
     // The error never carries the request, so the secret stays out of logs.
     let (mut ws, _) = tungstenite::connect(request).map_err(|e| format!("pair wait: {e}"))?;
     set_read_timeout(&ws, Duration::from_millis(500));

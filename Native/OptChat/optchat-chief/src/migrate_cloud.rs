@@ -146,7 +146,7 @@ impl Api {
 
     /// [`Api::new`] in `space`; an unusable space makes every call fail, sending nothing.
     pub fn in_space(base: String, token: String, space: crate::build_space::Resolved) -> Api {
-        let agent = ureq::AgentBuilder::new()
+        let agent = optchat_host::tls::agent_builder()
             .timeout(Duration::from_secs(90))
             .build();
         Api {

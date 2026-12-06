@@ -17,6 +17,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 ureq = { version = "2", features = ["json"] }
+# Hybrid post-quantum TLS (X25519MLKEM768 first) for ureq 2 and tungstenite across optchat-host
+# and optchat-chief. aws-lc-sys compiles via cc with no cmake or nasm.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+webpki-roots = "1"
 libc = "0.2"
 # The memory store: one SQLite file per Chief home (bundled SQLite with FTS5).
 rusqlite = { version = "0.32", features = ["bundled"] }
