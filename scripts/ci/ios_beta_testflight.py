@@ -49,7 +49,8 @@ How to cut and promote one: cmux-next-ios/verify/public-beta.md.
         submitted for Beta App Review; Apple releases it to the group's public link once approved. Never archives,
         signs or uploads.
 
-Credentials: ASC_KEY_ID, ASC_ISSUER_ID and ASC_PRIVATE_KEY_PATH; GH_TOKEN. Prints no secret.
+Credentials: ASC_KEY_ID, ASC_ISSUER_ID and ASC_PRIVATE_KEY_PATH; GH_TOKEN (the cmux-bot App's, minted per job) and
+GH_FALLBACK_TOKEN (the run's GITHUB_TOKEN), see gh_api. Prints no secret.
 """
 
 from __future__ import annotations
@@ -155,46 +156,72 @@ def _summary(line: str) -> None:
 
 # ---- guard ----
 
-# The repository's GITHUB_TOKEN shares one REST quota with every workflow; it runs out (run 47609659356's guard:
-# 0 of 5000 left for 17 minutes, HTTP 403). A spent limit is waited out, up to API_WAIT_S, never read as a refusal.
+# GitHub reads go on the cmux-bot App's token first (GH_TOKEN, minted by each job: its own hourly quota), then on
+# the run's GITHUB_TOKEN (GH_FALLBACK_TOKEN), whose one quota every workflow shares and CI spends in busy hours (run
+# 47609659356's guard: 0 of 5000 left for 17 minutes, HTTP 403). A token refused for its quota, or the App's
+# refused at all, hands the read to the next token; when every token's quota is spent, the read waits for the
+# soonest reset, up to API_WAIT_S, and is never taken for a refusal.
 RATE_LIMITED = re.compile(r"rate limit|secondary limit|abuse detection|HTTP 429", re.I)
 API_WAIT_S = 30 * 60
 API_WAIT_STEP_S = 60
 
 
-def api_reset_in(runner=subprocess.run, clock=time.time) -> float | None:
-    """Seconds until the spent core REST limit resets; None when it is not spent or GitHub cannot say.
+def api_tokens(environ=os.environ) -> list[str]:
+    """GH_TOKEN, then GH_FALLBACK_TOKEN: the non-empty ones, each once, in that order ("" lets gh pick)."""
+    tokens: list[str] = []
+    for name in ("GH_TOKEN", "GH_FALLBACK_TOKEN"):
+        token = environ.get(name, "")
+        if token and token not in tokens:
+            tokens.append(token)
+    return tokens or [""]
+
+
+def _gh_env(token: str) -> dict | None:
+    return dict(os.environ, GH_TOKEN=token) if token else None
+
+
+def api_reset_in(token: str = "", runner=subprocess.run, clock=None) -> float | None:
+    """Seconds until TOKEN's spent core REST limit resets; None when it is not spent or GitHub cannot say.
     /rate_limit itself spends no quota."""
     try:
-        result = runner(["gh", "api", "rate_limit"], capture_output=True, text=True, timeout=60)
+        result = runner(["gh", "api", "rate_limit"], capture_output=True, text=True, timeout=60, env=_gh_env(token))
         core = json.loads(result.stdout or "{}").get("resources", {}).get("core", {})
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if not isinstance(core, dict) or core.get("remaining", 1) > 0 or not isinstance(core.get("reset"), (int, float)):
         return None
-    return max(0.0, core["reset"] - clock())
+    return max(0.0, core["reset"] - (clock or time.time)())
 
 
 def gh_api(path: str, runner=subprocess.run, sleep=time.sleep, clock=time.monotonic,
-           max_wait: float = API_WAIT_S) -> dict | None:
-    """`gh api PATH` as JSON; None for a 404, and for the 422 GitHub answers a commit it does not have. A spent
-    or secondary rate limit is waited out (until GitHub's reset, else a minute at a time) for up to MAX_WAIT."""
+           max_wait: float = API_WAIT_S, tokens: list[str] | None = None) -> dict | None:
+    """`gh api PATH` as JSON; None for a 404, and for the 422 GitHub answers a commit it does not have. Asks each
+    of TOKENS (api_tokens()) in turn while they are refused (403/429); when a refused token's quota was spent,
+    waits for the soonest reset (else a minute), up to MAX_WAIT, and asks again. Any other failure raises."""
+    tokens = tokens if tokens is not None else api_tokens()
+    name = path.split("?")[0]
     deadline = clock() + max_wait
     while True:
-        result = runner(["gh", "api", path], capture_output=True, text=True, timeout=60)
-        if result.returncode == 0:
-            return json.loads(result.stdout)
-        err = result.stderr or ""
-        if "HTTP 404" in err or "Not Found" in err or ("HTTP 422" in err and "No commit found" in err):
-            return None
-        reset = api_reset_in(runner) if ("HTTP 403" in err or "HTTP 429" in err) else None
-        limited = RATE_LIMITED.search(err) or reset is not None
+        waits: list[float] = []
+        for index, token in enumerate(tokens):
+            result = runner(["gh", "api", path], capture_output=True, text=True, timeout=60, env=_gh_env(token))
+            if result.returncode == 0:
+                return json.loads(result.stdout)
+            err = result.stderr or ""
+            if "HTTP 404" in err or "Not Found" in err or ("HTTP 422" in err and "No commit found" in err):
+                return None
+            refused = "HTTP 403" in err or "HTTP 429" in err
+            reset = api_reset_in(token, runner) if refused else None
+            if RATE_LIMITED.search(err) or reset is not None:
+                waits.append(reset + 5 if reset is not None else API_WAIT_STEP_S)
+            elif not refused or (index + 1 == len(tokens) and not waits):
+                raise RuntimeError(f"gh api {name} failed: {err.strip()[-300:]}")
         left = deadline - clock()
-        if not limited or left <= 0:
-            raise RuntimeError(f"gh api {path.split('?')[0]} failed: {err.strip()[-300:]}")
-        wait = max(1.0, min((reset + 5) if reset is not None else API_WAIT_STEP_S, left))
-        print(f"::warning::GitHub's API is rate-limited for this run's token; waiting {int(wait)} s "
-              f"(up to {int(left)} s more) to read {path.split('?')[0]}", flush=True)
+        if not waits or left <= 0:
+            raise RuntimeError(f"gh api {name} failed: every token's GitHub API limit is spent")
+        wait = max(1.0, min(min(waits), left))
+        print(f"::warning::GitHub's API limit is spent for this run's tokens; waiting {int(wait)} s "
+              f"(up to {int(left)} s more) to read {name}", flush=True)
         sleep(wait)
 
 
@@ -730,6 +757,9 @@ def main(argv: list[str]) -> int:
     pr.add_argument("--public-group", default=PUBLIC_GROUP)
     pr.add_argument("--app-id", default=APP_ID)
     args = ap.parse_args(argv)
+    if not os.environ.get("GH_TOKEN") and os.environ.get("GH_FALLBACK_TOKEN"):
+        # The job's App token mint failed: every gh call (ios_internal_notes' too) reads on the run token.
+        os.environ["GH_TOKEN"] = os.environ["GH_FALLBACK_TOKEN"]
     actors = [os.environ.get("ACTOR", ""), os.environ.get("TRIGGERING_ACTOR", "")]
     if args.cmd == "guard":
         return cmd_guard(args.ref, args.version, args.rc, actors, branch=args.branch)
