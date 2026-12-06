@@ -49,8 +49,15 @@ import Testing
         func placeOnTurnEnded(_ handler: @escaping @MainActor (String) -> Void) { turnEnded = handler }
         func placeIdentity() -> CloudPlaceIdentity? { identity }
         func placeIdentityChangedReason() -> String { "account changed" }
+        /// While set, each verdict waits until the test lets it go (a pass under way, for a burst of signals).
+        var holdVerdicts = false
+        private var held: [CheckedContinuation<Void, Never>] = []
+        func release() { let waiting = held; held = []; waiting.forEach { $0.resume() } }
         /// No daemon in this test: Auto reads only its own signals.
-        func placeVerdict() async -> Data? { nil }
+        func placeVerdict() async -> Data? {
+            if holdVerdicts { await withCheckedContinuation { held.append($0) } }
+            return nil
+        }
         var shadow: [String] = []
         func placeShadow(_ line: String) { shadow.append(line) }
     }
@@ -190,11 +197,48 @@ import Testing
         // Kept for the process: the signals' power watch holds an unretained pointer to them.
         Self.started.append(driver)
         driver.start()
+        // The pass reads the chats after the daemon's verdict, off the signal's own call.
+        for _ in 0..<1000 where host.reads == 0 { await Task.yield() }
         #expect(host.reads >= 1)
         let before = host.reads
         host.turnEnded?("s")
         for _ in 0..<1000 where host.reads == before { await Task.yield() }
         #expect(host.reads > before)
+    }
+
+    /// A burst of signals while a pass waits on the daemon runs one more pass after it, not one per signal, and no
+    /// signal reads the chats on its own call (RFD 0226; Leo's NIGHTLY spent 22 of 303 main-thread samples in this scan).
+    @Test func aBurstOfSignalsRunsTwoPassesAndScansNoChatPerSignal() async {
+        let recorder = Recorder(), host = Host()
+        host.chats = (0..<100).map { Self.local("s\($0)") }
+        host.holdVerdicts = true
+        let place = flows(recorder)
+        place.setMode("auto", of: "s0")
+        let driver = CloudPlaceDriver(place: place, host: host)
+        Self.started.append(driver)
+        driver.start()
+        #expect(driver.passes == 1)
+        for _ in 0..<100 { driver.evaluate() }
+        #expect(driver.passes == 1)
+        #expect(host.reads == 0, "a signal reads no chat list while a pass waits")
+        host.release()
+        for _ in 0..<1000 where driver.passes < 2 { await Task.yield() }
+        host.release()
+        for _ in 0..<1000 { await Task.yield() }
+        #expect(driver.passes == 2)
+        #expect(host.reads == 2, "one chat list read per pass")
+    }
+
+    /// With no chat on Auto a signal reads only the recorded modes: no chat list, no pass.
+    @Test func noChatOnAutoReadsNoChats() {
+        let host = Host()
+        host.chats = (0..<100).map { Self.local("s\($0)") }
+        let driver = CloudPlaceDriver(place: flows(Recorder()), host: host)
+        Self.started.append(driver)
+        driver.start()
+        for _ in 0..<100 { driver.evaluate() }
+        #expect(driver.passes == 0)
+        #expect(host.reads == 0)
     }
 
     /// Auto's rule reads the prompts waiting behind a chat's turn: acpmux's summary names them (`queued`), and a chat
