@@ -2,6 +2,7 @@ import CmuxConversationCore
 import Foundation
 import Testing
 @testable import CmuxMobileChief
+@testable import CmuxMobileTransport
 
 /// Lawrence, 2026-12-05: "like if the agent sends me a video". A recording an agent names on a line of its own
 /// (a path, a `file://` link, a Markdown link or picture, a code span) plays in the phone's Chief as a video bubble:
