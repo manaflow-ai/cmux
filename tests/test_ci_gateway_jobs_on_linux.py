@@ -27,6 +27,14 @@ LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux
 GATEWAY_MAC = frozenset({
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile-fleet",
+    # linux-pickers-gone froze these to the label, as release-compile-fleet below (#68646: they took the gateway by
+    # vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'); each submits one ledger-admitted fleet Mac step and waits.
+    "cmux-next.yml#daemon-test-fleet",
+    "cmux-next.yml#dev-release-fleet",
+    "cmux-next.yml#swift-test-fleet",
+    # #68742: the CEF shim compile on the pull request that changes it, one fleet step; its client is the
+    # controller's, sha256-checked (tests/test_ci_cmux_ci_client_guarded.py FALLBACK).
+    "cmux-next-cef-shim-compile.yml#shim-compile-fleet",
     "cmux-next-ios-energy-nightly.yml#bench",
     "cmux-next-ios-keyboard-motion.yml#bench",
     "cmux-next-iphone-clips.yml#record",
