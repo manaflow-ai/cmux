@@ -13,7 +13,16 @@ extension View {
     /// corner, 55 x 55 pt, and UIKit keeps 16 pt for it. `LeadingCornerRoom.cornerToClear` turns the
     /// two into the corner a row clears.
     public func onLeadingCornerRoomChange(_ action: @escaping (CGFloat) -> Void) -> some View {
-        background { LeadingCornerRoomProbe(action: action) }
+        background { LeadingCornerRoomProbe(axis: .horizontal, action: action) }
+    }
+
+    /// Calls `action` with the room UIKit keeps above content in this view for the window's top
+    /// corners: how far below the safe area's top edge content starts once the safe area adapts to
+    /// them vertically (`UIView.LayoutRegion.safeArea(cornerAdaptation: .vertical)`, iOS 26). Zero
+    /// under a status bar, which already clears them; 16 pt on iPhone Duo's inner display in
+    /// landscape, whose status bar is in the side strip and whose window's top is 0.
+    public func onTopCornerRoomChange(_ action: @escaping (CGFloat) -> Void) -> some View {
+        background { LeadingCornerRoomProbe(axis: .vertical, action: action) }
     }
 }
 
@@ -36,12 +45,14 @@ public struct LeadingCornerRoom {
 
 /// An empty UIKit view over its SwiftUI view's frame that reads the corner-adapted safe area.
 private struct LeadingCornerRoomProbe: UIViewRepresentable {
+    let axis: Axis
     let action: (CGFloat) -> Void
 
     func makeUIView(context: Context) -> ProbeView {
         let view = ProbeView()
         view.isUserInteractionEnabled = false
         view.isAccessibilityElement = false
+        view.axis = axis
         view.action = action
         return view
     }
@@ -51,6 +62,7 @@ private struct LeadingCornerRoomProbe: UIViewRepresentable {
     }
 
     final class ProbeView: UIView {
+        var axis: Axis = .horizontal
         var action: ((CGFloat) -> Void)?
         private var reported: CGFloat?
 
@@ -71,8 +83,14 @@ private struct LeadingCornerRoomProbe: UIViewRepresentable {
 
         private func report() {
             guard window != nil else { return }
-            let plain = effectiveUserInterfaceLayoutDirection == .rightToLeft ? safeAreaInsets.right : safeAreaInsets.left
-            let room = max(0, directionalEdgeInsets(for: .safeArea(cornerAdaptation: .horizontal)).leading - plain)
+            let room: CGFloat
+            switch axis {
+            case .horizontal:
+                let plain = effectiveUserInterfaceLayoutDirection == .rightToLeft ? safeAreaInsets.right : safeAreaInsets.left
+                room = max(0, directionalEdgeInsets(for: .safeArea(cornerAdaptation: .horizontal)).leading - plain)
+            case .vertical:
+                room = max(0, directionalEdgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top - safeAreaInsets.top)
+            }
             guard room != reported else { return }
             reported = room
             action?(room)

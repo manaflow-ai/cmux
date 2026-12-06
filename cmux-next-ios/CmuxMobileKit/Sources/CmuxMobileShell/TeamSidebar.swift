@@ -28,6 +28,10 @@ struct TeamSidebar: View {
     @State private var cornerRoom: CGFloat = 0
     /// UIKit's room for that corner (`onLeadingCornerRoomChange`); nil until read.
     @State private var uikitCornerRoom: CGFloat?
+    /// UIKit's room above the drawer for the window's top corners (`onTopCornerRoomChange`): 16 pt
+    /// on iPhone Duo's inner display in landscape, where the window's top is 0 (its status bar is in
+    /// the side strip) and the header met the screen's edge; 0 under a status bar.
+    @State private var topCornerRoom: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -75,6 +79,7 @@ struct TeamSidebar: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background { Color.clear.onTopCornerRoomChange { topCornerRoom = $0 } }
         .background(theme.colors.bg.color.ignoresSafeArea())
         .alert("Create team", isPresented: $creatingTeam) {
             TextField("Team name", text: $newTeamName)
@@ -95,6 +100,15 @@ struct TeamSidebar: View {
             Button("Join") { shell.joinTeam(inviteLink: inviteLink); inviteLink = "" }
                 .keyboardShortcut(.defaultAction)
         }
+    }
+
+    /// Room above the header for a rounded screen corner over the drawer's top: UIKit's vertical
+    /// corner adaptation (`topCornerRoom`), where its horizontal one is a room the side margin
+    /// already clears. Where the corner needs more than the margin (iPad's window controls), the
+    /// title moves past it instead (`cornerRoom`), as before; never both.
+    private var headerTopRoom: CGFloat {
+        guard let room = uikitCornerRoom, room <= theme.metrics.sideMargin else { return 0 }
+        return topCornerRoom
     }
 
     /// "Teams" and the drawer's add menu. The title names what the drawer
@@ -124,7 +138,7 @@ struct TeamSidebar: View {
         }
         .padding(.leading, cornerRoom)
         .padding(.horizontal, theme.metrics.sideMargin)
-        .padding(.top, 0)
+        .padding(.top, headerTopRoom)
         .background {
             // Up to the window's top-leading corner: the corner's size is the window's, the
             // header's top is this reader's height less the 44 pt row.
