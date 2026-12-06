@@ -120,13 +120,13 @@ final class WindowManager {
     init(services: AppServices) {
         self.services = services
         WindowActivation.didOrder = { [weak self] window, inFront in self?.windowDidOrder(window, inFront: inFront) }
+        registry.holdOrder(while: { [weak services] in services?.quit.isQuitting == true || services?.updater.relaunchFollowsQuit == true }, screenOrder: { [weak self] in NSApp.orderedWindows.compactMap { w in self?.controllers.first { $0.window === w }?.state.id } }) // a quit or relaunch keeps the order the person left (#53144: each orderOut of a relaunch keys the window behind)
     }
 
     /// The registry's recency (the window order, saved as `WindowRecord.order`) follows each order and key change.
     func windowDidOrder(_ window: NSWindow, inFront: Bool) {
         if inFront { eventDidBringForward(window) }
-        guard !keepsOrder, let id = controllers.first(where: { $0.window === window })?.state.id else { return }
-        registry.apply { if inFront { $0.activate(id) } else { $0.moveToBack(id) }; return WindowRegistry.Changes() }
+        if !keepsOrder, let id = controllers.first(where: { $0.window === window })?.state.id, registry.ordered(id, inFront: inFront) { recordSaver.scheduleSave() } // the order on disk follows each change
     }
 
     /// The window actions without an explicit target act in: during an input event's dispatch the
@@ -157,8 +157,7 @@ final class WindowManager {
 
     func didActivate(_ controller: WindowController) {
         lastActive = controller
-        if keepsOrder { return }
-        registry.apply { $0.activate(controller.state.id); return WindowRegistry.Changes() }
+        if !keepsOrder, registry.ordered(controller.state.id, inFront: true) { recordSaver.scheduleSave() } // the order on disk follows each key change
     }
 
     /// Records invariant breaks found after a transition (a fault in debug
@@ -268,15 +267,15 @@ final class WindowManager {
                 return WindowRegistry.Changes()
             }
         }
-        reconcileMembership()
+        // Restored windows but the front one come back at their saved place, in any content arrival order.
+        restacking = Set(registry.value.openRecency.dropFirst())
+        // Only the front window is made now: the others follow its frame (cmux-window-rules `restore`); queued before the membership pass, whose sync would make each at once in front (the back ones reversed).
+        deferredWindows.queue(WindowRules().restoredLater(registry.value.recency.map { .init(id: $0, open: registry.value.window($0)?.isOpen == true, made: controller(for: $0) != nil) }, adopted: adopted?.state.id))
+        reconcileMembership(); restacking.formIntersection(registry.value.openRecency) // a window the pass closed never restacks when it opens again
         // No saved window open (the last one closed, then quit, or the open ones' workspaces ended meanwhile): a relaunch restores
         // only what was open at quit (#31514). Closed windows keep their workspaces; the launch window opens `firstWorkspace`, else what the launch rule says.
         let opensFresh = restoreClosed.windows.isEmpty && !registry.value.windows.isEmpty && !registry.value.windows.contains(where: \.isOpen)
         if opensFresh, let launch = launchWindowID { if let first = firstWorkspace { claimNew(workspaceID: first, window: launch) } else if FirstWorkspaceLanding().opensWithNoSavedWindowOpen(classicHome: services.home.dock.isClassic, homeEnsured: services.home.homeWorkspaceID != nil, homeListed: services.home.homeWorkspace != nil) == .newTab { Task { _ = await createWorkspace(into: launch, newTabPage: true) } } }
-        // Restored windows but the front one come back at their saved place, in any content arrival order.
-        restacking = Set(registry.value.openRecency.dropFirst())
-        // Only the front window is made now: the others follow its frame (cmux-window-rules `restore`).
-        deferredWindows.queue(WindowRules().restoredLater(registry.value.recency.map { .init(id: $0, open: registry.value.window($0)?.isOpen == true, made: controller(for: $0) != nil) }, adopted: adopted?.state.id))
         sync(previous: [:])
         // Registered now (it received workspaces): an ordinary window. If
         // it has none (the daemon failed to create one), it keeps showing
@@ -298,11 +297,13 @@ final class WindowManager {
         registry.isLaunching = false
         fullScreenRestoreReady = true
         enterRestoredFullScreens()
+        deferredWindows.start(make: { [weak self] id in self.flatMap { manager in manager.registry.value.window(id).flatMap { $0.isOpen && manager.controller(for: id) == nil ? manager.makeController(for: $0) : nil } } != nil },
+                              stopped: { [weak self] in self?.isTerminating ?? true }, done: { [weak self] in DebugTimings.markLaunch("deferred_windows_restored"); self?.active?.reservedContent.fill() })
         // Its New Tab page or Home; not after the person closed a window meanwhile: revealing it
         // opens a window again (the Home workspace shows before the restore finished).
         if restoreClosed.windows.isEmpty { FirstWorkspaceLaunch(manager: self).land(firstWorkspace, leftover: leftover) }
         // A relaunch lands where the person was, that workspace and tab or Home (cmux-window-rules `launch::landing`); a saved workspace the daemon lacks: Home.
-        if restoreClosed.windows.isEmpty, firstWorkspace == nil, !opensFresh, let front = registry.value.frontOpen(where: { _ in true }), let controller = controller(for: front),
+        if restoreClosed.windows.isEmpty, firstWorkspace == nil, !opensFresh, let front = registry.value.frontOpen(where: { _ in true }), let controller = liveController(for: front), // a deferred front window is made now
            let landing = document.windows.first(where: { $0.id == front }).flatMap({ WindowRules().launchLanding(front: $0, workspace: services.workspace(id:)) }) {
             if case let .workspace(id, pane, tab) = landing, controller.state.workspaceID != id || controller.content?.workspace.id != id {
                 if let pane, let tab { controller.state.selection.select(tab, in: pane) }; select(id, in: controller.state); controller.showWorkspace(requested: id)
@@ -328,8 +329,6 @@ final class WindowManager {
         }
         transitionRestore(.restored(recordsInstalled: true))
         recordSaver.scheduleSave()
-        deferredWindows.start(make: { [weak self] id in self.flatMap { manager in manager.registry.value.window(id).flatMap { $0.isOpen && manager.controller(for: id) == nil ? manager.makeController(for: $0) : nil } } != nil },
-                              stopped: { [weak self] in self?.isTerminating ?? true }, done: { [weak self] in DebugTimings.markLaunch("deferred_windows_restored"); self?.active?.reservedContent.fill() })
     }
 
     /// Window `id`'s controller, made now when it still waits for its turn (a show aimed at it never waits).
@@ -516,8 +515,8 @@ final class WindowManager {
     func prepareForTermination() async {
         loadObservation?.cancel()
         recordSaver.geometryTimer.cancel()
-        await recordSaver.launchImages.captureForQuit() // the last frames, before the record's last write
-        await recordSaver.flushSaves()
+        await recordSaver.flushSaves() // the records first, within the quit step's limit (#51866 put the pictures first)
+        await recordSaver.launchImages.captureForQuit() // the last frames, before the launch record's last write (QuitCoordinator)
         await closeIncognitoWindowsForTermination()
         await recordSaver.flushSaves()
         stopSavingForTermination()

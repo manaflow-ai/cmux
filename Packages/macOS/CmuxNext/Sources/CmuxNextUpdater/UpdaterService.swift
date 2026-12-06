@@ -53,9 +53,9 @@ public final class UpdaterService {
     }
     /// A newer build already installed in this app's bundle on disk (``checkInstalledBuild()``).
     public internal(set) var installedNewerBuild: InstalledBuild?
-    /// Relaunches into the installed build: quits (keeping every session) and opens the bundle again
-    /// (``InstalledBuildRelaunch``); tests replace it.
-    @ObservationIgnored var relaunchInstalledBuild: (() -> Void)? = { _ = InstalledBuildRelaunch.relaunch(bundle: Bundle.main.bundleURL) }
+    /// Starts the helper that opens this app's bundle again once this process exits (``InstalledBuildRelaunch``), or
+    /// nil when it could not start; ``relaunchKeepingSessions()`` then quits. One helper per app (a repeat gets it). Tests replace it.
+    @ObservationIgnored var relaunchInstalledBuild: (() -> Process?)? = InstalledBuildRelaunch.starter(bundle: Bundle.main.bundleURL)
     /// Reads the build in this app's bundle on disk (replaced by tests).
     @ObservationIgnored var readInstalledBuild: () -> InstalledBuild? = { InstalledBuildWatch.read(bundleURL: Bundle.main.bundleURL) }
     /// The R114 install gate over ``indicatorPhase``.
@@ -318,7 +318,7 @@ public final class UpdaterService {
                                                     _ declined: @escaping @MainActor () -> Void) -> Void)?
     /// The `open` options that bring the app back in its launch home (``RelaunchHome``); empty for
     /// a launch in the account's own home.
-    @ObservationIgnored public var launchHomeOptions: () -> [String] = { RelaunchHome.openArguments() }
+    @ObservationIgnored public var launchHomeOptions: () -> [String] = { RelaunchHome.homeArguments() }
     /// Reads the executable's live session and input state before Sparkle relaunches.
     @ObservationIgnored public var relaunchBlockers: () -> UpdateRelaunchBlockers = { .daemonUnavailable }
     /// Holds an automatic install while a modal, sheet, menu or composition is up (``UpdateRelaunchMoment``).

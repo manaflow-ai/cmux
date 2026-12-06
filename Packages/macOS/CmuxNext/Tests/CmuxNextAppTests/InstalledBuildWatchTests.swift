@@ -66,7 +66,7 @@ import Testing
     @Test func aNewerInstalledBuildOffersRestartToUpdateAndNeverRelaunchesByItself() {
         var relaunches = 0
         let updater = Self.updater(running: "100") { InstalledBuild(build: "101", shortVersion: "1.0.1") }
-        updater.relaunchInstalledBuild = { relaunches += 1 }
+        updater.relaunchInstalledBuild = { relaunches += 1; return nil }
         #expect(updater.restartableUpdate == nil)
         updater.checkInstalledBuild()
         #expect(updater.installedBuild?.build == "101")
@@ -83,7 +83,7 @@ import Testing
     @Test func aRepeatClickOnTheInstalledBuildRelaunchesAgainAndTheCardShowsIt() {
         var relaunches = 0
         let updater = Self.updater(running: "100") { InstalledBuild(build: "101", shortVersion: "1.0.1") }
-        updater.relaunchInstalledBuild = { relaunches += 1 }
+        updater.relaunchInstalledBuild = { relaunches += 1; return nil }
         updater.checkInstalledBuild()
         updater.installClicked()
         #expect(updater.readyCard?.buttonTitle == UpdaterStrings.installing, "the card shows nothing of the click")
@@ -94,7 +94,7 @@ import Testing
 
     @Test func theSameBuildOnDiskOffersNothing() {
         let updater = Self.updater(running: "100") { InstalledBuild(build: "100", shortVersion: "1.0.0") }
-        updater.relaunchInstalledBuild = {}
+        updater.relaunchInstalledBuild = { nil }
         updater.checkInstalledBuild()
         #expect(updater.installedBuild == nil)
         #expect(updater.restartableUpdate == nil)
@@ -104,7 +104,7 @@ import Testing
     @Test func theOfferGoesWhenTheDiskBuildIsTheRunningOneAgain() {
         var onDisk = InstalledBuild(build: "101", shortVersion: "1.0.1")
         let updater = Self.updater(running: "100") { onDisk }
-        updater.relaunchInstalledBuild = {}
+        updater.relaunchInstalledBuild = { nil }
         updater.checkInstalledBuild()
         #expect(updater.installedBuild != nil)
         onDisk = InstalledBuild(build: "100", shortVersion: "1.0.0")

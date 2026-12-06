@@ -27,6 +27,12 @@
 //!
 //! `CMUX_DEV_KEEP_HELPERS=1` in the app's environment keeps the old behaviour (the app does not
 //! start the reaper), for testing that terminals survive a quit.
+//!
+//! **A relaunch keeps the tree.** When the app reopens itself after this exit (Restart cmux UI, an
+//! update or rollback relaunch), it writes its pid to the `--relaunch-marker` file once the quit is
+//! decided. The reaper then ends nothing: the relaunched app adopts the daemons, terminals and agents
+//! and starts a reaper of its own. Its snapshot, taken the moment the app exits, could not see the
+//! relaunched app: the reopen starts only after that exit.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -57,6 +63,7 @@ struct Options {
     bundle: String,
     bundle_id: Option<String>,
     grace: Duration,
+    relaunch_marker: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -64,6 +71,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
     let mut bundle = None;
     let mut bundle_id = None;
     let mut grace = DEFAULT_GRACE;
+    let mut relaunch_marker = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let mut value = || rest.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -88,6 +96,13 @@ fn parse(args: &[String]) -> Result<Options, String> {
                     value()?.parse().map_err(|_| "--grace-ms takes milliseconds".to_owned())?;
                 grace = Duration::from_millis(ms);
             }
+            "--relaunch-marker" => {
+                let path = value()?.clone();
+                if !path.starts_with('/') {
+                    return Err(format!("--relaunch-marker takes an absolute path, not {path}"));
+                }
+                relaunch_marker = Some(path);
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -96,11 +111,11 @@ fn parse(args: &[String]) -> Result<Options, String> {
     if !bundle.starts_with('/') || !bundle.ends_with(".app") {
         return Err(format!("--bundle must be an absolute .app path, not {bundle}"));
     }
-    Ok(Options { app_pid, bundle, bundle_id, grace })
+    Ok(Options { app_pid, bundle, bundle_id, grace, relaunch_marker })
 }
 
-/// `__dev-reaper --bundle PATH [--bundle-id ID] [--app-pid PID] [--grace-ms MS]`: waits for PID to exit (no
-/// PID: at once), then ends the bundle's tree.
+/// `__dev-reaper --bundle PATH [--bundle-id ID] [--app-pid PID] [--grace-ms MS] [--relaunch-marker FILE]`: waits
+/// for PID to exit (no PID: at once), then ends the bundle's tree, unless FILE names PID (the app reopens itself).
 pub(crate) fn run(args: &[String]) -> i32 {
     let options = match parse(args) {
         Ok(options) => options,
@@ -117,12 +132,32 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
     if let Some(pid) = options.app_pid {
         wait_for_exit(pid);
+        if let Some(marker) = options.relaunch_marker.as_deref()
+            && relaunch_follows(marker, pid)
+        {
+            eprintln!(
+                "cmux-tui {MODE}: {} relaunches after pid {pid}; its helpers stay",
+                options.bundle
+            );
+            return 0;
+        }
     }
     let own = std::process::id() as i32;
     let build = Build::new(&options.bundle, options.bundle_id.as_deref());
     let ended = reap(&build, own, options.grace, &mut SystemTable);
     eprintln!("cmux-tui {MODE}: {} ended {} process(es)", options.bundle, ended.len());
     0
+}
+
+/// Whether the marker file names `pid`: that app wrote it once its quit was decided, because it reopens itself.
+/// The marker is taken (removed) either way, so a later exit of another app is judged on its own.
+fn relaunch_follows(marker: &str, pid: i32) -> bool {
+    let named =
+        std::fs::read_to_string(marker).ok().and_then(|text| text.trim().parse::<i32>().ok());
+    if named.is_some() {
+        let _ = std::fs::remove_file(marker);
+    }
+    named == Some(pid)
 }
 
 /// The process table and signals, so the policy is tested without real processes.
