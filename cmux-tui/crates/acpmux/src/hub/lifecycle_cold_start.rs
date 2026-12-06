@@ -41,8 +41,8 @@ impl Hub {
     }
 
     /// The person's agent start (`Session::person`) has no deadline: a loaded host may take
-    /// minutes, and Leo: "I TSHOULDN'T FUCKING MATTER IF MY COMPUTER IS LOADED" / "I SHOULD BE
-    /// ALWAYS ABLE TO SATRT NEW FUCKGN CHATS". It ends as the start does: answered, or failed
+    /// minutes, and Leo: "I tshouldn't matter if my computer is loaded" / "I should be
+    /// always able to satrt new chats". It ends as the start does: answered, or failed
     /// because its harness exited, its spawn failed or a stop ended it; or when its harness did
     /// no work at all for `START_HUNG` (`StartWatch`, no-hangs 2026-11-24: a harness waiting on
     /// input or a lock held the person's new chat "starting" forever, and Linux read no harness
@@ -125,10 +125,12 @@ impl Hub {
         self.ready_to_start(session, stops).await?;
         let meta = session.meta();
         // Its requests say interactive (the person's chat, a coordinator) or background
-        // (subrouter_priority.rs), so the gateways keep a share for the chats Leo talks to.
-        let for_person = super::host_level::made_for_a_person(
+        // (subrouter_priority.rs), so the gateways keep a share for the chats Leo talks to. A chat
+        // opened in the app for the person is theirs here too (`host_level.rs`).
+        let for_person = super::host_level::starts_as_persons(
             meta.created_by.as_ref(),
             session.person.load(std::sync::atomic::Ordering::SeqCst),
+            meta.opened_for_person,
         );
         // A lane started while a coordinator waits on it asks at the coordinator's class
         // (`wait_edges.rs`).
@@ -204,11 +206,12 @@ impl Hub {
                 .as_ref()
                 .and_then(|m| m.get("currentModeId"))
                 .and_then(Value::as_str)
-                // A Web start begins in Manual until the remote guard settles it.
+                // A Web start begins in Manual until the remote guard settles it; else the mode
+                // the profile starts a chat in (its own skip flag's Bypass permissions, else Auto).
                 .unwrap_or(if meta.remote_origin {
                     "default"
                 } else {
-                    crate::claude_stdio::OWN_MODE
+                    crate::claude_stdio::unchosen_mode(profile)
                 })
                 .to_owned();
             // A remote chain never runs in full access (remote_sandbox.rs),
@@ -427,7 +430,7 @@ impl Hub {
                     .as_ref()
                     .and_then(crate::agent_credentials::AgentCredential::key_provider)
                     .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
-                    && crate::recovery::start_sign_in(&mut e, &meta.harness)
+                    && Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await
                 {
                     self.record_probe_error(&meta.harness, e.message.clone()).await;
                 }
@@ -442,7 +445,7 @@ impl Hub {
         }) && let Err(e) = child.request(method::AUTHENTICATE, params).await
         {
             let mut e = Self::explain_start_failure(session, e).await;
-            if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+            if Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await {
                 self.record_probe_error(&meta.harness, e.message.clone()).await;
             }
             return Err(e);
@@ -605,6 +608,18 @@ impl Hub {
         let loaded = match existing {
             Some(sid) if supports_load => {
                 let hold = ReplayHold::start(session, &child);
+                // A store acpmux does not read as turns: a chat that shows nothing yet (an
+                // adopt), and one whose conversation a terminal had, show the turns they miss
+                // from this load's replay, which is held for the load's length
+                // (`load_history.rs`). Any other load's replay holds nothing new.
+                let store = crate::config::store_family(&meta.harness, profile);
+                let shows_replay = crate::adopt::has_store(&store)
+                    && !crate::adopt::reads_transcript(&store)
+                    && (session.terminal_ran.load(Ordering::SeqCst)
+                        || !self.shows_history(session));
+                if shows_replay {
+                    super::load_history::collect(session);
+                }
                 session.loading.store(true, Ordering::SeqCst);
                 let res = child
                     .request(
@@ -635,9 +650,15 @@ impl Hub {
                             "resumed",
                             self.wake_marked(session, json!({"level": "exact"})),
                         );
+                        if shows_replay {
+                            self.show_loaded(session);
+                            session.terminal_ran.store(false, Ordering::SeqCst);
+                        }
                         true
                     }
                     Err(e) => {
+                        // A load that failed shows nothing of what it replayed.
+                        drop(super::load_history::take(session));
                         tracing::warn!(session = %session.id, "session/load failed: {e}");
                         if let Some(e) = super::adoption::unavailable_resume(&e) {
                             self.note_load_failed(session, &e);
@@ -658,21 +679,11 @@ impl Hub {
         let loaded = forked_here || loaded;
         if !loaded {
             let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
-            let res = match child
-                .request(
-                    method::SESSION_NEW,
-                    self.acp_params(
-                        &session.id,
-                        &meta,
-                        profile,
-                        None,
-                        &child,
-                        &codex_answer,
-                        &init,
-                    ),
-                )
-                .await
-            {
+            let params =
+                self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
+            // The new session keeps cmux's rules, for a harness that takes them with it.
+            let rules = crate::context_inventory::sends_session_rules(&params);
+            let res = match child.request(method::SESSION_NEW, params).await {
                 Ok(v) => v,
                 Err(e) => {
                     // An agent with no sign-in answers with ACP's auth_required: typed, so the
@@ -687,7 +698,7 @@ impl Hub {
                         .is_some_and(|provider| {
                             crate::recovery::start_connection_key(&mut e, provider)
                         })
-                        && crate::recovery::start_sign_in(&mut e, &meta.harness)
+                        && Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await
                     {
                         self.record_probe_error(&meta.harness, e.message.clone()).await;
                     }
@@ -701,6 +712,7 @@ impl Hub {
                 .to_owned();
             {
                 let mut m = session.meta.lock().unwrap();
+                m.cmux_rules_session = rules.then(|| sid.clone());
                 m.set_agent_session_id(Some(sid), "non-claude");
             }
             self.absorb_session_response(session, &res);
@@ -726,16 +738,26 @@ impl Hub {
         // they do for an ordinary respawn or fork.
         // A transcript fork has no agent session yet, but its first agent still inherits
         // its parent's settings; the same applies to a fork of that fork.
-        if saved.agent_session_id.is_some()
+        let replays = saved.agent_session_id.is_some()
             || saved.fork_before.is_some()
             || saved.remote_origin
             || forked_here
             || (saved.parent_id.is_some()
                 && (saved.modes.is_some()
                     || saved.config_options.is_some()
-                    || saved.models.is_some()))
-        {
-            self.replay_config(session, &child, &saved, off).await;
+                    || saved.models.is_some()));
+        if replays && self.replay_config(session, &child, &saved, off).await {
+            // Its account had not loaded: every prompt would fail on a model it does offer. This
+            // agent ends, the chat keeps the modes and options it had (not this agent's reports
+            // of them), and the start is tried again (`start_retry.rs`).
+            {
+                let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+                m.modes = saved.modes.clone();
+                m.config_options = saved.config_options.clone();
+            }
+            self.save_meta(session);
+            self.stop_started_agent(session, false, "agent_unready", json!({})).await;
+            return Err(super::held_mode::agent_unready(&meta.harness));
         }
         self.cap_full_access(session, &child, profile, off).await?;
         self.set_status(session, NotWaiting::Ready);
@@ -761,45 +783,27 @@ impl Hub {
     /// Re-assert the saved mode, then model, then every config option on a
     /// respawned ACP session, in that order. The model is sent even when
     /// unchanged: its acknowledgement reconciles sibling options such as
-    /// Codex's reasoning effort. Failures are logged, never fatal.
+    /// Codex's reasoning effort. Failures are logged, never fatal; a refused mode is held for
+    /// the next start (`held_mode.rs`). True when the agent came up without its models
+    /// (`held_mode::started_without_models`).
     async fn replay_config(
         &self,
         session: &Arc<Session>,
         child: &Arc<ChildAgent>,
         saved: &SessionMeta,
         off: &super::full_access_bound::OffLatch,
-    ) {
-        let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return };
-        // A resumed chat saved in a full-access mode does not get it back while the setting is off.
-        if let Some(mode) = saved
-            .modes
-            .as_ref()
-            .and_then(|m| m.get("currentModeId"))
-            .and_then(Value::as_str)
-            .filter(|mode| !super::start_mode::is_full_access(mode) || off.allows_full_access())
-        {
-            let wire_standin = {
-                let meta = session.meta();
-                let family = crate::web_modes::family_of(&meta);
-                super::start_mode::standin_wire_mode(&family, &meta, mode).map(str::to_owned)
-            };
-            let _synthetic_guard = (wire_standin.is_some()
-                && mode == super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
-                .then(|| session.begin_synthetic_full_access());
-            let wire = wire_standin.as_deref().unwrap_or(mode);
-            if let Err(e) = child
-                .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))
-                .await
-            {
-                tracing::warn!(session = %session.id, "replay mode {mode}: {}", e.message);
+    ) -> bool {
+        let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return false };
+        // The chat's mode from before this start, or the one it holds since a start that did not
+        // take it (`held_mode.rs`). A resumed chat saved in a full-access mode does not get it
+        // back while the setting is off, nor keeps holding it.
+        let last = session.applied.lock().unwrap_or_else(|e| e.into_inner()).replay_mark.clone();
+        let replayed_mode = super::held_mode::mode_to_replay(saved, last.as_deref());
+        if let Some((mode, by_cmux)) = &replayed_mode {
+            if !super::start_mode::is_full_access(mode) || off.allows_full_access() {
+                self.replay_mode(session, child, &sid, mode, *by_cmux).await;
             } else {
-                let last =
-                    session.applied.lock().unwrap_or_else(|e| e.into_inner()).replay_mark.clone();
-                let mut writes = vec![ModeWrite::CurrentMode(json!(mode))];
-                if last.as_deref() == Some(mode) {
-                    writes.push(ModeWrite::MarkSetByCmux(mode.to_owned()));
-                }
-                self.write_mode_state(session, writes);
+                session.meta.lock().unwrap_or_else(|e| e.into_inner()).mode_held = None;
             }
         }
         let opts: Vec<(String, Value)> = saved
@@ -823,6 +827,7 @@ impl Hub {
             .and_then(|m| m.get("currentModelId"))
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let mut model_refused = false;
         if let Some(model) = legacy_model.as_deref() {
             match child
                 .request(method::SESSION_SET_MODEL, json!({"sessionId": sid, "modelId": model}))
@@ -840,12 +845,19 @@ impl Hub {
                     }
                 }
                 Err(e) => {
+                    model_refused = true;
                     tracing::warn!(session = %session.id, "replay model {model}: {}", e.message)
                 }
             }
         }
-        let ordered: Vec<(String, Value)> =
-            opts.iter().filter(|(k, _)| legacy_model.is_none() || k != "model").cloned().collect();
+        // The `mode` option is the mode replayed above: the agent's own report of it, which a
+        // start that did not take the mode left at its start mode, would undo that replay.
+        let ordered: Vec<(String, Value)> = opts
+            .iter()
+            .filter(|(k, _)| legacy_model.is_none() || k != "model")
+            .filter(|(k, _)| replayed_mode.is_none() || k != "mode")
+            .cloned()
+            .collect();
         for (id, value) in ordered {
             if value.is_null() {
                 continue;
@@ -877,5 +889,6 @@ impl Hub {
             }
         }
         self.append(session, "mux", "config", json!({"replayed": true}));
+        super::held_mode::started_without_models(saved, &session.meta(), model_refused)
     }
 }

@@ -276,6 +276,57 @@ pub fn scan_guarded(
     })
 }
 
+/// [`scan_guarded`] for only the linked worktrees `paths` names, all of
+/// `common_dir`: each read from its own files ([`entry_of`]), the rest of
+/// the repository's worktrees neither listed nor read, so cleaning up one
+/// folder costs the same with 10 linked worktrees or 1,300. Paths whose
+/// files say anything unusual come from one listing; a path that is no
+/// linked worktree is left out.
+pub fn scan_paths(
+    common_dir: &Path,
+    bases: &[String],
+    finished: Arc<FinishedMemo>,
+    guarded: &Guarded,
+    paths: &[PathBuf],
+) -> Result<Repo, String> {
+    let main_root = cmux_git::main_root(common_dir).map(Path::to_path_buf);
+    let anchor = main_root.clone().unwrap_or_else(|| common_dir.to_path_buf());
+    let overrides = cmux_git::filter_overrides(&anchor).map_err(|f| f.reason())?;
+    let mut bases = bases.to_vec();
+    if let Ok(out) = git::read(&anchor, &overrides, &["config", "--get-all", "worktreeCare.base"]) {
+        bases.extend(String::from_utf8_lossy(&out).lines().map(str::to_string));
+    }
+    let mut entries = Vec::new();
+    let mut unusual = Vec::new();
+    for path in paths.iter().filter(|path| !guarded(path)) {
+        match entry_of(common_dir, &overrides, path) {
+            Some(entry) => entries.push(entry),
+            None => unusual.push(path),
+        }
+    }
+    if !unusual.is_empty() {
+        let listing = git::read(&anchor, &overrides, &["worktree", "list", "--porcelain", "-z"])?;
+        entries.extend(parse_worktree_list(&listing).into_iter().skip(1).filter(|entry| {
+            !entry.bare
+                && !main_root.as_deref().is_some_and(|main| same_path(main, &entry.path))
+                && !guarded(&entry.path)
+                && unusual.iter().any(|path| same_path(path, &entry.path))
+        }));
+    }
+    let worktrees = entries
+        .into_iter()
+        .map(|entry| worktree(entry, common_dir, &overrides, &bases, &finished, true))
+        .collect();
+    Ok(Repo {
+        common_dir: common_dir.to_path_buf(),
+        main_root,
+        worktrees,
+        overrides,
+        bases,
+        finished,
+    })
+}
+
 /// One worktree of `repo` read again now, for a decision about to act.
 ///
 /// Its entry comes from its own files ([`entry_of`]), so the cost is the

@@ -17,6 +17,7 @@ import {
   type RailShow,
 } from "./threadMinimap/railShow";
 import { useSyncExternalStore } from "react";
+import { LABS_AUTO_CLOUD_KEY, setAutoCloudLab } from "./autoCloudLab";
 import type { SessionInfoPlacement } from "./session-info/sessionInfoModel";
 import {
   defaultDetailOf,
@@ -191,6 +192,8 @@ export const FEATURE_TIPS_KEY = "updates.showFeatureTips";
 /// AutoCloud (autoCloud.ts): hidden in cmux-next.json, off unless true. Sent with the chat's keys
 /// (Swift AgentPaneDisplaySetting.followedAppPaths). Not in ChatDisplay.
 export const AUTO_CLOUD_KEY = "cloud.autoCloud";
+/// The AutoCloud feature flag (autoCloudLab.ts, Labs, default off): off, AutoCloud is gated for launch and AUTO_CLOUD_KEY counts as off.
+export { LABS_AUTO_CLOUD_KEY };
 /// Settings > Cloud > Default Image: the environment a new Cloud chat starts from, "auto" (default) or
 /// an id (chatCloudEnvironment.ts). Sent with the chat's keys (Swift AgentPaneDisplaySetting.followedAppPaths).
 /// Not in ChatDisplay.
@@ -211,6 +214,11 @@ export const ENVIRONMENT_CARD_KEY = "agentPane.display.environmentCard";
 /// Settings > Agent Chat > Changes Pill, off by default: "1 file changed +2 -2" over the composer
 /// (session-info/EnvironmentCard.tsx ChangesPill); opens the diff beside the chat. Not in ChatDisplay.
 export const CHANGES_PILL_KEY = "agentPane.display.changesPill";
+/// Settings > Agent Chat > Floating Turn Preview, off by default and the person's alone (an agent can't
+/// set it): the floating Preview window of the chat's newest turn frame (liveFrames/FramesDock.tsx).
+/// Off, the chat draws no window and never asks acpmux for a frame (issue 73995: it opened by itself
+/// over the chat with a picture of the cmux window). Not in ChatDisplay.
+export const FRAMES_PREVIEW_KEY = "agentPane.display.framesPreview";
 /// Settings > Agent Chat > Model Logo in Composer (modelChipIcon.ts), on unless false; the model chip's
 /// right-click writes it. Agent page storage ends with the launch (AgentPaneView.sharedDataStore,
 /// off-the-record profile), so a pick kept only there was lost on restart (Leo, 2026-11-14: "if i picked
@@ -590,6 +598,7 @@ let threadMinimapArm: ThreadMinimapArm | null = null;
 let chatDetail: ChatDetail = "normal";
 let featureTipsOn = false;
 let autoCloudOn = false;
+let autoCloudLab = false;
 let defaultImage = "auto";
 let commandLabels = "null";
 let promptCoachOn = true;
@@ -598,6 +607,7 @@ const NO_HIDDEN_SECTIONS: readonly PickableSessionInfoSection[] = [];
 let sessionInfoHidden: readonly PickableSessionInfoSection[] = NO_HIDDEN_SECTIONS;
 let environmentCardOn = false;
 let changesPillOn = false;
+let framesPreviewOn = false;
 let modelPickerStyle: ModelPickerStyle = "list";
 let ownHarnessUpdatesOnly = false;
 let modelMenuSearchField: ModelMenuSearchField = "always";
@@ -741,7 +751,9 @@ function showChatDisplay(values: Values): void {
   const threadMinimap = resolveThreadMinimapArm(raw);
   const detail = defaultDetailOf(raw);
   const tips = raw[FEATURE_TIPS_KEY] === true;
-  const autoCloud = raw[AUTO_CLOUD_KEY] === true;
+  // Feature flag: AutoCloud is gated for launch; `cloud.autoCloud` counts only with `labs.autoCloud` on.
+  const lab = raw[LABS_AUTO_CLOUD_KEY] === true;
+  const autoCloud = lab && raw[AUTO_CLOUD_KEY] === true;
   const storedImage = raw[DEFAULT_IMAGE_KEY];
   // Only a Cloud environment id (`env_` or `denv_` plus 24 hex digits, cmux-tui start_chat_cli.rs valid_environment); any other value (e.g. a CLI typo) would fail every Cloud send, so it reads as Auto.
   const image = typeof storedImage === "string" && CLOUD_ENVIRONMENT_ID.test(storedImage) ? storedImage : "auto";
@@ -751,6 +763,7 @@ function showChatDisplay(values: Values): void {
   const sameHiddenSections = hiddenSections.join(",") === sessionInfoHidden.join(",");
   const environmentCard = raw[ENVIRONMENT_CARD_KEY] === true;
   const changesPill = raw[CHANGES_PILL_KEY] === true;
+  const framesPreview = raw[FRAMES_PREVIEW_KEY] === true;
   const pickerStyle: ModelPickerStyle = raw[MODEL_PICKER_STYLE_KEY] === "menu" ? "menu" : "list";
   const ownUpdates = raw[OWN_HARNESS_UPDATES_KEY] === true;
   const storedSearchField = raw[MODEL_MENU_SEARCH_FIELD_KEY];
@@ -794,11 +807,13 @@ function showChatDisplay(values: Values): void {
     detail === chatDetail &&
     tips === featureTipsOn &&
     autoCloud === autoCloudOn &&
+    lab === autoCloudLab &&
     image === defaultImage &&
     labels === commandLabels &&
     coach === promptCoachOn &&
     environmentCard === environmentCardOn &&
     changesPill === changesPillOn &&
+    framesPreview === framesPreviewOn &&
     pickerStyle === modelPickerStyle &&
     ownUpdates === ownHarnessUpdatesOnly &&
     menuSearchField === modelMenuSearchField &&
@@ -812,6 +827,7 @@ function showChatDisplay(values: Values): void {
   promptCoachOn = coach;
   environmentCardOn = environmentCard;
   changesPillOn = changesPill;
+  framesPreviewOn = framesPreview;
   modelPickerStyle = pickerStyle;
   ownHarnessUpdatesOnly = ownUpdates;
   modelMenuSearchField = menuSearchField;
@@ -831,6 +847,8 @@ function showChatDisplay(values: Values): void {
   chatDetail = detail;
   featureTipsOn = tips;
   autoCloudOn = autoCloud;
+  autoCloudLab = lab;
+  setAutoCloudLab(lab);
   defaultImage = image;
   if (same) {
     // The faces changed what the measure stacks name until they load.
@@ -977,6 +995,10 @@ const featureTipsSnapshot = () => featureTipsOn;
 const autoCloudSnapshot = () => autoCloudOn;
 /// Whether `cloud.autoCloud` is on in cmux-next.json (AUTO_CLOUD_KEY): the Where menu's Auto chevron and Cloud leg (autoCloud.ts) show only with it and the plan.
 export const useAutoCloudKey = (): boolean => useSyncExternalStore(subscribe, autoCloudSnapshot, autoCloudSnapshot);
+const autoCloudLabSnapshot = () => autoCloudLab;
+/// Whether the AutoCloud feature flag (LABS_AUTO_CLOUD_KEY, default off) is on: off, no Auto / AutoCloud place is offered anywhere.
+export const useAutoCloudLab = (): boolean =>
+  useSyncExternalStore(subscribe, autoCloudLabSnapshot, autoCloudLabSnapshot);
 /// Settings > Cloud > Default Image (DEFAULT_IMAGE_KEY): "auto" or the environment id a new Cloud chat starts from when it picks none (chatCloudEnvironment.ts).
 export const defaultCloudImage = (): string => defaultImage;
 export const useDefaultCloudImage = (): string => useSyncExternalStore(subscribe, defaultCloudImage, defaultCloudImage);
@@ -1000,6 +1022,10 @@ const changesPillSnapshot = () => changesPillOn;
 /// Whether the chat draws its changes pill over the composer (CHANGES_PILL_KEY).
 export const useChangesPillOn = (): boolean =>
   useSyncExternalStore(subscribe, changesPillSnapshot, changesPillSnapshot);
+const framesPreviewSnapshot = () => framesPreviewOn;
+/// Whether the chat may draw its floating turn Preview window (FRAMES_PREVIEW_KEY), off by default.
+export const useFramesPreviewOn = (): boolean =>
+  useSyncExternalStore(subscribe, framesPreviewSnapshot, framesPreviewSnapshot);
 const sendScrollsToTopSnapshot = () => sendScrollsToTopOn;
 /// Whether a sent prompt scrolls to the transcript's top (SEND_SCROLLS_TO_TOP_KEY).
 export const useSendScrollsToTop = (): boolean =>

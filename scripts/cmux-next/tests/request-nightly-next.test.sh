@@ -672,6 +672,18 @@ git_q -C "$src" checkout -q --detach "$ffi_repinned"
 RUN_ID=42 request --sha "$ffi_repinned" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$ffi_repinned" \
   || fail "the re-pinned commit must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+# An uncalled module in a crate the dispatcher mentions must not refuse promotion. Nightly runs
+# 47244232364 and 47252613940 (2026-12-03) failed stale-in-pin on every Swift-called op because the
+# dispatcher's crate closure attributed cmux-cloud-start-core's unused moves/ module to every op.
+git_q -C "$src" checkout -q ffi-pin
+ffi_put cmux-tui/crates/cmux-cloud-start-core/src/moves/target_ask.rs 'pub fn verdict() {}'
+git_q -C "$src" add -A; git_q -C "$src" commit -m "uncalled moves module, the pin still carries create_flow"
+ffi_uncalled=$(git -C "$src" rev-parse HEAD)
+publish "$ffi_uncalled"
+git_q -C "$src" checkout -q --detach "$ffi_uncalled"
+RUN_ID=45 request --sha "$ffi_uncalled" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$ffi_uncalled" \
+  || fail "a commit that changes an uncalled FFI module must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
 git_q -C "$src" checkout -q --detach "$head"
 
 # A tree published before its daemon tests ended (source.json daemonTests
