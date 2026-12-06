@@ -22,9 +22,9 @@ import UIKit
 /// and every byte after is parsed there.
 ///
 /// Both resizes wait for the terminal's lock, which Ghostty's renderer holds while it copies a
-/// frame (and the output queue while it parses). Here another thread holds it the same way
-/// throughout, so the order in which the two resizes take it is the lock's, not the order they
-/// were made in.
+/// frame and the output queue while it parses. Here another thread keeps it busy with a parse
+/// throughout, so the two resizes wait for it together and take it in the lock's order, not
+/// the order they were made in.
 @MainActor
 @Suite(.serialized) struct TerminalSurfaceSizeRaceTests {
     static let pageFrame = CGRect(x: 0, y: 0, width: 428, height: 880)
@@ -37,20 +37,24 @@ import UIKit
             terminal: ["background = #fdf6e3", "foreground = #586e75", "palette = 1=#dc322f", "palette = 8=#93a1a1"]),
     ]
 
-    /// Stands in for Ghostty's renderer copying frames: another thread that takes the terminal's
-    /// lock again and again (`ghostty_surface_screen_digest` reads the terminal under it).
+    /// Keeps the terminal's lock busy the way a parse does: another thread parses a run of
+    /// screens (each 64 KiB slice under the lock, as the output queue's batches and the renderer's
+    /// frame copies take it). The screens only repaint in place: nothing scrolls, sets a title or
+    /// rings, so the parse never waits for the main thread.
     final class LockHolder: @unchecked Sendable {
-        private let surface: ghostty_surface_t
-        private let lock = NSLock()
-        private var running = true
+        static let screens: Data = {
+            var screen = "\u{1B}[H"
+            for row in 0..<10 { screen += "\u{1B}[3\(row % 8)m" + String(repeating: "x", count: 30) + "\u{1B}[0m\r\n" }
+            return Data(String(repeating: screen, count: 2_000).utf8)
+        }()
         private let done = DispatchSemaphore(value: 0)
 
         init(_ surface: ghostty_surface_t) {
-            self.surface = surface
-            let thread = Thread { [self] in
-                var out = ghostty_surface_screen_digest_s()
-                while lock.withLock({ running }) {
-                    _ = ghostty_surface_screen_digest(self.surface, &out, nil, 0)
+            let surface = SurfaceRef(surface)
+            let thread = Thread { [done] in
+                Self.screens.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
+                    ghostty_surface_process_output(surface.surface, base, UInt(raw.count))
                 }
                 done.signal()
             }
@@ -58,10 +62,7 @@ import UIKit
             thread.start()
         }
 
-        func stop() {
-            lock.withLock { running = false }
-            done.wait()
-        }
+        func stop() { done.wait() }
     }
 
     /// Every byte fed before this was parsed, and every surface call queued before it ran.
@@ -145,29 +146,37 @@ import UIKit
             try #require(surface.surface != nil)
             return surface
         }
-        // How long a new surface's theme takes to apply (it runs before the drain's empty feed).
+        // How long a new surface's theme takes to apply (it runs before the drain's empty feed),
+        // and how long the other thread's parse holds the terminal.
+        func seconds(since start: UInt64) -> Double { Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9 }
         var spans: [Double] = []
+        var parses: [Double] = []
         for _ in 0..<5 {
             let surface = try make()
-            let start = DispatchTime.now().uptimeNanoseconds
+            var start = DispatchTime.now().uptimeNanoseconds
             await Self.drain(surface)
-            spans.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9)
+            spans.append(seconds(since: start))
+            start = DispatchTime.now().uptimeNanoseconds
+            LockHolder(try #require(surface.surface)).stop()
+            parses.append(seconds(since: start))
             surface.removeFromSuperview()
         }
         let span = min(max(spans.sorted()[2], 0.0005), 0.05)
+        let parse = min(max(parses.sorted()[2], 0.001), 0.1)
         var stuck: [String] = []
         var pictured: TerminalSurfaceView?
         let attempts = 240
         for attempt in 0..<attempts {
             let surface = try make()
             let holder = LockHolder(try #require(surface.surface))
-            // The layout pass that sizes the page, from at once to 1.5 times the theme's time.
-            let delay = span * 1.5 * Double(attempt % 30) / 29
+            // The layout pass that sizes the page, from at once to past the theme's time and the
+            // other thread's parse.
+            let delay = (span + parse) * Double(attempt % 30) / 29
             if delay > 0 { usleep(UInt32(delay * 1_000_000)) }
             surface.frame = Self.pageFrame
             surface.layoutIfNeeded()
-            await Self.drain(surface)
             holder.stop()
+            await Self.drain(surface)
             await Self.drain(surface)
             if let line = Self.stuck(surface, "#\(attempt) sized after \(Int(delay * 1_000_000)) us") {
                 stuck.append(line)
@@ -187,7 +196,7 @@ import UIKit
         await Self.drain(shown)
         await Self.picture(shown, "\(look)-\(pictured == nil ? "sized" : "stuck")-\(shown.terminalGrid.columns)x\(shown.terminalGrid.rows)")
         shown.removeFromSuperview()
-        #expect(stuck.isEmpty, "the terminal kept a grid it was not given in \(stuck.count) of \(attempts) pages (theme \(Int(span * 1_000_000)) us): \(stuck.prefix(5).joined(separator: "; "))")
+        #expect(stuck.isEmpty, "the terminal kept a grid it was not given in \(stuck.count) of \(attempts) pages (theme \(Int(span * 1_000_000)) us, parse \(Int(parse * 1_000_000)) us): \(stuck.prefix(5).joined(separator: "; "))")
     }
 
     /// An open terminal whose Mac changes theme while its page changes size: the terminal follows
@@ -211,8 +220,8 @@ import UIKit
             usleep(UInt32(attempt % 8) * 250)
             surface.frame.size.width = attempt.isMultiple(of: 2) ? 300 : 428
             surface.layoutIfNeeded()
-            await Self.drain(surface)
             holder.stop()
+            await Self.drain(surface)
             await Self.drain(surface)
             if let line = Self.stuck(surface, "#\(attempt)") { stuck.append(line) }
         }
