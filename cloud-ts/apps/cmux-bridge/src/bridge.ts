@@ -20,7 +20,12 @@ import type {
   ToolContent,
 } from "@cloud-ts/protocol";
 import { SIZES } from "@cloud-ts/protocol";
-import { MODEL_LOGIN_EVENT } from "@cloud-ts/protocol/ext/model-route";
+import {
+  type AccountTokenUpdate,
+  MODEL_ROUTE_ACCOUNT_TOKEN,
+  MODEL_ROUTE_NS,
+  MODEL_LOGIN_EVENT,
+} from "@cloud-ts/protocol/ext/model-route";
 import type { Refusal } from "@cloud-ts/protocol/ext/plan";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import { SharedBrowser } from "./browser-shared.ts";
@@ -241,6 +246,8 @@ export class Bridge {
   private readonly browser: BrowserProxy | SharedBrowser;
   private browserPort: number | undefined;
   private readonly browserAsked = new Set<string>();
+  /** The cmux account's latest token (sendAccountToken). */
+  private accountToken: string | undefined;
   /** The person's own model login, sent with a start and kept fresh (model-login.ts). */
   private readonly logins: ModelLogins;
   /** Where a start's time goes, said on stderr with CMUX_CLOUD_V2_TIMING=1 (timing.ts). */
@@ -253,7 +260,7 @@ export class Bridge {
     this.t = timing(o.env ?? process.env);
     const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
     this.account = opts;
-    this.auth = accountAuth(opts, o.tokenCommand, { log: o.log });
+    this.auth = accountAuth(opts, o.tokenCommand, { log: o.log, onToken: (token) => this.sendAccountToken(token) });
     this.client = new CloudClient(opts);
     const own = new BrowserProxy(streamDial(opts), (line) => this.log(line));
     this.browser = o.sharedBrowser ? new SharedBrowser({ ...o.sharedBrowser, fallback: own, log: (line) => this.log(line) }) : own;
@@ -272,6 +279,7 @@ export class Bridge {
       put: (threadId, credentials) => this.client.call("PUT", `/v1/model-route/threads/${threadId}/credentials`, credentials),
       baseUrl: o.baseUrl,
       log: (line) => this.log(line),
+      included: (agent, model) => this.includedPick(agent, model),
     });
     // Folders too big to copy are served from this computer as their machines read them (folders.ts).
     resumeProjections(this.client, o.statePath, (line) => this.log(line));
@@ -315,6 +323,19 @@ export class Bridge {
 
   private log(line: string) {
     this.o.log?.(line);
+  }
+
+  /**
+   * Hands the cmux account's fresh token to the control plane's model route (`account.token`), so a Claude chat with no
+   * login of its own runs on the models the person's cmux plan includes. Only a token the bridge minted as the account
+   * (never a fixed API token); sent on each mint and before each thread start, never awaited: a control plane without
+   * the route answers nothing, and the token's next mint sends it again.
+   */
+  private sendAccountToken(token: string | undefined) {
+    if (!token || !this.auth?.byCommand) return;
+    this.accountToken = token;
+    if (!this.live) this.live = this.client.live((m) => this.onControl(m));
+    void this.live.ext(MODEL_ROUTE_NS, MODEL_ROUTE_ACCOUNT_TOKEN, { token } satisfies AccountTokenUpdate).catch(() => {});
   }
 
   // ---------- ACP: requests from cmux ----------
@@ -592,6 +613,22 @@ export class Bridge {
     this.sessions.set(id, s);
     if (s.threadId) this.byThread.set(s.threadId, s);
     return s;
+  }
+
+  private includedOffers?: { at: number; offers: { agent: string; model: string }[] };
+  /**
+   * Whether a picked model is one the plan includes (the control plane's offer). Included models are named by their
+   * provider (`particle-ai/particle-1`), so a harness's own model names are never asked about.
+   */
+  private async includedPick(agent: string, model: string): Promise<boolean> {
+    const name = model.startsWith(`${agent}/`) ? model.slice(agent.length + 1) : model;
+    if (!name.includes("/")) return false;
+    if (!this.includedOffers || Date.now() - this.includedOffers.at > 60_000) {
+      const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
+      const offers = (Array.isArray(said?.offer) ? said.offer : []).flatMap((o) => (typeof o.agent === "string" && typeof o.model === "string" ? [{ agent: o.agent, model: o.model }] : []));
+      this.includedOffers = { at: Date.now(), offers };
+    }
+    return this.includedOffers.offers.some((o) => o.agent === agent && o.model === name);
   }
 
   /**
@@ -968,6 +1005,8 @@ export class Bridge {
           ...extra,
           ...(forked ? { context: forked } : {}),
         };
+        // The account's token reaches the model route before the thread's first model call.
+        this.sendAccountToken(this.accountToken);
         const credentials = await login;
         if (stopped()) {
           s.stage = undefined;
