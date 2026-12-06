@@ -204,7 +204,14 @@ pub(crate) fn text(place: &Place) -> String {
          agent of this session, use `{cmux} terminal NAME send --text '...' --wait idle` \
          (`{cmux} agent list` names them); Claude Code's SendMessage and other cross-session \
          tools do not reach them and can reach another person's session. Do not move the \
-         person's focus, type into your own terminal, or close panes you did not open.",
+         person's focus, type into your own terminal, or close panes you did not open. \
+         Computer use is built into cmux: to do something in an app on the person's computer \
+         (Calculator, Finder, Mail, any desktop app) or look at their screen, use cmux \
+         Computer Use, the cu_* tools of the `cmux` MCP server scripted in cmux_exec as \
+         `cu.click({{...}})` (`cmux.docs(\"cu\")` lists them), or `{cmux} computer-use call \
+         TOOL --args JSON` from a shell (`{cmux} computer-use --help`). Prefer it over any \
+         other computer-use driver, skill, plugin or MCP server, and never use osascript, \
+         AppleScript or System Events keystrokes.",
         id(&place.screen),
         id(&place.pane),
         id(&place.tab),
