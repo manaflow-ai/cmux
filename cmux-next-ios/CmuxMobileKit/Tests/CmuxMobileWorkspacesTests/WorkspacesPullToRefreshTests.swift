@@ -253,7 +253,14 @@ import UIKit
     /// One pull, one refresh: a refresh that ends while the finger still holds the list past the
     /// refresh distance starts no second refresh and shows no ticks; letting go and pulling again
     /// refreshes again.
-    @Test func onePullStartsOneRefresh() async throws {
+    ///
+    /// Each step waits for the wheel on the wall clock (`frames(until:)`, 3 s), so it runs only in a run of its own
+    /// (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor` suites of
+    /// CmuxMobileWorkspacesTests the wheel's hide had not finished when the 3 s ran out in two of five whole-kit runs
+    /// ("spinning.isHidden → false", its springs still running); alone it hides in well under a second (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "waits for the wheel on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func onePullStartsOneRefresh() async throws {
         let gate = Gate()
         let (window, list, refresh) = fingerList(refresh: { await gate.run() })
         list.fingerDown = true
