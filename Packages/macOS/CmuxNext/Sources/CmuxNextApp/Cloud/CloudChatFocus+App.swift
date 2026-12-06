@@ -15,8 +15,8 @@ import Foundation
 extension CloudFrontedChats {
     static func cloudChat(shownBy tab: TabModel?, byPerson: Bool = true, namesPlace: Bool = false, services: AppServices) -> AgentTabKey? {
         let shown = tab.map { tab -> CloudChatFocus.Shown in
-            let m = services.machines.daemon(forTab: tab).machineID, front = services.agentTabs.frontedChats.front(of: AgentTabKey(machine: m, key: tab.id))
-            return CloudChatFocus.Shown(machine: m, key: tab.id, fronts: front.map { ($0.machine, $0.key) }, cloudMachine: tabCloudMachine(tab, services: services), onCloud: services.machines.session(m) != nil, isChat: tab.agentSession != nil)
+            let m = services.machines.daemon(forTab: tab).machineID, tabs = services.agentTabs, front = tabs.frontedChats.front(of: AgentTabKey(machine: m, key: tab.id)), v2 = tabs.cloudTerminals.chat(surface: tab.surface, browserMachine: tab.kind == .browser ? services.remoteLocalhost.boundMachine(ofTab: tab.id) : nil) // v2: a Cloud v2 chat's machine terminal or browser
+            return CloudChatFocus.Shown(machine: m, key: tab.id, fronts: front.map { (machine: $0.machine, key: $0.key) } ?? v2, cloudMachine: tabCloudMachine(tab, services: services), onCloud: services.machines.session(m) != nil || tabs.views[tabs.tabKey(tab.id, machine: m)]?.offersCloudTools == true, isChat: tab.agentSession != nil)
         }
         return resolveTarget(CloudChatFocus.resolve(byPerson: byPerson, namesPlace: namesPlace, shown: shown))
     }
@@ -50,12 +50,12 @@ extension CloudFrontedChats {
         let byPerson = invocation.origin == .user, placed = namesPlace || (invocation.besideCaller && !(kind == .browser && invocation.besideTakesFocus))
         let controller = services.paneController(for: pane), page = named == nil ? controller?.stripModel.selectedID?.rawValue : nil
         guard let target = cloudChat(shownBy: named ?? shownTab(of: pane, services: services), byPerson: byPerson, namesPlace: placed, services: services) ?? cloudChat(showingPage: page, byPerson: byPerson, namesPlace: placed, services: services) else { return false }
-        return openOnCloud(kind, chat: target, in: controller, cwd: cwd, typing: typing, url: url, split: split, services: services)
+        return openOnCloud(kind, chat: target, in: controller, cwd: cwd, typing: typing, url: url, split: split, byPerson: invocation.isPersonsOwnRun, services: services)
     }
 
     /// Opens `kind` on `chat`'s Cloud machine; returns false when the caller should keep the pane's own local route.
-    static func openOnCloud(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, in source: PaneController? = nil, cwd: String? = nil, typing: String? = nil, url: URL? = nil, split: SplitDirection? = nil, onOpened: (@MainActor () -> Void)? = nil, services: AppServices) -> Bool {
-        if kind == .browser, !CloudChatFocus.routesBrowserScheme(url?.scheme) { return false }
+    static func openOnCloud(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, in source: PaneController? = nil, cwd: String? = nil, typing: String? = nil, url: URL? = nil, split: SplitDirection? = nil, byPerson: Bool = true, onOpened: (@MainActor () -> Void)? = nil, services: AppServices) -> Bool {
+        if kind == .browser, !CloudChatFocus.routesBrowserScheme(url?.scheme) { return false }; if kind == .terminal || kind == .browser, let v2 = services.agentTabs.views[services.agentTabs.tabKey(chat.key, machine: chat.machine)]?.openCloudTool(browser: kind == .browser, url: url, byPerson: byPerson) { if v2 { onOpened?() }; return v2 } // a Cloud v2 chat: its page opens the machine's, as its header does
         let folder = cwd ?? (chat.key.isEmpty ? nil : services.agentTabs.terminalFolder(of: chat.key, machine: chat.machine, on: services.machines.session(chat.machine)?.daemon))
         if let override = services.agentTabs.frontedChats.openToolOverride { let ok = override(kind == .browser, chat, folder, typing) ?? false; if ok { onOpened?() }; return ok }
         if !chat.key.isEmpty { return openTool(kind, chat: chat, cwd: folder, typing: typing, url: url, splitDown: split == .down, onOpened: onOpened, services: services) ?? false }
