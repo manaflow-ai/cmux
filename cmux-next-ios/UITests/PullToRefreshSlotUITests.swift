@@ -5,7 +5,8 @@ import XCTest
 /// pull to refresh spinner overlays over the first list row a bit towards the end in both chiefs and
 /// workspaces lists."
 ///
-/// Each test pulls Home's Chiefs list or the Workspaces list all the way while the list rig's read takes
+/// Each test pulls the Workspaces list all the way (Home's Chiefs list went with Home, 2026-12-06: the
+/// Chief tab is the main Chief's conversation) while the list rig's read takes
 /// `fetch` seconds (6 by default), then checks what Mail does:
 /// - while the wheel turns, the rows rest a 60 pt slot lower than before the pull, under the wheel;
 /// - frame by frame (the app's DEBUG ledger, read from the drawn layers), the wheel never drew over the
@@ -19,16 +20,6 @@ final class PullToRefreshSlotUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    // MARK: Home's Chiefs list
-
-    @MainActor func testHomeLight() { home(mode: "light") }
-    @MainActor func testHomeDark() { home(mode: "dark") }
-    /// Aziz's Home: one Chief row.
-    @MainActor func testHomeOneRowLight() { home(mode: "light", rows: 1) }
-    @MainActor func testHomeOneRowDark() { home(mode: "dark", rows: 1) }
-    /// The Mac's link down (kept rows under "Can't reach"): the pull reconnects, the toast it had stays.
-    @MainActor func testHomeLinkDownDark() { home(mode: "dark", demo: "retry-home-offline") }
-
     // MARK: Workspaces
 
     @MainActor func testWorkspacesLight() { workspaces(mode: "light") }
@@ -41,24 +32,6 @@ final class PullToRefreshSlotUITests: XCTestCase {
     @MainActor func testWorkspacesInstantReadLight() { workspaces(mode: "light", fetch: 0) }
 
     // MARK: The screens
-
-    @MainActor
-    private func home(mode: String, rows: Int? = nil, demo: String = "home-pull-refresh", fetch: Double = 6) {
-        let app = XCUIApplication()
-        app.launchArguments += ["-cmuxMobile.settings.appearance", mode]
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        if let rows { app.launchEnvironment["CMUX_MOBILE_HOME_PULL_ROWS"] = "\(rows)" }
-        prepare(app, fetch: fetch)
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-demo", demo]
-        app.launch()
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 5) { app.buttons.element(boundBy: 0).tap() }
-        defer { app.terminate() }
-        let row = app.buttons[rows == nil ? "home.row.stress-4" : "home.row.stress-0"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 30), "Home's rows\n\(app.debugDescription)")
-        let name = "home\(rows.map { "-\($0)row" } ?? "")\(demo == "home-pull-refresh" ? "" : "-linkdown")-\(mode)"
-        pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.33, dy: 0.25))
-    }
 
     @MainActor
     private func workspaces(mode: String, demo: String? = nil, largeType: Bool = false, fetch: Double = 6) {

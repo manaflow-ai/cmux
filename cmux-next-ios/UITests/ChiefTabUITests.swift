@@ -1,0 +1,261 @@
+import XCTest
+
+/// The Chief tab (Aziz, 2026-12-06: "home tab on iOS will turn into Chief and it will simply be a
+/// single conversation of the main chief"). The first tab is Chief, never Home; its root is the main
+/// Chief's conversation with the tab bar under it; a message typed there sends; what stands between
+/// the person and Chief (the link to the Mac, no Mac on the team, Chief not started there) is the
+/// screen's top toast, with the conversation still there; and the header's "…" menu opens New
+/// Message. Mock data; each state is attached as a screenshot.
+final class ChiefTabUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    // MARK: The tab
+
+    /// The first tab button says "Chief", and no tab says "Home".
+    @MainActor
+    func testFirstTabIsChiefAndHomeIsGone() {
+        let app = launch()
+        defer { app.terminate() }
+        let bar = app.tabBars.firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 30), "the tab bar\n\(app.debugDescription)")
+        let first = bar.buttons.element(boundBy: 0)
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "the first tab button\n\(app.debugDescription)")
+        XCTAssertEqual(first.label, "Chief", "the first tab is Chief")
+        XCTAssertTrue(bar.buttons["Chief"].isSelected, "a launch with no tab named shows the Chief tab")
+        XCTAssertFalse(bar.buttons["Home"].exists, "no Home tab")
+        attach(app, "chief-tab-bar")
+    }
+
+    /// A launch with no tab named lands in the main Chief's conversation: its message box and the
+    /// root's Teams button (nothing is pushed over it), with the tab bar.
+    @MainActor
+    func testLaunchWithNoTabLandsInTheConversation() {
+        let app = launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.textViews["conversation.composer.text"].firstMatch.waitForExistence(timeout: 30),
+                      "the main Chief's message box\n\(app.debugDescription)")
+        XCTAssertTrue(app.descendants(matching: .any)["chief.teams"].firstMatch.waitForExistence(timeout: 10),
+                      "the Chief tab's root (its Teams button)\n\(app.debugDescription)")
+        XCTAssertTrue(app.tabBars.firstMatch.exists, "the root keeps the tab bar")
+        pause(1)
+        attach(app, "chief-launch-no-tab")
+        assertMessageBoxClearsTheTabBar(app)
+    }
+
+    /// A message typed on the root sends: it shows in the transcript, and the mock Chief answers below it.
+    @MainActor
+    func testTypeAndSendOnTheRoot() {
+        let app = launch(["-cmux-mobile-tab", "chief"])
+        defer { app.terminate() }
+        let field = app.textViews["conversation.composer.text"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "the message box\n\(app.debugDescription)")
+        // A message is judged by itself, never by a count of cells (only the rows on screen are cells).
+        let messages = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "conversation.message."))
+        _ = messages.firstMatch.waitForExistence(timeout: 10)
+        let draft = "Chief tab check: hello"
+        field.tap()
+        field.typeText(draft)
+        attach(app, "chief-root-draft")
+        let send = app.buttons["conversation.composer.send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "the Send button\n\(app.debugDescription)")
+        XCTAssertTrue(send.isEnabled, "Send is enabled with a draft")
+        send.tap()
+        // Consent was given at launch; if a build still asks, agree, so the send goes through.
+        let agree = app.alerts.buttons["Agree and Send"].firstMatch
+        if agree.waitForExistence(timeout: 2) { agree.tap() }
+        let mine = messages.matching(NSPredicate(format: "label CONTAINS %@", draft)).firstMatch
+        XCTAssertTrue(mine.waitForExistence(timeout: 10), "the sent message shows\n\(app.debugDescription)")
+        attach(app, "chief-root-sent")
+        XCTAssertTrue(app.descendants(matching: .any)["chief.teams"].firstMatch.exists,
+                      "the send stays on the root: nothing is pushed over it")
+        // The mock Chief reads, types, then replies within a few seconds: a message from Chief below the one sent.
+        let fromChief = messages.matching(NSPredicate(format: "label BEGINSWITH %@", "Chief"))
+        let replied = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard mine.exists else { return false }
+            let sentBottom = mine.frame.maxY
+            return fromChief.allElementsBoundByIndex.contains { $0.exists && $0.frame.minY >= sentBottom - 1 }
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [replied], timeout: 20), .completed, "Chief's reply shows after the send\n\(app.debugDescription)")
+        attach(app, "chief-root-reply")
+    }
+
+    /// The root in light and in dark.
+    @MainActor
+    func testRootLightAndDark() {
+        for look in ["light", "dark"] {
+            let app = launch(["-cmux-mobile-tab", "chief"], look: look)
+            XCTAssertTrue(app.textViews["conversation.composer.text"].firstMatch.waitForExistence(timeout: 30),
+                          "\(look): the root\n\(app.debugDescription)")
+            pause(2)
+            attach(app, "chief-root-\(look)")
+            app.terminate()
+        }
+    }
+
+    // MARK: The top toast
+
+    /// The focused Mac offline: the app's connection toast ("Offline · Retry") at the top, and the
+    /// conversation and its message box stay under it.
+    @MainActor
+    func testMacOfflineShowsTheToastAndKeepsTheComposer() {
+        let app = launch(["-cmux-mobile-tab", "chief", "-cmux-mobile-banner-demo", "mac-offline"])
+        defer { app.terminate() }
+        let retry = app.buttons["connection.retry"].firstMatch
+        let words = app.staticTexts.matching(NSPredicate(format: "label == %@", "Offline")).firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 30), "the toast's Retry\n\(app.debugDescription)")
+        XCTAssertTrue(words.waitForExistence(timeout: 5), "the toast says Offline\n\(app.debugDescription)")
+        XCTAssertLessThan(words.frame.midY, app.frame.height / 3, "the toast is at the top (\(words.frame))")
+        let field = app.textViews["conversation.composer.text"].firstMatch
+        XCTAssertTrue(field.exists, "the message box stays under the toast\n\(app.debugDescription)")
+        XCTAssertTrue(app.descendants(matching: .any)["chief.teams"].firstMatch.exists, "the root stays")
+        pause(1)
+        attach(app, "chief-mac-offline")
+    }
+
+    /// No Mac on the team: the toast says to connect one, and its Set Up goes to Workspaces (Connect your Mac).
+    @MainActor
+    func testNoMacShowsConnectAndSetUpGoesToWorkspaces() {
+        let app = launch(["-cmux-mobile-demo", "chief-no-mac"])
+        defer { app.terminate() }
+        let notice = app.descendants(matching: .any)["chief.noMac"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 30), "the no-Mac toast\n\(app.debugDescription)")
+        XCTAssertTrue(app.textViews["conversation.composer.text"].firstMatch.exists, "the conversation stays under it")
+        pause(1)
+        attach(app, "chief-no-mac")
+        let setUp = app.buttons["chief.noMac.setUp"].firstMatch
+        XCTAssertTrue(setUp.waitForExistence(timeout: 5), "the toast's Set Up\n\(app.debugDescription)")
+        setUp.tap()
+        let workspaces = app.tabBars.buttons["Workspaces"]
+        let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: workspaces)
+        wait(for: [selected], timeout: 10)
+        pause(1)
+        attach(app, "chief-no-mac-set-up-workspaces")
+    }
+
+    /// A linked Mac whose Chief did not start: the toast says why (with Try Again), the conversation stays.
+    @MainActor
+    func testChiefUnavailableShowsTheToast() {
+        let app = launch(["-cmux-mobile-demo", "chief-unavailable"])
+        defer { app.terminate() }
+        let notice = app.descendants(matching: .any)["chief.unavailable"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 30), "the Chief-unavailable toast\n\(app.debugDescription)")
+        XCTAssertTrue(app.textViews["conversation.composer.text"].firstMatch.exists, "the conversation stays under it")
+        pause(1)
+        attach(app, "chief-unavailable")
+        // Chief has not answered, so the store has no conversation yet: the header still names
+        // Chief, and the Teams circle has no empty count beside its glyph.
+        let name = app.buttons["conversation.header.name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5), "the header's name\n\(app.debugDescription)")
+        XCTAssertEqual(name.label, "Chief", "the header names Chief before Chief answers")
+        let teams = app.buttons["chief.teams"].firstMatch
+        let more = app.buttons["conversation.header.trailing"].firstMatch
+        XCTAssertTrue(teams.exists && more.exists, "the header's two circles\n\(app.debugDescription)")
+        // The plain circle puts its glyph's button 2 pt in from the circle, at the same margin as the "…" circle.
+        XCTAssertEqual(teams.frame.minX - 2, app.frame.width - more.frame.maxX, accuracy: 0.75,
+                       "the Teams circle is the plain one (\(teams.frame), \(more.frame))")
+        assertMessageBoxClearsTheTabBar(app)
+    }
+
+    /// A Chief nobody has written to yet: the conversation's start and the message box, the header
+    /// naming Chief, and no keyboard raised by itself over the tab bar (the app opens on this screen).
+    @MainActor
+    func testEmptyChiefOpensWithoutTheKeyboard() {
+        let app = launch(["-cmux-mobile-demo", "chief-empty"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.textViews["conversation.composer.text"].firstMatch.waitForExistence(timeout: 30),
+                      "the empty Chief's message box\n\(app.debugDescription)")
+        pause(3)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard nobody asked for\n\(app.debugDescription)")
+        XCTAssertTrue(app.tabBars.firstMatch.buttons["Workspaces"].isHittable, "the tab bar stays usable")
+        XCTAssertEqual(app.buttons["conversation.header.name"].firstMatch.label, "Chief", "the header names Chief")
+        attach(app, "chief-empty")
+        assertMessageBoxClearsTheTabBar(app)
+    }
+
+    // MARK: The "…" menu
+
+    /// The header's "…" menu: its New Message item opens New Message.
+    @MainActor
+    func testMenuNewMessageOpensNewMessage() {
+        let app = launch(["-cmux-mobile-tab", "chief"])
+        defer { app.terminate() }
+        let more = app.buttons["conversation.header.trailing"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 30), "the header's … button\n\(app.debugDescription)")
+        more.tap()
+        let item = app.buttons["New Message"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "the menu's New Message\n\(app.debugDescription)")
+        attach(app, "chief-menu")
+        item.tap()
+        XCTAssertTrue(app.textFields["conversation.compose.to"].waitForExistence(timeout: 10), "New Message's To field\n\(app.debugDescription)")
+        pause(1)
+        attach(app, "chief-new-message")
+    }
+
+    // MARK: Helpers
+
+    /// The root's message box rests above the floating tab bar, not under its glass.
+    @MainActor
+    private func assertMessageBoxClearsTheTabBar(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let plus = app.buttons["conversation.composer.plus"].firstMatch
+        let bar = app.tabBars.firstMatch
+        XCTAssertTrue(plus.exists && bar.exists, "the message box and the tab bar\n\(app.debugDescription)", file: file, line: line)
+        // The bar's own frame holds its glass; its buttons sit inside it.
+        let buttonsTop = bar.buttons.allElementsBoundByIndex.filter(\.exists).map(\.frame.minY).min() ?? bar.frame.minY
+        let tabTop = bar.frame.height > 20 ? min(bar.frame.minY, buttonsTop) : buttonsTop
+        XCTAssertLessThanOrEqual(plus.frame.maxY, tabTop - 4,
+                                 "the message box (\(plus.frame)) rests above the tab bar (\(bar.frame), buttons from \(buttonsTop))", file: file, line: line)
+    }
+
+    @MainActor
+    private func launch(_ arguments: [String] = [], look: String = "light") -> XCUIApplication {
+        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        // Chief's AI sharing was agreed to before, so a send goes out at once.
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                                "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.settings.appearance", look, "-cmuxMobile.chief.aiSharingConsent", "YES"]
+        app.launchArguments += arguments
+        app.launch()
+        app.passFirstRunSetup()
+        return app
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "settle")], timeout: seconds)
+    }
+
+    @MainActor
+    private func attach(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
+extension XCUIApplication {
+    /// New Message on the Chief tab: the conversation header's "…" menu, its "New Message" item.
+    /// True once New Message's To field shows.
+    @MainActor @discardableResult
+    func openNewMessageFromChief(timeout: TimeInterval = 30) -> Bool {
+        let more = buttons["conversation.header.trailing"].firstMatch
+        guard more.waitForExistence(timeout: timeout) else { return false }
+        more.tap()
+        let item = buttons["New Message"].firstMatch
+        guard item.waitForExistence(timeout: 5) else { return false }
+        item.tap()
+        return textFields["conversation.compose.to"].waitForExistence(timeout: 10)
+    }
+
+    /// The element on top when the Chief root's own copy stays under a sheet (New Message is a
+    /// page sheet over the root, whose message box keeps the same identifiers): the last in tree order.
+    @MainActor
+    func onTop(_ query: XCUIElementQuery) -> XCUIElement {
+        let count = query.count
+        return count > 1 ? query.element(boundBy: count - 1) : query.firstMatch
+    }
+}

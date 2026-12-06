@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import CmuxConversationCore
 import UIKit
 
 /// Presentation hooks for a host that uses the conversation outside Messages.
@@ -25,6 +26,11 @@ public struct ConversationHeaderPresentation {
     /// the root of its screen (nothing to go back to) puts its own button there, as a tab root's
     /// leading bar button. `onBack` still runs on a tap. Nil keeps Messages' back chevron.
     public var leading: Leading?
+    /// Who the header shows until the store names the conversation (``ConversationStore/info`` is
+    /// nil until the backend says who is in it, and stays nil while it is unreachable): a host that
+    /// knows who it talks to sets it, so the header never shows a blank avatar and no name. The
+    /// store's own info replaces it. Nil leaves the header empty until then.
+    public var placeholder: ConversationInfo?
 
     /// A leading button other than Back (``leading``).
     public struct Leading: Sendable, Equatable {
@@ -45,7 +51,8 @@ public struct ConversationHeaderPresentation {
         actionAccessibilityLabel: String? = nil,
         avatarAccessibilityLabel: String? = nil,
         avatarAccessibilityHint: String? = nil,
-        leading: Leading? = nil
+        leading: Leading? = nil,
+        placeholder: ConversationInfo? = nil
     ) {
         self.scrollEdge = scrollEdge
         self.transcriptTopSpacing = transcriptTopSpacing
@@ -53,6 +60,7 @@ public struct ConversationHeaderPresentation {
         self.avatarAccessibilityLabel = avatarAccessibilityLabel
         self.avatarAccessibilityHint = avatarAccessibilityHint
         self.leading = leading
+        self.placeholder = placeholder
     }
 }
 #endif

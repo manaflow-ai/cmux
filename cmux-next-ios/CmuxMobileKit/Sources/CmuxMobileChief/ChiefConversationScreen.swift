@@ -57,10 +57,6 @@ public struct ChiefConversationScreen: View {
 
     public init(session: ChiefSession = .shared, compose: ChiefComposer? = nil, focusesComposer: Bool = false,
                 options: ConversationPresentationOptions = .chief, root: ChiefRootChrome? = nil) {
-        var options = options
-        // Nothing to go back to: the leading circle opens the team drawer, as every tab root's does.
-        if root != nil { options.header.leading = ChiefRootChrome.teamsButton }
-        self.options = options
         self.root = root
         #if DEBUG
         if DeveloperOptions.mockContentEnabled, CommandLine.arguments.contains("-cmux-mobile-chief-stale-demo") {
@@ -73,6 +69,17 @@ public struct ChiefConversationScreen: View {
         #endif
         self.compose = compose
         self.focusesComposer = focusesComposer
+        var options = options
+        if root != nil {
+            // Nothing to go back to: the leading circle opens the team drawer, as every tab root's does.
+            options.header.leading = ChiefRootChrome.teamsButton
+            // The root is the first screen the app shows: before its Mac answers (Chief not started,
+            // the link down, a first launch with nothing kept) its header still says Chief.
+            options.header.placeholder = self.session.identity.info(id: self.session.conversationID ?? "")
+            // The app opens on it: an empty Chief does not raise the keyboard over the tab bar by itself.
+            options.focusesComposerWhenEmpty = false
+        }
+        self.options = options
     }
 
     #if DEBUG
@@ -100,7 +107,7 @@ public struct ChiefConversationScreen: View {
             // composer, as a workspace page's toast sits under its top bar.
             .overlay(alignment: .top) {
                 if let root {
-                    ChiefRootToast(notice: root.notice)
+                    ChiefRootToast(notice: root.notice, link: link)
                         .padding(.top, link.toastTop)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .ignoresSafeArea(edges: .top)
@@ -127,6 +134,11 @@ public struct ChiefConversationScreen: View {
     @ObservationIgnored var focusedComposer = false
     /// The top toast's top edge in the screen: 4 pt under the header, or under Chief's bar while one shows.
     var toastTop: CGFloat = 0
+    /// The root's top toast shows: it says why Chief is not answering, so the header's
+    /// "Connecting…" line stays off (one thing said once).
+    @ObservationIgnored var toastShows = false {
+        didSet { container?.conversation.connectionStatusHidden = toastShows }
+    }
 }
 
 /// What the Chief tab's root conversation has that a pushed one has not (``ChiefHome``): its
@@ -159,9 +171,12 @@ public struct ChiefRootChrome {
 /// redraws only it.
 struct ChiefRootToast: View {
     let notice: @MainActor () -> PageNotice?
+    let link: ChiefScreenLink
 
     var body: some View {
-        ConnectionToast(notice())
+        let current = notice()
+        ConnectionToast(current)
+            .onChange(of: current != nil, initial: true) { _, shows in link.toastShows = shows }
     }
 }
 
@@ -219,6 +234,7 @@ struct ChiefConversationController: UIViewControllerRepresentable {
         container.root = root
         container.screenLink = link
         link.container = container
+        conversation.connectionStatusHidden = root != nil && link.toastShows
         configure(conversation)
         #if DEBUG
         ChiefDemoHook.shared.controller = conversation
@@ -758,12 +774,41 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        clearTabBar()
         if view.window != nil, !isCovered { enableEdgePop() }
         layoutQuestionBar()
         placeRootToast()
         anchorLiveBubble()
         // The keyboard moved the field: the list follows it.
         if !slashSuggestions.isHidden { updateSlashSuggestions() }
+    }
+
+    /// The safe area's extra room over the tab bar on the tab's root: with the 4 pt the message box
+    /// keeps over the safe area's bottom, it rests 8 pt above the bar.
+    static let tabBarGap: CGFloat = 4
+
+    /// The Chief tab's root sits over the floating tab bar, which leaves the root's bottom safe
+    /// area a few points short of its glass: the message box touched it, partly under it. The
+    /// missing height and a gap (``tabBarGap``) go into the bottom safe area, so the message box
+    /// rests above the bar and the transcript still scrolls under it. The keyboard is unchanged:
+    /// it covers the bar, and the message box rides the keyboard's top. A pushed Chief (no tab
+    /// bar) gets nothing.
+    private func clearTabBar() {
+        guard root != nil else { return }
+        var inset: CGFloat = 0
+        if let tabs = tabBarController, !tabs.isTabBarHidden, tabs.tabBar.window != nil, !tabs.tabBar.isHidden {
+            let barTop = tabs.tabBar.convert(tabs.tabBar.bounds, to: view).minY
+            let base = view.safeAreaInsets.bottom - additionalSafeAreaInsets.bottom
+            inset = Self.tabBarInset(viewHeight: view.bounds.height, barTop: barTop, safeBottom: base)
+        }
+        if abs(additionalSafeAreaInsets.bottom - inset) > 0.5 { additionalSafeAreaInsets.bottom = inset }
+    }
+
+    /// The extra bottom safe area that puts the message box ``tabBarGap`` above a tab bar whose
+    /// top is `barTop` (in a view `viewHeight` tall whose own bottom safe area is `safeBottom`).
+    static func tabBarInset(viewHeight: CGFloat, barTop: CGFloat, safeBottom: CGFloat) -> CGFloat {
+        guard barTop < viewHeight else { return 0 }
+        return max(0, (viewHeight - barTop) + tabBarGap - safeBottom)
     }
 
     /// The back swipe from the left edge, as in Messages. On iOS 26 and later

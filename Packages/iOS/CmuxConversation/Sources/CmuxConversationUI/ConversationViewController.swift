@@ -15,6 +15,10 @@ public struct ConversationPresentationOptions {
     public var trailingSymbol: String
     /// Host customization; the default retains the Messages presentation.
     public var header: ConversationHeaderPresentation
+    /// A conversation with no messages yet opens with the keyboard up, as a new message does in
+    /// Messages. False for one that is a tab's root (Chief's): the app opens on it, and a keyboard
+    /// nobody asked for would cover the tab bar.
+    public var focusesComposerWhenEmpty: Bool
 
     public init(
         placeholder: String? = nil,
@@ -22,7 +26,8 @@ public struct ConversationPresentationOptions {
         serviceSubtitle: String? = nil,
         unreadCount: Int = 0,
         trailingSymbol: String = "video",
-        header: ConversationHeaderPresentation = .init()
+        header: ConversationHeaderPresentation = .init(),
+        focusesComposerWhenEmpty: Bool = true
     ) {
         self.placeholder = placeholder
         self.serviceTitle = serviceTitle
@@ -30,6 +35,7 @@ public struct ConversationPresentationOptions {
         self.unreadCount = unreadCount
         self.trailingSymbol = trailingSymbol
         self.header = header
+        self.focusesComposerWhenEmpty = focusesComposerWhenEmpty
     }
 }
 
@@ -51,6 +57,15 @@ public final class ConversationViewController: UIViewController {
         didSet {
             guard oldValue != headerAccessoryRoom, isViewLoaded else { return }
             view.setNeedsLayout()
+        }
+    }
+    /// The host says why the conversation is not connected somewhere else (Chief's root shows a
+    /// toast for the link to the Mac, no Mac, or Chief not started there): the header's
+    /// "Connecting…" line stays off while it does, so the screen says one thing.
+    public var connectionStatusHidden = false {
+        didSet {
+            guard oldValue != connectionStatusHidden, isViewLoaded else { return }
+            updateConnectionStatus()
         }
     }
     /// The header's bottom edge in this controller's view, below its
@@ -476,6 +491,7 @@ public final class ConversationViewController: UIViewController {
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        configureHeaderPlaceholder()
         if hidesNavigationBar { navigationController?.setNavigationBarHidden(true, animated: animated) }
         // In front: the theme takes this conversation's text size.
         ConversationThemeOwners.appeared(self)
@@ -871,10 +887,8 @@ public final class ConversationViewController: UIViewController {
         detailsController?.storeDidChange(change)
         switch change {
         case .connection:
-            header.setConnectionStatus(store.connection == .connected ? nil : String(localized: "conversation.header.connecting", defaultValue: "Connecting…", bundle: .module))
-            // A host's pinned row sits under that line: it moves with it.
-            parent?.view.setNeedsLayout()
-            if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: headerUnreadCount) }
+            updateConnectionStatus()
+            if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: headerUnreadCount) } else { configureHeaderPlaceholder() }
             return
         case .readState:
             updateCatchUp()
@@ -1143,6 +1157,24 @@ public final class ConversationViewController: UIViewController {
     private var isHeldPageLandingScheduled = false
     private var rebuildSerial = 0
 
+    /// The header's "Connecting…" line while the store is not connected, unless the host says why
+    /// itself (``connectionStatusHidden``).
+    func updateConnectionStatus() {
+        let connecting = store.connection != .connected && !connectionStatusHidden
+        header.setConnectionStatus(connecting ? String(localized: "conversation.header.connecting", defaultValue: "Connecting…", bundle: .module) : nil)
+        // A host's pinned row sits under that line: it moves with it.
+        parent?.view.setNeedsLayout()
+    }
+
+    /// Until the store names the conversation, the host's placeholder
+    /// (``ConversationHeaderPresentation/placeholder``): its name and avatar instead of a blank
+    /// header. The store's info replaces it the first time rows apply with it.
+    func configureHeaderPlaceholder() {
+        guard store.info == nil, let placeholder = options.header.placeholder else { return }
+        let me = store.meID ?? placeholder.participants.first(where: \.isMe)?.id
+        header.configure(info: placeholder, meID: me, unreadCount: headerUnreadCount)
+    }
+
     private var hasConfiguredHeader = false
     private var configuredHeaderTitle: String?
     private var didFocusEmptyConversation = false
@@ -1150,7 +1182,7 @@ public final class ConversationViewController: UIViewController {
     /// A conversation with no messages yet opens with the keyboard up, as a
     /// new message does in Messages.
     func focusComposerIfEmpty() {
-        guard !didFocusEmptyConversation, store.hasLoadedNewest, store.older == .exhausted,
+        guard options.focusesComposerWhenEmpty, !didFocusEmptyConversation, store.hasLoadedNewest, store.older == .exhausted,
               store.messages.isEmpty, view.window != nil else { return }
         didFocusEmptyConversation = true
         composer.textView.becomeFirstResponder()

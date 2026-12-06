@@ -39,7 +39,7 @@ final class ComposerScrollIndicatorUITests: XCTestCase {
         var device: XCUIDevice.Appearance { self == .dark ? .dark : .light }
     }
 
-    /// The agent chat pushed from Home (`ChatTranscriptController`, owned stack, navigation bar).
+    /// The agent chat pushed over the Chief tab (`ChatTranscriptController`, owned stack, navigation bar).
     @MainActor
     func testAgentChatThumbRunsFromBarToComposer() {
         for look in Look.allCases {
