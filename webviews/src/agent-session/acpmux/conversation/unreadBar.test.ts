@@ -35,7 +35,7 @@ const MARK = "chat:41";
 afterEach(() => {
   resetUnreadForTest();
   setHostUnreadBar(undefined);
-  globalThis.cmuxExperiments = undefined;
+  delete globalThis.cmuxExperiments;
 });
 
 let n = 0;
