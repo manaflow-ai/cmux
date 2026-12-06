@@ -1,0 +1,53 @@
+{
+  "fill": "system-light",
+  "groups": [
+    {
+      "name": "DEV",
+      "layers": [
+        {
+          "image-name": "label-dev.svg",
+          "name": "Label",
+          "glass": false
+        },
+        {
+          "image-name": "band-dev.svg",
+          "name": "Band",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "specular": false
+    },
+    {
+      "name": "Glyph",
+      "layers": [
+        {
+          "image-name": "chevron.svg",
+          "name": "Chevron",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "specular": true
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
