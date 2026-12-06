@@ -1,0 +1,135 @@
+// Files Home stage: search bar aligned to the right-sidebar root header, quick actions, and Recents.
+import { memo, type RefObject } from "react";
+import { FileIcon } from "../../file-icons";
+import { FileOutlineIcon, FilePlusIcon, FolderIcon, SearchIcon } from "./FilesIcons";
+import { parentPath, type SearchHit } from "./store";
+
+export function SearchHitRow({
+  hit,
+  active,
+  onPick,
+}: {
+  hit: SearchHit;
+  active: boolean;
+  onPick(hit: SearchHit): void;
+}) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={active}
+      className={`fv-home-row${active ? " is-active" : ""}`}
+      onClick={() => onPick(hit)}
+    >
+      <span className="fv-tree-ico">
+        {hit.kind === "directory" ? <FolderIcon open={false} /> : <FileIcon path={hit.name} />}
+      </span>
+      <span className="fv-home-row-label">{hit.name}</span>
+      {hit.folder ? <span className="fv-home-row-dir">{hit.folder}</span> : null}
+    </button>
+  );
+}
+
+export const FilesHome = memo(function FilesHome({
+  searchInputRef,
+  searchQuery,
+  searchIndex,
+  searchHits,
+  sidebarOpen,
+  recents,
+  onSearchFocus,
+  onSearchChange,
+  onSearchKeyDown,
+  onPickHit,
+  onBrowseFiles,
+  onNewFile,
+  onOpenRecent,
+}: {
+  searchInputRef: RefObject<HTMLInputElement | null>;
+  searchQuery: string;
+  searchIndex: number;
+  searchHits: readonly SearchHit[];
+  sidebarOpen: boolean;
+  recents: readonly string[];
+  onSearchFocus(): void;
+  onSearchChange(value: string): void;
+  onSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void;
+  onPickHit(hit: SearchHit): void;
+  onBrowseFiles(): void;
+  onNewFile(): void;
+  onOpenRecent(path: string): void;
+}) {
+  const trimmed = searchQuery.trim();
+
+  return (
+    <div className="fv-home">
+      <div className="fv-home-inner">
+        <label className="fv-search-box">
+          <span className="fv-search-ico">
+            <SearchIcon size={14} />
+          </span>
+          <input
+            ref={searchInputRef}
+            type="text"
+            className="fv-search-input"
+            placeholder="Files, Folders..."
+            value={searchQuery}
+            onFocus={onSearchFocus}
+            onChange={(event) => onSearchChange(event.target.value)}
+            onKeyDown={onSearchKeyDown}
+          />
+        </label>
+
+        {trimmed ? (
+          <div className="fv-search-results" role="listbox" aria-label="Matching files and folders">
+            {searchHits.length === 0 ? (
+              <div className="fv-search-empty">No matching files or folders</div>
+            ) : (
+              searchHits.map((hit, idx) => (
+                <SearchHitRow key={hit.path} hit={hit} active={idx === searchIndex} onPick={onPickHit} />
+              ))
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="fv-home-actions">
+              {!sidebarOpen ? (
+                <button type="button" className="fv-home-row" onClick={onBrowseFiles}>
+                  <span className="fv-home-ico">
+                    <FileOutlineIcon />
+                  </span>
+                  <span className="fv-home-row-label">Browse Files</span>
+                </button>
+              ) : null}
+              <button type="button" className="fv-home-row" onClick={onNewFile}>
+                <span className="fv-home-ico">
+                  <FilePlusIcon size={16} />
+                </span>
+                <span className="fv-home-row-label">New File</span>
+              </button>
+            </div>
+
+            {recents.length > 0 ? (
+              <div className="fv-home-recents">
+                <div className="fv-home-section">Recents</div>
+                {recents.map((path) => {
+                  const name = path.slice(path.lastIndexOf("/") + 1);
+                  const dir = parentPath(path);
+                  return (
+                    <button key={path} type="button" className="fv-home-row" onClick={() => onOpenRecent(path)}>
+                      <span className="fv-tree-ico">
+                        <FileIcon path={name} />
+                      </span>
+                      <span className="fv-home-row-label">{name}</span>
+                      {dir ? <span className="fv-home-row-dir">{dir}</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+    </div>
+  );
+});

@@ -983,6 +983,9 @@ pub struct Brain {
     /// The turn (its key) whose running work the steer deadline asked to
     /// move to the background, once a turn (`steer.rs`).
     backgrounded: Option<String>,
+    /// The turn (its key) whose unread steer waits for its running tool
+    /// call to end (`steer.rs`; logged once a turn).
+    waiting_tool: Option<String>,
     /// The turn (its key) whose running work did move to the background
     /// (`steer.rs`): its session must outlive the turn (`background.rs`).
     moved: Option<String>,
@@ -1350,6 +1353,7 @@ impl Brain {
             steer_left: None,
             withdrawing: None,
             backgrounded: None,
+            waiting_tool: None,
             moved: None,
             draining: Vec::new(),
             steer_seq: 0,

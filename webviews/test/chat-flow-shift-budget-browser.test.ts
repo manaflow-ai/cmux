@@ -13,8 +13,8 @@
 //               idle chat afterwards;
 //   typing      a reply streams while the person types the next prompt: the draft wraps past
 //               several lines, takes Shift-Return lines, then is cleared, and the composer grows and
-//               shrinks from a bottom that stays put (Leo, 2026-11-28: "especially the fucking
-//               typing-related speed ones, and especially the fucking correctness of the fucking
+//               shrinks from a bottom that stays put (Leo, 2026-11-28: "especially the
+//               typing-related speed ones, and especially the correctness of the
 //               layout shifts");
 //   reload      the page reloads onto the same chat: from its first frame nothing drawn moves, and
 //               the composer and the newest row come back where they were.

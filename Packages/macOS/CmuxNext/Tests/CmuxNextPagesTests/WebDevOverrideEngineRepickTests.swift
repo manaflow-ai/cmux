@@ -150,6 +150,8 @@ struct WebDevOverrideEngineRepickTests {
 
         await WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(), watcher: WebDevOverrideWatcher())?.value
 
+        // The swap starts now and finishes on its own task (PageGracefulReload's swapReload, #50535).
+        for _ in 0..<200 where page.reloads == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(view.chromiumPage === page)
         #expect(page.reloads == 1, "Chromium serves the loop: the page reloads in place")
     }
@@ -198,6 +200,8 @@ struct WebDevOverrideEngineRepickTests {
         await WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(),
                                                 watcher: WebDevOverrideWatcher(), background: true, deferred: deferred)?.value
 
+        // The swap starts now and finishes on its own task (PageGracefulReload's swapReload, #50535).
+        for _ in 0..<200 where page.reloads == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(page.reloads == 1)
         #expect(deferred.count == 0)
     }
@@ -218,6 +222,8 @@ struct WebDevOverrideEngineRepickTests {
         await WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(),
                                                 watcher: WebDevOverrideWatcher(), deferred: deferred)?.value
 
+        // The swap starts now and finishes on its own task (PageGracefulReload's swapReload, #50535).
+        for _ in 0..<200 where page.reloads == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(page.reloads == 1)
         #expect(deferred.count == 0)
     }
