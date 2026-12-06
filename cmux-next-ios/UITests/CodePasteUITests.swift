@@ -105,6 +105,7 @@ final class CodePasteUITests: XCTestCase {
         try assertNoPastePrompt(app)
         // A full code verifies at once: the mock refuses FWT88N, so the boxes clear.
         XCTAssertTrue(waitForValue(field, "", timeout: 20), "the pasted code was verified (refused by the mock and cleared)")
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays up for the next try\n\(app.debugDescription)")
         shoot(app, "email-\(name)-04-verified-refused")
     }
 

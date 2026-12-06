@@ -22,13 +22,12 @@ struct CodeField: UIViewRepresentable {
     let contentType: UITextContentType?
 
     func makeUIView(context: Context) -> CodeFieldView {
-        let view = CodeFieldView(characters: characters, length: length)
-        view.field.textContentType = contentType
-        return view
+        CodeFieldView(characters: characters, length: length)
     }
 
     func updateUIView(_ view: CodeFieldView, context: Context) {
         let text = $text, isFocused = $isFocused
+        view.configure(characters: characters, length: length, contentType: contentType)
         view.onChange = { code in text.wrappedValue = code }
         view.onFocus = { focused in if isFocused.wrappedValue != focused { isFocused.wrappedValue = focused } }
         view.isEnabled = context.environment.isEnabled
@@ -42,8 +41,8 @@ struct CodeField: UIViewRepresentable {
 @MainActor
 final class CodeFieldView: UIView {
     let field = CodeTextField()
-    let characters: CodeEntryCharacters
-    let length: Int
+    private(set) var characters: CodeEntryCharacters
+    private(set) var length: Int
     /// The normalized code the field holds and the boxes show.
     private(set) var code = ""
     /// Called with the new code after a key, an autofill or a paste.
@@ -77,6 +76,17 @@ final class CodeFieldView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    /// What the boxes take, from SwiftUI on each update: a caller that changes
+    /// the layout or the characters gets the new length and keyboard.
+    func configure(characters: CodeEntryCharacters, length: Int, contentType: UITextContentType?) {
+        if field.textContentType != contentType { field.textContentType = contentType }
+        guard characters != self.characters || length != self.length else { return }
+        self.characters = characters
+        self.length = length
+        field.keyboardType = characters.keyboard
+        if field.isFirstResponder { field.reloadInputViews() }
+    }
+
     /// Every touch inside is this view's: the field under it draws nothing and
     /// keeps its caret at the end.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -96,9 +106,10 @@ final class CodeFieldView: UIView {
     }
 
     /// Shows `code` (normalized, from the binding) in the field, caret at the end.
+    /// Text an input method is still composing stays until it commits.
     func show(_ code: String) {
         self.code = code
-        if field.text != code { field.text = code }
+        if field.markedTextRange == nil, field.text != code { field.text = code }
     }
 
     /// A paste: a whole pasted code replaces the boxes, a part goes after them.
@@ -127,7 +138,10 @@ final class CodeFieldView: UIView {
         menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
     }
 
+    /// A key. While an input method composes (marked text) the field is left
+    /// alone; its commit sends one more edit.
     @objc private func edited() {
+        guard field.markedTextRange == nil else { return }
         change(to: characters.normalized(field.text ?? "", length: length))
     }
 
@@ -157,11 +171,15 @@ extension CodeFieldView: @MainActor UITextFieldDelegate {
 
     /// A key goes in as typed. Text that arrives at once (the keyboard's
     /// `.oneTimeCode` suggestion from Mail or Messages, dictation) goes in as a
-    /// paste, so a whole code replaces the characters typed before it.
+    /// paste over what it replaces: a whole code replaces the characters typed
+    /// before it, and dictation revising its own words replaces them.
     func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
         guard isEnabled else { return false }
         guard string.count > 1, textField.markedTextRange == nil else { return true }
-        insertPasted(string)
+        let text = (textField.text ?? "") as NSString
+        let replaced = NSIntersectionRange(range, NSRange(location: 0, length: text.length))
+        let kept = characters.normalized(text.replacingCharacters(in: replaced, with: ""), length: length)
+        change(to: characters.pasted(string, into: kept, length: length))
         return false
     }
 

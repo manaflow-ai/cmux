@@ -47,6 +47,11 @@ import Testing
         // code is the word written like one.
         ("Your code is FWT88N. If you didn't ask for it, you can safely ignore this email.", "", "FWT88N"),
         ("Your sign-in code\n\nFWTXQN\n\nIt expires in 10 minutes. Please ignore it otherwise.", "", "FWTXQN"),
+        // A time fits six boxes too ("1030PM"); the code in capitals wins.
+        ("Your code is FWT88N, valid until 10:30pm.", "", "FWT88N"),
+        // A copied link has no word that fits: the boxes stay as they were,
+        // never filled with "HTTPSC" and verified.
+        ("https://cmux.com/auth/sign-in?code=fwt88n&state=1", "FW", "FW"),
     ])
     func pastesFillTheBoxes(text: String, current: String, expected: String) {
         #expect(pasted(text, into: current) == expected)

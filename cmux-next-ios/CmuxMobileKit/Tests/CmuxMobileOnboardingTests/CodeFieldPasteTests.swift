@@ -99,6 +99,30 @@ import UIKit
         #expect(heard == ["FWT88N"])
     }
 
+    /// Dictation revises its own words in place: the revision replaces the range
+    /// it names, not more characters after it (it made FWFWT8 before).
+    @Test func dictationRevisesInPlace() throws {
+        let view = try field(pasting: nil)
+        view.show("FW")
+        #expect(!view.textField(view.field, shouldChangeCharactersIn: NSRange(location: 0, length: 2), replacementString: "FWT8"))
+        #expect(view.code == "FWT8")
+        // A range past the text (it changed under the keyboard) is clamped.
+        #expect(!view.textField(view.field, shouldChangeCharactersIn: NSRange(location: 2, length: 9), replacementString: "88N"))
+        #expect(view.code == "FW88N")
+    }
+
+    /// A caller that changes the layout gets the new length and keyboard.
+    @Test func layoutChangesReachTheField() throws {
+        let view = try field(pasting: "ABCD-EFGH")
+        view.configure(characters: .digits, length: 4, contentType: nil)
+        #expect(view.field.keyboardType == .numberPad)
+        view.configure(characters: .alphanumeric, length: 8, contentType: .oneTimeCode)
+        #expect(view.field.keyboardType == .asciiCapable)
+        #expect(view.field.textContentType == .oneTimeCode)
+        view.field.paste(nil)
+        #expect(view.code == "ABCDEFGH")
+    }
+
     /// A hold shows the menu only when Paste would paste.
     @Test func noMenuWithNothingToPaste() throws {
         #expect(try !field(pasting: nil).canPaste)
