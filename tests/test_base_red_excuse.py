@@ -20131,9 +20131,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "intro-walk-check.yml",
             # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
             # (#57443) and the pause-policy A/B on staging (#54833).
-            "ios-launch-tti-hosted.yml", "pause-ab.yml",
-            # The acpmux turn bench on a staging Cloud VM (#47017): times a PR head's turns, nothing gates on it.
-            "agent-turn-cloud.yml"),
+            "ios-launch-tti-hosted.yml", "pause-ab.yml"),
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
             "classic-frozen-guard.yml", "labels-sync.yml",
             "merge-freeze.yml", "pr-body-checks.yml", "cmux-next-pr-autofix-closed-cancel.yml", "cmux-next-pr-autofix.yml",
@@ -20157,9 +20155,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
-            "cmux-next-size-budget.yml",
-            # Changed test files (#75390): runs each test file the pull request changes; a red is that test's own.
-            "changed-tests.yml"),
+            "cmux-next-size-budget.yml"),
     }
 
     @classmethod
