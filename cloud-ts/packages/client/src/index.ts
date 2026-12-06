@@ -30,7 +30,8 @@ export type ClientOpts = {
  * upgrade: `?token=`, `?team=` and `?space=` (the hosted backend reads exactly these).
  */
 export function liveUrl(o: Pick<ClientOpts, "baseUrl" | "token" | "team" | "space">, path = "/v1/live"): URL {
-  const u = new URL(path, o.baseUrl.replace(/^http/, "ws"));
+  // Appended, never resolved: the base may be an origin with a path before `/v1` (the hosted backend's mount).
+  const u = new URL(`${o.baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}${path}`);
   if (o.token) u.searchParams.set("token", o.token);
   if (o.team) u.searchParams.set("team", o.team);
   if (o.space) u.searchParams.set("space", o.space);

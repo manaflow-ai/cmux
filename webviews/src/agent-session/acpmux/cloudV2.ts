@@ -41,7 +41,7 @@ export function cloudV2Model(harness: string | undefined, family: string | undef
 
 /// What the start needs from the pane: its harness switch and client (App.tsx wires it).
 export type CloudV2Port = {
-  /// Cloud v2 is on (`cloudV2On` of the catalog drawn now).
+  /// Whether this build has Cloud (`cloudV2On` of the catalog drawn now).
   on(): boolean;
   /// The harness family of a catalog entry (`claude-sr` is `claude`), if known.
   family(harness: string): string | undefined;
@@ -61,16 +61,16 @@ export type CloudV2Port = {
 
 type StartCloud = (start: CloudStart, key?: string) => Promise<CloudStartAnswer> | undefined;
 
-/// `startCloud` with Cloud v2 in front: on, the start opens a chat on the bridge harness and sends the prompt there;
-/// off, `start` runs exactly as before. One v2 start at a time, as `oneCloudStart` keeps for the host's.
+/// The pane's Cloud start: it opens a chat on the bridge harness and sends the prompt there. One start at a time.
+/// A build whose acpmux lists no bridge has no Cloud: the start ends `cloud_start_failed`.
 ///
-/// The answer keeps `cloud.startChat`'s contract, so the page's card, prompt hand-back and Retry work unchanged:
-/// ok once the chat is open and the prompt sent (the card then waits for the chat's first row,
-/// cloudStartOpened.ts), else `cloud_start_failed` with the reason.
-export function cloudV2Start(start: StartCloud, port: CloudV2Port): StartCloud {
+/// The answer is what the page's card, prompt hand-back and Retry read (cloudRun.ts `CloudStartAnswer`): ok once
+/// the chat is open and the prompt sent (the card then waits for the chat's first row, cloudStartOpened.ts), else
+/// `cloud_start_failed` with the reason.
+export function cloudV2Start(port: CloudV2Port): StartCloud {
   let waiting = false;
-  return (request, key) => {
-    if (!port.on()) return start(request, key);
+  return (request) => {
+    if (!port.on()) return Promise.resolve({ ok: false, code: "cloud_start_failed" });
     if (waiting) return undefined;
     waiting = true;
     return runCloudV2(request, port).finally(() => {

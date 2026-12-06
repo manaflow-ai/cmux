@@ -84,6 +84,8 @@ UPLOAD_BYTES = (150 << 20) + 12_345
 # setupComplete with them, before the auto-login. Every later launch then sat on setup's intro page, and the
 # live-terminal, live-screens, live-attach, open-live and size-yield legs never reached a terminal or a chat
 # (2026-12-04, phone-pairing.log "setup plan: [intro, ...]" on every launch, base ebc7aaf2 and 985dd1e1).
+# Settings > Devices is in the shell too: the pairing launches without it left every held pair's phone on the
+# intro (cmux13s-mac-mini, cmux28 pair 1, 2026-12-05), and host.sh passes it to a pair's phone as well.
 SETUP_DONE = ["-cmuxMobile.setupComplete", "YES"]
 UPLOAD_NAME = "cmux-upload-probe.bin"
 # The link holds up to 64 MiB of a channel's bytes before its sender waits (cmux-mobile-link
@@ -530,6 +532,38 @@ def hold_pair(a, app, sock, tag, mac_bundle, mac_id, phone_id, note):
             pass
 
 
+def simulator_listed(simctl, udid):
+    """False only when `simctl list devices -j` answered and the set has no device `udid`; True when it is listed
+    or the list could not be read (an unknown answer is never "gone")."""
+    listed = subprocess.run(simctl + ["list", "devices", "-j"], capture_output=True, text=True)
+    if listed.returncode != 0:
+        return True
+    try:
+        devices = json.loads(listed.stdout).get("devices") or {}
+    except ValueError:
+        return True
+    return any(isinstance(d, dict) and d.get("udid") == udid for runtime in devices.values() for d in runtime or [])
+
+
+def app_data_container(simctl, udid, bundle_id, tries=10, every=1.0, sleep=time.sleep):
+    """The app's data container right after `simctl install` returned. There, get_app_container once exited 149
+    (no such app on the device) with the install done, and the run died on a CalledProcessError before pairing
+    (cmux28, 2026-12-05, run 20261205T205828Z-60887). Up to `tries` asks, `every` s apart, asking again only on a
+    non-zero exit. A simulator gone from the set ends the run saying so at once; so does the last miss."""
+    result = None
+    for attempt in range(tries):
+        result = subprocess.run(simctl + ["get_app_container", udid, bundle_id, "data"], capture_output=True, text=True)
+        if result.returncode == 0:
+            return result.stdout.strip()
+        if not simulator_listed(simctl, udid):
+            raise SystemExit(f"the simulator {udid} is gone from the set (simctl list devices): "
+                             f"no data container for {bundle_id}")
+        if attempt + 1 < tries:
+            sleep(every)
+    raise SystemExit(f"simctl get_app_container {udid} {bundle_id} data failed {tries} times, {every:g} s apart "
+                     f"(last exit {result.returncode}: {(result.stderr or '').strip()[:200]})")
+
+
 def wait_for(fn, seconds, every=1.0):
     """Bounded wait on the app's own state (no event reaches this script for it)."""
     deadline = time.monotonic() + seconds
@@ -674,9 +708,10 @@ def main():
         phone_env = dict(os.environ, SIMCTL_CHILD_CMUX_MOBILE_STACK_REFRESH_TOKEN=account["refresh_token"])
 
     def phone_launch():
-        """cmux on iPhone on Settings > Devices, signed in to the dev account (DEBUG launch environment)."""
+        """cmux on iPhone on Settings > Devices, signed in to the dev account (DEBUG launch environment). Settings is
+        in the shell: without SETUP_DONE setup's intro covers it, and a held pair's phone sat on the intro."""
         subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
-        subprocess.run(simctl + ["launch", a.udid, a.bundle_id, "-cmux-mobile-settings-page", "devices"],
+        subprocess.run(simctl + ["launch", a.udid, a.bundle_id, "-cmux-mobile-settings-page", "devices"] + SETUP_DONE,
                        env=phone_env, check=True, capture_output=True)
 
     def phone_shot(name):
@@ -840,8 +875,11 @@ def main():
         subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
         subprocess.run(simctl + ["uninstall", a.udid, a.bundle_id], check=True, capture_output=True)
         subprocess.run(simctl + ["install", a.udid, a.ios_app], check=True, capture_output=True)
-        data = subprocess.run(simctl + ["get_app_container", a.udid, a.bundle_id, "data"],
-                              check=True, capture_output=True, text=True).stdout.strip()
+        try:
+            data = app_data_container(simctl, a.udid, a.bundle_id)
+        except SystemExit as stop:
+            note(f"- phone install: FAIL ({stop})")
+            raise
         prefs = os.path.join(data, "Library/Preferences", f"{a.bundle_id}.plist")
         os.makedirs(os.path.dirname(prefs), exist_ok=True)
         with open(prefs, "wb") as f:
@@ -954,7 +992,7 @@ def main():
                     """The phone again, its link library logging handshakes to PATH (CMUX_MOBILE_LOG, stderr)."""
                     subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
                     subprocess.run(simctl + ["launch", f"--stderr={path}", a.udid, a.bundle_id,
-                                             "-cmux-mobile-settings-page", "devices"],
+                                             "-cmux-mobile-settings-page", "devices"] + SETUP_DONE,
                                    env=dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_LOG=FLAP_LINK_LOG),
                                    check=True, capture_output=True)
                 try:
