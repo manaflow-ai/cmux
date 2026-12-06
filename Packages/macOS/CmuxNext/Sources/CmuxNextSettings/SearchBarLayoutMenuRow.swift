@@ -8,7 +8,7 @@ import CmuxNextDesign
 /// A hand row: that menu's own rows come from the action catalog, which ships in the pinned app library. A menu with
 /// no vertical tabs row (a pane with no tab bar) gets none.
 @MainActor
-public final class AddressBarLayoutMenuRow: NSObject, NSMenuItemValidation {
+public final class SearchBarLayoutMenuRow: NSObject, NSMenuItemValidation {
     static let identifier = NSUserInterfaceItemIdentifier("cmux.setting.browser.addressBarLayout")
     private let isManaged: () -> Bool
     private let write: (OmnibarPlacement) -> Void
@@ -21,7 +21,7 @@ public final class AddressBarLayoutMenuRow: NSObject, NSMenuItemValidation {
     public static func add(to menu: NSMenu, settings: SettingsController?) -> NSMenu {
         guard let settings else { return menu }
         let path = ChromePlacementSetting.browserAddressBarLayoutPath
-        let row = AddressBarLayoutMenuRow(isManaged: { settings.managedKey(forPath: path) != nil }, write: { layout in
+        let row = SearchBarLayoutMenuRow(isManaged: { settings.managedKey(forPath: path) != nil }, write: { layout in
             // task-owner: one settings write; ends when it lands
             Task { @MainActor in
                 let value: JSONValue? = layout == ChromePlacementSetting.browserAddressBarLayoutDefault ? nil : .string(layout.rawValue)

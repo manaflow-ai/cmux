@@ -85,7 +85,8 @@ export function cmuxCheckConfig({
             },
             {
               files: ["**/*.test.tsx", "**/*.gallery.tsx", "**/*.harness.tsx"],
-              rules: { "cmux-perf/transcript-row-motion": "off" as const },
+              // A test scrolls the view as the browser would; only shipped code goes through the ScrollController.
+              rules: { "cmux-perf/transcript-row-motion": "off" as const, "cmux-perf/transcript-scroll-writer": "off" as const },
             },
           ]
         : [],

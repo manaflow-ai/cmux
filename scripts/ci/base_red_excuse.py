@@ -6961,7 +6961,18 @@ PACKAGE_JOBS = {
                   # (#56920)
                   "cmux-tui/crates/cmux-hop-relay/", "cmux-tui/crates/cmux-vault-e2e/",
                   # Packages/Shared/CmuxDeviceHub's glyph generator plugin builds from the web's kind table
-                  "webviews/src/ui/deviceGlyphKinds.json")
+                  "webviews/src/ui/deviceGlyphKinds.json",
+                  # the crates cmux-next-ios/rust reaches since (cargo_crates at feat-cmux-next, 2026-12-05): the
+                  # phone's workspaces list (cmux-mobile-workspaces-list) and the sidebar layout, motion and action
+                  # rules it shares with the Mac, with the vectors and specs their tests include_str!
+                  "cmux-tui/crates/cmux-action-catalog/", "cmux-tui/crates/cmux-layout-reducer/",
+                  "cmux-tui/crates/cmux-mobile-workspaces-list/", "cmux-tui/crates/cmux-motion/",
+                  "cmux-tui/crates/acpmux/data/protected-folders.json",
+                  "Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json",
+                  "plans/cmux-next/spec-proposals/visuals/design-tokens.json", "schemas/settings/settings-schema.json",
+                  "schemas/sidebar-drag-geometry/", "schemas/sidebar-hover-card-rules/", "schemas/sidebar-item-info/",
+                  "schemas/sidebar-layout-engine/", "schemas/sidebar-layout-fold/", "schemas/sidebar-region-layout/",
+                  "schemas/sidebar-row-rules/", "schemas/window-registry-store/", "schemas/window-registry/")
     },
 }
 SWIFT_PATH_PACKAGE = re.compile(r'\.package\s*\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')

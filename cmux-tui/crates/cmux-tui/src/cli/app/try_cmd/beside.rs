@@ -43,6 +43,7 @@ pub(super) fn no_build(target: &str, commit: &str) -> String {
     } else {
         "--in-place tries it in place of this app instead".to_owned()
     };
+    // retry-prompt-ok: names the build that would make the app (`reload-build`), not a retry of this try.
     format!(
         "{target} ({commit}) has no published Release app to run beside your cmux (reload-build with release and publish); {opt_out}"
     )

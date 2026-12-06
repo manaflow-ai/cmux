@@ -17,9 +17,24 @@
 # A refusal is the answer; otherwise every warning is joined into one answer on stdout.
 #
 # Usage: printf '%s' "$payload" | bash guards-from-base.sh CHECKOUT
+#        printf '%s' "$payload" | bash guards-from-base.sh CHECKOUT --guard scripts/NAME.py
+# The second form runs one Python guard of every shell command (scripts/agent_scan_guard.py) from the base too:
+# its exit 2 with the reason on stderr refuses the call; it never refuses on its own failure, and neither does this
+# when the base or the guard cannot be read.
 set -uo pipefail
 dir="${1:-.}"
 input=$(</dev/stdin)
+if [[ ${2:-} == --guard ]]; then
+  guard=${3:-}
+  [[ $guard =~ ^scripts/[A-Za-z0-9_]+\.py$ ]] || exit 0
+  base="$(git -C "$dir" rev-parse -q --verify 'origin/feat-cmux-next^{commit}')" || exit 0
+  work="$(mktemp -d)" || exit 0
+  trap 'rm -rf "$work"' EXIT
+  git -C "$dir" archive "$base" "$guard" 2>/dev/null | tar -x -C "$work" 2>/dev/null || exit 0
+  [[ -f $work/$guard ]] && command -v python3 >/dev/null || exit 0
+  python3 -I "$work/$guard" < <(printf '%s' "$input")
+  exit $?
+fi
 merge=0
 case $input in *"pr merge"* | *"/merge"* | *mergePullRequest* | *PullRequestAutoMerge*) merge=1 ;; esac
 said=()

@@ -95,8 +95,17 @@ class FeatRunsTheCiGuardGroup(unittest.TestCase):
                     on = triggers(workflow)
                     if event not in on or not covers_feat(on[event]):
                         continue
-                    found += [f"{path.name}:{name}" for name, job in (workflow.get("jobs") or {}).items()
-                              if runs_ci_group(job, event)]
+                    for name, job in (workflow.get("jobs") or {}).items():
+                        if runs_ci_group(job, event):
+                            found.append(f"{path.name}:{name}")
+                        # A routed callee (pr-router.yml starts cmux-next-guards.yml by `uses:` since #75106): its
+                        # jobs run on the caller's event.
+                        uses = str(job.get("uses", ""))
+                        if uses.startswith("./.github/workflows/"):
+                            callee = yaml.safe_load((ROOT / uses.removeprefix("./")).read_text(encoding="utf-8"))
+                            found += [f"{path.name}:{name} -> {uses}:{inner}"
+                                      for inner, called in (callee.get("jobs") or {}).items()
+                                      if runs_ci_group(called, event)]
                 self.assertTrue(found, f"no {event} workflow for feat-cmux-next runs scripts/ci/guards-local.sh")
 
 
