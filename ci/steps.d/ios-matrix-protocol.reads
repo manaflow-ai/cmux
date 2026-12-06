@@ -39,6 +39,8 @@ cmux-tui/crates/cmux-egress/hosts.txt
 cmux-tui/crates/cmux-egress/src/**
 cmux-tui/crates/cmux-felt/Cargo.toml
 cmux-tui/crates/cmux-felt/src/**
+cmux-tui/crates/cmux-focus-core/Cargo.toml
+cmux-tui/crates/cmux-focus-core/src/**
 cmux-tui/crates/cmux-layout-reducer/Cargo.toml
 cmux-tui/crates/cmux-layout-reducer/src/**
 cmux-tui/crates/cmux-message-preview/Cargo.toml
