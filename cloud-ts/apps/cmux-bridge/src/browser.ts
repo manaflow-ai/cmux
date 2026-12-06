@@ -21,8 +21,15 @@ import { StreamClient, type StreamClientOpts } from "../../../packages/client/sr
 // the control plane did not answer). The app waits for the answer as long as a paused machine takes to wake.
 //
 // This file is that proxy for Cloud v2. A route names one machine (its username); the bytes go
-// to the port on the machine through the control plane's tunnel (`net` `connect`). The proxy only
-// ever dials loopback on the machine: the tab's other requests never come here.
+// through the control plane's tunnel (`net` `connect`) to the machine, and out from there.
+//
+// The tab is the Cloud's browser (decided 2026-12-05): every request of it comes here, a public
+// site as much as localhost, and leaves from the machine. Nothing of the tab goes out from this
+// computer. The proxy passes the host as the tab named it and never resolves it: the machine
+// does, and refuses what a tunnel may not reach (apps/machine/src/ext/net.ts `tunnelTarget`). That
+// needs a control plane that passes the host on (capability `netEgress`); against one that does
+// not, a route says so (`egress` absent), the app keeps only the tab's localhost here, and a
+// request for another host is refused `403` with `X-Cmux-Reason: unsupported`.
 
 export type BrowserRoute = {
   /** Always 127.0.0.1. */
@@ -32,10 +39,12 @@ export type BrowserRoute = {
   username: string;
   /** The HMAC secret both sides prove; random per bridge run, never sent on the wire again. */
   password: string;
+  /** The proxy carries every host of the tab to the machine, not only its localhost. Absent: localhost only. */
+  egress?: true;
 };
 
-/** Opens a byte tunnel to `port` on `machineId`. */
-export type Dial = (machineId: string, port: number) => Promise<Tunnel>;
+/** Opens a byte tunnel to `port` on `machineId`, or to `host`:`port` as the machine's network reaches it. */
+export type Dial = (machineId: string, port: number, host?: string) => Promise<Tunnel>;
 export type Tunnel = {
   write(data: Uint8Array): boolean;
   onDrain(cb: () => void): void;
@@ -56,23 +65,51 @@ function sameHex(a: string, b: string): boolean {
   return timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 }
 
-/** `host:port` of a CONNECT line, when the host is loopback. */
-export function loopbackAuthority(authority: string): { host: string; port: number } | undefined {
+/** `host:port` of a CONNECT line, and whether the host is loopback (the machine's own ports). */
+export function connectAuthority(authority: string): { host: string; port: number; loopback: boolean } | undefined {
   const at = authority.lastIndexOf(":");
   if (at <= 0) return undefined;
   const host = authority.slice(0, at).toLowerCase();
   const port = Number(authority.slice(at + 1));
-  if (!LOOPBACK.has(host) && !host.endsWith(".localhost")) return undefined;
+  if (!/^(\[[0-9a-f:.]+\]|[a-z0-9_.-]{1,253})$/.test(host)) return undefined;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
-  return { host, port };
+  return { host, port, loopback: LOOPBACK.has(host) || host.endsWith(".localhost") };
+}
+
+/** `host:port` of a CONNECT line, when the host is loopback. */
+export function loopbackAuthority(authority: string): { host: string; port: number } | undefined {
+  const a = connectAuthority(authority);
+  return a?.loopback ? { host: a.host, port: a.port } : undefined;
+}
+
+/**
+ * Whether the control plane passes a tunnel's host on to the machine (capability `netEgress`), from `ask` (its
+ * `GET /v1/capabilities`); asked once, and a "no" or a failed ask again after half a minute.
+ */
+export function egressAsk(ask: () => Promise<{ features?: Record<string, unknown> }>, againMs = 30_000): () => Promise<boolean> {
+  let answer: Promise<boolean> | undefined;
+  let at = 0;
+  return () => {
+    if (answer && at && Date.now() - at >= againMs) answer = undefined;
+    if (!answer) {
+      at = 0;
+      const asked = (answer = ask()
+        .then((c) => c.features?.netEgress === true)
+        .catch(() => false));
+      void asked.then((yes) => {
+        if (!yes && answer === asked) at = Date.now();
+      });
+    }
+    return answer;
+  };
 }
 
 /** The tunnels of the control plane's live socket as this proxy's dial. `opts` is read on every connect, so a token kept fresh stays fresh. */
 export function streamDial(opts: StreamClientOpts): Dial {
   let client: StreamClient | undefined;
-  return async (machineId, port) => {
+  return async (machineId, port, host) => {
     client ??= new StreamClient(opts);
-    const s = await client.stream<NetConnected>(NET_NS, "connect", { machineId, port });
+    const s = await client.stream<NetConnected>(NET_NS, "connect", { machineId, port, ...(host ? { host } : {}) });
     return {
       write: (d) => s.end.write(d),
       onDrain: (cb) => {
@@ -87,11 +124,17 @@ export function streamDial(opts: StreamClientOpts): Dial {
 }
 
 /** Why a tunnel did not open, as the app's error page tells it apart. */
-export type DialFailure = "refused" | "unreachable";
+export type DialFailure = "refused" | "unreachable" | "unsupported" | "not-found" | "forbidden";
 
-/** The machine's own words for a port nothing listens on (apps/machine/src/ext/net.ts passes the socket's error). */
+/** The machine's own words for why a tunnel did not open (apps/machine/src/ext/net.ts passes the socket's error). */
 export function dialFailure(e: unknown): DialFailure {
-  return /ECONNREFUSED|connection refused/i.test(String((e as Error)?.message ?? e)) ? "refused" : "unreachable";
+  const text = String((e as Error)?.message ?? e);
+  if (/ECONNREFUSED|connection refused/i.test(text)) return "refused";
+  // A machine from before tunnels left it.
+  if (/own ports only/i.test(text)) return "unsupported";
+  if (/ENOTFOUND|EAI_AGAIN/i.test(text)) return "not-found";
+  if (/tunnels do not go to|bad host/i.test(text)) return "forbidden";
+  return "unreachable";
 }
 
 export class BrowserProxy {
@@ -110,6 +153,8 @@ export class BrowserProxy {
      * usernames that name their machine outright, so a route stays good across the bridges that come and go.
      */
     private readonly shared?: { secret: string; machine: (username: string) => string | undefined },
+    /** Whether a host that is not loopback may be dialed (the control plane passes it on). Absent: never. */
+    private readonly egress?: () => Promise<boolean>,
   ) {
     this.secret = shared?.secret ?? randomBytes(32).toString("hex");
   }
@@ -194,11 +239,13 @@ export class BrowserProxy {
     const machineId = this.shared ? this.shared.machine(username) : this.machines.get(username);
     if (scheme !== "CMUX" || !machineId || !/^[0-9a-f]{16,128}$/.test(nonce) || !sameHex(client, proof(this.secret, `cmux-client-v1\n${nonce}\n${authority}`)))
       return refuse("407 Proxy Authentication Required");
-    const target = loopbackAuthority(authority);
+    const target = connectAuthority(authority);
     if (!target) return refuse("403 Forbidden");
+    if (!target.loopback && !(await this.egress?.())) return refuse("403 Forbidden", "unsupported");
     let tunnel: Tunnel;
     try {
-      tunnel = await this.dial(machineId, target.port);
+      // The host goes as the tab named it: the machine resolves it, never this computer.
+      tunnel = target.loopback ? await this.dial(machineId, target.port) : await this.dial(machineId, target.port, target.host.replace(/^\[(.*)\]$/, "$1"));
     } catch (e) {
       this.log(`browser: ${machineId}:${target.port}: ${(e as Error).message}`);
       return refuse("502 Bad Gateway", dialFailure(e));

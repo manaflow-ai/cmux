@@ -6,7 +6,7 @@ import { CloudClient } from "@cloud-ts/client";
 import type { FromControl } from "@cloud-ts/protocol";
 import { accountAuth } from "./auth.ts";
 import { serveShared } from "./browser-shared.ts";
-import { streamDial } from "./browser.ts";
+import { egressAsk, streamDial } from "./browser.ts";
 import { DEFAULT_URL, HARNESS_ID, backendEnv, cmuxBeside, optionsFromEnv } from "./config.ts";
 import { SessionStore } from "./state.ts";
 import { type TermIo, type TermRun, runTerm, termStatus, termWipes } from "./term.ts";
@@ -110,11 +110,16 @@ async function browserProxy(f: Record<string, string | true>) {
   const opts: { baseUrl: string; token?: string; team?: string; space?: string; fetch?: typeof fetch } = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
   const auth = accountAuth(opts, o.tokenCommand);
   const dial = streamDial(opts);
-  const served = await serveShared(f.file, async (machineId, port) => {
-    // The socket reads the token as it is: the first call of an account signed in by command mints it.
-    if (auth.byCommand && !opts.token) await opts.fetch!(`${o.baseUrl}/v1/health`).catch(() => undefined);
-    return dial(machineId, port);
-  });
+  const client = new CloudClient(opts);
+  const served = await serveShared(
+    f.file,
+    async (machineId, port, host) => {
+      // The socket reads the token as it is: the first call of an account signed in by command mints it.
+      if (auth.byCommand && !opts.token) await opts.fetch!(`${o.baseUrl}/v1/health`).catch(() => undefined);
+      return dial(machineId, port, host);
+    },
+    { exit: (code) => process.exit(code), egress: egressAsk(() => client.call("GET", "/v1/capabilities")) },
+  );
   if (served === "served-by-another") process.exit(0);
 }
 
