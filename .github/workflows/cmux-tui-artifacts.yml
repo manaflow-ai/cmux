@@ -2140,8 +2140,8 @@ jobs:
   build-linux-retry:
     if: ${{ !cancelled() && needs.linux-retry-plan.outputs.target_set != '' }}
     needs: [tree-preflight, linux-retry-plan]
-    # Bounded at 2x the workflow p95 (29 min over 20 runs): a hung build leg stops here, not at the default 6 h.
-    timeout-minutes: 60
+    # No timeout-minutes here: a job that calls a reusable workflow (uses:) cannot take one, and GitHub rejects the
+    # whole file (every run fails at start with no jobs). The called workflow's build job carries its own timeout.
     concurrency:
       group: cmux-tui-build-linux-retry-${{ github.run_id }}
       cancel-in-progress: false
