@@ -42,6 +42,9 @@ pub mod order_key;
 #[cfg(test)]
 mod pin_tests;
 pub mod plan;
+pub mod node_diff;
+#[cfg(test)]
+mod node_diff_tests;
 pub mod project;
 pub mod project_delta;
 #[cfg(test)]
