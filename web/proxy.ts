@@ -156,6 +156,19 @@ function handleNextEditionRoutes(
   return undefined;
 }
 
+/**
+ * Whether the public site hands this docs path to the release/nightly docs
+ * origin. After cmux NEXT launches, its own docs serve from this deployment
+ * (handleNextEditionRoutes) instead.
+ */
+function servesFromReleaseDocsZone(pathname: string): boolean {
+  return (
+    !isDocsZoneDeployment() &&
+    isDocsPathname(pathname) &&
+    nextEditionRoute(pathname, routing.locales, routing.defaultLocale).kind !== "rewrite"
+  );
+}
+
 function handleHostAndMachineRoutes(
   request: NextRequest,
   host: string,
@@ -212,13 +225,7 @@ function handleHostAndMachineRoutes(
   // The public site only routes docs traffic to the release/nightly origins.
   // Locale handling belongs to those origins; rewriting it here first causes
   // the origin to normalize the path back through the router in a loop.
-  // After cmux NEXT launches, its own docs serve from this deployment
-  // (handleNextEditionRoutes), not from the release docs origin.
-  if (
-    !isDocsZoneDeployment() &&
-    isDocsPathname(pathname) &&
-    nextEditionRoute(pathname, routing.locales, routing.defaultLocale).kind !== "rewrite"
-  ) {
+  if (servesFromReleaseDocsZone(pathname)) {
     // A docs link that shipped in What's New but has no page goes to the
     // nearest live page (docs-link-fallbacks.ts says why it never shadows one).
     const fallback = docsLinkFallback(pathname);
