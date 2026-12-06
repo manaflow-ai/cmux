@@ -509,7 +509,13 @@ impl ForkLink for HostLink {
         // commit, so a repeated command pushes nothing.
         let commit = {
             let mut c = cmux_process::Command::new("git");
-            c.arg("-C").arg(checkout).args(["commit-tree", base, "-m", "acpmux exec host"]);
+            c.arg("-C").arg(checkout).args([
+                "commit-tree",
+                "--no-gpg-sign",
+                base,
+                "-m",
+                "acpmux exec host",
+            ]);
             for (k, v) in [
                 ("GIT_AUTHOR_NAME", "acpmux"),
                 ("GIT_AUTHOR_EMAIL", "acpmux@localhost"),
@@ -609,7 +615,7 @@ pub async fn host_or_here(
         eprintln!("{NOTE_RAN_HERE}no exec host");
         return Ok(None);
     };
-    eprintln!("[run-vm] {class}{}exec host ({target})", super::run_vm::NOTE_ASKING);
+    eprintln!("[run-vm] {class}{}slot on exec host {target}", super::run_vm::NOTE_ASKING);
     let link = HostLink::new(me);
     let machines = std::sync::Arc::new(HostMachines { target: target.clone() });
     let local = super::sub_fork::git(&cwd, None, &["rev-parse", "--show-toplevel"], None)
