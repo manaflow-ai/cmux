@@ -571,6 +571,37 @@ if openssl genpkey -algorithm ML-DSA-87 -out "$root/pq-probe.pem" >/dev/null 2>&
   run_script "$root/install-hrat.sh"
   refused "ratchet file"
   check "older hybrid build stays after 0-byte ratchet truncation" installed_is "$root/bin1"
+
+  # A host whose OpenSSL predates ML-DSA (3.0 on Ubuntu 24.04, Debian 12) reads a hybrid file classically
+  # while no partner is required, and never arms its ratchet on a signature it could not check; with a
+  # required partner it refuses and names the upgrade.
+  oldssl="$root/oldssl"
+  mkdir -p "$oldssl"
+  real_openssl="$(command -v openssl)"
+  printf '#!/bin/sh\nif [ "$1" = version ]; then echo "OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)"; exit 0; fi\nexec "%s" "$@"\n' \
+    "$real_openssl" >"$oldssl/openssl"
+  chmod +x "$oldssl/openssl"
+  run_old() { # SCRIPT ARGS...
+    clr_script="$1"
+    shift
+    rc=0
+    env -i HOME="$d/home" PATH="$oldssl:$shims:$PATH" TMPDIR="$d/tmp" SHELL=/bin/sh \
+      LRT_SERVE="$d/serve" LRT_LOG="$d/log" sh "$clr_script" "$@" >"$d/out" 2>"$d/err" || rc=$?
+  }
+
+  new_case hybrid-old-openssl
+  payload "$d/p" "$c1" 20261101000000 "$later" "$(entries "$d/serve" "$c1" "$root/bin1")"
+  lrf_sign_hybrid "$d/p" "$root/hrat" "$d/serve/channels/linux-feat-cmux-next.json"
+  run_old "$root/install-hrat.sh"
+  check "OpenSSL 3.0 installs a hybrid file whose partner is not required (rc $rc): $(cat "$d/err")" test "$rc" = 0
+  check "installed signed binary with OpenSSL 3.0" installed_is "$root/bin1"
+  check "OpenSSL 3.0 does not arm the ratchet" test ! -e "$d/home/.cmux/pq-ratchet"
+  new_case hybrid-old-openssl-required
+  payload "$d/p" "$c1" 20261101000000 "$later" "$(entries "$d/serve" "$c1" "$root/bin1")"
+  lrf_sign_hybrid "$d/p" "$root/hreq" "$d/serve/channels/linux-feat-cmux-next.json"
+  run_old "$root/install-hreq.sh"
+  refused "requires OpenSSL 3.5"
+  check "nothing installed with OpenSSL 3.0 and a required partner" nothing_installed
 fi
 
 printf 'linux-release-verify.test.sh: %d passed, %d failed\n' "$passes" "$fails"

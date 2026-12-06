@@ -322,6 +322,7 @@ clr_verify_envelope() {
   fi
   clr_pq_keys >"$clr_dir/pq_keys"
   : >"$clr_dir/pq_good"
+  clr_pq_unchecked=0
   # Upfront pass: every present ML-DSA-87 signature for a trusted partner must verify (fail closed, no fall-through).
   while IFS='	' read -r clr_at clr_key_id; do
     clr_pq_row="$(awk -v k="$clr_key_id" '$2 == k { print $1 "\t" $3 "\t" $4; exit }' "$clr_dir/pq_keys")"
@@ -329,10 +330,12 @@ clr_verify_envelope() {
     clr_cid="${clr_pq_row%%	*}"
     clr_rest_row="${clr_pq_row#*	}"
     clr_pq_pub="${clr_rest_row#*	}"
+    # An OpenSSL before 3.5 (Ubuntu 24.04, Debian 12) cannot check ML-DSA-87. Such a host reads the file
+    # classically, as before the partner existed, while no partner is required and its ratchet is not
+    # armed (both refuse below); it never arms its ratchet on a signature it could not check.
     clr_has_ml_dsa || {
-      clr_refuse "$2 carries an ML-DSA-87 signature that requires OpenSSL 3.5+; nothing was installed" \
-        "upgrade OpenSSL to 3.5 or newer, then run this again"
-      return 1
+      clr_pq_unchecked=1
+      continue
     }
     [ "$(clr_get "$clr_dir/envelope.flat" "$clr_at.alg")" = "ml-dsa-87" ] || {
       clr_refuse "$2 has a malformed ML-DSA-87 signature entry ($clr_key_id); nothing was installed" "$3"
@@ -416,6 +419,11 @@ clr_verify_envelope() {
     fi
   else
     clr_any_req="$(awk '$3 == 1 { print $1; exit }' "$clr_dir/pq_keys")"
+    if [ -n "$clr_any_req" ] && [ "$clr_pq_unchecked" = 1 ]; then
+      clr_refuse "$2 carries an ML-DSA-87 signature that requires OpenSSL 3.5+; nothing was installed" \
+        "upgrade OpenSSL to 3.5 or newer, then run this again"
+      return 1
+    fi
     if [ -n "$clr_any_req" ]; then
       clr_refuse "$2 requires an ML-DSA-87 post-quantum signature; nothing was installed" \
         "do not install from this file; report it at https://github.com/manaflow-ai/cmux/issues"
