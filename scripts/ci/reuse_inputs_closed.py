@@ -74,6 +74,9 @@ def outside(keyed: list[str], cwd: str | None = None, skip: list[str] | None = N
                 found.add(f"{ref} (outside the repository) <- {rel}")
             elif target != "." and not any(covered(target + sfx, keyed) for sfx in SUFFIXES):
                 found.add(f"{target} <- {rel}")
+            elif target != rel and (target.endswith(".test.ts") or target.endswith(".test")):
+                # A Vitest shard is keyed by its own test files only (paths_tree_key.py --vitest-shard).
+                found.add(f"{target} (a test file another file reads: per-shard keys would miss it) <- {rel}")
     return sorted(found)
 
 

@@ -273,7 +273,7 @@ jobs:
           python3 scripts/ci/reuse_inputs_closed.py --workflow .github/workflows/backend.yml --also-file scripts/ci/backend-reuse-inputs.txt || { echo "all=false" >> "$GITHUB_OUTPUT"; exit 0; }
           pairs=()
           for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            pairs+=("api-workerd-$n=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job "api-workerd-$n-of-12" --also-file scripts/ci/backend-reuse-inputs.txt)")
+            pairs+=("api-workerd-$n=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job "api-workerd-$n-of-12" --also-file scripts/ci/backend-reuse-inputs.txt --vitest-root backend/apps/api --vitest-shard "$n/12")")
           done
           echo "first=${pairs[0]#*=}" >> "$GITHUB_OUTPUT"
           python3 scripts/ci/tree_result.py seen --prefix tree-result-api-workerd- --ref "$GITHUB_REF" \
@@ -318,7 +318,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           if python3 scripts/ci/reuse_inputs_closed.py --workflow .github/workflows/backend.yml --also-file scripts/ci/backend-reuse-inputs.txt; then
-            echo "key=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job api-workerd-${{ matrix.shard }}-of-12 --also-file scripts/ci/backend-reuse-inputs.txt)" >> "$GITHUB_OUTPUT"
+            echo "key=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job api-workerd-${{ matrix.shard }}-of-12 --also-file scripts/ci/backend-reuse-inputs.txt --vitest-root backend/apps/api --vitest-shard ${{ matrix.shard }}/12)" >> "$GITHUB_OUTPUT"
           fi
       - name: Reuse a green result of this shard for the same input tree
         id: tree
@@ -393,14 +393,27 @@ jobs:
           API_WORKERD_RETRIED_FILE: ${{ runner.temp }}/api-workerd-retried
         run: bash "$GITHUB_WORKSPACE/scripts/ci/api-workerd-shard.sh" ${{ matrix.shard }} 12
       # A green that needed the script's retry of failed files is flaky: it gates this run, and no later run reuses it.
-      - name: Did this shard pass on its first try
+      # The key names this shard's own test files (paths_tree_key.py --vitest-shard); a record is saved only when the
+      # files Vitest ran are exactly those, so a Vitest that splits the suite another way records nothing.
+      - name: Did this shard pass on its first try, running the files its key names
         id: first-try
         if: ${{ success() && steps.tree.outputs.hit != 'true' }}
+        working-directory: ${{ github.workspace }}
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           if [ -e "$RUNNER_TEMP/api-workerd-retried" ]; then
-            echo "::notice title=api-workerd ${{ matrix.shard }}/12 passed on a retry::flaky green: no input-tree record, the next run with these inputs runs this shard again"
-          else
+            echo "::notice title=api-workerd $SHARD/12 passed on a retry::flaky green: no input-tree record, the next run with these inputs runs this shard again"
+            exit 0
+          fi
+          ran=$(python3 -c 'import glob, json, os, sys
+          files = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], f"api-workerd-{sys.argv[1]}-*.json"))
+          print("\n".join(sorted(os.path.relpath(t["name"]) for t in json.load(open(files[0]))["testResults"])) if len(files) == 1 else "")' "$SHARD")
+          want=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --list-shard --vitest-root backend/apps/api --vitest-shard "$SHARD/12" | sort)
+          if [ -n "$ran" ] && [ "$ran" = "$want" ]; then
             echo "clean=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=api-workerd $SHARD/12 ran other files than its key names::no input-tree record (the key's shard split differs from Vitest's)"
           fi
       # The test step's answer, for the `test` gate: a shard with no recorded verdict died before its tests answered
       # and the gate reruns it (scripts/ci/api_workerd_infra_shards.py). An artifact, not a REST read of the run's
