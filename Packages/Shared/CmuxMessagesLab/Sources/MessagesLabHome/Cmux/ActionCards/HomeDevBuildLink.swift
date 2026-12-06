@@ -6,7 +6,8 @@ import Foundation
 /// the build (`POST /_cmux-hq/builds/<tag>/open`), so no browser tab opens. The opener downloads the build when
 /// this Mac does not have it, and brings a running one to the front. When the opener lacks that route (an older
 /// opener) or does not answer, `fallback` opens the link where it went before.
-public enum HomeDevBuildLink {
+public struct HomeDevBuildLink {
+    public init() {}
     /// The build's tag when `url` is a dev build link, else nil.
     public static func tag(_ url: URL) -> String? {
         HomeActionCards.devBuildTag(url.absoluteString)
