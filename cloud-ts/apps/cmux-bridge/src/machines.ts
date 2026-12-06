@@ -16,15 +16,20 @@ export type MachineRow = {
   size: { cpu: number; memoryMb: number; diskMb: number };
   /** Folders on the machine its chats ran in, newest first: Add project's "Folder on a Cloud machine". */
   folders: string[];
+  /** The title of the chat the machine ran last: what tells one machine from another where its name does not. */
+  last?: string;
 };
 
-export type MachineList = { machines: MachineRow[]; error?: string };
+/** `sizes`: the sizes the backend offers this person (`GET /v1/capabilities`), for the page's size menu. */
+/** `inference`: the included models as the backend's capabilities say them, so a picker lists them with the machines. */
+export type MachineList = { machines: MachineRow[]; sizes?: { id: string; allowed: boolean }[]; inference?: unknown; error?: string };
 
 /** What this file needs of the control plane's client. */
 export type MachineClient = {
   machines(): Promise<MachineInfo[]>;
   threads(): Promise<ThreadInfo[]>;
   machineAction(id: string, action: "pause" | "resume" | "delete"): Promise<unknown>;
+  call?<T>(method: string, path: string): Promise<T>;
 };
 
 const MAX_FOLDERS = 12;
@@ -60,10 +65,14 @@ export function machineRows(machines: MachineInfo[], threads: ThreadInfo[]): Mac
     if (!stage || m.pooled) continue;
     const size = SIZES[m.size];
     const folders: string[] = [];
+    let last: string | undefined;
     for (const t of [...threads].sort((a, b) => b.createdAt - a.createdAt)) {
+      if (t.machineId !== m.id) continue;
+      last ??= t.title?.trim().slice(0, 80) || undefined;
       const cwd = t.cwd;
-      if (t.machineId !== m.id || !cwd || !cwd.startsWith("/") || folders.includes(cwd)) continue;
-      if (folders.push(cwd) >= MAX_FOLDERS) break;
+      // A chat's own fresh folder (no folder was picked) is no folder to start another chat in.
+      if (!cwd || t.cwdOwn || !cwd.startsWith("/") || folders.includes(cwd) || folders.length >= MAX_FOLDERS) continue;
+      folders.push(cwd);
     }
     rows.push({
       id: m.id,
@@ -71,6 +80,7 @@ export function machineRows(machines: MachineInfo[], threads: ThreadInfo[]): Mac
       stage,
       size: size ? { cpu: size.vcpu, memoryMb: size.memGiB * 1024, diskMb: size.diskGiB * 1024 } : { cpu: 0, memoryMb: 0, diskMb: 0 },
       folders,
+      ...(last ? { last } : {}),
     });
   }
   return rows;
@@ -79,8 +89,14 @@ export function machineRows(machines: MachineInfo[], threads: ThreadInfo[]): Mac
 /** The list as it is now. A failed read is an empty list that says why. */
 export async function machineList(client: MachineClient): Promise<MachineList> {
   try {
-    const [machines, threads] = await Promise.all([client.machines(), client.threads().catch(() => [] as ThreadInfo[])]);
-    return { machines: machineRows(machines, threads) };
+    const [machines, threads, caps] = await Promise.all([
+      client.machines(),
+      client.threads().catch(() => [] as ThreadInfo[]),
+      // Which sizes the plan includes, as the backend says it; a backend that does not say leaves the menu as it was.
+      client.call ? client.call<{ sizes?: { id: string; allowed: boolean }[]; inference?: unknown }>("GET", "/v1/capabilities").catch(() => undefined) : undefined,
+    ]);
+    const sizes = Array.isArray(caps?.sizes) ? caps.sizes.map((x) => ({ id: x.id, allowed: x.allowed === true })) : undefined;
+    return { machines: machineRows(machines, threads), ...(sizes ? { sizes } : {}), ...(caps?.inference && typeof caps.inference === "object" ? { inference: caps.inference } : {}) };
   } catch (e) {
     return { machines: [], error: (e as Error).message };
   }

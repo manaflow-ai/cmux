@@ -8,10 +8,12 @@ private let theme = CmuxMobileTheme.standard
 /// Browse Folders…'s two screens on the Workspaces page: the first-use alert ("Allow “cmux” to see
 /// folders on “<Mac>”?", HIG Alerts: a question title, a verb on each button, Don't Allow as the
 /// cancel button on the leading side) and the folder browser sheet. It reads only `folders`, so a
-/// Mac update does not re-run it. `open` makes a terminal workspace in a folder on a Mac.
+/// Mac update does not re-run it. `open` makes a workspace in a folder on a Mac: a terminal, or an
+/// agent chat (`agent`) where `startsAgents` says that Mac's agents start from a phone.
 struct MacFolderPrompts: ViewModifier {
     let folders: MacFolderBrowsing
-    let open: (_ path: String, _ macID: String) -> Void
+    var startsAgents: (_ macID: String) -> Bool = { _ in false }
+    let open: (_ path: String, _ macID: String, _ agent: Bool) -> Void
 
     func body(content: Content) -> some View {
         content
@@ -30,9 +32,9 @@ struct MacFolderPrompts: ViewModifier {
                 Text(Self.message(ask.macName))
             }
             .sheet(item: Binding(get: { folders.browsing }, set: { folders.browsing = $0 })) { session in
-                MacFolderBrowser(folders: folders, session: session) { path in
+                MacFolderBrowser(folders: folders, session: session, startsAgents: startsAgents(session.macID)) { path, agent in
                     folders.browsing = nil
-                    open(path, session.macID)
+                    open(path, session.macID, agent)
                 }
             }
     }
@@ -49,20 +51,23 @@ struct MacFolderPrompts: ViewModifier {
 
 /// The folder browser: a navigation stack of one Mac's folders from its home folder. Folders open
 /// on a tap; files and locked items show but don't open; Open in New Workspace starts a terminal
-/// workspace in the folder on screen.
+/// workspace in the folder on screen, New Agent Chat an agent chat there (any folder, as on the Mac).
 struct MacFolderBrowser: View {
     let folders: MacFolderBrowsing
     let session: MacFolderBrowsing.Session
-    let open: (String) -> Void
+    var startsAgents = false
+    let open: (_ path: String, _ agent: Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var path: [String] = []
     @State private var showsHidden = false
 
     var body: some View {
         NavigationStack(path: $path) {
-            MacFolderPage(folders: folders, session: session, path: "~", first: true, showsHidden: $showsHidden, open: open)
+            MacFolderPage(folders: folders, session: session, path: "~", first: true, showsHidden: $showsHidden,
+                          startsAgents: startsAgents, open: open)
                 .navigationDestination(for: String.self) { folder in
-                    MacFolderPage(folders: folders, session: session, path: folder, first: false, showsHidden: $showsHidden, open: open)
+                    MacFolderPage(folders: folders, session: session, path: folder, first: false, showsHidden: $showsHidden,
+                                  startsAgents: startsAgents, open: open)
                 }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -83,7 +88,8 @@ struct MacFolderPage: View {
     /// The browser's first page: it sends the person's Allow to the Mac when the Mac lacks it.
     let first: Bool
     @Binding var showsHidden: Bool
-    let open: (String) -> Void
+    var startsAgents = false
+    let open: (_ path: String, _ agent: Bool) -> Void
 
     enum Load: Equatable {
         case loading
@@ -123,9 +129,22 @@ struct MacFolderPage: View {
                     }
                     .accessibilityIdentifier("folders.more")
                 }
+                if startsAgents {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button {
+                            if let listing { open(listing.path, true) }
+                        } label: {
+                            Text("New Agent Chat")
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(listing == nil)
+                        .accessibilityIdentifier("folders.openAgent")
+                        .accessibilityHint(Text("Starts an agent chat in this folder on \(session.macName)"))
+                    }
+                }
                 ToolbarItem(placement: .bottomBar) {
                     Button {
-                        if let listing { open(listing.path) }
+                        if let listing { open(listing.path, false) }
                     } label: {
                         Text("Open in New Workspace")
                     }

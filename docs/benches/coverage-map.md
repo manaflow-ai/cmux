@@ -361,6 +361,7 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/model-picker-search.bench.ts` | model picker keystroke at 5,000 models (`model-picker-search`) | via `for-paths --run` |
 | `webviews/bench/anchor-scroll.bench.ts` | anchored menu updates while its scroller scrolls | no |
 | `webviews/bench/browser-sidebar-search-keystroke.bench.tsx` | browser sidebar search, per-keystroke main-thread cost | no |
+| `webviews/bench/search-field-keystroke.bench.ts` | page search fields, one real key at a time against one 120 Hz frame (busy p95 8 ms on an Apple-silicon Mac): Settings (`webviews/src/pages/settings`), Keyboard Shortcuts, History, Passwords, Bookmarks; perf-hot `settings-search-key` | no |
 | `webviews/bench/new-tab-*.bench.ts*` | new tab | no |
 | `webviews/bench/*-visible-only.bench.ts` | page virtualization | no |
 | `webviews/bench/apps-catalog-*.bench.ts` | apps catalog | no |
