@@ -922,6 +922,30 @@ label:not([for]):has(:is(input, select, textarea):disabled):not(
   --cmux-ease-stream: initial;
 }
 /* motion-scale:end */
+/* Press: a button pressed in place shrinks to --cmux-press-scale and grows back on release, over the
+   micro step. Unset (1) draws no press, cmux's default; a look may set 0.9 to 1. A menu trigger
+   (aria-haspopup), a disabled button and anything with its own transition keep theirs: the rules are
+   :where(), so any component rule wins. Off or reduced motion draws no press. */
+:root {
+  --cmux-press-scale: 1;
+}
+:where(button, [role="button"]):not(:where([aria-haspopup], :disabled, [aria-disabled="true"])) {
+  transition: scale var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+:where(button, [role="button"]):not(:where([aria-haspopup], :disabled, [aria-disabled="true"])):active {
+  scale: var(--cmux-press-scale);
+}
+:root[data-agent-motion="off"],
+:root[data-agent-motion="reduced"],
+:root[data-cmux-motion="off"],
+:root[data-cmux-motion="reduced"] {
+  --cmux-press-scale: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --cmux-press-scale: 1;
+  }
+}
 /* Hover reveal: a control shown while the pointer is over its row (a message's time and Copy, a
    tool row's check, a code card's corner buttons, a list row's ⋯) follows how long the pointer stays,
    instead of playing a fixed fade (Leo, 2026-11-07: "it should be, like, having its limit based off
