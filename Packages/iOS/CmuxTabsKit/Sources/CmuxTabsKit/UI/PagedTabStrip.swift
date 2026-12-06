@@ -376,24 +376,25 @@ struct PagedTabStrip: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tabs.strip")
-        .accessibilityValue(stripTrace)
+        .accessibilityValue(stripAccessibilityValue(p, rowX: rowX))
     }
 
-    /// The strip's accessibility value, for UI tests: the last drag or tap, and where the row rests
-    /// (`centered` when its offset puts the active chip in the middle of the screen; chip frames can
-    /// trail the row on iOS 27.2), the active tab's pane, what the strip's tap did with the last touch,
-    /// and the New Tab menu. One statement per piece: as one `+` chain in `body` it went past the type
-    /// checker's time limit beside other changes there.
-    private var stripTrace: String {
-        let p = paging
-        let centered = abs(rowOffset(p) - p.offset(activeIndex)) < 0.5 ? "centered" : "off"
-        var s = "\(trace); \(centered) \(activeIndex) of \(shown.count)"
-        s += "; in \(activePane)"
-        s += "; touch \(touches) \(touchNote); tap cancels \(tapCancels)"
+    /// The strip's accessibility value, for UI tests: the last drag or tap, whether the row is
+    /// `centered` on the active chip (chip frames can trail the row on iOS 27.2), which tab of how
+    /// many, the active tab's pane, what the strip's tap did with the last touch, the New Tab menu,
+    /// and a quick slide's state. Built in steps here, not as one interpolated expression in `body`:
+    /// that one timed out Xcode 26.6's type checker ("unable to type-check this expression in
+    /// reasonable time") and broke the iPhone build.
+    private func stripAccessibilityValue(_ p: StripPaging, rowX: CGFloat) -> String {
+        let rest: String = abs(rowX - p.offset(activeIndex)) < 0.5 ? "centered" : "off"
+        var value: String = "\(trace); \(rest) \(activeIndex) of \(shown.count); in \(activePane)"
+        value += "; touch \(touches) \(touchNote); tap cancels \(tapCancels)"
         let menu: String = newTabMenu == nil ? "off" : (menuArrived ? "on" : "waiting")
-        s += "; new tab menu \(menu)"
-        if let quick { s += "; quick \(quick.mode.rawValue): \(quick.state.trace)" }
-        return s
+        value += "; new tab menu \(menu)"
+        if let quick {
+            value += "; quick \(quick.mode.rawValue): \(quick.state.trace)"
+        }
+        return value
     }
 
     /// The offset the row is drawn at: the page swipe's position while one moves the page and the
