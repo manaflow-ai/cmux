@@ -19,7 +19,7 @@ import { settingsKeys } from "../queries";
 import { locale } from "../strings";
 import { GroupHeader } from "./GroupHeader";
 
-export const INCLUDED_MODELS_KEY = [...settingsKeys.all, "cloudInference"] as const;
+const INCLUDED_MODELS_KEY = [...settingsKeys.all, "cloudInference"] as const;
 
 export function IncludedModelsSection() {
   const store = useStore();
@@ -128,11 +128,13 @@ export function IncludedModelsView({
       <GroupHeader title={t("cloudIncluded.settings.title")} help={t("cloudIncluded.settings.help")} />
       <div className="rows">
         {offer.map((entry) => (
-          <div className="row flex items-center justify-between gap-4" key={entry.id} data-included-model={entry.id}>
-            <span>{entry.name}</span>
-            <span className="row-help m-0" data-included-model-tier={entry.tier}>
-              {t(entry.tier === "retained" ? "cloudIncluded.settings.tierShared" : "cloudIncluded.settings.tierZdr")}
-            </span>
+          <div className="row" key={entry.id} data-included-model={entry.id}>
+            <div className="flex items-center justify-between gap-4">
+              <span>{entry.name}</span>
+              <span className="row-help m-0" data-included-model-tier={entry.tier}>
+                {t(entry.tier === "retained" ? "cloudIncluded.settings.tierShared" : "cloudIncluded.settings.tierZdr")}
+              </span>
+            </div>
           </div>
         ))}
         {r?.available && (

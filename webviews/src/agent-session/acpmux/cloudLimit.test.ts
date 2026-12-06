@@ -127,3 +127,56 @@ describe("a Cloud limit's card", () => {
     expect(limit.upgradeTo).toBeUndefined();
   });
 });
+
+test("the card says everything the refusal's limit names: the window, whose it is and the credits left", () => {
+  const limit = cloudLimit("cloud_inference_limit", {
+    limit: {
+      kind: "inference_zdr",
+      scope: "team",
+      plan: "next_pro",
+      unit: "usd",
+      used: 4,
+      limit: 8,
+      window_hours: 5,
+      resets_at: Date.UTC(2027, 0, 1),
+      upgrade_to: "next_max",
+      credits: { kind: "inference", balance: 1200, can_buy: true },
+      switch_to: "retained",
+      retained_multiplier: 5,
+    },
+  })!;
+  expect(limit).toMatchObject({
+    kind: "inference_zdr",
+    scope: "team",
+    plan: "next_pro",
+    unit: "usd",
+    used: 4,
+    limit: 8,
+    windowHours: 5,
+    upgradeTo: "next_max",
+    credits: { kind: "inference", balance: 1200, canBuy: true },
+    switchTo: "retained",
+    retainedMultiplier: 5,
+  });
+  const words = cloudLimitWords(limit, undefined, "en");
+  expect(words.window).toBe("5-hour limit.");
+  expect(words.used).toContain("50%");
+  expect(words.resets).toBeDefined();
+  expect(words.scope).toBe("Shared by your team.");
+  expect(words.credits).toBe("1,200 credits left.");
+  expect(cloudLimitActions(limit, { retry: true, runHere: true })).toEqual([
+    "switch-retained",
+    "upgrade",
+    "buy-credits",
+    "own-login",
+    "retry",
+    "run-here",
+  ]);
+  // The week is said as the week; the month (no window) and the person's own quota say nothing more.
+  expect(cloudLimitWords({ ...limit, windowHours: 168 }, undefined, "en").window).toBe("Weekly limit.");
+  const plain = cloudLimitWords({ kind: "inference_zdr", scope: "person" }, undefined, "en");
+  expect([plain.window, plain.scope, plain.credits]).toEqual([undefined, undefined, undefined]);
+  expect(cloudLimitWords({ kind: "machine_minutes", scope: "team_wallet" }, undefined, "en").scope).toBe(
+    "From your team's credits.",
+  );
+});

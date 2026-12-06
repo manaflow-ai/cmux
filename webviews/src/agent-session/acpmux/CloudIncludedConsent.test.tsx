@@ -9,7 +9,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
-import { cloudLimitAppHandlers } from "./CloudLimitActions";
+import { cloudLimitAppHandlers } from "./cloudLimitHandlers";
 import { setCloudPlanForTest } from "./cloudMachines";
 import { CloudStartView } from "./CloudStartView";
 import { cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
@@ -297,4 +297,14 @@ test("Buy credits opens the checkout the backend names; with none it says so ins
   expect(opened).toEqual(["https://pay.example/c/1"]);
   expect(second.doc.querySelector("[data-limit-error]")?.textContent).toBe("Purchases are not available here.");
   expect(second.actions()[0]).not.toBe("retry");
+});
+
+test("credits that cannot be bought here: no Buy button, and the card says so", async () => {
+  const store = new CloudInferenceStore();
+  const limit = { ...zdrUsed, credits: { kind: "inference", balance: 0, can_buy: false } };
+  const { actions, doc } = await draw(refused("cloud_inference_limit", { limit }), store, {
+    onRetry: () => undefined,
+  });
+  expect(actions()).not.toContain("buy-credits");
+  expect(doc.querySelector("[data-limit-no-purchase]")?.textContent).toBe("Purchases are not available here.");
 });

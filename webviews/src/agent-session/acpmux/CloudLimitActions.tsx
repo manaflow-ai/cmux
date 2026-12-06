@@ -6,9 +6,12 @@
 // Settings > Accounts > Billing; Use my own login opens Settings > Cloud. After one of them changed something, Retry
 // leads the row and sends the same start again.
 import { useState } from "react";
-import { callChipHost } from "./chips/host";
 import { useCloudPlan } from "./cloudMachines";
-import { cloudInference, type CloudInferenceStore } from "./cloudV2Inference";
+import {
+  cloudLimitAppHandlers,
+  type CloudLimitAppAction as AppAction,
+  type CloudLimitHandlers,
+} from "./cloudLimitHandlers";
 import {
   cloudLimitActions,
   cloudLimitFraction,
@@ -20,72 +23,9 @@ import {
 } from "./cloudLimit";
 import { CLOUD_PLANS, isCloudPlanId } from "./cloudPlans";
 import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlanSubscribe";
-import { translate, usePaneLanguage, useT } from "./i18n";
-import { settingsLink } from "./links";
+import { usePaneLanguage, useT } from "./i18n";
 import { errorMessage } from "./transportErrors";
 
-/// Where each of the card's own buttons goes: a page of Settings, opened by the app from the person's click on a
-/// link in this build's scheme (links.ts), as Set up Cloud does. Credits and the cap are on Settings > Accounts >
-/// Billing (the packs for sale, the wallets, Manage Billing); the person's own model login and the data-tier switch
-/// are on Settings > Cloud. No money moves from the chat: the checkout opens from the billing card.
-export const CLOUD_LIMIT_SETTINGS = {
-  "switch-zdr": "cloud",
-  "switch-retained": "cloud",
-  "buy-credits": "accounts",
-  "manage-billing": "accounts",
-  "own-login": "cloud",
-} as const;
-type AppAction = keyof typeof CLOUD_LIMIT_SETTINGS;
-
-/// Runs one of the card's own buttons; rejects with words when nothing opened. `changed`: the button changed what
-/// refused the start (the mode switched, a checkout opened), so the card leads with Retry.
-export type CloudLimitHandlers = {
-  run(action: AppAction, limit: CloudLimit): Promise<{ changed?: boolean } | unknown>;
-};
-
-const openSettings = (action: AppAction) => {
-  const link = document.createElement("a");
-  link.href = settingsLink(CLOUD_LIMIT_SETTINGS[action]);
-  link.click();
-};
-
-/// The app's own buttons. `store`: included inference as the page knows it (cloudV2Inference.ts); `openURL`: the
-/// host's way to open a web page (the sign-in pages' own).
-export function cloudLimitAppHandlers(
-  store: CloudInferenceStore = cloudInference,
-  openURL: (url: string) => void = (url) => void callChipHost("browser.openIn", { url, browserId: "cmux" }),
-  settings: (action: AppAction) => void = openSettings,
-): CloudLimitHandlers {
-  return {
-    run: async (action, limit) => {
-      if (action === "switch-retained") {
-        // The sheet asks first; the mode is on only once the person agreed in it.
-        const outcome = await new Promise<string>((resolve) => {
-          void store
-            .askConsent({ onAgreed: () => resolve("agreed"), onClosed: () => resolve("closed") })
-            .then((said) => said !== "shown" && said !== "agreed" && resolve(said));
-        });
-        if (outcome === "agreed") return { changed: true };
-        // Nothing the page could read to ask with: Settings > Cloud has the same switch.
-        if (outcome !== "closed") settings(action);
-        return {};
-      }
-      if (action === "switch-zdr") {
-        await store.revoke();
-        return { changed: true };
-      }
-      if (action === "buy-credits") {
-        const url = await store.checkout(limit.credits?.kind ?? "inference").catch(() => {
-          throw new Error(translate("cloudLimit.purchasesUnavailable"));
-        });
-        openURL(url);
-        return { changed: true };
-      }
-      settings(action);
-      return {};
-    },
-  };
-}
 const appHandlers = cloudLimitAppHandlers();
 
 const LABEL: Record<
@@ -158,12 +98,12 @@ export function CloudLimitActions({
   };
   return (
     <>
-      {(words.used || words.resets) && (
+      {(words.used || words.resets || words.window || words.scope || words.credits) && (
         <p className="acpmux-cloud-start__failure-next" data-cloud-limit={limit.kind}>
           {fraction !== undefined && (
             <meter className="acpmux-cloud-limit__meter" min={0} max={1} value={fraction} aria-label={words.used} />
           )}{" "}
-          {[words.used, words.resets].filter(Boolean).join(" ")}
+          {[words.window, words.used, words.resets, words.scope, words.credits].filter(Boolean).join(" ")}
         </p>
       )}
       <span className="acpmux-cloud-ask__actions" data-cloud-limit-actions={limit.kind}>
@@ -239,6 +179,12 @@ export function CloudLimitActions({
           </button>
         )}
       </span>
+      {/* Credits would lift this limit, and this backend sells none: said, never a button that does nothing. */}
+      {limit.credits && !limit.credits.canBuy && !failed && (
+        <output className="acpmux-cloud-start__status" data-limit-no-purchase="true">
+          {t("cloudLimit.purchasesUnavailable")}
+        </output>
+      )}
       {changed && !failed && (
         <output className="acpmux-cloud-start__status" data-limit-changed="true">
           {t(onRetry ? "cloudLimit.changedRetry" : "cloudLimit.changedSend")}

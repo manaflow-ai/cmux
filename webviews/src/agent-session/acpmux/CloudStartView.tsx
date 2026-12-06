@@ -38,7 +38,8 @@ import {
   type CloudSizeLocked,
 } from "./cloudPlans";
 import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlanSubscribe";
-import { CloudLimitActions, type CloudLimitHandlers } from "./CloudLimitActions";
+import { CloudLimitActions } from "./CloudLimitActions";
+import type { CloudLimitHandlers } from "./cloudLimitHandlers";
 import { useGitHubPicker, type GitHubPickerStore, gitHubPickerStore, githubFullName } from "./githubRepos";
 import "./cloudStart.css";
 import { type ChecklistStep, type QuietStage, quietStage, startupChecklist, stageClock } from "./cloudStartViewModel";

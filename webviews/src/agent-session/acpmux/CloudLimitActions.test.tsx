@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { CloudStartView } from "./CloudStartView";
-import type { CloudLimitHandlers } from "./CloudLimitActions";
+import type { CloudLimitHandlers } from "./cloudLimitHandlers";
 import { setCloudPlanForTest } from "./cloudMachines";
 import type { CloudPlanView } from "./cloudPlans";
 import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";

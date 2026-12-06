@@ -205,7 +205,7 @@ export function cloudLimitWords(
   limit: CloudLimit,
   t: Translate = translate,
   language?: string,
-): { headline: string; used?: string; resets?: string } {
+): { headline: string; used?: string; resets?: string; window?: string; scope?: string; credits?: string } {
   const unit = limit.unit ?? UNIT_OF_KIND[limit.kind];
   const fraction = cloudLimitFraction(limit);
   const model = limit.kind === "inference_zdr" || limit.kind === "inference_retained";
@@ -226,7 +226,36 @@ export function cloudLimitWords(
         when: intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(limit.resetsAt),
       })
     : undefined;
-  return { headline: t(HEADLINE[limit.kind]), ...(used ? { used } : {}), ...(resets ? { resets } : {}) };
+  // Which of the plan's windows it is: a rolling one in hours (5, or 168 said as the week); none said is the month.
+  const window = !limit.windowHours
+    ? undefined
+    : limit.windowHours === 168
+      ? t("cloudLimit.windowWeek")
+      : t("cloudLimit.windowHours", {
+          hours: intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(limit.windowHours),
+        });
+  // Whose it is, when it is not the person's own: someone else's use counts too.
+  const scope =
+    limit.scope === "team"
+      ? t("cloudLimit.scopeTeam")
+      : limit.scope === "team_wallet"
+        ? t("cloudLimit.scopeWallet")
+        : undefined;
+  // The credits left, as the server counts them (the billing page's own number).
+  const credits =
+    limit.credits?.balance !== undefined
+      ? t("cloudLimit.creditsLeft", {
+          credits: intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(limit.credits.balance),
+        })
+      : undefined;
+  return {
+    headline: t(HEADLINE[limit.kind]),
+    ...(used ? { used } : {}),
+    ...(resets ? { resets } : {}),
+    ...(window ? { window } : {}),
+    ...(scope ? { scope } : {}),
+    ...(credits ? { credits } : {}),
+  };
 }
 
 /// "5x": the multiple as the switch button says it.
