@@ -12,6 +12,10 @@ extension Strings {
     static func archivedFold(_ count: Int) -> String {
         String(localized: "sidebar.archivedFold.title", defaultValue: "Archived (\(count))", bundle: .localizedModule)
     }
+    /// The Priority view's one row for the running chats it lists no row of (`SidebarPriorityPanel.background`).
+    static func backgroundRunning(_ count: Int) -> String {
+        String(localized: "sidebar.priority.background.title", defaultValue: "\(count) running in background", bundle: .localizedModule)
+    }
     static func showMore(_ count: Int) -> String {
         String(localized: "sidebar.showMore.title", defaultValue: "Show \(count) more", bundle: .localizedModule)
     }
