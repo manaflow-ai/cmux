@@ -130,8 +130,7 @@ public final class MacScreenPane {
     private let inputSink: MacScreenInputSink?
     private var visible = false
     private let hideTimer = DemandTimer(owner: "mac-screen.hidden-grace")
-    /// The decoder of the current transport (one per session).
-    private var decodeTask: Task<Void, Never>?
+    private lazy var videoPipeline = MacScreenVideo(presenter: view.presenter) { [weak self] in self?.framesShown($0) }
     private var retryWatch: Task<Void, Never>?
     /// The current transport's remote cursor (cap `cursor`) into the pane's one cursor.
     private var cursorTask: Task<Void, Never>?
@@ -196,7 +195,7 @@ public final class MacScreenPane {
         view = MacScreenPaneView(model: model)
         wire(session)
         session.beginReplay(width: source.width, height: source.height)
-        startDecoding(source) { [weak session] in session?.endReplay() }
+        session.frameCounter = videoPipeline.decode(source) { [weak session] in session?.endReplay() }
     }
 
     /// A tab restored on an old pairing-link record: link pairing is no
@@ -211,6 +210,7 @@ public final class MacScreenPane {
 
     private func wire(_ session: MacScreenSession) {
         session.onTransport = { [weak self] transport in self?.decode(transport) }
+        session.onVideoTrack = { [weak self] track in self?.present(track) }
         view.presenter.onFrameSize = { [weak self, weak session] size in
             guard let self else { return }
             // The decoded picture's size (it picks the video's filters); the video's pixel space
@@ -279,9 +279,8 @@ public final class MacScreenPane {
         observePhase(session)
     }
 
-    /// Decodes a new transport's video into the presenter; the first frame shows the picture.
+    /// Decodes a new rd/1 transport's video into the presenter; the first frame shows the picture.
     private func decode(_ transport: RemoteRdStreamTransport) {
-        decodeTask?.cancel()
         model.hasFrame = false
         model.recording.attach(transport)
         clipboardBridge?.stop()
@@ -291,7 +290,7 @@ public final class MacScreenPane {
             bridge.start()
             clipboardBridge = bridge
         }
-        startDecoding(transport)
+        session?.frameCounter = videoPipeline.decode(transport)
         cursorTask?.cancel()
         view.cursor.setRemoteCursor(nil)
         let cursors = transport.cursorUpdates()
@@ -301,29 +300,16 @@ public final class MacScreenPane {
         }
     }
 
-    /// `source`'s video through the remote view decoder into the presenter, its frames counted on the session.
-    /// `ended` runs on the main actor once the source finishes (a replay's file played out).
-    private func startDecoding(_ source: any RemoteViewStreamSource, ended: (@MainActor () -> Void)? = nil) {
-        let presenter = view.presenter
-        let counter = MacScreenFrameCounter()
-        session?.frameCounter = counter
-        let deliver: @Sendable (RemoteDecodedFrame) -> Void = { [weak self] frame in
-            // Whether the picture has content (`luma_variance` in mac-screens), read before the presenter has it.
-            if counter.wantsLuma, let variance = MacScreenFrameLuma.variance(of: frame.pixelBuffer) {
-                counter.sampledLuma(variance)
-            }
-            presenter.present(frame)
-            // The stats and the first picture, without a main-actor hop per frame.
-            guard counter.tick(frame: frame.frame, releasedAtNanos: frame.releasedAtNanos,
-                                     decodedAtNanos: frame.decodedAtNanos) else { return }
-            Task { @MainActor [weak self] in self?.framesShown(counter) }
-        }
-        let pipeline = RemoteDecodePipeline(source: source, deliver: deliver, presented: { counter.shown($0) })
-        // task-owner: this source's decoder; ends with its stream or the next session's
-        decodeTask = Task.detached(priority: .userInitiated) {
-            await pipeline.run()
-            if let ended, !Task.isCancelled { await ended() }
-        }
+    /// Presents the WebRTC fallback's track in the same pane (no rd cursor feed or recording).
+    private func present(_ track: VideoTrackBox) {
+        model.hasFrame = false
+        model.recording.stop()
+        // The clipboard sync rides the rd/1 transport that just failed over.
+        clipboardBridge?.stop()
+        clipboardBridge = nil
+        cursorTask?.cancel()
+        view.cursor.setRemoteCursor(nil)
+        session?.frameCounter = videoPipeline.present(track)
     }
 
     private func framesShown(_ counter: MacScreenFrameCounter) {
@@ -351,7 +337,9 @@ public final class MacScreenPane {
                     model.hasFrame = false
                 }
                 switch session.phase {
-                case .ended, .failed: model.recording.stop()
+                case .ended, .failed:
+                    model.recording.stop()
+                    videoPipeline.stop()
                 default: break
                 }
                 model.hub?.streamStalled(session.isStalled)
@@ -417,7 +405,7 @@ public final class MacScreenPane {
         retry.stop()
         retry.setInSight(false)
         model.recording.stop()
-        decodeTask?.cancel()
+        videoPipeline.stop()
         replaySource?.stop()
         retryWatch?.cancel()
         cursorTask?.cancel()
