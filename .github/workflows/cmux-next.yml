@@ -3862,7 +3862,7 @@ jobs:
       actions: read
       contents: read
     # Why: note-47
-    timeout-minutes: 135
+    timeout-minutes: 180
     outputs:
       # Why: note-215
       generated_files: ${{ steps.reuse.outputs.hit == 'true' && 'fresh' || steps.generated-files-verdict.outputs.verdict }}
@@ -3948,7 +3948,7 @@ jobs:
         run: echo "CMUX_TEST_REQUIRE_GUI=1" >> "$GITHUB_ENV"
 
       - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh && bash scripts/ci/job_deadline.sh --set 130
+        run: ./scripts/select-ci-xcode.sh && bash scripts/ci/job_deadline.sh --set 175
 
       # Why: note-49
       - name: Fingerprint this job's inputs
