@@ -1353,6 +1353,41 @@ PERSONAL_ACCOUNT=me@example.com; mac_open''')
             args = (Path(temp) / 'args').read_text()
         self.assertIn('--env CMUX_DEV_AUTH_ACCOUNT=me@example.com ', args)
         self.assertTrue(args.strip().endswith('/x/cmux DEV t.app'), args)
+        with tempfile.TemporaryDirectory() as temp:
+            bin_dir = Path(temp) / 'bin'
+            bin_dir.mkdir()
+            (bin_dir / 'open').write_text('#!/bin/sh\necho "$@" > "%s/args"\n' % temp)
+            (bin_dir / 'open').chmod(0o755)
+            # No account: no empty --env. With --approve-first: both, before the app.
+            r = bash(f'''source "{REVIEW}"; MAC_APP="/x/cmux DEV t.app"; MAC_OPEN="{bin_dir}/open"
+PERSONAL_ACCOUNT=""; mac_open; cat "{temp}/args"; PHONE_MODE=approve PERSONAL_ACCOUNT=me@example.com; mac_open''')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn('CMUX_DEV_AUTH_ACCOUNT', r.stdout)
+            args = (Path(temp) / 'args').read_text()
+        self.assertIn('--env CMUX_NEXT_IPHONE_APPROVE_FIRST=1 --env CMUX_DEV_AUTH_ACCOUNT=me@example.com /x/cmux DEV t.app', args)
+
+    def test_a_signed_out_running_mac_is_started_again_with_the_account(self):
+        # A copy an earlier run left signed out (started with no account) is quit and opened once more.
+        with tempfile.TemporaryDirectory() as temp:
+            r = bash(f'''source "{REVIEW}"; MAC_APP="{temp}/cmux DEV t.app"; MAC_SOCKET=/x
+PHONE_MODE=paired PERSONAL_ACCOUNT=me@example.com REPORT_MAC=built
+mac_open() {{ echo open >> "{temp}/calls"; touch "{temp}/fresh"; }}
+mac_quit_and_wait() {{ echo quit >> "{temp}/calls"; }}
+mac_py() {{
+  case "$1" in
+    wait-socket) true ;;
+    account) [ -e "{temp}/fresh" ] && echo me@example.com ;;
+    mac-id) echo mac-tagged ;;
+    space) echo dev:t ;;
+  esac
+}}
+mac_apply_backend() {{ :; }}
+mac_check_backend() {{ :; }}
+mac_start; echo "MAC=$MAC_DEVICE_ID REPORT=$REPORT_MAC"''')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            calls = (Path(temp) / 'calls').read_text().split()
+        self.assertEqual(calls, ['quit', 'open'])
+        self.assertIn('MAC=mac-tagged REPORT=built', r.stdout)
 
     def test_approve_first_starts_the_mac_with_its_auto_approve_off(self):
         with tempfile.TemporaryDirectory() as temp:

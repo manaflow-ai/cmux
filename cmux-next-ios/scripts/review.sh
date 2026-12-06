@@ -757,8 +757,14 @@ mac_start() {
   [[ "$MAC_BUILD_SPACE" == dev:* ]] ||
     { REPORT_MAC="$REPORT_MAC; BLOCKED: the tagged Mac app has no build space of its own (${MAC_BUILD_SPACE:-the default space})"; return 1; }
   local account
-  account="$(mac_py account "$MAC_SOCKET" --timeout 120)" ||
-    { REPORT_MAC="$REPORT_MAC; BLOCKED: the tagged Mac app is not signed in (it signs in from ~/.secrets/cmuxterm-dev.env as $PERSONAL_ACCOUNT, named at launch; a copy that already ran keeps its first launch: quit it and rerun)"; return 1; }
+  if ! account="$(mac_py account "$MAC_SOCKET" --timeout 120)"; then
+    # A copy started before the account was named at launch (an older review.sh, the Tag Opener) stays signed
+    # out: quit it as the person does and start it once more with the account.
+    echo "==> the tagged Mac app is not signed in: quitting it to start it with ${PERSONAL_ACCOUNT:-the personal account}"
+    mac_quit_and_wait && mac_open && mac_py wait-socket "$MAC_SOCKET" --timeout 120 &&
+      account="$(mac_py account "$MAC_SOCKET" --timeout 120)" ||
+      { REPORT_MAC="$REPORT_MAC; BLOCKED: the tagged Mac app is not signed in (it signs in from ~/.secrets/cmuxterm-dev.env as ${PERSONAL_ACCOUNT:-the personal account}, named at launch)"; return 1; }
+  fi
   mac_check_backend || { REPORT_MAC="$REPORT_MAC; BLOCKED: Cloud backend ($REPORT_BACKEND_MAC)"; return 1; }
   if [[ "$account" != "$PERSONAL_ACCOUNT" ]]; then
     REPORT_MAC="$REPORT_MAC; BLOCKED: the tagged Mac app is signed in as $account, not the personal account $PERSONAL_ACCOUNT"
