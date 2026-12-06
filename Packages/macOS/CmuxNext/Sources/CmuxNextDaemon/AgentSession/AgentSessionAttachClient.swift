@@ -128,7 +128,7 @@ public actor AgentSessionAttachClient {
     let mode: Mode
     private let endpoint: EndpointProvider
     private let reconnect: Reconnect?
-    let requestTimeout: Duration
+    var requestTimeout: Duration
     /// The person's display name for a Cloud team member's connection (`agent-session-member-v1`).
     private let personName: String?
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-attach")
@@ -190,13 +190,10 @@ public actor AgentSessionAttachClient {
     /// attaching to a waking Cloud VM booting acpmux / Claude Code does not prematurely fail at 10 s.
     public init(surface: UInt64, requestTimeout: Duration = .seconds(30), mode: Mode = .attach,
                 reconnect: Reconnect? = nil, personName: String? = nil, endpoint: @escaping EndpointProvider) {
-        self.surface = surface
-        self.personName = personName
-        self.mode = mode
-        self.endpoint = endpoint
-        self.reconnect = reconnect
-        self.requestTimeout = requestTimeout
+        (self.surface, self.personName, self.mode, self.endpoint, self.reconnect, self.requestTimeout) = (surface, personName, mode, endpoint, reconnect, requestTimeout)
     }
+
+    public func resetRequestTimeout(_ timeout: Duration = .seconds(30)) { requestTimeout = timeout }
 
     /// Subscribes and returns the attach page's JSON. Pushes go to `events` from then on.
     /// `maxBytes`: the page's byte budget, sent only to a daemon that serves
