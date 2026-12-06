@@ -10162,7 +10162,7 @@ def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now
     re-raised as UnreadRead, which is not a Refused: before 2026-12-06 it escaped this function and main() exited 3,
     "not judged: a read that never happened", so land-judge retried a judgement whose every read had happened and
     would hit the same 422 forever. cmuxterm-hq#49916 at 119856df (run 47695430584, 'Skills tests'): its newest main
-    verdicts predated the merge-base (96 of main's 100 newest skills-tests.yml runs cancelled), and skills-tests.yml
+    verdicts predated the merge-base and skills-tests.yml
     has no workflow_dispatch trigger. Detector: tests/test_base_red_excuse.py
     BaseDispatchForPullRequestOnlyWorkflows.test_a_dispatch_github_refuses_never_unjudges_the_red."""
     file = workflow_file(run)
