@@ -193,10 +193,13 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
                 let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
                 return C.steps([{ S.openTask(app) }, { C.tap(C.any(app, "taskComposer.attach"), "attach") }, { C.pause(0.8); return nil },
                                 { C.tap(C.any(app, "taskComposer.pastePhoto"), "Paste") },
-                                { let allow = springboard.buttons["Allow Paste"].firstMatch
-                                  if allow.waitForExistence(timeout: 4) { allow.tap() }
-                                  return nil }, { C.pause(1.0); return nil }])
-            }, hold: 0.6),
+                                // iOS asks to allow the paste (in the app or SpringBoard).
+                                { for host in [app, springboard] {
+                                      let allow = host.buttons["Allow Paste"].firstMatch
+                                      if allow.waitForExistence(timeout: 3) { allow.tap(); break }
+                                  }
+                                  return nil }])
+            }, expectID: "taskComposer.attachments", hold: 0.8),
             Scene(id: "task-drafts-loading", args: fresh, env: ["CMUX_MOBILE_TASK_DRAFTS_ON_DISK": "4"], faults: "task.drafts=hang",
                   reach: { app in C.steps([{ S.openTask(app) }, { C.tap(C.any(app, "taskComposer.drafts"), "Drafts") }]) },
                   expect: "Loading drafts", hold: 0.8),
