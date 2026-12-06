@@ -107,14 +107,16 @@ public struct RootView: View {
     /// on the screens). The motion over it: when the email sheet's code signed in, the sheet slides
     /// down over the next screen, as any sheet leaves; otherwise the screen being left, as the window
     /// still shows it, fades out over the next one with the `gentle` spring (`LeavingScreenFade`).
-    /// Reduce Motion: a quicker crossfade (`snap`) every time, the sheet leaving at once under it.
+    /// Reduce Motion: a quicker crossfade (`snap`) every time, the sheet hidden at once under it.
     private func handOff() {
         #if DEBUG
         HandoffMeter.screenChanging()
         #endif
         guard launchFinished else { return }
         let underSheet = showsEmail
-        if !underSheet || reduceMotion { LeavingScreenFade.run(reduceMotion ? theme.motion.snap : theme.motion.gentle) }
+        if !underSheet || reduceMotion {
+            LeavingScreenFade.run(reduceMotion ? theme.motion.snap : theme.motion.gentle, hidingSheet: underSheet)
+        }
         guard underSheet else { return }
         var dismissal = Transaction()
         dismissal.disablesAnimations = reduceMotion

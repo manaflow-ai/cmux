@@ -12,9 +12,14 @@ import UIKit
 /// `SignInHandoffUITests`). A snapshot of the window as the render server still shows it
 /// (`afterScreenUpdates: false`, taken in the update that swaps the screens, before it is drawn)
 /// fades out over the next screen, which is already in place, settled.
+///
+/// `hidingSheet`: the sheet the window presents (the email sheet whose code just signed in, under
+/// Reduce Motion) goes at once, under the snapshot. SwiftUI slides a sheet down even in a transaction
+/// that disables animations, and that slide under the fading snapshot drew the sheet twice (T48).
+/// Its container stays hidden for the rest of the dismissal, which removes it.
 @MainActor
 enum LeavingScreenFade {
-    static func run(_ spring: CmuxMobileSpring) {
+    static func run(_ spring: CmuxMobileSpring, hidingSheet: Bool = false) {
         guard let window = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .flatMap(\.windows)
@@ -24,6 +29,11 @@ enum LeavingScreenFade {
         snapshot.isUserInteractionEnabled = false
         snapshot.accessibilityElementsHidden = true
         window.addSubview(snapshot)
+        if hidingSheet {
+            var top = window.rootViewController
+            while let presented = top?.presentedViewController { top = presented }
+            top?.presentationController?.containerView?.isHidden = true
+        }
         let fade = spring.animator()
         fade.addAnimations { snapshot.alpha = 0 }
         fade.addCompletion { _ in snapshot.removeFromSuperview() }
