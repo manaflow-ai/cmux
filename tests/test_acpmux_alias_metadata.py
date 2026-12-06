@@ -14,6 +14,12 @@ WRITE = ROOT / "scripts/cmux-next/write-cmux-tui-version.sh"
 
 
 class AliasMetadataTests(unittest.TestCase):
+    def test_alias_helper_is_a_declared_bundle_phase_input(self):
+        project = (ROOT / "cmux.xcodeproj/project.pbxproj").read_text()
+        phase = project.split("CE7A00000000000000000020 /* Bundle acpmux */ = {", 1)[1].split("\n\t\t};", 1)[0]
+        inputs = phase.split("inputPaths = (", 1)[1].split(");", 1)[0]
+        self.assertIn('"$(SRCROOT)/scripts/cmux-next/lib/acpmux-alias.sh"', inputs)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="alias-metadata-")
         self.addCleanup(self.temp.cleanup)

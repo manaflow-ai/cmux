@@ -30,9 +30,10 @@ run CMUX_NEXT_CLOUD_V2_BRIDGE_BIN="$bridge" || { cat "$TMP/out" >&2; echo 'bundl
 cmp -s "$bridge" "$bin/cmux-cloud-v2-bridge" || { echo 'bundle-acpmux-alias: the named bridge was not bundled' >&2; exit 1; }
 [[ -x "$bin/cmux-cloud-v2-bridge" && ! -L "$bin/cmux-cloud-v2-bridge" ]] || { echo 'bundle-acpmux-alias: the bridge is not an executable file' >&2; exit 1; }
 if run CMUX_NEXT_CLOUD_V2_BRIDGE_BIN="$TMP/nope"; then echo 'bundle-acpmux-alias: a missing named bridge passed' >&2; exit 1; fi
-# No bridge built and no bun: a scratch root with only the phase's script has no builder.
-scratch="$TMP/root"; mkdir -p "$scratch/scripts/cmux-next"
+# No bridge built and no bun: the phase and metadata helper alone have no builder.
+scratch="$TMP/root"; mkdir -p "$scratch/scripts/cmux-next/lib"
 cp "$ROOT/scripts/cmux-next/bundle-acpmux.sh" "$scratch/scripts/cmux-next/"
+cp "$ROOT/scripts/cmux-next/lib/acpmux-alias.sh" "$scratch/scripts/cmux-next/lib/"
 none() {
   TARGET_BUILD_DIR="$TMP/app" UNLOCALIZED_RESOURCES_FOLDER_PATH=Contents/Resources SRCROOT="$scratch" \
     env "$@" bash "$scratch/scripts/cmux-next/bundle-acpmux.sh" >"$TMP/out" 2>&1
