@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "sessionInfo.autoCloud.help" : {
+      "comment" : "Session Info: hover facts on the AutoCloud row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "مقدار ما يبقيه AutoCloud متاحًا من هذا الكمبيوتر. عندما تستخدم الوكلاء أكثر، تنتقل المحادثات المشغولة إلى Cloud ثم تعود."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Koliko ovog računara AutoCloud čuva slobodnim. Kada agenti koriste više, zauzeti chatovi prelaze na Cloud i vraćaju se."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hvor meget af denne computer AutoCloud holder fri. Bruger agenterne mere, flyttes travle chats til Cloud og tilbage igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wie viel dieses Computers AutoCloud frei hält. Nutzen Agenten mehr, wechseln ausgelastete Chats in die Cloud und wieder zurück."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How much of this computer AutoCloud keeps free. When agents use more, busy chats move to Cloud, and back once it frees up."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cuánto de este equipo deja libre AutoCloud. Si los agentes usan más, los chats ocupados pasan a Cloud y vuelven después."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La part de cet ordinateur qu'AutoCloud garde libre. Si les agents en utilisent plus, les chats occupés passent sur Cloud, puis reviennent."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quanto di questo computer AutoCloud tiene libero. Se gli agenti ne usano di più, le chat occupate passano a Cloud e poi tornano."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud がこのコンピュータを空けておく割合。エージェントがそれ以上使うと、処理中のチャットは Cloud へ移り、空けば戻ります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ចំនួនកុំព្យូទ័រនេះដែល AutoCloud ទុកទំនេរ។ ពេលភ្នាក់ងារប្រើច្រើនជាងនេះ ការជជែកដែលរវល់ផ្លាស់ទៅ Cloud ហើយត្រឡប់មកវិញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud가 이 컴퓨터에서 비워 두는 비율입니다. 에이전트가 더 많이 쓰면 바쁜 채팅이 Cloud로 이동했다가 돌아옵니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hvor mye av denne datamaskinen AutoCloud holder ledig. Bruker agentene mer, flyttes travle chatter til Cloud og tilbake."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ile tego komputera AutoCloud zostawia wolne. Gdy agenci używają więcej, zajęte czaty przechodzą do Cloud i wracają."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quanto deste computador o AutoCloud mantém livre. Se os agentes usarem mais, chats ocupados vão para o Cloud e depois voltam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Сколько этого компьютера AutoCloud оставляет свободным. Если агенты используют больше, занятые чаты переходят в Cloud и потом возвращаются."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "สัดส่วนของคอมพิวเตอร์นี้ที่ AutoCloud เว้นว่างไว้ เมื่อเอเจนต์ใช้มากกว่านั้น แชตที่ทำงานอยู่จะย้ายไป Cloud แล้วกลับมา"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud'un bu bilgisayarda boş tuttuğu pay. Ajanlar daha fazlasını kullanınca meşgul sohbetler Cloud'a geçer, sonra geri döner."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Скільки цього комп'ютера AutoCloud залишає вільним. Якщо агенти використовують більше, зайняті чати переходять у Cloud і повертаються."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Phần máy này AutoCloud giữ trống. Khi tác nhân dùng nhiều hơn, cuộc trò chuyện bận chuyển sang Cloud rồi quay lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud 在这台电脑上保留的空闲份额。代理用量超出时，繁忙的对话移至 Cloud，空闲后再移回。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud 在這台電腦上保留的空閒份額。代理用量超出時，忙碌的對話移至 Cloud，空閒後再移回。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -41,7 +41,9 @@ import {
   type SessionInfoCloudLook,
 } from "../hybrid/SessionInfoCloud";
 import type { MachinePlaceLook } from "../hybrid/machinePlace";
+import { AutoCloudReserveRow } from "../hybrid/AutoCloudReserveRow";
 import type { HybridLook } from "../hybrid/hybridModel";
+import { useAutoCloudLab } from "../chatDisplay";
 /// Something the chat was granted (App.tsx `accessGrants`): its label, and how Revoke takes it back.
 export type AccessGrant = {
   id: string;
@@ -212,8 +214,13 @@ export function EnvironmentSection({
   );
   const { card: machineCardView } = useMachineCard(cloudComputer, cloudComputer !== undefined);
   // The cloud rows that stand in Remote Control's place: Keep Running, or Runs On while the machine row offers no
-  // choices. The machine row's choices alone leave Remote Control where it is until its slider replaces it.
+  // choices. With the machine row's choices, AutoCloud's reserve slider takes Remote Control's slot and Remote Control
+  // moves below it (Leo, 2026-12-01: "the remote control row i was thinking about it being the autocloud slider for
+  // how many resources it'd be until auto moving to cloud and back and whatnot").
+  const autoCloudLab = useAutoCloudLab();
   const cloudRows = cloud && (cloud.setLit || !cloud.modes?.length) ? cloud : undefined;
+  // Behind `labs.autoCloud` (autoCloudLab.ts): off, no AutoCloud row and Remote Control stands as on base.
+  const autoCloud = autoCloudLab && cloud?.reserve && cloud.modes?.includes("auto") ? cloud : undefined;
   const branch = summary?.branch;
   const project = chatProject(summary, repository);
   const repositoryUrl = repository ? `https://github.com/${repository}` : undefined;
@@ -451,6 +458,13 @@ export function EnvironmentSection({
       )}
       {screenSharingLook === "grouped" && screenSharingRows}
       {cloud && <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} />}
+      {autoCloud?.reserve && (
+        <AutoCloudReserveRow
+          reserve={autoCloud.reserve}
+          pin={autoCloud.view.pin}
+          {...(autoCloud.setReserve ? { setReserve: autoCloud.setReserve } : {})}
+        />
+      )}
       {!cloudRows && remoteControl && (
         <li className="acpmux-session-info-row">
           <Icon name={remoteControlIcon} size={ROW_ICON} row fit />

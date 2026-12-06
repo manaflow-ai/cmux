@@ -84,6 +84,13 @@ class Test(unittest.TestCase):
         self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
                          ["y.xcstrings: key missing fr"])
 
+    def test_a_needs_review_note_is_no_finding(self):
+        # 2026-12-02 cmux#72107: needs_review is not enforced, but its "note:" line failed the gate as a new finding.
+        base_out = "note: more strings await review than the baseline records: needs_review 3006 -> 4100\n"
+        merge_out = "note: more strings await review than the baseline records: needs_review 3006 -> 4186\n"
+        self.assertEqual(mod.added_findings(merge_out, base_out), [])
+        self.assertEqual(mod.added_findings(merge_out, ""), [])
+
     def test_strings_awaiting_review_are_no_finding(self):
         # cmux#73193: three new keys with machine translations failed on localization_catalog.py's review note, a
         # count it reports and never fails; raising its baseline instead turns the base's debt ratchet red.

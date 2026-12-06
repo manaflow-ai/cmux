@@ -54,6 +54,7 @@ export function useSessionInfoCloud(
       ...(place.blocked ? { blocked: place.blocked } : {}),
       ...(move ? { move } : {}),
       ...(say ? { say } : {}),
+      ...(place.reserve ? { reserve: place.reserve, setReserve: actions.setReserve } : {}),
     };
     if (!keep) return { view: { lit: false, pin: place.mode, at: place.at, used: 0, total: 0 }, ...shared };
     return {

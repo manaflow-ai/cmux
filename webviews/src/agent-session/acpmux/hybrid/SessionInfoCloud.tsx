@@ -13,7 +13,7 @@ import { Switch } from "../../../ui/Switch";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../../ui/Menu";
 import { WithFacts } from "../chips/FactsHoverCard";
 import { MoveProgress } from "../place/MoveProgress";
-import type { MoveView } from "../place/placeModel";
+import type { MoveView, PlaceReserve } from "../place/placeModel";
 import { gateAction } from "./blockedAction";
 import { CloudToggle } from "./CloudToggle";
 import type { HybridBlocked, HybridLook, HybridPin, HybridView } from "./hybridModel";
@@ -54,6 +54,11 @@ export type SessionInfoCloudControl = {
   retry?(): void;
   /// Says a refused Subscribe in the pane.
   say?(text: string): void;
+  /// AutoCloud's reserve slider (`place.reserve`), in Remote Control's old slot (Leo, 2026-12-01: "the remote control
+  /// row i was thinking about it being the autocloud slider for how many resources it'd be until auto moving to cloud
+  /// and back and whatnot"). Absent from an older app: the row is not drawn.
+  reserve?: PlaceReserve;
+  setReserve?(percent: number): void;
 };
 
 /// Session Info's machine area under its row: the subscription gate's line, then the chat's move as the composer
