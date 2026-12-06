@@ -38,7 +38,9 @@ public extension SystemCrashForwarder {
             case .jetsam(let record):
                 let ours = matcher.uuids
                 let largest = record.largestLiving(among: ours).flatMap { matcher.firstLargest($0) ? $0 : nil }
-                guard let jetsam = JetsamReport(killed: record.killed(among: ours), largest: largest) else { return .send([]) }
+                guard let jetsam = JetsamReport(killed: record.killed(among: ours), largest: largest), matcher.admits() else {
+                    return .send([])
+                }
                 return .send([jetsam.report.event()])
             }
         }
@@ -51,6 +53,9 @@ nonisolated final class JetsamMatcher: Sendable {
     private let mainExecutable: URL?
     private let known = Mutex<Set<String>?>(nil)
     private let reportedLargest = Mutex<Set<Int32>>([])
+    /// The memory reporter's bound (4 events, then one per 15 minutes): a long shortage writes a record every few
+    /// seconds, and each may kill a new renderer.
+    private let limiter = Mutex(MemoryPressureRateLimiter())
 
     init(bundle: URL, mainExecutable: URL?) {
         self.bundle = bundle
@@ -64,6 +69,11 @@ nonisolated final class JetsamMatcher: Sendable {
             if known == nil { known = MachOUUID.bundleExecutables(at: bundle, excluding: mainExecutable) }
             return known ?? []
         }
+    }
+
+    /// True while the rate limit lets one more event through.
+    func admits(now: UInt64 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) -> Bool {
+        limiter.withLock { $0.admit(nowNanos: now) }
     }
 
     /// True the first time `process` is reported as the largest this run.

@@ -66,20 +66,25 @@ public nonisolated struct JetsamEventRecord: Sendable, Equatable {
         }
         let pageBytes = (body["pageSize"] as? NSNumber)?.doubleValue
             ?? ((body["memoryStatus"] as? [String: Any])?["pageSize"] as? NSNumber)?.doubleValue ?? 16_384
-        let megabytes = { (pages: Any?) in Int(((pages as? NSNumber)?.doubleValue ?? 0) * pageBytes / 1_048_576) }
+        let megabytes = { (pages: Any?) in clamped(((pages as? NSNumber)?.doubleValue ?? 0) * pageBytes / 1_048_576) }
         let processes: [Process] = (body["processes"] as? [[String: Any]] ?? []).compactMap { entry in
             guard let pid = (entry["pid"] as? NSNumber)?.int32Value else { return nil }
             let ticks = (entry["age"] as? NSNumber)?.doubleValue ?? 0
             return Process(pid: pid, name: entry["name"] as? String ?? "unknown",
                            uuid: (entry["uuid"] as? String ?? "").lowercased(), reason: entry["reason"] as? String,
                            footprintMegabytes: megabytes(entry["rpages"]), peakFootprintMegabytes: megabytes(entry["lifetimeMax"]),
-                           uptimeSeconds: ticksPerSecond > 0 ? Int(ticks / ticksPerSecond) : 0)
+                           uptimeSeconds: ticksPerSecond > 0 ? clamped(ticks / ticksPerSecond) : 0)
         }
         let largestName = body["largestProcess"] as? String
         let largest = processes.filter { $0.name == largestName }.max { $0.footprintMegabytes < $1.footprintMegabytes }
         let date = (header["timestamp"] as? String).flatMap(SystemCrashReport.date)
             ?? (body["date"] as? String).flatMap(SystemCrashReport.date)
         return .jetsam(JetsamEventRecord(date: date, processes: processes, largest: largest))
+    }
+
+    /// `value` as an Int in 0...2^40 (a corrupt record's huge or NaN number never traps).
+    static func clamped(_ value: Double) -> Int {
+        value.isFinite ? Int(min(max(value, 0), 1_099_511_627_776)) : 0
     }
 
     /// `mach_absolute_time` ticks per second on this Mac.
@@ -101,18 +106,26 @@ public nonisolated struct JetsamEventRecord: Sendable, Equatable {
         return largest
     }
 
-    /// The kill of `pid` in the jetsam records in `directory` written at or after `since`, nil when none killed it.
-    /// Reads only `JetsamEvent-*.ips` files modified since then (each up to about 10 MB; it runs once, at a
-    /// launch after an unexplained end).
-    public static func kill(of pid: Int32, since: Date, in directory: URL = JetsamEventRecord.standardDirectory,
+    /// The kill of `pid`, running one of `uuids` (the app's executable: a reused pid is another process), in the
+    /// jetsam records in `directory` written at or after `since`; nil when none killed it. Reads the
+    /// `JetsamEvent-*.ips` files modified since then, oldest first, until the kill (each up to about 10 MB; it runs
+    /// once, at a launch after an unexplained end).
+    public static func kill(of pid: Int32, uuids: Set<String>, since: Date, in directory: URL = JetsamEventRecord.standardDirectory,
                             maxBytes: Int = JetsamEventRecord.maxReportBytes) -> Process? {
+        guard !uuids.isEmpty else { return nil }
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
         let files = (try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? []
-        for url in files where url.lastPathComponent.hasPrefix(fileNamePrefix) && url.pathExtension == "ips" {
-            guard let values = try? url.blockingResourceValues(forKeys: Set(keys)), let modified = values.contentModificationDate,
-                  modified >= since, (values.fileSize ?? 0) <= maxBytes,
-                  let data = try? Data(blockingContentsOf: url), case .jetsam(let record) = contents(of: data) else { continue }
-            if let process = record.processes.first(where: { $0.pid == pid && $0.reason != nil }) { return process }
+        let recent = files.compactMap { url -> (url: URL, modified: Date)? in
+            guard url.lastPathComponent.hasPrefix(fileNamePrefix), url.pathExtension == "ips",
+                  let values = try? url.blockingResourceValues(forKeys: Set(keys)), let modified = values.contentModificationDate,
+                  modified >= since, (values.fileSize ?? 0) <= maxBytes else { return nil }
+            return (url, modified)
+        }.sorted { $0.modified < $1.modified }
+        for file in recent {
+            guard let data = try? Data(blockingContentsOf: file.url), case .jetsam(let record) = contents(of: data) else { continue }
+            if let process = record.processes.first(where: { $0.pid == pid && $0.reason != nil && uuids.contains($0.uuid) }) {
+                return process
+            }
         }
         return nil
     }

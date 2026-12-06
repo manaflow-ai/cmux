@@ -20,7 +20,7 @@ public final class SystemCrashForwarder: Sendable {
     public static let standardDirectory = FileManager.default.homeDirectoryForCurrentUser
         .appending(path: "Library/Logs/DiagnosticReports", directoryHint: .isDirectory)
     /// Reports larger than this are not read.
-    static let maxReportBytes = 8 << 20
+    public static let maxReportBytes = 8 << 20
 
     /// What one report file means.
     public enum Reading {

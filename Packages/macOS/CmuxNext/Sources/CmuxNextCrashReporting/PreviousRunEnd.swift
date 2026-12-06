@@ -22,10 +22,11 @@ public nonisolated struct PreviousRunEnd: Sendable, Equatable {
     ///
     /// - A jetsam record killed its pid (`jetsamKill`): a `jetsam_kill` with the record's reason, footprint at the
     ///   kill, peak and uptime.
-    /// - Else an unexplained end while the kernel reported memory pressure, or after a footprint (or lifetime peak)
-    ///   of at least `highFootprintMegabytes`: a `previous_oom` with the last footprint, the peak, the pressure level
-    ///   and the uptime to the last context. Force Quit in the "Your system has run out of application memory"
-    ///   window ends this way.
+    /// - Else an unexplained end at critical pressure, after a last footprint of at least `highFootprintMegabytes`,
+    ///   or at warning pressure after a lifetime peak that high: a `previous_oom` with the last footprint, the peak,
+    ///   the pressure level and the uptime to the last context. Force Quit in the "Your system has run out of
+    ///   application memory" window ends this way. A Force Quit at warning pressure with a small peak, or after a
+    ///   peak hours ago at normal pressure, is not memory.
     ///
     /// - Parameters:
     ///   - jetsamKill: The jetsam record's entry for this run's pid, when one killed it.
@@ -42,7 +43,8 @@ public nonisolated struct PreviousRunEnd: Sendable, Equatable {
                 process: kill.name, jetsamReason: reason, peakFootprintMegabytes: max(kill.peakFootprintMegabytes, peak),
                 uptimeSeconds: kill.uptimeSeconds, memoryPressure: pressure))
         }
-        guard pressure != nil || peak >= highFootprintMegabytes else { return nil }
+        guard pressure == "critical" || footprint >= highFootprintMegabytes || (pressure != nil && peak >= highFootprintMegabytes)
+        else { return nil }
         let uptime = context.map { Int(max(0, $0.updated.timeIntervalSince(launched))) }
         return MemoryPressureReport(kind: .previousOOM, footprintMegabytes: footprint, exit: MemoryExit(
             process: processName, peakFootprintMegabytes: peak > 0 ? peak : nil, uptimeSeconds: uptime, memoryPressure: pressure))
@@ -52,12 +54,17 @@ public nonisolated struct PreviousRunEnd: Sendable, Equatable {
 public extension MemoryPressureReporter {
     /// Sends the report of the app's previous run when it ended out of memory (``PreviousRunEnd/memoryExit``),
     /// off the main thread: the jetsam records are read only for an unexplained end, and only with crash reports on.
+    /// A record's kill counts only for the app's own executable (its Mach-O UUID): a reused pid is another process.
     func reportPreviousRun(_ end: PreviousRunEnd, processName: String = ProcessInfo.processInfo.processName,
-                           jetsamRecords: URL = JetsamEventRecord.standardDirectory) {
+                           executable: URL? = Bundle.main.executableURL, jetsamRecords: URL = JetsamEventRecord.standardDirectory) {
         guard isReporting, end.unexplained else { return }
+        let threshold = highFootprintMegabytes
         Task.detached(priority: .utility) {
-            let kill = JetsamEventRecord.kill(of: end.pid, since: end.launched, in: jetsamRecords)
-            if let report = end.memoryExit(jetsamKill: kill, processName: processName) { self.notePreviousExit(report) }
+            let uuids = Set(executable.map(MachOUUID.read) ?? [])
+            let kill = JetsamEventRecord.kill(of: end.pid, uuids: uuids, since: end.launched, in: jetsamRecords)
+            if let report = end.memoryExit(jetsamKill: kill, processName: processName, highFootprintMegabytes: threshold) {
+                self.notePreviousExit(report)
+            }
         }
     }
 }

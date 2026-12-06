@@ -230,15 +230,21 @@ nonisolated struct OutOfMemoryReportTests {
         #expect(report.exit?.uptimeSeconds == 5_000)
         let other = JetsamEventRecord.Process(pid: 9, name: "cmux", uuid: Self.appUUID, reason: "low-swap",
                                               footprintMegabytes: 6_000, peakFootprintMegabytes: 7_000, uptimeSeconds: 5_000)
-        #expect(Self.previousRun(pressure: "warning").memoryExit(jetsamKill: other, processName: "cmux")?.kind == .previousOOM,
+        #expect(Self.previousRun(pressure: "critical").memoryExit(jetsamKill: other, processName: "cmux")?.kind == .previousOOM,
                 "another process's kill is not this run's")
     }
 
     @Test func onlyAnUnexplainedEndUnderPressureOrAHighPeakIsAnOutOfMemoryEnd() {
         #expect(Self.previousRun().memoryExit(jetsamKill: nil, processName: "cmux") == nil,
                 "a SIGKILL at normal pressure and a 1.5 GB peak is Force Quit, not memory")
-        #expect(Self.previousRun(peak: 5_000).memoryExit(jetsamKill: nil, processName: "cmux")?.kind == .previousOOM,
-                "a 5 GB peak counts even after the footprint fell back")
+        #expect(Self.previousRun(pressure: "warning").memoryExit(jetsamKill: nil, processName: "cmux") == nil,
+                "warning pressure alone is common: a Force Quit then is not memory")
+        #expect(Self.previousRun(peak: 5_000).memoryExit(jetsamKill: nil, processName: "cmux") == nil,
+                "a peak hours ago at normal pressure is not memory")
+        #expect(Self.previousRun(pressure: "warning", peak: 5_000).memoryExit(jetsamKill: nil, processName: "cmux")?.kind == .previousOOM,
+                "warning pressure after a 5 GB peak is")
+        #expect(Self.previousRun(footprint: 4_096, peak: 4_096).memoryExit(jetsamKill: nil, processName: "cmux")?.kind == .previousOOM,
+                "a 4 GB last footprint is, as before")
         #expect(Self.previousRun(pressure: "critical", quitting: true).memoryExit(jetsamKill: nil, processName: "cmux") == nil,
                 "a quit someone asked for")
         #expect(Self.previousRun(pressure: "critical", signal: SIGSEGV).memoryExit(jetsamKill: nil, processName: "cmux") == nil,
@@ -256,9 +262,12 @@ nonisolated struct OutOfMemoryReportTests {
             Self.process(pid: 4242, name: "cmux", uuid: Self.appUUID, megabytes: 6_000, seconds: 100, reason: "vm-pageshortage"),
         ]).write(to: file)
         try FileManager.default.setAttributes([.modificationDate: launched.addingTimeInterval(60)], ofItemAtPath: file.path)
-        #expect(JetsamEventRecord.kill(of: 4242, since: launched, in: root)?.reason == "vm-pageshortage")
-        #expect(JetsamEventRecord.kill(of: 4243, since: launched, in: root) == nil)
-        #expect(JetsamEventRecord.kill(of: 4242, since: launched.addingTimeInterval(120), in: root) == nil,
+        let app: Set<String> = [Self.appUUID]
+        #expect(JetsamEventRecord.kill(of: 4242, uuids: app, since: launched, in: root)?.reason == "vm-pageshortage")
+        #expect(JetsamEventRecord.kill(of: 4243, uuids: app, since: launched, in: root) == nil)
+        #expect(JetsamEventRecord.kill(of: 4242, uuids: [Self.helperUUID], since: launched, in: root) == nil,
+                "the pid reused by another executable is not the app")
+        #expect(JetsamEventRecord.kill(of: 4242, uuids: app, since: launched.addingTimeInterval(120), in: root) == nil,
                 "a record from before the run's launch is an older process with the same pid")
     }
 
@@ -282,5 +291,18 @@ nonisolated struct OutOfMemoryReportTests {
         #expect(read.context?.memoryPressure == "warning")
         #expect(read.context?.footprintMegabytes == 977)
         #expect(read.context?.footprintPeakMegabytes == 4_321)
+    }
+
+    @Test func aCorruptRecordsHugeNumbersNeverTrap() {
+        let huge = Self.record(processes: [["pid": 1, "name": "cmux", "uuid": Self.daemonUUID, "rpages": 1e300, "lifetimeMax": -5,
+                                            "age": 1.8e19, "reason": "low-swap"]])
+        guard case .jetsam(let record) = JetsamEventRecord.contents(of: huge, ticksPerSecond: 1) else {
+            Issue.record("still a jetsam record"); return
+        }
+        let process = record.processes[0]
+        #expect(process.peakFootprintMegabytes == 0)
+        let report = MemoryPressureReport(kind: .jetsamKill, footprintMegabytes: process.footprintMegabytes,
+                                          exit: MemoryExit(process: process.name, uptimeSeconds: Int.max))
+        #expect(report.uptimeNanos == .max)
     }
 }

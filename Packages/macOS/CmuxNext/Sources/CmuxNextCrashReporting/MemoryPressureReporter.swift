@@ -78,8 +78,9 @@ public nonisolated struct MemoryPressureReport: Sendable, Equatable {
 
     /// The report for `exit`, its footprint at the end (or at the last record), its uptime as ``uptimeNanos``.
     public init(kind: Kind, footprintMegabytes: Int, exit: MemoryExit) {
+        let nanos = UInt64(max(0, exit.uptimeSeconds ?? 0)).multipliedReportingOverflow(by: 1_000_000_000)
         self.init(kind: kind, footprintMegabytes: footprintMegabytes, topOwners: [],
-                  uptimeNanos: UInt64(max(0, exit.uptimeSeconds ?? 0)) * 1_000_000_000, exit: exit)
+                  uptimeNanos: nanos.overflow ? .max : nanos.partialValue, exit: exit)
     }
 
     /// The event at the Sentry capture boundary. The reporter's normal
@@ -195,7 +196,8 @@ public final class MemoryPressureReporter: Sendable {
     private let isEnabled: @Sendable () -> Bool
     private let sink: Sink
     private let limiter: Mutex<MemoryPressureRateLimiter>
-    private let highFootprintMegabytes: Int
+    /// The footprint that counts as high (`CMUX_NEXT_MEMORY_FOOTPRINT_MB`, else 4 GB).
+    let highFootprintMegabytes: Int
     private let uptime: @Sendable () -> UInt64
     #if DEBUG || CMUX_BENCH_HOOKS
     // Lock carve-out: counted on the main actor (each level handed out), read by the debug socket. O(1) sections.
@@ -242,10 +244,11 @@ public final class MemoryPressureReporter: Sendable {
         // counted and sampled like one, and never sent as a report.
         let injection = events.debugOverride
         return events.observe { [weak self, weak injection] level in
-            onLevel(level)
+            let reports = injection?.injected == nil
+            // An injected level is no kernel reading: the run marker never keeps it.
+            if reports { onLevel(level) }
             guard let self else { return }
             handed.withLock { $0 += 1 }
-            let reports = injection?.injected == nil
             Task.detached(priority: .utility) {
                 let snapshot = sample()
                 if reports { self.note(level: level, snapshot: snapshot) }
