@@ -305,6 +305,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     required init?(coder: NSCoder) { fatalError() }
 
     public override func viewDidLoad() {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open chief viewDidLoad", since: benchOpenStart) }
+        #endif
         super.viewDidLoad()
         addChild(conversation)
         conversation.view.frame = view.bounds
@@ -433,10 +437,11 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         let unavailable: Bool
         if case .unavailable? = session.barItem { unavailable = true } else { unavailable = false }
         let sends = session.acceptsSendsNow
-        // Found once (the store changes on every keystroke and stream chunk).
-        if gatedViews.spinner == nil { gatedViews.spinner = packageView("conversation.initialLoading") }
-        if gatedViews.record == nil { gatedViews.record = packageView("conversation.composer.record") as? UIControl }
-        if gatedViews.plus == nil { gatedViews.plus = packageView("conversation.composer.plus") as? UIControl }
+        // Found once (the store changes on every keystroke and stream chunk); looked for at
+        // once when what they show changes.
+        let gate = [unavailable, sends]
+        findGatedViews(now: gate != gatedViews.applied)
+        gatedViews.applied = gate
         gatedViews.spinner?.alpha = unavailable ? 0 : 1
         // Voice messages, photos, polls and Send Later clear and drop the same way before
         // Chief connects: off until it takes sends (the text field and its gated Send stay).
@@ -472,12 +477,37 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         weak var spinner: UIView?
         weak var record: UIControl?
         weak var plus: UIControl?
+        /// When the conversation's views were last searched for the ones still missing.
+        var searchedAt: CFTimeInterval?
+        /// The availability last applied to them (unavailable, takes sends).
+        var applied: [Bool] = []
     }
 
     private var gatedViews = GatedViews()
 
-    private func packageView(_ identifier: String) -> UIView? {
-        conversation.view.firstSubview { $0.accessibilityIdentifier == identifier }
+    /// One walk of the conversation's views for the gated ones still missing, at most once a
+    /// second. Until every one was found, each store change walked the whole tree again, every
+    /// cell on screen included, once per missing view: a tenth of the main thread's time in a
+    /// burst of messages (the Chief bench's samples), for a view this composer does not have.
+    private func findGatedViews(now isDue: Bool) {
+        if gatedViews.spinner != nil, gatedViews.record != nil, gatedViews.plus != nil { return }
+        // Before the screen shows, its views are still being made: every change looks.
+        let now = CACurrentMediaTime()
+        if !isDue, let searched = gatedViews.searchedAt, now - searched < 1 { return }
+        gatedViews.searchedAt = viewIfLoaded?.window == nil ? nil : now
+        var spinner = gatedViews.spinner, record = gatedViews.record, plus = gatedViews.plus
+        _ = conversation.view.firstSubview { view in
+            switch view.accessibilityIdentifier {
+            case "conversation.initialLoading": spinner = spinner ?? view
+            case "conversation.composer.record": record = record ?? view as? UIControl
+            case "conversation.composer.plus": plus = plus ?? view as? UIControl
+            default: break
+            }
+            return spinner != nil && record != nil && plus != nil
+        }
+        gatedViews.spinner = spinner
+        gatedViews.record = record
+        gatedViews.plus = plus
     }
 
     // MARK: Chief's questions
@@ -576,7 +606,9 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// The streaming reply bubble and status line (``ChiefLiveBubble``),
     /// over the end of the transcript. Only the status line and its details
     /// take touches (``ChiefLiveHitArea``); everywhere else the transcript
-    /// under it scrolls and takes long-presses as usual.
+    /// under it scrolls and takes long-presses as usual. The transcript keeps
+    /// the overlay's height clear at its end (``liveBubbleHeightChanged(_:)``),
+    /// so the newest messages sit above it, not under it.
     private let liveHitArea = ChiefLiveHitArea()
     private lazy var liveBubble: UIHostingController<ChiefLiveBubble> = {
         let host = UIHostingController(rootView: ChiefLiveBubble(session: session, hitArea: liveHitArea))
@@ -588,8 +620,29 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     private lazy var liveBubbleContainer: ChiefLivePassthroughView = {
         let container = ChiefLivePassthroughView(hitArea: liveHitArea)
         container.translatesAutoresizingMaskIntoConstraints = false
+        container.onHeight = { [weak self] height in self?.liveBubbleHeightChanged(height) }
         return container
     }()
+
+    /// How far the overlay's bottom sits above the composer's field (``anchorLiveBubble()``).
+    private static let liveBubbleGap: CGFloat = 18
+    /// The transcript's last row rests this far above the field with no overlay
+    /// (`ConversationViewController.updateInsets`).
+    private static let transcriptRestGap: CGFloat = 16.71
+    /// The space between the last row and the overlay's top.
+    private static let liveBubbleClearance: CGFloat = 6
+
+    /// The overlay grew, shrank, showed or left: the transcript ends that much higher, so its
+    /// last row rests just above the overlay. At most 45% of the screen's height (the run's
+    /// expanded details can be taller); past that the overlay covers rows, as a sheet would.
+    private func liveBubbleHeightChanged(_ height: CGFloat) {
+        guard height > 0.5 else {
+            conversation.footerAccessoryRoom = 0
+            return
+        }
+        let room = height + Self.liveBubbleGap - Self.transcriptRestGap + Self.liveBubbleClearance
+        conversation.footerAccessoryRoom = min(max(0, room), view.bounds.height * 0.45)
+    }
     /// The bubble's bottom: on the composer once it is found, else the safe area.
     private var liveBubbleBottom: NSLayoutConstraint?
     private var liveBubbleOnComposer = false
@@ -629,6 +682,15 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         bottom.isActive = true
         liveBubbleBottom = bottom
     }
+
+    #if DEBUG
+    /// The streaming reply bubble as drawn, in this view (nil while none shows): the bench
+    /// watches it against the transcript's rows.
+    var benchLiveFrame: CGRect? {
+        guard session.shownLive != nil, liveBubble.parent === self else { return nil }
+        return liveBubbleContainer.layer.presentation()?.frame ?? liveBubbleContainer.frame
+    }
+    #endif
 
     private var headerAvatar: String?
     /// The chat whose colours the conversation draws (``applyChatColors()``).
@@ -687,6 +749,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     }
 
     public override func viewIsAppearing(_ animated: Bool) {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open chief viewIsAppearing", since: benchOpenStart) }
+        #endif
         super.viewIsAppearing(animated)
         conversation.setBackUnreadCount(backUnreadCount)
         // The person's text size is final once the screen is in the window.
@@ -701,6 +767,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     private var isCovered = false
 
     public override func viewWillAppear(_ animated: Bool) {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open chief viewWillAppear", since: benchOpenStart) }
+        #endif
         super.viewWillAppear(animated)
         isCovered = false
         restoreCarriedComposer()
@@ -780,6 +850,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     }
 
     public override func viewDidLayoutSubviews() {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("chief viewDidLayoutSubviews", since: benchOpenStart) }
+        #endif
         super.viewDidLayoutSubviews()
         clearTabBar()
         if view.window != nil, !isCovered { enableEdgePop() }
