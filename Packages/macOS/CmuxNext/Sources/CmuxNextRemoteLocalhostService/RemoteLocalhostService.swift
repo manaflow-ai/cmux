@@ -18,7 +18,7 @@ public final class RemoteLocalhostService {
     private let proxy = RemoteLocalhostProxy()
     /// Machines reached through a proxy of this Mac that another process runs for them, by machine id
     /// (``setProxyMachine(_:name:port:username:password:)``): a Cloud v2 chat's machine. No daemon of the app holds them.
-    private var proxyMachines: [String: (name: String, opener: CloudProxyLoopbackOpener)] = [:]
+    private var proxyMachines: [String: (name: String, opener: CloudProxyLoopbackOpener, everyHost: Bool)] = [:]
     private var clients: [ObjectIdentifier: LoopbackForwardClient] = [:]
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-localhost")
     /// cmux.json `browser.remoteLocalhost*`, live.
@@ -116,6 +116,10 @@ public final class RemoteLocalhostService {
     /// start (the caller shows the failure instead of loading).
     public func configuration(for tab: TabModel, url: URL?, base: BrowserTabConfiguration) async -> BrowserTabConfiguration? {
         var configuration = base
+        // A tab of the Cloud's browser: every page of it, public ones too, loads through its machine.
+        if let bound = boundTabs[tab.id]?.machine, proxyMachines[bound]?.everyHost == true {
+            return await proxiedConfiguration(configuration, machine: bound)
+        }
         let route = route(for: tab, engine: .cef, url: url)
         let plan = storePlan(for: tab, url: url)
         if case .thisMac = route {} else {
@@ -447,24 +451,34 @@ public final class RemoteLocalhostService {
     /// 127.0.0.1:`port` that the Cloud v2 bridge runs for it (cloud-ts apps/cmux-bridge/src/browser.ts): a tab bound
     /// to it (``expectPage(_:machine:)``) sends its loopback pages there. A newer call replaces the route (the
     /// bridge restarted). False for an id without the prefix.
+    ///
+    /// `everyHost` (the bridge's route says `egress`: its control plane and the machine carry any host): the tab is
+    /// the Cloud's browser, and every request of it, a public site as much as localhost, leaves from the machine.
+    /// Nothing of such a tab connects from this Mac; a tunnel that does not open is an error, never a direct load.
+    /// Without it only the tab's loopback pages go to the machine, as before.
     @discardableResult
-    public func setProxyMachine(_ id: String, name: String, port: UInt16, username: String, password: String) -> Bool {
+    public func setProxyMachine(_ id: String, name: String, port: UInt16, username: String, password: String, everyHost: Bool = false) -> Bool {
         guard id.hasPrefix(Self.proxyMachinePrefix), id.count > Self.proxyMachinePrefix.count else { return false }
         let opener = CloudProxyLoopbackOpener(proxyPort: port, credential: ProxyCredential(username: username, password: password))
-        proxyMachines[id] = (name: name, opener: opener)
+        proxyMachines[id] = (name: name, opener: opener, everyHost: everyHost)
         return true
     }
+
+    /// Whether proxy machine `id` carries every host of its tabs (``setProxyMachine(_:name:port:username:password:everyHost:)``).
+    public func proxyMachineCarriesEveryHost(_ id: String) -> Bool { proxyMachines[id]?.everyHost == true }
 
     /// Whether `id` is a machine reached through another process's proxy that is known now.
     public func isProxyMachine(_ id: String) -> Bool { proxyMachines[id] != nil }
 
     /// A new page's configuration for a tab bound to proxy machine `id`, as ``boundConfiguration(for:url:base:)``
     /// gives one for a daemon's machine: a loopback URL starts in the machine's derived store, any other in the
-    /// profile's store, which may not navigate to loopback. Nil when the machine is unknown or the proxy failed.
+    /// profile's store, which may not navigate to loopback. A machine that carries every host gets the machine's
+    /// store for every URL, a blank page too. Nil when the machine is unknown or the proxy failed.
     public func boundConfiguration(forProxyMachine id: String, url: URL?, base: BrowserTabConfiguration) async -> BrowserTabConfiguration? {
-        guard proxyMachines[id] != nil else { return nil }
+        guard let proxied = proxyMachines[id] else { return nil }
         var configuration = base
         configuration.initialURL = url
+        if proxied.everyHost { return await proxiedConfiguration(configuration, machine: id) }
         if let url, LoopbackHost(url: url)?.isLoopback == true {
             return await proxiedConfiguration(configuration, machine: id)
         }
@@ -477,14 +491,17 @@ public final class RemoteLocalhostService {
         let key = Self.machineKey(registryID: id)
         let port: UInt16
         do {
-            port = try await proxy.listen(for: key, route: .init(machineName: proxied.name, opener: proxied.opener))
+            port = try await proxy.listen(for: key, route: .init(
+                machineName: proxied.name, opener: proxied.opener,
+                allowsDirectDestinations: !proxied.everyHost, tunnelsEveryHost: proxied.everyHost
+            ))
         } catch {
             logger.error("remote-localhost proxy for \(proxied.name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             return nil
         }
         var configuration = base
         configuration.machineStore = BrowserMachineStore(machineKey: key, machineName: proxied.name, proxyPort: port)
-        configuration.navigationGuard = .loopbackOnly
+        configuration.navigationGuard = proxied.everyHost ? .none : .loopbackOnly
         return configuration
     }
 

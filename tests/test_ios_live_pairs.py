@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -125,10 +126,36 @@ class IosLivePairs(unittest.TestCase):
         self.assertIn('"reserved_for": "aziz"', self.ok("a", "pair", "list"))
 
     def without_reach(self, home: Path) -> dict:
-        """PATH without the fake reach (or any other), HOME with nothing where ws-sync or leo-workspace puts one."""
-        dirs = [d for d in os.environ["PATH"].split(os.pathsep) if d and not (Path(d) / "reach").exists()]
+        """PATH without the fake reach (or any other), HOME with nothing where ws-sync or leo-workspace puts one.
+        A folder that holds a reach is replaced by a copy of it made of links to everything else in it, so git or
+        python3 beside a reach (~/.local/bin, /opt/homebrew/bin) stay on PATH."""
+        dirs = []
+        for n, d in enumerate(d for d in os.environ["PATH"].split(os.pathsep) if d):
+            if not (Path(d) / "reach").exists():
+                dirs.append(d)
+                continue
+            mirror = home.parent / f"{home.name}-path-{n}"
+            mirror.mkdir(parents=True, exist_ok=True)
+            for entry in Path(d).iterdir():
+                if entry.name != "reach" and not (mirror / entry.name).exists():
+                    (mirror / entry.name).symlink_to(entry)
+            dirs.append(str(mirror))
         home.mkdir(parents=True, exist_ok=True)
         return dict(PATH=os.pathsep.join(dirs), HOME=str(home))
+
+    def test_no_reach_keeps_every_other_tool_in_reachs_folder(self) -> None:
+        # A reach that shares a folder with git or python3 (~/.local/bin, /opt/homebrew/bin) took them off PATH too,
+        # and ios-live then failed on the missing tool, not on the missing reach.
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        for name in ("reach", "only-here"):
+            (tools / name).write_text("#!/bin/sh\n")
+            (tools / name).chmod(0o755)
+        with unittest.mock.patch.dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}"):
+            path = self.without_reach(self.tmp / "tools-home")["PATH"]
+        self.assertIsNone(shutil.which("reach", path=path))
+        self.assertIsNotNone(shutil.which("only-here", path=path))
+        self.assertIsNotNone(shutil.which("git", path=path))
 
     def test_with_no_reach_a_host_call_says_reach_is_missing(self) -> None:
         # Before: every pair said {"up": false, "error": "no answer"} and exited 0: "reach: command not found" went
@@ -270,7 +297,8 @@ class StaleSimService(unittest.TestCase):
         body = text[text.index("sim_create() {"):]
         body = body[:body.index("\n}\n")]
         guard = body.index('grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim')
-        restart = body.index('pkill -u "$(id -u)" -f com.apple.CoreSimulator.CoreSimulatorService')
+        # By its launchd job in this user's domain, so no other process whose arguments name the service is hit.
+        restart = body.index('launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService"')
         self.assertLess(guard, restart)
         self.assertLess(restart, body.rindex('simctl create "$@"'))
         self.assertIn('udid="$(sim_create "$device_name" "$dtype" "$runtime")"', text)

@@ -9,10 +9,16 @@ import {
   includedFirst,
   includedNeedsConsent,
   includedNoteKey,
+  includedEntryId,
+  includedEntryOf,
   includedOffer,
+  includedOfferFor,
+  includedOffers,
+  includedPick,
+  includedRowName,
   includedPreselected,
   ownCloudLogin,
-  withIncludedOffer,
+  withIncludedEntries,
   type InferenceBridge,
 } from "./cloudV2Inference";
 import type { InferenceTiers } from "./inferenceConsent";
@@ -90,31 +96,116 @@ test("the offer is the backend's lowest rank, under its name; no offer or an una
   expect(includedNoteKey("retained")).toBe("cloudIncluded.noteShared");
 });
 
-test("the picker lists the included model first, in its agent's entry, and never the bridge", () => {
+const four = (over: Partial<Record<string, "zdr" | "retained">> = {}) =>
+  tiers("zdr", {
+    offer: [
+      ["particle-ai/particle-1", "Particle-1"],
+      ["deepseek-ai/deepseek-v41-flash-1017", "DeepSeek V4.1 Flash"],
+      ["moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro"],
+      ["particle-ai/glm-5.3-flash", "GLM 5.3 Flash (Particle)"],
+    ].map(([model, name], rank) => ({
+      id: `included:${model}`,
+      agent: "claude",
+      model: model!,
+      name: name!,
+      provider: "Particle",
+      tier: over[model!] ?? ("zdr" as const),
+      rank,
+      ...(rank === 0 ? { preselect: "no_login" } : {}),
+      // The backend lists the first model's reasoning levels; the rest list none (an earlier backend).
+      ...(rank === 0 ? { efforts: ["none", "low", "medium", "high"], default_effort: "medium" } : {}),
+    })),
+  });
+const note = (tier: "zdr" | "retained") =>
+  tier === "zdr" ? "Included · zero data retention" : "Included · shared-data";
+
+test("the picker lists the included models under their provider's own entry, first, and never inside the agent's", () => {
   const entries = [
     { id: "codex", name: "Codex", models: [{ id: "gpt-5", name: "GPT-5" }], top: ["gpt-5"] },
-    { id: "claude", name: "Claude Code", models: [{ id: "opus", name: "Opus" }], top: ["opus"] },
+    {
+      id: "claude",
+      name: "Claude Code",
+      // A machine that reports an included model as one of Claude Code's: it is still not listed there.
+      models: [
+        { id: "particle-ai/particle-1", name: "particle-ai/particle-1" },
+        { id: "opus", name: "Opus" },
+      ],
+      top: ["particle-ai/particle-1", "opus"],
+    },
   ];
-  const offer = includedOffer(tiers("zdr"))!;
-  const listed = withIncludedOffer(entries, offer, "Included with your plan · zero data retention");
-  expect(listed.map((entry) => entry.id)).toEqual(["claude", "codex"]);
-  expect(listed[0]!.models[0] as unknown).toEqual({
-    id: "particle-ai/particle-1",
-    name: "Particle-1",
-    shortName: "Particle-1",
-    included: "Included with your plan · zero data retention",
+  const offers = includedOffers(four({ "moonshotai/kimi-k3.1-pro": "retained" }));
+  expect(offers.map((offer) => offer.preselect)).toEqual([true, false, false, false]);
+  const listed = withIncludedEntries(entries, offers, note);
+  // Particle leads the rail (the picker draws its entries in this order, under the star), ahead of Claude.
+  expect(listed.map((entry) => entry.id)).toEqual(["particle", "codex", "claude"]);
+  expect(listed[0] as unknown).toEqual({
+    id: "particle",
+    name: "Particle",
+    mark: "particle",
+    pickable: true,
+    models: [
+      // The row carries the offer's reasoning levels and default: the picker's Reasoning column lists them, since the
+      // agent that runs the model offers none for it. A model the backend lists no levels for has none.
+      {
+        id: "particle-ai/particle-1",
+        name: "Particle-1",
+        shortName: "Particle-1",
+        included: note("zdr"),
+        efforts: ["none", "low", "medium", "high"],
+        defaultEffort: "medium",
+      },
+      {
+        id: "deepseek-ai/deepseek-v41-flash-1017",
+        name: "DeepSeek V4.1 Flash",
+        shortName: "DeepSeek V4.1 Flash",
+        included: note("zdr"),
+      },
+      // Each row's note is its own tier's.
+      { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", shortName: "Kimi K3.1 Pro", included: note("retained") },
+      // Inside Particle's entry the name does not say Particle again.
+      { id: "particle-ai/glm-5.3-flash", name: "GLM 5.3 Flash", shortName: "GLM 5.3 Flash", included: note("zdr") },
+    ],
   });
-  expect(listed[0]!.models.map((model) => model.id)).toEqual(["particle-ai/particle-1", "opus"]);
-  expect(listed[0]!.top).toEqual(["particle-ai/particle-1", "opus"]);
-  // The entry is the agent's: its name is "Claude Code", no entry is the bridge harness or named for it.
+  // Claude Code lists only its own models.
+  expect(listed[2]!.models.map((model) => model.id)).toEqual(["opus"]);
+  expect(listed[2]!.top).toEqual(["opus"]);
   expect(listed.some((entry) => entry.id === CLOUD_V2_HARNESS || /cloud v2/i.test(entry.name))).toBe(false);
-  // The person's own models stay, in their order; This Mac's list is not this function's (no offer: unchanged).
-  expect(withIncludedOffer(entries, undefined, "")).toEqual(entries);
-  // An agent the picker does not list: nothing is made up.
-  expect(withIncludedOffer([entries[0]!], offer, "note")).toEqual([entries[0]!]);
-  // Listed twice, the model is one row.
-  const twice = withIncludedOffer(listed, offer, "note");
-  expect(twice[0]!.models.filter((model) => model.id === offer.model)).toHaveLength(1);
+  // No offer (This Mac's picker, a plan with none): the list is the person's own, unchanged.
+  expect(withIncludedEntries(entries, [], note)).toEqual(entries);
+  // The agent that runs the offer is not listed: no entry is made up for a model nothing here can start.
+  expect(withIncludedEntries([entries[0]!], offers, note)).toEqual([entries[0]!]);
+  // Listed twice, it is one entry with each model once.
+  const twice = withIncludedEntries(listed, offers, note);
+  expect(twice.map((entry) => entry.id)).toEqual(["particle", "codex", "claude"]);
+  expect(twice[0]!.models).toHaveLength(4);
+});
+
+test("an included entry is a view: its pick starts the agent that runs it, and that agent's chat reads as the entry's", () => {
+  const offers = includedOffers(four({ "moonshotai/kimi-k3.1-pro": "retained" }));
+  expect(includedEntryId("Particle")).toBe("particle");
+  expect(includedEntryId("Moonshot AI")).toBe("moonshot-ai");
+  // A pick of a row, and of the entry alone (its first model).
+  expect(includedPick(offers, "particle", "moonshotai/kimi-k3.1-pro")).toMatchObject({
+    harness: "claude",
+    model: "moonshotai/kimi-k3.1-pro",
+    offer: { tier: "retained" },
+  });
+  expect(includedPick(offers, "particle")).toMatchObject({ harness: "claude", model: "particle-ai/particle-1" });
+  // Any other pick is itself, with no offer.
+  expect(includedPick(offers, "claude", "opus")).toEqual({ harness: "claude", model: "opus" });
+  expect(includedPick(offers, "codex")).toEqual({ harness: "codex" });
+  expect(includedPick([], "particle", "particle-ai/particle-1")).toEqual({
+    harness: "particle",
+    model: "particle-ai/particle-1",
+  });
+  // The running row: a Claude chat on an included model is checked in Particle's entry, on its own in Claude's.
+  expect(includedEntryOf(offers, "claude", "particle-ai/particle-1")).toBe("particle");
+  expect(includedEntryOf(offers, "claude", "opus")).toBe("claude");
+  expect(includedEntryOf(offers, "codex", "particle-ai/particle-1")).toBe("codex");
+  expect(includedEntryOf(offers, undefined, undefined)).toBeUndefined();
+  expect(includedOfferFor(offers, "claude", "particle-ai/glm-5.3-flash")?.name).toBe("GLM 5.3 Flash (Particle)");
+  expect(includedRowName({ name: "GLM 5.3 Flash (Particle)", provider: "Particle" })).toBe("GLM 5.3 Flash");
+  expect(includedRowName({ name: "(Particle)", provider: "Particle" })).toBe("(Particle)");
 });
 
 test("the included model is preselected only for a person with no model login and no pick of their own", () => {
@@ -293,4 +384,48 @@ test("a status ask that keeps failing is not repeated by itself; a button's ask 
   expect(asked).toHaveLength(2);
   expect(await store.askConsent()).toBe("unknown");
   expect(asked).toHaveLength(3);
+});
+
+test("in shared-data mode the models it serves say shared-data and how much more usage; the rest keep their tier", () => {
+  const shared = () => four({ "moonshotai/kimi-k3.1-pro": "retained" });
+  // Zero data retention (not in the mode): each row keeps the backend's tier and names no multiple.
+  expect(includedOffers(shared()).map((offer) => [offer.model, offer.tier, offer.more])).toEqual([
+    ["particle-ai/particle-1", "zdr", undefined],
+    ["deepseek-ai/deepseek-v41-flash-1017", "zdr", undefined],
+    ["moonshotai/kimi-k3.1-pro", "retained", undefined],
+    ["particle-ai/glm-5.3-flash", "zdr", undefined],
+  ]);
+  // In the mode: the two models it serves run shared-data with the backend's multiple, also one a zero data
+  // retention route could serve; a model the mode does not serve keeps zero data retention.
+  const on = {
+    ...shared(),
+    retention: retention({
+      active: true,
+      retained_multiplier: 3,
+      models: [
+        { id: "particle-ai/particle-1", name: "Particle-1" },
+        { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" },
+      ],
+    }),
+  } as InferenceTiers;
+  const offers = includedOffers(on);
+  expect(offers.map((offer) => [offer.model, offer.tier, offer.more])).toEqual([
+    ["particle-ai/particle-1", "retained", 3],
+    ["deepseek-ai/deepseek-v41-flash-1017", "zdr", undefined],
+    ["moonshotai/kimi-k3.1-pro", "retained", 3],
+    ["particle-ai/glm-5.3-flash", "zdr", undefined],
+  ]);
+  // The row's note is given the multiple, so the picker can say it.
+  const entries = [{ id: "claude", name: "Claude Code", models: [{ id: "sonnet", name: "Sonnet" }] }];
+  const listed = withIncludedEntries(entries, offers, (tier, more) => (more ? `${tier} ${more}x` : tier));
+  expect(listed[0]!.models.map((model) => (model as { included?: string }).included)).toEqual([
+    "retained 3x",
+    "zdr",
+    "retained 3x",
+    "zdr",
+  ]);
+  // No number from the backend: shared-data is still said, with no multiple made up.
+  const bare = { ...on, retention: { ...on.retention!, retained_multiplier: null } } as InferenceTiers;
+  expect(includedOffers(bare)[0]).toMatchObject({ tier: "retained" });
+  expect(includedOffers(bare)[0]!.more).toBeUndefined();
 });

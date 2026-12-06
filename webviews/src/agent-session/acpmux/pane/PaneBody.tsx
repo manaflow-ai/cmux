@@ -349,7 +349,6 @@ export type PaneBodyDeps = NewTabShown &
     noDismissRegistry: {
       recap: React.NamedExoticComponent<RowProps>;
       memoryOffer: React.NamedExoticComponent<RowProps>;
-      promptCoach: React.NamedExoticComponent<RowProps>;
       presetApproval: React.NamedExoticComponent<RowProps>;
     };
     toggleActivity: (id: string, covers?: readonly string[]) => void;
@@ -976,6 +975,7 @@ export function drawPaneBody({
                       readChatCommands={readSessionCommands}
                       key={newTabGeneration}
                       environments
+                      {...(newTab.isSplit === true ? { isSplit: true } : {})}
                       onLeaveDraft={leaveNewTabDraft}
                       takeDraft={takeNewTabDraft}
                       initialNewProject={initialNewProject}

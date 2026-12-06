@@ -34,6 +34,8 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 //   cloud_machines   list | resume:<id> | pause:<id> | delete:<id>            the machine list and its menu
 //   cloud_prewarm    [<size>]:[<agent>]                 the person writes a Cloud draft: a standby machine for
 //                                                        its start, where the backend makes them (prewarm.ts)
+//   cloud_wake       typing                             the person writes this chat's next prompt: its machine,
+//                                                        if it sleeps, is woken now. Said to nobody
 //
 // A move takes longer than a page waits for an option, so `cloud_move_from` and `cloud_move`
 // answer at once and the work goes on; every answer carries where things stand in
@@ -54,8 +56,10 @@ export const CLOUD = {
   machine: "cloud_machine",
   machines: "cloud_machines",
   prewarm: "cloud_prewarm",
+  wake: "cloud_wake",
   /// Included models and their data tiers (`status`), and the person's own choices: `agree` and `revoke` (that the
-  /// named provider may retain and use prompts and outputs), `team:on` and `team:off` (a shared team's admin).
+  /// named provider may retain and use prompts and outputs), `team:on` and `team:off` (a shared team's admin), `agree:team`
+  /// (an admin's one press: the team's switch on and their own agreement).
   /// The answer is `_meta["cmux.cloud"].inference`. A page sets `agree` only on the person's own press.
   inference: "cloud_inference",
 } as const;
@@ -175,14 +179,21 @@ export class Extras {
           this.checkouts.set(s.id, { at: Date.now(), url: made.url });
           return;
         }
-        const change = { agree: { consent: true }, revoke: { consent: false }, "team:on": { team_enabled: true }, "team:off": { team_enabled: false } }[value];
-        if (!change && value !== "status") throw new Error(`cloud_inference takes status, agree, revoke, team:on, team:off or checkout, not ${value.slice(0, 40)}`);
+        // `agree:team` is a team admin's one press: the mode on for the team and their own agreement, in one request (a
+        // press is spent once, so the two cannot be two asks).
+        const change = { agree: { consent: true }, "agree:team": { team_enabled: true, consent: true }, revoke: { consent: false }, "team:on": { team_enabled: true }, "team:off": { team_enabled: false } }[value];
+        if (!change && value !== "status") throw new Error(`cloud_inference takes status, agree, agree:team, revoke, team:on, team:off or checkout, not ${value.slice(0, 40)}`);
         if (change) await this.host.client.call("PUT", "/v1/model-route/retention", change);
         this.inferences.set(s.id, { at: Date.now(), inference: await this.host.client.call("GET", "/v1/model-route/inference") });
         return;
       }
       case CLOUD.machines:
         this.lists.set(s.id, { at: Date.now(), list: await machinesAsk(this.host.client, value) });
+        return;
+      case CLOUD.wake:
+        // A hint: answered at once, and a refusal (a backend without the route, a machine that cannot wake) is the
+        // prompt's to say when it is sent.
+        if (s.threadId) void this.host.client.wake(s.threadId).catch((e: unknown) => this.host.log(`wake for typing: ${(e as Error).message}`));
         return;
       case CLOUD.prewarm: {
         // The person writes a Cloud draft: a standby for the start that follows. Said to nobody. Answered once the

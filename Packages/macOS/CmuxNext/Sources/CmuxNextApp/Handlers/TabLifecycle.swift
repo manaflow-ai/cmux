@@ -6,6 +6,7 @@ import CmuxNextBrowser
 import CmuxNextBrowserTabs
 import CmuxNextControl
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextSettings
 import CmuxNextTabs
 import CmuxNextWakeups
@@ -452,11 +453,8 @@ enum TabLifecycle {
             return CloseUndoToasts.close(in: controller, ctx.actingTabs(invocation, controller, StripTabID(tab.id)))
         }
         let daemon = ctx.services.daemon(for: pane)
-        if ProvisionalTab.isProvisional(surface: tab.surface) {
-            _ = daemon.cancelCreation(tab: tab.id)
-            return
-        }
-        let command = daemon.closeCommand(for: tab)
+        if ProvisionalTab.isProvisional(surface: tab.surface) { _ = daemon.cancelCreation(tab: tab.id); return }
+        let command = daemon.closeCommand(for: tab, closeSizing: LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: nil))
         if tab.kind == .remoteTerminal { ctx.services.remoteTerminals.viewClosed(tab) }
         ctx.send(command.label, command.run)
     }

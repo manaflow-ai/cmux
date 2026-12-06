@@ -105,75 +105,19 @@ jobs:
           BASE: ${{ inputs.base }}
         run: python3 scripts/ci/ios_internal_builder.py twin --sha "$SHA" --base "$BASE"
 
-  # The archive prefers the dedicated minis (vars.CI_IOS_INTERNAL_RUNNER: one or
-  # more glaeda-runner-<runner name> labels, preferred first, each a machine that
-  # runs no PR code, warm caches) but never waits on them: this job hands on the
-  # first one online and idle (up to 5 min while one is busy), else the archive
-  # takes a fleet Mac with Xcode 27. Before, runs-on read the variable
-  # directly, and a set variable never falls through, so every archive waited
-  # on one mini (scripts/ci/ios_internal_runner.py). No PR pool: the archive is
-  # what ships to TestFlight. Reads the runner list only; no feat-cmux-next code.
-  pick-archive-runner:
-    name: Pick the archive runner
-    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 10
-    # The routing App key, as every other runner picker reads it.
-    environment:
-      name: ci-routing-agent
-      deployment: false
-    permissions:
-      contents: read
-    outputs:
-      dedicated: ${{ steps.pick.outputs.dedicated }}
-      attempt: ${{ steps.pick.outputs.attempt }}
-      fallback: ${{ steps.pick.outputs.fallback }}
-    steps:
-      - name: Checkout the picker at the workflow commit
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        continue-on-error: true
-        timeout-minutes: 2
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ci
-
-      - name: Mint the runner-list token
-        id: route-token
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && vars.CI_IOS_INTERNAL_RUNNER != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-
-      - name: Pick the dedicated mini while it can take the job, else an Xcode 27 fleet Mac
-        id: pick
-        continue-on-error: true
-        timeout-minutes: 8
-        env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          ROUTE_TOKEN: ${{ steps.route-token.outputs.token }}
-          DEDICATED_LABEL: ${{ vars.CI_IOS_INTERNAL_RUNNER }}
-          # Where the archive goes when no online runner carries xcode-27.2 (the signer's Mac: its image has Xcode 27).
-          FALLBACK_MAC: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }}
-        run: python3 scripts/ci/ios_internal_runner.py
-
   archive:
     name: Archive (unsigned, no secrets)
-    needs: pick-archive-runner
     # !cancelled(): a failed picker leaves its outputs empty and the archive takes the fallback.
     if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
-    # The pick counts only on the attempt it was made for, so a re-run of failed
-    # jobs that keeps the picker's outputs takes the fallback. The fallback asks for
-    # cmux-mac AND xcode-27.2: the fleet scheduler places an xcode-X label only on a
-    # Mac that has that Xcode (build-fleet sched grant.go, Mac.canRun). Plain
-    # cmux-mac (#49326) also took 26.6-only Macs (cmux8s, cmux10s), where
-    # "Pin Xcode 27" fails: no INTERNAL build shipped after 08:16Z 11-25. The picker's `fallback` (a
-    # Blacksmith Mac) replaces that label set when the runner census shows no online runner carrying
-    # xcode-27.0: run 45717448413 waited 2 h 23 min on it with no Mac offering Xcode 27.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.pick-archive-runner.outputs.attempt == format('{0}', github.run_attempt) && needs.pick-archive-runner.outputs.dedicated != '' && needs.pick-archive-runner.outputs.dedicated || fromJSON(needs.pick-archive-runner.outputs.fallback != '' && needs.pick-archive-runner.outputs.fallback || '["cmux-mac","xcode-27.2"]') }}
+    # The archive states what it needs, cmux-mac and xcode-27.2, and the fleet scheduler (cmuxterm-hq build-fleet
+    # internal/sched grant.go: GrantMac, Mac.canRun) places it on a Mac that has that Xcode, at the job's own size.
+    # It asks for xcode-27.2, not plain cmux-mac: plain cmux-mac (#49326) also took 26.6-only Macs (cmux8s, cmux10s),
+    # where "Pin Xcode 27" fails (no INTERNAL build shipped after 08:16Z 11-25).
+    # A picker job used to read the runner list first (scripts/ci/ios_internal_runner.py) to prefer the dedicated
+    # minis, else a Blacksmith Mac when no runner carried Xcode 27; every archive on 2026-12-05 ran on this label
+    # set anyway (runs 47540729803, 47538464473, 47536600225), so the pick cost a Linux job and its queue for no
+    # change (CI v2 R2, RFD 0106 steps 8-9).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
     timeout-minutes: 90
     outputs:
       marketing: ${{ steps.stamp.outputs.marketing }}
@@ -211,9 +155,9 @@ jobs:
         /samples/
         /scripts/cmux-next/gen-device-glyph-swift.py
         /webviews/src/ui/deviceGlyphKinds.json
-      # The dedicated mini keeps ~/cmux-mobile-builds/.cache (xcframework, cargo,
-      # SwiftPM) warm between builds; a fallback Mac builds under its temp.
-      HOSTED_FALLBACK: ${{ !(needs.pick-archive-runner.outputs.attempt == format('{0}', github.run_attempt) && needs.pick-archive-runner.outputs.dedicated != '') }}
+      # The archive builds under the runner's temp, with Swift package clones and the compilation cache under
+      # the runner's home (the fleet Mac the scheduler placed it on; no dedicated mini is picked any more).
+      HOSTED_FALLBACK: 'true'
     steps:
       - name: Check the commit
         id: source
