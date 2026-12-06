@@ -527,7 +527,6 @@ def test_operational_ci_helpers_skip_product_areas() -> None:
     # workflows and are never read by the Xcode product.
     for path in (
         "scripts/ci/actions_artifact_prune.py",
-        "scripts/ci/cleanup-stale-runs.py",
         "scripts/ci/queue_janitor.py",
         "scripts/ci/triage-radar.py",
         "scripts/ci/notify-indexnow.py",
