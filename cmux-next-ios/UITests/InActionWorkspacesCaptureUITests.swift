@@ -12,7 +12,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     static let list = ["-cmux-mobile-tab", "workspaces"]
 
     /// Iteration only: the scenes still to verify (nil: every scene, the final run).
-    static let focus: Set<String>? = ["banner-pairing","banner-pairing-reset","banner-refresh-failed","workspaces-scoped-connecting","workspace-tab-still-opening","workspace-tab-action-failed","terminal-chat-face-opening","screens-loading","screens-empty","panes-loading","panes-empty","command-palette-empty"]
+    static let focus: Set<String>? = ["banner-pairing","banner-pairing-reset","banner-pairing-denied","banner-pairing-failed","pairing-failures","banner-signed-out","workspaces-scoped-connecting","workspaces-scoped-not-connected","workspace-tab-still-opening"]
 
     @MainActor
     func lane(_ scenes: [Scene]) {
@@ -206,14 +206,19 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
         lane([
             Scene(id: "workspaces-scoped-failed", args: Self.list, faults: "live=fresh,daemon=mute",
                   reach: { app in Self.filter(app, to: "mac-studio", after: 2) }, expect: "Can't connect to", timeout: 30, after: Self.unfilter),
-            // Filtered to the MacBook Pro, which answered with no workspaces; its link drops 6 s in and
-            // every redial hangs: the kept (empty) list, the Mac online, the link redialing.
-            Scene(id: "workspaces-scoped-connecting", args: Self.list, faults: "live=on,macs=two,link=drop,daemon=empty",
-                  reach: { app in Self.filter(app, to: "mbp", after: 2) }, expect: "Connecting to", timeout: 40, after: Self.unfilter),
+            // Filtered to the MacBook Pro, whose kept list is empty: its first dial is refused and the
+            // redial never answers, so the page waits on the link (no skeleton: the list is known).
+            Scene(id: "workspaces-scoped-connecting", args: Self.list, faults: "live=on,macs=two,link=failhang,seed=mbp-empty",
+                  reach: { app in Self.filter(app, to: "mbp", after: 2) }, expect: "Connecting to", timeout: 30, after: Self.unfilter),
             Scene(id: "workspaces-scoped-others-mac", args: Self.list, faults: "live=fresh,macs=teammate",
                   reach: { app in Self.filter(app, to: "mac-studio", after: 2) }, expect: "belongs to a teammate", timeout: 25, after: Self.unfilter),
             // Home's list over kept rows when the Mac's Home channel does not open.
             Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't refresh", timeout: 60),
+            // The cmux service never answers, so this phone never registers with the team and its
+            // link moves to no Mac: the kept list names both Macs online, and the MacBook Pro the
+            // filter shows has no link.
+            Scene(id: "workspaces-scoped-not-connected", args: Self.list, faults: "live=on,svc=hang",
+                  reach: { app in Self.filter(app, to: "mbp", after: 2) }, expect: "isn't connected", timeout: 20, after: Self.unfilter),
             Scene(id: "chats-unavailable", args: ["-cmux-mobile-settings-page", "transport", "-cmux-mobile-transport-details", "YES"],
                   faults: "live=on", reach: { app in C.pause(25); return C.scrollDown(app, times: 4) }, expect: "Chats:", timeout: 60),
             Scene(id: "mac-folders-errors", args: Self.list + ["-cmux-mobile-reset-folder-access"], faults: "live=on,folders=garbage",
@@ -325,7 +330,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     @MainActor
     func testWorkspacePage() {
         let oneAtATime = Self.list + ["-cmux-mobile-mock-create-delay", "30", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
-        let quickOpen = Self.list + ["-cmux-mobile-mock-create-delay", "2.5", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
+        let quickOpen = Self.list + ["-cmux-mobile-mock-create-delay", "4", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
         let newTerminal: @MainActor (XCUIApplication) -> String? = { app in
             C.steps([{ C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(C.label(app, contains: "New Terminal"), "New Terminal") }])
         }

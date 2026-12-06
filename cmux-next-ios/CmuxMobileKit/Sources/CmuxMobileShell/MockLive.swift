@@ -15,6 +15,7 @@ import Foundation
 /// that outside slow, silent or failing, so the real coordinator and screens say what they say.
 ///
 /// - `live=on`: launch from a kept snapshot (the Mac Studio and its rows); `live=fresh`: a first launch.
+/// - `link=failhang`: the first dial is refused and every redial hangs.
 /// - `link=hang|fail|drop|flap|slow:N`: the dial never answers / is refused / connects then drops
 ///   and every redial hangs / connects, drops, fails for a while and comes back / takes N seconds.
 /// - `svc=hang|fail|delete-fail`: the cmux service never answers / answers 503 (to everything, or to removals).
@@ -43,8 +44,13 @@ enum MockLive {
         guard let mode = MockFaults.mode("live") else { return nil }
         // The account's data comes from the live path alone, as a live account's does.
         store.teams = []
-        // The Mac a filter picked in an earlier launch is not this launch's (each scene starts clean).
-        UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(teamID)")
+        // The Mac this phone picked: the Mac Studio, from the kept launch (each scene starts the same;
+        // a filter in an earlier launch does not carry over); none on a first launch.
+        if mode == "fresh" {
+            UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(teamID)")
+        } else {
+            UserDefaults.standard.set(studio, forKey: "cmuxMobile.live.mac.\(teamID)")
+        }
         store.activeTeamID = ""
         store.workspaces = []
         // `chief=fail`: Home's rows kept from an earlier read (its cache), so the failed read shows over them.
@@ -182,6 +188,14 @@ final class MockLiveDialer: MacLinkDialer, @unchecked Sendable {
             throw LinkError(code: LinkError.unauthorized, message: "the service refused the access token")
         case "fail":
             try await Task.sleep(for: .milliseconds(400))
+            throw unreachable
+        case "failhang":
+            // The first dial is refused; every redial never answers.
+            if n == 1 {
+                try await Task.sleep(for: .milliseconds(400))
+                throw unreachable
+            }
+            try await Task.sleep(for: .seconds(3_600))
             throw unreachable
         case "drop" where n > 1:
             try await Task.sleep(for: .seconds(3_600))
