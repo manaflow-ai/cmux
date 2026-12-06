@@ -223,17 +223,23 @@ fn circuit_listing(
     (entry.to == to).then(|| entry.told.subscribe())
 }
 
-/// `listed {transferId, listed, listedMs}` on the source, over the circuit move `moved_id` was
-/// answered on: the target's heartbeat listed the chat. Kept for [`listed_over_circuit`], so
+/// A listing report on the source, over the circuit move `moved_id` was
+/// answered on: the outcome of waiting on the target's heartbeat. Kept for [`listed_over_circuit`], so
 /// the source's `listed` ask needs no hub trip.
 pub fn note_listed(from: &str, moved_id: Option<&str>, params: &Value) -> Result<Value, RpcError> {
     let transfer_id = params.get("transferId").and_then(Value::as_str).unwrap_or("");
     if moved_id.is_none_or(|id| id != transfer_id) || transfer_id.is_empty() {
         return Err(pull_error("unknown", format!("no move {transfer_id:?} was answered here")));
     }
-    let told = json!({"listed": params.get("listed").cloned().unwrap_or(Value::Null),
-                      "listedMs": params.get("listedMs").cloned().unwrap_or(Value::Null),
-                      "via": "circuit"});
+    // Older peers reported a completed wait as `listed: true`, even on timeout.
+    let mut told = json!({
+        "listed": params.get("listed"),
+        "listedMs": params.get("listedMs"),
+        "via": "circuit",
+    });
+    if let Some(acknowledged) = params.get("listingAcknowledged").and_then(Value::as_bool) {
+        told["listingAcknowledged"] = json!(acknowledged);
+    }
     // The entry made here when the source's ask has not come yet; one naming another machine
     // is left alone.
     if circuit_listing(transfer_id, from).is_some()

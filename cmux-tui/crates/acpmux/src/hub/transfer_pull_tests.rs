@@ -1,5 +1,26 @@
 use super::*;
 
+#[tokio::test(start_paused = true)]
+async fn move_listing_receipts_keep_the_wait_when_the_heartbeat_times_out() {
+    let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(config, store);
+    let beat = Arc::new(crate::server::mesh_relay::Beat::new());
+    *hub.mesh_beat.lock().unwrap() = Arc::downgrade(&beat);
+
+    let immediate = hub.list_on_mesh_now().await.unwrap();
+    assert!(!immediate.listed);
+    assert!(u128::from(immediate.elapsed_ms) >= MOVED_LISTED_WAIT.as_millis());
+
+    let id = "t-listing-timeout";
+    assert!(hub.list_on_mesh_after(id));
+    let deferred = hub.transfer_pull_listed(&json!({"listed": id})).await.unwrap();
+    assert_eq!(deferred["listed"], false);
+    assert_eq!(deferred["listingAcknowledged"], false);
+    assert!(u128::from(deferred["listedMs"].as_u64().unwrap()) >= MOVED_LISTED_WAIT.as_millis());
+}
+
 #[test]
 fn a_move_folder_is_checked_before_anything_is_made() {
     let folder = |v: Value| named_folder(v.as_object().unwrap());
