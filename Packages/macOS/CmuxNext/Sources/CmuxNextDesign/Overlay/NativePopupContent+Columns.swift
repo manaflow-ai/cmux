@@ -11,6 +11,8 @@ extension NativePopupContent {
     /// The band's cap when the page names none, as the web frame's (259 px less its search row).
     static let columnsDefaultHeight: CGFloat = 220
 
+    /// The search accessory, the spanning rows and the footer are drawn always (a few); each
+    /// column is its own list, drawn by band in its own scroll view.
     func addColumns(_ model: NativePopupModel) {
         var views: [(NativePopupRow, NSView)] = []
         if let accessory = model.searchAccessory {
@@ -24,30 +26,16 @@ extension NativePopupContent {
             addSubview(tab)
             views.append((accessory, tab))
         }
+        let spanningIcons = model.rows.contains { $0.icon != nil }
         for row in model.rows {
-            let view = makeRow(row, hasIconColumn: model.rows.contains { $0.icon != nil })
+            let view = makeRow(row, hasIconColumn: spanningIcons)
             addSubview(view)
             views.append((row, view))
         }
         for column in model.columns ?? [] {
             let view = NativePopupColumnView(column: column)
-            let hasIcons = column.rows.contains { $0.icon != nil }
-            for row in column.rows {
-                let cell: NSView
-                if column.rail == true {
-                    let tab = NativePopupRailTab(row: row, placement: .symbols)
-                    tab.showsAccentBar = false
-                    tab.onActivate = { [weak self, weak tab] in
-                        guard let self, let tab else { return }
-                        activate(row, view: tab)
-                    }
-                    cell = tab
-                } else {
-                    cell = makeRow(row, hasIconColumn: hasIcons)
-                }
-                view.document.addSubview(cell)
-                views.append((row, cell))
-            }
+            view.document.follow = { [weak self] in self?.realizeVisibleRows() }
+            addWindow(view.document, layout: .column(column), rows: column.rows)
             columnViews.append(view)
             addSubview(view)
         }
@@ -101,22 +89,10 @@ extension NativePopupContent {
         let flexible = columns.filter { $0.width == nil }.count
         let rest = flexible > 0 ? max(0, (width - CGFloat(fixed)) / CGFloat(flexible)) : 0
         var heights: [CGFloat] = []
-        for column in columns {
-            var cursor = inset
-            let columnWidth = column.width.map { CGFloat($0) } ?? rest
-            for item in column.rows {
-                guard let cell = byID[item.id] else { continue }
-                if let tab = cell as? NativePopupRailTab {
-                    let side = PopupStyle.standard.rowHeight
-                    tab.frame = NSRect(x: (columnWidth - side) / 2, y: cursor, width: side, height: side)
-                    cursor += side + Metrics.space1
-                } else {
-                    let height = Self.height(of: item, view: cell)
-                    cell.frame = NSRect(x: inset, y: cursor, width: max(0, columnWidth - inset * 2), height: height)
-                    cursor += height
-                }
-            }
-            heights.append(cursor + inset)
+        for index in columns.indices {
+            // Its rows' lengths are known without their views (NativePopupWindowLayout.column).
+            let length = rowWindows.indices.contains(index) ? rowWindows[index].layout.length(of: 0) : 0
+            heights.append(inset + length + inset)
         }
         let cap = CGFloat(model.columnsHeight ?? Double(Self.columnsDefaultHeight))
         let band = min(cap, max(columnsBandFloor, heights.max() ?? 0))
@@ -268,7 +244,7 @@ private nonisolated struct ColumnKeyReply: Decodable {
 @MainActor
 final class NativePopupColumnView: OverlayScrollView {
     let column: NativePopupColumn
-    let document = NativePopupRailStripDocument()
+    let document = NativePopupColumnDocument()
 
     init(column: NativePopupColumn) {
         self.column = column
@@ -280,6 +256,8 @@ final class NativePopupColumnView: OverlayScrollView {
         autohidesScrollers = true
         horizontalScrollElasticity = .none
         verticalScrollElasticity = .none
+        // Scrolls reach the document, which draws the rows that came into view.
+        contentView = PopupClipView()
         documentView = document
         setAccessibilityLabel(column.label)
         setAccessibilityIdentifier(column.id)
@@ -287,4 +265,12 @@ final class NativePopupColumnView: OverlayScrollView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
+/// A column's flipped document: a scroll or a resize of its column draws the rows in view.
+@MainActor
+final class NativePopupColumnDocument: NSView, PopupViewportFollowing {
+    var follow: () -> Void = {}
+    override var isFlipped: Bool { true }
+    func viewportDidChange() { follow() }
 }
