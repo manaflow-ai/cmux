@@ -146,13 +146,13 @@ final class WindowManager {
     init(services: AppServices) {
         self.services = services
         WindowActivation.didOrder = { [weak self] window, inFront in self?.windowDidOrder(window, inFront: inFront) }
+        registry.holdOrder(while: { [weak services] in services?.quit.isQuitting == true || services?.updater.relaunchFollowsQuit == true }, screenOrder: { [weak self] in NSApp.orderedWindows.compactMap { w in self?.controllers.first { $0.window === w }?.state.id } }) // a quit or relaunch keeps the order the person left (#53144: each orderOut of a relaunch keys the window behind)
     }
 
     /// The registry's recency (the window order, saved as `WindowRecord.order`) follows each order and key change.
     func windowDidOrder(_ window: NSWindow, inFront: Bool) {
         if inFront { eventDidBringForward(window) }
-        guard !keepsOrder, let id = controllers.first(where: { $0.window === window })?.state.id else { return }
-        registry.apply { if inFront { $0.activate(id) } else { $0.moveToBack(id) }; return WindowRegistry.Changes() }
+        if !keepsOrder, let id = controllers.first(where: { $0.window === window })?.state.id { registry.ordered(id, inFront: inFront) }
     }
 
     /// The window actions without an explicit target act in: during an input event's dispatch the
@@ -183,8 +183,7 @@ final class WindowManager {
 
     func didActivate(_ controller: WindowController) {
         lastActive = controller
-        if keepsOrder { return }
-        registry.apply { $0.activate(controller.state.id); return WindowRegistry.Changes() }
+        if !keepsOrder { registry.ordered(controller.state.id, inFront: true) }
     }
 
     /// Records invariant breaks found after a transition (a fault in debug

@@ -17,6 +17,7 @@ extension UpdaterService: UpdateActionDelegate {
         UpdateHarness.mark("update_clicks_\(updateClicks)")
         #endif
         relaunchingForUpdate = true
+        onNextQuitRefused?({ [weak self] in self?.abandonInstall() }) // a refused quit (an unsaved document's Cancel) relaunches nothing; Restart cmux UI sets its own after
         recordRelaunchFocus()
         let clicks = updateClicks
         UpdateInstallCheck.write(installingBuild.map { .init(fromBuild: identity.build, targetBuild: $0, recordedAt: now(), clicks: clicks) },
