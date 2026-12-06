@@ -1,0 +1,2 @@
+product
+# The Cloud VM image canary (#65993): bakes and boots a PR's image payload; a red is the image's own.
