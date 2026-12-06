@@ -1,0 +1,79 @@
+import CmuxAgentQuestion
+import CmuxMobileModel
+import Foundation
+
+/// A subagent's transcript in memory is a window over its newest items (gap 8, paging design §10,
+/// L7): past ``limit`` items the oldest go to disk (`RowSpill`, for this run of the app), keeping
+/// the newest ``keep``, and scrolling up brings them back a page at a time. Every item the phone
+/// has came from the chat's own stream, so the window needs no read from the Mac: a page comes off
+/// this phone's disk at once, offline too.
+///
+/// The spill holds whole rows: each entry is the items of one transcript row (a run of tool calls
+/// is one row), so a page that comes back never splits a run and no row on screen changes its id.
+enum SubagentWindow {
+    /// The most items a subagent holds in memory while nobody reads its older rows.
+    static let limit = 300
+    /// The items a trim keeps (a trim only past ``limit``, so a streaming subagent does not spill
+    /// one item per item).
+    static let keep = 200
+    /// Rows a page holds: one pop brings back this many rows.
+    static let pageRows = 40
+
+    /// The index before which `items` go to disk to keep about `keeping`: at a row's start (a run of
+    /// calls stays whole), and never at or past a running call, an open ask, or an open question
+    /// (their updates must find them). 0: nothing goes.
+    static func cut(_ items: [TurnItem], keeping: Int) -> Int {
+        let want = items.count - keeping
+        guard want > 0 else { return 0 }
+        var limit = want
+        if let live = items.firstIndex(where: isLive) { limit = min(limit, live) }
+        guard limit > 0 else { return 0 }
+        let starts = TurnRowBuilder.rows(items, hidden: [], permissionTools: TurnRowBuilder.permissionTools(items)).starts
+        // The last row that starts at or before the limit; a row that starts at 0 cuts nothing.
+        return starts.last { $0 <= limit } ?? 0
+    }
+
+    /// `items[0..<cut]` as rows' items, oldest first (`cut` is a row start).
+    static func rows(_ items: [TurnItem], cut: Int) -> [[TurnItem]] {
+        guard cut > 0 else { return [] }
+        let head = Array(items[0..<cut])
+        let starts = TurnRowBuilder.rows(head, hidden: [], permissionTools: TurnRowBuilder.permissionTools(items)).starts
+        // Each row runs to the next row's start: items no row draws (a hidden call) ride with the
+        // row before them.
+        var bounds = Array(starts.dropFirst())
+        bounds.append(cut)
+        var rows: [[TurnItem]] = []
+        var from = 0
+        for end in bounds where end > from {
+            rows.append(Array(head[from..<end]))
+            from = end
+        }
+        return rows
+    }
+
+    /// An item whose later updates must find it in memory.
+    private static func isLive(_ item: TurnItem) -> Bool {
+        switch item {
+        case .tool(let call): call.isRunning
+        case .permission(let record): record.resolution == nil
+        case .question(let question): question.isPending
+        default: false
+        }
+    }
+}
+
+/// One subagent's items on disk, newest page on top.
+@MainActor
+final class SubagentSpill {
+    let rows: RowSpill<[TurnItem]>
+    /// Items on disk.
+    var items = 0
+    /// Their ids: a record that replays one is not added again at the end.
+    var ids: Set<String> = []
+    /// A page is on its way back.
+    var loading = false
+
+    init(rows: RowSpill<[TurnItem]>) {
+        self.rows = rows
+    }
+}

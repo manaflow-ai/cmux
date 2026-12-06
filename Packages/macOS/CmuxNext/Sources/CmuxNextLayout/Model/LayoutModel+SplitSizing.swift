@@ -36,11 +36,11 @@ extension LayoutModel {
         return preview?.ratioChanges ?? splitSizingChanges(splitting: pane, axis: axis, removing: removing)
     }
 
-    /// Sends `changes` as ended divider intents (after the split succeeded).
+    /// Sends `changes` as one batched ended-sizes intent per screen (after the split succeeded).
     public func applySplitSizing(_ changes: [SplitRatioChange]) {
-        for change in changes {
-            setSplitRatio(change.split, ratio: change.ratio, transaction: .make(), phase: .ended)
-        }
+        guard !changes.isEmpty else { return }
+        splitSizingDepth += 1; defer { splitSizingDepth -= 1 }
+        LayoutSizingBatch.send(ratios: changes, widths: [], transaction: nil, in: self)
     }
 
     /// Shows the sizing of a split the caller is about to show (Cmd-D, Cmd-Shift-D), in this
@@ -72,13 +72,14 @@ extension LayoutModel {
         if landed { commitSplitSizing(sizing) } else { cancelSplitSizing(sizing) }
     }
 
-    /// The split landed: sends the sizing's ratio intents to the daemon, under the transaction
+    /// The split landed: sends the sizing's ratio intents to the daemon as one atomic batch, under the transaction
     /// that shows them, so its echo confirms what the window already shows (nothing moves). A
     /// split another gesture took over since (a divider drag) keeps that gesture's value.
     public func commitSplitSizing(_ sizing: PendingSplitSizing) {
-        for change in sizing.changes where showsSplitRatio(change.split, of: sizing.transaction) {
-            setSplitRatio(change.split, ratio: change.ratio, transaction: sizing.transaction, phase: .ended)
-        }
+        let active = sizing.changes.filter { showsSplitRatio($0.split, of: sizing.transaction) }
+        guard !active.isEmpty else { return }
+        splitSizingDepth += 1; defer { splitSizingDepth -= 1 }
+        LayoutSizingBatch.send(ratios: active, widths: [], transaction: sizing.transaction, in: self)
     }
 
     /// The split was refused: the sizing goes away with it, and the chain shows the daemon's
@@ -94,7 +95,7 @@ extension LayoutModel {
     func holdSplitRatio(_ split: SplitID, ratio: Double, transaction: LayoutTransactionID) {
         let ratio = min(max(ratio, SplitRatio.range.lowerBound), SplitRatio.range.upperBound)
         updateScreen(where: { $0.ratio(of: split) != nil }) { $0.settingRatio(ratio, for: split) }
-        splitOverrides[split] = GestureOverride(value: ratio, transaction: transaction, ended: false)
+        splitOverrides[split] = GestureOverride(value: ratio, transaction: transaction, ended: false, kind: .pendingSplitSizing)
     }
 
     /// Whether `split` still shows the value `transaction` set (no later gesture took it over).

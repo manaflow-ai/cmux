@@ -50,6 +50,43 @@ import UIKit
         }
     }
 
+    /// The page's cover draws the kept frame whenever there is one, the skeleton only for a page
+    /// never opened here while it connects, and nothing over a warm or live surface.
+    @Test func thePageCoverFollowsTheFrame() {
+        let states: [TerminalConnectionState] = [.connecting(mac: "Mac Studio"), .reattaching(mac: "Mac Studio"),
+                                                 .offline(mac: "Mac Studio"), .failed(message: "x"), .attached]
+        for state in states {
+            #expect(TerminalPageCover.shown(state, hasFrame: true) == .frame, "\(state)")
+        }
+        #expect(TerminalPageCover.shown(.connecting(mac: nil), hasFrame: false) == .skeleton)
+        for state in states.dropFirst() {
+            #expect(TerminalPageCover.shown(state, hasFrame: false) == .nothing, "\(state)")
+        }
+    }
+
+    /// The cover lies over the rows and under the key row and the composer, so they are whole in
+    /// every state of the link (Aziz, 2026-12-03: "the composer bar must always exist in its
+    /// entire form"). Over the page, a kept frame (opaque, page-sized) hid them until the attach.
+    @Test func theCoverLiesUnderTheDock() throws {
+        let model = makeModel()
+        model.restoreLastFrame(Self.frame())
+        let screen = TerminalViewController(model: model, chrome: .embedded)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        screen.setEmbeddedInsets(UIEdgeInsets(top: 62, left: 0, bottom: 90, right: 0))
+        screen.view.layoutIfNeeded()
+        let cover = try #require(screen.coverView)
+        let order = screen.view.subviews
+        let coverAt = try #require(order.firstIndex(of: cover))
+        let dockAt = try #require(order.firstIndex(of: screen.dockView))
+        #expect(coverAt < dockAt, "the cover is drawn over the key row and the composer")
+        #expect(!cover.isUserInteractionEnabled, "the cover takes no touches")
+        #expect(abs(cover.frame.maxY - (844 - 90)) < 0.5, "the cover ends where the page's toolbar begins")
+        #expect(!screen.dockView.isHidden && screen.dockView.alpha == 1)
+    }
+
     @Test func theQuietLineWaitsForTheThreshold() async throws {
         let quiet = makeModel()
         quiet.ingest(.connection(.reattaching(mac: "Mac Studio")))
@@ -76,6 +113,23 @@ import UIKit
             #expect(!line.contains("daemon") && !line.contains("channel"), "\(line)")
         }
         #expect(TerminalConnectionState.attached.quietLine == nil)
+    }
+
+    /// Aziz, 2026-12-03: "get rid of this shell completed completely, I should never see this".
+    /// A shell the Mac says ended reads as the Mac's status line does, at once ("Process exited"),
+    /// by the composer: no card, no 10 s wait. Restarted, the line goes.
+    @Test func anEndedShellSaysProcessExitedAtOnceInTheMacsWords() {
+        let model = makeModel()
+        model.ingest(.connection(.attached))
+        #expect(model.connectionLine == nil)
+        model.shellEnded = true
+        #expect(model.connectionLine == "Process exited")
+        // Its line stays the Mac's while the link is down too: never "Reconnecting…" for a shell that ended.
+        model.ingest(.connection(.reattaching(mac: "Mac Studio")))
+        #expect(model.connectionLine == "Process exited")
+        model.shellEnded = false
+        model.ingest(.connection(.attached))
+        #expect(model.connectionLine == nil)
     }
 }
 #endif
