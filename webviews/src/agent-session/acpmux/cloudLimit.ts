@@ -26,7 +26,9 @@ export type CloudLimitKind =
 export type CloudLimitUnit = "usd" | "minutes" | "machines";
 /// Whose limit it is: the person's own quota, the team's, or the shared wallet of bought credits.
 export type CloudLimitScope = "person" | "team" | "team_wallet";
-export type CloudLimitCredits = { kind: "inference" | "machine_minutes"; balance?: number; canBuy: boolean };
+/// One balance of top-up credits covers machine time and model usage alike; `kind` is only what an older backend
+/// still names.
+export type CloudLimitCredits = { kind?: "inference" | "machine_minutes"; balance?: number; canBuy: boolean };
 export type CloudLimit = {
   kind: CloudLimitKind;
   plan?: CloudPlanId;
@@ -44,12 +46,16 @@ export type CloudLimit = {
   /// shared-data mode, which is free and gives `retainedMultiplier` times the usage (the consent popup asks first).
   switchTo?: "zdr" | "retained";
   retainedMultiplier?: number;
+  /// The way past it is the per-seat team plan (`upgrade_to: "next_team"`): moving to it, or, already on it, one
+  /// more seat. Billing is where either is done.
+  teamPlan?: "move" | "seat";
 };
 /// What the card offers, in the order it draws them: the first is the filled button.
 export type CloudLimitAction =
   | "switch-zdr"
   | "switch-retained"
   | "upgrade"
+  | "team-plan"
   | "buy-credits"
   | "manage-billing"
   | "own-login"
@@ -65,6 +71,9 @@ export const CLOUD_LIMIT_CODES: ReadonlySet<string> = new Set([
   "cloud_spend_cap",
   "cloud_member_budget",
 ]);
+
+/// The per-seat team plan's id (cloud-ts protocol ext/pricing.ts).
+export const CLOUD_TEAM_PLAN = "next_team";
 
 const KIND_OF_CODE: Record<string, CloudLimitKind> = {
   cloud_machine_limit: "machines",
@@ -106,11 +115,14 @@ export function cloudPlanAbove(plan: CloudPlanId | undefined): CloudPlanId | und
 }
 
 function creditsOf(value: unknown): CloudLimitCredits | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const c = record(value);
-  if (c.kind !== "inference" && c.kind !== "machine_minutes") return undefined;
+  const kind = c.kind === "inference" || c.kind === "machine_minutes" ? c.kind : undefined;
+  // A kind this page does not know is not credits it can offer.
+  if (c.kind !== undefined && !kind) return undefined;
   const balance = amount(c.balance);
   // Only the server's own `true` offers a purchase: a missing or odd value means credits cannot be bought here.
-  return { kind: c.kind, canBuy: c.can_buy === true, ...(balance !== undefined ? { balance } : {}) };
+  return { ...(kind ? { kind } : {}), canBuy: c.can_buy === true, ...(balance !== undefined ? { balance } : {}) };
 }
 
 /// The limit a refusal names, or none when the code is not a limit. `plan`: the account's plan as the page knows it,
@@ -156,6 +168,9 @@ export function cloudLimit(code: string, details?: unknown, plan?: string | null
     ...(kind === "inference_zdr" && said.switch_to === "retained" && multiple && multiple > 1
       ? { retainedMultiplier: multiple }
       : {}),
+    ...(said.upgrade_to === CLOUD_TEAM_PLAN && kind !== "spend_cap"
+      ? { teamPlan: said.plan === CLOUD_TEAM_PLAN ? ("seat" as const) : ("move" as const) }
+      : {}),
   };
 }
 
@@ -171,6 +186,7 @@ export function cloudLimitActions(
   // Shared-data mode is free and larger: it leads, beside the paid ways on.
   if (limit.switchTo === "retained") actions.push("switch-retained");
   if (limit.upgradeTo) actions.push("upgrade");
+  if (limit.teamPlan) actions.push("team-plan");
   if (limit.credits?.canBuy) actions.push("buy-credits");
   // A cap or budget is raised where billing is managed (a team admin's page).
   if (limit.kind === "spend_cap") actions.push("manage-billing");

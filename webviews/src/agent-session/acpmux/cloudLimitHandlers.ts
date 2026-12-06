@@ -16,6 +16,7 @@ export const CLOUD_LIMIT_SETTINGS = {
   "switch-retained": "cloud",
   "buy-credits": "accounts",
   "manage-billing": "accounts",
+  "team-plan": "accounts",
   "own-login": "cloud",
 } as const;
 export type CloudLimitAppAction = keyof typeof CLOUD_LIMIT_SETTINGS;
@@ -59,7 +60,7 @@ export function cloudLimitAppHandlers(
         return { changed: true };
       }
       if (action === "buy-credits") {
-        const url = await store.checkout(limit.credits?.kind ?? "inference").catch(() => {
+        const url = await store.checkout(limit.credits?.kind).catch(() => {
           throw new Error(translate("cloudLimit.purchasesUnavailable"));
         });
         openURL(url);

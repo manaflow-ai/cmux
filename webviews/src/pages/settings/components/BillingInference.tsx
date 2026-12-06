@@ -8,14 +8,17 @@
 // per kind, shared by whoever pays (the person, or the team): the balance, the packs for sale, and auto top-up.
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
-import type { AccountCreditKind, AccountUsage, AccountUsageBar } from "../ops";
+import { useT } from "../../../agent-session/acpmux/i18n";
+import type { AccountUsage, AccountUsageBar } from "../ops";
 import { locale, t } from "../strings";
 
 export type BillingInferenceProps = {
   usage: AccountUsage;
   busy?: boolean;
-  /** Opens the checkout for one pack of one kind of credits. Absent: no Buy buttons. */
-  onBuyCredits?(kind: AccountCreditKind, pack: string): void;
+  /** Opens the checkout for one pack of credits. Absent: no Buy buttons. */
+  onBuyCredits?(pack: string): void;
+  /** A per-seat plan's Add seat and Remove (a team admin's). Absent: the seats are only said. */
+  onSeats?(change: "add" | "remove"): void;
   /** Opens the shared-data mode agreement. Absent: the row only says the state. */
   onSharedData?(): void;
 };
@@ -95,8 +98,33 @@ function ModelBar({ bar, prompts }: { bar: AccountUsageBar; prompts: number | nu
   );
 }
 
-export function BillingInference({ usage, busy = false, onBuyCredits, onSharedData }: BillingInferenceProps) {
-  const bars = usage.bars.filter(isModelBar);
+/** The one credit balance: the backend's, or the sum of an older backend's wallets (the soonest expiry). */
+function creditBalance(usage: AccountUsage): { balance: number; canBuy: boolean; expiresAt: number | null } {
+  const said = usage.credits;
+  if (!Array.isArray(said))
+    return { balance: said.balance, canBuy: said.can_buy !== false, expiresAt: said.expires_at ?? null };
+  const expiries = said.flatMap((wallet) => (wallet.balance > 0 && wallet.expires_at ? [wallet.expires_at] : []));
+  return {
+    balance: said.reduce((sum, wallet) => sum + wallet.balance, 0),
+    canBuy: true,
+    expiresAt: expiries.length > 0 ? Math.min(...expiries) : null,
+  };
+}
+
+export function BillingInference({ usage, busy = false, onBuyCredits, onSharedData, onSeats }: BillingInferenceProps) {
+  const p = useT();
+  // The reader's own model quotas; a team admin also gets each member's (`member`), listed under the team's rows.
+  const bars = usage.bars.filter((bar) => isModelBar(bar) && !bar.member);
+  const memberBars = usage.bars.filter((bar) => isModelBar(bar) && bar.member);
+  const members = [...new Map(memberBars.map((bar) => [bar.member!.id, bar.member!])).values()];
+  const pooled = usage.plan.per_seat
+    ? usage.bars.filter((bar) => bar.kind === "machine_minutes" && bar.scope === "team")
+    : [];
+  const credits = creditBalance(usage);
+  const percentOf = (bar: AccountUsageBar) =>
+    intl
+      .NumberFormat(locale(), { style: "percent", maximumFractionDigits: 0 })
+      .format(bar.limit > 0 ? Math.max(0, Math.min(1, bar.used / bar.limit)) : 1);
   const multiple =
     usage.retained.available && usage.retained_multiplier !== null && usage.retained_multiplier > 1
       ? intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(usage.retained_multiplier)
@@ -104,6 +132,60 @@ export function BillingInference({ usage, busy = false, onBuyCredits, onSharedDa
   const top = usage.auto_top_up;
   return (
     <>
+      {/* A per-seat plan (cmux NEXT Team): the seats, the machine time the team pools, and, for an admin, each
+          member's own model usage. A member sees only their own meters below. */}
+      {usage.plan.per_seat && usage.seats && (
+        <div className="row" data-billing-seats="">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="font-semibold">{p("cloudIncluded.settings.billingTeam")}</span>
+              <p className="row-help m-0" data-seats-figure="">
+                {p("cloudIncluded.settings.billingSeats", {
+                  used: whole(usage.seats.used),
+                  total: whole(usage.seats.total),
+                })}
+              </p>
+            </div>
+            {usage.seats.can_manage && onSeats && (
+              <div className="flex flex-none items-center gap-2">
+                <Button size="sm" disabled={busy} data-billing-action="remove-seat" onClick={() => onSeats("remove")}>
+                  {p("cloudIncluded.settings.billingRemoveSeat")}
+                </Button>
+                <Button size="sm" disabled={busy} data-billing-action="add-seat" onClick={() => onSeats("add")}>
+                  {p("cloudIncluded.settings.billingAddSeat")}
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {pooled.map((bar) => (
+        <div className="row flex items-baseline justify-between gap-4" key="pooled" data-billing-pooled="">
+          <span>{p("cloudIncluded.settings.billingPooled")}</span>
+          <span className="tabular-nums" data-pooled-figure="">
+            {p("cloudIncluded.settings.billingPooledUsed", { used: whole(bar.used), limit: whole(bar.limit) })}
+          </span>
+        </div>
+      ))}
+      {members.length > 0 && (
+        <div className="row flex flex-col gap-1" data-billing-members="">
+          <span>{p("cloudIncluded.settings.billingMembers")}</span>
+          {members.map((member) => (
+            <div className="flex items-baseline justify-between gap-4" key={member.id} data-billing-member={member.id}>
+              <span className="row-help m-0 min-w-0 truncate">{member.name}</span>
+              <span className="row-help m-0 tabular-nums">
+                {memberBars
+                  .filter((bar) => bar.member!.id === member.id && bar.window_hours === undefined)
+                  .map(
+                    (bar) =>
+                      `${t(bar.kind === "inference_zdr" ? "settingsPage.billing.inference.zdr" : "settingsPage.billing.inference.shared")} ${percentOf(bar)}`,
+                  )
+                  .join(" · ")}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="row" data-billing-inference="">
         <span className="font-semibold">{t("settingsPage.billing.inference.title")}</span>
       </div>
@@ -141,50 +223,54 @@ export function BillingInference({ usage, busy = false, onBuyCredits, onSharedDa
           </div>
         </div>
       )}
-      {usage.credits.map((wallet) => (
-        <div className="row flex flex-col gap-1.5" key={wallet.kind} data-credits={wallet.kind}>
-          <div className="flex items-baseline justify-between gap-4">
-            <span>
-              {t(
-                wallet.kind === "inference"
-                  ? "settingsPage.billing.inference.creditsModels"
-                  : "settingsPage.billing.inference.creditsMachines",
-              )}
-            </span>
-            <span className="tabular-nums" data-credits-balance="">
-              {t("settingsPage.billing.inference.balance", whole(wallet.balance))}
-            </span>
+      {/* One balance of credits, and one set of packs, whatever they end up paying for. */}
+      <div className="row flex flex-col gap-1.5" data-credits="">
+        <div className="flex items-baseline justify-between gap-4">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span>{p("cloudIncluded.settings.billingCredits")}</span>
+            <p className="row-help m-0">{p("cloudIncluded.settings.billingCreditsHelp")}</p>
           </div>
-          {usage.packs.length > 0 && onBuyCredits ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {usage.packs.map((pack) => (
-                <Button
-                  key={pack.id}
-                  size="sm"
-                  disabled={busy}
-                  data-billing-action="buy-credits"
-                  data-credits-pack={pack.id}
-                  onClick={() => onBuyCredits(wallet.kind, pack.id)}
-                >
-                  {t("settingsPage.billing.inference.pack", dollars(pack.price_usd), whole(pack.credits))}
-                </Button>
-              ))}
-            </div>
-          ) : (
-            <p className="row-help m-0" data-credits-unavailable="">
-              {t("settingsPage.billing.inference.buyUnavailable")}
-            </p>
-          )}
-          {wallet.expires_at !== null && wallet.balance > 0 && (
-            <p className="row-help m-0" data-credits-expiry="">
-              {t(
-                "settingsPage.billing.inference.expires",
-                intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(wallet.expires_at)),
-              )}
-            </p>
-          )}
+          <span className="tabular-nums" data-credits-balance="">
+            {t("settingsPage.billing.inference.balance", whole(credits.balance))}
+          </span>
         </div>
-      ))}
+        {usage.packs.length > 0 && onBuyCredits && credits.canBuy ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {usage.packs.map((pack) => (
+              <Button
+                key={pack.id}
+                size="sm"
+                disabled={busy}
+                data-billing-action="buy-credits"
+                data-credits-pack={pack.id}
+                onClick={() => onBuyCredits(pack.id)}
+              >
+                {t("settingsPage.billing.inference.pack", dollars(pack.price_usd), whole(pack.credits))}
+              </Button>
+            ))}
+          </div>
+        ) : (
+          <p className="row-help m-0" data-credits-unavailable="">
+            {t("settingsPage.billing.inference.buyUnavailable")}
+          </p>
+        )}
+        {credits.expiresAt !== null && credits.balance > 0 && (
+          <p className="row-help m-0" data-credits-expiry="">
+            {t(
+              "settingsPage.billing.inference.expires",
+              intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(credits.expiresAt)),
+            )}
+          </p>
+        )}
+        {usage.credit_draw && usage.credit_draw.limit !== null && (
+          <p className="row-help m-0" data-credits-draw="">
+            {p("cloudIncluded.settings.billingDraw", {
+              used: whole(usage.credit_draw.used),
+              limit: whole(usage.credit_draw.limit),
+            })}
+          </p>
+        )}
+      </div>
       {top.available && (
         <div className="row" data-auto-top-up={top.enabled ? "on" : "off"}>
           <p className="row-help m-0">

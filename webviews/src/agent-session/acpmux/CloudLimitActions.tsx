@@ -36,12 +36,14 @@ const LABEL: Record<
   | "cloudLimit.buyCredits"
   | "cloudLimit.manageBilling"
   | "cloudLimit.ownLogin"
+  | "cloudLimit.moveToTeam"
 > = {
   "switch-zdr": "cloudLimit.switchZdr",
   "switch-retained": "cloudLimit.switchRetained",
   "buy-credits": "cloudLimit.buyCredits",
   "manage-billing": "cloudLimit.manageBilling",
   "own-login": "cloudLimit.ownLogin",
+  "team-plan": "cloudLimit.moveToTeam",
 };
 
 export function CloudLimitActions({
@@ -169,7 +171,9 @@ export function CloudLimitActions({
             >
               {action === "switch-retained" && times
                 ? t("cloudLimit.switchRetainedTimes", { times })
-                : t(LABEL[action])}
+                : action === "team-plan" && limit.teamPlan === "seat"
+                  ? t("cloudLimit.addSeat")
+                  : t(LABEL[action])}
             </button>
           );
         })}

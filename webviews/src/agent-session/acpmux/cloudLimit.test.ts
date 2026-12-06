@@ -180,3 +180,28 @@ test("the card says everything the refusal's limit names: the window, whose it i
     "From your team's credits.",
   );
 });
+
+test("credits are one balance, with or without a kind; the team plan is its own way on", () => {
+  const one = cloudLimit("cloud_hours_exhausted", {
+    limit: { kind: "machine_minutes", unit: "minutes", plan: "next_plus", credits: { balance: 300, can_buy: true } },
+  })!;
+  expect(one.credits).toEqual({ balance: 300, canBuy: true });
+  expect(cloudLimitActions(one)).toContain("buy-credits");
+  const unsold = cloudLimit("cloud_inference_limit", {
+    limit: { kind: "inference_zdr", plan: "next_plus", credits: { balance: 0, can_buy: false } },
+  })!;
+  expect(cloudLimitActions(unsold)).not.toContain("buy-credits");
+  // Max's limit with the team plan as the way on: Move to cmux NEXT Team; on the team plan already: Add a seat.
+  const move = cloudLimit("cloud_machine_limit", {
+    limit: { kind: "machines", plan: "next_max", upgrade_to: "next_team" },
+  })!;
+  expect([move.teamPlan, move.upgradeTo]).toEqual(["move", undefined]);
+  expect(cloudLimitActions(move)).toEqual(["team-plan"]);
+  const seat = cloudLimit("cloud_inference_limit", {
+    limit: { kind: "inference_zdr", plan: "next_team", upgrade_to: "next_team" },
+  })!;
+  expect(seat.teamPlan).toBe("seat");
+  expect(
+    cloudLimit("cloud_machine_limit", { limit: { kind: "machines", plan: "next_plus" } })!.teamPlan,
+  ).toBeUndefined();
+});

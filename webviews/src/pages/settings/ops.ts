@@ -806,6 +806,18 @@ export interface BillingSummary {
 
 /** Mirrors cloud-ts/packages/protocol/src/ext/pricing.ts (`AccountUsage`, `UsageBar`, `CreditBalance`, `CreditPack`). */
 export type AccountCreditKind = "inference" | "machine_minutes";
+export interface AccountCreditWallet {
+  kind?: AccountCreditKind;
+  balance: number;
+  granted?: number;
+  spent?: number;
+  expires_at?: number | null;
+}
+export interface AccountCredits {
+  balance: number;
+  can_buy?: boolean;
+  expires_at?: number | null;
+}
 export interface AccountUsageBar {
   kind:
     | "inference_zdr"
@@ -819,6 +831,8 @@ export interface AccountUsageBar {
   unit: "usd" | "minutes" | "machines";
   used: number;
   limit: number;
+  /** A team admin's view of one member's own quota: whose bar this is. Absent: the reader's own, or the team's. */
+  member?: { id: string; name: string };
   /** A rolling window's length; absent: the month. */
   window_hours?: number;
   /** Unix milliseconds; null for a rolling window. */
@@ -826,9 +840,22 @@ export interface AccountUsageBar {
 }
 export interface AccountUsage {
   version: string;
-  plan: { id: string | null; label: string | null; price_usd: number | null; upgrade_to: string | null };
+  plan: {
+    id: string | null;
+    label: string | null;
+    price_usd: number | null;
+    upgrade_to: string | null;
+    /** The price is per seat (cmux NEXT Team). */
+    per_seat?: boolean;
+  };
+  /** A per-seat plan's seats. `can_manage`: the reader may add or remove one (a team admin). */
+  seats?: { used: number; total: number; can_manage?: boolean } | null;
   bars: AccountUsageBar[];
-  credits: { kind: AccountCreditKind; balance: number; granted: number; spent: number; expires_at: number | null }[];
+  /** Top-up credits: one balance for machine time and model usage alike. An older backend answers one wallet
+   * per kind; the page then shows their sum. */
+  credits: AccountCredits | AccountCreditWallet[];
+  /** How much of the team's credits the reader may draw, where the team sets a limit per member. */
+  credit_draw?: { used: number; limit: number | null } | null;
   retained: {
     available: boolean;
     providers: string[];

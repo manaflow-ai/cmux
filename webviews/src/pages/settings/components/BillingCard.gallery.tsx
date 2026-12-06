@@ -22,6 +22,7 @@ async function load() {
           onUpgrade={noop}
           onManageBilling={noop}
           onBuyCredits={noop}
+          onSeats={noop}
           onSharedData={noop}
         />
       </section>

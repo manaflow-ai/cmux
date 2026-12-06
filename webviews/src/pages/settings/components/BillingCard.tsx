@@ -10,7 +10,7 @@ import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
 import { useStore } from "../context";
 import { BillingInference } from "./BillingInference";
-import type { AccountCreditKind, BillingMeter, BillingSummary } from "../ops";
+import type { BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
 import { locale, t } from "../strings";
 
@@ -77,9 +77,9 @@ export function BillingCard() {
       onUpgrade={(plan) => void runBillingAction("palette.pro.upgrade", { plan, source: "settings" })}
       onManageBilling={() => void runBillingAction("billing.openPortal", {})}
       // The billing page sells the packs (cmux.com's dashboard, Stripe Checkout); it is told which one was clicked.
-      onBuyCredits={(kind, pack) =>
-        void runBillingAction("billing.openPortal", { credits: kind, pack, source: "settings" })
-      }
+      onBuyCredits={(pack) => void runBillingAction("billing.openPortal", { credits: "any", pack, source: "settings" })}
+      // Seats are managed where the plan is paid for: the billing page, told which way.
+      onSeats={(change) => void runBillingAction("billing.openPortal", { seats: change, source: "settings" })}
       // The agreement and its switch are Settings > Cloud's.
       onSharedData={() => void (window.location.hash = "#/settings/cloud")}
     />
@@ -100,7 +100,8 @@ export type BillingCardViewProps = {
   onRetry(): void;
   onUpgrade?(plan: string): void;
   onManageBilling?(): void;
-  onBuyCredits?(kind: AccountCreditKind, pack: string): void;
+  onBuyCredits?(pack: string): void;
+  onSeats?(change: "add" | "remove"): void;
   onSharedData?(): void;
 };
 
@@ -198,6 +199,7 @@ export function BillingCardView({
   onUpgrade,
   onManageBilling,
   onBuyCredits,
+  onSeats,
   onSharedData,
 }: BillingCardViewProps) {
   const title = (
@@ -308,6 +310,7 @@ export function BillingCardView({
             usage={summary.account_usage}
             busy={busy}
             {...(onBuyCredits ? { onBuyCredits } : {})}
+            {...(onSeats ? { onSeats } : {})}
             {...(onSharedData ? { onSharedData } : {})}
           />
         )}

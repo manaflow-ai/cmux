@@ -276,6 +276,9 @@ test("Buy credits opens the checkout the backend names; with none it says so ins
   await act(async () => first.button("buy-credits")!.click());
   await first.settle();
   expect(sold.asked).toEqual([{ value: "checkout:inference" }]);
+  // Credits the backend names no kind for are bought the same way, with no kind asked.
+  await sells.checkout();
+  expect(sold.asked[1]).toEqual({ value: "checkout" });
   expect(opened).toEqual(["https://pay.example/c/1"]);
   expect(first.actions()[0]).toBe("retry");
   await act(async () => root!.unmount());
@@ -307,4 +310,32 @@ test("credits that cannot be bought here: no Buy button, and the card says so", 
   });
   expect(actions()).not.toContain("buy-credits");
   expect(doc.querySelector("[data-limit-no-purchase]")?.textContent).toBe("Purchases are not available here.");
+});
+
+test("the team plan as the way on: Move to cmux NEXT Team, or Add a seat for a team already on it; both open billing", async () => {
+  const store = new CloudInferenceStore();
+  const opened: string[] = [];
+  const handlers = cloudLimitAppHandlers(
+    store,
+    () => undefined,
+    (action) => opened.push(action),
+  );
+  const move = await draw(
+    refused("cloud_machine_limit", { limit: { kind: "machines", plan: "next_max", upgrade_to: "next_team" } }),
+    store,
+    { limitHandlers: handlers },
+  );
+  expect(move.button("team-plan")?.textContent).toBe("Move to cmux NEXT Team");
+  await act(async () => move.button("team-plan")!.click());
+  await move.settle();
+  expect(opened).toEqual(["team-plan"]);
+  await act(async () => root!.unmount());
+  root = undefined;
+  dom?.window.close();
+  const seat = await draw(
+    refused("cloud_inference_limit", { limit: { kind: "inference_zdr", plan: "next_team", upgrade_to: "next_team" } }),
+    store,
+    { limitHandlers: handlers },
+  );
+  expect(seat.button("team-plan")?.textContent).toBe("Add a seat");
 });
