@@ -53,6 +53,9 @@ import WebKit
             }
         }
 
+        /// Closes the page's window (each test, in its own teardown).
+        func close() { window.close() }
+
         /// Focuses the field with `id` (nil: blurs the focused one) and waits for the page's events to run.
         func focus(_ id: String?) async throws {
             let script = id.map { "document.getElementById('\($0)').focus(); true" } ?? "document.activeElement && document.activeElement.blur(); true"
@@ -75,7 +78,7 @@ import WebKit
         /// The CSS rect of the element `id` as viewport fractions.
         func viewportRect(of id: String) async throws -> CGRect {
             let values = try #require(try await view.evaluateJavaScript(
-                "const r = document.getElementById('\(id)').getBoundingClientRect(); [r.left / innerWidth, r.top / innerHeight, r.width / innerWidth, r.height / innerHeight]"
+                "(() => { const r = document.getElementById('\(id)').getBoundingClientRect(); return [r.left / innerWidth, r.top / innerHeight, r.width / innerWidth, r.height / innerHeight]; })()"
             ) as? [Double])
             return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
         }
@@ -89,6 +92,7 @@ import WebKit
 
     @Test func aOneTimeCodeFieldReportsItsPlaceAndLeavingIt() async throws {
         let page = try await Page()
+        defer { page.close() }
         try await page.focus("annotated")
         let reports = page.takeReports()
         #expect(reports.count == 1)
@@ -106,6 +110,7 @@ import WebKit
     /// Most sign-in pages set no `autocomplete`: a labelled code field and a row of boxes are code fields too.
     @Test func aLabelledFieldAndARowOfBoxesAreCodeFields() async throws {
         let page = try await Page()
+        defer { page.close() }
         try await page.focus("labelled")
         #expect(page.takeReports().count == 1)
         try await page.focus("box0")
@@ -122,12 +127,12 @@ import WebKit
         #expect(page.takeReports().isEmpty)
         // Typing a digit ends it, as in Safari, and the page moving on to the next box does not
         // bring it back.
-        _ = try await page.view.evaluateJavaScript("const b = document.getElementById('box1'); b.value = '4'; b.dispatchEvent(new Event('input', { bubbles: true })); true")
+        _ = try await page.view.evaluateJavaScript("(() => { const b = document.getElementById('box1'); b.value = '4'; b.dispatchEvent(new Event('input', { bubbles: true })); return true; })()")
         try await page.focus(nil)
         #expect(page.takeReports() == [.left])
         try await page.focus("box1")
         #expect(page.takeReports().count == 1, "leaving the row ends the typing, so the row shows again")
-        _ = try await page.view.evaluateJavaScript("const c = document.getElementById('box1'); c.value = '5'; c.dispatchEvent(new Event('input', { bubbles: true })); true")
+        _ = try await page.view.evaluateJavaScript("(() => { const c = document.getElementById('box1'); c.value = '5'; c.dispatchEvent(new Event('input', { bubbles: true })); return true; })()")
         try await page.focus("box2")
         #expect(page.takeReports() == [.left], "the next box of a row being typed in shows no list")
     }
@@ -135,6 +140,7 @@ import WebKit
     /// Names that join words: `otpCode`, `mfa_code`, `twoFactorCode`.
     @Test func aCamelCaseNameIsACodeField() async throws {
         let page = try await Page()
+        defer { page.close() }
         try await page.focus("camel")
         #expect(page.takeReports().count == 1)
     }
@@ -143,6 +149,7 @@ import WebKit
     /// page (a middle initial), and never all of it into one box.
     @Test func aCodeFillsTheFocusedRowOnly() async throws {
         let page = try await Page()
+        defer { page.close() }
         try await page.focus("box2")
         let filled = try await page.view.evaluateJavaScript(VerificationPageScripts.fillScript(code: "482913"), in: nil,
                                                             contentWorld: WKContentWorld.world(name: VerificationPageScripts.world))
@@ -156,6 +163,7 @@ import WebKit
     /// the ready hook, and only once.
     @Test func aFieldFocusedBeforeTheChannelReportsWhenItIsReady() async throws {
         let page = try await Page(ready: "window.__testReady === true")
+        defer { page.close() }
         try await page.focus("annotated")
         #expect(page.takeReports().isEmpty)
         _ = try await page.inWorld("window.__testReady = true; window.\(OneTimeCodeFieldScript.readyHook)(); return true")
@@ -171,6 +179,7 @@ import WebKit
     @Test(arguments: ["promo", "email", "search", "name", "initial"])
     func otherFieldsNeverReport(id: String) async throws {
         let page = try await Page()
+        defer { page.close() }
         try await page.focus(id)
         try await page.focus(nil)
         #expect(page.takeReports().isEmpty)

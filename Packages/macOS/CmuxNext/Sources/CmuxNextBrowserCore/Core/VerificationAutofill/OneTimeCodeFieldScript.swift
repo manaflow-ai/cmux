@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// The page side of the system one-time code list (macOS's codes from Messages and Mail under a
 /// page's code field, `SystemOneTimeCodeList`): a focus watcher in the verification world
@@ -31,10 +31,13 @@ package nonisolated struct OneTimeCodeFieldScript {
           const usable = (el) => el instanceof HTMLInputElement && !el.disabled && !el.readOnly
             && kinds.includes((el.getAttribute('type') || '').toLowerCase());
           const shows = (el) => el.offsetParent !== null;
-          // The row of one-character boxes `el` is in (4 to 8 of them in its form or its parent's parent).
+          // The row of one-character boxes `el` is in: 4 to 8 of them in its form or its parent's parent,
+          // on its line (a middle-initial box elsewhere on the page is no part of it).
           const row = (el) => {
             const scope = el.form || (el.parentElement && el.parentElement.parentElement) || document;
-            const boxes = Array.from(scope.querySelectorAll('input')).filter((b) => b.maxLength === 1 && usable(b) && shows(b));
+            const at = el.getBoundingClientRect(), middle = (r) => r.top + r.height / 2;
+            const boxes = Array.from(scope.querySelectorAll('input')).filter((b) => b.maxLength === 1 && usable(b) && shows(b)
+              && Math.abs(middle(b.getBoundingClientRect()) - middle(at)) < Math.max(at.height / 2, 1));
             return boxes.length >= 4 && boxes.length <= 8 && boxes.includes(el) ? boxes : null;
           };
           // Its name, id, placeholder and labels as words: `otpCode`, `mfa_code` read "otp Code", "mfa code".

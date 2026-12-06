@@ -135,7 +135,8 @@ package nonisolated struct VerificationPageScripts {
           // The focused box's own row first (its form, else its parent's parent), so another
           // one-character field on the page (a middle initial) never sends the code into one box.
           const scope = fields.includes(active) && active.maxLength === 1 && (active.form || (active.parentElement && active.parentElement.parentElement));
-          const row = scope ? singles.filter((el) => scope.contains(el)) : [];
+          const line = (el) => { const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null; return r ? r.top + r.height / 2 : 0; };
+          const row = scope ? singles.filter((el) => scope.contains(el) && Math.abs(line(el) - line(active)) < 8) : [];
           const boxes = row.length === code.length ? row : singles;
           if (boxes.length === code.length && code.length > 1) {
             boxes.forEach((el, i) => put(el, code[i]));
