@@ -11504,7 +11504,8 @@ agent folder, its first terminal folder, else its agent-home folder, made
 home `agent_session.above_home`, and a missing one `agent_session.bad_request`,
 each with `data.cwd`. An untrusted folder is `agent_session.untrusted_folder`
 with `data.cwd` (the canonical folder): the caller asks the person, answers
-acpmux `acp.trust.set`, and starts again. A tab already bound (the app's own
+`agent-session-trust` with the same `app_host` (`agent-session-trust-app-tab-v1`,
+so the answer lands in the acpmux this start reads), and starts again. A tab already bound (the app's own
 send won) is `agent_session.bound` with `data.session`, the session to attach
 to. The answer is `{surface, session, harness, conversation, timings_ms}`.
 hostd fills `app_host` for its phone; a phone never names it.
@@ -11575,6 +11576,18 @@ without a gesture, as it can on acpmux's own socket (same uid); the app's
 chat on another machine reaches the verb that way, behind its relay's
 fresh-gesture rule. A WebSocket client of acpmux still cannot
 answer (`trust.remote`). At most 8 calls run at once (`agent_session.limit`).
+
+`agent-session-trust-app-tab-v1` (advertised beside `agent-session-trust-v1`):
+`app_host` (as on `agent-session-start`: `install:` and 1 to 128 of letters,
+digits or `_`, `.`, `:`, `-`, else `agent_session.bad_request`) names the Mac
+app whose own tab this is. The tab must then be an `agent_session` tab whose
+`host` is exactly `app_host`, bound or not, the tabs an `agent-session-start`
+with that `app_host` reaches (else `agent_session.unknown_tab`); a `registry:`
+tab is not one. Everything else is as above: the trusted local connection, the
+machine kind gate, the folder rule and this daemon's acpmux, the one that start
+reads trust from. hostd fills `app_host` for its phone, so the phone's Trust
+Folder and its start that follows share one acpmux. A page (the routed
+operations) names no `app_host` (`agent_session.bad_request`).
 
 ## Machine catalog publication
 
