@@ -13,7 +13,7 @@ import XCTest
 ///
 /// The app reads its window at every display frame from the update that changes its screen until the
 /// next one has settled (`-cmux-mobile-handoff-meter`, `HandoffMeter`), and the test judges those
-/// frames (`HandoffFrames`): the screen being left goes over several frames, never in one (a cut: the
+/// frames (`HandoffFrames`): the next screen comes over several frames, never in one (a cut: the
 /// email sheet fully up in one frame, setup in the next); no frame is the bare background; the screen
 /// that arrives does not move once it is there. A screenshot loop read one frame in five, which cannot
 /// tell a sheet that vanished from one that slid away fast. Light and dark. The run's `video` films
@@ -127,7 +127,7 @@ final class SignInHandoffUITests: XCTestCase {
         let later = XCUIScreen.main.screenshot()
         XCTAssertEqual(arrived.frame.minY, frame.minY, accuracy: 0.5, "\(name): the arriving screen's control stays put")
         XCTAssertEqual(arrived.frame.minX, frame.minX, accuracy: 0.5, "\(name): the arriving screen's control stays put")
-        if still, let a = Pixels(settled.image, width: 118), let b = Pixels(later.image, width: 118) {
+        if still, let a = HandoffPixels(settled.image, width: 118), let b = HandoffPixels(later.image, width: 118) {
             XCTAssertLessThan(a.distance(b), 1.0, "\(name): the screen changed after it settled")
         }
         guard let frames else { return }
@@ -139,7 +139,7 @@ final class SignInHandoffUITests: XCTestCase {
         XCTAssertTrue(verdict.blankFrames.isEmpty,
                       "\(name): \(verdict.blankFrames.count) frames showed only the background: \(verdict.blankFrames) (\(verdict.summary))")
         XCTAssertLessThan(verdict.biggestStep.share, HandoffFrames.cutShare,
-                          "\(name): \(Int(verdict.biggestStep.share * 100))% of the screen being left went between frame \(verdict.biggestStep.index - 1) and frame \(verdict.biggestStep.index), \(Int(verdict.biggestStep.gapMs)) ms apart: a cut, not a transition (\(verdict.summary))")
+                          "\(name): \(Int(verdict.biggestStep.share * 100))% of the next screen came between frame \(verdict.biggestStep.index - 1) and frame \(verdict.biggestStep.index), \(Int(verdict.biggestStep.gapMs)) ms apart: a cut, not a transition (\(verdict.summary))")
         XCTAssertGreaterThanOrEqual(verdict.betweenFrames, HandoffFrames.minBetweenFrames,
                                     "\(name): \(verdict.betweenFrames) frames between the screen being left and the next one (\(verdict.summary))")
         if still {
@@ -197,7 +197,7 @@ final class SignInHandoffUITests: XCTestCase {
             }
             guard let n = fields["n"].flatMap(Int.init), let t = fields["t"].flatMap(Double.init),
                   let image = UIImage(contentsOfFile: dir + String(format: "/%03d.png", n)),
-                  let pixels = Pixels(image) else { continue }
+                  let pixels = HandoffPixels(image) else { continue }
             frames.append(MeterFrame(t: t, gapMs: fields["gap"].flatMap(Double.init) ?? 0, image: image, pixels: pixels))
         }
         return frames
@@ -226,7 +226,7 @@ final class SignInHandoffUITests: XCTestCase {
                 UIColor.black.setFill()
                 context.fill(CGRect(x: origin.x, y: origin.y, width: tile.width, height: label))
                 let bad = verdict.blankFrames.contains(index) || (index == verdict.biggestStep.index && verdict.biggestStep.share >= HandoffFrames.cutShare)
-                let text = String(format: "#%d %d ms\nleft %.0f%%", index, Int(frames[index].t * 1000), verdict.oldShares[index] * 100)
+                let text = String(format: "#%d %d ms\nnext %.0f%%", index, Int(frames[index].t * 1000), verdict.newShares[index] * 100)
                 (text as NSString).draw(in: CGRect(x: origin.x + 2, y: origin.y + 1, width: tile.width - 4, height: label),
                                         withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: 9, weight: .medium),
                                                          .foregroundColor: bad ? UIColor.systemRed : UIColor.white])
@@ -238,7 +238,7 @@ final class SignInHandoffUITests: XCTestCase {
         strip.lifetime = .keepAlways
         add(strip)
         let values = XCTAttachment(string: verdict.summary + "\n" + frames.indices.map {
-            String(format: "#%d t=%.4f gap=%.1f left=%.3f to-go=%.3f%@", $0, frames[$0].t, frames[$0].gapMs, verdict.oldShares[$0],
+            String(format: "#%d t=%.4f gap=%.1f next=%.3f to-go=%.3f%@", $0, frames[$0].t, frames[$0].gapMs, verdict.newShares[$0],
                    verdict.distances[$0] / max(verdict.span, 0.001), verdict.blankFrames.contains($0) ? " BLANK" : "")
         }.joined(separator: "\n"))
         values.name = "handoff~\(name)~values"
@@ -262,39 +262,40 @@ final class SignInHandoffUITests: XCTestCase {
 
 /// One frame the app's hand-off meter read: when (seconds from the screen change), the gap from the
 /// frame before, and its pixels.
-struct MeterFrame {
+private struct MeterFrame {
     let t: TimeInterval
     let gapMs: Double
     let image: UIImage
-    let pixels: Pixels
+    let pixels: HandoffPixels
 }
 
 /// The meter's frames of one hand-off. Frame 0 is the screen being left, read in the update that
 /// changed it; the last frame is the screen that arrived, settled. Measured over the pixels where those
 /// two differ:
 ///
-/// - `oldShares`: how much of the screen being left each frame still shows, from its colors: 1 at
-///   frame 0, 0 once that screen is gone. A crossfade lowers it a little each frame; a slide, by the
-///   part that has moved; a cut, from about 1 to about 0 between two frames.
+/// - `newShares`: how much of the next screen each frame shows, from its colors: 0 at frame 0, 1 once
+///   it is there. A crossfade raises it a little each frame; a slide, by the part it has uncovered;
+///   a cut, from about 0 to about 1 between two frames.
 /// - `distances`: how far each frame is from the settled screen (mean channel difference, 0 to 255).
-struct HandoffFrames {
-    /// More than this share of the screen being left going between two frames read in a row is a cut.
-    /// A cut: the email sheet (T48) went at once, 75 to 90% of it between two frames. The slowest
-    /// frame-to-frame step of a crossfade or a slide over a quarter of a second or more is under 40%.
+private struct HandoffFrames {
+    /// More than this share of the next screen coming between two frames read in a row is a cut. A
+    /// cut: setup came at once when the email sheet went (T48), 70 to 100% of it between two frames.
+    /// A crossfade or a sheet's slide over a quarter of a second or more brings at most about a third
+    /// between two frames read 33 ms apart.
     static let cutShare = 0.5
     /// Frames read between the last one at the screen being left and the first at the next screen.
     static let minBetweenFrames = 2
 
     let distances: [Double]
-    let oldShares: [Double]
+    let newShares: [Double]
     let times: [TimeInterval]
     let gaps: [Double]
     /// The distance of the screen being left from the settled one.
     let span: Double
-    /// The largest drop of `oldShares` between two frames read in a row.
+    /// The largest rise of `newShares` between two frames read in a row.
     let biggestStep: (index: Int, share: Double, gapMs: Double)
-    /// The last frame still showing 90% or more of the screen being left, and the first within 4% of
-    /// the settled screen after it.
+    /// The last frame showing 10% or less of the next screen, and the first within 4% of the settled
+    /// screen after it.
     let leftAt: Int?
     let arrivedAt: Int?
     let betweenFrames: Int
@@ -310,16 +311,17 @@ struct HandoffFrames {
         let span = distances[0]
         let scale = max(span, 0.001)
         let reach = max(old.distance(end, over: changed), 0.001)
-        let oldShares = frames.map { max(0, min(1, 1 - $0.pixels.distance(old, over: changed) / reach)) }
+        let newShares = frames.map { max(0, min(1, 1 - $0.pixels.distance(end, over: changed) / reach)) }
         var biggest = (index: 0, share: 0.0, gapMs: 0.0)
         for index in frames.indices.dropFirst() {
-            let drop = oldShares[index - 1] - oldShares[index]
-            if drop > biggest.share { biggest = (index, drop, frames[index].gapMs) }
+            let rise = newShares[index] - newShares[index - 1]
+            if rise > biggest.share { biggest = (index, rise, frames[index].gapMs) }
         }
-        let left = oldShares.indices.last { oldShares[$0] >= 0.9 }
+        let firstArrived = distances.indices.first { distances[$0] <= 0.04 * scale }
+        let left = newShares.indices.last { $0 < (firstArrived ?? frames.count) && newShares[$0] <= 0.1 }
         let arrived = left.flatMap { left in distances.indices.first { $0 > left && distances[$0] <= 0.04 * scale } }
         self.distances = distances
-        self.oldShares = oldShares
+        self.newShares = newShares
         times = frames.map(\.t)
         gaps = frames.map(\.gapMs)
         self.span = span
@@ -343,7 +345,7 @@ struct HandoffFrames {
 }
 
 /// An image's RGB pixels, at its own size or scaled to `width`.
-struct Pixels {
+private struct HandoffPixels {
     let width: Int
     let height: Int
     let rgb: [UInt8]
@@ -373,7 +375,7 @@ struct Pixels {
     }
 
     /// The pixels whose colors differ clearly (a channel by more than 24) from `other`'s.
-    func differing(from other: Pixels) -> [Int] {
+    func differing(from other: HandoffPixels) -> [Int] {
         guard rgb.count == other.rgb.count else { return [] }
         return (0..<(width * height)).filter { i in
             max(abs(Int(rgb[i * 3]) - Int(other.rgb[i * 3])), abs(Int(rgb[i * 3 + 1]) - Int(other.rgb[i * 3 + 1])),
@@ -382,7 +384,7 @@ struct Pixels {
     }
 
     /// The mean difference of the color channels, 0 to 255, over all pixels or over `pixels`.
-    func distance(_ other: Pixels, over pixels: [Int]? = nil) -> Double {
+    func distance(_ other: HandoffPixels, over pixels: [Int]? = nil) -> Double {
         guard rgb.count == other.rgb.count, !rgb.isEmpty else { return 255 }
         var sum = 0, count = 0
         func add(_ i: Int) {
