@@ -246,10 +246,10 @@ impl RelayCarrier {
         }
         // Through the egress gate (docs/privacy.md) before the dial.
         // Nagle off: the socket carries the tunnel's datagrams, already
-        // packed into frames by the writer. With it on, a lone keystroke
-        // behind an unacknowledged frame waited for that ACK (a delayed one
-        // adds tens of milliseconds): idle key echo p95 was 94 ms on a
-        // 60 ms relay, against 63 ms on TURN with the same round trip.
+        // packed into frames by the writer. With it on, each frame behind
+        // an unacknowledged one waited for that ACK: terminal output through
+        // a 60 ms relay moved 21 to 32 Mbit/s where TURN, with the same
+        // round trip, moved 84 (link_flood_bench --row relay).
         let join =
             cmux_egress::ws::connect_async_with_config(request, None, true, "cmux_mobile_link::dial::relay");
         let (socket, _) = tokio::time::timeout(JOIN_WAIT, join)
