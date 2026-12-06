@@ -43,6 +43,8 @@ def _load(name: str, file: str):
 
 lkr = _load("lkr", "look-keys-readback.py")
 cmv = _load("cmv", "chat-move-nightly-readback.py")
+cmr = _load("cmr", "cloud-mvp-nightly-readback.py")
+READS: list = []
 
 CHIP_LABEL = "where this chat runs"
 TOAST = re.compile(r"\b(couldn.t|could not|failed|error|refused|not allowed)\b", re.I)
@@ -50,23 +52,12 @@ MAIN_CHAT, OTHER_CHAT = "autocloud-toggle-look", "autocloud-toggle-other"
 
 
 def ax_elements(pid: int) -> list:
-    found: list = []
-
-    def visit(node, window_id):
-        if isinstance(node, dict):
-            if "role" in node and ("element_token" in node or "element_index" in node):
-                found.append(dict(node, _window=window_id))
-            for value in node.values():
-                visit(value, window_id)
-        elif isinstance(node, list):
-            for value in node:
-                visit(value, window_id)
-
-    for window in lkr.cua("list_windows", {"pid": pid}).get("windows") or []:
-        if isinstance(window, dict) and window.get("window_id") is not None:
-            state = lkr.cua("get_window_state", {"pid": pid, "window_id": window["window_id"],
-                                                 "include_screenshot": False, "max_depth": 80, "max_elements": 8000})
-            visit(state, window["window_id"])
+    """The copy's clickable AX nodes, read the way cloud-mvp-nightly-readback.py's nodes() reads them: with
+    include_accessibility_tree, the structuredContent answer unwrapped and tree_markdown's [N] rows kept. The walk this
+    replaced asked get_window_state for no tree, so run 46770906278 read 0 elements and failed "chip MISSING" with the
+    Local chip on screen beside the model picker (its 00-chat-window.png). What the read got is in READS for the receipt."""
+    found = [n for n in cmr.nodes(pid) if "element_token" in n or "element_index" in n]
+    READS.append(dict(cmr.LAST_READ, clickable=len(found)))
     return found
 
 
@@ -239,6 +230,9 @@ def main() -> int:
     verdict(1, "chip", bool(chip) and len(others_near) >= 1,
             f"chip {'found' if chip else 'MISSING'} face={chip_face(pid)!r}; beside: {'; '.join(others_near[:6])}")
     if not chip:
+        last = READS[-1] if READS else {}
+        checks["1 chip"]["detail"] += (f"; AX read: {last.get('windows')} windows, {last.get('nodes')} nodes, "
+                                       f"{last.get('clickable')} clickable, errors {last.get('errors', [])[:2]}")
         receipt["outline"] = [f"{e.get('role')} | {label_of(e)}"[:100] for e in ax_elements(pid)][:200]
         for n, key in ((2, "on"), (3, "off"), (4, "cli"), (5, "relaunch")):
             verdict(n, key, False, "no place chip to drive")
@@ -305,6 +299,7 @@ def main() -> int:
 
 def finish(receipt: dict, out: Path, code: int) -> int:
     receipt["exit"] = code
+    receipt["ax_reads"] = READS[-6:]
     (out / "result.json").write_text(json.dumps(receipt, indent=2))
     lkr.say("AUTOCLOUD_TOGGLE_LOOK " + json.dumps({k: receipt.get(k) for k in
                                                      ("app_short_version", "app_version", "app_commit", "settings",
