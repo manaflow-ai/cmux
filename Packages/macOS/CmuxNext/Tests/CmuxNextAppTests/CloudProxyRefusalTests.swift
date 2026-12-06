@@ -20,6 +20,12 @@ nonisolated struct CloudProxyRefusalTests {
         #expect(CloudProxyLoopbackOpener.refusal(head("502 Bad Gateway", reason: "unreachable")) == .unavailable("Cloud machine did not answer"))
     }
 
+    @Test func theMachinesOwnRefusalsOfAHostEachHaveACause() {
+        #expect(CloudProxyLoopbackOpener.refusal(head("403 Forbidden", reason: "unsupported")) == .unsupported)
+        #expect(CloudProxyLoopbackOpener.refusal(head("502 Bad Gateway", reason: "forbidden")) == .portNotAllowed)
+        #expect(CloudProxyLoopbackOpener.refusal(head("502 Bad Gateway", reason: "not-found")) == .other("The machine found no address for that name"))
+    }
+
     @Test func anAnswerWithoutAReasonAndAnOpenTunnelAreNotRefusals() {
         #expect(CloudProxyLoopbackOpener.refusal(head("502 Bad Gateway")) == nil)
         #expect(CloudProxyLoopbackOpener.refusal(head("407 Proxy Authentication Required")) == nil)

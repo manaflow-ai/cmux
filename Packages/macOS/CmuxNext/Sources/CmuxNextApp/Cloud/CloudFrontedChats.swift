@@ -212,7 +212,7 @@ extension CloudFrontedChats {
               let source = services.paneController(for: pane) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return }
         if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return }
         let localhost = services.remoteLocalhost, id = RemoteLocalhostService.proxyMachinePrefix + machine.id
-        guard localhost.setProxyMachine(id, name: machine.name, port: machine.port, username: machine.username, password: machine.password) else {
+        guard localhost.setProxyMachine(id, name: machine.name, port: machine.port, username: machine.username, password: machine.password, everyHost: machine.everyHost) else {
             services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return
         }
         let held = services.agentTabs.cloudToolPlaces.take(chat: chat.key, browser: true) // the pane a machine tab's Cmd-Shift-L or split named, else beside the chat

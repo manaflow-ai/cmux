@@ -301,6 +301,8 @@ export type CloudV2Browser = {
   port: number;
   username: string;
   password: string;
+  /** The proxy carries every host of the tab to the machine (the Cloud's browser), not only its localhost. */
+  egress?: true;
 };
 
 function browserRoute(value: unknown): CloudV2Browser | undefined {
@@ -310,7 +312,14 @@ function browserRoute(value: unknown): CloudV2Browser | undefined {
   if (typeof machine !== "string" || !machine || typeof username !== "string" || !username) return undefined;
   if (typeof password !== "string" || password.length < 32) return undefined;
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return undefined;
-  return { machine, host: "127.0.0.1", port, username, password };
+  return {
+    machine,
+    host: "127.0.0.1",
+    port,
+    username,
+    password,
+    ...(route.egress === true ? { egress: true as const } : {}),
+  };
 }
 
 function refusalOf(value: unknown): CloudV2Refusal | undefined {
@@ -698,6 +707,7 @@ export function cloudV2BrowserOpen(
         port: route.port,
         username: route.username,
         password: route.password,
+        ...(route.egress ? { egress: true } : {}),
       },
     },
   };

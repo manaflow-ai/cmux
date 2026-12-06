@@ -207,6 +207,22 @@ describe("a v2 chat's Cloud browser", () => {
     });
   });
 
+  test("a route that carries every host says so to the app, and only a literal true does", () => {
+    const every = { ...route, egress: true as const };
+    expect(cloudV2Meta({ "cmux.cloud": { backend: "v2", browser: every } })?.browser).toEqual(every);
+    expect(cloudV2Meta({ "cmux.cloud": { backend: "v2", browser: { ...route, egress: "yes" } } })?.browser).toEqual(
+      route,
+    );
+    const open = cloudV2BrowserOpen({ harness: "cloud-v2", cloudV2: { browser: every } }, "Cloud");
+    expect(typeof open === "object" && open.machine.proxy).toEqual({
+      host: "127.0.0.1",
+      port: 41000,
+      username: "v2-ab",
+      password: "s".repeat(64),
+      egress: true,
+    });
+  });
+
   test("a v2 chat with no route yet opens nothing; any other chat keeps the app's own Browser", () => {
     expect(cloudV2BrowserOpen({ harness: "cloud-v2", cloudV2: {} }, "Cloud")).toBe("starting");
     expect(cloudV2BrowserOpen({ harness: "cloud-v2" }, "Cloud")).toBe("starting");

@@ -31,6 +31,14 @@ struct AgentPaneOpenTabMachineTests {
         #expect(try #require(Self.open(["kind": "terminal", "text": "ls", "machine": Self.machine()])).machine == nil)
     }
 
+    @Test func aProxyThatCarriesEveryHostMakesTheTabTheCloudsBrowser() throws {
+        // `egress: true`: every page of the tab loads through the machine. Anything else: only its localhost.
+        let every = try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine { _, proxy in proxy["egress"] = true }]))
+        #expect(every.machine?.everyHost == true)
+        #expect(try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine()])).machine?.everyHost == false)
+        #expect(try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine { _, proxy in proxy["egress"] = "yes" }])).machine?.everyHost == false)
+    }
+
     @Test func aTerminalOpenThatNamesAMachineMarksItsTabAndCarriesNoProxy() throws {
         // A Cloud v2 chat's Terminal: the command reaches the machine, the name only marks the tab.
         let named = try #require(Self.open(["kind": "terminal", "text": "term --thread th_1", "run": true, "machine": ["id": "m_9b6049a826fee2fce0e3", "name": "Cloud"]]))
