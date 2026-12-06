@@ -496,7 +496,11 @@ try:
         # A blank tab of its own (Cmd-T's New Tab page holds typed keys for its own field), then its address bar.
         opened = rpc("action.run", {"action": "openBrowser.chromium", "args": {"url": "about:blank"}, "focus": True}) or {}
         seen["blank_tab"] = (opened.get("created") or [None])[0] if isinstance(opened.get("created"), list) else opened
-        wait(lambda: js("location.href") == "about:blank", 10)
+        # The open leaves the test page selected: select the blank tab by its tab strip button, as a click does.
+        ax("click", "", f"cmux.tabs.tab.{seen['blank_tab']}", name="select_blank")
+        seen["blank_shown"] = bool(wait(lambda: js("location.href") == "about:blank", 10))
+        if opts.record:
+            seen["clip"] = rpc("debug.window_record", {"dir": os.path.join(opts.out, "rec-signin"), "seconds": 20})
         login = f"chrome-extension://{extension}/popup/index.html#/login"
         typing = lambda: any(k in str(focus().get("first_responder")) for k in ("Text", "Field", "Omni"))  # noqa: E731
         seen["location"] = (rpc("debug.key", {"key": "l", "modifiers": ["command"]}) or {}).get("trace")
@@ -509,7 +513,10 @@ try:
             # The address bar by its accessibility identifier (BrowserChromeView.omnibarIdentifier): focus, then value.
             ax("set", "", "browser.toolbar.omnibar", value=login, name="omnibar")
             seen["responder_ax"] = focus().get("first_responder")
+        dump("0-typed")
         seen["go"] = (rpc("debug.key", {"key": "return"}) or {}).get("trace")
+        seen["after_go"] = wait_stable(lambda: js("location.href"), "the blank tab", timeout=6, interval=0.25, reads=6,
+                                       raise_on_timeout=False)
         seen["login_shown"] = bool(wait(lambda: ax("has", "Email"), 30))
         dump("1-login")
         # The region picker ("bitwarden.com"), then Self-hosted, then the server URL.
