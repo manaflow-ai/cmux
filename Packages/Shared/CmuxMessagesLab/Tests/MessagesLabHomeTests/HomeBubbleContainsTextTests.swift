@@ -501,4 +501,55 @@ import UniformTypeIdentifiers
         print(log.joined(separator: "\n"))
         #expect(findings.isEmpty, "\(findings.map(\.description).joined(separator: "\n"))")
     }
+    /// The proof pictures of the 01:17 case: the real view, a 2-line message, a long text and the picture-and-text
+    /// message; the text row's on-screen cell taken back by the recycler after the 2-line row and the long text (the
+    /// sequence of `aReusedCellDrawsItsOwnPictureTextRow`), at a narrow and a wide pane, dark and light. Written to
+    /// `.build/bubble-contains-text/picture-reuse-W-light|dark.png`. The test checks only that each was drawn.
+    @Test(arguments: [(CGFloat(480), false), (480, true), (1150, false), (1150, true)])
+    func pictureReuseShots(_ setup: (CGFloat, Bool)) async throws {
+        let (width, light) = setup
+        _ = NSApplication.shared
+        let saved = Fixture.lightAppearance
+        Fixture.lightAppearance = light
+        defer { Fixture.lightAppearance = saved }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bubble-picture-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rig = try await HomeChatRig(history: 4, width: width)
+        defer { rig.stop() }
+        rig.window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+        let two = "\(HomeChatRig.tag) It is the driver on that host, not the computer use of cmux: it is not installed there, and it stalled after the first render. Install it, switch to it and finish."
+        let long = (1...203).map { "\(HomeChatRig.tag) line \($0) Hgjpqy" }.joined(separator: "\n")
+        await rig.send(long)
+        await rig.send(two)
+        try await Self.sendPictureAndText(rig, dir: dir, hue: 0.58)
+        _ = await rig.post([CmuxHomeCore.MessagePart.text("Starting an agent to remove the old onboarding now that it is merged.")],
+                           key: IdempotencyKey("pic_shot_\(Int(width))\(light)"))
+        await Self.settle(rig)
+        Self.land(rig)
+        await Self.settle(rig)
+        await HomeChatRig.until { Self.spec(rig) { $0 == Self.pictureText } != nil }
+        let earlier = try #require(Self.spec(rig) { $0 == two })
+        let tiled = try #require(Self.spec(rig) { $0 == long })
+        let mine = try #require(Self.spec(rig) { $0 == Self.pictureText })
+        let demo = try #require(rig.view.controller.demo)
+        var shown: RowCell?
+        for case let c as RowCell in demo.collection.visibleCells where c.spec?.key == mine.key { shown = c }
+        let cell = try #require(shown, "the picture's text is on screen")
+        RowCell.synchronousBitmaps = true
+        defer { RowCell.synchronousBitmaps = false }
+        cell.prepareForReuse()
+        cell.crispEdge = true
+        cell.configure(earlier)
+        cell.prepareForReuse()
+        cell.crispEdge = false
+        cell.configure(tiled)
+        cell.prepareForReuse()
+        cell.configure(mine)
+        cell.prepareForReuse()
+        cell.configure(mine)
+        CATransaction.flush()
+        Self.capture(rig, name: "picture-reuse-\(Int(width))-\(light ? "light" : "dark")")
+        #expect(Self.fillRect(cell) != nil)
+    }
 }
