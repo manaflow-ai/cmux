@@ -507,6 +507,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(probe, restore)
         self.assertLess(names.index("Build the cmux-next source archive"), mark)
         self.assertIn("steps.zig-kept.outputs.kept != 'true'", one_line(steps[restore].get("if")))
+        # Restore only: its post-job save uploaded 169 MB in 15-74 s per run (runs 47521795528, 47542281950,
+        # 47549413613) into a 10 GB repository cache that evicted it within hours; no restore ever hit it.
+        self.assertTrue(steps[restore]["uses"].startswith("actions/cache/restore@"))
         # The source archive's own condition, after it passed (it blocks), never its soft outcome.
         archive = steps[names.index("Build the cmux-next source archive")]
         self.assertNotIn("continue-on-error", archive)
