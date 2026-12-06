@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
 import { Combobox } from "../../ui/Combobox";
 import { Popover } from "../../ui/Popover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
@@ -11,7 +11,16 @@ import type { ExtraFolderRows } from "./extraFolders";
 import { widestLines, type FitLine } from "./folderFit";
 import { LockIcon, GitHubGlyph } from "./GitHubIcons";
 import { folderUsedAt, mergeByRecentUse, readAddedRepos, rememberAddedRepo, type AddedRepo } from "./addedRepos";
-import { githubFolder, githubFolderRepo, type GitHubStatus, reopenAfterConnect } from "./githubRepos";
+import {
+  githubFolder,
+  githubFolderRepo,
+  type GitHubStatus,
+  reopenAfterConnect,
+  onGitHubConnectStarted,
+  watchGitHubChanged,
+  CHAT_CONNECT_WINDOW_MS,
+  reopenAfterChatConnect,
+} from "./githubRepos";
 import { isGitHubLocation, keptRows, shownRows, type RowBlock, type ShownRows } from "./folderRows";
 import { useT } from "./i18n";
 import { FOLDER_MENU_LIST_CAP, folderMenuShortest, useLocationOpener, useLocationPopover } from "./locationPopover";
@@ -55,6 +64,7 @@ export function FolderPopover({
   newProject = false,
   extra,
   sources,
+  chat,
   cloningRepository,
   pendingRepository,
   macPaths = false,
@@ -82,6 +92,8 @@ export function FolderPopover({
   extra?: ExtraFolderRows;
   /// New-chat project sources. Other consumers open directly on the folder list.
   sources?: SourcePickerOptions;
+  /// The chat this menu belongs to (its session id): its Connect GitHub card's connect reopens Add project here only.
+  chat?: string;
   cloningRepository?: string;
   /// A GitHub repo picked with This Mac, not yet checked out: Return checks it out (cmux#53226).
   pendingRepository?: string;
@@ -99,10 +111,54 @@ export function FolderPopover({
   // reopens on its GitHub page (cmux#53226: "it should connect and then this menu should remain open with all of the github repositories afterwards").
   // Armed by that close with the status GitHub had; the next status read decides. Connected reopens; anything else
   // (cancelled in the browser) disarms, so a later connect elsewhere never opens it unasked.
-  const [reopenGitHub, setReopenGitHub] = useState<{ from: GitHubStatus | undefined }>();
+  const [reopenGitHub, setReopenGitHub] = useState<{ from: GitHubStatus | undefined; chat?: true }>();
   const githubState = sources?.github?.state;
   const githubConnectOut = githubState !== undefined && (githubState.waiting || githubState.connecting === true);
-  const reopen = reopenGitHub && githubState ? reopenAfterConnect(reopenGitHub.from, githubState) : "wait";
+  // A Connect GitHub from this chat (its card, after the person asked the agent to connect GitHub) arms the same
+  // reopen, so the repositories are up once GitHub hands back. The menu was never opened, so the status is read now
+  // (the app's word that GitHub changed re-reads only a status already read). Each such word in the window re-arms it
+  // from the status then; only connected decides (reopenAfterChatConnect), and the window's end drops it.
+  const openGitHub = sources?.github?.onOpen;
+  const hasGitHub = openGitHub !== undefined;
+  const statusNow = useRef(githubState?.status);
+  const openRef = useRef(openGitHub);
+  const chatRef = useRef(chat);
+  // When this chat's connect stops waiting (ms since the epoch); 0: none out.
+  const chatConnectUntil = useRef(0);
+  useLayoutEffect(() => {
+    statusNow.current = githubState?.status;
+    openRef.current = openGitHub;
+    chatRef.current = chat;
+  });
+  useEffect(() => {
+    if (!hasGitHub) return undefined;
+    const stopStarted = onGitHubConnectStarted((started) => {
+      if (!chatRef.current || started !== chatRef.current) return;
+      chatConnectUntil.current = Date.now() + CHAT_CONNECT_WINDOW_MS;
+      openRef.current?.();
+    });
+    const stopChanged = watchGitHubChanged(() => {
+      if (!chatConnectUntil.current) return;
+      if (Date.now() > chatConnectUntil.current) {
+        chatConnectUntil.current = 0;
+        setReopenGitHub((armed) => (armed?.chat ? undefined : armed));
+        return;
+      }
+      setReopenGitHub({ from: statusNow.current, chat: true });
+    });
+    return () => {
+      stopStarted();
+      stopChanged();
+    };
+  }, [hasGitHub]);
+  // The reopen decided (opened or dropped): a later change is no longer this connect's.
+  useEffect(() => {
+    if (!reopenGitHub) chatConnectUntil.current = 0;
+  }, [reopenGitHub]);
+  const reopen =
+    reopenGitHub && githubState
+      ? (reopenGitHub.chat ? reopenAfterChatConnect : reopenAfterConnect)(reopenGitHub.from, githubState)
+      : "wait";
   if (reopenGitHub && reopen !== "wait") {
     setReopenGitHub(undefined);
     if (reopen === "reopen") {

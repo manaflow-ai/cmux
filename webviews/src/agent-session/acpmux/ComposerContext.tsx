@@ -1231,6 +1231,7 @@ export function ComposerContext({
           {!folderShown ? null : folderOpens.kind === "localFolders" || folderOpens.kind === "cloudSources" ? (
             <FolderPopover
               key={folderOpens.kind}
+              {...(summary?.sessionId ? { chat: summary.sessionId } : {})}
               label={t(CONTEXT_LABELS.folder)}
               menu="Location"
               face={
@@ -1302,8 +1303,9 @@ export function ComposerContext({
               options={folders}
               selected={currentFolder}
               disabled={folderOpens.kind === "label"}
-              // A GitHub repository keeps its logo while its Cloud start is out (cmux#53226).
-              icon={currentGitHub ? <GitHubGlyph /> : <FolderIcon />}
+              // GitHub's mark only for a repository picked as one (`github:owner/name`, isGitHubLocation), also while its
+              // Cloud start is out (cmux#53226); a folder of this Mac, a checkout of a GitHub repository too, is a folder.
+              icon={isGitHubLocation(currentFolder) ? <GitHubGlyph /> : <FolderIcon />}
               middle={currentFolder !== undefined}
               allowPath
               {...(extra ? { extra } : {})}
