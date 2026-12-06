@@ -417,7 +417,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefSettingsView.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/PageCallDeadline.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Model/LayoutModel.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/CmuxRemote/CmuxRemoteService.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy+Fields.generated.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextPages/**
 Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextPalette/PaletteContentView.swift
