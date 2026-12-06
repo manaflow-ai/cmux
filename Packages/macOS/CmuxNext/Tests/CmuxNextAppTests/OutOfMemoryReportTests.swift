@@ -289,10 +289,10 @@ nonisolated struct OutOfMemoryReportTests {
                 "a record from before the run's launch is an older process with the same pid")
     }
 
-    @Test func withCrashReportsOffThePreviousRunsEndIsNotSent() {
+    @Test func withCrashReportsOffThePreviousRunsEndIsNotSent() throws {
         let sent = Captured()
         let reporter = MemoryPressureReporter(isEnabled: { false }, sink: { sent.add($0.event()) })
-        let report = Self.previousRun(pressure: "critical").memoryExit(jetsamKill: nil, processName: "cmux")!
+        let report = try #require(Self.previousRun(pressure: "critical").memoryExit(jetsamKill: nil, processName: "cmux"))
         #expect(!reporter.isReporting)
         #expect(!reporter.notePreviousExit(report))
         #expect(sent.all.isEmpty)
