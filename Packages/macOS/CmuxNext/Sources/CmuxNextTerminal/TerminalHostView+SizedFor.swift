@@ -31,7 +31,7 @@ extension TerminalHostView {
     var sizedForGridRect: CGRect? {
         guard let shown = sizedForChip?.shown, let model = current?.session?.model,
               model.cellPixelSize.width > 0, model.cellPixelSize.height > 0 else { return nil }
-        let scale = window?.backingScaleFactor ?? 2
+        let scale = resolvedBackingScale
         let size = CGSize(width: CGFloat(shown.grid.columns) * model.cellPixelSize.width / scale,
                           height: CGFloat(shown.grid.rows) * model.cellPixelSize.height / scale)
         let area = CGRect(x: terminalBounds.minX, y: terminalBounds.minY,

@@ -364,7 +364,6 @@ struct DevicesPage: View {
         }
     }
 }
-#endif
 
 /// A device row's long-press Remove (hidden for v1 with Settings' other long-press menus,
 /// UnfinishedFeature.longPressMenus): no menu at all while it is off.
@@ -383,3 +382,4 @@ private struct DeviceRemoveMenu: ViewModifier {
         }
     }
 }
+#endif

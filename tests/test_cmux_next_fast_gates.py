@@ -188,10 +188,9 @@ class WorkflowShape(unittest.TestCase):
                         "'ubuntu-24.04' || "), runner)
                     self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runner)
                     self.assertNotIn("needs.", runner)
-                    # The one input a runner reads: pr-router.yml's overflow pick for the heavy jobs that never ask
-                    # the controller (scripts/ci/fast_gates_runner.py, tests/test_ci_fast_gates_runner.py), right
-                    # before the cmux-linux fallback; empty keeps cmux-linux.
-                    self.assertNotIn("inputs.", runner.replace("|| inputs.linux_runner || 'cmux-linux' }}", ""))
+                    # No runner reads an input: the overflow picker (fast_gates_runner.py) is gone (CI v2 R2, RFD 0106
+                    # step 8); the controller places every cmux-linux job.
+                    self.assertNotIn("inputs.", runner)
                     # #48644 (2026-11-23): every own-branch Linux job, the write-token ones too, takes the one
                     # cmux-linux label; only the fork branch reads a variable.
                     self.assertTrue(runner.endswith("|| 'cmux-linux' }}"), runner)
