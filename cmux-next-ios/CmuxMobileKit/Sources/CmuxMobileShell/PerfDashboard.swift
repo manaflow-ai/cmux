@@ -555,8 +555,8 @@ function simulate() {
         verdict("Memory held", true, "182 MB at the start, peak 212, 209 at the end; iOS left 2688 MB at the least."), verdict("List keeps up", true, "A change waited at most 80 ms (p95) for the list (bar 250); 8 applies a second, 1.4 ms each.")] }] },
     samples, events, causes: demoMode === "empty" ? [] : [
       { cause: "WorkspacesListController.applyPending()", count: 41, totalMs: 1312.4, maxMs: 52.1, stack: "UIKitCore+0x1a2b3c ← UIKitCore+0x9f00 ← WorkspacesListController.applyOrder(_:animated:) ← WorkspacesListController.applyPending()" },
-      { cause: "WorkspaceInbox.patch(_:)", count: 18, totalMs: 402.7, maxMs: 118, stack: "swift_retain (libswiftCore.dylib+0x10) ← Array.append (libswiftCore.dylib+0x10) ← WorkspaceInbox.patch(_:)" },
-      { cause: "system: QuartzCore", count: 63, totalMs: 978.3, maxMs: 21.4, stack: "QuartzCore+0x4411 ← QuartzCore+0x90ac ← UIKitCore+0x55e0" }] });
+      { cause: "system: QuartzCore", count: 63, totalMs: 978.3, maxMs: 21.4, stack: "QuartzCore+0x4411 ← QuartzCore+0x90ac ← UIKitCore+0x55e0" },
+      { cause: "WorkspaceInbox.patch(_:)", count: 18, totalMs: 402.7, maxMs: 118, stack: "swift_retain (libswiftCore.dylib+0x10) ← Array.append (libswiftCore.dylib+0x10) ← WorkspaceInbox.patch(_:)" }] });
   if (demoMode === "lost") { S.lastAnswer = now - 12; drawStatus(); }
   if (demoMode === "hover") { S.hover = S.samples[165]; draw(); }
 }

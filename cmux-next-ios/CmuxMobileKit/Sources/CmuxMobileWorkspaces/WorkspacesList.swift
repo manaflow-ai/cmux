@@ -774,6 +774,8 @@ public struct WorkspacesList: View {
             }
             return entries
         }
+        // Every row the list would draw with no window, for where the window is in it (`rowsAfter`).
+        var rowsInAll = inbox.needsYou.count + inbox.pinned.count
         // A run's title or header draws on the page its first row is on (`WorkspacesListPages.header`).
         if inbox.asleepNote == .overRows, pages.skip == 0 { add("asleep", [("asleep", .asleep(allOfflineNote(inbox, overRows: true)))]) }
         if !inbox.needsYou.isEmpty {
@@ -812,6 +814,7 @@ public struct WorkspacesList: View {
                     }
                 }
             }
+            for section in sections where section.group?.isCollapsed != true { rowsInAll += section.workspaces.count }
             for section in sections {
                 guard !pages.cut else { break }
                 if let bucket = section.folder {
@@ -836,6 +839,7 @@ public struct WorkspacesList: View {
             }
             add("recent", entries)
         }
+        for fold in inbox.folds where fold.isForcedOpen || input.unfolded.contains(fold.mac.id) { rowsInAll += fold.workspaces.count }
         for fold in inbox.folds {
             guard !pages.cut else { break }
             let isOpen = fold.isForcedOpen || input.unfolded.contains(fold.mac.id)
@@ -857,6 +861,11 @@ public struct WorkspacesList: View {
         model.pageWindow = input.pages
         model.hasMore = pages.cut
         model.pageBreaks = pages.breaks
+        if input.pages != nil {
+            model.rowsBefore = pages.rowsBefore
+            model.rowsHeld = pages.rowsTaken
+            model.rowsAfter = max(0, rowsInAll - pages.rowsBefore - pages.rowsTaken)
+        }
         return model
     }
 
