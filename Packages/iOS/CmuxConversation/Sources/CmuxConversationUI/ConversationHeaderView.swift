@@ -250,6 +250,12 @@ final class ConversationHeaderView: UIView {
         setNeedsLayout()
     }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        // A Duo's side bar can appear or move with no size change.
+        setNeedsLayout()
+    }
+
     /// Back's and the trailing button's margins: the navigation bar's layout margin, and past the
     /// window controls' corner on iPad (an iPhone app in a window: close, minimize and arrange sit
     /// in the top-leading corner over the header), as a navigation bar's items move.
@@ -291,7 +297,10 @@ final class ConversationHeaderView: UIView {
         }
         restorePillGlass()
         setAvatarShadowScale(1)
-        let centerX = bounds.midX
+        // The avatar, name and status centre on the safe band, clear of a
+        // Duo's vertical system bar (its middle on an iPhone in portrait).
+        let safe = ConversationSideInsets(left: safeAreaInsets.left, right: safeAreaInsets.right)
+        let centerX = ConversationHeaderGeometry.centerX(midX: bounds.midX, safe: safe)
         avatarContainer.frame = CGRect(x: centerX - 30, y: top, width: 60, height: 60)
         if avatars.count <= 1 {
             avatars.first?.frame = avatarContainer.bounds
@@ -305,7 +314,11 @@ final class ConversationHeaderView: UIView {
 
         nameLabel.sizeToFit()
         let chevronInk: CGFloat = 4.7
-        let pillWidth2 = min(bounds.width - 2 * (margin + 60), 13 + nameLabel.bounds.width + 5.9 + chevronInk + 10.9)
+        let pillCap = ConversationHeaderGeometry.namePillCap(
+            width: bounds.width, centerX: centerX,
+            leftMargin: margin, rightMargin: margins.right
+        )
+        let pillWidth2 = min(pillCap, 13 + nameLabel.bounds.width + 5.9 + chevronInk + 10.9)
         // 32.33 pt at Large; grows with the (capped) Dynamic Type name.
         let pillHeight = Self.namePillHeight + max(0, ceil(nameLabel.font.lineHeight) - ceil(Self.largeNameFont.lineHeight))
         namePillGlass.layer.cornerRadius = pillHeight / 2
@@ -315,7 +328,7 @@ final class ConversationHeaderView: UIView {
         let chevronSize = chevron.image?.size ?? CGSize(width: 8, height: 15)
         chevron.frame = CGRect(x: pillWidth2 - 10.9 - chevronInk / 2 - chevronSize.width / 2, y: (pillHeight - chevronSize.height) / 2, width: chevronSize.width, height: chevronSize.height)
         nameButton.frame = namePillGlass.bounds
-        statusLabel.frame = CGRect(x: 0, y: namePillGlass.frame.maxY + 2, width: bounds.width, height: 14)
+        statusLabel.frame = CGRect(x: safe.left, y: namePillGlass.frame.maxY + 2, width: bounds.width - safe.left - safe.right, height: 14)
         let anchorTop = namePillGlass.frame.maxY + Self.pocketBelowCapsule - Self.floatingElementPocketExtent
         pocketAnchor.frame = CGRect(x: centerX, y: anchorTop, width: 1, height: 1)
     }
@@ -363,9 +376,19 @@ final class ConversationHeaderView: UIView {
         clearPillGlass()
         let chevronSize = chevron.image?.size ?? CGSize(width: 8, height: 15)
         nameLabel.sizeToFit()
-        let maxName = max(0, bounds.width - 2 * (margin + 44 + 8) - ConversationHeaderGeometry.compactAvatarSize - 24 - chevronSize.width)
+        // Centred on the safe band, each side clear of its own button margin
+        // (a Duo's vertical system bar is on one side only).
+        let safe = ConversationSideInsets(left: safeAreaInsets.left, right: safeAreaInsets.right)
+        let centerX = ConversationHeaderGeometry.centerX(midX: bounds.midX, safe: safe)
+        let groupCap = ConversationHeaderGeometry.centeredCap(
+            width: bounds.width, centerX: centerX, leftMargin: margin,
+            rightMargin: sideMargins.right, clearance: 44 + 8
+        )
+        let maxName = max(0, groupCap - ConversationHeaderGeometry.compactAvatarSize - 24 - chevronSize.width)
         let nameSize = CGSize(width: min(nameLabel.bounds.width, maxName), height: ceil(nameLabel.font.lineHeight))
-        let layout = ConversationHeaderGeometry.compactLayout(width: bounds.width, safeTop: safeAreaInsets.top, nameSize: nameSize, chevronSize: chevronSize)
+        let layout = ConversationHeaderGeometry.compactLayout(
+            width: bounds.width, safeTop: safeAreaInsets.top, nameSize: nameSize, chevronSize: chevronSize, centerX: centerX
+        )
         backGlass.frame.origin.y = layout.barTop
         trailingGlass.frame.origin.y = layout.barTop
         avatarContainer.frame = layout.avatar
@@ -385,9 +408,9 @@ final class ConversationHeaderView: UIView {
         nameLabel.frame = layout.name.offsetBy(dx: -pill.minX, dy: -pill.minY)
         chevron.frame = layout.chevron.offsetBy(dx: -pill.minX, dy: -pill.minY)
         nameButton.frame = namePillGlass.bounds
-        statusLabel.frame = CGRect(x: 0, y: layout.avatar.maxY + 2, width: bounds.width, height: 14)
+        statusLabel.frame = CGRect(x: safe.left, y: layout.avatar.maxY + 2, width: bounds.width - safe.left - safe.right, height: 14)
         let anchorTop = layout.barTop + layout.barHeight + Self.pocketBelowCapsule - Self.floatingElementPocketExtent
-        pocketAnchor.frame = CGRect(x: bounds.midX, y: anchorTop, width: 1, height: 1)
+        pocketAnchor.frame = CGRect(x: centerX, y: anchorTop, width: 1, height: 1)
     }
 
     /// Select mode hides the back button; the trailing X (Cancel) is the way out.
