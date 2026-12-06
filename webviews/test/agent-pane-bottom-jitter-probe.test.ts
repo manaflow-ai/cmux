@@ -578,6 +578,7 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
       await probeSample(page);
       const shots: Promise<unknown>[] = [];
       let opened = false;
+      const openSteps: string[] = [];
       const run = async (index: number) => {
         if ((scenario === "received" || scenario === "received-open") && index === 40)
           emit("mux", "user_message", { ...fromAgentProbe(`m-${turn}`), promptId: `m-${turn}` });
@@ -585,22 +586,38 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
         if (scenario === "received-open" && index === 50)
           shots.push(
             (async () => {
-              await page
-                .locator('.cv-agentmsg[data-direction="received"] .cv-agentmsg__line')
-                .last()
-                .click({ timeout: 2_000 });
-              await page
-                .locator('.cv-agentmsg[data-direction="received"][data-open]')
-                .last()
-                .waitFor({ timeout: 2_000 });
-              opened = true;
-              // Its whole text, as the screenshot shows it ("Show less").
-              const more = page
-                .locator('.cv-agentmsg[data-direction="received"]')
-                .last()
-                .getByRole("button", { name: "Show more" });
-              if (await more.count()) await more.click({ timeout: 2_000 });
-            })().catch(() => {}),
+              // Opens the received message to its whole text (the screenshot: "Show less" under it),
+              // by DOM clicks, so a row still moving never fails an actionability wait.
+              for (let attempt = 0; attempt < 40 && !opened; attempt++) {
+                const step = await page.evaluate(() => {
+                  const rows = [...document.querySelectorAll<HTMLElement>(".acpmux-row")].filter((row) =>
+                    row.textContent?.includes("retry loop in the upload queue"),
+                  );
+                  const row = rows.at(-1);
+                  if (!row) return { done: false, note: "no row" };
+                  const buttons = [...row.querySelectorAll<HTMLElement>("button")];
+                  if (buttons.some((each) => each.textContent?.trim() === "Show less"))
+                    return { done: true, note: "Show less" };
+                  const more = buttons.find((each) => each.textContent?.trim() === "Show more");
+                  if (more) {
+                    more.click();
+                    return { done: false, note: "clicked Show more" };
+                  }
+                  const line = row.querySelector<HTMLElement>(".cv-agentmsg__line");
+                  if (line && !row.querySelector("[data-open]")) {
+                    line.click();
+                    return { done: false, note: "clicked line" };
+                  }
+                  return {
+                    done: false,
+                    note: `row ${row.className}: ${buttons.map((each) => each.textContent?.trim()).join("|")}`,
+                  };
+                });
+                openSteps.push(step.note);
+                opened = step.done;
+                await Bun.sleep(50);
+              }
+            })().catch((error) => openSteps.push(String(error))),
           );
         if (scenario === "tools" && index % 30 === 10) toolCall(`pt-${turn}-${index}`);
         if (scenario === "tools" && index % 30 === 14) toolDone(`pt-${turn}-${index}`);
@@ -618,7 +635,10 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
       await rest(page);
       await Promise.allSettled(shots);
       const frames = await probeStop(page);
-      results[scenario] = scenario === "received-open" ? { ...summarize(frames), opened } : summarize(frames);
+      results[scenario] =
+        scenario === "received-open"
+          ? { ...summarize(frames), opened, openSteps: [...new Set(openSteps)] }
+          : summarize(frames);
       await writeFile(path.join(PROBE_OUT, `${name}-${scenario}-frames.json`), JSON.stringify(frames));
     }
     console.log(`PROBE ${name} ${JSON.stringify(results)}`);
