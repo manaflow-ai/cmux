@@ -76,6 +76,14 @@ final class SidebarWorkspaceTableViewImpl: NSTableView {
            emptyAreaWindowDragController.perform(with: event, in: self) != .passThrough {
             return
         }
+        // Arm the pressed row's stable identity before AppKit's tracking loop
+        // takes over. The action fires on mouse-up; an apply landing between
+        // down and up can reorder rows (Chief Home churn, agent activity
+        // auto-reorder), and the release then resolves through the armed id
+        // instead of the stale index (issue #65795: a Chief press could need
+        // 3+ clicks before one landed). A drag consumes the press and clears
+        // the arm through `cancelSelectionIntent`.
+        workspaceController?.armRowPress(atRow: clickedRow)
         // No selection paint on press: the highlight applies on down-then-up
         // (owner ruling). The action fires on mouse-up and paints the
         // optimistic treatment there, so a press that becomes a drag or a
