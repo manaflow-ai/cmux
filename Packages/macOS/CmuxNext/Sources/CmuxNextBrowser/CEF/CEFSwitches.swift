@@ -268,6 +268,11 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         return String(decoding: bytes.map { (0x41...0x5A).contains($0) ? $0 + 32 : $0 }, as: UTF8.self)
     }
 
+    /// Canonical lowercase switch name without leading dashes or value.
+    static func normalizedSwitchName(_ entry: String) -> String {
+        String(entry.drop { $0 == "-" }.prefix { $0 != "=" }).lowercased()
+    }
+
     /// Chrome's own promotions, tips and first-run prompts are for Google
     /// Chrome, not for a browser pane in cmux ("Split view makes it easier to
     /// multitask", "Make Chrome your default browser", "What's new"). These

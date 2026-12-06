@@ -10,10 +10,21 @@ import Testing
 /// components/variations/service/variations_service.cc), so no launch of cmux may pass one, a
 /// development build's extra switches included.
 @Suite struct CEFVariationsSeedFetchTests {
+    static let fetchSwitches = [
+        "variations-server-url",
+        "variations-insecure-server-url",
+        "accept-empty-variations-seed-signature",
+    ]
+
+    private static func normalized(_ entry: String) -> String {
+        String(entry.drop { $0 == "-" }.prefix { $0 != "=" }).lowercased()
+    }
+
     @Test(arguments: ["com.cmuxterm.app.next", "com.cmuxterm.app.nightly", "com.cmuxterm.app.debug.tag"])
     func noLaunchNamesAVariationsServer(bundle: String) {
         let switches = CEFSwitches.current(forkAPIVersion: 40, bundleIdentifier: bundle, environment: [:])
         #expect(!switches.arguments.contains { $0.lowercased().contains("variations") })
+        #expect(!switches.arguments.contains { Self.fetchSwitches.contains(Self.normalized($0)) })
     }
 
     @Test func aDevelopmentBuildsExtraSwitchesCannotTurnTheFetchOn() {

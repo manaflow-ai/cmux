@@ -47,6 +47,7 @@ public final class LayoutModel {
     /// The daemon serves `rows-v1`: row heights and new rows may be sent.
     /// Without it no row op leaves the model (plans/cmux-next/rows.md).
     public var acceptsRowOps = false
+    public var atomicCloseSizing = false
     /// Pins `layout.rows` (tests, the demo); nil follows cmux.json.
     public var rowsEnabledOverride: Bool?
     /// Pins `layout.focusFollowsMouse` (tests, the demo); nil follows cmux.json.
@@ -220,9 +221,10 @@ public final class LayoutModel {
     @ObservationIgnored var paneCloseSequence = 0
     /// Stand-in close focus deferral so `FocusCoordinator` remains the sole owner of entry side effects.
     @ObservationIgnored public var closeFocus = CloseFocusDeferral()
-    /// Even ratios and fit-screen widths of landed closes not yet sent; nesting depth while emitting close-sizing intents.
+    /// Even ratios and fit-screen widths of landed closes not yet sent; nesting depths while emitting sizing intents.
     @ObservationIgnored var landedCloseSizes = LandedCloseSizes()
     @ObservationIgnored var closeSizingDepth = 0
+    @ObservationIgnored var splitSizingDepth = 0
     /// Until this uptime, a ratio-only change is an explicit equalize the screens spring (Lawrence 2026-10-16).
     @ObservationIgnored public internal(set) var explicitReflowUntil: TimeInterval = 0
     static let explicitReflowWindow: TimeInterval = 0.6
@@ -253,12 +255,8 @@ public final class LayoutModel {
         let previous = daemonScreens
         // Shown closes leaving the daemon's tree now reconcile column widths across pending closes.
         let landed = Set(paneCloses.keys.filter { pane in !newScreens.contains { $0.contains(pane) } })
-        landedCloseSizes.pruneStale(from: previous, to: newScreens)
-        noteLandedCloses(from: previous, to: newScreens, landed: landed) // before the overlay below reads them
-        defer {
-            applyCloseSizing(from: previous, to: newScreens, landed: landed)
-            flushLandedCloseSizes()
-        }
+        LayoutSizingBatch.prepareSync(previous: previous, newScreens: newScreens, landed: landed, in: self)
+        defer { LayoutSizingBatch.finishSync(previous: previous, newScreens: newScreens, landed: landed, in: self) }
         daemonScreens = newScreens
         resolvePaneCloses(in: newScreens); closeFocus.prune(paneCloses)
         splitOverrides = splitOverrides.filter { !$0.value.settled }
@@ -455,11 +453,11 @@ public final class LayoutModel {
         if phase == .ended { expectReply(transaction); emit(.setSplitRatio(split, ratio: ratio, transaction: transaction, phase: phase)) }
     }
 
-    /// Drops the sent (ended) ratio overrides of `splits`: a newer change owns their ratios now. A
-    /// live gesture's or a pending split's override stays.
+    /// Drops sent (ended) ratio overrides and pending split-sizing overrides of `splits`: a newer change owns
+    /// their ratios now. A live pointer drag's override stays.
     func supersedeSentRatios(_ splits: Set<SplitID>) {
         guard !splits.isEmpty else { return }
-        splitOverrides = splitOverrides.filter { !splits.contains($0.key) || !$0.value.ended }
+        splitOverrides = splitOverrides.filter { !splits.contains($0.key) || (!$0.value.ended && $0.value.kind != .pendingSplitSizing) }
     }
 
     /// Drops the sent (ended) width overrides of `columns`: a newer change owns their widths now. A
