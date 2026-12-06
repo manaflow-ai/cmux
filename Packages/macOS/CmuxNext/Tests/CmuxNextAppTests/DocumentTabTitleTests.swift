@@ -36,6 +36,7 @@ struct DocumentTabTitleTests {
         let pane = PaneSnapshot(id: 1, tabs: snapshots)
         let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])
         store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "w", screens: [screen])]))
+        services.pages.place = { [store] _ in (store, true) } // the fixture's tree is this Mac's
         let tabs = try routes.indices.map { try #require(store.tab(surface: SurfaceID(rawValue: UInt64($0 + 1)))) }
         return Fixture(services: services, store: store, tabs: tabs)
     }
@@ -103,6 +104,60 @@ struct DocumentTabTitleTests {
         #expect(fixture.services.pages.storeKey(of: fixture.tabs[0].id) != nil)
         #expect(changed.withLock { $0 }, "the strip reads the tab's name again once it shows")
         #expect(fixture.title(0) == "notes.md")
+    }
+
+    /// A shown tab follows its file's title as the page loads, sees on disk, saves or edits it,
+    /// as a browser tab follows `document.title`; its hover card names the full path.
+    @Test func aShownMarkdownTabRenamesWhenItsHeadingChanges() async throws {
+        let root = try Self.folder()
+        let file = root.appending(path: "plan.md")
+        try Self.write("# First plan\n", to: file)
+        let fixture = try Self.restored([(.markdown, file.path)])
+        _ = fixture.services.pages.view(forStoreTab: fixture.tabs[0], in: fixture.store, local: true, window: nil)
+        let key = try #require(fixture.services.pages.storeKey(of: fixture.tabs[0].id))
+        try await Self.until { fixture.title(0) == "First plan" }
+        #expect(fixture.services.pages.documentPath(of: fixture.tabs[0]) == file.path)
+        let changed = OSAllocatedUnfairLock(initialState: false)
+        _ = withObservationTracking { fixture.title(0) } onChange: { changed.withLock { $0 = true } }
+        FilePageTabHost(service: fixture.services.viewers.markdownPages, key: key).read("# Second plan\n\nmore\n", of: file)
+        #expect(changed.withLock { $0 }, "the strip hears the new heading")
+        #expect(fixture.title(0) == "Second plan")
+        FilePageTabHost(service: fixture.services.viewers.markdownPages, key: key).read("No heading any more\n", of: file)
+        #expect(fixture.title(0) == "plan.md")
+    }
+
+    /// The title is the document's own: front matter first, then a leading H1; a document whose
+    /// first heading is lower, or whose `#` lines are code, is named for its file.
+    @Test func aMarkdownTitleIsTheDocumentsOwn() async throws {
+        let root = try Self.folder()
+        let cases: [(name: String, text: String, title: String)] = [
+            ("front.md", "---\ntitle: \"Release notes\"\n---\n# Other\n", "Release notes"),
+            ("closing.md", "<!-- generated -->\n\n#   **Fleet** [status](https://x)  ##\n", "Fleet status"),
+            ("setext.md", "Setext title\n============\n", "Setext title"),
+            ("section.md", "## Only a section\n# Later\n", "section.md"),
+            ("fenced.md", "```sh\n# a comment\n```\nplain\n", "fenced.md"),
+        ]
+        for entry in cases { try Self.write(entry.text, to: root.appending(path: entry.name)) }
+        let fixture = try Self.restored(cases.map { (.markdown, root.appending(path: $0.name).path) })
+        for (index, entry) in cases.enumerated() {
+            try await Self.until { fixture.title(index) == entry.title }
+        }
+    }
+
+    /// Another machine's Markdown tab is named for its route's file, before and after it shows (this Mac
+    /// shows no file for it), and never for a file at the same path on this Mac's disk.
+    @Test func aRemoteMarkdownTabKeepsItsFileNameAndNeverReadsThisMac() async throws {
+        let root = try Self.folder()
+        let file = root.appending(path: "remote-notes.md")
+        try Self.write("# This Mac's heading\n", to: file)
+        let fixture = try Self.restored([(.markdown, file.path)])
+        fixture.services.pages.place = { [store = fixture.store] _ in (store, false) }
+        #expect(fixture.title(0) == "remote-notes.md")
+        _ = fixture.services.pages.view(forStoreTab: fixture.tabs[0], in: fixture.store, local: false, window: nil)
+        #expect(fixture.services.pages.storeKey(of: fixture.tabs[0].id) != nil)
+        #expect(fixture.title(0) == "remote-notes.md", "a shown remote tab still reads as its file, not \"Markdown\"")
+        for _ in 0..<200 { await Task.yield() }
+        #expect(fixture.title(0) == "remote-notes.md", "no heading read from this Mac")
     }
 
     /// The guard: no viewer that shows a file or folder falls back to its kind's name.
