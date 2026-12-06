@@ -283,6 +283,14 @@ private struct HandoffFrames {
     /// A crossfade or a sheet's slide over a quarter of a second or more brings at most about a third
     /// between two frames read 33 ms apart.
     static let cutShare = 0.5
+    /// The meter reads on the main thread; a sheet's slide and a fade run in the render server. Across
+    /// a longer gap (the main thread held: Home's first build, 0.5 to 0.7 s on a loaded fleet host)
+    /// the motion went on unread, so a step across it is a cut only when the frame after it already
+    /// shows `arrivedShare` of the next screen: it ended with nothing left to move. T48's returning
+    /// account: 54% across a 647 ms gap, the sheet still two thirds of the way down and sliding in
+    /// that frame (the recording shows the slide over 16 frames).
+    static let judgedGapMs = 50.0
+    static let arrivedShare = 0.9
     /// Frames read between the last one at the screen being left and the first at the next screen.
     static let minBetweenFrames = 2
 
@@ -292,7 +300,7 @@ private struct HandoffFrames {
     let gaps: [Double]
     /// The distance of the screen being left from the settled one.
     let span: Double
-    /// The largest rise of `newShares` between two frames read in a row.
+    /// The largest rise of `newShares` between two frames read in a row (`judgedGapMs`).
     let biggestStep: (index: Int, share: Double, gapMs: Double)
     /// The last frame showing 10% or less of the next screen, and the first within 4% of the settled
     /// screen after it.
@@ -315,7 +323,8 @@ private struct HandoffFrames {
         var biggest = (index: 0, share: 0.0, gapMs: 0.0)
         for index in frames.indices.dropFirst() {
             let rise = newShares[index] - newShares[index - 1]
-            if rise > biggest.share { biggest = (index, rise, frames[index].gapMs) }
+            let judged = frames[index].gapMs <= Self.judgedGapMs || newShares[index] >= Self.arrivedShare
+            if judged, rise > biggest.share { biggest = (index, rise, frames[index].gapMs) }
         }
         let firstArrived = distances.indices.first { distances[$0] <= 0.04 * scale }
         let left = newShares.indices.last { $0 < (firstArrived ?? frames.count) && newShares[$0] <= 0.1 }
