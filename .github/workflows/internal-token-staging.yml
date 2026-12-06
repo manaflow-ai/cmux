@@ -21,6 +21,12 @@ name: Staging INTERNAL_TOKEN
 # (Daybreak nightly cmux-ci-25/26), so it was removed.
 on:
   workflow_dispatch:
+    inputs:
+      storer:
+        description: "A rotation only: your own GitHub login. You will store this run's sealed-secrets bundle yourself (python3 scripts/ci/sealed_secrets.py put) in this sitting. Must be the dispatcher, never a bot; empty refuses the rotation"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -42,6 +48,28 @@ jobs:
     environment: cmux-next-staging
     timeout-minutes: 10
     steps:
+      # A rotation takes effect at once, and its consumers get the new value only when a person with secrets write
+      # stores the sealed bundle (sealed_secrets.py put). No bot or lane can put. On 2026-11-29 a bot-dispatched
+      # cloud-capture-provision run (46317135814) rotated the capture account, nobody put the bundle, and every
+      # development probe failed sign-in from 22:20Z. So a rotation runs only when the dispatcher is a person who
+      # names themself as its storer (input storer). The cmuxterm-hq handbook page is
+      # docs/handbook/rotation-with-no-one-to-store-it.md; tests/test_ci_rotation_names_its_storer.py fails any
+      # workflow that seals a rotated value without this step first.
+      - name: Refuse a rotation no person will store
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+          STORER: ${{ inputs.storer }}
+        run: |
+          set -euo pipefail
+          actor="$(printf '%s' "$ACTOR" | tr '[:upper:]' '[:lower:]')"
+          storer="$(printf '%s' "$STORER" | tr '[:upper:]' '[:lower:]')"
+          case "$actor" in
+            *'[bot]') why="$ACTOR is a bot, and no bot can store the new value" ;;
+            *) if [ -z "$storer" ]; then why="no storer was named"; elif [ "$storer" != "$actor" ]; then why="the storer ($STORER) is not the dispatcher ($ACTOR)"; else exit 0; fi ;;
+          esac
+          echo "::error::Refused an INTERNAL_TOKEN rotation: $why. A rotation takes effect at once, and its consumers get the new value only when a person runs sealed_secrets.py put, so nothing was changed. Next step: a person with secrets write dispatches it with storer set to their own login, then runs put in the same sitting (docs/ci-sealed-secrets.md)."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
