@@ -69,6 +69,9 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// The turn's prompt is another agent's message (its `_meta.provenance`, or the lane-gh
     /// broker's label): the transcript draws its card, not the person's bubble.
     case promptFrom(turnId: String, incoming: AgentIncoming)
+    /// The turn's prompt is a background command's end that acpmux brought the agent
+    /// (`bg-done-<task>`): the transcript draws the Mac's one line for it, not a card (``AgentBackgroundEnd``).
+    case backgroundEnd(turnId: String, end: AgentBackgroundEnd)
     case queued(text: String, promptId: String, position: Int)
     /// The prompt left the queue: it ran (`dequeued`) or never will (`queue_removed`,
     /// `queue_declined`).
@@ -167,6 +170,10 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// Several records applied as one change (a replayed history), so no
     /// half-replayed state (a past turn still "Working") is ever on screen.
     case batch([AgentSessionEvent])
+    /// One live record's events applied as one change, so no frame draws between them: a prompt
+    /// that is not the person's (a background command's end, another agent's message) never shows
+    /// as their bubble before its line or card. Unlike ``batch``, it arrives live, not replayed.
+    case together([AgentSessionEvent])
 }
 
 /// A person's action in the chat, encoded by the source into acpmux calls:
@@ -288,6 +295,13 @@ public protocol AgentSessionSource: AnyObject {
     var summary: AgentSessionSummary { get }
     /// Every record from the start of the session (history replay), then live records.
     func events() -> AsyncStream<AgentSessionEvent>
+    /// ``events()`` for a reader that applies what the source already holds before the run loop
+    /// draws again: `held` is what the stream's first batch would carry, and `later` is
+    /// everything after it. A store that read the held batch from the stream got it a main-queue
+    /// turn later, because each read of an `AsyncStream` leaves the main actor and comes back,
+    /// so a reopened chat's first frame could draw "Loading chat…" over turns the source held
+    /// (T54: in 2 of 3 runs alone). Sources that hold nothing at open keep the default.
+    func openEvents() -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>)
     func send(_ intent: AgentClientIntent)
 
     // ACP parity (web UI acpmux/checkpoints and acpmux/handoff). Sources
@@ -361,6 +375,7 @@ public protocol AgentSessionSource: AnyObject {
 }
 
 extension AgentSessionSource {
+    public func openEvents() -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>) { ([], events()) }
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}

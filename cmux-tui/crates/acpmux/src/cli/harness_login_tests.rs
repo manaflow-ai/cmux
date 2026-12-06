@@ -215,3 +215,29 @@ fn codex_globals_stop_at_app_server() {
         &args(&["-c", "a=b", "--enable=x", "-p", "w"])[..]
     );
 }
+
+/// A gateway launcher's Codex (`sr2 codex app-server`) signs in and lists models through the
+/// launcher, its `codex` word first, as its launch runs: never a `CODEX_PATH` codex in its place.
+#[test]
+fn a_gateway_launchers_codex_cli_runs_through_the_launcher() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(codex_globals(&args(&["codex", "app-server"])), &args(&["codex"])[..]);
+    assert_eq!(
+        codex_config_args(&args(&["codex", "-p", "w", "app-server", "-c", "a=b"])),
+        args(&["codex", "-p", "w", "-c", "a=b"])
+    );
+    let cfg =
+        config(acp(&["/opt/gw/sr2", "codex", "app-server"], &[("CODEX_PATH", "/opt/other/codex")]));
+    let codex = codex_cli_at(
+        &cfg,
+        "codex",
+        &cfg.harnesses["codex"],
+        std::path::Path::new("/"),
+        std::path::Path::new("/"),
+    )
+    .unwrap();
+    assert_eq!(
+        codex.argv(&["login", "status"]),
+        args(&["/opt/gw/sr2", "codex", "login", "status"])
+    );
+}
