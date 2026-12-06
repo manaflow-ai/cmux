@@ -266,6 +266,9 @@ public final class SidebarModel {
     /// Draws archived rows dimmed in their place instead of leaving them out (cmux#51635: the sidebar lists none, and
     /// Settings > Sidebar > Archived Workspaces lists them). Only the states playground sets it, to show the look.
     public var listsArchived = false
+    /// Folds workspaces marked Done into a "Done (N)" row at the end of their list (``SidebarLayoutOptions/foldsDone``).
+    /// Off: a Done workspace keeps its place, as before #23633. Only tests set it.
+    public var foldsDone = false
     /// `sidebar.style`: the standard sidebar or the thin rail (plans/cmux-next/minimal-sidebar.md).
     public var style: SidebarLayoutStyle = .standard
     /// The rail's full sidebar is open over the content (`SidebarRailPeek`); window view state.
@@ -286,7 +289,7 @@ public final class SidebarModel {
     public var settlesFinished = false
     /// `sidebar.showColors` (off: no workspace or group color) and `workspaceColors.indicatorStyle`.
     public var showsColors = true
-    public var colorIndicator: WorkspaceColorIndicatorStyle = .leftRail
+    public var colorIndicator: WorkspaceColorIndicatorStyle = .glass
     /// This Mac's rows carry its machine mark too (`sidebar.showLocalMachine`, off by default).
     public var showsLocalMachine = false
     /// What a collapsed group header shows beside its loading spinner (`sidebar.groupHeader.*`,
@@ -342,8 +345,8 @@ public final class SidebarModel {
     /// The machines a workspace row's chat can move to (its Move to… targets; none for a row that is no lone chat),
     /// from the App: a drag of that one row may drop on them, which moves the chat (`SidebarChatMove`).
     @ObservationIgnored public var chatMoveTargets: ((WorkspaceID) -> [MachineID])?
-    /// A workspace's pin state and Pin/Unpin Workspace from the App (a row's hover pin); `workspaceSetPinned` runs it in a named direction (a row drawn pinned only unpins).
-    @ObservationIgnored public var workspacePin: (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)?
+    /// A workspace's pin state (nil: a workspace the App does not have, a closed one) and Pin/Unpin Workspace from the App (a row's hover pin); `workspaceSetPinned` runs it in a named direction (a row drawn pinned only unpins).
+    @ObservationIgnored public var workspacePin: (isPinned: (WorkspaceID) -> Bool?, toggle: (WorkspaceID) -> Void)?
     @ObservationIgnored public var workspaceSetPinned: ((WorkspaceID, Bool) -> Void)?
     /// The sections another space shows (R99: the page beside the current
     /// one during a horizontal swipe). Read when a swipe reaches that page.
@@ -580,13 +583,13 @@ public final class SidebarModel {
         if writesRowsInPlace(next) { return }
         // A set that only adds one loose workspace row (Cmd-N's stand-in, a scripted create): the list splices that row
         // into the layout it shows (`rowInsertion`, SIDEBAR INSERT 2), no layout of every row.
-        let from = sectionsRevision
-        let added = filterText.isEmpty ? SidebarSection.looseInsertion(from: storedSections, to: next) : nil
+        let from = sectionsRevision, pair = RustSidebarSections.Pair(from: storedSections, to: next) // one skeleton per set
+        let added = filterText.isEmpty ? SidebarSection.looseInsertion(pair) : nil
         // A set that only closes or moves one loose workspace row: the list takes it out (and puts it back) the same way.
-        let removal = splicesRemovals && filterText.isEmpty && added == nil ? looseRemoval(to: next) : nil
+        let removal = splicesRemovals && filterText.isEmpty && added == nil ? looseRemoval(pair) : nil
         // A set that adds and closes several loose rows (a batch of sessions started and ended, a row moved to another
         // computer's list): the list takes each out and splices each in the same way (cmuxterm-hq#13493).
-        let edits = splicesEdits && filterText.isEmpty && added == nil && removal == nil ? looseEdits(to: next) : nil
+        let edits = splicesEdits && filterText.isEmpty && added == nil && removal == nil ? looseEdits(pair) : nil
         setDisplayedSections(next) // the setter skips an unchanged list
         rowEdits = edits.map { SidebarLooseEdits(from: from, to: sectionsRevision, content: contentRevision, sections: $0) }
         rowInsertion = added.map { SidebarRowInsertion(from: from, to: sectionsRevision, content: contentRevision, section: storedSections[$0.section], node: $0.node) }
@@ -626,14 +629,14 @@ public final class SidebarModel {
     /// The one loose workspace row `next` takes out of the stored sections, or moves, with nothing else changed: the
     /// section the removal leaves, the row's old node index, its workspace, and for a move its section and node in
     /// `next`. Nil for any other change, or for a workspace listed more than once (another listing would take its row).
-    private func looseRemoval(to next: [SidebarSection])
+    private func looseRemoval(_ pair: RustSidebarSections.Pair)
         -> (section: SidebarSection, node: Int, workspace: SidebarWorkspace, insertion: (section: SidebarSection, node: Int)?)? {
-        let old = storedSections
-        if let gone = SidebarSection.looseRemoval(from: old, to: next), case let .workspace(ws) = old[gone.section].nodes[gone.node],
+        let (old, next) = (pair.old, pair.new)
+        if let gone = SidebarSection.looseRemoval(pair), case let .workspace(ws) = old[gone.section].nodes[gone.node],
            Self.listsOnce(ws.id, in: old) {
             return (next[gone.section], gone.node, ws, nil)
         }
-        guard let move = SidebarSection.looseMove(from: old, to: next),
+        guard let move = SidebarSection.looseMove(pair),
               case let .workspace(ws) = old[move.removal.section].nodes[move.removal.node],
               Self.listsOnce(ws.id, in: old) else { return nil }
         return (move.middle[move.removal.section], move.removal.node, ws, (next[move.insertion.section], move.insertion.node))
@@ -655,9 +658,9 @@ public final class SidebarModel {
     /// The loose rows `next` takes out of the stored sections and adds, per changed section, when nothing else changed
     /// and each such workspace is listed once: taken out where it was listed, added where it was not, or both for a
     /// move to another section. Nil for any other change. A walk of the changed sections' nodes and the row index.
-    private func looseEdits(to next: [SidebarSection]) -> [SidebarLooseEdits.Section]? {
-        let old = storedSections
-        guard let edits = SidebarSection.looseEdits(from: old, to: next) else { return nil }
+    private func looseEdits(_ pair: RustSidebarSections.Pair) -> [SidebarLooseEdits.Section]? {
+        let (old, next) = (pair.old, pair.new)
+        guard let edits = SidebarSection.looseEdits(pair) else { return nil }
         var gone: Set<WorkspaceID> = [], added: Set<WorkspaceID> = []
         var sections: [SidebarLooseEdits.Section] = []
         for edit in edits {
@@ -697,7 +700,7 @@ public final class SidebarModel {
 
     /// Row content of listed workspaces (status, title, unread, progress, icon), written in place with no structural
     /// change, then told to `onRowsPatched`; a row this window does not list is skipped. False, writing nothing, when the
-    /// change moves rows (filter, folder buckets, the Done fold, the row limit); the caller then sets the sections.
+    /// change moves rows (filter, folder buckets, the Done fold when ``foldsDone`` is on, the row limit); the caller then sets the sections.
     public func patchWorkspaces(_ rows: [SidebarWorkspace]) -> Bool {
         guard !rows.isEmpty else { return true }
         if rowIndex == nil { rowIndex = SidebarRowIndex(storedSections) }
@@ -905,7 +908,7 @@ public final class SidebarModel {
         var o = SidebarLayoutOptions()
         (o.rowContents, o.listRules) = (rowContents, listRules)
         o.filterMatches = filterMatches
-        (o.workspacesAsTabs, o.foldsDone, o.rowLimit) = (SidebarTunables.workspacesAsTabsOn, true, SidebarTunables.rowLimit)
+        (o.workspacesAsTabs, o.foldsDone, o.rowLimit) = (SidebarTunables.workspacesAsTabsOn, foldsDone, SidebarTunables.rowLimit)
         // Projects and Recents lists a group's first rows and "Show N more", as ChatGPT lists a project's chats.
         if grouping.groupsByRecents && o.rowLimit == 0 { o.rowLimit = SidebarLayout.projectLimit }
         (o.openDoneFolds, o.openShowMore) = (openDoneFolds, openShowMore)

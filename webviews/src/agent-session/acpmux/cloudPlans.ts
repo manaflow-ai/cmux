@@ -36,15 +36,14 @@ const SIZE_SPECS: Record<CloudSize, { cpu: number; memory: number }> = {
 /// What each plan offers: its name (a product name, never translated), its monthly price, and the largest
 /// machine it includes in vCPUs and memory (GB), which need not be a ladder size (cmux-platform domain/Plan.ts
 /// PAID_PLAN_LIMITS: cmux NEXT Plus up to 4 vCPU and 16 GB, the machine every chat starts on; cmux NEXT Pro up to 8 and
-/// 32; cmux NEXT Max up to 16 and 64, so `xl` is its largest ladder size and no cmux NEXT plan makes `2xl`; classic Pro
-/// up to 8 and 16; classic Max up to 32 and 64).
+/// 32; cmux NEXT Max up to 32 and 64; classic Pro up to 8 and 16; classic Max up to 32 and 64).
 export const CLOUD_PLANS: Record<CloudPlanId, { name: string; price: string; cpu: number; memory: number }> = {
   // l10n-allow: a product name, never translated.
   next_plus: { name: "cmux NEXT Plus", price: "$20", cpu: 4, memory: 16 },
   // l10n-allow: a product name, never translated.
   next_pro: { name: "cmux NEXT Pro", price: "$50", cpu: 8, memory: 32 },
   // l10n-allow: a product name, never translated.
-  next_max: { name: "cmux NEXT Max", price: "$200", cpu: 16, memory: 64 },
+  next_max: { name: "cmux NEXT Max", price: "$200", cpu: 32, memory: 64 },
   // l10n-allow: a product name, never translated.
   pro: { name: "Pro", price: "$50", cpu: 8, memory: 16 },
   // l10n-allow: a product name, never translated.
@@ -106,16 +105,24 @@ export function cloudSizeWords(size: CloudSize, t: Translate = translate): strin
 
 /// A `cloud_size_locked` refusal's details (`{ needed, allowed, upgrade_plan, folder_bytes }`): the size the
 /// folder needs, the plan's largest, and the plan to upgrade to (none: already on the largest).
-export type CloudSizeLocked = { needed: CloudSize; allowed: CloudSize | null; upgradePlan: CloudPlanId | null };
+/// `picked`: the person picked the size (Cloud v2 refuses a picked size the plan lacks; it never sizes a folder), so
+/// the card speaks of the plan, not of a folder.
+export type CloudSizeLocked = {
+  needed: CloudSize;
+  allowed: CloudSize | null;
+  upgradePlan: CloudPlanId | null;
+  picked?: true;
+};
 
 export function cloudSizeLocked(details: unknown): CloudSizeLocked | undefined {
   if (!details || typeof details !== "object" || Array.isArray(details)) return undefined;
-  const { needed, allowed, upgrade_plan: upgrade } = details as Record<string, unknown>;
+  const { needed, allowed, upgrade_plan: upgrade, picked } = details as Record<string, unknown>;
   if (!isCloudSize(needed)) return undefined;
   return {
     needed,
     allowed: isCloudSize(allowed) ? allowed : null,
     upgradePlan: isCloudPlanId(upgrade) ? upgrade : null,
+    ...(picked === true ? { picked: true as const } : {}),
   };
 }
 
@@ -123,6 +130,7 @@ export function cloudSizeLocked(details: unknown): CloudSizeLocked | undefined {
 /// largest plan already, that the folder is too large for Cloud.
 export function cloudSizeLockedMessage(locked: CloudSizeLocked): string {
   const size = cloudSizeWords(locked.needed);
+  if (locked.picked) return translate("cloudStart.sizeLocked.picked", { size });
   return locked.upgradePlan
     ? translate("cloudStart.sizeLocked.message", { size })
     : translate("cloudStart.sizeLocked.tooLarge", { size });

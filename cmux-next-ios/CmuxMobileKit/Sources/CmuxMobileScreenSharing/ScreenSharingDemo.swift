@@ -7,14 +7,11 @@ public import SwiftUI
 /// `-CmuxMobileScreenSharingDemo`: the Screen Sharing viewer, with the same
 /// chrome the real viewer shows, on the built-in demo desktop (a loopback
 /// screen server in this app), so the viewer's controls can be tried and
-/// UI-tested without a Mac. With `-CmuxMobileScreenSharingFollowDemo` too,
-/// Follow mode follows scripted typing (`ScreenSharingFollowDemo`).
-/// `-CmuxMobileScreenSharingDemoSource locked|asleep`
+/// UI-tested without a Mac. `-CmuxMobileScreenSharingDemoSource locked|asleep`
 /// shows the Mac-is-locked / display-asleep notice, placed by
 /// `-CmuxMobileScreenSharingDemoNotice banner|card|toolbar` (the gallery).
 public struct ScreenSharingDemoRoot: View {
     @State private var session = ScreenSharingDemoRoot.demoSession()
-    @State private var follow = ScreenSharingFollowDemo.isRequested ? ScreenSharingFollowDemo() : nil
 
     public init() {}
 
@@ -41,21 +38,15 @@ public struct ScreenSharingDemoRoot: View {
     }
 
     public var body: some View {
-        // The Follow demo shows the screen at the phone's full height (no trackpad under it).
-        ScreenSessionView(session: session, features: follow == nil ? ScreenSharingViewerScreen.features
-                              : ScreenSharingViewerScreen.features.subtracting(.trackpadOverlay),
+        ScreenSessionView(session: session, features: ScreenSharingViewerScreen.features,
                           sourceNotice: Self.noticePlacement) {}
             .onAppear {
                 // Turns with the phone like the real viewer.
                 ScreenSharingOrientation.shared.begin()
-                follow?.start(session)
                 session.connect()
                 if let state = Self.sourceState { session.receiveSourceState(state) }
             }
-            .onDisappear {
-                follow?.stop()
-                ScreenSharingOrientation.shared.end()
-            }
+            .onDisappear { ScreenSharingOrientation.shared.end() }
     }
 }
 #endif

@@ -28,6 +28,22 @@ runtime runs no task for 5 s; any file there is a stall.
 Exit 0 pass; 1 a hang or a stall (report.json in --out names each call and the stall files, which
 are copied there); 3 could not run (no binary, the daemon never started). A publish gate treats 1
 as a failure (scripts/ci/nightly-steps/launch-smoke-gate.sh).
+
+A hang keeps its evidence. NIGHTLY 4687915490001's soak (run 46879154900) reported 8 `send --no-wait`
+calls past their deadline after the third restart and nothing else: the runner's temp folder, with
+daemon.log in it, went at the job's end, and the same acpmux passed the soak on the same host in the
+next runs, so nothing said what held those sends. Now the first call that misses its deadline has the
+daemon's threads taken while it still waits (macOS `/usr/bin/sample`, Linux /proc; `capture` in
+report.json, the file in --out), each hang keeps the call's stderr and the host's load, and a failed
+soak prints the threads, the daemon's own stall captures and daemon.log's tail into the step log.
+
+A chat's first turn is bounded as a turn, not as a call. Nightly run 47089471319 (2026-12-03, a Mac at
+load 10 under memory pressure) failed the soak on the 8 first `new ... hello` calls at 20 s: the daemon
+answered all along (its log has every `session/new`), but its spawn gate ("agents may start") opened 10 s
+after the calls came, and each call waits for its agent to start and answer. That first batch now has
+TURN_SECONDS (its own `--timeout`); every other call keeps CALL_SECONDS. The daemon's startup phases
+(`daemon status --json` `gauges.startup`) go into report.json after each start and into the evidence at a
+hang, so a slow start names its phase instead of passing for a hang.
 """
 from __future__ import annotations
 
@@ -42,6 +58,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 
 # The harness: an ACP agent over stdio (JSON-RPC, one object per line) that answers every prompt with
@@ -85,17 +102,78 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "no such method"}})
 '''
 
+# `sample`'s own bound. A hung call waits at most CAPTURE_WAIT for the capture before its kill, and the soak
+# waits as long for a capture still running before it judges, reports or stops the daemon.
+CAPTURE_SECONDS = 60
+CAPTURE_WAIT = CAPTURE_SECONDS + 15
+# A chat's first turn on a daemon just started: its spawn gate, the agent's start and its answer. The
+# `new ... --timeout` the soak sends says the same bound.
+TURN_SECONDS = 60
+# The soak's own bound sits past the CLI's: a turn that never answers is the CLI's exit 3 (a hang, `turn`), and
+# a CLI that cannot even give up is a hang at TURN_SECONDS + TURN_MARGIN.
+TURN_MARGIN = 15
+# A startup phase this long is named in the report and the evidence.
+SLOW_PHASE_MS = 1000
+
+
+def linux_threads(pid: int) -> str:
+    """Each thread of `pid` from /proc: name, state, wait channel, syscall, and its kernel stack when readable.
+
+    No cmdline: reading it takes the target's mmap lock, and a daemon stuck in memory management would hang
+    the capture too. comm, stat, wchan, syscall and stack do not."""
+    def read(path: Path) -> str:
+        try:
+            return path.read_text(errors="replace").strip()
+        except OSError:
+            return "?"
+    proc = Path(f"/proc/{pid}")
+    lines = [f"pid {pid}: {read(proc / 'comm')}"]
+    tasks = sorted((proc / "task").iterdir(), key=lambda p: int(p.name)) if (proc / "task").is_dir() else []
+    for task in tasks:
+        stat = read(task / "stat")
+        state = stat.rsplit(")", 1)[-1].split()[0] if ")" in stat else "?"
+        lines.append(f"tid {task.name} {read(task / 'comm')} state={state} wchan={read(task / 'wchan')} "
+                     f"syscall={read(task / 'syscall').split(' ')[0]}")
+        stack = read(task / "stack")
+        if stack != "?":
+            lines += ["    " + line for line in stack.splitlines()]
+    return "\n".join(lines) + "\n"
+
+
+def sample_summary(text: str, limit: int) -> list[str]:
+    """A macOS `sample` file without its header and binary image list: the "Sort by top of stack" section
+    (where every thread sits), then the call graph (which frames got it there), `limit` lines at most."""
+    lines = [line.rstrip() for line in text.splitlines()]
+    def section(start: str, ends: tuple[str, ...]) -> list[str]:
+        at = next((i for i, line in enumerate(lines) if line.startswith(start)), None)
+        if at is None:
+            return []
+        part: list[str] = []
+        for line in lines[at:]:
+            if part and line.startswith(ends):
+                break
+            if line.strip():
+                part.append(line)
+        return part
+    top = section("Sort by top of stack", ("Binary Images",))
+    graph = section("Call graph:", ("Total number in stack", "Sort by top of stack", "Binary Images"))
+    return (top + graph)[:limit] if top or graph else lines[:limit]
+
 
 class Soak:
-    def __init__(self, acpmux: str, root: Path, call_seconds: float) -> None:
+    def __init__(self, acpmux: str, root: Path, call_seconds: float, out: Path) -> None:
         self.bin = acpmux
         self.root = root
         self.home = root / "acpmux"
+        self.out = out
         self.call_seconds = call_seconds
         self.hangs: list[dict] = []
         self.calls = 0
         self.failures: dict[str, list[str]] = {}
         self.lock = threading.Lock()
+        # The daemon's stacks at the first hang, taken while that call still waited on it; set once it ends.
+        self.capture: dict | None = None
+        self.capture_done = threading.Event()
         for d in (self.home, root / "home", root / "xdg", root / "proj"):
             d.mkdir(parents=True, exist_ok=True)
         agent = root / "soak_agent.py"
@@ -109,28 +187,203 @@ class Soak:
                    HOME=str(root / "home"), XDG_CONFIG_HOME=str(root / "xdg"))
         self.env = env
 
-    def cli(self, *args: str, seconds: float | None = None) -> subprocess.CompletedProcess | None:
+    def cli(self, *args: str, seconds: float | None = None, capture: bool = True,
+            turn: bool = False) -> subprocess.CompletedProcess | None:
+        """One CLI call with a deadline; a call that misses it is a hang (None). `capture=False` takes no stacks:
+        the closing stop comes after the verdict, and its capture would go in no report. `turn=True`: the call
+        waits for a turn under its own `--timeout`, and its exit 3 (that turn never answered) is a hang too."""
         started = time.monotonic()
+        call = " ".join(args)[:200]
+        # errors="replace": a client killed mid-character must not lose its hang's stderr, or the report.
+        proc = subprocess.Popen([self.bin, *args], env=self.env, cwd=self.root / "proj", stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, errors="replace", stdin=subprocess.DEVNULL)
         try:
-            done = subprocess.run([self.bin, *args], env=self.env, cwd=self.root / "proj", capture_output=True,
-                                  text=True, timeout=seconds or self.call_seconds, stdin=subprocess.DEVNULL)
+            stdout, stderr = proc.communicate(timeout=seconds or self.call_seconds)
         except subprocess.TimeoutExpired:
+            waited = round(time.monotonic() - started, 1)
+            # The hang counts now, before the capture: the load phase judges from `hangs` once its threads'
+            # joins time out, and a hang recorded only after a slow `sample` came out a pass.
+            hang = {"call": call, "seconds": waited, "at": time.strftime("%H:%M:%S")}
             with self.lock:
-                self.hangs.append({"call": " ".join(args)[:200], "seconds": round(time.monotonic() - started, 1),
-                                   "at": time.strftime("%H:%M:%S")})
+                self.hangs.append(hang)
+            # Before the kill: what holds the call may let go once its client is gone, and a stall
+            # with no evidence names no cause (NIGHTLY 4687915490001: 8 sends hung, nothing kept).
+            try:
+                if capture:
+                    self.capture_hang(call)
+            except Exception as e:  # noqa: BLE001 - evidence only: the hang is recorded and the client still goes
+                with self.lock:
+                    if self.capture is not None:
+                        self.capture.setdefault("error", f"capture failed: {e!r}")
+            proc.kill()
+            try:
+                _, said = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                # A child of the call holds its pipes: what it said is not read.
+                for pipe in (proc.stdout, proc.stderr):
+                    if pipe:
+                        pipe.close()
+                proc.wait()
+                said = ""
+            load = [round(x, 1) for x in os.getloadavg()] if hasattr(os, "getloadavg") else None
+            with self.lock:
+                hang.update(stderr=(said or "").strip()[-300:], load=load)
             return None
+        done = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
         with self.lock:
             self.calls += 1
-            if done.returncode not in (0, 2, 3):
+            if turn and done.returncode == 3:
+                # The CLI gave up on the turn itself: a daemon that takes chats and never starts their agents.
+                self.hangs.append({"call": call, "seconds": round(time.monotonic() - started, 1),
+                                   "at": time.strftime("%H:%M:%S"), "turn_timeout": True,
+                                   "stderr": (done.stderr or "").strip()[-300:]})
+            elif done.returncode not in (0, 2, 3):
                 self.failures.setdefault(args[0], []).append((done.stderr or done.stdout).strip()[-300:])
         return done
+
+    def capture_hang(self, call: str) -> None:
+        """The daemon's threads while `call` still waits on it, once per soak, into --out.
+
+        macOS: `/usr/bin/sample` (as the daemon's own stall recorder takes them); Linux: /proc. Evidence
+        only: a capture that fails says why in the report and never changes the verdict. A call that hangs
+        while the capture runs waits for it (CAPTURE_WAIT at most) before its kill: the sends that hang
+        together (8 in run 46879154900) stay held while the stacks are taken."""
+        with self.lock:
+            first = self.capture is None
+            if first:
+                self.capture = capture = {"call": call, "at": time.strftime("%H:%M:%S")}
+        if not first:
+            self.capture_done.wait(CAPTURE_WAIT)
+            return
+        try:
+            self._capture(capture)
+        finally:
+            # Where startup stood, whatever the stacks did: a phase still running (ms null) or a slow one is
+            # what the hung calls waited on.
+            capture["startup"] = self.startup(seconds=5)
+            self.capture_done.set()
+
+    def _capture(self, capture: dict) -> None:
+        try:
+            pid = int((self.home / "daemon.pid").read_text().strip())
+        except (OSError, ValueError) as e:
+            capture["error"] = f"no daemon pid: {e}"
+            return
+        capture["pid"] = pid
+        path = self.out / "hang-daemon-stacks.txt"
+        try:
+            self.out.mkdir(parents=True, exist_ok=True)
+            # A file an earlier soak left in --out is not this capture.
+            path.unlink(missing_ok=True)
+            if sys.platform == "darwin":
+                done = subprocess.run(["/usr/bin/sample", str(pid), "2", "-mayDie", "-file", str(path)],
+                                      capture_output=True, text=True, timeout=CAPTURE_SECONDS,
+                                      stdin=subprocess.DEVNULL)
+                if not path.is_file():
+                    capture["error"] = f"sample exit {done.returncode}: {(done.stderr or done.stdout).strip()[-300:]}"
+                    return
+                if done.returncode != 0:
+                    # A file `sample` wrote before it failed may be cut short: kept, and said.
+                    capture["sample_exit"] = done.returncode
+            elif Path(f"/proc/{pid}").is_dir():
+                path.write_text(linux_threads(pid))
+            else:
+                capture["error"] = f"no stack reader here for pid {pid}"
+                return
+        except (OSError, subprocess.SubprocessError) as e:
+            capture["error"] = f"capture failed: {e}"
+            return
+        capture["file"] = path.name
+        # What the home held then: a journal or snapshot that grew without bound points at the store.
+        home: dict[str, int] = {}
+        try:
+            entries = sorted(self.home.iterdir())[:60]
+        except OSError:
+            entries = []
+        for p in entries:
+            try:
+                if p.is_file():
+                    home[p.name] = p.stat().st_size
+            except OSError:
+                continue  # a temporary file the daemon removed meanwhile
+        capture["home"] = home
+
+    def evidence(self, stalls: list[Path]) -> None:
+        """A failed soak's evidence, printed into the step log: the runner's temp folder goes at the job's
+        end, so the log is the only copy anyone reads later. Workflow commands are off while it prints: a
+        daemon.log line that starts with `::` is text here, not a command to the runner."""
+        def say(line: str) -> None:
+            print(line, file=sys.stderr)
+        token = uuid.uuid4().hex
+        say(f"::stop-commands::{token}")
+        try:
+            self._evidence(say, stalls)
+        finally:
+            say(f"::{token}::")
+            sys.stderr.flush()
+
+    def _evidence(self, say, stalls: list[Path]) -> None:
+        capture = self.capture or {}
+        if capture.get("file"):
+            text = (self.out / capture["file"]).read_text(errors="replace")
+            body = sample_summary(text, 1500) if sys.platform == "darwin" else text.splitlines()[:1500]
+            say(f"acpmux-soak: the daemon's threads (pid {capture.get('pid')}) while `{capture['call']}` hung, "
+                f"{capture['at']} ({capture['file']}):")
+            for line in body:
+                say("  " + line)
+        elif capture:
+            say(f"acpmux-soak: no stacks at the hang of `{capture['call']}`: {capture.get('error')}")
+        startup = capture.get("startup")
+        if startup:
+            say(f"acpmux-soak: the daemon's startup at the hang: agents may spawn at "
+                f"{startup.get('agents_may_spawn_ms')} ms; slow or running phases: "
+                f"{json.dumps(startup.get('slow', startup.get('error')))}")
+        for p in stalls[:2]:
+            # On macOS the stall recorder's file is `sample` output too: its first lines are the header and the
+            # main thread, so the stuck workers come from its top-of-stack sort and call graph.
+            text = p.read_text(errors="replace")
+            body = sample_summary(text, 400) if sys.platform == "darwin" else text.splitlines()[:120]
+            say(f"acpmux-soak: the daemon's own stall capture {p.name}:")
+            for line in body:
+                say("  " + line)
+        log = self.home / "daemon.log"
+        if log.exists():
+            plain = re.sub(r"\x1b\[[0-9;]*m", "", log.read_text(errors="replace")).splitlines()
+            say(f"acpmux-soak: daemon.log, its last {min(80, len(plain))} of {len(plain)} lines:")
+            for line in plain[-80:]:
+                say("  " + line[:400])
+
+    def settle(self) -> None:
+        """Wait (CAPTURE_WAIT at most) for a capture still running: a hung call's thread can outlive the load
+        phase's joins, and the report, the evidence and the daemon's stop must come after its `sample`."""
+        if self.capture is not None:
+            self.capture_done.wait(CAPTURE_WAIT)
+
+    def startup(self, seconds: float = 10) -> dict:
+        """The daemon's startup phases (`daemon status --json` `gauges.startup`): the slow ones, the spawn gate's
+        time, or why they could not be read. Outside `cli`: a status that does not answer is not a hang."""
+        try:
+            done = subprocess.run([self.bin, "daemon", "status", "--json"], env=self.env, cwd=self.root / "proj",
+                                  capture_output=True, text=True, errors="replace", timeout=seconds,
+                                  stdin=subprocess.DEVNULL)
+            phases = json.loads(done.stdout)["gauges"]["startup"]
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as e:
+            return {"error": f"no startup phases: {e!r}"[:300]}
+        if not isinstance(phases, list):
+            return {"error": "no startup phases: gauges.startup is not a list"}
+        slow = [{"name": p.get("name"), "atMs": p.get("atMs"), "ms": p.get("ms")} for p in phases
+                if isinstance(p, dict) and not (isinstance(p.get("ms"), (int, float)) and p["ms"] < SLOW_PHASE_MS)]
+        gate = next((p.get("atMs") for p in phases if isinstance(p, dict) and p.get("name") == "agents may spawn"),
+                    None)
+        return {"agents_may_spawn_ms": gate, "slow": slow}
 
     def stalls(self) -> list[Path]:
         d = self.home / "stalls"
         return sorted(d.iterdir()) if d.is_dir() else []
 
-    def at_once(self, calls: list[tuple[str, ...]]) -> None:
-        threads = [threading.Thread(target=self.cli, args=c) for c in calls]
+    def at_once(self, calls: list[tuple[str, ...]], seconds: float | None = None, turn: bool = False) -> None:
+        threads = [threading.Thread(target=self.cli, args=c, kwargs={"seconds": seconds, "turn": turn})
+                   for c in calls]
         for t in threads:
             t.start()
         for t in threads:
@@ -139,8 +392,8 @@ class Soak:
 
 def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seconds: float) -> int:
     root = Path(tempfile.mkdtemp(prefix="acpmux-soak-"))
-    s = Soak(acpmux, root, call_seconds)
-    report: dict = {"acpmux": acpmux, "chats": chats, "rounds": [], "verdict": None}
+    s = Soak(acpmux, root, call_seconds, out)
+    report: dict = {"acpmux": acpmux, "chats": chats, "rounds": [], "starts": [], "verdict": None}
     names = [f"soak{i}" for i in range(chats)]
     try:
         version = s.cli("--version", seconds=30)
@@ -156,15 +409,18 @@ def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seco
             report.update(verdict="cannot-run", reason="the daemon did not start: " +
                           ((started.stderr or started.stdout).strip()[-300:] if started else "no answer in 90 s"))
             return 3
-        # Chats with history: each answered once, and another agent's message in its inbox.
-        s.at_once([("new", "-d", "-n", n, "-m", "soak", "--no-parent", "--quiet", "--timeout", "60", "hello")
-                   for n in names])
+        # Chats with history: each answered once, and another agent's message in its inbox. Each `new` is a
+        # whole turn on a daemon just started (its spawn gate, the agent's start, its answer): TURN_SECONDS.
+        s.at_once([("new", "-d", "-n", n, "-m", "soak", "--no-parent", "--quiet", "--timeout", str(TURN_SECONDS),
+                    "hello") for n in names], seconds=max(call_seconds, TURN_SECONDS + TURN_MARGIN), turn=True)
+        report["starts"].append(s.startup())
         s.at_once([("send", "--no-wait", "--from", "soak-sender", "--class", "fyi", n, "a note for later")
                    for n in names])
         for r in range(rounds):
             s.cli("daemon", "stop", seconds=90)
             if s.cli("daemon", "start", seconds=90) is None:
                 break
+            report["starts"].append(s.startup())
             calls: list[tuple[str, ...]] = [("pending",), ("ls", "--all")]
             for n in names:
                 calls += [("send", "--no-wait", "--from", "soak-sender", n, f"round {r}"),
@@ -200,9 +456,14 @@ def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seco
             stop.set()
             for t in threads:
                 t.join(call_seconds + 5)
+            # A hung call's thread kills its client only after the capture: wait for the capture, then for
+            # those threads, so each hang's stderr and load are in the report.
+            s.settle()
+            for t in threads:
+                t.join(call_seconds + 5)
         stalls = s.stalls()
         report.update(calls=s.calls, hangs=s.hangs[:20], failures={k: v[:3] for k, v in s.failures.items()},
-                      stall_files=[p.name for p in stalls])
+                      stall_files=[p.name for p in stalls], capture=s.capture)
         log = s.home / "daemon.log"
         if log.exists():
             plain = re.sub(r"\x1b\[[0-9;]*m", "", log.read_text(errors="replace"))
@@ -214,13 +475,16 @@ def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seco
             shutil.copy(log, out / "daemon.log")
         failed = bool(s.hangs or stalls)
         report["verdict"] = "stall" if failed else "pass"
+        if failed:
+            s.evidence(stalls)
         return 1 if failed else 0
     finally:
-        s.cli("daemon", "stop", "--end-agents", seconds=60)
+        s.settle()
+        s.cli("daemon", "stop", "--end-agents", seconds=60, capture=False)
         out.mkdir(parents=True, exist_ok=True)
         (out / "report.json").write_text(json.dumps(report, indent=1))
         print(json.dumps({k: report.get(k) for k in ("verdict", "version", "calls", "hangs", "stall_files",
-                                                     "stall_log", "reason")}, indent=1))
+                                                     "stall_log", "capture", "reason")}, indent=1))
         shutil.rmtree(root, ignore_errors=True)
 
 

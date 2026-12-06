@@ -466,3 +466,32 @@ fn only_a_parkable_sleep_reads_the_pause_policy() {
     let _ = answer(home.path(), "s1", pre("sleep 600"));
     assert_eq!(reads(), before + 1, "a parkable sleep still reads the policy");
 }
+
+/// TaskStop knows only Claude Code's own tasks: one naming a daemon task (`bg-` and 12 hex
+/// digits) is turned away with `acpmux bg stop ID`, the call that stops it and only when the
+/// caller started it; the deprecated `shell_id` too. Any other id runs as asked (2026-12-03: a
+/// Chief subagent could not stop its own duplicate CI waiters).
+#[test]
+fn task_stop_on_a_daemon_task_is_turned_away_with_the_call_that_stops_it() {
+    let home = std::path::Path::new("/nonexistent-acpmux-home");
+    let stop = |input: Value| {
+        answer(
+            home,
+            "chat-1",
+            json!({"hook_event_name": "PreToolUse", "tool_name": "TaskStop",
+            "tool_use_id": "toolu_9", "tool_input": input}),
+        )
+    };
+    for input in [json!({"task_id": "bg-c7f82946738c"}), json!({"shell_id": "bg-c7f82946738c"})] {
+        let answer = stop(input).expect("turned away");
+        let out = &answer["hookSpecificOutput"];
+        assert_eq!(out["hookEventName"], "PreToolUse");
+        assert_eq!(out["permissionDecision"], "deny");
+        let why = out["permissionDecisionReason"].as_str().unwrap();
+        assert!(why.contains("`acpmux bg stop bg-c7f82946738c`"), "{why}");
+        assert!(why.contains("`acpmux bg list`"), "{why}");
+    }
+    for id in ["b7x2k1q", "bg-1", "bg-C7F82946738C", "bg-c7f82946738c0", "xbg-c7f82946738c"] {
+        assert!(stop(json!({"task_id": id})).is_none(), "{id} is not a daemon task's id");
+    }
+}
