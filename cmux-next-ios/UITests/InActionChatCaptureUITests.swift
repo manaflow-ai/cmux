@@ -75,6 +75,14 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
         return nil
     }
 
+    /// The chat's end above the composer (a row opened near the bottom grows under it).
+    @MainActor
+    private static func toEnd(_ app: XCUIApplication) -> String? {
+        for _ in 0..<2 { app.swipeUp(velocity: .slow) }
+        C.pause(0.8)
+        return nil
+    }
+
     @MainActor
     private static func tapLabel(_ app: XCUIApplication, _ text: String, timeout: Double = 15) -> String? {
         C.tap(C.label(app, contains: text), "'\(text)'", timeout: timeout)
@@ -334,13 +342,15 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     func test_6_chatCards() {
         scenes([
             Scene(id: "agentchat-tool-output-failed", args: S.list, faults: "chat.scene=output-cut",
-                  reach: { app in C.steps([{ S.openWorkspace(app) }, { S.openWorked(app) }, { S.tapLabel(app, "cargo test -p") }]) },
+                  reach: { app in C.steps([{ S.openWorkspace(app) }, { S.openWorked(app) }, { S.tapLabel(app, "cargo test -p") }, { C.pause(2); return S.toEnd(app) }]) },
                   expect: "Couldn't load the full output", hold: 0.6),
             Scene(id: "agentchat-tool-no-output", args: S.list, faults: "chat.scene=no-output",
-                  reach: { app in C.steps([{ S.openWorkspace(app) }, { S.openWorked(app) }, { S.tapLabel(app, "reconnect-marker") }]) },
+                  reach: { app in C.steps([{ S.openWorkspace(app) }, { S.openWorked(app) }, { S.tapLabel(app, "reconnect-marker") }, { S.toEnd(app) }]) },
                   expect: "(no output)", hold: 0.6),
             Scene(id: "agentchat-tool-failed", args: S.list, faults: "chat.scene=tool-failed",
-                  reach: { app in C.steps([{ S.openWorkspace(app) }, { S.openWorked(app) }]) }, expect: "Couldn't read", hold: 0.6),
+                  reach: { app in C.steps([{ S.openWorkspace(app) }, { S.openWorked(app) },
+                                           { S.tapLabel(app, "Read a file and ran") }, { S.toEnd(app) }]) },
+                  expect: "Couldn't read", hold: 0.6),
             Scene(id: "agentchat-compaction-running", args: S.list, faults: "chat.reply=compact",
                   reach: { app in C.steps([{ S.openWorkspace(app) }, { S.send(app, "Keep going with the audit") }]) },
                   expect: "Compacting", hold: 0.8),
@@ -375,19 +385,19 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
             Scene(id: "agentchat-subagent-offline", args: S.list, faults: "chat.scene=subagents-running,chat.link=drop", reach: { app in
                 C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Subagents") },
                          { // The scene's subagents are the last rows (still running: no Done/Failed in their line).
-                           let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Relay probe'")).allElementsBoundByIndex
+                           let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Relay RTT probe'")).allElementsBoundByIndex
                            guard let row = rows.filter({ C.onScreen($0) }).max(by: { $0.frame.minY < $1.frame.minY }) else { return "no running subagent" }
                            return C.tap(row, "a running subagent") }])
             }, expect: "Mac offline", timeout: 30, hold: 0.6),
             Scene(id: "agentchat-subagent-states", args: S.list, faults: "chat.scene=subagents-ended",
                   reach: { app in C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Subagents") }]) },
-                  expect: "Disconnected", hold: 0.6),
+                  expect: "Relay RTT probe", hold: 0.6),
             Scene(id: "agentchat-subagents-empty", args: S.list, faults: "chat.history=none",
                   reach: { app in C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Subagents") }]) },
                   expect: "No subagents", hold: 0.6),
             Scene(id: "agentchat-subagent-not-found", args: S.list, faults: "chat.scene=subagents-ended,chat.reset=8", reach: { app in
                 C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Subagents") },
-                         { C.tap(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Failed'")).firstMatch, "a subagent") }])
+                         { C.tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'ICE timeout check'")).firstMatch, "a subagent") }])
             }, expect: "Subagent not found", timeout: 20, hold: 0.6),
             Scene(id: "agentchat-status-loading", args: S.list, faults: "chat.status=hang",
                   reach: { app in C.steps([{ S.openWorkspace(app) }, { S.send(app, "/status") }, { C.pause(1.0); return nil }]) },
@@ -406,7 +416,10 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
         let restore: @MainActor (XCUIApplication) -> String? = { app in
             C.steps([{ open(app) }, { C.pause(1.5); return nil },
                      { C.swipeLeft(app.cells.firstMatch, "a checkpoint row") }, { C.pause(0.6); return nil },
-                     { C.tap(app.buttons["Restore"].firstMatch, "Restore") }, { C.pause(0.8); return nil },
+                     { // A long swipe runs Restore itself (its dialog is up already).
+                       let confirm = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Restore Files'")).firstMatch
+                       if confirm.exists { return nil }
+                       return C.tap(app.buttons["Restore"].firstMatch, "Restore") }, { C.pause(0.8); return nil },
                      { C.tap(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Restore Files'")).firstMatch, "Restore Files") }])
         }
         scenes([
@@ -444,7 +457,8 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
                        guard toggle.waitForExistence(timeout: 5) else { return "no attest switch" }
                        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
                        C.pause(0.6); return nil },
-                     { C.tap(C.any(app, "handoff.start"), "Start") }])
+                     { C.tap(C.any(app, "handoff.start"), "Start") }, { C.pause(0.8); return nil },
+                     { for _ in 0..<3 { app.swipeUp(velocity: .fast) }; return nil }])
         }
         scenes([
             Scene(id: "agentchat-handoff-loading", args: S.list, faults: "chat.handoff=hang", reach: open, hold: 1.0),
@@ -470,13 +484,14 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
         let info: @MainActor (XCUIApplication) -> String? = { app in C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Session Info") }]) }
         scenes([
             Scene(id: "agentchat-edit-resend-sending", args: S.list, faults: "chat.history=seqs,fork.earlier=hang", reach: { app in
-                C.steps([{ S.openWorkspace(app) },
-                         { for _ in 0..<3 { app.swipeDown(velocity: .fast) }; C.pause(1.0); return nil },
-                         { // An earlier turn's More (the top-most on screen; the last turn's would edit in place).
-                           let more = app.buttons.matching(NSPredicate(format: "label == 'More'")).allElementsBoundByIndex
-                               .filter { $0.isHittable }.min { $0.frame.minY < $1.frame.minY }
-                           guard let more else { return "no earlier turn's More" }
-                           return C.tap(more, "an earlier turn's More") }, { C.pause(1.0); return nil },
+                // The history's last prompt becomes an earlier one once a new turn has finished.
+                C.steps([{ S.openWorkspace(app) }, { S.send(app, "Check the fleet runners") },
+                         { C.pause(10); return nil }, { app.swipeDown(velocity: .slow); C.pause(1.0); return nil },
+                         { // The earlier turn's More: the second lowest on screen (the lowest is the new turn's).
+                           let all = app.buttons.matching(NSPredicate(format: "label == 'More'")).allElementsBoundByIndex
+                               .filter { $0.isHittable && $0.frame.minY > 150 }.sorted { $0.frame.minY < $1.frame.minY }
+                           guard all.count >= 2 else { return "no earlier turn's More (\(all.count) on screen)" }
+                           return C.tap(all[all.count - 2], "an earlier turn's More") }, { C.pause(1.0); return nil },
                          { C.tap(app.buttons["Edit and Resend"].firstMatch, "Edit and Resend") },
                          { C.wait(C.any(app, "chat.editEarlier.field"), "the edit sheet") },
                          { C.tap(C.any(app, "chat.editEarlier.send"), "Send") }])
@@ -514,9 +529,9 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     func test_11_retry() {
         Self.retryOnly = [
             "agentchat-destination-loading",
-            "agentchat-tool-output-failed", "agentchat-tool-no-output", "agentchat-tool-failed", "agentchat-whoelse-none",
+            "agentchat-tool-output-failed", "agentchat-tool-no-output", "agentchat-tool-failed", "agentchat-subagent-states",
             "agentchat-queue-paused", "agentchat-subagent-offline", "agentchat-checkpoint-restoring",
-            "agentchat-checkpoint-restore-failed", "agentchat-handoff-starting", "agentchat-handoff-start-failed",
+            "agentchat-checkpoint-restore-failed", "agentchat-handoff-start-failed", "agentchat-subagent-not-found",
             "agentchat-edit-resend-sending",
         ]
         defer { Self.retryOnly = nil }

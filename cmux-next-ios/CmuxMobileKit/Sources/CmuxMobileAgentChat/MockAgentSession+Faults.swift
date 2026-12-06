@@ -99,6 +99,8 @@ extension MockAgentSession {
             }
         }
         guard let scene = MockFaults.mode("chat.scene") else { return }
+        // The chat the Mac reset (`chat.reset`) comes back without the scene's subagents.
+        if Self.faultResetDone, scene.hasPrefix("subagents") { return }
         let start = Date().addingTimeInterval(-300)
         let turnID = "fault-\(scene)"
         func open(_ prompt: String) {
@@ -143,9 +145,9 @@ extension MockAgentSession {
             let ended = scene == "subagents-ended"
             open("Audit both dialers and the relay in parallel.")
             let agents: [(id: String, name: String, task: String, end: AgentSubagent.State)] = [
-                ("fx-sa-webrtc", "WebRTC dialer", "Check the WebRTC dialer's ICE timeout", .failed),
-                ("fx-sa-wg", "WireGuard dialer", "Check the WireGuard handshake", .cancelled),
-                ("fx-sa-relay", "Relay probe", "Measure the relay round trip", .disconnected),
+                ("fx-sa-webrtc", "ICE timeout check", "Check the WebRTC dialer's ICE timeout", .failed),
+                ("fx-sa-wg", "Handshake check", "Check the WireGuard handshake", .cancelled),
+                ("fx-sa-relay", "Relay RTT probe", "Measure the relay round trip", .disconnected),
             ]
             for (index, agent) in agents.enumerated() {
                 let call = "fx-tu-\(index)"
