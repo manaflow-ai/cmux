@@ -21,4 +21,21 @@ set -e
 [ "$code" = 1 ] || fail "three behind must fail (got $code)"
 [ "$two" = 1 ] || fail "two behind must fail (got $two)"
 [ "$missing" = 2 ] || fail "unreadable manifest must be exit 2 (got $missing)"
+
+# Same-milestone security patch lag (e.g. CVE-2026-134401 in 158.0.8127.88 over .36)
+# is reported by default and fails with --fail-on-patch-lag.
+printf '{"version":"cef-158.0.0-cmux.62","chromium":"158.0.8127.36","x86_64":{"version":"cef-158.0.0-cmux.48","chromium":"156.0.8078.80"}}' > "$work/m158-patch-lag.json"
+out="$(python3 "$check" --manifest "$work/m158-patch-lag.json" --stable 158.0.8127.89 2>&1)" || true
+echo "$out" | grep -q "patch behind" || fail "same-milestone patch lag must be reported (got: $out)"
+echo "$out" | grep -q "x86_64" || fail "x86_64 arch drift must be reported (got: $out)"
+
+printf '{"version":"cef-158.0.0-cmux.62","chromium":"158.0.8127.36"}' > "$work/m158-arm-only.json"
+python3 "$check" --manifest "$work/m158-arm-only.json" --stable 158.0.8127.89 >/dev/null || fail "same-milestone patch lag without --fail-on-patch-lag must still pass"
+set +e
+python3 "$check" --manifest "$work/m158-arm-only.json" --stable 158.0.8127.89 --fail-on-patch-lag >/dev/null 2>&1; patch_fail=$?
+python3 "$check" --manifest "$work/m158-patch-lag.json" --stable 158.0.8127.89 >/dev/null 2>&1; x86_fail=$?
+set -e
+[ "$patch_fail" = 1 ] || fail "--fail-on-patch-lag must fail on same-milestone patch lag (got $patch_fail)"
+[ "$x86_fail" = 1 ] || fail "x86_64 two milestones behind must fail (got $x86_fail)"
+python3 "$check" --manifest "$work/m158-arm-only.json" --stable 158.0.8127.36 --fail-on-patch-lag >/dev/null || fail "exact patch match must pass with --fail-on-patch-lag"
 echo "chromium-currency: ok"

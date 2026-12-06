@@ -7,7 +7,9 @@ Reads <cef folder>/archive.json, which the fork's build-cmux-cef.sh writes
 (cmux.17 and later record "gn_args"). The framework must be built with
 dcheck_always_on = false: Chromium turns DCHECKs on for every non-official
 build, and a DCHECK that web content reaches aborts the browser process,
-which is the app (cmux NIGHTLY, 2026-10-04).
+which is the app (cmux NIGHTLY, 2026-10-04). It also refuses explicit
+security-boundary disables (v8_enable_sandbox = false, safe_browsing_mode = 0,
+enable_bound_session_credentials = false).
 
 Without --require a missing or wrong flag prints a warning and exits 0
 (frameworks before cmux.17 have no gn_args). With --require (the manifest's
@@ -16,6 +18,24 @@ Without --require a missing or wrong flag prints a warning and exits 0
 import json
 import os
 import sys
+
+
+def check_gn_args(path, args):
+    if not isinstance(args, dict):
+        return f"{path} records no gn_args (a framework from before cmux.17)"
+    if args.get("dcheck_always_on") is not False:
+        return f"{path} gn_args do not set dcheck_always_on = false"
+    if args.get("v8_enable_sandbox") is False:
+        return f"{path} gn_args sets v8_enable_sandbox = false (disables the V8 sandbox)"
+    sb_mode = args.get("safe_browsing_mode")
+    if sb_mode is False or (isinstance(sb_mode, int) and sb_mode == 0):
+        return f"{path} gn_args sets safe_browsing_mode = 0 (disables Safe Browsing)"
+    if args.get("enable_bound_session_credentials") is False:
+        return (
+            f"{path} gn_args sets enable_bound_session_credentials = false "
+            "(disables Device Bound Session Credentials)"
+        )
+    return None
 
 
 def main(argv):
@@ -30,17 +50,17 @@ def main(argv):
     except (OSError, ValueError) as error:
         problem = f"cannot read {path}: {error}"
     else:
-        if not isinstance(args, dict):
-            problem = f"{path} records no gn_args (a framework from before cmux.17)"
-        elif args.get("dcheck_always_on") is not False:
-            problem = f"{path} gn_args do not set dcheck_always_on = false"
-        else:
+        problem = check_gn_args(path, args)
+        if problem is None:
             return 0
     if require:
-        print(f"error: {problem}; this CEF framework has DCHECKs on, and a DCHECK that web content "
-              "reaches aborts cmux (plans/cmux-next/crash-elimination.md)", file=sys.stderr)
+        print(
+            f"error: {problem}; pin a CEF framework with dcheck_always_on=false and "
+            "Chromium security boundaries intact (plans/cmux-next/crash-elimination.md)",
+            file=sys.stderr,
+        )
         return 1
-    print(f"warning: {problem}; DCHECKs may be on (plans/cmux-next/crash-elimination.md)", file=sys.stderr)
+    print(f"warning: {problem} (plans/cmux-next/crash-elimination.md)", file=sys.stderr)
     return 0
 
 

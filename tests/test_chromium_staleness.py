@@ -37,6 +37,36 @@ class ChromiumStaleness(unittest.TestCase):
         self.assertFalse(staleness.verdict("157.0.8103.26", "157.0.8103.26")[0])
         self.assertFalse(staleness.verdict("158.0.8150.1", "157.0.8103.26")[0])
 
+    def test_same_major_patch_lag_is_reported_and_can_fail(self):
+        stale, report = staleness.verdict("158.0.8127.36", "158.0.8127.89")
+        self.assertFalse(stale)
+        self.assertIn("patch", report.lower())
+        stale_strict, strict_report = staleness.verdict(
+            "158.0.8127.36", "158.0.8127.89", fail_on_patch_lag=True
+        )
+        self.assertTrue(stale_strict)
+        self.assertIn("158.0.8127.89", strict_report)
+        self.assertFalse(
+            staleness.verdict("158.0.8127.89", "158.0.8127.89", fail_on_patch_lag=True)[0]
+        )
+
+    def test_main_catches_stale_x86_64_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp, "m.json")
+            stable = Path(tmp, "s.json")
+            stable.write_text(json.dumps(answer("158.0.8127.89")))
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "chromium": "158.0.8127.89",
+                        "x86_64": {"version": "cef-156.0.0-cmux.1", "chromium": "156.0.8078.80"},
+                    }
+                )
+            )
+            self.assertEqual(
+                staleness.main(["--manifest", str(manifest), "--stable-json", str(stable)]), 1
+            )
+
     def test_bad_versions_are_refused(self):
         with self.assertRaises(ValueError):
             staleness.parse_version("154.0")
