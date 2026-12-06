@@ -38,8 +38,12 @@ impl Brain {
         // `length_refused` is still set for this turn, so the gate lets it post.
         self.length_refused = true;
         match self.send_now(call) {
-            Ok(_) => (self.log)("posted the send the length gate refused: the turn ended without sending it again"),
-            Err(e) => (self.log)(&format!("the send the length gate refused could not post at the turn's end: {e}")),
+            Ok(_) => (self.log)(
+                "posted the send the length gate refused: the turn ended without sending it again",
+            ),
+            Err(e) => (self.log)(&format!(
+                "the send the length gate refused could not post at the turn's end: {e}"
+            )),
         }
     }
 

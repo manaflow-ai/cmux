@@ -2,7 +2,7 @@
 """A Swift Testing `@Test(arguments:)` never reads a main-actor value; the macro reads it from a nonisolated context.
 
 Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this is
-lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+lint level stuff you would've seen block scompiles and thereforeshouldnt merge".
 
 cmux#67167 added `@Test(arguments: [closed, link])` to `@MainActor struct UnpinInEveryMenuTests`, whose `closed` and
 `link` were plain `static let`s, so main-actor isolated. The `@Test` macro expands the arguments into a nonisolated

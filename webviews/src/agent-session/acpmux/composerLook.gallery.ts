@@ -295,7 +295,7 @@ const ALT_IN_BOX_ROW = `
 }
 .acpmux-composer[data-composer-look="codex"] > .acpmux-chrome-area > .acpmux-composer-foot .acpmux-access { margin-inline-start: 0; }`;
 
-/// The send control's designs (Leo 2026-10-31: "THE F***ING TWO SEND BUTTONS", then "THIS IS THE
+/// The send control's designs (Leo 2026-10-31: "The two send buttons", then "This is the
 /// BUTTON FOR CLAUDE BUT / WE CAN THINK ABOUT WHAT'S BEST"). The pick, one control in both looks: a
 /// slot that is Stop while a turn runs and the prompt is empty, and Send (steer or queue, as Return
 /// does) from the first letter. Claude's look draws it before the mic with Claude desktop's ↵ (the
