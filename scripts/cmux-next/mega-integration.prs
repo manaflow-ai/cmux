@@ -92,7 +92,7 @@
 74358  # Cmd-Return steers queued prompts
 74357  # front matter table
 74828  # inline video in agent chats (a1470, head 931e90d)
-75384  # Chief pane web video (stacked on #74828, a1470)
+75384  # Chief pane web video (stacked on #74828, a1470; head b28877d only adds a capture tour JSON to da85ff4e)
 74960  # hover actions stay in reach
 74977  # remove repo tour
 75005  # New Tab ranking
