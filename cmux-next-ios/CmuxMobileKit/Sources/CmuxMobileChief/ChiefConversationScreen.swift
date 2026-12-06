@@ -162,7 +162,7 @@ public struct ChiefRootChrome {
 
     /// Every tab root's leading button (`SidebarToolbarItem`), in the conversation header's circle.
     static var teamsButton: ConversationHeaderPresentation.Leading {
-        ConversationHeaderPresentation.Leading(symbol: "line.3.horizontal", accessibilityLabel: String(localized: "Teams"),
+        ConversationHeaderPresentation.Leading(symbol: "line.3.horizontal", accessibilityLabel: String(localized: "mobile.chief.tab.teams", defaultValue: "Teams", bundle: .module),
                                                accessibilityIdentifier: "chief.teams")
     }
 }
