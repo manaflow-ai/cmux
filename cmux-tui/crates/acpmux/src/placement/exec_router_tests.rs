@@ -108,6 +108,9 @@ fn the_shim_passes_through_or_hands_over_with_words_intact() {
     assert!(!through.contains("exec-shims"), "the shim folder left PATH: {through}");
     assert!(run(&[("CMUX_VM_ID", "vm_1"), (ROUTED_ENV, "fork")]).starts_with("real:"));
     assert!(run(&[("CMUX_VM_ID", "vm_1"), ("CMUX_RUN_VMS", "0")]).starts_with("real:"));
+    // A session of an exec host source: no Cloud id, the session variable set.
+    assert!(run(&[(SESSION_ENV, "1")]).starts_with("acpmux:run-vm|"));
+    assert!(run(&[(SESSION_ENV, "1"), ("CMUX_RUN_VMS", "0")]).starts_with("real:"));
     let handed = run(&[("CMUX_VM_ID", "vm_1")]);
     assert_eq!(
         handed.trim(),

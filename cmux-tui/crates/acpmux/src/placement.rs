@@ -53,6 +53,7 @@ pub(crate) mod command_shadow;
 pub mod exec_conformance;
 pub mod exec_conformance_report;
 pub mod exec_conformance_tree;
+pub mod exec_hosts;
 pub mod exec_router;
 pub mod fork_merge;
 pub mod local_share;

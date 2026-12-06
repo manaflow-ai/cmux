@@ -446,6 +446,15 @@ pub enum Command {
     /// stdout (`placement/sub_fork_run.rs`; the parent's runner starts it over ssh).
     #[command(name = "sub-fork-job", hide = true)]
     SubForkJob,
+    /// Another host's heavy command on this exec host: the job JSON on stdin, its frames on
+    /// stdout, the working copy set to `--at` first (`placement/exec_hosts.rs`; the source's
+    /// router starts it over ssh).
+    #[command(name = "exec-host-job", hide = true)]
+    ExecHostJob {
+        /// The commit the working copy is set to before the command runs.
+        #[arg(long)]
+        at: Option<String>,
+    },
     /// Merge-back from a fork to its parent on a checkout, no daemon: `base`, `pack`, `apply`
     /// (RFD 0168 row 7, `cli/fork_merge.rs`); the staging run drives it over ssh.
     #[command(name = "fork-merge", hide = true)]
