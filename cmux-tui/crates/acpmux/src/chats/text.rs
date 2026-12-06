@@ -629,6 +629,9 @@ struct Inner {
     /// How many saves were written and their bytes (tests count a pass's writes with it).
     #[cfg(test)]
     saves: (usize, usize),
+    /// How many chats passes looked at (tests count a pass's work with it).
+    #[cfg(test)]
+    visited: usize,
     /// How many docs searches read (tests count a query's work with it).
     #[cfg(test)]
     scanned: usize,
@@ -846,6 +849,19 @@ impl ChatText {
         self.update_with(chats, read, true);
     }
 
+    /// Brings the text up to one batch of index changes: reads only the chats in `upserted`
+    /// (each as the index holds it now) and drops the ones in `removed` (by chat key). False when
+    /// the batch cannot stand for a whole pass, so the caller runs [`Self::follow`] over every
+    /// chat: before the first pass, with a chat past the bound, or past the bound after it.
+    pub fn follow_changes(
+        &self,
+        _upserted: &[IndexedChat],
+        _removed: &[String],
+        _read: &dyn Fn(&ChatEntry) -> Option<Vec<Turn>>,
+    ) -> bool {
+        false
+    }
+
     fn update_with(
         &self,
         chats: &[IndexedChat],
@@ -856,6 +872,10 @@ impl ChatText {
         let mut kept: HashSet<String> = HashSet::new();
         let mut read_since_publish = 0_usize;
         for chat in chats {
+            #[cfg(test)]
+            {
+                lock(&self.inner).visited += 1;
+            }
             let key = key_text(&chat.entry.key());
             let stamp = Stamp::of(&chat.entry);
             let (held, has_doc, edge) = {
