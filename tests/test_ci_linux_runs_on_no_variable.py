@@ -7,8 +7,8 @@ tools/fleet-reconcilers/now_linux_pickers.py (NOW's linux_pickers); this mirrors
 sees the count before NOW does:
 
 - the fork branch (`github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' ||`) is set aside;
-- the overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` (or, for a Rust-compiling job,
-  `|| vars.CI_OVERFLOW_LINUX && 'blacksmith-16vcpu-ubuntu-2404' || 'cmux-linux' }}`, 32 for musl/darwin builds) is the one sanctioned
+- the overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` (a Rust-compiling job first reads
+  `vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L ||`, `_XL` for musl builds: the size-matched label) is the one sanctioned
   variable (docs/design/ci-v2.md "Blacksmith is a switch, not a route"), optionally led by the Namespace
   switch `|| vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` (a second hosted
   overflow provider, the same kind of switch: unset, the job runs where it did; tests/test_ci_namespace_overflow_read.py);
@@ -37,9 +37,10 @@ LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)
 OVERFLOW_SWITCH = re.compile(
-    r"\|\|\s*(?:vars\.CI_OVERFLOW_LINUX_NS\s*\|\|\s*)?vars\.CI_OVERFLOW_LINUX\s*"
-    # A Rust-compiling job overflows to its size class: `vars.CI_OVERFLOW_LINUX && 'blacksmith-{16,32}vcpu-...' ||`.
-    r"(?:&&\s*'blacksmith-(?:16|32)vcpu-ubuntu-2404'\s*)?\|\|\s*'cmux-linux'\s*}}\s*$")
+    r"\|\|\s*(?:vars\.CI_OVERFLOW_LINUX_NS\s*\|\|\s*)?"
+    # A job in the L or XL size class first takes the size-matched overflow label while the switch is on.
+    r"(?:vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")

@@ -51,11 +51,6 @@ LIST_OPEN = re.compile(r"fromJSON\('\[[^\]']*$")
 COMPARED = re.compile(r"(?:[!=]=|,|\w\()\s*$")  # a comparison or a function argument, never a bare group
 # The text before a literal that keeps it on purpose -> why. Nothing else may.
 EXCEPTIONS: dict[re.Pattern[str], str] = {
-    re.compile(r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*&&\s*$"): (
-        "the Linux overflow switch: while CI_OVERFLOW_LINUX is set, a Rust-compiling job takes the runner size its "
-        "class needs (16 vCPU, 32 for musl/darwin builds) instead of the switch value; unsetting the switch moves it "
-        "back to cmux-linux with no YAML edit"
-    ),
     re.compile(r"vars\.CI_TRUSTED_RUNNER\) && vars\.CI_TRUSTED_RUNNER \|\|\s*$"): (
         "runner trust policy: a trusted-token job (pull_request_target, comment events, CLA) takes CI_TRUSTED_RUNNER "
         "only from the allowlist written into its own expression, else one fixed ephemeral label. A RUNNER_POOLS "
