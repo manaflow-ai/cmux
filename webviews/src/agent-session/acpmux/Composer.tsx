@@ -1193,6 +1193,7 @@ function ComposerFrame({
       box.current?.place(chips, kind);
     },
     allowImages,
+    ...(snapshot.daemonFitsImages ? { daemonFitsImages: true } : {}),
     dropZone: () => composerBox.current?.closest(".acpmux-main") ?? null,
     // Parked under New Tab (App.tsx `parked`) the card is unseen: New Tab's box takes the drag.
     dropTarget: () => composerBox.current,

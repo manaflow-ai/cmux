@@ -21,6 +21,8 @@ import type { UploadCancelled, UploadProgressReport, UploadResult } from "../clo
 
 export type IntakeOptions = {
   allowImages: boolean;
+  /// The daemon cleans and fits a prompt's pictures (snapshot `daemonFitsImages`, imageWork.ts).
+  daemonFitsImages?: boolean;
   /// The host knows a local drop's paths, matched by position. Never used for another machine.
   localPaths?(files: File[]): Promise<KnownPaths | undefined>;
   /// A drop or paste may expose a clipboard image twice. Each explicit file pick is kept.
@@ -141,7 +143,9 @@ export async function intakeFiles(
     if (skip[index]) return { image: undefined, result: undefined, videoShape: undefined };
     const videoShape = isVideoName(file.name) ? ((await videoShapeOf(file)) ?? 1) : undefined;
     const result = isImageFile(file)
-      ? await readAttachment(file, options.allowImages).catch(() => undefined)
+      ? await readAttachment(file, options.allowImages, undefined, {
+          daemonFits: options.daemonFitsImages === true,
+        }).catch(() => undefined)
       : undefined;
     const image = result && !("reason" in result) ? result : undefined;
     if (image) {

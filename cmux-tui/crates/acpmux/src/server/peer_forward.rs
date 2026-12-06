@@ -770,7 +770,7 @@ async fn forward_inner(
         if m == method::MUX_INFO && row_will_do(params) && peer.rows_current() && !row.is_null() {
             return Ok(Some(from_row(&row, &peer.name)));
         }
-        let mut p = if params.is_null() { json!({}) } else { params.clone() };
+        let mut p = crate::model_copies::peer_params(&peer, m, params).await;
         // A fork's top-level `name` beside its chat's id is the child's name, not a selector: it
         // goes as `_meta.acpmux.name`, which the peer reads first (cmux#50023).
         if matches!(m, method::SESSION_FORK | method::ACP_SESSION_FORK) {

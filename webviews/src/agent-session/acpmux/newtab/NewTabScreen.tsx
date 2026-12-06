@@ -689,6 +689,7 @@ export function NewTabScreen(props: Props) {
   } = useAttachmentIntake({
     place: (chips, kind) => inlinePlace.current?.(chips, kind),
     allowImages: snapshot.summary?.promptCapabilities?.image !== false,
+    ...(snapshot.daemonFitsImages ? { daemonFitsImages: true } : {}),
     dropZone: () => fieldElement()?.closest(".acpmux-main") ?? null,
     dropTarget: () => fieldElement()?.closest(".nt-box") ?? null,
     locked: () => props.cloudStarting === true,

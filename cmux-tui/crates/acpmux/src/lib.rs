@@ -239,6 +239,7 @@ pub mod hub_carrier_pipe_host;
 mod hub_carrier_session_windows;
 pub mod hunk_summary;
 pub mod idempotency;
+pub mod image_privacy;
 #[cfg(windows)]
 mod job;
 mod joined_model_plane;
