@@ -258,10 +258,7 @@ html.cmux-immersive cmux-live-note {
   height: 6.5px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.28);
-  transition:
-    transform var(--cmux-motion-large, 240ms) cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 200ms ease-out,
-    box-shadow 200ms ease-out;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease-out, box-shadow 200ms ease-out;
 }
 
 .imm-dot-btn:hover .imm-dot {
@@ -290,10 +287,7 @@ html.cmux-immersive cmux-live-note {
   box-shadow:
     0 0 16px rgba(255, 255, 255, 0.16),
     0 8px 22px rgba(0, 0, 0, 0.42);
-  transition:
-    transform 140ms ease-out,
-    background-color 140ms ease-out,
-    box-shadow var(--cmux-motion-standard, 180ms) ease-out;
+  transition: transform 140ms ease-out, background-color 140ms ease-out, box-shadow 180ms ease-out;
 }
 
 .imm-primary-pill:hover {
@@ -401,7 +395,7 @@ html.cmux-immersive cmux-live-note {
   align-items: center;
   text-align: center;
   padding: 28px 36px;
-  transition: opacity 150ms ease-out, transform var(--cmux-motion-standard, 180ms) ease-out;
+  transition: opacity 150ms ease-out, transform 180ms ease-out;
 }
 
 .imm-splash-vessel-inner[data-expanding="true"] {
@@ -629,10 +623,7 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.88);
   font-size: 12px;
   font-weight: 500;
-  transition:
-    transform 140ms ease-out,
-    border-color var(--cmux-motion-standard, 180ms) ease-out,
-    background-color var(--cmux-motion-standard, 180ms) ease-out;
+  transition: transform 140ms ease-out, border-color 180ms ease-out, background-color 180ms ease-out;
 }
 
 .imm-keycap-pill:hover {
@@ -807,7 +798,7 @@ html.cmux-immersive cmux-live-note {
   border: none;
   padding: 0;
   background: rgba(255, 255, 255, 0.26);
-  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color var(--cmux-motion-standard, 180ms) ease-out;
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease-out;
 }
 
 .imm-beat-pill[data-active="true"] {
@@ -827,12 +818,7 @@ html.cmux-immersive cmux-live-note {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition:
-    transform 140ms ease-out,
-    background-color 160ms ease-out,
-    border-color 160ms ease-out,
-    color 160ms ease-out,
-    box-shadow var(--cmux-motion-standard, 180ms) ease-out;
+  transition: transform 140ms ease-out, background-color 160ms ease-out, border-color 160ms ease-out, color 160ms ease-out, box-shadow 180ms ease-out;
 }
 
 .imm-continue-pill:hover {
@@ -1275,7 +1261,7 @@ html.cmux-immersive cmux-live-note {
   font-size: 12.5px;
   font-weight: 600;
   flex-shrink: 0;
-  transition: transform var(--cmux-motion-micro, 120ms) ease-out, background-color 140ms ease-out;
+  transition: transform 120ms ease-out, background-color 140ms ease-out;
 }
 
 .imm-perm-allow:hover {
@@ -1417,7 +1403,7 @@ html.cmux-immersive cmux-live-note {
   justify-content: center;
   padding: 0;
   flex-shrink: 0;
-  transition: background-color 140ms ease, border-color 140ms ease, transform var(--cmux-motion-micro, 120ms) ease;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
 }
 
 .imm-import-check[data-checked="true"] {
@@ -1449,11 +1435,7 @@ html.cmux-immersive cmux-live-note {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease,
-    transform var(--cmux-motion-micro, 120ms) ease;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
 }
 
 .imm-import-kind-pill:hover:not(:disabled) {
@@ -1664,7 +1646,7 @@ html.cmux-immersive cmux-live-note {
   transition:
     transform 260ms cubic-bezier(0.32, 0.72, 0, 1),
     opacity 190ms ease-out,
-    box-shadow var(--cmux-motion-standard, 180ms) ease;
+    box-shadow 180ms ease;
 }
 
 .imm-yours-curtain[data-align="left"] .imm-yours-card.imm-yours-menu {
@@ -1759,7 +1741,7 @@ html.cmux-immersive cmux-live-note {
   justify-content: center;
   color: rgba(255, 255, 255, 0.72);
   font-weight: 500;
-  transition: color 140ms ease, transform var(--cmux-motion-micro, 120ms) ease;
+  transition: color 140ms ease, transform 120ms ease;
 }
 
 .imm-textsize-a--sm {
@@ -1935,7 +1917,7 @@ html.cmux-immersive cmux-live-note {
   pointer-events: auto;
   transition:
     opacity 200ms ease-out 40ms,
-    transform var(--cmux-motion-large, 240ms) cubic-bezier(0.32, 0.72, 0, 1);
+    transform 240ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .imm-yours-title {
