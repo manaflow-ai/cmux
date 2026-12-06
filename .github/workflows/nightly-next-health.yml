@@ -213,8 +213,9 @@ jobs:
           fi
 
   # A gate that cannot read Sentry can never pull a build (every verdict unknown, as from 2026-11-19 to
-  # 2026-11-22 on HTTP 403). This reports it: one issue (an open one is never repeated) and a red run. It
-  # refuses nothing and holds no feed token; the verdicts are already written.
+  # 2026-11-22 on HTTP 403). This reports it: one issue (an open one is never repeated) and a warning, never a
+  # red run: publishing never waits on this gate, and a red every tick (about 1,000 of them by 2026-12-06 for
+  # one missing token scope) buried real reds. It refuses nothing and holds no feed token.
   blind:
     needs: judge
     if: needs.judge.outputs.blind == 'true' && !inputs.drill
@@ -236,7 +237,7 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
-      - name: Open one issue and end red
+      - name: Keep one issue open and warn
         run: |
           set -euo pipefail
           python3 - > result.json <<'PY'
@@ -253,8 +254,8 @@ jobs:
           else
             echo "issue #$open is open already"
           fi
-          echo "::error title=nightly-next health::the gate is blind: build $BUILD was not judged ($WHY)"
-          exit 1
+          # A warning, never a red: publishing never waits on this gate, and the one issue above is the report.
+          echo "::warning title=nightly-next health::the gate is blind: build $BUILD was not judged ($WHY)"
 
   rollback:
     needs: judge
