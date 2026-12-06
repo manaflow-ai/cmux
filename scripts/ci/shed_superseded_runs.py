@@ -110,6 +110,18 @@ def unstarted(jobs: list[dict[str, Any]]) -> bool:
     return waiting > 0
 
 
+def base_started(jobs: list[dict[str, Any]] | None) -> bool:
+    """True when a job of the run finished or was claimed: a base push run that got this far is never shed.
+
+    Shedding such a run starves its workflow whenever pushes land faster than one run takes: each run gets
+    partway, a newer push arrives, and the sweep cancels it while its next jobs wait for a runner. A schedule
+    runs this file from the default branch, so the guard has to be here too: on 2026-12-06 backend.yml run
+    47600199172 (feat-cmux-next push) was shed as superseded-base by sweep 47604199117 after four of its jobs
+    had finished, and the staging deploy behind it never ran. A started run finishes."""
+    return any(job.get("status") != "queued" or job.get("runner_id") or job.get("runner_name") or job.get("steps")
+               for job in jobs or [])
+
+
 def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
             jobs: dict[int, list[dict[str, Any]]] | None = None) -> str:
     """Why RUN is kept ("keep:...") or cancelled (one of SHED_VERDICTS). Pure: no I/O.
@@ -420,6 +432,12 @@ def main(argv: list[str] | None = None) -> int:
             fresh = gh.run_jobs(run["id"])
             if fresh is None or not unstarted(fresh):
                 summary_line(f"| {run['id']} | | | | | | {why} | kept: a job started since the first read |")
+                continue
+        if not args.dry_run and why == "superseded-base":
+            # A base push run is read whatever its listed status: one whose job finished or was claimed is kept.
+            fresh = gh.run_jobs(run["id"])
+            if fresh is None or base_started(fresh):
+                summary_line(f"| {run['id']} | | | | | | {why} | kept: a base push run that started finishes |")
                 continue
         if not args.dry_run:
             try:

@@ -38,7 +38,8 @@ LIVE = re.compile(r"^(?:vars|needs|matrix)\.|^fromJSON\(.*\b(?:vars|needs|matrix
 INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
 # The persistent Linux pool's label (cmux-linux): a runner group, not one size, so naming it
 # literally is reading the pool. Only this exact label; any other literal still fails.
-POOL_LABELS = frozenset({"'cmux-linux'"})
+# cmux-lane-host-linux is the owned lane-host pool, also a runner group (#70563 moved ci-guards' light jobs to it).
+POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'"})
 # The same pool narrowed by capability labels (cmux-has-*): the Docker service-container jobs ask for
 # fromJSON('["cmux-linux","cmux-has-netem"]') so only a pool VM with Docker starts them (cmux#73705).
 # Still the pool, not one size; any label but cmux-linux plus cmux-has-* still fails.
@@ -51,6 +52,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'app-compile-fleet'}),
     'fleet-compile-check.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
      {'compile-check'}),
+    'rfd0135-gates.yml': ('one acpmux rustc outgrows a shared Linux slot even at CARGO_BUILD_JOBS=1 (owned-pool-unfit, #73949): each gate takes a one-job high-memory VM',
+     {'gates'}),
     'cla.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
      {'CLAAssistant'}),
     'cla-policy-guard.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
@@ -61,8 +64,6 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'grant'}),
     'cmux-next-pair-e2e-reconnect-nightly.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'reconnect'}),
-    'customize-prompts-cold-model.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
-     {'prompts'}),
     'machine-join-e2e.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'share'}),
     'pr-media-privacy.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -182,8 +183,6 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'simulator-e2e'}),
     'nightly-sign.yml': ('nightly signing admission: an ephemeral label the signing rule checks literally',
      {'admit'}),
-    'ci-guards.yml': ('Python-only guard jobs on the owned lane-host pool label (cmux#71832, twin of #70563): required guards no variable may move',
-     {'guard-status', 'workflow-guard-history', 'workflow-guard-source-lints', 'workflow-guard-submodule-forward-only'}),
     'rfd0135-gates.yml': ('one acpmux rustc outgrows a shared slot, so the gates take the one-job high-memory JIT label (cmux#73949)',
      {'gates'}),
 }
