@@ -162,7 +162,7 @@ export const nodeCap = (env: Record<string, string | undefined> = process.env, m
  * `marks`: how often the computer said something changed in the directory; `seen`: the count its entries were last read at
  * (they are old while the two differ). `gen`: counts a file's versions (bytes fetched of an older one are dropped).
  */
-type Node = P9Node & { parent: Node | null; marks?: number; seen?: number; staleTried?: number; gen?: number; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number; listedKids?: number; opened?: boolean; dirs?: boolean; batch?: number; known?: boolean; keptDirs?: Map<string, Node> };
+type Node = P9Node & { parent: Node | null; whole?: number; marks?: number; seen?: number; staleTried?: number; gen?: number; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number; listedKids?: number; opened?: boolean; dirs?: boolean; batch?: number; known?: boolean; keptDirs?: Map<string, Node> };
 export type Fetcher = (ask: ProjectionFetch) => Promise<Response>;
 
 /**
@@ -183,14 +183,26 @@ export function unpacked(d: Uint8Array): Uint8Array {
 
 const errnoOf = (code: unknown) => (typeof code === "string" && code in ERRNO ? ERRNO[code as keyof typeof ERRNO] : ERRNO.EIO);
 
+/**
+ * A file git looks things up in by jumping about (a pack's index, the commit graph, the index of many packs): the
+ * first `git status` and `git log` in a big repository read forty pages of them, one after another.
+ */
+export function gitMap(path: string): boolean {
+  return /(^|\/)\.git\/(.+\/)?objects\/(pack\/(pack-[^/]+\.idx|multi-pack-index)|info\/(commit-graph|commit-graphs\/[^/]+\.graph))$/.test(path);
+}
+/** The biggest such file brought whole, and the most of them in all (past it they are read by the page, as before). */
+const WHOLE_BYTES = 64 * 1024 * 1024;
+const WHOLE_MAX_BYTES = 256 * 1024 * 1024;
+
 export class ProjectedTree implements P9Tree {
   readonly root: Node;
   private nextIno = 2;
+  private wholeBytes = 0;
   private listing = new Map<Node, Promise<Map<string, Node>>>();
   private fetching = new Map<string, Promise<void>>();
   private running = 0;
   private waiters: (() => void)[] = [];
-  readonly stats = { lists: 0, listMs: 0, reads: 0, bytes: 0, failed: 0, ahead: 0, nodes: 0, forgotten: 0, bulks: 0, bulkFiles: 0, eager: 0, polls: 0, changed: 0, relists: 0 };
+  readonly stats = { lists: 0, listMs: 0, reads: 0, bytes: 0, failed: 0, ahead: 0, nodes: 0, forgotten: 0, bulks: 0, bulkFiles: 0, eager: 0, polls: 0, changed: 0, relists: 0, whole: 0 };
   /** Why the last question that failed did, in the control plane's words (for a start that fails, and the log). */
   lastFailure = "";
   /** Directories whose entries are held, the one used longest ago first. */
@@ -919,6 +931,14 @@ export class ProjectedTree implements P9Tree {
     const first = Math.floor(off / BLOCK);
     const last = Math.floor((end - 1) / BLOCK);
     this.want(n, first, last);
+    // git's maps are read a page here and a page there, each of which was a question that waited for the one
+    // before it: all of such a file is asked for at its first read, a few questions side by side.
+    if (n.whole !== (n.gen ?? 0) && n.size > BLOCK && n.size <= WHOLE_BYTES && this.wholeBytes + n.size <= WHOLE_MAX_BYTES && gitMap(this.pathOf(n))) {
+      n.whole = n.gen ?? 0;
+      this.wholeBytes += n.size;
+      this.stats.whole++;
+      this.want(n, 0, Math.ceil(n.size / BLOCK) - 1);
+    }
     // A read that goes on where the last one ended is a file read through: more comes ahead of it,
     // twice as much each time. A read anywhere else (a pack's index, a database) brings only its own blocks.
     n.ahead = off === (n.next ?? 0) ? Math.min(Math.max(1, (n.ahead ?? 0) * 2), RUN) : 0;
