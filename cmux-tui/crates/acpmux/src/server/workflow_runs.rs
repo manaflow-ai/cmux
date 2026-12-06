@@ -7,13 +7,19 @@ use crate::workflow_runs::RunRecord;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// Whether [`dispatch`] answers `m`: `server::chats::route` asks this first, so it builds and
+/// boxes this dispatcher's future only for its own methods.
+pub(super) fn owns(m: &str) -> bool {
+    m == "_acpmux/workflow"
+}
+
 pub(super) async fn dispatch(
     hub: &Arc<Hub>,
     conn: &Arc<Conn>,
     method: &str,
     params: &Value,
 ) -> Option<Result<Value, RpcError>> {
-    if method != "_acpmux/workflow" {
+    if !owns(method) {
         return None;
     }
     if conn.origin.web_class() {

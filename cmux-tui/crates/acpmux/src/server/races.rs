@@ -8,13 +8,19 @@ use std::sync::Arc;
 
 pub(super) mod peer;
 
+/// Whether [`dispatch`] answers `m`: `server::chats::route` asks this first, so it builds and
+/// boxes this dispatcher's future only for its own methods.
+pub(super) fn owns(m: &str) -> bool {
+    m.starts_with("_acpmux/race/")
+}
+
 pub(super) async fn dispatch(
     hub: &Arc<Hub>,
     conn: &Arc<Conn>,
     m: &str,
     params: &Value,
 ) -> Option<Result<Value, RpcError>> {
-    if !m.starts_with("_acpmux/race/") {
+    if !owns(m) {
         return None;
     }
     Some(handle(hub, conn, m, params).await)

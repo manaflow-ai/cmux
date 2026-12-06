@@ -25,6 +25,12 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Whether [`dispatch`] answers `m`: `server::chats::route` asks this first, so it builds and
+/// boxes this dispatcher's future only for its own methods.
+pub(super) fn owns(m: &str) -> bool {
+    matches!(m, method::MUX_RUN_ELSEWHERE_PLAN | method::MUX_RUN_ELSEWHERE_START)
+}
+
 /// The reply to a run-elsewhere method, or None for any other method.
 pub(super) async fn dispatch(
     hub: &Arc<Hub>,
@@ -32,7 +38,7 @@ pub(super) async fn dispatch(
     m: &str,
     params: &Value,
 ) -> Option<Result<Value, RpcError>> {
-    if !matches!(m, method::MUX_RUN_ELSEWHERE_PLAN | method::MUX_RUN_ELSEWHERE_START) {
+    if !owns(m) {
         return None;
     }
     if conn.origin.web_class() {
