@@ -106,6 +106,62 @@ class WatchPrimaryTest(unittest.TestCase):
             self.assertEqual(golden.watch_primary("o/r", "1", "1"), 1)
 
 
+class CarryTest(unittest.TestCase):
+    def reason(self, compare, base="b" * 40):
+        with mock.patch.object(golden, "last_golden", return_value=base), \
+                mock.patch.object(golden, "gh_json", return_value=compare):
+            return golden.carry_reason("o/r", "a" * 40)
+
+    @staticmethod
+    def cmp(*paths, status="ahead"):
+        return {"status": status, "files": [{"filename": p} for p in paths]}
+
+    def test_only_inert_paths_carry(self):
+        base, why = self.reason(self.cmp("docs/x.md", "workers/a.ts", "cmux-next-ios/App/A.swift", "README.md",
+                                         ".github/workflows/ci.yml", "tests/test_a.py"))
+        self.assertEqual((base, why), ("b" * 40, ""))
+
+    def test_a_compile_input_compiles(self):
+        for path in ("Sources/A.swift", "Packages/macOS/Package.swift", "webviews/src/a.ts", "cmux-tui/src/a.rs",
+                     "scripts/cmux-next/bundle-cmux-tui.sh", "cmux.xcodeproj/project.pbxproj",
+                     ".github/workflows/nightly-golden-compile.yml", "App/a.swift",
+                     "Resources/x.json", "schemas/settings/a.json"):
+            base, why = self.reason(self.cmp("docs/x.md", path))
+            self.assertEqual(base, "", path)
+            self.assertIn(path, why)
+
+    def test_a_rename_from_an_input_compiles(self):
+        base, _ = self.reason({"status": "ahead", "files": [{"filename": "docs/a.swift", "previous_filename": "App/a.swift"}]})
+        self.assertEqual(base, "")
+
+    def test_not_ahead_or_unlisted_compiles(self):
+        self.assertEqual(self.reason(self.cmp("docs/x.md", status="diverged"))[0], "")
+        self.assertEqual(self.reason(self.cmp())[0], "")
+        self.assertEqual(self.reason(self.cmp(*[f"docs/{i}.md" for i in range(300)]))[0], "")
+        self.assertEqual(self.reason(self.cmp("docs/x.md"), base="")[0], "")
+
+    def test_carry_posts_green_and_moves_the_ref(self):
+        calls = []
+        with mock.patch.object(golden, "carry_reason", return_value=("b" * 40, "")), \
+                mock.patch.object(golden, "gh_call", side_effect=lambda *a, **k: calls.append(a) or True), \
+                mock.patch.object(golden, "move_golden") as move:
+            golden.carry("o/r", "a" * 40, "https://run")
+        self.assertIn("state=success", calls[0])
+        move.assert_called_once_with("o/r", "a" * 40)
+
+    def test_no_carry_posts_nothing(self):
+        with mock.patch.object(golden, "carry_reason", return_value=("", "App/a.swift is a compile input")), \
+                mock.patch.object(golden, "gh_call") as call, mock.patch.object(golden, "move_golden") as move:
+            golden.carry("o/r", "a" * 40, "")
+        call.assert_not_called()
+        move.assert_not_called()
+
+    def test_the_compile_job_skips_only_a_carried_verdict(self):
+        workflow = (ROOT / ".github/workflows/nightly-golden-compile.yml").read_text()
+        self.assertIn("needs.carry.outputs.carried != 'true'", workflow)
+        self.assertIn("nightly_golden.py carry", workflow)
+
+
 class WorkflowWiringTest(unittest.TestCase):
     def test_promote_reads_the_golden_status_the_workflow_records(self):
         request = (ROOT / "scripts/cmux-next/request-nightly-next.sh").read_text()

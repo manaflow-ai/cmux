@@ -290,7 +290,9 @@ Native/OptChat/optchat-chief/tests/harness.rs
 Packages/Shared/CMUXAuthCore/Package.swift
 Packages/Shared/CMUXMobileCore/Sources/CMUXMobileCore/TerminalWorkInterval.swift
 Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/cancelled.json
+Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/Coordinator/AuthConfig.swift
 Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/TokenStores/FileStackTokenStore.swift
+Packages/Shared/CmuxAuthRuntime/Tests/CmuxAuthRuntimeTests/AuthConfigTests.swift
 Packages/Shared/CmuxDeviceHub/**
 Packages/Shared/CmuxEgress/**
 Packages/Shared/CmuxEgress/Package.swift
@@ -306,6 +308,7 @@ Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/Vendor/catalyst/Fixture.
 Packages/Shared/CmuxMessagesLab/Sources/MessagesLabSidebar/Vendor/appkit-native/SidebarView.swift
 Packages/Shared/CmuxMobileFFI/**
 Packages/Shared/CmuxMobileFFI/mobile-ffi-pin.json
+Packages/Shared/CmuxSpinner/**
 Packages/Shared/CmuxTheme/**
 Packages/Shared/CmuxTheme/Package.swift
 Packages/iOS/AGENTS.md
@@ -501,6 +504,7 @@ cmux-next-ios/App/CmuxMobileApp-TestFlight.entitlements
 cmux-next-ios/App/CmuxMobileApp.swift
 cmux-next-ios/App/PrivacyInfo.xcprivacy
 cmux-next-ios/AppStoreReview/**
+cmux-next-ios/AppStoreReview/age-rating.json
 cmux-next-ios/AppStoreReview/known-blockers.json
 cmux-next-ios/AppStoreReview/metadata/**
 cmux-next-ios/AppStoreReview/metadata/app-info/en-US.json
@@ -515,6 +519,7 @@ cmux-next-ios/AppStoreReview/screenshots/en-US/iphone/06-sign-in.png
 cmux-next-ios/CmuxMobileKit/Frameworks/**
 cmux-next-ios/CmuxMobileKit/Package.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatGalleryFixtures.swift
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/PreviewStorage.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkController.swift
@@ -526,17 +531,20 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/BillingDemo.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/AudioSessionRecorder.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/VoiceBuild.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LiveTests.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/**
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/WorkspaceGroupTests.swift
+cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalTabCardTests.swift
 cmux-next-ios/FlowSuite/flows.json
 cmux-next-ios/NotificationContent/PrivacyInfo.xcprivacy
 cmux-next-ios/NotificationService/NotificationService.swift
 cmux-next-ios/PLAN.md
 cmux-next-ios/SECURITY.md
 cmux-next-ios/UITests/AppReviewGateUITests.swift
+cmux-next-ios/UITests/ReviewerWalkUITests.swift
 cmux-next-ios/backend/src/ice.ts
 cmux-next-ios/backend/src/link-relay.ts
 cmux-next-ios/backend/src/placement.ts
@@ -552,6 +560,7 @@ cmux-next-ios/rust/Cargo.toml
 cmux-next-ios/rust/crates/**
 cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml
 cmux-next-ios/rust/crates/cmux-mobile-host/src/host.rs
+cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json
 cmux-next-ios/rust/crates/cmux-mobile-host/tests/host.rs
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/**
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml
@@ -579,7 +588,7 @@ cmux-next-ios/scripts/review.sh
 cmux-next-ios/scripts/testflight-build.sh
 cmux-next-ios/scripts/try.sh
 cmux-next-ios/verify/ACCEPTANCE.md
-cmux-next-ios/verify/agent-cli-hybrid/**
+cmux-next-ios/verify/agent-cli-hybrid
 cmux-next-ios/verify/alignment/alignscan.swift
 cmux-next-ios/verify/design/terminal/ACCEPTANCE.md
 cmux-next-ios/verify/parity-mac.md
@@ -684,8 +693,6 @@ cmux-tui/crates/cmux-cloud-machine/src/refusals.rs
 cmux-tui/crates/cmux-cloud-start-core/src/create_flow/tests.rs
 cmux-tui/crates/cmux-cloud-start-core/src/moves/cli.rs
 cmux-tui/crates/cmux-cloud-start-core/src/spare_setup.rs
-cmux-tui/crates/cmux-cloud-wire/src/generated/index.rs
-cmux-tui/crates/cmux-cloud-wire/src/generated/ops_02.rs
 cmux-tui/crates/cmux-cloud-wire/src/lib.rs
 cmux-tui/crates/cmux-computer-use/src/engine.rs
 cmux-tui/crates/cmux-computer-use/src/server.rs
