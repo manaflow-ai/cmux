@@ -65,7 +65,7 @@ async fn a_removed_phones_turn_gets_no_more_tools() {
     assert_eq!(off["decision"], "deny", "{off}");
     let reason = off["reason"].as_str().unwrap_or_default();
     assert!(reason.starts_with("remote.mode_not_asking"), "{off}");
-    assert!(reason.contains("Settings > Mobile > Phones"), "names where the switch is: {off}");
+    assert!(reason.contains("Settings > Devices"), "names where the switch is: {off}");
     assert_eq!(cancelled_turn(&session).as_deref(), Some("turn-phone"), "the turn ends too");
 }
 
@@ -99,7 +99,7 @@ async fn full_access_off_holds_the_phones_helpers_and_names_the_switch() {
     let reason = helper["reason"].as_str().unwrap_or_default();
     assert!(reason.starts_with("remote.mode_not_asking"), "{helper}");
     assert!(reason.contains("Full access is off for this phone"), "{helper}");
-    assert!(reason.contains("Settings > Mobile > Phones"), "{helper}");
+    assert!(reason.contains("Settings > Devices"), "{helper}");
 }
 
 #[tokio::test]
@@ -154,6 +154,45 @@ async fn full_access_off_ends_the_phones_running_turn_in_a_chat_no_policy_holds(
     assert_eq!(cancelled_turn(&session).as_deref(), Some("turn-phone"));
     let off = hub.answer_tool_gate(&session, tool_call(&session)).await;
     assert_eq!(off["decision"], "deny", "{off}");
+}
+
+/// T45 (Aziz: "remove every single thing that blocks the phone from doing something on the
+/// mac"): an agent that started before the remote sandbox holds no turn of the owner's phone with
+/// Full access on, as it holds none of the Mac app's; turned off, it holds the phone again, and it
+/// holds a Web client with no device either way.
+#[tokio::test]
+async fn an_unsandboxed_agent_is_not_held_from_the_owners_phone() {
+    let (hub, session, phone) = fixture();
+    session.floor.unsandboxed.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(hub.remote_floor_breach(&session), None, "the phone's turn goes on");
+    let meta = session.meta();
+    let verdict = hub.web_control_verdict(&session, &meta, Control::Web, Some(&phone));
+    assert!(verdict.is_ok(), "the phone controls the chat: {verdict:?}");
+    let tool = hub.answer_tool_gate(&session, tool_call(&session)).await;
+    assert_ne!(tool["decision"], "deny", "{tool}");
+    let web = hub.web_control_verdict(&session, &meta, Control::Web, None);
+    assert!(web.is_err(), "a Web client with no device is still held");
+    hub.pairing.set_full_access(&phone, false).unwrap();
+    assert_eq!(hub.remote_floor_breach(&session), Some("remote.unsandboxed_agent"));
+    assert!(hub.web_control_verdict(&session, &meta, Control::Web, Some(&phone)).is_err());
+}
+
+/// T45: a turn the owner's phone drives is answered as a turn from the Mac app is: the chat's
+/// rule that approves a shell command answers its tool call, where a Web turn's goes to the
+/// person. Off, the phone's turn is a Web turn again.
+#[tokio::test]
+async fn the_rules_answer_the_owners_phones_turn_as_they_answer_the_apps() {
+    let (hub, session, phone) = fixture();
+    // The chat's own ask policy, which the gate holds (`gate_policy`); its mode is left as is.
+    session.meta.lock().unwrap().permission_policy = Some("ask".into());
+    hub.set_rules(&session, Some(json!({"autoApprove": ["execute"]})));
+    assert!(!hub.held_web_turn(&session) && hub.turn_as_local(&session));
+    let tool = hub.answer_tool_gate(&session, tool_call(&session)).await;
+    assert_eq!(tool["decision"], "allow", "the rule answers the phone's turn: {tool}");
+    hub.pairing.set_full_access(&phone, false).unwrap();
+    assert!(hub.held_web_turn(&session) && !hub.turn_as_local(&session));
+    session.turn.lock().unwrap().as_mut().unwrap().device = None;
+    assert!(hub.held_web_turn(&session), "a Web turn no phone drove");
 }
 
 /// Steers from two of the owner's phones into the same Local turn, at once: the turn becomes

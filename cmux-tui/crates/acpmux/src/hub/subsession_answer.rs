@@ -205,7 +205,7 @@ impl Hub {
         // Cut unless it wins, when the asking task has it: a losing, refused or dropped answer
         // settles its fence, so no push waits on it (review 84 of #23322).
         let mut unsent = crate::agent::CutOnDrop(Some(&fence));
-        let control = if Self::web_turn(caller) || Self::web_turn(target) {
+        let control = if self.held_web_turn(caller) || self.held_web_turn(target) {
             Control::Web
         } else {
             Control::Local

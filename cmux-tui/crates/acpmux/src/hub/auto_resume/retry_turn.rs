@@ -368,7 +368,7 @@ impl Hub {
         subagent: Option<&str>,
     ) -> Result<Value, RpcError> {
         self.receiver_check(caller, target).await?;
-        let web = Self::web_turn(caller) || Self::web_turn(target);
+        let web = self.held_web_turn(caller) || self.held_web_turn(target);
         let control = if web { Control::Web } else { Control::Local };
         let from = Some(caller.id.clone());
         let by =
