@@ -72,6 +72,8 @@ GATEWAY_MAC = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
+    # Submits the stable perf budgets measurement to an M4 Pro and waits (#73290 moved it here from mac-gui).
+    "stable-next.yml#perf-budgets-fleet",
 })
 
 MOVED = {
