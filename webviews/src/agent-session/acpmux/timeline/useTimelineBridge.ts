@@ -1,7 +1,7 @@
 // Narrow imperative bridge connecting external DOM/host APIs (CSS.highlights for Find in Chat,
 // Toggle Terminal & Chat anchor/place refs, send/reveal scroll commands, and cold-open/jump signals)
 // to the virtualized ChatTimeline — keeping ChatTimeline itself free of useEffect calls.
-import { useEffect, useLayoutEffect, useRef, type MutableRefObject, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type Ref } from "react";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import type { ChatVirtualizerHandle } from "../../../ui/chat/useChatVirtualizer";
 import {
@@ -108,6 +108,25 @@ function clearRefIf<T>(ref: MutableRefObject<T | undefined> | undefined, expecte
   }
 }
 
+class FindAnchorScheduler {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  schedule(delayMs: number, run: () => void): void {
+    this.clear();
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      run();
+    }, delayMs);
+  }
+
+  clear(): void {
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+  }
+}
+
 export function useTimelineBridge({
   virtualizer,
   rows,
@@ -136,7 +155,7 @@ export function useTimelineBridge({
   const pendingFindRef = useRef<{ key: string; inputSeq: number } | null>(null);
   const lastColdOpenRef = useRef<number | undefined>(undefined);
   const parkedAnchorRef = useRef<ScrollAnchor | null>(null);
-  const findAnchorTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [findAnchorScheduler] = useState(() => new FindAnchorScheduler());
   const latestFindRef = useRef<{ rows: readonly AcpmuxRow[]; find: ChatFind | undefined }>({ rows, find });
   const latestOnAnchorRef = useRef(onAnchor);
 
@@ -262,31 +281,26 @@ export function useTimelineBridge({
           const live = computeLiveAnchor(virtualizer, rows);
           if (live) parkedAnchorRef.current = live;
           virtualizer.park();
-          if (findAnchorTimerRef.current !== undefined) clearTimeout(findAnchorTimerRef.current);
           const settledAnchor = parkedAnchorRef.current;
-          findAnchorTimerRef.current = setTimeout(() => {
-            findAnchorTimerRef.current = undefined;
+          findAnchorScheduler.schedule(SCROLL_ANCHOR_SETTLE_MS, () => {
             if (!virtualizer.getSnapshot().isFollowing && settledAnchor) {
               latestOnAnchorRef.current?.(settledAnchor);
             }
-          }, SCROLL_ANCHOR_SETTLE_MS);
+          });
         }
       } else if (pendingFindRef.current?.key !== targetKey) {
         pendingFindRef.current = { key: targetKey, inputSeq: userInputSeqRef.current };
       }
     }
     applyFindHighlights(scroller, rows, find);
-  }, [virtualizer, rows, virtualItems, find, userInputSeqRef]);
+  }, [virtualizer, rows, virtualItems, find, userInputSeqRef, findAnchorScheduler]);
 
   useEffect(() => {
     return () => {
       clearFindHighlights();
-      if (findAnchorTimerRef.current !== undefined) {
-        clearTimeout(findAnchorTimerRef.current);
-        findAnchorTimerRef.current = undefined;
-      }
+      findAnchorScheduler.clear();
     };
-  }, []);
+  }, [findAnchorScheduler]);
 
   const repaintFindHighlights = () => {
     const current = latestFindRef.current;

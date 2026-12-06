@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, use } from "react";
 import type { ChatVirtualizerHandle, ScrollToIndexOptions } from "./useChatVirtualizer";
 
 export type MessageScrollerContextValue = Readonly<{
@@ -12,7 +12,7 @@ export type MessageScrollerContextValue = Readonly<{
 export const MessageScrollerContext = createContext<MessageScrollerContextValue | null>(null);
 
 export function useMessageScroller(): MessageScrollerContextValue {
-  const ctx = useContext(MessageScrollerContext);
+  const ctx = use(MessageScrollerContext);
   if (!ctx) {
     throw new Error("useMessageScroller must be used inside <MessageScrollerProvider>");
   }

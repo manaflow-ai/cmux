@@ -6,7 +6,7 @@
 // react-hooks-js/incompatible-library and forces React Compiler to skip every calling component.
 // This store exposes immutable snapshots via useSyncExternalStore and binds the scroll viewport
 // through a React 19 ref cleanup callback, keeping 100% of callers compiler-optimizable.
-import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { ChatVirtualizerHandle, ChatVirtualizerOptions } from "./chatVirtualMeasure";
 import { ChatVirtualStore } from "./chatVirtualStore";
 
@@ -76,17 +76,10 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     store.syncScrollAfterCommit(snapshot.totalSize);
   }, [store, snapshot.totalSize]);
 
-  const viewportRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      return store.attach(node);
-    },
-    [store],
-  );
-
   return {
     snapshot,
     getSnapshot: store.getSnapshot,
-    viewportRef,
+    viewportRef: store.attach,
     measureElement: store.measureElement,
     scrollToEnd: store.scrollToEnd,
     scrollToIndex: store.scrollToIndex,

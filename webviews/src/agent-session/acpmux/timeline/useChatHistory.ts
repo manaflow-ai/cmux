@@ -9,7 +9,6 @@
 // - Upward and downward pagination are triggered directly from viewport `onScroll` (zero useEffect).
 // - Live turns commit into the newest page via `commitSettledRowsToCache` once per turn end (upserting
 //   existing row IDs in place, and refusing to splice into an evicted older window where `hasAfter` is true).
-import { useCallback } from "react";
 import { useInfiniteQuery, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import type { AcpmuxRow } from "../model";
 import type { ChatSessionTransport, PageCursor, RowPage, SessionRef } from "./transport";
@@ -205,16 +204,13 @@ export function useChatHistory({
 
   const pageIndex = buildPageIndex(query.data?.pages);
 
-  const commitSettled = useCallback(
-    (rows: readonly AcpmuxRow[]) => {
-      commitSettledRowsToCache(queryClient, ref, rows, journalEpoch);
-    },
-    [queryClient, ref, journalEpoch],
-  );
+  const commitSettled = (rows: readonly AcpmuxRow[]) => {
+    commitSettledRowsToCache(queryClient, ref, rows, journalEpoch);
+  };
 
-  const returnToLatest = useCallback(async () => {
+  const returnToLatest = async () => {
     await queryClient.resetQueries({ queryKey, exact: true });
-  }, [queryClient, queryKey]);
+  };
 
   return {
     pageIndex,
