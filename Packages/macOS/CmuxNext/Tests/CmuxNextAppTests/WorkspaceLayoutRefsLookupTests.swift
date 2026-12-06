@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextAppCore
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
 @testable import CmuxNextSidebar
@@ -51,5 +52,38 @@ struct WorkspaceLayoutRefsLookupTests {
         #expect(before.workspace(for: .workspace("s-late:ws_a")) == nil)
         machines.local.store.apply(snapshot: DaemonTree(registryID: "s-late", workspaces: [Self.workspace(1, "ws_a")]))
         #expect(WorkspaceLayoutRefs(machines: machines).workspace(for: .workspace("s-late:ws_a")) != nil)
+    }
+
+    @MainActor
+    private final class SpyMachines: WorkspaceRefMachines {
+        let local: DaemonService
+        let remotes: [DaemonService]
+        var remoteScans = 0
+        init(local: DaemonService, remotes: [DaemonService]) { (self.local, self.remotes) = (local, remotes) }
+        func workspace(id: String) -> (WorkspaceModel, DaemonService)? { nil }
+        func firstRemote(where holds: (DaemonService) -> Bool) -> DaemonService? { remotes.first(where: holds) }
+        func forEachRemoteDaemon(_ body: (DaemonService) -> Void) {
+            remoteScans += 1
+            for daemon in remotes { body(daemon) }
+        }
+    }
+
+    /// Repeated remote lookups on one pass build the remote session map once; local hits skip it entirely.
+    @Test func remoteSessionMapBuildsOncePerPassAndSkipsLocalHits() throws {
+        let local = DaemonService()
+        local.store.apply(snapshot: DaemonTree(registryID: "s-local", workspaces: [Self.workspace(1, "ws_l")]))
+        let remoteA = DaemonService()
+        remoteA.store.apply(snapshot: DaemonTree(registryID: "s-ra", workspaces: [Self.workspace(2, "ws_a")]))
+        let remoteB = DaemonService()
+        remoteB.store.apply(snapshot: DaemonTree(registryID: "s-rb", workspaces: [Self.workspace(3, "ws_b")]))
+        let spy = SpyMachines(local: local, remotes: [remoteA, remoteB])
+        let refs = WorkspaceLayoutRefs(machines: spy)
+
+        #expect(refs.workspace(for: .workspace("s-local:ws_l"))?.1 === local)
+        #expect(spy.remoteScans == 0)
+        #expect(refs.workspace(for: .workspace("s-ra:ws_a"))?.1 === remoteA)
+        #expect(refs.workspace(for: .workspace("s-rb:ws_b"))?.1 === remoteB)
+        #expect(refs.workspace(for: .workspace("s-missing:ws_x")) == nil)
+        #expect(spy.remoteScans == 1)
     }
 }

@@ -1,0 +1,40 @@
+/* The shared-data consent sheet (InferenceConsentDialog.tsx), on the sheet role's glass (ui/popupSurface.css)
+   with the shared buttons (ui/controls.css), laid out as the chat's Delete confirmation is (header/header.css):
+   a title, muted body text, the buttons at the trailing edge. Its own sheet so it draws the same in the chat
+   pane and in Settings, which load different page styles. */
+.acpmux-inference-consent.ui-dialog {
+  --ui-dialog-padding: var(--ds-space-4);
+}
+.acpmux-inference-consent {
+  width: min(420px, calc(100vw - 32px));
+  padding: var(--ui-dialog-padding, var(--ds-space-4));
+  color: var(--agent-text, var(--ds-color-fg));
+}
+.acpmux-inference-consent :is(h2, p, ul) {
+  margin: 0;
+}
+.acpmux-inference-consent h2 {
+  color: inherit;
+  font-size: var(--text-control);
+  font-weight: var(--weight-emphasis);
+}
+.acpmux-inference-consent :is(p, ul) {
+  margin-block-start: var(--ds-space-fixed-2);
+  color: var(--agent-muted, var(--ds-color-muted));
+  font-size: var(--text-detail);
+  line-height: 1.45;
+}
+.acpmux-inference-consent ul {
+  display: grid;
+  gap: var(--ds-space-fixed-1, 4px);
+  padding-inline-start: 1.2em;
+}
+.acpmux-inference-consent p[role="alert"] {
+  color: var(--agent-status-failure, var(--ds-color-danger));
+}
+.acpmux-inference-consent-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ds-space-fixed-2);
+  margin-block-start: var(--ds-space-fixed-4);
+}

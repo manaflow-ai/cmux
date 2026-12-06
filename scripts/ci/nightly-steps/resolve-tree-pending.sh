@@ -31,6 +31,10 @@
 # A fallback whose client lacks a daemon capability the tip's app lists is dropped
 # (scripts/ci/nightly_fallback_covers.py, from git, about 3 s; run 44975559258, 2026-11-22).
 # Each phase logs its seconds ("phase NAME: Ns").
+# The fallback search itself now runs beside the compile, not here: this job gates the build, and run
+# 47451759537 (2026-12-05) waited 104 s on it before the build could start. app-prefetch-pending-cmux-tui.sh
+# starts the same two looks in build-nightly-app, and app-bundle-cmux-tui-client.sh takes their answer (with
+# its own capability check) when TREE_FALLBACK is empty. CMUX_TUI_TREE_FALLBACK_AT_RESOLVE=1 searches here as before.
 set -euo pipefail
 [[ "$(git rev-parse HEAD)" == "$TIP_SHA" ]] || { echo "error: the checkout is not the tip $TIP_SHA" >&2; exit 1; }
 key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 HEAD)"
@@ -87,11 +91,16 @@ fallback_search() {
   CMUX_TUI_TREE_PROBE_CACHE="$fallback_cache" CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_SAME_PATHS="" CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
     CMUX_TUI_TREE_SEARCH_COMMITS="$1" bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null
 }
-set -m
-{ fallback_search "${CMUX_TUI_TREE_SEARCH_COMMITS:-50}" \
-    || CMUX_TUI_TREE_CHANNEL_LOOK=1 fallback_search "${CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS:-300}"; } >"$fallback_out" 2>"$fallback_err" &
-fallback_pid=$!
-set +m
+defer_fallback=1
+[[ "${CMUX_TUI_TREE_FALLBACK_AT_RESOLVE:-}" == 1 ]] && defer_fallback=""
+fallback_pid=""
+if [[ -z "$defer_fallback" ]]; then
+  set -m
+  { fallback_search "${CMUX_TUI_TREE_SEARCH_COMMITS:-50}" \
+      || CMUX_TUI_TREE_CHANNEL_LOOK=1 fallback_search "${CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS:-300}"; } >"$fallback_out" 2>"$fallback_err" &
+  fallback_pid=$!
+  set +m
+fi
 fallback_began=$SECONDS
 end_fallback() {
   if [[ -n "${fallback_pid:-}" ]]; then kill -TERM -- "-$fallback_pid" 2>/dev/null || true; wait "$fallback_pid" 2>/dev/null || true; fi
@@ -127,11 +136,16 @@ if [[ -n "$why" ]]; then
   exit 0
 fi
 fallback="" fallback_note="none within 24 h; the bundle step waits for the tip's tree"
-began=$SECONDS
-fallback_rc=0
-wait "$fallback_pid" || fallback_rc=$?
-fallback_pid=""
-phase "fallback (waited $(( SECONDS - began ))s here)" "$fallback_began"
+fallback_rc=1
+if [[ -n "$defer_fallback" ]]; then
+  fallback_note="searched beside the compile (app-prefetch-pending-cmux-tui.sh), checked by the bundle step"
+else
+  began=$SECONDS
+  fallback_rc=0
+  wait "$fallback_pid" || fallback_rc=$?
+  fallback_pid=""
+  phase "fallback (waited $(( SECONDS - began ))s here)" "$fallback_began"
+fi
 if (( fallback_rc == 0 )); then
   resolved="$(cat "$fallback_out")"
   fallback_commit="$(sed -n 's/^commit=//p' < <(printf '%s\n' "$resolved") | head -1)"
@@ -174,7 +188,7 @@ if [[ -n "$fallback" && "${fallback_source:-}" =~ ^[0-9a-f]{40}$ ]]; then
   fi
 fi
 # Why no fallback: the search's last word (it was discarded, so run 45097887921's miss read as nothing).
-[[ -n "$fallback" ]] || { echo "no fallback tree:"; tail -n 3 "$fallback_err"; } >&2
+[[ -n "$fallback" || -n "$defer_fallback" ]] || { echo "no fallback tree:"; tail -n 3 "$fallback_err"; } >&2
 {
   echo "tree_pending=true"
   echo "key=$key"

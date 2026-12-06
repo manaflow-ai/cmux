@@ -582,6 +582,9 @@ pub struct LayoutChangedEvent {
     pub active_pane: Option<T::Id>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub layout: Option<T::Layout>,
+    /// Monotonic layout revision of the screen after this layout change.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub layout_revision: Option<u64>,
     pub screen: T::Id,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub transaction: Option<String>,

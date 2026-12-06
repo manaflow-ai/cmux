@@ -1091,5 +1091,16 @@ class PullRequestRead(unittest.TestCase):
         self.assertLess(ask.index('if [[ "${LOOK_DISPATCH:-}" != 1 ]]'), ask.index("gh api"))
 
 
+
+class UploadedLogTest(unittest.TestCase):
+    """render links only what pr-media.py reports uploaded: a gif it could not make is no broken image (cmux#72893)."""
+
+    def test_a_gif_pr_media_did_not_upload_is_not_named(self):
+        staged = {"staged": [{"name": "hv-x-after-light.png"}, {"name": "hv-x-video.mp4"}]}
+        said = "plan image  9/hv-x-after-light.png\nuploaded 9/hv-x-after-light.png\nuploaded 9/hv-x-video.mp4\n"
+        self.assertEqual(hv.uploaded_names(staged, said), ["hv-x-after-light.png", "hv-x-video.mp4"])
+        self.assertEqual(hv.uploaded_names(staged),
+                         ["hv-x-after-light.png", "hv-x-video.mp4", "hv-x-video.gif"])
+
 if __name__ == "__main__":
     unittest.main()

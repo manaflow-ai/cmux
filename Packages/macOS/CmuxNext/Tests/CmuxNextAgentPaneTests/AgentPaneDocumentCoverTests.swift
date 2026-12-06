@@ -8,7 +8,7 @@ import Foundation
 import Testing
 @testable import CmuxNextAgentPane
 
-/// Leo, 2026-11-22 06:44Z: "also holy fuck idk why there was some sort of situation just now that compLETELY
+/// Leo, 2026-11-22 06:44Z: "also wow idk why there was some sort of situation just now that compLETELY
 /// blanked out this agent chat + the update notes"; 06:47Z: "i just saw the entire thing flash and then re-render
 /// and then shift as it loaded in". A chat that drew keeps its last frame on screen through every later document,
 /// whatever replaced it (a host reload, app health's reload or renderer restart, a web content process that
