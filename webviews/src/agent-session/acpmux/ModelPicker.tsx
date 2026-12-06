@@ -46,6 +46,7 @@ import {
   effortWords,
   landedEffort,
   landedFast,
+  MODE_EFFORT,
   modelWordTable,
   modelWords,
   parseQuery,
@@ -1693,7 +1694,8 @@ export function ModelPicker(given: ModelPickerProps) {
       // A submitted command must match every word, including the last.
       // A command lands exactly what it names: the search lists a model that lacks the level at its
       // nearest one, which a command does not take.
-      const named = typed.mode ?? typed.effort;
+      // A mode no pick can land here (`ultracode`) names the level it runs at, as the rows show it.
+      const named = typed.mode ? (holdsUltracode ? typed.mode : MODE_EFFORT[typed.mode]) : typed.effort;
       const candidates = quickSearch(text, { ...typed, typing: undefined }).filter(
         (row) =>
           !row.disabled &&

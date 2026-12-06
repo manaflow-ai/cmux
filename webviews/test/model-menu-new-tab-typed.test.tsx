@@ -291,3 +291,15 @@ test("a New Tab holding Opus 5.5 at Medium: \"opus ultracode\" shows and holds E
   await open();
   expect(column()).toContain("Extra High=true");
 });
+
+test("a New Tab's /model opus ultracode lands Opus 5.5 at Extra High, as the menu shows it", async () => {
+  const app = await mountNewTab("codex", "gpt-6.2-sol", [EFFORT("high"), FAST], { effort: "high" });
+  const { runModelCommand } = await import("../src/agent-session/acpmux/pickerOpeners");
+  let result: unknown;
+  await act(async () => {
+    result = runModelCommand("opus 5.5 ultracode");
+  });
+  await settle();
+  expect(result).toBe(true);
+  expect(app.calls).toEqual([["harness", "claude", "claude-opus-5-5", { effort: "xhigh" }]]);
+});
