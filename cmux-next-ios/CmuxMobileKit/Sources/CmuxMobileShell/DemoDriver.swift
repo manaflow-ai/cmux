@@ -869,8 +869,8 @@ struct DemoDriver {
         step("live-terminal start")
         shell.tab = .workspaces
         guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("live-terminal no link") }
-        guard await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
-              let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
+        guard await until(60, { shell.store.workspaces.contains { $0.tabStubs.contains { $0.kind == .terminal } } }),
+              let ws = shell.store.workspaces.first(where: { $0.tabStubs.contains { $0.kind == .terminal } }),
               let tab = ws.tabs.first(where: { $0.kind == .terminal }) else { return step("live-terminal no terminal") }
         shell.store.requestOpen(tabID: tab.id, in: ws.id)
         shell.workspacesPath = [ws]
@@ -902,8 +902,8 @@ struct DemoDriver {
         guard await until(120, { shell.live?.link.phase.isConnected == true }), let link = shell.live?.link else {
             return step("terminal-bench no link")
         }
-        guard await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
-              let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
+        guard await until(60, { shell.store.workspaces.contains { $0.tabStubs.contains { $0.kind == .terminal } } }),
+              let ws = shell.store.workspaces.first(where: { $0.tabStubs.contains { $0.kind == .terminal } }),
               let tab = ws.tabs.first(where: { $0.kind == .terminal }) else { return step("terminal-bench no terminal") }
         let openedAt = TerminalLatencyTrace.now()
         shell.store.requestOpen(tabID: tab.id, in: ws.id)
@@ -947,7 +947,7 @@ struct DemoDriver {
         shell.sidebar.close()
         await pause(1.5)
         // Open the workspace that has an agent tab, on that tab.
-        guard let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .agent } }),
+        guard let ws = shell.store.workspaces.first(where: { $0.tabStubs.contains { $0.kind == .agent } }),
               let agent = ws.tabs.first(where: { $0.kind == .agent }) else { return }
         shell.store.requestOpen(tabID: agent.id, in: ws.id)
         step("open workspace \(ws.title) on \(agent.title)")
