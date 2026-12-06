@@ -518,6 +518,9 @@ final class Store {
     private var queue: [(time: Double, seq: Int, job: Job)] = []
     private var seq = 0
     private var idCounter = 0
+    /// cmux: the id the next `.send` names its message by (then nil); nil: a local id (`makeID("local")`). Home names a
+    /// send by its store key, as every other pane names it (`HomeMapping.id`): a long text's fold is one per id.
+    var nextSendID: ID?
 
     init(conversation: Conversation, baseDate: Date, windowStart: Int = 0, total: Int? = nil) {
         state = AppState(conversation: conversation)
@@ -596,7 +599,10 @@ final class Store {
 
     private func apply(_ action: Action, at t: Double) {
         let old = state
-        let sent = Reducer.reduce(&state, action, now: date(at: t), newID: { makeID("local") })
+        let sent = Reducer.reduce(&state, action, now: date(at: t), newID: {
+            if let id = nextSendID { nextSendID = nil; return id }
+            return makeID("local")
+        })
         // A rejected send (Return on an empty field) changed nothing and is not committed: the
         // window ran the field's send flash and started the send morph again on my last message.
         // Messages shows nothing for it.

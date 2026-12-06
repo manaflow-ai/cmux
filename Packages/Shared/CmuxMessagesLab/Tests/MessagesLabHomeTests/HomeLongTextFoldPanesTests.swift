@@ -49,9 +49,9 @@ import Testing
         }
     }
 
-    /// My long message (a salt of its own: a fresh text) with two Chief replies in its thread. Returns the rig and the
-    /// long message's id in the view.
-    private func rig() async throws -> (HomeChatRig, ID) {
+    /// My long message (a salt of its own: a fresh text) with two Chief replies in its thread, sent from the rig's pane
+    /// (a local bubble there; another pane gets it from the store). Returns the rig and the text.
+    private func rig() async throws -> (HomeChatRig, String) {
         let r = try await HomeChatRig(history: 6)
         let text = Self.longText(salt: "fold \(UUID().uuidString) ")
         await r.send(text)
@@ -63,10 +63,14 @@ import Testing
             #expect(await r.post([.text("\(HomeChatRig.tag) Chief reply \(n) to the fold notes")], key: IdempotencyKey("fold-reply-\(n)-\(UUID().uuidString)"), threadRoot: root))
         }
         for _ in 0..<4 { r.frame() }
-        let lab = try #require(r.view.controller.store?.state.conversation.messages.first {
+        return (r, text)
+    }
+
+    /// The long message's id in a pane.
+    private func messageID(_ demo: MessagesWindowView, _ text: String) throws -> ID {
+        try #require(demo.store.state.conversation.messages.first {
             $0.parts.contains { if case let .text(t, _) = $0 { t == text } else { false } }
-        }, "the view has no row for the long message")
-        return (r, lab.id)
+        }?.id, "the pane has no message with the long text")
     }
 
     private func drain(_ frames: () -> Void) async {
@@ -74,18 +78,18 @@ import Testing
         for _ in 0..<4 { await Task.yield(); frames() }
     }
 
+    private static func shows(_ spec: RowSpec, _ text: String) -> Bool {
+        if case let .part(p) = spec.kind, case let .text(t, _) = p.part, t == text, TiledBubble.applies(spec) { true } else { false }
+    }
+
     /// The long message's transcript row (its spec), in a pane.
-    private func transcriptRow(_ demo: MessagesWindowView, _ root: ID) -> RowSpec? {
-        demo.model.rows.first { row in
-            if case let .part(p) = row.spec.kind, p.ref.messageId == root, TiledBubble.applies(row.spec) { true } else { false }
-        }?.spec
+    private func transcriptRow(_ demo: MessagesWindowView, _ text: String) -> RowSpec? {
+        demo.model.rows.first { Self.shows($0.spec, text) }?.spec
     }
 
     /// The long message's copy in a pane's open thread view (its spec).
-    private func threadRow(_ demo: MessagesWindowView, _ root: ID) -> RowSpec? {
-        demo.threadSpecs.first { spec in
-            if case let .part(p) = spec.kind, p.ref.messageId == root, TiledBubble.applies(spec) { true } else { false }
-        }
+    private func threadRow(_ demo: MessagesWindowView, _ text: String) -> RowSpec? {
+        demo.threadSpecs.first { Self.shows($0, text) }
     }
 
     /// The height the message's row takes now (its fold as `LongTextFold` holds it).
@@ -95,8 +99,9 @@ import Testing
     }
 
     /// Opens the long message's thread in a pane with a click on its "N Replies" words.
-    private func openThread(_ view: MessagesLabHomeView, frames: () -> Void, root: ID) throws -> MessagesWindowView {
+    private func openThread(_ view: MessagesLabHomeView, frames: () -> Void, text: String) throws -> MessagesWindowView {
         let demo = try #require(view.controller.demo)
+        let root = try messageID(demo, text)
         var spot: CGPoint?
         for case let cell as RowCell in demo.collection.visibleCells {
             guard let spec = cell.spec, case let .replies(_, ref, _) = spec.kind, ref.messageId == root else { continue }
@@ -109,14 +114,14 @@ import Testing
         }
         view.controller.clicked(try #require(spot, "the long message shows no \"N Replies\" to click"))
         for _ in 0..<4 { frames() }
-        try #require(demo.threadOpen && threadRow(demo, root) != nil, "a click on \"2 Replies\" did not open the long message's thread")
+        try #require(demo.threadOpen && threadRow(demo, text) != nil, "a click on \"2 Replies\" did not open the long message's thread")
         return demo
     }
 
     /// A point on the long message's band in a pane's transcript (its tiled cell's band, the transcript band handler's).
-    private func transcriptBand(_ demo: MessagesWindowView, _ root: ID) throws -> CGPoint {
+    private func transcriptBand(_ demo: MessagesWindowView, _ text: String) throws -> CGPoint {
         for case let cell as RowCell in demo.collection.visibleCells {
-            guard let spec = cell.spec, case let .part(p) = spec.kind, p.ref.messageId == root, let t = cell.tiled, t.folded else { continue }
+            guard let spec = cell.spec, Self.shows(spec, text), let t = cell.tiled, t.folded else { continue }
             let r = cell.convert(t.bandRect, to: demo)
             return CGPoint(x: r.midX, y: r.midY)
         }
@@ -129,19 +134,24 @@ import Testing
 
     /// Pane A's transcript band expands the message: pane B's transcript row takes the expanded height too.
     @Test func aTranscriptBandClickExpandsTheMessageInEveryPane() async throws {
-        let (r, root) = try await rig()
+        let (r, text) = try await rig()
         defer { r.stop() }
-        defer { LongTextFold.collapse(root) }
         let b = Pane(r)
         defer { b.stop() }
         await drain { r.frame(); b.frame() }
         let demoA = try #require(r.view.controller.demo), demoB = try #require(b.view.controller.demo)
-        let before = try #require(transcriptRow(demoB, root)).height
+        let idA = try messageID(demoA, text)
+        defer { LongTextFold.collapse(idA) }
+        let before = try #require(transcriptRow(demoB, text)).height
+        // The pane that sent it and the other pane name it by one id (the fold is one per id).
+        let idB = try messageID(demoB, text)
+        print("HomeLongTextFoldPanesTests: the message's id in pane A: \(idA); in pane B: \(idB)")
+        #expect(idA == idB, "the sending pane names the message \(idA), the other pane \(idB)")
         // (A Bool first: `#expect` on the call itself reflects the whole view to print it.)
-        let took = demoA.longTextBandHit(try transcriptBand(demoA, root))
+        let took = demoA.longTextBandHit(try transcriptBand(demoA, text))
         #expect(took, "pane A's band took no click")
         await drain { r.frame(); b.frame() }
-        let a = try #require(transcriptRow(demoA, root)), inB = try #require(transcriptRow(demoB, root))
+        let a = try #require(transcriptRow(demoA, text)), inB = try #require(transcriptRow(demoB, text))
         #expect(a.height > before + 100, "pane A's row did not expand (\(before) to \(a.height))")
         #expect(abs(inB.height - expectedHeight(inB, scale: demoB.renderScale)) < 0.5,
                 "pane B's row kept \(inB.height) pt after pane A expanded the message (expanded: \(expectedHeight(inB, scale: demoB.renderScale)))")
@@ -150,21 +160,22 @@ import Testing
     /// Pane A's transcript band expands the message while pane B has its thread open: B's thread copy takes the
     /// expanded height (its rows are derived again).
     @Test func aTranscriptBandClickExpandsTheThreadCopyInAnotherPane() async throws {
-        let (r, root) = try await rig()
+        let (r, text) = try await rig()
         defer { r.stop() }
-        defer { LongTextFold.collapse(root) }
         let b = Pane(r)
         defer { b.stop() }
         await drain { r.frame(); b.frame() }
-        let demoB = try openThread(b.view, frames: { b.frame() }, root: root)
+        let demoB = try openThread(b.view, frames: { b.frame() }, text: text)
         await drain { r.frame(); b.frame() }
         let demoA = try #require(r.view.controller.demo)
-        let before = try #require(threadRow(demoB, root)).height
+        let idA = try messageID(demoA, text)
+        defer { LongTextFold.collapse(idA) }
+        let before = try #require(threadRow(demoB, text)).height
         // (A Bool first: `#expect` on the call itself reflects the whole view to print it.)
-        let took = demoA.longTextBandHit(try transcriptBand(demoA, root))
+        let took = demoA.longTextBandHit(try transcriptBand(demoA, text))
         #expect(took, "pane A's band took no click")
         await drain { r.frame(); b.frame() }
-        let copy = try #require(threadRow(demoB, root))
+        let copy = try #require(threadRow(demoB, text))
         #expect(copy.height > before + 100 && abs(copy.height - expectedHeight(copy, scale: demoB.renderScale)) < 0.5,
                 "pane B's thread copy kept \(copy.height) pt (it was \(before)) after pane A expanded the message")
     }
@@ -172,15 +183,17 @@ import Testing
     /// Pane A's thread band ("Show all N lines" in its open thread view) expands the message: pane B's transcript row
     /// follows (the other entry point of a fold change).
     @Test func aThreadBandClickExpandsTheMessageInAnotherPane() async throws {
-        let (r, root) = try await rig()
+        let (r, text) = try await rig()
         defer { r.stop() }
-        defer { LongTextFold.collapse(root) }
         let b = Pane(r)
         defer { b.stop() }
-        let demoA = try openThread(r.view, frames: { r.frame() }, root: root)
+        let demoA = try openThread(r.view, frames: { r.frame() }, text: text)
+        let idA = try messageID(demoA, text)
+        defer { LongTextFold.collapse(idA) }
         await drain { r.frame(); b.frame() }
         let demoB = try #require(b.view.controller.demo)
-        let copy = try #require(threadRow(demoA, root))
+        let idB = try messageID(demoB, text)
+        let copy = try #require(threadRow(demoA, text))
         let v = try #require(zip(demoA.threadViews, demoA.threadSpecs).first { $0.1.key == copy.key }?.0)
         guard case let .part(row) = copy.kind else { Issue.record("the thread copy is not a part row"); return }
         let band = try #require(TiledBubble.wholeBand(copy, row: row, body: RowDraw.bodyRect(copy)))
@@ -188,8 +201,8 @@ import Testing
         let took = demoA.threadLongTextBandHit(CGPoint(x: band.rect.midX + v.frame.minX, y: band.rect.midY + v.frame.minY))
         #expect(took, "pane A's thread band took no click")
         await drain { r.frame(); b.frame() }
-        let inB = try #require(transcriptRow(demoB, root))
-        let folded = LongTextFold.isFolded(root, LongTextStore.shared.layout(Self.text(inB), width: inB.width, message: root, markdown: false))
+        let inB = try #require(transcriptRow(demoB, text))
+        let folded = LongTextFold.isFolded(idB, LongTextStore.shared.layout(text, width: inB.width, message: idB, markdown: false))
         #expect(!folded, "pane A's thread band left the message folded")
         #expect(abs(inB.height - expectedHeight(inB, scale: demoB.renderScale)) < 0.5,
                 "pane B's row kept \(inB.height) pt after pane A's thread band expanded the message")
@@ -205,14 +218,15 @@ import Testing
     /// Pane B is scrolled up into the folded message's tail when pane A expands it: the line at the top of pane B
     /// stays there (pane B's viewport keeps its text, as the pane that took the click does).
     @Test func anotherPaneKeepsTheLineAtItsTopWhenTheFoldChanges() async throws {
-        let (r, root) = try await rig()
+        let (r, text) = try await rig()
         defer { r.stop() }
-        defer { LongTextFold.collapse(root) }
         let b = Pane(r, height: 420)
         defer { b.stop() }
         await drain { r.frame(); b.frame() }
         let demoA = try #require(r.view.controller.demo), demoB = try #require(b.view.controller.demo)
-        let row = try #require(transcriptRow(demoB, root))
+        let idA = try messageID(demoA, text)
+        defer { LongTextFold.collapse(idA) }
+        let row = try #require(transcriptRow(demoB, text))
         let i = try #require(demoB.model.index[row.key])
         let lh = Fixture.lineHeight, line = 5
         let folded = CGFloat(LongTextFold.headLines) * lh + LongTextFold.bandHeight + CGFloat(line) * lh // tail line 5
@@ -220,10 +234,10 @@ import Testing
         demoB.userScrolled()
         b.frame()
         try #require(abs(try textYAtTop(demoB, row.key) - folded) < 1, "pane B could not scroll to the folded tail")
-        let took = demoA.longTextBandHit(try transcriptBand(demoA, root))
+        let took = demoA.longTextBandHit(try transcriptBand(demoA, text))
         #expect(took, "pane A's band took no click")
         await drain { r.frame(); b.frame() }
-        let total = LongTextStore.shared.layout(Self.text(row), width: row.width, message: root, markdown: false).totalLines
+        let total = LongTextStore.shared.layout(text, width: row.width, message: try messageID(demoB, text), markdown: false).totalLines
         let expanded = CGFloat(LongTextFold.tailFirst(total) + line) * lh
         let top = try textYAtTop(demoB, row.key)
         print("HomeLongTextFoldPanesTests: pane B's top after pane A's expand: text y \(top), its line at \(expanded)")
@@ -233,30 +247,26 @@ import Testing
     /// Pane B is not shown (a tab behind another) when pane A expands the message: pane B lays out nothing then, and
     /// its row takes the expanded height when it shows.
     @Test func aHiddenPaneFollowsAFoldWhenShown() async throws {
-        let (r, root) = try await rig()
+        let (r, text) = try await rig()
         defer { r.stop() }
-        defer { LongTextFold.collapse(root) }
         let b = Pane(r)
         defer { b.stop() }
         await drain { r.frame(); b.frame() }
         let demoA = try #require(r.view.controller.demo), demoB = try #require(b.view.controller.demo)
-        let before = try #require(transcriptRow(demoB, root)).height
+        let idA = try messageID(demoA, text)
+        defer { LongTextFold.collapse(idA) }
+        let before = try #require(transcriptRow(demoB, text)).height
         b.view.isHidden = true
-        let took = demoA.longTextBandHit(try transcriptBand(demoA, root))
+        let took = demoA.longTextBandHit(try transcriptBand(demoA, text))
         #expect(took, "pane A's band took no click")
         await drain { r.frame() }
-        let whileHidden = try #require(transcriptRow(demoB, root)).height
+        let whileHidden = try #require(transcriptRow(demoB, text)).height
         b.view.isHidden = false
         await drain { r.frame(); b.frame() }
-        let inB = try #require(transcriptRow(demoB, root))
+        let inB = try #require(transcriptRow(demoB, text))
         print("HomeLongTextFoldPanesTests: pane B's row hidden: \(before) to \(whileHidden) pt; shown: \(inB.height) pt")
         #expect(whileHidden == before, "the hidden pane laid its row out (\(before) to \(whileHidden) pt)")
         #expect(abs(inB.height - expectedHeight(inB, scale: demoB.renderScale)) < 0.5, "pane B's row kept \(inB.height) pt when shown")
-    }
-
-    private static func text(_ spec: RowSpec) -> String {
-        guard case let .part(p) = spec.kind, case let .text(t, _) = p.part else { return "" }
-        return t
     }
 
     // MARK: A pane not shown
@@ -268,13 +278,13 @@ import Testing
         let pin = MessagesLabHomeView.reduceMotionOverride
         MessagesLabHomeView.reduceMotionOverride = true // no open flight: a landing is not deferred for it
         defer { MessagesLabHomeView.reduceMotionOverride = pin }
-        let (r, root) = try await rig()
+        let (r, text) = try await rig()
         defer { r.stop() }
-        let demo = try openThread(r.view, frames: { r.frame() }, root: root)
+        let demo = try openThread(r.view, frames: { r.frame() }, text: text)
         await drain { r.frame() }
-        let copy = try #require(threadRow(demo, root))
+        let copy = try #require(threadRow(demo, text))
         guard case let .part(p) = copy.kind, case let .text(t, _) = p.part else { Issue.record("the thread copy is not a text row"); return }
-        let layout = LongTextStore.shared.layout(t, width: copy.width, message: root, markdown: p.markdownFormat)
+        let layout = LongTextStore.shared.layout(t, width: copy.width, message: try messageID(demo, text), markdown: p.markdownFormat)
         r.view.isHidden = true
         let before = demo.threadRowPasses
         for _ in 0..<5 {
