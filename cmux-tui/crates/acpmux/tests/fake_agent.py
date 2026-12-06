@@ -264,6 +264,17 @@ def boot_work():
 boot_work()
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def send(obj):
     send_all([obj])
 
@@ -1477,6 +1488,38 @@ def handle_prompt(rid, params):
                      "content": {"type": "text", "text": "cursor " + json.dumps(res, sort_keys=True)}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
+    # "elicit-question: Q" asks Q through ACP `elicitation/create` the way
+    # Antigravity's `ask_question` does (`q1` select + `q1_other` write-in) and
+    # echoes the client's JSON reply.
+    if text.startswith("elicit-question:"):
+        question_text = text[16:].strip()
+        res = request("elicitation/create", {
+            "sessionId": sid,
+            "mode": "form",
+            "message": "The agent has a question.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "q1": {
+                        "type": "string",
+                        "title": question_text,
+                        "oneOf": [
+                            {"const": "opt_a", "title": "Option A"},
+                            {"const": "opt_b", "title": "Option B"},
+                        ],
+                    },
+                    "q1_other": {
+                        "type": "string",
+                        "title": "Other",
+                        "description": f"Optional free-form answer to: {question_text}",
+                    },
+                },
+            },
+        })
+        update(sid, {"sessionUpdate": "agent_message_chunk",
+                     "content": {"type": "text", "text": "elicit " + json.dumps(res, sort_keys=True)}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     # "gate-ask: PATH" blocks on the FIFO at PATH (as "gate:"), then asks
     # like "ask:"; "drift-ask: MODE" changes its own mode to MODE, then asks.
     # Both let a test change the session between the dispatch and the ask.
@@ -2140,6 +2183,36 @@ def handle_prompt(rid, params):
         update(sid, {"sessionUpdate": "session_info_update", "_meta": {"codex": {"error": {"message": "Error", "willRetry": False, "additionalDetails": "Selected model is at capacity.", "codexErrorInfo": {"serverOverloaded": {}}}}}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
+    # "agy-fail: X" mirrors Antigravity ACP Server (agy_acp_server), which streams fatal
+    # errors as a plain "\n⚠ X\n" agent_message_chunk and still resolves session/prompt
+    # with stopReason "end_turn".
+    if text.startswith("agy-fail-once:"):
+        msg = text[14:].strip()
+        if sid not in failed_once:
+            failed_once.add(sid)
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg}\n"}})
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            return
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "continued"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text.startswith("agy-fail:"):
+        msg = text[9:].strip()
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg}\n"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text.startswith("agy-partial-fail:"):
+        prefix, _, msg = text[17:].partition("|")
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": prefix.strip()}})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg.strip()}\n"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text.startswith("agy-warn-then-ok:"):
+        msg = text[17:].strip()
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg}\n"}})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "recovered"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     # "fail-streamed: X" streams X as the answer, then fails with X.
     if text.startswith("fail-streamed:"):
         msg = text[14:].strip()
@@ -2581,7 +2654,7 @@ def main():
     if gate:
         import select
         while not os.path.exists(gate):
-            if select.select([sys.stdin.fileno()], [], [], 0.02)[0]:
+            if _readable([sys.stdin.fileno()], 0.02):
                 chunk = os.read(sys.stdin.fileno(), 65536)
                 if not chunk:
                     return
@@ -2939,6 +3012,20 @@ def main():
                 for _ in range(int(os.environ.get("FAKE_LOAD_REPLAY_CHUNKS", "1"))):
                     update(params["sessionId"], {"sessionUpdate": "agent_message_chunk",
                                                  "content": {"type": "text", "text": os.environ["FAKE_LOAD_REPLAY_REPLY"]}})
+            # FAKE_LOAD_REPLAY_FILE=<path>: the history also holds one later turn per line of that
+            # file (`prompt<TAB>reply`), read at each load: what another process ran since.
+            later = os.environ.get("FAKE_LOAD_REPLAY_FILE")
+            if later and os.path.exists(later):
+                with open(later) as f:
+                    for line in f.read().splitlines():
+                        asked, _, said = line.partition("\t")
+                        update(params["sessionId"], {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": asked}})
+                        update(params["sessionId"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": said}})
+            # FAKE_LOAD_ANSWER=<json>: the load answers with that result, as an `agy` whose account
+            # had not loaded answers: its start mode, fewer modes and options, no models.
+            if os.environ.get("FAKE_LOAD_ANSWER"):
+                send({"jsonrpc": "2.0", "id": rid, "result": json.loads(os.environ["FAKE_LOAD_ANSWER"])})
+                continue
             # FAKE_LOAD_MODE=<id>: the load restores the chat's own mode, as an adapter that keeps
             # it with the conversation does (with FAKE_FULL_ACCESS=1, a full-access one too).
             load_mode = os.environ.get("FAKE_LOAD_MODE")

@@ -65,7 +65,7 @@ impl ConsentGate for ConfiguredConsentGate {
     async fn admit(&self, from: &str) -> Result<String, ServiceRefusal> {
         let hub =
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
-        hub.mesh_book_machine(from).ok_or_else(|| {
+        hub.mesh_book_machine_fresh(from).await.ok_or_else(|| {
             ServiceRefusal::new(
                 "machine.unlisted",
                 "this machine's hub book does not list the asking machine for its account yet; \

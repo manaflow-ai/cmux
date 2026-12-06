@@ -34,6 +34,9 @@
     {"case": "frontendBrowserTabProfile", "wire": "frontend-browser-tab-profile-v1", "tier": "optional", "doc": [
       "`profile_id` on `update-frontend-browser-tab`: the tab moves to another browser profile in place."
     ]},
+    {"case": "frontendBrowserTabEngine", "wire": "frontend-browser-tab-engine-v1", "tier": "optional", "doc": [
+      "`engine` on `update-frontend-browser-tab`: the tab moves to the other engine in place."
+    ]},
     {"case": "tabDrag", "wire": "tab-drag-v1", "tier": "optional"},
     {"case": "sharedSizing", "wire": "shared-sizing-v1", "tier": "optional", "doc": [
       "`set-size-counts` (protocol 12): a hidden view keeps its lease and stops counting toward",
@@ -442,6 +445,9 @@
     {"case": "agentSessionFork", "wire": "agent-session-fork-v1", "tier": "optional", "doc": [
       "`agent-session-fork`: fork an attached chat through its latest completed turn."
     ]},
+    {"case": "agentSessionForkLive", "wire": "agent-session-fork-live-v1", "tier": "optional", "doc": [
+      "`agent-session-fork` takes `live`: fork an attached chat as it is now, its running turn going on."
+    ]},
     {"case": "agentSessionSide", "wire": "agent-session-side-v1", "tier": "optional", "doc": [
       "`agent-session-side`: New side chat and `/side [prompt]` of an attached chat, run on that",
       "machine in the chat's folder (cmux-tui agent_session_side.rs)."
@@ -813,6 +819,18 @@
     {"case": "workspaceOpenURL", "wire": "workspace-open-url-v1", "tier": "optional", "doc": [
       "`workspace.open_url` with a workspace selector: a hover card port row opens its port in that",
       "workspace (WorkspaceOpenURLClient); a daemon without it gets the usual refusal."
+    ]},
+    {"case": "splitSizingPolicy", "wire": "split-sizing-policy-v1", "tier": "optional", "doc": [
+      "`sizing` (`even` | `halve`) on split creation commands: the daemon equalizes same-axis split",
+      "chains atomically inside the split commit so no follow-up resize RPC can race."
+    ]},
+    {"case": "closeSizingPolicy", "wire": "close-sizing-policy-v1", "tier": "optional", "doc": [
+      "`close_sizing: {even, fit_columns}` on close commands: the daemon applies post-close",
+      "equalization atomically inside the close commit after pre-close history capture."
+    ]},
+    {"case": "layoutRevisionFence", "wire": "layout-revision-fence-v1", "tier": "optional", "doc": [
+      "Screens report monotonic `layout_revision`, and layout size writes accept",
+      "`expected_layout_revision`, rejecting stale writes with `stale-layout-revision`."
     ]}
   ]
 }

@@ -23,14 +23,20 @@ on:
   # feat-cmux-next is this workflow's newest push run, and with only this file as a push path a fix to the shell
   # never ran here, so a fixed red stood. 2026-11-29: #68100 fixed run 46275212249's UiShellShootKit.swift error
   # at 17:50Z, and the base red (NOW base-red-cause workflow:ui shells build) stayed on that 14:52Z run, since the
-  # lane-gh broker does not dispatch this workflow. Packages/macOS/CmuxNext/Sources is left to the PR router: a
-  # fleet Mac build on every CmuxNext push is load the shell's own paths do not need.
+  # lane-gh broker does not dispatch this workflow. The CmuxNext sources the hosts link are push paths too:
+  # 2026-11-30 #69330 broke CloudSetup.swift (runs 46364733501, 46368405430), #69396 fixed it at 10:53Z, and with
+  # Sources left to the PR router no push run followed, so the base red stood 13 h past its fix. A burst of CmuxNext
+  # merges still costs one fleet build of the newest tip: GitHub keeps one pending run a group and replaces it with each
+  # newer push. A running push run is never cancelled (concurrency below): CmuxNext merges land faster than the 10-25 min
+  # fleet build, and cancelling the running one left the base with no verdict at all (2026-12-04 21:00Z to 12-05 11:00Z,
+  # 29 of 31 push runs cancelled), so its 07:15Z compile red stood past its fix (#74962).
   push:
     branches: [feat-cmux-next]
     paths:
       - .github/workflows/cmux-next-ui-shells.yml
       - Prototypes/UiLayerHost/**
       - scripts/ci/ui-shell-shoot.sh
+      - Packages/macOS/CmuxNext/Sources/**
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - .github/actions/fleet-client/action.yml
 
@@ -38,7 +44,7 @@ permissions: {}
 
 concurrency:
   group: cmux-next-ui-shells-${{ github.event.pull_request.number || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -47,7 +53,7 @@ env:
 jobs:
   scenes:
     name: ui shells scenes match the tables
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
     timeout-minutes: 10

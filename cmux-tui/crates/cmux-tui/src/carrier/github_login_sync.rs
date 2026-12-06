@@ -413,6 +413,31 @@ fn observe(pinned: Option<&str>) -> (Local, Option<Vec<String>>) {
 pub(super) fn observe_with_token(
     pinned: Option<&str>,
 ) -> (Local, Option<Vec<String>>, Option<zeroize::Zeroizing<String>>) {
+    with_git_login(pinned, observe_gh(pinned), super::git_login::login_here)
+}
+
+/// gh's word, or, when this Mac has no gh login (no gh, or gh signed out) and
+/// no account is pinned, the GitHub token git itself keeps for github.com once
+/// GitHub accepted it (`git_login`, cmux#73991). A git token GitHub refuses, or
+/// none, leaves gh's word as it was: only a login that works replaces it.
+pub(super) fn with_git_login(
+    pinned: Option<&str>,
+    gh: (Local, Option<Vec<String>>, Option<zeroize::Zeroizing<String>>),
+    git: impl FnOnce() -> Option<(Local, zeroize::Zeroizing<String>)>,
+) -> (Local, Option<Vec<String>>, Option<zeroize::Zeroizing<String>>) {
+    if pinned.is_some() || !matches!(gh.0, Local::NoGh | Local::SignedOut) {
+        return gh;
+    }
+    match git() {
+        Some((local @ Local::Valid { .. }, token)) => (local, gh.1, Some(token)),
+        _ => gh,
+    }
+}
+
+/// gh alone: [`observe_with_token`] before git's login was a source.
+fn observe_gh(
+    pinned: Option<&str>,
+) -> (Local, Option<Vec<String>>, Option<zeroize::Zeroizing<String>>) {
     use super::secrets::{GhFailed, gh_output, gh_output_as};
     let accounts =
         match gh_output(&["auth", "status", "--hostname", "github.com", "--json", "hosts"]) {

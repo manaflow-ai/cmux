@@ -1,5 +1,5 @@
 // A `repo#N` reference that a reply hard-wraps at its `#` (Leo 2026-10-31, on "the sent-message
-// cards (cmux#\n29613) and the bottom-gap fix": "WTF HAPPENED WITH THIS" / "F***ING TEXT????").
+// cards (cmux#\n29613) and the bottom-gap fix": "What happened with this" / "TEXT????").
 // The next line's "29613)" read as an ordered list's number; the reply now stays one paragraph that
 // names cmux#29613 whole. The Chromium layout check is markdown-reference-wrap-browser.test.tsx.
 import { describe, expect, test } from "bun:test";

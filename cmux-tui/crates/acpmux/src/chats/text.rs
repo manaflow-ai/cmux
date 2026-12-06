@@ -93,6 +93,12 @@ impl Stamp {
     }
 }
 
+/// A transcript file's size and modified time (None: not there), what tells that it changed.
+fn source_stamp(path: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
 /// One message: where it starts in its chat's text, its turn (among every turn the chat's reader
 /// numbered, [`Doc::first_turn`] the transcript's first), and whether it is the answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -587,6 +593,11 @@ pub struct ChatText {
     inner: Mutex<Inner>,
     /// The followed transcripts by chat key (`follow.rs`): only the text thread reads them.
     follows: Mutex<HashMap<String, Follow>>,
+    /// Chats whose transcript could not be read, by chat key: the stamp and the file's size and
+    /// modified time at that read. While all three are unchanged the chat is not read again, so a
+    /// pass after an unrelated index change does not re-read (a store's whole database, say) only
+    /// to fail again. Only the text thread uses it.
+    unreadable: Mutex<HashMap<String, (Stamp, Option<(u64, std::time::SystemTime)>)>>,
     /// The generation of the text: a window recomputes when it moves.
     changed: tokio::sync::watch::Sender<u64>,
     path: PathBuf,
@@ -680,6 +691,7 @@ impl ChatText {
         Self {
             inner: Mutex::default(),
             follows: Mutex::default(),
+            unreadable: Mutex::default(),
             changed: tokio::sync::watch::channel(0).0,
             path,
             legacy: None,
@@ -868,6 +880,10 @@ impl ChatText {
             let bytes = match held {
                 Some(bytes) => bytes,
                 None => {
+                    let source = source_stamp(&chat.entry.source_path);
+                    if lock(&self.unreadable).get(&key) == Some(&(stamp, source)) {
+                        continue;
+                    }
                     let family = follow::family(chat.entry.harness).filter(|_| following);
                     let Some(edit) = (match family {
                         Some(family) => self.follow_one(&key, family, &chat.entry, has_doc),
@@ -875,8 +891,10 @@ impl ChatText {
                             read(&chat.entry).map(|turns| follow::Read::Whole { first: 0, turns })
                         }
                     }) else {
+                        lock(&self.unreadable).insert(key, (stamp, source));
                         continue;
                     };
+                    lock(&self.unreadable).remove(&key);
                     let mut inner = lock(&self.inner);
                     let (bytes, changed) = match edit {
                         follow::Read::Whole { first, turns } => {
@@ -931,6 +949,16 @@ impl ChatText {
             kept.insert(key);
         }
         lock(&self.follows).retain(|key, _| kept.contains(key));
+        {
+            // Only chats still listed keep a note; a pass that stopped at the bound has not
+            // looked past it, so its notes stay.
+            let mut unreadable = lock(&self.unreadable);
+            if !unreadable.is_empty() {
+                let listed: HashSet<String> =
+                    chats.iter().map(|chat| key_text(&chat.entry.key())).collect();
+                unreadable.retain(|key, _| listed.contains(key));
+            }
+        }
         let mut inner = lock(&self.inner);
         // A chat let go of is either gone from the chat index (deleted, its root removed, chats
         // off) or still listed but past the bound, older than every chat held.

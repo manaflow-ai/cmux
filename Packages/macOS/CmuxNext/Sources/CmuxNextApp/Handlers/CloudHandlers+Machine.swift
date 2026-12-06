@@ -88,7 +88,7 @@ extension CloudHandlers {
             runTracked("exec on Cloud machine", context) {
                 let anchor = try await terminalAnchor(on: session, context)
                 guard let connection = session.daemon.connection else { throw ActionFailure(message: CloudStrings.notConnected) }
-                let created = try await connection.newTab(in: anchor.pane.handle, options: SpawnOptions(workspace: anchor.key))
+                let created = try await connection.newTab(in: anchor.pane.handle, options: SpawnOptions(size: context.services.paneController(for: anchor.pane)?.newTerminalSize ?? servicesSinglePaneTerminalSize(context.services), workspace: anchor.key))
                 try await connection.send(created.surface, text: command + "\n")
                 if invocation.allowsViewChange { reveal(created.surface, in: anchor.pane, workspaceID: anchor.id, context) }
             }
@@ -422,7 +422,7 @@ extension CloudHandlers {
     @MainActor static func newTerminalTab(on session: CloudMachineSession, at anchor: (id: String, key: WorkspaceKey, pane: PaneModel),
                                           _ invocation: ActionInvocation, _ context: AppActionContext) async throws -> [String: ActionResultValue] {
         guard let connection = session.daemon.connection else { throw ActionFailure(message: CloudStrings.notConnected) }
-        let created = try await connection.newTab(in: anchor.pane.handle, options: SpawnOptions(workspace: anchor.key))
+        let created = try await connection.newTab(in: anchor.pane.handle, options: SpawnOptions(size: context.services.paneController(for: anchor.pane)?.newTerminalSize ?? servicesSinglePaneTerminalSize(context.services), workspace: anchor.key))
         if invocation.allowsViewChange { reveal(created.surface, in: anchor.pane, workspaceID: anchor.id, context) }
         return ["machine_id": .string(session.machineID), "workspace_id": .string(anchor.id)]
             .merging(terminalFields(created.surface, terminal: created.terminalID)) { _, tab in tab }
@@ -499,7 +499,7 @@ extension CloudHandlers {
                 answer["status"] = .string("unchanged")
                 return answer
             }
-            let values = try await KeychainSecrets().values(items)
+            let values = try await CloudChatEnv.withChatValues(KeychainSecrets().values(items), machine: machineID, root: cloud.paths.root) // and chats' variables (CloudChatEnv)
             // Sealed on this Mac to the machine's daemon key and opened only there (`cmux carrier secrets`):
             // no value crosses the platform, a file API, a terminal or a log.
             let delivered = try await cloud.machineAPI.deliverSealedSecrets(machineID, values: values)

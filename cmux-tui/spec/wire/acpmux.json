@@ -284,6 +284,7 @@
     "method:_acpmux/perf",
     "method:_acpmux/person_enroll",
     "method:_acpmux/place",
+    "method:_acpmux/place_cancel",
     "method:_acpmux/place_chat",
     "method:_acpmux/place_get",
     "method:_acpmux/place_set",
@@ -402,6 +403,7 @@
     "notify:_acpmux/chats_lagged",
     "notify:_acpmux/chats_window_changed",
     "notify:_acpmux/machine_join_progress",
+    "notify:_acpmux/rewound",
     "notify:catalog.changed",
     "param:_acpmux/account/remove#account",
     "param:_acpmux/account/sign_in#account",
@@ -607,6 +609,8 @@
     "param:_acpmux/permission_respond#optionId",
     "param:_acpmux/permission_respond#permissionId",
     "param:_acpmux/permission_respond#sessionId",
+    "param:_acpmux/prewarm#claudeMachineLogin",
+    "param:_acpmux/prewarm#claudeTeamRoute",
     "param:_acpmux/prewarm#credentials",
     "param:_acpmux/prewarm#cwd",
     "param:_acpmux/prewarm#harness",
@@ -631,8 +635,6 @@
     "param:_acpmux/process/tail#maxBytes",
     "param:_acpmux/process/tail#processId",
     "param:_acpmux/process/tail#sessionId",
-    "param:_acpmux/prompt_coach#coachId",
-    "param:_acpmux/prompt_coach#sessionId",
     "param:_acpmux/prompts_delete#name",
     "param:_acpmux/prompts_save#name",
     "param:_acpmux/prompts_save#text",
@@ -1126,6 +1128,9 @@
       "method:_acpmux/machine_enroll",
       "method:_acpmux/machine_leave_if_auto"
     ],
+    "machine-join-live-v1": [
+      "method:_acpmux/machine_join_apply"
+    ],
     "machine-join-ssh-v1": [
       "method:_acpmux/machine_candidates",
       "method:_acpmux/machine_join_ssh"
@@ -1193,9 +1198,6 @@
       "method:_acpmux/process/list",
       "method:_acpmux/process/tail",
       "notify:_acpmux/process_update"
-    ],
-    "prompt-coach-v1": [
-      "method:_acpmux/prompt_coach"
     ],
     "prompt-library-v1": [
       "method:_acpmux/prompts_delete",

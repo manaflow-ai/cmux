@@ -1,5 +1,9 @@
 // AcpmuxPane's composer tree (RFD 0046 step 2.2): bottom-stack notices, hat and composer, or a subagent pane's
 // composer. A plain render function called inline, so no component boundary; hooks stay in AcpmuxPane, no state here.
+import { cloudInference } from "../cloudV2Inference";
+import { IncludedZdrHint } from "../IncludedZdrHint";
+import { includedZdrHint } from "../includedZdrHintModel";
+import { CloudLimitActions } from "../CloudLimitActions";
 import type React from "react";
 import type { HarnessCatalog } from "../catalog";
 import type { useTrustHeldPrompts } from "../trustHeld";
@@ -21,6 +25,7 @@ import { heldPick } from "../newtab/draftFolder";
 import { startThenSend } from "./firstSend";
 import { cloudSendAgent } from "../cloudModePick";
 import { rememberStartedProject, rememberCloudPick } from "../newtab/startedProject";
+import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import { writePersistedDraft } from "../composerDraft";
 import { Composer, type ComposerHandle, type ComposerRelay, type ComposerWake } from "../Composer";
 import type { BrowseRequest } from "../browseProject";
@@ -38,17 +43,21 @@ import { SIDE_COMMAND } from "../composer/sendMenuModel";
 import { DictationNotice } from "../DictationNotice";
 import { DATE, THINKING, WORKING } from "../conversation/turns";
 import { switchForks } from "../conversation/messageMenu";
-import { cloudAgentPick, cloudStartPick, rememberedCloudAgentPick } from "../cloudAgentPick";
+import { cloudAgentPick, cloudStartPick } from "../cloudAgentPick";
+import type { CloudLastPick } from "../cloudLastPick";
+import type { NewChatModeBucket } from "../newChatMode";
 import { ImageViewerContext } from "../conversation/imageViewerContext";
 import { HarnessStatusCard } from "../HarnessStatusCard";
 import { cloudStartFolder, cloudPickExtras } from "../cloudRun";
 import { cloneRepository } from "../startFolderModel";
+import { settingsLink } from "../links";
+import type { CloudV2TurnRefusal } from "../cloudV2StartRefused";
 import { repickCloudChat, type RepickMachine } from "../cloudRepick";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { HarnessHealthNotice } from "../HarnessHealthNotice";
 import { Notice } from "../NoticeSlot";
 import { AutoResumeNotice } from "../AutoResumeNotice";
-import { MoveDock, AutoSizeDock } from "../place/PlaceMounts";
+import { AutoSizeDock } from "../place/PlaceMounts";
 import { liveAutoResume, type TurnPhase } from "../turnPhase";
 import { RulesNotice } from "../RulesNotice";
 import { composerShell, shellContextAttachments, type ShellRuns } from "../shell/shellRuns";
@@ -149,6 +158,8 @@ export type PaneComposerDeps = {
   snapshot: AcpmuxSnapshot;
   dictation: Dictation;
   cloudHintShown: boolean;
+  /// The zero data retention hint (includedZdrHintModel.ts): its multiplier while it shows, else undefined.
+  includedZdrTimes: number | undefined;
   showNewTab: boolean;
   composerModeRows: {
     onMode: (mode: RunMode) => void;
@@ -234,6 +245,8 @@ export type PaneComposerDeps = {
   startInWorktree: (cwd: string, github?: { repo: string; candidates: string[] }) => void;
   setWorktreeError: React.Dispatch<React.SetStateAction<WorktreeError | undefined>>;
   btwFailure: { sessionId: string; reason: string } | undefined;
+  cloudV2TurnNotice: CloudV2TurnRefusal | undefined;
+  dismissCloudV2TurnNotice: () => void;
   setBtwFailure: React.Dispatch<React.SetStateAction<{ sessionId: string; reason: string } | undefined>>;
   sandboxUncheckedNotice: boolean;
   sandboxUnchecked: React.JSX.Element;
@@ -258,6 +271,8 @@ export type PaneComposerDeps = {
   hatQuestionActions: HatQuestionActions;
   trayPlacement: SubagentTrayPlacement;
   trayTucked: boolean;
+  /// Tucked in a chat that can have a hat: its band is kept with nothing running (App.tsx `hatBandKept`).
+  hatBandKept: boolean;
   trayNode: React.JSX.Element | null;
   trayList: TrayItem[];
   waitingAgents: Set<string>;
@@ -272,6 +287,8 @@ export type PaneComposerDeps = {
   setStatusCardOpen: React.Dispatch<React.SetStateAction<boolean>>;
   openImage: (src: string, alt: string, path?: string) => void;
   cloudStarting: boolean;
+  cloudLast: CloudLastPick | undefined;
+  modeFor: (bucket: NewChatModeBucket, harness: string | undefined) => string | undefined;
   /// Return during a Cloud start queues the message for the started chat; false: it waits.
   onCloudStartQueue?: (text: string) => boolean;
   composerDrawn: AcpmuxSnapshot;
@@ -291,7 +308,7 @@ export type PaneComposerDeps = {
   onNewChatDraft: (text: string) => Promise<unknown>;
   onCloudTyping: (text: string, sessionId?: string) => void;
   onCloudMachinePicked: (machine: CloudMachine | undefined) => void;
-  wakeOnTyping: () => void;
+  wakeOnTyping: (text: string) => void;
   handleCmuxCommand: (
     command: CmuxCommand,
     typedArgs?: string,
@@ -444,6 +461,7 @@ export function drawPaneComposer({
   snapshot,
   dictation,
   cloudHintShown,
+  includedZdrTimes,
   showNewTab,
   composerModeRows,
   autoArrival,
@@ -502,6 +520,8 @@ export function drawPaneComposer({
   startInWorktree,
   setWorktreeError,
   btwFailure,
+  cloudV2TurnNotice,
+  dismissCloudV2TurnNotice,
   setBtwFailure,
   sandboxUncheckedNotice,
   sandboxUnchecked,
@@ -523,6 +543,7 @@ export function drawPaneComposer({
   hatQuestionActions,
   trayPlacement,
   trayTucked,
+  hatBandKept,
   trayNode,
   trayList,
   waitingAgents,
@@ -579,6 +600,8 @@ export function drawPaneComposer({
   authBlock,
   cloudFolderOnce,
   cloudRetryFolder,
+  cloudLast,
+  modeFor,
   sendToCloud,
   shellRuns,
   sandbox,
@@ -727,6 +750,15 @@ export function drawPaneComposer({
             <Notice id="cloud-hint" tier="hint" when={cloudHintShown && !showNewTab}>
               <CloudChatHint onUse={() => composerModeRows.onMode("cloud")} onClose={cloudHint.close} />
             </Notice>
+            {/* A Cloud chat on the plan's included model, in zero data retention: shared-data mode gives more
+              included usage, and See how opens the sheet that explains it. Closed for good by its X. */}
+            <Notice id="included-zdr-hint" tier="hint" when={includedZdrTimes !== undefined}>
+              <IncludedZdrHint
+                times={includedZdrTimes ?? 0}
+                onSeeHow={() => void cloudInference.askConsent()}
+                onClose={includedZdrHint.close}
+              />
+            </Notice>
             <Notice id="machine-harness" tier="error" when={machineCheck.notice && machinePeer !== undefined}>
               <p className="acpmux-composer-remote-note" role="alert">
                 {t("composer.peerHarnessMissing", {
@@ -844,7 +876,10 @@ export function drawPaneComposer({
                       const client = directClient.current;
                       if (!client) throw new Error(t("error.nativeUnavailable"));
                       const sessionId = await client.resume(adopt);
-                      if (sessionId) await callNative("chat.persistSession", { sessionId });
+                      if (sessionId) {
+                        markDocumentBecameChat();
+                        await callNative("chat.persistSession", { sessionId });
+                      }
                     },
                   ).then(
                     (result) => {
@@ -876,14 +911,8 @@ export function drawPaneComposer({
             {!showNewTab && <AutoResumeNotice state={liveAutoResume(liveTurnPhase, snapshot.autoResume)} />}
             {!showNewTab && !quick && (
               <>
-                <MoveDock
-                  session={snapshot.sessionId}
-                  say={notices.transient}
-                  claims={held("move.claims", () => ({
-                    queued: snapshot.queue.length,
-                    hasDraft: (composerHandle.current?.draftText() ?? "").trim() !== "",
-                  }))}
-                />
+                {/* No move card over the composer: a move's state shows in Session Info only (SessionInfoCloud).
+                    Leo, 2026-12-04: "let's have only the context menu selection thing and put it in session info only". */}
                 <AutoSizeDock say={notices.transient} />
               </>
             )}
@@ -923,6 +952,47 @@ export function drawPaneComposer({
                 onRetry={() => worktreeError && startInWorktree(worktreeError.cwd, worktreeError.github)}
                 onDismiss={() => setWorktreeError(undefined)}
               />
+            </Notice>
+            {/* A Cloud v2 chat's later turn refused by a rule: Cloud's words, with Set up Cloud when a model login
+              is what it needs (Settings > Cloud) and Dismiss. */}
+            <Notice id="cloud-v2-turn-refused" tier="error" when={cloudV2TurnNotice}>
+              <output className="acpmux-switch-notice acpmux-folder-choice" data-cloud-v2-refusal="">
+                <span role="alert">{cloudV2TurnNotice?.message}</span>{" "}
+                {cloudV2TurnNotice?.setUp && (
+                  <a className="acpmux-folder-choice-button" data-action="set-up-cloud" href={settingsLink("cloud")}>
+                    {t("cloudSetup.title")}
+                  </a>
+                )}{" "}
+                {cloudV2TurnNotice?.consent && (
+                  <button
+                    type="button"
+                    className="acpmux-folder-choice-button"
+                    data-action="review-consent"
+                    // Agreed: the line goes; the person sends the message again.
+                    onClick={() => void cloudInference.askConsent({ onAgreed: dismissCloudV2TurnNotice })}
+                  >
+                    {t("cloudIncluded.review")}
+                  </button>
+                )}{" "}
+                {/* A plan limit: the share used, then Upgrade, Buy credits, the data-tier switch, own login (the
+                  start card's own row), with its Not now as the dismiss. */}
+                {cloudV2TurnNotice?.limit ? (
+                  <CloudLimitActions
+                    limit={cloudV2TurnNotice.limit}
+                    runHereLabel=""
+                    onDismiss={dismissCloudV2TurnNotice}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="acpmux-folder-choice-button"
+                    data-action="dismiss"
+                    onClick={dismissCloudV2TurnNotice}
+                  >
+                    {t("sideQuestion.dismiss")}
+                  </button>
+                )}
+              </output>
             </Notice>
             <Notice id="btw-failure" tier="error" when={btwFailure}>
               <output className="acpmux-switch-notice acpmux-folder-choice">
@@ -998,6 +1068,9 @@ export function drawPaneComposer({
               side={hatHandle}
               quiet={hatPillQuiet(hatPillArm) && (hatHandle !== trayHandle || hatPillInMiddle(hatPillArm))}
             />
+          ) : trayTucked && hatBandKept ? (
+            // Nothing runs: the band stays, with no pill, so the pill's return moves nothing.
+            <div className="acpmux-tray-pull" data-empty="" aria-hidden="true" />
           ) : (
             trayNode
           ))}
@@ -1028,13 +1101,14 @@ export function drawPaneComposer({
             // folder and environment strip.
             chatKnown={paneKnowsNewChat({ handshaken, newSession }, composerSnapshot)}
             stackAbove={
-              (trayPlacement === "tray" && trayNode !== null) ||
+              (trayPlacement === "tray" && (trayNode !== null || (trayTucked && hatBandKept))) ||
               goalNode !== null ||
               approvedPlanNode !== null ||
               customizeBarNode !== null ||
               statusCardOpen ||
               hatShows(hatQuestionList)
             }
+            hasRunningSubagents={trayList.some((item) => item.kind === "agent")}
             chips={ComposerChips}
             // The quiet row's Reconnect asks acpmux to reconnect the chat's peer.
             onReconnectMachine={(link) => reconnectPeer(link.machine)}
@@ -1069,6 +1143,7 @@ export function drawPaneComposer({
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
                 sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
+                takesBack: snapshot.summary?.held === true,
               };
               return client && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
             }}
@@ -1099,6 +1174,7 @@ export function drawPaneComposer({
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
                 sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
+                takesBack: snapshot.summary?.held === true,
               };
               return client && plainPath && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
             }}
@@ -1130,6 +1206,10 @@ export function drawPaneComposer({
                 !trustHolds &&
                 !trustHeld.pending() &&
                 !heldFork(snapshot.sessionId);
+              // The chat shown is one an adopt drew before its agent started (direct.ts `adoptStarting`): the
+              // host does not count it as this pane's yet and acpmux still sets it up, so a prompt for it
+              // waits in the pane's queue (`sendInTurn`) until the start is over. Undefined for any other chat.
+              const starting = directClient.current?.adoptStarting(snapshot.sessionId);
               /// Puts the prompt in the pane's queue (startingSends.ts): its row shows now, as sent when idle, and it
               /// goes once acpmux takes prompts and all earlier ones were taken, so none overtakes another (Leo,
               /// 2026-11-17: a message sent while another is queued must not go before it).
@@ -1141,18 +1221,25 @@ export function drawPaneComposer({
                 startingSends.add(
                   text,
                   shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
-                  async (words, attachments, held) => {
+                  async (words, attachments, held, steered, id) => {
                     await before;
+                    // A start that failed rejects here: acpmux removed the chat, so the prompt returns to the
+                    // composer with those behind it, never kept for a chat that is gone.
+                    await starting;
                     await untilAcpmuxTakesSends();
                     return sendWhenTaken(steer === true, sentIn)(
                       words,
                       shellContextAttachments(attachments, (id) => shellRuns.get(id)),
                       held,
+                      steered,
+                      id,
                     );
                   },
                   gesture,
                   gesture?.promptId,
-                  { asSent: !snapshot.isWorking },
+                  // A steer behind a send acpmux has not taken yet is its sent row from the send, never a
+                  // queued row that steers later (Leo, 2026-11-30).
+                  { asSent: !snapshot.isWorking, steer: steer === true },
                 );
                 return true;
               };
@@ -1161,8 +1248,10 @@ export function drawPaneComposer({
               if (waitsInPane && holdsForComputerUseSetup(text, false, computerUsePlace, false)) return false;
               // Link down: a send with nothing ahead (no new-chat prompts, no untaken direct send) is kept on disk
               // and goes in order when the link returns (offlineSends.ts); others wait in the pane's queue (`sendInTurn`).
+              // A chat whose agent still starts (`starting`) keeps none on disk: a failed start removes the chat,
+              // and a prompt kept for it would never go or come back.
               if (waitsInPane && !window.cmuxAcpmuxActions?.["chat.send"]) {
-                if (snapshot.sessionId && !startingSends.busy && paneSends.direct === 0) {
+                if (snapshot.sessionId && !startingSends.busy && paneSends.direct === 0 && !starting) {
                   offlineSends.add(
                     snapshot.sessionId,
                     text,
@@ -1193,14 +1282,17 @@ export function drawPaneComposer({
                 // Cloud's own pick, never this Mac's chat or last pick, so the start runs what the chip says. Before,
                 // the agent came from this Mac's side, so a chip showing Cloud's Codex could start the Mac's Claude.
                 const localHarness = composerSnapshot.summary?.harness || healthHarness;
-                const cloudPick = cloudStartPick({
-                  ...(localHarness ? { harness: localHarness } : {}),
-                  ...(composerSnapshot.summary?.model ? { model: composerSnapshot.summary.model } : {}),
-                  ...(() => {
-                    const family = composerSnapshot.catalog.find((entry) => entry.id === localHarness)?.family;
-                    return family ? { family } : {};
-                  })(),
-                });
+                const cloudPick = cloudStartPick(
+                  {
+                    ...(localHarness ? { harness: localHarness } : {}),
+                    ...(composerSnapshot.summary?.model ? { model: composerSnapshot.summary.model } : {}),
+                    ...(() => {
+                      const family = composerSnapshot.catalog.find((entry) => entry.id === localHarness)?.family;
+                      return family ? { family } : {};
+                    })(),
+                  },
+                  cloudLast ?? null,
+                );
                 const started = sendToCloud(
                   text,
                   shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
@@ -1214,7 +1306,8 @@ export function drawPaneComposer({
                       cloudPick.harness,
                       cloudPick.model,
                       // A Cloud pick was made (here or remembered): the start is the Cloud picker's.
-                      (cloudAgentPick() ?? rememberedCloudAgentPick()) !== undefined,
+                      (cloudAgentPick() ?? cloudLast) !== undefined,
+                      modeFor("cloud", cloudPick.harness) ?? null,
                     ),
                     // The picked level (or the model's default the chip names) and the chat's account
                     // (cmux-tui/docs/model-connections.md); never this Mac's chat level.
@@ -1274,7 +1367,8 @@ export function drawPaneComposer({
                 !trustHeld.pending()
                   ? snapshot.sessionId
                   : undefined;
-              const offlineChat = ownOpenChat && !startingSends.busy ? ownOpenChat : undefined;
+              // Never for a chat whose agent still starts (`starting`): its prompt waits in the pane's queue.
+              const offlineChat = ownOpenChat && !startingSends.busy && !starting ? ownOpenChat : undefined;
               if (offlineChat && (connecting || offlineSends.pending(offlineChat))) {
                 offlineSends.add(
                   offlineChat,
@@ -1326,7 +1420,7 @@ export function drawPaneComposer({
               // A held pick of another harness's model (forkHold.ts; Leo 2026-11-06: "it should only
               // need to necessarily fork when you enter a message on that new model"; Leo 2026-11-11:
               // "it should just be able to seamlesly within the same pane do stuff and stop asking so
-              // much bullshit"): this message forks the chat onto that harness and model in this pane and goes to
+              // much nonsense"): this message forks the chat onto that harness and model in this pane and goes to
               // the fork with attachments (`chat.switchModel`). If the fork or send fails, the composer keeps the
               // message and the pick.
               if (snapshot.sessionId && surfaceRef.current !== "quick") {
@@ -1382,9 +1476,10 @@ export function drawPaneComposer({
                 !projectDraft &&
                 !snapshot.summary?.watching
               ) {
-                // Earlier prompts still wait, one is on its way to acpmux, or the page is not connected:
-                // this one goes after them (`sendInTurn`).
-                if (startingSends.busy || paneSends.direct > 0 || waitsToConnect) return sendInTurn();
+                // Earlier prompts still wait, one is on its way to acpmux, the page is not connected, or the
+                // chat's agent still starts (`starting`): this one goes after them (`sendInTurn`).
+                if (startingSends.busy || paneSends.direct > 0 || waitsToConnect || starting !== undefined)
+                  return sendInTurn();
                 const holder = composerHandle.current;
                 const sentOn = directClient.current;
                 // Until acpmux takes it (or refuses it), a prompt sent after it waits behind it.
@@ -1544,7 +1639,7 @@ export function drawPaneComposer({
                 throw error;
               });
               if (queues) {
-                startingSends.add(text, attachments, () => held, undefined, promptId);
+                startingSends.add(text, attachments, () => held, undefined, promptId, { sent: true });
                 return true;
               }
               held.catch(() => {
@@ -1606,9 +1701,19 @@ export function drawPaneComposer({
                 trustHeld.edit(promptId, edit);
                 return Promise.resolve(edit.op === "update");
               }
-              return startingSends.owns(promptId)
-                ? Promise.resolve(edit.op === "update" && startingSends.edit(promptId, edit.text))
-                : editQueued(promptId, edit);
+              // A row still waiting in the pane (startingSends.ts): Steer and Send now make it a steer in one
+              // step, its row the transcript's sent row from the press (Leo, 2026-11-30: "there are these weird
+              // two step processes like it sends a queued message then steers afterwards instead of just
+              // sending the steered thing from the satart"). Before, the pane answered false and the row
+              // waited as a queued prompt, then went as a steer once the prompts before it were taken.
+              if (startingSends.owns(promptId)) {
+                if (edit.op === "update") return Promise.resolve(startingSends.edit(promptId, edit.text));
+                // One whose send already went is acpmux's to steer, under the same prompt id.
+                if (edit.op === "send_now" || edit.op === "steer")
+                  return startingSends.steer(promptId) ? Promise.resolve(true) : editQueued(promptId, edit);
+                return Promise.resolve(false);
+              }
+              return editQueued(promptId, edit);
             }}
             // A prompt that started during its edit returns to the prompt, keeping the edit. A row still
             // waiting for a new chat gives its edit back only once it went: a refusal returned the prompt
@@ -1709,6 +1814,7 @@ export function drawPaneComposer({
                   offloadReasons,
                   moveTargets,
                   onMoveTo: (id: string) => moveChatToMachine(id, snapshot.sessionId),
+                  onMachineNotice: notices.transient,
                 })}
             // The list opened: machine status and the chat's moves are read again.
             onRefreshMachines={() => {

@@ -173,7 +173,7 @@ await requireBrowserLane("composer-turn-cycle.test.ts", async () => {
       const before = await boxes(page);
       await page.click("[contenteditable='true']");
       await page.keyboard.type("x");
-      // One send control (Leo 2026-10-31: "THE F***ING TWO SEND BUTTONS"): the first letter turns
+      // One send control (Leo 2026-10-31: "The two send buttons"): the first letter turns
       // Stop into Send in the same slot, so no control and not the prompt's column moves.
       await page.locator(".acpmux-composer-box .acpmux-send:not(.acpmux-cancel)").waitFor();
       const after = await boxes(page);

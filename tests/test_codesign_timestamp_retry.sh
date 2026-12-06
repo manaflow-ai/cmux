@@ -65,4 +65,75 @@ for f in scripts/sign-cmux-bundle.sh scripts/sign-cmux-bundle-helpers.sh scripts
   fi
 done
 
+# 6. Every Developer ID signature that asks for a secure timestamp, in a *.sh or *.yml file under scripts/ or
+#    .github/workflows/, goes through the wrapper (the iOS upload scripts under cmux-next-ios/ and ios/, and Python, are
+#    not read here). A list of scripts (5.) missed the DMG's signature in scripts/ci/notarize-nightly-dmg.sh: nightly-next
+#    run 46975378741 (2026-12-02) lost it to one failed timestamp after its app had been signed on the second try.
+# timestamp_outside_wrapper TREE: each line of TREE's scripts and workflows that asks for a timestamp outside the wrapper.
+# Two forms. On the command line, --timestamp is outside unless that line runs the wrapper. In a list (an assignment:
+# flags+=(--timestamp), TS_FLAG=(--timestamp), ts=--timestamp), it is passed on later, maybe through another list
+# (COMMON=("${TS_FLAG[@]}" ...)): it is outside when its file runs codesign itself to sign anywhere, so a file that
+# builds one signs only through the wrapper. Comments and tests/ are not read.
+TS_LIST='[A-Za-z_][A-Za-z0-9_]*\+?=(\([^)]*)?--timestamp([[:space:])};]|$)'
+SIGNS_ITSELF='(^|[;&|({ ]|then |do )(/usr/bin/)?codesign[[:space:]]+("\$|\$|--force|--sign|-s[[:space:]])'
+timestamp_outside_wrapper() {
+  local lines file
+  lines="$(cd "$1" && grep -rnE --include='*.sh' --include='*.yml' -e '--timestamp' scripts .github/workflows \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -vE '^[^:]*/tests/' || true)"
+  grep -E -e '--timestamp([[:space:]]|\\|"|$)' <<<"$lines" | grep -vE "^[^:]+:[0-9]+:.*$TS_LIST" \
+    | grep -vE 'codesign-retry\.sh|"\$CODESIGN_RETRY_TOOL"' || true
+  grep -E "^[^:]+:[0-9]+:.*$TS_LIST" <<<"$lines" | cut -d: -f1 | sort -u | while read -r file; do
+    if (cd "$1" && grep -nE "^[^#]*$SIGNS_ITSELF" "$file" >/dev/null); then
+      grep -E "^$file:[0-9]+:.*$TS_LIST" <<<"$lines" | sed 's/$/  (a list its file passes to codesign itself)/'
+    fi
+  done
+}
+bad="$(timestamp_outside_wrapper "$ROOT")"
+[[ -z "$bad" ]] || fail "these ask for a timestamp outside scripts/codesign-retry.sh, so one failed timestamp fails them:
+$bad"
+
+# 7. The scan reads a flag list too: a script that builds its flags first (flags+=(--timestamp), TS_FLAG=(--timestamp),
+#    ts=--timestamp) and passes them to codesign itself is caught; one that passes them only to the wrapper, or asks
+#    for no timestamp, is not. Case 6's scan read only --timestamp on the line that signs, and missed these.
+# The fixture paths go through $S and $W so shell_guards_reading_changes.py reads no fixture as a repo file.
+tree="$TMP/tree" S=scripts W=.github/workflows; mkdir -p "$tree/$S" "$tree/$W"
+cat > "$tree/$S/list-to-codesign.sh" <<'SH'
+flags=(--force --options runtime --sign "$identity")
+flags+=(--timestamp)
+codesign "${flags[@]}" "$app"
+SH
+cat > "$tree/$S/variable-to-codesign.sh" <<'SH'
+ts=--timestamp
+/usr/bin/codesign --force $ts --sign "$identity" "$app"
+SH
+cat > "$tree/$W/array-to-codesign.yml" <<'YML'
+      - run: |
+          TS_FLAG=(--timestamp)
+          COMMON=(--force --options runtime "${TS_FLAG[@]}" --sign "$IDENTITY")
+          codesign "${COMMON[@]}" "$app"
+YML
+cat > "$tree/$S/list-to-wrapper.sh" <<'SH'
+flags=(--force --sign "$identity")
+if [[ "${CMUX_TIMESTAMP:-}" == "none" ]]; then flags+=(--timestamp=none); else flags+=(--timestamp); fi
+"$repo/scripts/codesign-retry.sh" "${flags[@]}" "$app"
+codesign --verify --strict "$app"
+SH
+cat > "$tree/$S/variable-to-wrapper.sh" <<'SH'
+ts=--timestamp
+"$repo/scripts/codesign-retry.sh" --force "$ts" --sign "$identity" "$app"
+SH
+cat > "$tree/$S/no-timestamp.sh" <<'SH'
+flags=(--force --sign - --timestamp=none)
+codesign "${flags[@]}" "$app"
+SH
+found="$(timestamp_outside_wrapper "$tree")"
+for f in "$S/list-to-codesign.sh" "$S/variable-to-codesign.sh" "$W/array-to-codesign.yml"; do
+  grep -q "^$f:" <<<"$found" || fail "the scan missed $f, which puts --timestamp in a list and signs with codesign itself:
+$found"
+done
+for f in "$S/list-to-wrapper.sh" "$S/variable-to-wrapper.sh" "$S/no-timestamp.sh"; do
+  if grep -q "^$f:" <<<"$found"; then fail "the scan flagged $f, which signs only through the wrapper or asks for no timestamp:
+$found"; fi
+done
+
 echo "codesign timestamp retry tests: ok"

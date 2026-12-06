@@ -25,6 +25,7 @@ extension CloudStrings {
         case .notSignedIn: signInFirst
         case .noBackend: localBackend
         // The path stays in the log (`description`): a person gets no raw API path.
+        case .timedOut(CloudDaemon.machineNotAnswering): String(localized: "cloud.error.machineNotAnswering", defaultValue: "The Cloud machine didn't answer in time. It may still be starting.", table: "Cloud", bundle: .module.inAppLanguage)
         case .timedOut: apiTimedOut
         case .transport: apiUnreachable // the detail (the system's own text) stays in the log
         case .decoding: apiUnreadable
@@ -55,8 +56,7 @@ extension CloudStrings {
     }
 
     nonisolated static var apiUnreachable: String {
-        String(localized: "cloud.error.unreachablePlain", defaultValue: "Couldn't reach cmux Cloud. Check your network, then try again.",
-               table: "Cloud", bundle: .module.inAppLanguage)
+        String(localized: "cloud.error.unreachablePlain", defaultValue: "Couldn't reach cmux Cloud. Check your network, then try again.", table: "Cloud", bundle: .module.inAppLanguage)
     }
 
     nonisolated static var apiUnreadable: String {

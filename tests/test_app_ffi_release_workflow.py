@@ -529,6 +529,9 @@ elif args[:2] == ["api", "rate_limit"]:
     emit({"resources": {"core": {"remaining": remaining, "reset": int(time.time()) + reset_in}}})
 elif args[0] == "api":
     endpoint = next(a for a in args if a.startswith("repos/"))
+    if not os.environ.get("GH_TOKEN"):
+        print("gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.",
+              file=sys.stderr); sys.exit(4)
     if "PATCH" in args and "/pulls/" in endpoint:
         # The re-pin's title and body edit (REST, not `gh pr edit`: run 44655157417).
         state.setdefault("edits", []).append(endpoint.rsplit("/", 1)[1])
@@ -595,7 +598,7 @@ elif args[0] == "api":
         if state.get("base_checks_read" if base else "checks_read") == "fail":
             server_error()
         # A check given as [name, conclusion] keeps its name.
-        runs = [{"name": c[0], "conclusion": c[1]} if isinstance(c, list) else {"name": f"check-{i}", "conclusion": c}
+        runs = [{"name": c[0], "conclusion": c[1]} if isinstance(c, list) else {"name": f"cmux-next check-{i}", "conclusion": c}
                 for i, c in enumerate(state.get("base_checks" if base else "checks", []))]
         query = dict(part.split("=", 1) for part in endpoint.split("?", 1)[1].split("&") if "=" in part)
         size, number = int(query.get("per_page", 30)), int(query.get("page", 1))
@@ -660,7 +663,7 @@ class RePinPublication(unittest.TestCase):
                   unpinned_age_min=None, staged_on=None, base_checks=(), base_checks_read="ok", checks_read="ok",
                   rate_limits=(), wait_bound=None, pr_read="ok", fleet_verdict=None, fast_tier_verdict=None, head_runs=(),
                   head_runs_read="ok", mergeable=None, behind=0, input_walk_hangs=False, env_extra=None, core_limit=None,
-                  pr_labels=()):
+                  pr_labels=(), pr_token="pr-token"):
         step = pin_step(yaml.safe_load(workflow.read_text())["jobs"]["repin"])
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
@@ -749,8 +752,11 @@ class RePinPublication(unittest.TestCase):
                        GITHUB_RUN_ID=RUN_ID, GITHUB_RUN_ATTEMPT="2", GITHUB_SERVER_URL="https://github.com",
                        RUNNER_TEMP=temp, **({} if wait_bound is None else {"REPIN_RATE_LIMIT_WAIT_S": str(wait_bound)}),
                        **(env_extra or {}))
+            if pr_token is None:
+                env.pop("GH_TOKEN")
             result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work,
-                                    env=env, capture_output=True, text=True, timeout=10)
+                                    # 10 s timed out twice on a loaded PR-CI runner (8 cargo jobs beside it).
+                                    env=env, capture_output=True, text=True, timeout=60)
             state = json.loads(state_path.read_text())
             base_call = Path(temp) / "base-call"
             state["base_call"] = base_call.read_text().split() if base_call.exists() else None
@@ -1110,6 +1116,10 @@ class RePinPublication(unittest.TestCase):
             # 2026-11-29: feat-cmux-next took 111 commits in 46 min, and #66334's head b3d87ee6 was moved for "33
             # commits behind" 16 min after its push, its app compile still running: no head finished its CI.
             "a young head far behind the tip, its checks still running": {"checks": ("success", None), "behind": 33},
+            # 2026-12-01: cmux#70721 was moved again and again for "pr pipeline / linux", red on the base's
+            # bench-relevance-map drift: a PR-only check the pin cannot fail, and no base push runs it.
+            "a failure in a check the pin cannot reach, far behind": {
+                "checks": ("success", ["pr pipeline / linux", "failure"]), "behind": 39},
         }
         for name, options in cases.items():
             with self.subTest(name):
@@ -1133,6 +1143,35 @@ class RePinPublication(unittest.TestCase):
                 self.assertIn("kept #1 at cccccccccccc", result.stdout)
                 self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
                 self.assertEqual(state["writes"], 0)
+
+    def test_a_head_past_the_hold_with_checks_still_running_and_none_failed_is_kept_to_the_bound(self):
+        # 2026-11-30: #68891 was moved 12 times in 20 hours, each move cancelling checks that had not failed.
+        result, state = self.run_repin(head_age_min=95, checks=("success", None))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kept #1 at cccccccccccc", result.stdout)
+        self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
+        self.assertEqual(state["writes"], 0)
+        # Past REPIN_HOLD_MAX_MIN (240) it moves even with checks running.
+        result, state = self.run_repin(head_age_min=245, checks=("success", None))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(state["refs"]["app-ffi-repin"], "b" * 40)
+
+    def test_the_hold_holds_without_the_pull_request_token(self):
+        # #39645 F1: the hold read the open PR with the pull-request token, so a
+        # failed mint of that token turned the hold off and every publish moved
+        # the head again. The hold reads with the job token.
+        result, state = self.run_repin(head_age_min=20, checks=("success",), pr_token=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kept #1 at cccccccccccc", result.stdout)
+        self.assertEqual(state["published"], [])
+        self.assertEqual(state["writes"], 0)
+
+    def test_a_missing_pull_request_token_fails_loud_after_the_push(self):
+        result, state = self.run_repin(pr_token=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("::error title=Open the re-pin pull request::", result.stderr)
+        self.assertEqual(state["refs"]["app-ffi-repin"], "b" * 40)
+        self.assertNotIn("verified open", result.stdout)
 
     def test_a_head_past_the_hold_or_with_a_failed_check_is_moved(self):
         cases = {
@@ -1190,7 +1229,7 @@ class RePinPublication(unittest.TestCase):
         self.assertNotIn("needs", job)
         self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "ffi-release"})
         self.assertEqual(job["concurrency"], {"group": "app-ffi-repin-v2", "cancel-in-progress": False})
-        self.assertEqual(job["permissions"], {"actions": "write", "contents": "read", "checks": "read", "statuses": "read"})
+        self.assertEqual(job["permissions"], {"actions": "write", "contents": "read", "pull-requests": "read", "checks": "read", "statuses": "read"})
         self.assertEqual(release["permissions"], job["permissions"])
         self.assertEqual(pin_step(job)["env"]["READ_TOKEN"], "${{ steps.bot-token.outputs.token || github.token }}")
         self.assertEqual(pin_step(release)["env"]["READ_TOKEN"], "${{ steps.bot-token.outputs.token || github.token }}")
@@ -1198,7 +1237,12 @@ class RePinPublication(unittest.TestCase):
         self.assertTrue(cells, "repin: runs-on reads a matrix value nothing resolves, or is missing")
         for runs_on in cells:
             self.assertNotIn("macos", runs_on)
-        self.assertEqual([s.get("with") for s in job["steps"]], [s.get("with") for s in release["steps"]])
+        # The release workflow also configures the host-mirror checkout with
+        # its push credential. The dispatched re-pin workflow only reads the
+        # base and has no corresponding step, so compare the shared steps.
+        release_shared_steps = [s for s in release["steps"]
+                                if s.get("name") != "Give the mirror checkout the release App's push credential"]
+        self.assertEqual([s.get("with") for s in job["steps"]], [s.get("with") for s in release_shared_steps])
         self.assertEqual(pin_step(job)["run"], pin_step(release)["run"])
         result, state = self.run_repin(workflow=REPIN_WORKFLOW, refs={})
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -166,6 +166,20 @@ export function tailHoldFor(
   return { hold, next: { prompt: input.prompt, tail, hold } };
 }
 
+/// Blank room a hold keeps under the last row this pass: what the running turn's rows gave back
+/// (`tailHold`), and the room a tray line or notice left on its own (their negative holds). Each absorbs
+/// a shrink that growth refills at once (issue 66758), and goes once the view is still for
+/// HELD_ROOM_QUIET_MS (VirtualTranscript `giveHeldRoomBack`): kept for the turn, it piled up while the
+/// turn waited on the model and messages came and went (Leo, 2026-11-30: "there's a super awkward jumpy
+/// increase in bottom space in these situtaions it just keeps making extraneous space").
+export function heldBlank(under: Pick<RoomUnder, "tailHold" | "trayHold" | "noticeHold">): number {
+  return Math.max(0, under.tailHold) + Math.max(0, -under.trayHold) + Math.max(0, -under.noticeHold);
+}
+
+/// How long rows and stack stay still before held blank room goes (`heldBlank`): past a tool row's
+/// swap for its result and a Thinking block's fold into the next call, short of a turn waiting.
+export const HELD_ROOM_QUIET_MS = 600;
+
 /// The one release rule: rows grew in a pass after the chat opened at its latest row, in the chat
 /// drawn last. Holds the stack keeps let go in that pass.
 export function rowsMoved(input: Pick<RoomUnderInput, "openedAtLatest" | "sessionSwitched" | "rowsGrew">): boolean {
@@ -222,13 +236,34 @@ export function floorEnd(input: {
   return end - shrank;
 }
 
-export function roomUnder(input: RoomUnderInput): RoomUnder {
+/// What of the stack's parts the room has not taken this pass: a positive hold lies over the rows' foot, a
+/// negative one stays under them as room. `trayBase`: the tray height the room has taken. `lifting`: the
+/// view draws the composer card's growth as lift (`roomUnder`), so the card holds none.
+export type StackHolds = { trayHold: number; trayBase: number; cardHold: number; noticeHold: number; copyHold: number };
+
+export type StackHoldsInput = Pick<
+  RoomUnderInput,
+  | "following"
+  | "sessionSwitched"
+  | "openedAtLatest"
+  | "overlayDock"
+  | "dockSpace"
+  | "dockTray"
+  | "dockCard"
+  | "dockNotice"
+  | "restExtra"
+  | "copyDock"
+  | "lineLast"
+  | "rowsGrew"
+  | "bases"
+  | "running"
+>;
+
+/// The stack's holds (`trayHold`, `cardHold`, `noticeHold`, `copyHold`): the one rule of both lists
+/// (`roomUnder` here, list/listStackRoom.ts for the anchored list).
+export function stackHolds(input: StackHoldsInput, lifting: boolean): StackHolds {
   const { following, sessionSwitched, openedAtLatest, dockSpace, dockTray, dockCard, dockNotice, bases } = input;
   const released = rowsMoved(input);
-  // The composer card's growth since the view began following, drawn as lift.
-  const lifting =
-    following && !sessionSwitched && openedAtLatest && dockSpace > 0 && dockCard > 0 && bases.cardRest > 0;
-  const grown = lifting ? Math.min(dockSpace, dockCard - bases.cardRest) : 0;
   // The tray: what the reader opened or folded lies over the rows' foot until the rows move.
   // The tray's own shrink (a background command's line that left, the hat going once nothing runs)
   // moves no row either (issue 66758: "the transcript keeps shifting up and down" while an agent
@@ -276,6 +311,17 @@ export function roomUnder(input: RoomUnderInput): RoomUnder {
     (input.copyDock ?? 0) > 0 && dockSpace > 0 && following
       ? Math.max(0, (input.copyDock ?? 0) - (dockSpace - noticeHold))
       : 0;
+  return { trayHold, trayBase, cardHold, noticeHold, copyHold };
+}
+
+export function roomUnder(input: RoomUnderInput): RoomUnder {
+  const { following, sessionSwitched, openedAtLatest, dockSpace, dockCard, dockNotice, bases } = input;
+  const released = rowsMoved(input);
+  // The composer card's growth since the view began following, drawn as lift.
+  const lifting =
+    following && !sessionSwitched && openedAtLatest && dockSpace > 0 && dockCard > 0 && bases.cardRest > 0;
+  const grown = lifting ? Math.min(dockSpace, dockCard - bases.cardRest) : 0;
+  const { trayHold, trayBase, cardHold, noticeHold, copyHold } = stackHolds(input, lifting);
   const holds = trayHold + cardHold + noticeHold - copyHold;
   const rowsAtDock = input.rowsHeight + input.over + input.dockRoom - holds;
   const atDock = Math.max(input.floor, rowsAtDock);

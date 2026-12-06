@@ -1,7 +1,7 @@
 // The thread minimap, as the Codex desktop app's prompt rail: one 10 px row per user prompt, pinned
 // to the pane's left edge. Hovering magnifies nearby rows like the Dock and, on the same frame
-// (CARD_DELAY), opens a preview card (prompt, bookmark, start of the reply). A click scrolls the
-// prompt near the top and flashes its bubble; dragging scrubs; Tab walks the rows. Bookmarks show as
+// (CARD_DELAY), opens a preview card (prompt, bookmark, start of the reply). A press scrolls the
+// prompt near the top and flashes its bubble, before its release; dragging scrubs; Tab walks the rows. Bookmarks show as
 // a dot past the tick; the row's right spot toggles one. Geometry comes from the transcript's layout
 // (`tops`), so the rail measures no transcript row. Motion is transform only (threadMinimap.css);
 // numbers are in model.ts.
@@ -31,6 +31,8 @@ import {
   scrollRunning,
 } from "./scrollMotion";
 import { RAIL_SCROLLS_ATTRIBUTE } from "./railWheel";
+import { hideOnReaderWheel, ReaderQuiet } from "./readerWheel";
+import type { MoverRide, TranscriptMover } from "./transcriptMover";
 import { wheelPixels } from "../wheelPassThrough";
 import { retryIndexWhileOpen } from "./indexRetry";
 import { PreviewCard } from "./PreviewCard";
@@ -43,6 +45,7 @@ import { LIT_OPACITY, threadMinimapLit } from "./lit.experiment";
 import { MARK_OPACITY, threadMinimapMark } from "./mark.experiment";
 import { threadMinimapWave } from "./wave.experiment";
 import { HoverWave, ZipperWave } from "./hoverWave";
+import { dropListOrigin, listOrigin } from "./listOrigin";
 import { RailRevealIntent } from "./railIntent";
 import { REST_REVEAL_SWITCH, threadMinimapReveal } from "./reveal.experiment";
 import { INCOMING_LOOK, threadMinimapIncoming } from "./incoming.experiment";
@@ -84,6 +87,8 @@ import {
   tickLength,
   tickProgress,
   turnScrollTop,
+  keptBand,
+  sameBand,
   visibleTurns,
   foldIncoming,
   type MinimapTick as MinimapTickRow,
@@ -92,6 +97,8 @@ import {
   type RowsChange,
   WAVE_SHAPES,
   replyMore,
+  replyPreview,
+  type ReplyBlock,
   keepsIndexed,
   railEntries,
   sameEntries,
@@ -127,6 +134,10 @@ function keyboardFocused(node: HTMLElement): boolean {
 }
 
 type Jump = "click" | "step" | "scrub" | "bookmark";
+/// A step's and a bookmark jump's ride as the list's own mover takes them (`TranscriptMover`): the
+/// durations and curves of the rides `jump` gives the shipped list.
+const STEP_RIDE: MoverRide = { ms: () => STEP_MS, curve: STEP_CURVE };
+const JUMP_RIDE: MoverRide = { ms: jumpDuration, curve: JUMP_CURVE };
 /// A jump to a prompt not held yet, run once it is (ThreadMinimap `jump`). `row` is set for a pending
 /// tick (model.ts `pendingCount`); `loading` while a requested page is under way; `asked` is the
 /// oldest held prompt's seq at its last page request; `indexed` once it asked for `loadPromptIndex`;
@@ -223,15 +234,24 @@ class TurnReader {
 function latestTopsOf(source: MinimapSource): RowTops {
   let from: TranscriptLayout | undefined;
   let read: RowTops = () => undefined;
-  return (index) => {
+  const latest = (): RowTops | undefined => {
     const now = source.current?.layout;
     if (!now) return undefined;
     if (now !== from) {
       from = now;
       read = rowTopsOf(layoutGeometry(now));
     }
-    return read(index);
+    return read;
   };
+  const tops: RowTops = (index) => latest()?.(index);
+  tops.end = (index) => latest()?.end?.(index);
+  return tops;
+}
+
+/// The prompt's seq from its row id (`user-<seq>`, promptHeads.ts `id`), or undefined.
+function turnSeqOf(id: string | undefined): number | undefined {
+  const match = id === undefined ? null : /^user-(\d+)$/.exec(id);
+  return match ? Number(match[1]) : undefined;
 }
 
 type ThreadMinimapProps = Parameters<typeof ThreadMinimapView>[0];
@@ -269,6 +289,7 @@ function ThreadMinimapView({
   promptCount: summaryCount,
   loadThrough,
   loadPromptIndex,
+  loadTurnPreview,
   sessionId,
   scroller,
   viewportHeight,
@@ -277,6 +298,7 @@ function ThreadMinimapView({
   width,
   columnWidth = width,
   placed,
+  mover,
   topInset = 0,
 }: {
   /// The transcript's rows, layout and offset (MinimapSource): read when the rail draws.
@@ -296,11 +318,14 @@ function ThreadMinimapView({
   /// Asks for the chat's prompt index, which names every pending tick (the pane client's
   /// `loadPromptIndex`): on hover or click of a pending tick. True once it named them.
   loadPromptIndex?: () => Promise<boolean>;
+  /// Reads the start of the reply to the prompt at `seq` (the pane client's `loadTurnPreview`): the card
+  /// on an indexed turn the index carried no reply head for (an older daemon) previews it from that.
+  loadTurnPreview?: (seq: number) => Promise<string | undefined>;
   sessionId?: string;
   scroller: React.RefObject<HTMLElement | null>;
   viewportHeight: number;
-  /// Where the transcript's mask ends its view (the bottom stack's top), when above
-  /// `viewportHeight`: rows stay above the mask's bottom band (model.ts railRoom).
+  /// Where the transcript's mask ends its view (the bottom stack's top): rows stay above the mask's
+  /// bottom band (model.ts railRoom), and the lit ticks end there (model.ts `visibleTurns`, `seen`).
   foot?: number;
   /// The rail's own vertical box, if the transcript gives one: scroller height and the foot of its
   /// resting bottom stack (VirtualTranscript `railBox`). The top reads only this, so a growing
@@ -315,6 +340,11 @@ function ThreadMinimapView({
   /// so the band reads where the reader was put. It passes the offset (layout coordinates) when known,
   /// so the rail reads no layout.
   placed?: React.MutableRefObject<((top?: number) => void) | undefined>;
+  /// The transcript's own mover (transcriptMover.ts), from a list that places its rows and writes
+  /// its scroll offset itself (the anchored list): every jump asks it, and the rail writes no
+  /// offset of the transcript, rides none and corrects no landing. Not given (the shipped list):
+  /// the rail moves the scroller itself.
+  mover?: TranscriptMover;
   /// CSS pixels of the scroller's top a floating tab row covers (VirtualTranscript `topInset`): a jump
   /// lands its prompt LANDING_OFFSET below the row.
   topInset?: number;
@@ -581,10 +611,16 @@ function ThreadMinimapView({
   /// A press is under way: the focus it brings is not keyboard focus.
   const pressing = useRef(false);
   const scrub = useRef<{ pointer: number; y: number; moved: boolean; at?: number } | undefined>(undefined);
+  /// The card a wheel of the transcript put away stays away until the pointer moves (readerWheel.ts).
+  const [readerQuiet] = useState(() => new ReaderQuiet());
   /// Last clientY of the pointer over the list while on the rail: when the list scrolls under a
   /// still pointer, the row now under it is the hovered one.
   const pointerY = useRef<number | undefined>(undefined);
   const swallowClick = useRef(false);
+  /// The prompt the press now down jumped to, by its key (the list's pointerdown). Its click, which comes at the release, does not jump again. A key, not a row: older turns that land between the two renumber the rows.
+  const pressed = useRef<string | undefined>(undefined);
+  /// A press that jumped is still down. The rail's own list keeps its place until the release, as in a scrub: a list that moved under the held pointer made the hand's next 3 px a scrub to another prompt.
+  const [pressHeld, setPressHeld] = useState(false);
   /// Stops following the press (watchPress), so a rail gone mid-press leaves no listener.
   const stopPress = useRef<() => void>(undefined);
   useEffect(() => () => stopPress.current?.(), []);
@@ -607,7 +643,11 @@ function ThreadMinimapView({
     restoring.current = { from: seen, by: (tops(anchored.index) ?? 0) - anchor.current!.layoutTop };
   const shift = restoring.current && restoring.current.from === seen ? restoring.current.by : 0;
   const top = (seen ?? scrollTop) + shift;
-  const onScreen = visibleTurns(turns, tops, layout.totalHeight, top, viewportHeight, loadedStart);
+  /// The view's foot for the lit ticks: the bottom stack's top, from the scroller's top.
+  const litFoot = foot ?? viewportHeight;
+  const onScreen = visibleTurns(turns, tops, layout.totalHeight, top, viewportHeight, loadedStart, topInset, litFoot);
+  /// The rows the rail's own list keeps in its view: the band and a lit tick past it (model.ts keptBand).
+  const { first: keptFirst, last: keptLast } = keptBand(onScreen);
   const boxHeight = railBox?.height ?? viewportHeight;
   const boxFoot = railBox?.foot ?? foot;
   /// The window the rail's 92% cap reads. Without a layout, the rail's own box stands in, not
@@ -618,7 +658,7 @@ function ThreadMinimapView({
   /// Every prompt the chat has, held or not: only decides whether there are enough for a rail.
   const known = Math.max(turns.length, promptCount ?? 0);
   /// The box holds only the ticks drawn, centered in the view (model.ts railTop), never empty rows
-  /// for unheld prompts: those pushed ticks to the foot (Leo, 2026-11-01: "what a stupid f***ing choice to put the f***ing
+  /// for unheld prompts: those pushed ticks to the foot (Leo, 2026-11-01: "what a stupid choice to put the
   /// scroll rail at the bottom???"). `promptCount` (pending ticks) then the prompt index (`earlier`)
   /// give every prompt a tick from the first frame, so the box is full height and centered once and
   /// history paging never shifts it (Leo, 2026-11-03: "mostly i
@@ -678,6 +718,9 @@ function ThreadMinimapView({
   // in use (hovered, focused, scrubbed, revealed) so ticks draw whole; at rest it keeps its gutter.
   const inUse = railRevealed || hovered !== undefined || domFocus !== undefined || cardFocus || scrubbing;
   const widens = (placement.overlapsText && railVisible) || (inUse && placement.width < TICK_BOX + 4);
+  // The rail placed anew moves the list's box with no scroll or resize event: the hover path's cached
+  // origin (listOrigin.ts) measures again on its next read.
+  useLayoutEffect(() => dropListOrigin(list.current), [boxTop, height, side, placement.reserve, placement.left]);
   const railWidth = widens ? ROW_WIDTH : placement.width;
   // The occluded rail's hover strip reaches the text edge, so text clicks, links and selection drags
   // stay the text's, and covers at least the resting ticks drawn there: a chat column narrower than
@@ -710,6 +753,7 @@ function ThreadMinimapView({
     total: layout.totalHeight,
     marks,
     viewportHeight,
+    litFoot,
     onScreen,
     top,
     sessionId,
@@ -726,6 +770,7 @@ function ThreadMinimapView({
       total: layout.totalHeight,
       marks,
       viewportHeight,
+      litFoot,
       onScreen,
       top,
       sessionId,
@@ -772,10 +817,19 @@ function ThreadMinimapView({
       restoring.current = undefined;
       // The full-height map moves its own bar; no band here.
       if (!live.current.shown) return;
-      const next = visibleTurns(all, tops, total, top, height, live.current.loadedStart);
+      const next = visibleTurns(
+        all,
+        tops,
+        total,
+        top,
+        height,
+        live.current.loadedStart,
+        topInsetNow.current,
+        live.current.litFoot,
+      );
       // Synchronous: a frame callback is outside React's batch and would draw the band after this
       // frame paints. Only a scroll that moves the band renders.
-      if (next.first !== drawn.first || next.last !== drawn.last) flushSync(() => setBandMoves((count) => count + 1));
+      if (!sameBand(next, drawn)) flushSync(() => setBandMoves((count) => count + 1));
     };
     // One read per frame, in the frame's callbacks, not per scroll event: a trackpad sends several a
     // frame, and each offset read laid the transcript out again (Leo,
@@ -833,6 +887,7 @@ function ThreadMinimapView({
       railBrowsing.current = { sessionId: live.current.sessionId };
       // scroll-writer-ok: the prompt rail's own list, not the transcript.
       target.scrollTop += wheelPixels(event, target.clientHeight);
+      dropListOrigin(target);
     };
     node.addEventListener("wheel", wheel, { capture: true, passive: false });
     return () => node.removeEventListener("wheel", wheel, { capture: true });
@@ -859,8 +914,17 @@ function ThreadMinimapView({
       const first = held && all.at(held.index);
       if (held && first) held.layoutTop = tops(first.index) ?? 0;
       if (!live.current.shown) return;
-      const next = visibleTurns(all, tops, total, top, height, live.current.loadedStart);
-      if (next.first !== drawn.first || next.last !== drawn.last) setBandMoves((count) => count + 1);
+      const next = visibleTurns(
+        all,
+        tops,
+        total,
+        top,
+        height,
+        live.current.loadedStart,
+        topInsetNow.current,
+        live.current.litFoot,
+      );
+      if (!sameBand(next, drawn)) setBandMoves((count) => count + 1);
     };
     return () => {
       placed.current = undefined;
@@ -912,8 +976,17 @@ function ThreadMinimapView({
       const seen = domTop.current && domTop.current.sessionId === session ? domTop.current.top : undefined;
       const shift = restoring.current && restoring.current.from === seen ? restoring.current.by : 0;
       const tops = rowTopsOf(layoutGeometry(next.layout));
-      const at = visibleTurns(all, tops, next.layout.totalHeight, (seen ?? next.scrollTop) + shift, height, start);
-      return at.first !== band.first || at.last !== band.last;
+      const at = visibleTurns(
+        all,
+        tops,
+        next.layout.totalHeight,
+        (seen ?? next.scrollTop) + shift,
+        height,
+        start,
+        topInsetNow.current,
+        live.current.litFoot,
+      );
+      return !sameBand(at, band);
     };
     source.setProbe(probe);
     return () => source.clearProbe(probe);
@@ -942,6 +1015,8 @@ function ThreadMinimapView({
   loadThroughNow.current = loadThrough;
   const loadPromptIndexNow = useRef(loadPromptIndex);
   loadPromptIndexNow.current = loadPromptIndex;
+  const moverNow = useRef(mover);
+  moverNow.current = mover;
   /// The rail's one prompt-index ask per chat, shared by a hover sweep over a hundred pending ticks
   /// and a click. One that named the prompts is kept; one that did not may be asked again (the client
   /// backs off a failed read).
@@ -992,6 +1067,11 @@ function ThreadMinimapView({
       }
       if (!turn.pending) {
         waiting.current = undefined;
+        // The list's own mover lands on a row in the commit that draws it: no frame to wait for.
+        if (moverNow.current) {
+          jump(pending.row, pending.how);
+          return;
+        }
         // Next frame: the commit that held the prompt prepended rows above the reader, and the transcript
         // restores the reader's place after it with a scroll that would undo a jump made now. One frame,
         // once; a newer jump, another chat or an unmount drops it.
@@ -1078,6 +1158,20 @@ function ThreadMinimapView({
         }, drop);
         return undefined;
       }
+      const own = moverNow.current;
+      if (own) {
+        // The list moves itself and keeps the row at its landing. A click and a scrub cut; a step and
+        // a bookmark jump ride to a row that is drawn, and cut to one that is not or under Reduce Motion.
+        const ride = how === "step" ? STEP_RIDE : how === "bookmark" ? JUMP_RIDE : undefined;
+        const flash = how === "click" || how === "bookmark";
+        const moved = own.toRow(
+          turn.id,
+          LANDING_OFFSET,
+          ride && !reducedMotion() ? ride : undefined,
+          flash ? (drawn) => highlightBubble(bubbleOf(drawn)) : undefined,
+        );
+        return moved ? turnScrollTop(turn, live.current.tops) : undefined;
+      }
       const targetRef: TickRef = { key: turn.key, id: turn.id };
       // Prepended history moves the turn's index; read its top by key so the landing tracks it.
       const target = () => {
@@ -1148,6 +1242,12 @@ function ThreadMinimapView({
     );
     if (index < 0) return;
     waiting.current = undefined;
+    // The list's own mover takes the jump in this commit, the one that draws the prompt's row: the
+    // view is there before the frame paints.
+    if (moverNow.current) {
+      jump(index, pending.how);
+      return;
+    }
     // Run on the next frame: the commit holding the prompt prepended rows, and the transcript's place-restore undid a jump made now, so the click stayed put. A newer jump, another chat or an unmount drops it; the row is re-found by its prompt.
     requestAnimationFrame(() => {
       if (waiting.current || !rail.current?.isConnected || live.current.sessionId !== pending.sessionId) return;
@@ -1224,9 +1324,37 @@ function ThreadMinimapView({
   const cardTurn: MinimapTurn | undefined = cardRow === undefined ? undefined : turns.at(cardRow);
   // A pending tick (model.ts pendingCount) has no prompt yet: its card shows a blank line, and the words fade in once the index or a page names it (PreviewCard `pending`).
   const showCard = railVisible && cardOpen && cardTurn !== undefined;
+  const cardShown = useRef(false);
+  cardShown.current = showCard;
   // A card open on a pending tick asks for the prompt index, naming every pending tick in one read; the rail's one ask per chat (askPromptIndex) bounds it, and nothing runs per token.
   // An ask that did not name them is asked again with capped backoff while the card stays open (RFD 0199 §5, indexRetry.ts).
   const cardPending = showCard && cardTurn?.pending === true;
+  // A card on an indexed turn (no row held) with no reply head reads one bounded page for it, kept per
+  // chat in the client's LRU (RFD 0199 4b); the card draws its words once they come.
+  const fallbackSeq =
+    showCard && cardTurn && !cardTurn.pending && cardTurn.index < 0 && cardTurn.reply.length === 0
+      ? turnSeqOf(cardTurn.id)
+      : undefined;
+  const [fallback, setFallback] = useState<{ key: string; reply: ReplyBlock[] } | undefined>(undefined);
+  const loadTurnPreviewNow = useRef(loadTurnPreview);
+  loadTurnPreviewNow.current = loadTurnPreview;
+  const fallbackKey = fallbackSeq === undefined ? undefined : cardTurn!.key;
+  useEffect(() => {
+    const read = loadTurnPreviewNow.current;
+    if (fallbackSeq === undefined || fallbackKey === undefined || !read) return;
+    let live = true;
+    void read(fallbackSeq).then(
+      (text) => {
+        if (live && text) setFallback({ key: fallbackKey, reply: replyPreview(text) });
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [fallbackSeq, fallbackKey]);
+  const cardReply =
+    cardTurn && cardTurn.reply.length === 0 && fallback?.key === cardTurn.key ? fallback.reply : cardTurn?.reply;
   useEffect(() => {
     if (!cardPending) return;
     return retryIndexWhileOpen(askPromptIndex);
@@ -1260,6 +1388,7 @@ function ThreadMinimapView({
         if (next !== scrolled) {
           // scroll-writer-ok: the prompt rail's own list, not the transcript.
           node.scrollTop = next;
+          dropListOrigin(node);
           listOffset.current = next;
           moved -= next - scrolled;
           scrolled = next;
@@ -1311,7 +1440,7 @@ function ThreadMinimapView({
       const over = live.current.hovered;
       const y = pointerY.current;
       if (over === undefined || y === undefined || scrub.current?.moved) return;
-      const under = Math.floor((y - node.getBoundingClientRect().top + node.scrollTop) / rowPitch);
+      const under = Math.floor((y - listOrigin(node)) / rowPitch);
       const index = Math.max(0, Math.min(live.current.turns.length - 1, under));
       if (index === over) return;
       setHovered(index);
@@ -1339,6 +1468,30 @@ function ThreadMinimapView({
     node.addEventListener("wheel", wheeled, { capture: true, passive: true });
     return () => node.removeEventListener("wheel", wheeled, { capture: true });
   }, [scroller]);
+  // The reader wheeling the transcript puts the card away: with the pointer parked on the rail, the
+  // card used to follow the row the ticks moved under it and sat over the lines being read (Leo: "bro
+  // the text getting overly hidden bug is here again"). It comes back when the pointer moves on the
+  // rail (readerWheel.ts). The wheel over the strip browses the rail; keyboard focus keeps its card.
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    return hideOnReaderWheel(
+      node,
+      (at) => {
+        if (scrub.current?.moved || (!cardShown.current && pointerY.current === undefined)) return;
+        const active = node.ownerDocument.activeElement;
+        const keyHeld =
+          active instanceof HTMLElement &&
+          (rail.current?.contains(active) || card.current?.contains(active)) &&
+          keyboardFocused(active);
+        if (keyHeld) return;
+        readerQuiet.hold(at);
+        setHovered(undefined);
+        dismiss();
+      },
+      (target) => target instanceof Node && strip.current?.contains(target) === true,
+    );
+  }, [scroller, readerQuiet, dismiss]);
   useLayoutEffect(() => {
     const node = list.current;
     // A hidden rail unmounts its list and the next mounts at its top, so the cached offset goes too and the new list is placed from 0.
@@ -1355,18 +1508,26 @@ function ThreadMinimapView({
       if (listOffset.current === 0) return;
       // scroll-writer-ok: the prompt rail's own list, not the transcript.
       node.scrollTop = 0;
+      dropListOrigin(node);
       listOffset.current = 0;
       setListTop(0);
       return;
     }
     // The commit that added older turns placed the list itself, around the band.
-    if (scrubbing || holding.current || (railBrowsing.current && railBrowsing.current.sessionId === sessionId)) return;
+    if (
+      scrubbing ||
+      pressHeld ||
+      holding.current ||
+      (railBrowsing.current && railBrowsing.current.sessionId === sessionId)
+    )
+      return;
     railBrowsing.current = undefined;
     // While the chat flings, leave the list alone: its offset write was the frame's first forced layout after the transcript mounted new rows, paying their style and layout every fling frame (bench/transcript-scroll-up.bench.ts: 95 s of a 222 s profile). Nothing here writes or reads list geometry then (followPointer reads a rect); the band still lights its ticks, and the list catches up once at rest, where railScrollTop puts it.
     const was = bandMotion.current;
+    const kept = { first: keptFirst, last: keptLast };
     // A wheel in the chat shown before is not this chat's fling.
     if (was && was.sessionId !== sessionId) wheelAt.current = Number.NEGATIVE_INFINITY;
-    if (!was || was.sessionId !== sessionId || was.first !== onScreen.first || was.last !== onScreen.last) {
+    if (!was || was.sessionId !== sessionId || was.first !== kept.first || was.last !== kept.last) {
       const now = performance.now();
       const reader = live.current.top;
       const since = was && was.sessionId === sessionId ? now - was.at : Infinity;
@@ -1377,7 +1538,7 @@ function ThreadMinimapView({
         Math.abs(reader - was.top) >= FLING_SPEED * Math.max(1, since)
           ? was.fast + 1
           : 0;
-      bandMotion.current = { first: onScreen.first, last: onScreen.last, top: reader, at: now, fast, sessionId };
+      bandMotion.current = { ...kept, top: reader, at: now, fast, sessionId };
       if (fast >= FLING_MOVES) {
         restTimer.push(FLING_REST_MS);
         return;
@@ -1388,16 +1549,11 @@ function ThreadMinimapView({
       // A wheel over the rail between this commit and the frame is the person browsing it: their offset wins.
       if (railBrowsing.current && railBrowsing.current.sessionId === sessionId) return;
       const current = listOffset.current;
-      const next = railScrollTop(
-        { first: onScreen.first, last: onScreen.last },
-        turns.length,
-        height,
-        current,
-        rowPitch,
-      );
+      const next = railScrollTop(kept, turns.length, height, current, rowPitch);
       if (Math.abs(next - current) < 0.5) return;
       // scroll-writer-ok: the prompt rail's own list, not the transcript.
       node.scrollTop = next;
+      dropListOrigin(node);
       // railScrollTop keeps it inside the list's room, so the list takes it as is.
       listOffset.current = next;
       setListTop(next);
@@ -1412,12 +1568,13 @@ function ThreadMinimapView({
     return () => cancelAnimationFrame(frame);
   }, [
     shown,
-    onScreen.first,
-    onScreen.last,
+    keptFirst,
+    keptLast,
     turns.length,
     overflow,
     height,
     scrubbing,
+    pressHeld,
     followPointer,
     sessionId,
     rowPitch,
@@ -1450,7 +1607,8 @@ function ThreadMinimapView({
   const actions = useMemo<TickActions>(
     () => ({
       enter(index) {
-        if (scrub.current?.moved) return;
+        // Ticks a wheel of the transcript moved under a still pointer: the card stays away.
+        if (scrub.current?.moved || readerQuiet.quiet) return;
         setReduce(reducedMotion());
         setHovered(index);
         setCardRow(index);
@@ -1472,7 +1630,11 @@ function ThreadMinimapView({
       reveal(index) {
         setReveal(index);
       },
-      click(index, target) {
+      click(index, target, detail) {
+        // The press that ends in this click made the jump already (the list's pointerdown).
+        const jumped =
+          detail > 0 && pressed.current !== undefined && pressed.current === live.current.ticks.at(index)?.key;
+        pressed.current = undefined;
         if (swallowClick.current) {
           swallowClick.current = false;
           return;
@@ -1491,12 +1653,13 @@ function ThreadMinimapView({
           live.current.marks.toggle(turn);
           return;
         }
+        if (jumped) return;
         railBrowsing.current = undefined;
         setCardRow(index);
         jump(index, "click");
       },
     }),
-    [intend, dismiss, jump],
+    [intend, dismiss, jump, readerQuiet],
   );
 
   /// Each tick's row by its prompt's key, built once per change of the ticks (new prompt, older turns, a cut), never per token.
@@ -1586,6 +1749,7 @@ function ThreadMinimapView({
         scrolls={scrolls}
         placement={placement}
         marks={marks}
+        mover={mover}
         change={change}
         // The map numbers loaded turns from 0, one per prompt; the rail's `turns` include earlier and pending ones and fold runs of other chats' messages, so find the turn by row.
         jump={(turn, how) => {
@@ -1600,7 +1764,7 @@ function ThreadMinimapView({
   const indexAt = (clientY: number) => {
     const node = list.current;
     if (!node) return 0;
-    const index = Math.floor((clientY - node.getBoundingClientRect().top + node.scrollTop) / rowPitch);
+    const index = Math.floor((clientY - listOrigin(node)) / rowPitch);
     return Math.max(0, Math.min(turns.length - 1, index));
   };
   /// Ends press `state` on `node` (watchPress: pointerup, or a release the page never heard).
@@ -1609,6 +1773,7 @@ function ThreadMinimapView({
     if (scrub.current !== state) return;
     pressing.current = false;
     scrub.current = undefined;
+    setPressHeld(false);
     if (!state.moved) return;
     // A drag's click never jumps. The next press clears it, not a timer: a slow frame can run a timer between pointerup and click.
     if (how === "up" || how === "cancel") swallowClick.current = true;
@@ -1616,10 +1781,16 @@ function ThreadMinimapView({
     if (node.hasPointerCapture?.(state.pointer)) node.releasePointerCapture(state.pointer);
   };
   const browsing = railBrowsing.current && railBrowsing.current.sessionId === sessionId;
-  const fades = railFades(browsing ? undefined : onScreen, turns.length, height, listTop, rowPitch);
+  const fades = railFades(
+    browsing ? undefined : { first: keptFirst, last: keptLast },
+    turns.length,
+    height,
+    listTop,
+    rowPitch,
+  );
   const fadeReach = railFadeReach(turns.length, height, listTop, rowPitch);
   const inTickContent = (event: React.PointerEvent<HTMLElement>, node: HTMLElement) => {
-    const y = event.clientY - node.getBoundingClientRect().top + node.scrollTop;
+    const y = event.clientY - listOrigin(node);
     return y >= 0 && y < turns.length * rowPitch;
   };
   // If the pane can't fit the compact rail beside the transcript, keep the edge strip live and reveal the rail over the text only while strip, rail, card or focus holds it open.
@@ -1656,6 +1827,8 @@ function ThreadMinimapView({
           }}
           onPointerEnter={(event) => {
             overStrip.current = true;
+            // Arriving measures the list once; the moves after it read the cached origin.
+            dropListOrigin(list.current);
             // Beside the text the rail is already drawn; over it, the pointer must rest with no button down before the rail covers the text (railIntent.ts).
             if (placement.overlapsText && revealArm !== "immediate") revealIntent.current?.enter(event.buttons);
             else revealAndWarm();
@@ -1707,6 +1880,7 @@ function ThreadMinimapView({
           onPointerLeave={(event) => {
             if (scrub.current?.moved) return;
             pointerY.current = undefined;
+            readerQuiet.clear();
             wave?.release();
             setHovered(undefined);
             // Into the card keeps it; elsewhere it goes this frame.
@@ -1795,12 +1969,31 @@ function ThreadMinimapView({
               if (!reduce && inTickContent(event, event.currentTarget)) wave?.aim(event.clientY);
             }}
             onPointerDown={(event) => {
+              pressed.current = undefined;
               if (event.button !== 0 || event.pointerType === "touch") return;
               if (!inTickContent(event, event.currentTarget)) return;
               pressing.current = true;
               swallowClick.current = false;
-              const state = { pointer: event.pointerId, y: event.clientY, moved: false };
+              const state: NonNullable<typeof scrub.current> = {
+                pointer: event.pointerId,
+                y: event.clientY,
+                moved: false,
+              };
               scrub.current = state;
+              // The jump comes with the press, not with its release: the row under the pointer, as its click names it. A drag from here scrubs on from that row. The bookmark dot's spot keeps its click (it toggles the mark), and a touch its tap.
+              const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-tick]") : null;
+              const index = row ? Number(row.dataset.tick) : undefined;
+              const turn = index === undefined ? undefined : turns.at(index);
+              const dot = event.target instanceof Element && event.target.closest("[data-dot-hit]") !== null;
+              // A press with Control held opens the rail's menu on macOS and sends no click: it never jumped.
+              if (index !== undefined && turn && !event.ctrlKey && !(dot && marks.can(turn))) {
+                pressed.current = ticks.at(index)?.key;
+                state.at = index;
+                setPressHeld(true);
+                railBrowsing.current = undefined;
+                setCardRow(index);
+                jump(index, "click");
+              }
               // The press ends wherever released: on the rail, off it (before capture), or where the page never hears it (another window, lost focus), so a later hover can't scrub.
               const node = event.currentTarget;
               stopPress.current?.();
@@ -1811,6 +2004,11 @@ function ThreadMinimapView({
             }}
             onPointerMove={(event) => {
               pointerY.current = event.clientY;
+              // After a wheel of the transcript put the card away, only a real move brings it back.
+              if (readerQuiet.quiet && !scrub.current) {
+                if (!readerQuiet.moved(event.clientX, event.clientY)) return;
+                if (inTickContent(event, event.currentTarget)) actions.enter(indexAt(event.clientY));
+              }
               const state = scrub.current;
               if (!inTickContent(event, event.currentTarget)) {
                 if (!state?.moved) {
@@ -1849,8 +2047,8 @@ function ThreadMinimapView({
               hovered={magnified}
               focused={focused}
               active={active}
-              first={onScreen.first}
-              last={onScreen.last}
+              first={onScreen.lit}
+              last={onScreen.end}
               listFirst={listFirst}
               described={showCard ? cardRow : undefined}
               cardId={cardId}
@@ -1877,7 +2075,7 @@ function ThreadMinimapView({
           pending={cardTurn.pending === true}
           row={cardRow}
           from={cardTurn.from}
-          reply={cardTurn.reply}
+          reply={cardReply ?? cardTurn.reply}
           more={() => replyMore(cardTurn)}
           metadata={cardTurn.metadata}
           bookmark={marks.can(cardTurn) ? { marked: cardMarked, toggle: () => marks.toggle(cardTurn) } : undefined}
@@ -1939,7 +2137,7 @@ const TickList = memo(function TickList({
   hovered: number | undefined;
   focused: number | undefined;
   active: number | undefined;
-  /// The band: the prompts on screen.
+  /// The lit band: the prompts whose message is on screen (model.ts `visibleTurns`, `lit` to `end`). None when `first` is past `last`.
   first: number;
   last: number;
   /// The first row in the list's view; a tick's entrance place counts from it (Tick `place`). Moves with scroll like `ranges`, so renders no more often.
@@ -2077,7 +2275,8 @@ type TickActions = {
   escape(): void;
   /// Moves focus to a row that is not drawn.
   reveal(index: number): void;
-  click(index: number, target: EventTarget): void;
+  /// `detail` is the click's count: 0 for one with no pointer (Return, Space, a script).
+  click(index: number, target: EventTarget, detail: number): void;
 };
 
 /// One prompt's row: a 10 px by 36 px button with its tick and, when marked, the bookmark dot.
@@ -2140,7 +2339,7 @@ const Tick = memo(function Tick({
       onPointerEnter={() => actions.enter(index)}
       onFocus={() => actions.focus(index)}
       onBlur={() => actions.blur(index)}
-      onClick={(event) => actions.click(index, event.target)}
+      onClick={(event) => actions.click(index, event.target, event.detail)}
       keyboard={(event) => {
         if (event.key === "Escape") actions.escape();
         const list = event.currentTarget.closest(".acpmux-minimap__list");

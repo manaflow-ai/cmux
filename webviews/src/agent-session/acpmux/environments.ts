@@ -1,6 +1,7 @@
 import { readPeerLinkDetail, type PeerLinkDetail } from "./linkState";
 import { intl } from "../../ui/intl";
 import type { MachineAutoCloud } from "./machineResources";
+import { autoCloudLabOn } from "./autoCloudLab";
 
 /// Where a chat runs, as EnvironmentPicker.tsx lists it: this computer, an SSH machine (an `ssh://`
 /// acpmux peer) or a Cloud machine (any other peer, or a Cloud chat's host). Machines come from the
@@ -220,7 +221,7 @@ export function environmentPickable(environment: Environment, now: number = Date
 
 /// The name the picker's This Mac row shows: the host's `localMachineName`. Its `machineName` names a
 /// seeded chat's machine, so an older host's `machineName` counts only when it is not the chat's machine.
-/// A Cloud machine's name never titles This Mac (Leo, 2026-10-30: "the ui is so ass in general for this tho").
+/// A Cloud machine's name never titles This Mac (Leo, 2026-10-30: "the ui is so bad in general for this tho").
 export function thisMacName(
   localMachineName: string | undefined,
   machineName: string | undefined,
@@ -254,7 +255,8 @@ export function environmentSections(environments: readonly Environment[]): Map<s
     environments.map((environment) => {
       if (environment.kind === "local") return [environment.id, "local"];
       if (environment.kind === "cloud") return [environment.id, "fleet"];
-      if (environment.autoCloud) return [environment.id, "autocloud"];
+      // The AutoCloud section only with its feature flag (`labs.autoCloud`, autoCloudLab.ts) on; off, the machine sorts as any other.
+      if (environment.autoCloud && autoCloudLabOn()) return [environment.id, "autocloud"];
       // acpmux's own word beats the name: `agent` is the fleet's, `own` the person's.
       if (environment.group === "agent") return [environment.id, "fleet"];
       if (environment.group === "own") return [environment.id, "mine"];

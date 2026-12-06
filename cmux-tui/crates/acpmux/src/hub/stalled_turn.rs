@@ -16,10 +16,18 @@
 //! secret waiting for the person, or its recorded owner (a sub-session's parent, the session a
 //! `spawnedBy` tag names) running or waiting on this daemon. The agent gets the cancel, and the
 //! turn ends right after through the forced end Stop uses (`cancel.rs`), so an agent that never
-//! answers still lets go of it. The session is then ready, its queue held as after any failed
-//! turn, and the idle harness exit (`idle.rs`) stops the agent after `idle_child` like any
-//! unused one; the next prompt resumes the chat. Nothing is closed and nothing is decided by
-//! name.
+//! answers still lets go of it. The session is then ready, its queue not held (the person's
+//! next prompt goes in at once), its agent marked to restart at its next quiet gap
+//! (`respawn_when_quiet`), and the turn goes on by itself once (`goal_watch.rs` `cut_cause`,
+//! `auto_resume.rs`); clients draw it as a stopped turn, never as an error card or a paused
+//! queue (Leo, 2026-11-30, on "Paused after an error: the agent showed no sign of work for
+//! 10m": "I don't think we should do this, or at least we don't need to show this message").
+//! Nothing is closed and nothing is decided by name.
+//!
+//! A harness that is alive is never cut: its own beats (`harness_beat`: Claude's `requesting`
+//! status, a retry of its model request, Claude's or Codex's) start the count again, and a turn
+//! waiting on a request its harness began gets [`OPEN_REQUEST_PERIOD`] of total silence, not
+//! [`FIRST_SIGN_PERIOD`].
 //!
 //! The count starts when the prompt goes out and moves with every sign of the model. An adopted
 //! turn's comes from its log (`hosts.rs` `open_work`), so a daemon restart neither restarts it
@@ -37,6 +45,9 @@
 use super::*;
 
 /// How soon a turn held at its deadline (a client shows it, its owner is busy) is looked at again.
+/// How often a heard turn logs `turn_alive` (`log_alive`): well under the shortest stalled bound
+/// (10 min), so a daemon that restarts reads a count at most this old.
+pub(super) const ALIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(120);
 const RECHECK: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// How many periods a turn quiet inside a tool call that has not ended gets: a long command
@@ -62,6 +73,36 @@ pub(super) const GOAL_PERIOD: std::time::Duration = std::time::Duration::from_se
 /// next prompt queued behind it) costs 10 minutes, not `stalledTurnEndMs`. The first sign of
 /// the model moves the turn to its own period.
 pub(super) const FIRST_SIGN_PERIOD: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// The longest a turn whose harness began its model request (`harness_beat`) may wait on that
+/// request with no word at all from its harness: no model sign, no retry, no new request. The
+/// request is open upstream (a provider or gateway slow to answer, Claude Code's own 10 minute
+/// request timeout and its retries), so it is work; only a harness that says nothing for this
+/// long is hung. 2026-11-30: every turn one Mac's chats ended at [`FIRST_SIGN_PERIOD`] in a day
+/// had its Claude Code alive and retrying a 409 or 429 or waiting on a slow gateway ("Paused
+/// after an error: the agent showed no sign of work for 10m"); Leo: "I don't think we should do
+/// this, or at least we don't need to show this message".
+pub(super) const OPEN_REQUEST_PERIOD: std::time::Duration = std::time::Duration::from_secs(40 * 60);
+
+/// The turn whose harness began its model request, by session id (`harness_beat`): it said so
+/// (Claude's `system/status` `requesting`) or is retrying it (`turn_retrying`). Until the model
+/// answers, that request is open upstream: the turn is alive, not one whose harness never began
+/// ([`FIRST_SIGN_PERIOD`]). Kept by turn id, so a new turn has begun nothing; one entry per chat.
+static BEGAN: std::sync::LazyLock<StdMutex<std::collections::HashMap<String, String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Whether `session`'s counted turn's harness began its model request ([`BEGAN`]).
+fn harness_began(session: &Session) -> bool {
+    let counted = session.stalled_counted.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let began = BEGAN.lock().unwrap_or_else(|e| e.into_inner());
+    counted.is_some_and(|turn| began.get(&session.id) == Some(&turn))
+}
+
+/// Notes that `session`'s turn `turn_id` began its model request ([`BEGAN`]).
+pub(super) fn note_began(session: &Session, turn_id: &str) {
+    let mut began = BEGAN.lock().unwrap_or_else(|e| e.into_inner());
+    began.insert(session.id.clone(), turn_id.to_owned());
+}
 
 /// Who holds a running turn past its stalled deadline.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -162,8 +203,46 @@ impl Hub {
     /// `session`'s model showed a sign of work now (`tap.rs`): its count starts again, and a
     /// stalled end decided before it is not carried out (`stalled_gen`).
     pub(super) fn heard_now(&self, session: &Session) {
-        session.heard_at.store(self.clock_now() as i64, Ordering::Relaxed);
+        let now = self.clock_now() as i64;
+        session.heard_at.store(now, Ordering::Relaxed);
         session.stalled_gen.fetch_add(1, Ordering::SeqCst);
+        self.log_alive(session, now);
+    }
+
+    /// At most once an [`ALIVE_EVERY`], a running turn whose model is heard logs `turn_alive`
+    /// {turnId}: the sign its log keeps. Most of what the tap hears (raw stream lines, a 429
+    /// retry) is never a record a restarted daemon reads back (`hosts/journal.rs`), so an
+    /// adopted turn's count started from its last logged chunk, minutes stale. One host,
+    /// 2026-11-30/12-01: 377 of 447 stalled ends came 4-10 s after an acpmux exe swap (04:48:20:
+    /// 26 turns heard 04:46:02, ended "no sign of work for 15m"). With this the count it
+    /// rebuilds is at most `ALIVE_EVERY` old.
+    fn log_alive(&self, session: &Session, now: i64) {
+        let every = ALIVE_EVERY.as_nanos() as i64;
+        let last = session.alive_logged_at.load(Ordering::Relaxed);
+        if last != 0 && now.saturating_sub(last) < every {
+            return;
+        }
+        let Some(turn) = session.turn() else {
+            return;
+        };
+        if session
+            .alive_logged_at
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+        {
+            self.append(session, "mux", "turn_alive", json!({"turnId": turn.turn_id}));
+        }
+    }
+
+    /// `session`'s harness is alive and working on its turn's model request (`tap.rs`: Claude's
+    /// `system/status` `requesting`; `turn_retry.rs`: a retry of that request, Claude's or
+    /// Codex's): not a sign of the model, so the turn is still unanswered (`silent_turn.rs`), but
+    /// its stalled count starts again, and the turn waits on an open request
+    /// ([`OPEN_REQUEST_PERIOD`]), not on a harness that never began ([`FIRST_SIGN_PERIOD`]).
+    pub(super) fn harness_beat(&self, session: &Session) {
+        let Some(turn) = Self::counted_turn(session) else { return };
+        note_began(session, &turn.turn_id);
+        self.heard_now(session);
     }
 
     /// A new turn, or a new agent for it, whose prompt is not written yet: no count runs and no
@@ -273,11 +352,14 @@ impl Hub {
         };
         let in_tool = !session.open_tools.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
         // The model has not answered this prompt yet (`prompt_heard`): a harness that never
-        // began its model call is cut after [`FIRST_SIGN_PERIOD`], not the configured period.
+        // began its model call is cut after [`FIRST_SIGN_PERIOD`], one waiting on the request it
+        // began after [`OPEN_REQUEST_PERIOD`] of silence (each retry starts it again), not the
+        // configured period.
         let unanswered =
             session.heard.load(Ordering::SeqCst) == session.prompt_heard.load(Ordering::SeqCst);
+        let first = if harness_began(session) { OPEN_REQUEST_PERIOD } else { FIRST_SIGN_PERIOD };
         let period = if unanswered && !in_tool {
-            period.min(u64::try_from(FIRST_SIGN_PERIOD.as_nanos()).unwrap_or(u64::MAX))
+            period.min(u64::try_from(first.as_nanos()).unwrap_or(u64::MAX))
         } else {
             period
         };
@@ -328,6 +410,14 @@ impl Hub {
             let heard = session.heard_at.load(Ordering::Relaxed);
             let silent_ms = (now as i64).saturating_sub(heard).max(0) as u64 / 1_000_000;
             tracing::warn!(session = %session.id, turn = %turn.turn_id, silent_ms, "the agent has shown no sign of work for stalledTurnEndMs: ending its turn");
+            // Its harness said nothing for the whole period: it is hung, not working. It restarts
+            // at its next quiet gap (`idle.rs` `quiet_respawn`, every idle gate and the census),
+            // and the turn goes on by itself once (`goal_watch.rs` `cut_cause`); nothing waits
+            // for the person (no paused queue, `turns/finish.rs`).
+            if !session.respawn_when_quiet.swap(true, Ordering::SeqCst) {
+                session.state_seq.fetch_add(1, Ordering::SeqCst);
+                self.events.row_changed(&session);
+            }
             // A turn nothing took the end of (no task waits on it) is tried again a period later.
             session.stalled_recheck.store(now.saturating_add(period), Ordering::Relaxed);
             let answer =
@@ -410,6 +500,18 @@ impl Hub {
     }
 }
 
+/// The chat's last turn's status as its tab shows it (`views.rs` `status_indicator`): a turn
+/// acpmux ended because its agent stopped answering goes on by itself and asks nothing of the
+/// person, so it reads `cancelled`, never `failed` (Leo, 2026-11-30, on "Paused after an error:
+/// the agent showed no sign of work for 10m").
+pub(super) fn shown_last_status(summary: &Value) -> Option<&str> {
+    let last = &summary["lastTurn"];
+    match last["status"].as_str() {
+        Some("failed") if last["detail"] == "stalled" => Some("cancelled"),
+        status => status,
+    }
+}
+
 /// The end of a stalled turn's error text ([`Hub::is_stalled_error`]).
 const STALLED_MARK: &str = "acpmux ended the turn (stalledTurnEndMs)";
 
@@ -434,3 +536,7 @@ mod first_sign_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "stalled_turn_goal_tests.rs"]
 mod goal_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "stalled_turn_alive_tests.rs"]
+mod alive_tests;

@@ -45,7 +45,8 @@ app="$work/cmux Remote (dev).app"
 [[ -d "$app" ]] || { echo "error: $zip has no cmux Remote (dev).app" >&2; exit 1; }
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == com.cmuxterm.remote.dev ]] ||
   { echo "error: unexpected bundle id" >&2; exit 1; }
-sign() { codesign --force --options runtime "$timestamp" ${keychain[@]+"${keychain[@]}"} --sign "$identity" "$@"; }
+# codesign-retry.sh: with --timestamp, Apple's timestamp service fails for a moment now and then.
+sign() { "$SCRIPT_DIR/../codesign-retry.sh" --force --options runtime "$timestamp" ${keychain[@]+"${keychain[@]}"} --sign "$identity" "$@"; }
 sign "$app/Contents/Frameworks/libcmux_computer_use.dylib"
 sign "$app/Contents/Frameworks/libWebRTC.dylib"
 sign "$app/Contents/Frameworks/libcmux_rd_screen.dylib"
