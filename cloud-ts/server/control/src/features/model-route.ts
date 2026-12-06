@@ -8,6 +8,9 @@ import type {
   CredentialsUpdate,
   CredentialsUpdateResult,
   IncludedModels,
+  MachineDirectClear,
+  MachineDirectLogin,
+  MachineDirectNeeded,
   MachineEnvUpdate,
   ModelCredentials,
   ModelFamily,
@@ -43,6 +46,7 @@ const providerOf = (model: string) => {
 
 /** The cmux model router's `GET /v1/inference/credits`. */
 type RouterCredits = { enabled: boolean; can_grant: boolean; balances: CreditBalance[] };
+import { MODEL_DIRECT_ENV, MODEL_ROUTE_THREAD_ENV } from "@cloud-ts/protocol/ext/model-route";
 import { visibleTo } from "../control.ts";
 import { plansFor } from "./plans.ts";
 import type { SqlValue } from "../sql.ts";
@@ -85,6 +89,9 @@ import type { Feature, FeatureCtx, RouteHandler, Routes } from "./types.ts";
 //   CLOUD_TS_ANTHROPIC_UPSTREAM, CLOUD_TS_OPENAI_UPSTREAM, CLOUD_TS_CHATGPT_UPSTREAM       upstream bases (tests, gateways)
 //   CLOUD_TS_INCLUDED_UPSTREAM    the cmux platform's model router, https://<platform>/v1/inference (unset or off: none)
 //   CLOUD_TS_INCLUDED_MODEL, CLOUD_TS_INCLUDED_OPUS_MODEL, CLOUD_TS_INCLUDED_FAST_MODEL     router ids for Claude's slots
+//   CLOUD_TS_CHATGPT_VIA          route (default): a ChatGPT plan login is used here, like every other; machine: it is
+//                                 sent to the thread's machine, whose agent holds it in memory and calls the plan's
+//                                 backend itself. For a control plane that backend does not answer (a hosted one).
 
 const PREFIX = "/v1/model";
 const FAMILIES: ModelFamily[] = ["anthropic", "openai"];
@@ -102,6 +109,11 @@ const APIS: Api[] = [
   { family: "openai", method: "GET", path: "/models", api: "models", metered: false },
 ];
 
+/** Said when the provider refused the person's own login on a model call. */
+const REFUSED: Record<ModelFamily, string> = {
+  anthropic: "Anthropic refused the login this chat runs on (a Claude sign-in or an API key). Connect it again in Settings > Cloud, then send again.",
+  openai: "OpenAI refused the login this chat runs on (an API key or a ChatGPT sign-in). Connect it again in Settings > Cloud, then send again.",
+};
 const familyOf = (agent: AgentKind): ModelFamily | null => (agent === "claude" ? "anthropic" : agent === "codex" ? "openai" : null);
 const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -186,6 +198,52 @@ export function modelRoute(): ModelRouteFeature {
     return env;
   };
 
+  /** The route for one thread's session on the person's own login: the route's values and the thread's name. */
+  const ownEnv = (token: string, family: ModelFamily, threadId: string) => {
+    const env = routeEnv(token, [family]);
+    if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${threadId}`;
+    // Codex sends headers from env names (its provider's `env_http_headers`): the machine's agent names this one.
+    else env[MODEL_ROUTE_THREAD_ENV] = threadId;
+    return env;
+  };
+
+  // ---------- a login used from the machine itself ----------
+
+  /** The credential of `threadId` that goes to its machine instead of staying behind the route, when there is one. */
+  const directOf = (threadId: string, family: ModelFamily): Extract<Credential, { kind: "plan" }> | null => {
+    if (ctx.env.CLOUD_TS_CHATGPT_VIA !== "machine" || family !== "openai" || !pinned.has(`${threadId}:${family}`)) return null;
+    const c = own.get(threadId)?.creds[family];
+    return c?.kind === "plan" ? c : null;
+  };
+  /** Whether the thread's calls are the machine's own: also true while its login is not held (it was, and is asked for). */
+  const direct = new Set<string>(); // threadIds (mirrors the table): its session's env stays the relay's when the login is not held
+  const markDirect = (threadId: string) => {
+    if (direct.has(threadId)) return;
+    direct.add(threadId);
+    ctx.sql.run("INSERT OR IGNORE INTO model_route_direct (thread_id) VALUES (?)", threadId);
+  };
+  const unmarkDirect = (threadId: string) => {
+    if (!direct.delete(threadId)) return false;
+    ctx.sql.run("DELETE FROM model_route_direct WHERE thread_id = ?", threadId);
+    return true;
+  };
+  const directEnv = (threadId: string) => ({ [MODEL_DIRECT_ENV]: "openai", [MODEL_ROUTE_THREAD_ENV]: threadId });
+  /** Sends the thread's login to its machine's agent (memory there). False when the machine is not connected. */
+  const pushDirect = (threadId: string, machineId: string): boolean => {
+    const c = directOf(threadId, "openai");
+    const o = own.get(threadId);
+    if (!c || !o) return false;
+    const body: MachineDirectLogin = {
+      threadId,
+      family: "openai",
+      upstream: upstreamUrl(ctx.env, c, "", ""),
+      headers: { authorization: `Bearer ${c.secret}`, ...(c.accountId ? { "chatgpt-account-id": c.accountId } : {}) },
+      ...(o.expiresAt !== null ? { expiresAt: o.expiresAt } : {}),
+    };
+    o.usedAt = Date.now();
+    return ctx.sendToMachine(machineId, { op: "ext", ns: MODEL_ROUTE_NS, type: "direct", body });
+  };
+
   // ---------- route tokens: stored only as hashes, leased, bound to one machine ----------
 
   const mint = (machineId: string) => {
@@ -246,6 +304,7 @@ export function modelRoute(): ModelRouteFeature {
       if (!m || m.state === "deleted") revoke(r.machine_id);
     }
     ctx.sql.run("DELETE FROM model_route_tokens WHERE expires_at < ?", now - 24 * 3600_000);
+    for (const id of [...direct]) if (!ctx.control.getThread(id)) unmarkDirect(id);
     for (const [id, c] of own)
       if (!ctx.control.getThread(id) || now - c.usedAt > 7 * 24 * 3600_000) {
         own.delete(id);
@@ -269,11 +328,22 @@ export function modelRoute(): ModelRouteFeature {
       pinned.add(`${threadId}:${f}`);
       ctx.sql.run("INSERT OR IGNORE INTO model_route_own (thread_id, family) VALUES (?, ?)", threadId, f);
     }
+    // A fresh login for a thread whose calls are its machine's own goes there at once: a running harness uses it.
+    const machineId = ctx.control.getThread(threadId)?.machineId;
+    if (directOf(threadId, "openai")) {
+      markDirect(threadId);
+      if (machineId) pushDirect(threadId, machineId);
+    }
     return families;
   };
   const clearCredentials = (threadId: string) => {
     own.delete(threadId);
     ownStore?.del(threadId);
+    const machineId = ctx.control.getThread(threadId)?.machineId;
+    if (unmarkDirect(threadId) && machineId) {
+      const body: MachineDirectClear = { threadId };
+      ctx.sendToMachine(machineId, { op: "ext", ns: MODEL_ROUTE_NS, type: "direct.clear", body });
+    }
     for (const f of FAMILIES) pinned.delete(`${threadId}:${f}`);
     ctx.sql.run("DELETE FROM model_route_own WHERE thread_id = ?", threadId);
   };
@@ -563,7 +633,12 @@ export function modelRoute(): ModelRouteFeature {
       const ttfbMs = performance.now() - t0;
       const headers = downstreamHeaders(up.headers);
       // The provider refused the person's own login: said on the thread, so a client can send a fresh one.
-      if (up.status === 401 && source === "own" && thread) askLogin(thread, family, "rejected");
+      if (up.status === 401 && source === "own" && thread) {
+        askLogin(thread, family, "rejected");
+        // A model call (not a listing some logins may not make): the turn ends saying whose login was refused,
+        // with the code a client shows its sign-in for, in place of the agent's own "authentication required".
+        if (api.metered) failLogin(thread, family, "rejected", REFUSED[family]);
+      }
       // The router's own refusal of an included call (a quota, a spend cap, an agreement still needed) is small JSON:
       // read whole, said on the thread, and handed to the harness as it came.
       if (source === "included" && (up.status === 402 || up.status === 403 || up.status === 429)) {
@@ -684,6 +759,7 @@ export function modelRoute(): ModelRouteFeature {
           expires_at INTEGER NOT NULL, rotated_at INTEGER);
         CREATE INDEX IF NOT EXISTS model_route_tokens_machine ON model_route_tokens (machine_id);
         CREATE TABLE IF NOT EXISTS model_route_own (thread_id TEXT NOT NULL, family TEXT NOT NULL, PRIMARY KEY (thread_id, family)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS model_route_direct (thread_id TEXT PRIMARY KEY) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS model_route_usage (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, thread_id TEXT, machine_id TEXT NOT NULL,
           user_id TEXT, team_id TEXT, family TEXT NOT NULL, api TEXT NOT NULL, model TEXT, credential TEXT NOT NULL, status INTEGER NOT NULL,
           outcome TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL,
@@ -692,6 +768,7 @@ export function modelRoute(): ModelRouteFeature {
         CREATE INDEX IF NOT EXISTS model_route_usage_team ON model_route_usage (team_id, ts);
       `);
       for (const r of c.sql.all<{ thread_id: string; family: string }>("SELECT thread_id, family FROM model_route_own")) pinned.add(`${r.thread_id}:${r.family}`);
+      for (const r of c.sql.all<{ thread_id: string }>("SELECT thread_id FROM model_route_direct")) direct.add(r.thread_id);
       sweeper?.();
       const store = (ownStore = sealed(c, "model-route.own"));
       // Only while there is something to clear: an idle team arms no wake-up for this.
@@ -726,31 +803,56 @@ export function modelRoute(): ModelRouteFeature {
       active.set(machine.id, thread.id);
       renew(machine.id, true);
       if (!family) return;
+      // A login the provider takes only from the machine: the machine's agent holds it, and the session is its relay's.
+      if (directOf(thread.id, family)) {
+        markDirect(thread.id);
+        pushDirect(thread.id, machine.id);
+        return { env: directEnv(thread.id) };
+      }
       // Open the upstream connection now, so the first model call does not pay for the handshake.
       if (mode() !== "off") warm(family, thread);
       // Own login on a machine that was not booted with the route for this family: this session gets it.
       if (mode() === "off" || routed().includes(family) || !pinned.has(`${thread.id}:${family}`)) return;
-      const env = routeEnv(mint(machine.id), [family]);
-      if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}`;
-      return { env };
+      return { env: ownEnv(mint(machine.id), family, thread.id) };
     },
 
     // Own login on a machine not booted with the route: a session the machine lost needs the route again. One
     // token per machine for this control plane's life, so a prompt mints nothing.
     sessionEnv(thread) {
       const family = familyOf(thread.agent);
+      if (family === "openai" && direct.has(thread.id)) return directEnv(thread.id);
       if (!family || !thread.machineId || mode() === "off" || routed().includes(family) || !pinned.has(`${thread.id}:${family}`)) return undefined;
       let token = resumeTokens.get(thread.machineId);
       if (!token) resumeTokens.set(thread.machineId, (token = mint(thread.machineId)));
-      const env = routeEnv(token, [family]);
-      if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}`;
-      return env;
+      return ownEnv(token, family, thread.id);
     },
 
     onThreadEvent(thread, e) {
       if (!thread.machineId) return;
       if (e.ev.t === "user") active.set(thread.machineId, thread.id);
       renew(thread.machineId);
+    },
+
+    // A direct call on a machine has no usable login: one held here is sent again (the machine's agent restarted);
+    // otherwise the thread's client is asked, as for a call through the route, and the turn ends when none comes.
+    onMachineExt(machineId, msg: Ext) {
+      if (msg.ns !== MODEL_ROUTE_NS || msg.type !== "direct.needed") return;
+      const b = (msg.body ?? {}) as MachineDirectNeeded;
+      const thread = typeof b.threadId === "string" ? ctx.control.getThread(b.threadId) : undefined;
+      if (!thread || thread.machineId !== machineId || !direct.has(thread.id)) return;
+      const r = resolve("openai", thread);
+      if (b.reason === "rejected") {
+        askLogin(thread, "openai", "rejected");
+        failLogin(thread, "openai", "rejected", "ChatGPT refused the sign-in this chat runs on. Sign in to ChatGPT again in Settings > Cloud, then send again.");
+        return;
+      }
+      if (!("error" in r)) return void pushDirect(thread.id, machineId);
+      const need = r.need ?? "missing";
+      const waiting = awaitLogin(thread, "openai", need, new AbortController().signal).then((got) => {
+        // A login that came was sent to the machine by `setCredentials`.
+        if (!got) failLogin(thread, "openai", need, r.error);
+      });
+      ctx.waitUntil(waiting);
     },
 
     onClientExt(client, msg: Ext) {

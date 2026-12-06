@@ -10,6 +10,24 @@ export const MODEL_ROUTE_ENV_KEYS = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN
 /** Sent on a route request made for one thread, so its usage is counted on exactly that thread. */
 export const MODEL_ROUTE_THREAD_HEADER = "x-cloud-ts-thread";
 
+/** In a session's env beside the route's values: the thread, for a harness that sends headers from env names (Codex). */
+export const MODEL_ROUTE_THREAD_ENV = "CLOUD_TS_MODEL_ROUTE_THREAD";
+
+/**
+ * In a session's env from the control plane, in place of the route's values: this session's model calls go from the
+ * machine itself to the provider, with the login held in the machine agent's memory (never its disk, never the
+ * harness's env or command line). For a login the provider takes only from where the agent runs: a ChatGPT plan's
+ * backend answers a hosted control plane's address with a block page. The value is the family. The machine's
+ * agent replaces it with the address and key of its own loopback relay (apps/machine/src/model-direct.ts).
+ */
+export const MODEL_DIRECT_ENV = "CLOUD_TS_MODEL_DIRECT";
+/** control -> machine, type "direct": the login one thread's direct calls are made with. Replaces the one held. */
+export type MachineDirectLogin = { threadId: string; family: ModelFamily; upstream: string; headers: Record<string, string>; expiresAt?: number };
+/** control -> machine, type "direct.clear": the thread's login is forgotten. */
+export type MachineDirectClear = { threadId: string };
+/** machine -> control, type "direct.needed": a direct call has no usable login (see ModelLoginNeeded for `reason`). */
+export type MachineDirectNeeded = { threadId: string; reason: "missing" | "expired" | "rejected" };
+
 export type ModelFamily = "anthropic" | "openai";
 
 /**
