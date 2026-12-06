@@ -72,6 +72,8 @@ import Testing
     func measure(_ variant: PageMenuVariant, _ kind: String, _ id: String, _ source: WorkspaceTabsSource) throws -> Metric {
         let kit = try #require(source.tabs.first { $0.id == id })
         let tab = try #require(source.workspaceTab(id))
+        // The palette lists the tab on screen's actions: this one.
+        source.activate(id)
         let drawer = TabsKitMenuItem.flattened(source.pageMenu(for: kit, from: .tabDrawer)).flatMap { $0 }
         let drawerIDs = Set(drawer.map(\.id))
         let opensDrawer = variant == .drawer
@@ -146,6 +148,7 @@ import Testing
         encoder.outputFormatting = [.sortedKeys]
         for (kind, id) in Self.kinds {
             let kit = try #require(source.tabs.first { $0.id == id })
+            source.activate(id)
             let drawer = Set(TabsKitMenuItem.flattened(source.pageMenu(for: kit, from: .tabDrawer)).flatMap { $0 }.map(\.id))
             // TabsKit adds Close Tab and Close Other Tabs to a card's menu itself.
             let card = Set(source.cardMenu(for: kit).flatMap { $0 }.map(\.id)).union(["Close Tab"])
@@ -167,6 +170,7 @@ import Testing
         let (_, source) = make()
         for (kind, id) in Self.kinds {
             let kit = try #require(source.tabs.first { $0.id == id })
+            source.activate(id)
             let full = Set(source.pageMenu(for: kit).flatMap { $0 }.map(\.id))
             let b = source.pageMenu(for: kit, variant: .submenu).flatMap { $0 }
             let inB = Set(b.map(\.id)).union(b.flatMap { $0.children.flatMap { $0 } }.map(\.id))

@@ -112,7 +112,8 @@ struct PageMenu: View {
             }
             // A submenu starts at its top, and its rows come in as a new list.
             .id(submenu?.id ?? "")
-            .accessibilityIdentifier("tabs.pageMenu.list")
+            // The menu stays mounted while shut: only an open one is the list.
+            .accessibilityIdentifier(expanded ? "tabs.pageMenu.list" : "tabs.pageMenu.shut")
             .accessibilityValue(submenu?.title ?? "")
             .scrollDisabled(contentHeight <= height)
             .scrollBounceBehavior(.basedOnSize)
