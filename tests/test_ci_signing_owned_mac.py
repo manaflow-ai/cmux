@@ -517,11 +517,7 @@ OWNED_PICK_EXEMPT: dict[tuple[str, str], str] = {}
 # and SIGNING_JOBS (which count keychain jobs on a mini) do not describe it. key_handoff_failures() holds it instead
 # to the shape that makes it safe: dispatch only, nightly-next only, release-next, one runner label from a variable,
 # no checkout or action (no repo code runs beside the keys), and every secret in the one step that writes them.
-KEY_HANDOFF_JOBS: dict[tuple[str, str], str] = {
-    ("signer-key-handoff.yml", "handoff"):
-        "cmux#74735: copies the NIGHTLY Developer ID identity and the ASC key into the signer drop once; "
-        "delete with its workflow after its run",
-}
+KEY_HANDOFF_JOBS: dict[tuple[str, str], str] = {}
 
 
 def key_handoff_failures(document: dict, job: dict) -> list[str]:
@@ -1345,24 +1341,6 @@ class ClassificationTests(unittest.TestCase):
         # Two jobs read the owned pick since #70590 and #70704 moved sign-live-code-variant, nightly-next-one and
         # nightly-next-deltas to any glaeda-trusted-next-signing runner (they read no signer pin).
         self.assertGreaterEqual(picked, 2, "no job reads the owned pick: is this the right tree?")
-
-    def test_a_key_handoff_that_leaves_its_safe_shape_is_named(self) -> None:
-        documents = workflows()
-        handoff = documents["signer-key-handoff.yml"]
-        self.assertEqual(key_handoff_failures(handoff, handoff["jobs"]["handoff"]), [])
-        job = dict(handoff["jobs"]["handoff"])
-        cases = {
-            "workflow_dispatch only": ({**handoff, "on": {"push": None}}, job),
-            "pins github.ref": (handoff, {**job, "if": "github.ref == 'refs/heads/nightly-next' || always()"}),
-            "release-next only": (handoff, {**job, "environment": "release"}),
-            "one runner label": (handoff, {**job, "runs-on": "${{ vars.A || 'glaeda-x' }}"}),
-            "uses no action": (handoff, {**job, "steps": [{"uses": "actions/checkout@v6"}, *job["steps"]]}),
-            "in one step only": (handoff, {**job, "steps": [*job["steps"], job["steps"][-1]]}),
-        }
-        for needle, (document, changed) in cases.items():
-            with self.subTest(needle):
-                found = key_handoff_failures(document, changed)
-                self.assertTrue(any(needle in why for why in found), found)
 
     @staticmethod
     def _with(documents: dict, workflow: str, name: str, job: dict) -> dict:

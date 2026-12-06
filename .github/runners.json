@@ -464,10 +464,6 @@
     "pr-pipeline.yml#ios": "apple-ios",
     "cmux-next-pr-pipeline-ios-batch.yml#ios": "apple-ios",
     "ios-screenshots.yml#screenshots": "apple-ios",
-    "ios-streamed-validate.yml#validate": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "ios-testflight.yml#upload": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."

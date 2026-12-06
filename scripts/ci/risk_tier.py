@@ -207,7 +207,7 @@ RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         # A measure script named for the nightly it measures; any other release word there stays high.
         r"re:^scripts/measure/(?![^/]*(sign|notari|appcast|sparkle|release|publish|deploy|promote|rollback))[^/]*nightly[^/]*$",
         # Publishes the docs site or the fleet's repo mirror, not the app. Named one by one.
-        ".github/workflows/docs-deploy-reusable.yml", "scripts/repo-archive/publish.sh",
+        "scripts/repo-archive/publish.sh",
         "scripts/repo-archive/cmux-repo-archive-publish.service", "scripts/repo-archive/cmux-repo-archive-publish.timer",
         # A star prompt and copy that live in the updater module.
         NEXT + "CmuxNextUpdater/GitHubStar/*", NEXT + "CmuxNextUpdater/UpdaterStrings.swift",

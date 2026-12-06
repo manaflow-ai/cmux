@@ -4622,15 +4622,12 @@ class IOSWiring(unittest.TestCase):
                 {"run_attempt": 1, "event": "workflow_dispatch", "path": f".github/workflows/{name}",
                  "head_repository": {"id": 1}, "repository": {"id": 1}}, []), name)
 
-    def test_streamed_validation_and_signing_stay_on_blacksmith(self):
-        for name in ("ios-streamed-validate.yml", *SIGNING_WORKFLOWS):
+    def test_signing_stays_on_blacksmith(self):
+        for name in SIGNING_WORKFLOWS:
             text = (WORKFLOWS / name).read_text()
             for routed in ("python3 scripts/ci/ios_runner_pool.py", "needs.runner.outputs", "vars.CI_IOS_OWNED",
                            "vars.CI_PR_POOL_OWNED"):
                 self.assertNotIn(routed, text, f"{name} must not route to an owned Mac")
-        validate = self.workflow("ios-streamed-validate.yml")["jobs"]["validate"]
-        self.assertEqual(runs_on_of(validate), "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
-                                              "fromJSON(vars.RUNNER_POOLS).macos_26 }}")
 
     def test_home_secrets_are_removed_however_the_job_ends(self):
         # A reused runner keeps $HOME: every job that writes a secret file there
@@ -4647,7 +4644,7 @@ class IOSWiring(unittest.TestCase):
                                  and f'rm -f "$HOME/{secret}"' in str(other.get("run") or "")]
                         self.assertTrue(later, f"{path.name} {job_name}: {secret} is never removed")
                         checked.add(path.name)
-        self.assertTrue({"ios-streamed-validate.yml"} <= checked, checked)
+        self.assertTrue(checked, "no workflow writes a secret file under $HOME: is this the right tree?")
 
 
 class LiveIdleRunners(unittest.TestCase):
@@ -5135,6 +5132,8 @@ class SharedRunnerStateTests(unittest.TestCase):
             "nightly_runner_preflight.py",
             # Picks the signer Mac for nightly-next-one, one build per Mac (#49139).
             "nightly_next_signer_pick.py",
+            # Picks the runner for cmux INTERNAL's iOS beta archive (ios-beta-testflight.yml, #75408).
+            "ios_internal_runner.py",
         }
         for workflow in WORKFLOWS.glob("*.yml"):
             doc = yaml.safe_load(workflow.read_text())

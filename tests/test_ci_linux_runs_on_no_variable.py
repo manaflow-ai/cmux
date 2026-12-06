@@ -61,7 +61,6 @@ REMAINING: dict[str, int] = {
     # compile: CI_SIDE_LANE_RUNNER names the side-lane runner the golden compile runs on.
     "nightly-golden-compile.yml": 1,
     # handoff: SIGNER_HANDOFF_RUNNER names the signer that receives the NIGHTLY signing keys (RFD 0265).
-    "signer-key-handoff.yml": 1,
 }
 
 

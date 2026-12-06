@@ -33,10 +33,8 @@
 .github/workflows/cmux-tui-channel-heal.yml	heal
 .github/workflows/cmux-tui-release-delivery.yml	delivery
 .github/workflows/cmux-tui-testbox-warmup.yml	cmux-tui-rust
-.github/workflows/docs-deploy-reusable.yml	deploy
 .github/workflows/feature-flag-review-drift.yml	report
 .github/workflows/fleet-artifact-cdn.yml	deploy
-.github/workflows/ios-streamed-validate.yml	validate
 .github/workflows/nightly-next-feed-watch.yml	watch
 .github/workflows/nightly-next-launch-smoke.yml	crashed
 .github/workflows/nightly-next-launch-smoke.yml	pick
