@@ -2113,7 +2113,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Every parsed byte, the reset and replay the gate holds included:
         // the bench's echo and drain offsets count them (fleet bench
         // 2026-10-26: a 2-byte gap read idle echo as 413 ms, drain as -1).
-        TerminalBenchProbe.shared?.outputProcessed(raw)
+        if let probe = TerminalBenchProbe.shared, probe.counts(self) { probe.outputProcessed(raw) }
         #endif
         let replayDone = replayGate.parsed(raw)
         finder.outputArrived()
@@ -2705,7 +2705,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if firstEcho.presented() { LaunchMarks.shared.mark("terminal_echo_presented") }
         if model.connectionState.isAttached { LaunchMarks.shared.mark("terminal_ready") }
         #if DEBUG
-        if let probe = TerminalBenchProbe.shared {
+        if let probe = TerminalBenchProbe.shared, probe.counts(self) {
             probe.presented()
             if probe.readScreen == nil {
                 probe.readScreen = { [weak self] in self?.surface.screenRows()?.rows }
