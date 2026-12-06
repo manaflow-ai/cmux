@@ -274,9 +274,10 @@ pub(crate) fn decorate_workspace_list_fields(
         object.insert("group_name".into(), group_name.map_or(Value::Null, Value::String));
         object.insert(
             "sidebar_position".into(),
-            position
-                .and_then(|position| u64::try_from(position).ok())
-                .map_or(Value::Null, |position| json!(position)),
+            position.map_or_else(
+                || json!(0_u32),
+                |position| json!(u32::try_from(position).unwrap_or_default()),
+            ),
         );
     }
     Ok(())
