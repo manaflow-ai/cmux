@@ -142,6 +142,11 @@ class FakeGitHub:
                           {"id": 20, "event": "push", "head_branch": "feat-cmux-next", "status": "completed",
                            "conclusion": "failure", "head_sha": BASE_SHA}]
         self.routes: list[str] = []
+        self.dispatched: list[tuple[str, str, str]] = []
+
+    def dispatch(self, repo, workflow, ref):
+        self.dispatched.append((repo, workflow, ref))
+        return 77
 
     def json(self, route, *, paginate=False):
         self.routes.append(route)
@@ -229,6 +234,30 @@ class StaleTestedBaseGitHub(FakeGitHub):
             self.routes.append(route)
             return {"status": "ahead"}  # the base's pass is at a commit after the one the head's run tested
         return super().json(route, paginate=paginate)
+
+
+class RefusedAtSetupNeedsNoRunStep(unittest.TestCase):
+    """cmux#73669, run 47094471457: 'session move tests (transfer_cli)' failed on a test's panic and was called
+    "refused at setup by its runner", because the job was read with no steps."""
+
+    PANIC_LOG = ("2026-12-03T11:20:00.0000000Z ##[group]Run cargo test -p acpmux --test transfer_cli\n"
+                 "2026-12-03T11:26:16.5012201Z never hibernated: {}\n"
+                 "2026-12-03T11:26:16.6000000Z test result: FAILED. 44 passed; 1 failed\n")
+
+    def test_no_steps_with_a_log_of_a_run_step_is_not_a_setup_refusal(self):
+        self.assertFalse(excuse.refused_at_setup({"steps": []}, self.PANIC_LOG))
+        self.assertFalse(excuse.refused_at_setup({}, self.PANIC_LOG))
+
+    def test_no_steps_and_no_run_step_is_still_a_setup_refusal(self):
+        self.assertTrue(excuse.refused_at_setup({"steps": []}))
+        self.assertTrue(excuse.refused_at_setup({"steps": []}, "2026-12-03T11:20:00Z Waiting for a runner\n"))
+
+    def test_a_failed_setup_step_or_the_hook_is_a_refusal_whatever_the_log(self):
+        failed = {"steps": [{"name": "Set up runner", "conclusion": "failure"}]}
+        self.assertTrue(excuse.refused_at_setup(failed, self.PANIC_LOG))
+        ok = {"steps": [{"name": "Set up job", "conclusion": "success"}]}
+        self.assertTrue(excuse.refused_at_setup(ok, "##[error]" + excuse.HOOK_REFUSAL + ": busy"))
+        self.assertFalse(excuse.refused_at_setup(ok, self.PANIC_LOG))
 
 
 class StaleTestedBase(unittest.TestCase):
@@ -450,6 +479,63 @@ class FixedAfterTestedBase(unittest.TestCase):
                 self.assertEqual(verdict, "refused")
                 self.assertIn(f"'{SWIFT}' tested a stale base", said)
                 self.assertIn("not fixed after its tested base", said)
+
+
+class FixedAfterTestedBaseRedElsewhere(unittest.TestCase):
+    """hq#48560 and hq#48604, 2026-12-05: main's go workflow was red at 'go vet' for minutes at the PRs' tested bases
+    and at 'go test' ever since, so the newest base verdict and the first one after the tested base were red, at a step
+    the head never failed. The head's red step was the base's at the tested base and passes after it: excused, on a
+    land as on a base merge. A first verdict after it that fails the head's own step still refuses."""
+
+    LINT = "Run lint"
+
+    def red_elsewhere(self, **kwargs):
+        gh = FixedAfterTestedBaseGitHub(**kwargs)
+        for job, run, sha in ((2, 20, NEW_BASE_SHA), (4, 32, FIX_SHA)):
+            gh.jobs[job] = failed_job(job, run, sha)
+            gh.jobs[job]["steps"][2]["conclusion"] = "success"
+            gh.jobs[job]["steps"].append({"name": self.LINT, "status": "completed", "conclusion": "failure"})
+            gh.logs[job] = log(SWIFT, self.LINT, "##[error]lint: Sources/Other.swift:3:1: error: unused")
+        gh.base_runs[0]["conclusion"] = "failure"
+        return gh
+
+    def judged(self, gh):
+        try:
+            return "excused", excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+        except excuse.Refused as refused:
+            return "refused", str(refused)
+
+    def test_a_step_red_at_the_tested_base_and_green_after_it_is_excused_while_the_base_is_red_elsewhere(self):
+        verdict, said = self.judged(self.red_elsewhere())
+        self.assertEqual(verdict, "excused", said)
+        line = "\n".join(said)
+        self.assertIn(f"excused '{SWIFT}': red on its tested base, fixed after it (fix in {STALE_TESTED_BASE}..{FIX_SHA}: "
+                      f"feat-cmux-next run 32 at {FIX_SHA} is the first verdict after the tested base, green on every "
+                      f"step this head failed ({TEST_STEP}), red elsewhere: the base's own; red at or before it in run 30",
+                      line)
+
+    def test_a_first_verdict_after_it_red_on_the_heads_own_step_still_refuses(self):
+        gh = self.red_elsewhere()
+        gh.jobs[4]["steps"][2]["conclusion"] = "failure"
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "refused")
+        self.assertIn("not fixed after its tested base", said)
+        self.assertIn("on a step this head failed", said)
+
+    def test_a_base_not_red_at_the_tested_base_still_refuses(self):
+        verdict, said = self.judged(self.red_elsewhere(red="success"))
+        self.assertEqual(verdict, "refused")
+        self.assertIn("not fixed after its tested base", said)
+
+    def test_steps_green_in_wants_every_failed_step_passed_once(self):
+        head = failed_job(1, 10, HEAD)
+        base = failed_job(2, 20, BASE_SHA)
+        self.assertIsNone(excuse.steps_green_in(head, base))
+        base["steps"][2]["conclusion"] = "success"
+        self.assertEqual(excuse.steps_green_in(head, base), [TEST_STEP])
+        base["steps"].append({"name": TEST_STEP, "conclusion": "failure"})
+        self.assertIsNone(excuse.steps_green_in(head, base))
+        self.assertIsNone(excuse.steps_green_in({**head, "steps": []}, base))
 
 
 class TwoWorkflowGitHub(FakeGitHub):
@@ -4090,6 +4176,22 @@ class WebShardBaseVerdict(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next verdict at or after this PR's merge-base yet: "
                                     "the newest, a pass in run 20"):
             self.judge(gh)
+
+    def test_a_stale_base_verdict_dispatches_the_workflow_on_the_base_tip_in_any_repo(self):
+        # cmux-platform#3449 waited 2.3 h: no main run at or after the merge-base, and nothing started one.
+        gh = WebShardBaseGitHub()
+        json = gh.json
+
+        def answer(route, *, paginate=False):
+            if f"/compare/{NEW_BASE_SHA}...{PUSHED_BASE_SHA}" in route:
+                return {"status": "behind"}
+            return json(route, paginate=paginate)
+
+        gh.json = answer
+        with self.assertRaisesRegex(excuse.Refused, "merge-base yet: .*: dispatched \\S+ run 77 on the "
+                                    "feat-cmux-next tip for a base verdict"):
+            self.judge(gh)
+        self.assertEqual([(repo, ref) for repo, _, ref in gh.dispatched], [(REPO, "feat-cmux-next")])
 
     def test_a_pull_request_run_of_the_base_caller_is_never_base_evidence(self):
         gh = WebShardBaseGitHub()
@@ -10374,6 +10476,23 @@ class WsCheckPerTest(unittest.TestCase):
         self.merge_base_case({self.DEPLOY: self.ws_deploy("test_lane_place") + ["Segmentation fault (core dumped)"]})
         with self.assertRaisesRegex(excuse.Refused, "a crash is never a base red"):
             self.judge()
+        # A base commit's read leaves a crashed unit out (it excuses nothing) instead of failing the whole verdict.
+        crashed = {self.DEPLOY: self.ws_deploy("test_lane_place") + ["Segmentation fault (core dumped)"]}
+        self.merge_base_case(crashed)
+        kind, verdict = excuse.ws_check_base_verdict(self.gh.REPO, self.gh.MERGE_BASE, self.gh)
+        self.assertEqual(kind, "fail", verdict)
+        self.assertFalse(verdict.get("unreadable"))
+        self.assertEqual(verdict["steps"][self.DEPLOY]["tests"], frozenset())
+
+    def test_a_crash_word_quoted_in_a_tests_output_is_no_crash(self):
+        # main e51261b31459's test_perf_vm_replay.py red printed its fixture, whose "error" quotes a Bun segfault: its
+        # verdict read as crashed, and so did every main verdict holding that red (12 unreadable).
+        quoted = ('perf-vm-replay: {"frame_p95_ms": null, "commit": "abc123", "error": "the replay wrote no reading '
+                  'in 2 tries: panic: Segmentation fault at address 0x0 | Bun v1.4.4 (Linux x64)"}')
+        self.assertIsNone(excuse.ws_check_crash(["FAIL: test_x (test_perf_vm_replay.Replay)", quoted]))
+        for crash in ("Segmentation fault (core dumped)", "panic: Segmentation fault at address 0x0",
+                      'bash: line 1: 812 Killed python3 "tools/x.py"', 'ran "tools/x.py": Fatal Python error: abort'):
+            self.assertEqual(excuse.ws_check_crash([quoted, crash]), crash)
 
     def test_a_merge_base_red_past_a_base_pass_needs_the_pr_to_leave_the_fix_alone(self):
         # LW#3538: main passed at 209e7eb6 (#3524's fix) after the merge-base 187b3ca3, then went red on another step.

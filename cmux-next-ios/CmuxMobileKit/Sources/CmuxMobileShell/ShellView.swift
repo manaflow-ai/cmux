@@ -41,6 +41,9 @@ final class KeptModel<Model: AnyObject> {
         return made
     }
 
+    /// The kept model, if one was made.
+    var current: Model? { kept }
+
     func discard(cleanup: (Model) -> Void = { _ in }) {
         if let kept { cleanup(kept) }
         kept = nil
@@ -92,6 +95,10 @@ struct ShellView: View {
                 store.macLinkStatus[mac.id] = phase.statusLine(macName: mac.name, block: block)
                 store.macLinkDiagnostics[mac.id] = phase.diagnosticLine(macName: mac.name, block: block)
             }
+            // A fixed path report for Settings → Transport → Connection and the DEV link overlay.
+            if auth.isMock, let demo = UserDefaults.standard.string(forKey: "cmux-mobile-link-report-demo") {
+                LinkOverlayHost.applyLaunchDemo(demo, to: store)
+            }
             #endif
             if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
@@ -116,6 +123,7 @@ struct ShellView: View {
         .ignoresSafeArea()
         #if DEBUG
         .modifier(BillingDemoSheet(billing: billing))
+        .modifier(LinkOverlayHost(store: shell.store))
         #endif
         .cmuxMobileToast($shell.toast)
         .modifier(LiveCallHost(shell: shell))
@@ -214,13 +222,27 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            // Before the demo: WorkspacesLaunchStatesUITests reads every frame of its first load.
+            LaunchBandMeter.startIfRequested()
+            MainStallWatchdog.startPingLogIfRequested()
             NewTabLiveProbe.attach(shell)
+            PhoneNavRig.attach(shell)
+            // Settings > Developer > Performance: the monitor, its dashboard and the stress bench.
+            PerfHub.attach(shell)
+            // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
+            MockStripMac.start(shell.store)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
             MockGroupsLiveTicker.runIfConfigured(store: shell.store)
+            // `-cmux-mobile-mock-mac-standby starts|refuses|never`: Start cmux on an offline Mac (StartMacFromPhoneUITests).
+            MockMacStandby.runIfConfigured(store: shell.store)
+            // The stress fleet's chats come over acpmux's protocol from an in-app Mac (StressCodexMac).
+            StressCodexLink.install()
+            // `CMUX_MOBILE_STRESS_MOCK=N`: N workspaces of Codex chats, kept busy (Settings > Developer > Stress).
+            StressMockFleet.shared.seedFromEnvironment(into: shell.store)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
@@ -362,12 +384,12 @@ private struct LiveCallHost: ViewModifier {
     let shell: ShellModel
     private let call = ChiefLiveCall.shared
     private let voice = AgentVoiceMode.shared
-    /// Calls are hidden for v1 (UnfinishedFeature.chiefCalls). Voice mode is a call to an agent on
-    /// the same OpenAI key page, so it goes with them: no composer voice button while hidden.
-    @AppStorage(UnfinishedFeature.chiefCalls.switchKey) private var callsSwitch = ""
+    /// Voice mode is hidden for v1 (UnfinishedFeature.voice): with no account installed there is no
+    /// voice button in either composer and nothing starts the voice bar. A flip installs or removes it.
+    @AppStorage(UnfinishedFeature.voice.switchKey) private var voiceSwitch = ""
 
     private var voiceAccountID: String? {
-        guard UnfinishedFeature.chiefCalls.isEnabled(stored: callsSwitch), shell.auth.isSignedIn else { return nil }
+        guard UnfinishedFeature.voice.isEnabled(stored: voiceSwitch), shell.auth.isSignedIn else { return nil }
         return shell.auth.user?.id
     }
 

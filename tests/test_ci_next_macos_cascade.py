@@ -2639,6 +2639,8 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "cmux-tui-team-signed.yml build-helper: runs-on[0]",
         "cmux-tui-team-signed.yml sign-helper: runs-on[0]",
         "ios-appstore-upload.yml upload: runs-on[0]",
+        # cmux β's RC signer: the release environment's App Store Connect key and distribution certificate.
+        "ios-beta-testflight.yml upload: runs-on[0]",
         "ios-e2e.yml mac-ios-e2e: runs-on[0]",
         "ios-internal-nightly.yml archive: runs-on[0]",
         "ios-internal-nightly.yml upload: runs-on[0]",
@@ -2737,7 +2739,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         # The switch resumes Blacksmith with no code change: `on` reaches it again where it did before.
         for where in ("cmux-next.yml daemon-test: runs-on[0]", "cmux-next.yml swift-test: runs-on[0]",
                       "cmux-next.yml fast-tier: runs-on[0]", "cmux-next.yml release-compile: runs-on[0]"):
-            # Not GUI_LAST_RESORT: #68244 retired its Blacksmith literal ("don't keep teh bullshit labels around
+            # Not GUI_LAST_RESORT: #68244 retired its Blacksmith literal ("don't keep teh nonsense labels around
             # anymore anywhere"), so `on` sends the GUI last resort to the owned cmux-mac, not Blacksmith.
             with self.subTest(where=where):
                 self.assertTrue(self.blacksmith_labels(routes[where], ("on",)), where)

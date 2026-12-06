@@ -29,7 +29,7 @@ and are cited by file name only. Do not copy them into the repo.
 | User message is a right-aligned rounded bubble; assistant text has no bubble | `claude-09-chat`, `grok-05-streaming-code`, `chatgpt-17-diff-table-stream` | Gray bubble (Claude and Grok); ChatGPT's tinted blue bubble is rejected (blue). |
 | Code card: language label + copy, mono body, horizontal scroll, no line numbers | `grok-05-streaming-code`, `chatgpt-17-diff-table-stream` | Section 4.6. |
 | Under an answer: small icon action row; `...` menu with a timestamp header | `chatgpt-24-answer-end-actions`, `chatgpt-25-answer-more-menu`, `grok-07-answer-end-actions`, `grok-08-more-menu` | Section 6.7. |
-| Long-press a bubble: lift + menu with timestamp header, Copy, Select text, Share | `chatgpt-19-bubble-context-menu`, `chatgpt-20-select-text` | Native `.contextMenu` with a `Section` header. |
+| Long-press a bubble: lift + menu with timestamp header, Copy, Select text, Share | `chatgpt-19-bubble-context-menu`, `chatgpt-20-select-text` | Rejected (Aziz, 2026-12-03): no transcript row has a long-press menu. A hold selects text in place with handles, the loupe and the edit menu (Copy, Look Up, Share); the row's actions are the answer's action row. |
 | Jump-to-bottom glass circle above the composer, hidden at bottom | `chatgpt-17-diff-table-stream` (centered), `grok-05-streaming-code` (trailing) | Centered (ChatGPT): it does not collide with trailing scroll indicators. |
 | Empty state: centered small glyph, title, one secondary line, white capsule CTA, optional text button | `claude-02-code-empty`, `chatgpt-11-codex-connect-empty`, `chatgpt-28-projects-empty` | Section 7.2. |
 | Failure: inline card in transcript, list-level "Couldn't load ..." + Retry capsule | `grok-09-failure-paywall-card`, `chatgpt-06-codex-error-state` | Section 7.3. |
@@ -203,7 +203,7 @@ the diff viewer's sticky file header.
 | Tabs | Home `house` / `house.fill`; Workspaces `square.stack.3d.up` / `.fill`; Feed `bubble.left.and.text.bubble.right` / `.fill`; Settings `gearshape` / `.fill`; Search (role) `magnifyingglass` |
 | Composer | `plus`, `mic`, `arrow.up` (send), `stop.fill` (stop), `keyboard`, `keyboard.chevron.compact.down` |
 | `+` menu | `camera`, `photo.on.rectangle`, `paperclip` (Files), `checklist` (Plan mode), `lock.shield` (Permission mode), `slash.circle` (Commands) |
-| Answer actions | `doc.on.doc` (copy, swaps to `checkmark` for 1.5 s), `square.and.arrow.up`, `arrow.clockwise`, `ellipsis` |
+| Answer actions | `doc.on.doc` (copy: morphs to `checkmark` with the symbol replace transition and a light tap, holds 1.5 s, morphs back; a crossfade under Reduce Motion), `square.and.arrow.up`, `arrow.clockwise`, `ellipsis` |
 | Tool calls | read `doc.text`, edit `pencil`, write `doc.badge.plus`, bash `terminal`, search `magnifyingglass`, web `globe`, task/agent `person.2`, todo `checklist`, MCP `puzzlepiece.extension`, failed `exclamationmark.triangle.fill` |
 | Permission | `hand.raised.fill` |
 | Question | `questionmark.bubble` |
@@ -559,16 +559,18 @@ Layout (expanded or focused), inside a `GlassEffectContainer`:
 ### 4.4 Message rows
 
 - `UserBubble`: section 2.3 metrics; `bubble` fill; `body` text; images above text as a
-  stacked strip (radius 16). Long press: native context menu with header "Today, 11:51 AM"
-  (`chatgpt-19`), items Copy, Select text, Edit and resend (only last), Share.
-  Select text: replaces the bubble with a selectable `Text` and shows the system edit menu
-  (`chatgpt-20-select-text`).
+  stacked strip (radius 16). Long press: selects the held word in place with handles, the
+  loupe while held, and the system edit menu (Copy, Look Up, Share); no lifted bubble and no
+  context menu (Aziz, 2026-12-03). Edit and resend, Bookmark and Read Aloud are in a section of
+  the answer's `...` menu headed by the prompt's time. The same hold selects text in answers,
+  code blocks, tables, thinking, tool cards and diffs.
 - `AssistantBlock`: full width, 20 pt margins, markdown per 2.2; no avatar, no name (all
   three). Agent name appears only in the toolbar title.
 - `ActionRow` (after a completed assistant turn): `IconAction`s copy, share, retry, more; 4 pt
   gap, 12 pt above; trailing `meta` duration ("41s", Grok `5.47s`). More menu header
   "Today, 11:51 AM", items: Copy as Markdown, Fork from here (new session), Retry, Report issue
-  (`chatgpt-25-answer-more-menu`, `grok-08-more-menu`).
+  (`chatgpt-25-answer-more-menu`, `grok-08-more-menu`); then a section headed by the prompt's time
+  with the prompt's Edit and resend, Bookmark and Read Aloud (its bubble has no long-press menu).
 - Footer disclaimer: none (Claude's "Claude is AI and can make mistakes" is the model vendor's).
 - Suggested follow-ups (Grok `grok-07`): not in v1.
 
@@ -893,8 +895,9 @@ When the agent requests permission (ACP `session/request_permission`):
 inside the composer's `GlassEffectContainer` with a shared `glassEffectID` namespace so it
 emerges from the composer. Visible when distance from bottom > 80 pt; appear/disappear: scale
 0.85 ↔ 1 + opacity with `snap`. Tap: scroll to bottom with `.smooth(duration: 0.35)` and
-re-enable follow. While streaming and not following, the circle shows a 2 pt `label` ring
-pulsing (new content below).
+re-enable follow. The circle is its arrow alone, also while the agent works: no ring, badge or
+spinner (the transcript's working row already shows a running turn; Aziz, 2026-12-04: "Jump to
+bottom buttons should never have these spinners as they're redundant").
 
 ### 6.10 Comparison checklist (agent chat)
 
@@ -984,6 +987,9 @@ in the available area (above the composer when one exists): symbol 28 pt `label`
     with Wake-on-LAN" (when supported, future) / "Retry".
   - Recovered: `checkmark` + "Connected" for 1.5 s then hides.
   Enter/exit: move from y - 12 + opacity, `snappy`. Never more than one banner.
+  It takes its room, never covers (T40): a list at its top moves down by the banner's height and
+  back when it goes, so the first header and row stay readable at every type size up to AX5; a
+  list scrolled into its rows does not move.
 - Stale data: lists keep the last snapshot visible with rows at full opacity; a `meta` "Updated
   2m ago" appears in the section header. Composers disable (4.3) with the reason.
 - Terminal: on disconnect the surface dims to 60% under a centered `FailureCard`-style glass
@@ -1327,11 +1333,10 @@ icon and snippet).
 
 ### 12.1 File list
 
-- Toolbar: back, principal "Changes" with `meta` second line naming the source ("This turn",
-  "Edits in this chat"; no file count, the summary row says it), trailing `ellipsis` (Unified /
-  Split, Wrap lines, Hide whitespace, Show viewed files).
-- Summary header row: "8 files changed" `headline`, then `+120 −34` in diff colors and "2 of 8
-  viewed" (no five-square bar: the Mac's toolbar shows only the counts).
+- Toolbar: back, principal "Changes" with `meta` second line "<branch> · 8 files", trailing
+  `ellipsis` (Unified / Split, Wrap lines, Hide whitespace, Show viewed files).
+- Summary header row: "8 files changed" `headline`, then `+120 −34` in diff colors and a
+  5-segment bar (GitHub style: green/red/gray squares, 8 x 8, radius 2).
 - File rows 56 h: status letter badge (M/A/D/R, 20 x 20, radius 5, `caption` semibold mono:
   M `warning`, A `success`, D `danger`, R `label2`), file name `body` + directory `footnote`
   `label2` (truncates head), trailing `+12 −4` `meta` mono in diff colors and a viewed toggle
@@ -1359,10 +1364,9 @@ icon and snippet).
   `CommentThreadRow` insertion between any two lines), Copy line, Copy with line number, Open
   file at line. Tapping the gutter selects a line range (drag to extend) for future comments
   (GitHub mobile comments on any line, changelog 2026-02-03).
-- Bottom glass toolbar (system bottom toolbar): `chevron.up` / `chevron.down` previous and next
-  file, `ToolbarSpacer`, `chevron.up.2` / `chevron.down.2` previous and next change. Viewed is the
-  sticky header's toggle only. A viewed file collapses to its header, with no text under it (the
-  Mac's diff viewer collapses a file marked viewed); the header's toggle opens it again.
+- Bottom glass toolbar (system bottom toolbar): `chevron.up` prev file, `chevron.down` next
+  file, `ToolbarSpacer`, "Mark viewed" glass capsule. Viewed files collapse to their header in
+  the all-files scroll mode.
 - Performance: `UICollectionView` with compositional list layout for diffs > 2,000 lines; text
   laid out with TextKit 2 per row; syntax highlight off the main actor.
 

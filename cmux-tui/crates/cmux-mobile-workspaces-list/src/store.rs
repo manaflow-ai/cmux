@@ -14,7 +14,9 @@
 //!   [`WorkspacesList::value`] / the plan handle when a cell is configured.
 //!   Neither waits on planning or on disk: the main thread takes only the
 //!   frame mailbox's lock and the value table's read lock, which ingest
-//!   holds for a map insert.
+//!   write-locks only to insert a batch's finished values. Everything else
+//!   (`fold` too) takes the store's lock, which `prepare` holds while it
+//!   plans: background queue only.
 //!
 //! Never stale: a value change shows on the next frame (the value lane
 //! names the row; the cell reads the latest value), a structure change on
@@ -637,8 +639,12 @@ impl WorkspacesList {
             .and_then(|d| d.order.as_ref())
             .is_some_and(|order| order.sorts_by_value);
         let mut incoming: HashSet<&str> = HashSet::with_capacity(rows.len());
+        let mut fresh: Vec<(RowKey, RowValue)> = Vec::with_capacity(rows.len());
         {
-            let mut values = self.values_write();
+            // Only ingest writes values, and only under `inner`: reading here
+            // and inserting below sees no other writer between the two, and
+            // the main thread's `value()` waits only for the inserts.
+            let values = self.values_read();
             for input in &rows {
                 if !incoming.insert(input.id.as_str()) {
                     continue;
@@ -655,7 +661,16 @@ impl WorkspacesList {
                         reorder |= difference.resource || (difference.sort_keys && sorts_by_value);
                         touched.push((key, difference.shape));
                     }
-                    None => membership = true,
+                    None => {
+                        membership = true;
+                        // Back before any frame showed it gone, the row never
+                        // left the list on screen: no insert draws it fresh,
+                        // so it redraws in place (a frame that does insert it
+                        // leaves it out of the value lane).
+                        if back {
+                            touched.push((key, true));
+                        }
+                    }
                 }
                 let version = inner.next_version();
                 let value = RowValue::from_input(input, version);
@@ -664,8 +679,11 @@ impl WorkspacesList {
                     version,
                     bytes: value.encode(),
                 });
-                values.insert(key, value);
+                fresh.push((key, value));
             }
+        }
+        if !fresh.is_empty() {
+            self.values_write().extend(fresh);
         }
         let data = inner.mac(mac);
         let before = data.live.len();
@@ -761,7 +779,8 @@ impl WorkspacesList {
         }]);
     }
 
-    /// The phone's fold of a group, if it has seen the group.
+    /// The phone's fold of a group, if it has seen the group. Background
+    /// queue: it waits for a `prepare` in progress.
     pub fn fold(&self, mac: &str, group: &str) -> Option<bool> {
         lock(&self.inner).data.get(mac)?.folds.get(group).copied()
     }
@@ -851,16 +870,27 @@ impl WorkspacesList {
         }
     }
 
-    /// Sign-out: empties the store and its disk; the list shows nothing.
+    /// Sign-out: empties the store and its disk. The list empties on the
+    /// next frame like any other change (its batch deletes every section on
+    /// screen); until the main thread takes it, the rows on screen keep
+    /// their values. Keys stay stable: a key never names another row for
+    /// the store's life.
     pub fn clear(&self) {
         let mut inner = lock(&self.inner);
-        *inner =
-            Inner { version: inner.version, plan_version: inner.plan_version, ..Inner::default() };
-        self.values_write().clear();
-        inner.plan_version += 1;
+        let old = std::mem::take(&mut *inner);
+        let mut retired = old.retired;
+        retired.extend(self.values_read().keys().copied());
+        *inner = Inner {
+            interner: old.interner,
+            version: old.version,
+            plan_version: old.plan_version + 1,
+            retired,
+            ..Inner::default()
+        };
         let empty = Plan { version: inner.plan_version, sections: Vec::new() };
+        self.frames.prepare_with(Indexed::new(empty), Vec::new());
+        self.purge_retired(&mut inner);
         drop(inner);
-        self.frames.reset(Indexed::new(empty));
         if let Some(disk) = &self.disk {
             disk.clear();
         }

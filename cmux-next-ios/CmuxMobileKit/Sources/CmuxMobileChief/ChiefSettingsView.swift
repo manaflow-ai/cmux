@@ -37,6 +37,8 @@ public struct ChiefSettingsView: View {
     @State private var stopNote: String?
     @State private var muted: Bool
     @State private var receipts: Bool
+    /// ``ChiefAIConsent``: off, the next send asks again.
+    @State private var aiConsent = ChiefAIConsent.isGranted
     /// The window's top safe inset (the status bar): Messages' avatar top.
     @State private var windowSafeTop: CGFloat = Self.lastWindowSafeTop
     /// The header row's top at rest, in the window (the list runs under the
@@ -64,6 +66,10 @@ public struct ChiefSettingsView: View {
     }
 
     private var hasControl: Bool { session.control != nil }
+    /// The App Review demo account's Chief (``ReviewDemoChiefBackend``): it answers in the phone, so it has no
+    /// Mac control channel and no model to pick, yet it is not offline. Its page says where it runs and shows
+    /// no "Connect to your Mac" row (App Review reads that as a broken Chief, I31 reviewer walk 2026-12-05).
+    private var isReviewDemo: Bool { session.backend is ReviewDemoChiefBackend }
     private var name: String { session.title ?? session.identity.title }
 
     public var body: some View {
@@ -73,6 +79,7 @@ public struct ChiefSettingsView: View {
             // Messages' Find My slot: the account's Cloud machine (hidden unless it pays and one ran).
             ChiefComputerSection(computer: computer)
             notificationsSection
+            aiSection
             #if DEBUG
             diagnosticsSection
             #endif
@@ -100,7 +107,7 @@ public struct ChiefSettingsView: View {
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
-        .toolbar(.visible, for: .navigationBar)
+        .navigationBarOwned(.visible)
         .toolbar {
             // Messages' Edit: Chief's name and avatar, on a Mac that sets them.
             if hasControl {
@@ -215,10 +222,11 @@ public struct ChiefSettingsView: View {
             if !session.isConnected { return session.unavailableReason ?? String(localized: "Connecting to cmux Cloud") }
             return session.isWorking ? String(localized: "Working in cmux Cloud") : String(localized: "Runs in cmux Cloud")
         }
+        let mac = session.macName ?? String(localized: "your Mac")
+        if isReviewDemo { return String(localized: "Runs on \(mac)") }
         guard hasControl else {
             return session.unavailableReason ?? String(localized: "Not connected to your Mac")
         }
-        let mac = session.macName ?? String(localized: "your Mac")
         // A run with tools and no typing is work too (``ChiefSession/isWorking``).
         if session.isWorking { return String(localized: "Working on \(mac)") }
         return String(localized: "Runs on \(mac)")
@@ -229,6 +237,9 @@ public struct ChiefSettingsView: View {
             if session.runsInCloud {
                 Text("This Chief runs in cmux Cloud.")
                     .foregroundStyle(.secondary)
+            } else if isReviewDemo {
+                // No model row: the demo Chief answers in the phone (the header keeps its name and status).
+                EmptyView()
             } else if !hasControl {
                 Text("Connect to your Mac to choose Chief's model.")
                     .foregroundStyle(.secondary)
@@ -264,7 +275,7 @@ public struct ChiefSettingsView: View {
                 }
             } else if session.engineProblem == nil {
                 // The spinner trails, as on Try Again: the text keeps the rows' x (no icons here).
-                HStack { Text("Asking Chief on the Mac…").foregroundStyle(.secondary); Spacer(); CmuxSpinner() }
+                HStack { Text("Asking Chief on the Mac…").foregroundStyle(.secondary); Spacer(); CmuxSpinner(role: .connecting) }
             }
             // A failed read never replaces the model: it is said under it,
             // with Try Again (the page also retries on its own).
@@ -278,7 +289,7 @@ public struct ChiefSettingsView: View {
                 } label: {
                     HStack {
                         Text("Try Again")
-                        if retrying { Spacer(); CmuxSpinner() }
+                        if retrying { Spacer(); CmuxSpinner(role: .button) }
                     }
                 }
                 .disabled(retrying)
@@ -349,6 +360,26 @@ public struct ChiefSettingsView: View {
             Text(String(localized: "mobile.chief.notificationsFooter", defaultValue: "These settings apply to this iPhone.", bundle: .module))
         }
         .disabled(session.conversationID == nil)
+        .listRowBackground(ChiefInfoGeometry.card)
+    }
+
+    /// App Review 5.1.2(i) and 1.2: the AI sharing the person agreed to, which they can
+    /// withdraw here, and a way to report a reply.
+    private var aiSection: some View {
+        Section {
+            Toggle(String(localized: "mobile.chief.aiConsent.toggle", defaultValue: "Share Messages with AI", bundle: .module),
+                   isOn: $aiConsent)
+                .tint(Color(uiColor: .systemGreen))
+                .accessibilityIdentifier("chief.settings.aiConsent")
+                .onChange(of: aiConsent) { _, on in ChiefAIConsent.set(on) }
+            Button(ChiefReport.title) { ChiefReport.open(conversationID: session.conversationID) }
+                .accessibilityIdentifier("chief.settings.report")
+        } footer: {
+            Text(String(format: String(localized: "mobile.chief.aiConsent.footer",
+                                       defaultValue: "Chief's replies come from third-party AI models: %@. With sharing off, Chief asks before your next message. %@",
+                                       bundle: .module),
+                        ChiefAIConsent.providers, ChiefReport.footer))
+        }
         .listRowBackground(ChiefInfoGeometry.card)
     }
 
@@ -459,7 +490,8 @@ public struct ChiefSettingsView: View {
             default: break
             }
         }
-        if let backend = error as? ConversationBackendError, backend.code == -1 { return backend.message }
+        // The offline Chief's own reason: -1 while its link comes back, -3 with no Mac to take it.
+        if let backend = error as? ConversationBackendError, backend.code == -1 || backend.code == -3 { return backend.message }
         // No answer from the Mac is not Chief refusing (the old copy blamed Chief for a dropped link).
         switch ChiefEngineProblem(error) {
         case .macUnreachable: return String(localized: "Can't reach your Mac. Make sure it's awake and connected, then try again.")
@@ -585,7 +617,7 @@ struct ChiefQuickAction: View {
             ZStack {
                 Circle().fill(Color(uiColor: .tertiarySystemFill))
                 if busy {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .button)
                 } else {
                     Image(systemName: symbol)
                         .font(.body)
@@ -768,7 +800,7 @@ struct ChiefFieldEditor: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 if saving {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .button)
                 } else {
                     Button("Save") { Task { await commit() } }
                         .disabled(!canSave)

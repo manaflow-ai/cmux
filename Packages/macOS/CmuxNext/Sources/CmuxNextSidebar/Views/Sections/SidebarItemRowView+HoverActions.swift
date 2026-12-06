@@ -28,7 +28,7 @@ extension SidebarItemRowView {
         }
         let closes = shown && closable && hoverClose != nil
         hoverClose?.isHidden = !closes
-        // Last, shown or not: no two icons share a box (Leo 2026-11-22: "fucking overlapping icons"), whatever the
+        // Last, shown or not: no two icons share a box (Leo 2026-11-22: "overlapping icons"), whatever the
         // alphas below say.
         defer { clearMarksMeetingIcons(keep: [hoverClose, hoverMore, hoverUnpin], marks: [rowBadge, badge, activity], fades: false) }
         if shown, hoverMore == nil, onMore != nil {

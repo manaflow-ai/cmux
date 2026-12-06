@@ -114,8 +114,8 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
 # never starts stays "Expected" and blocks the merge (main: CLA Assistant, CLA policy guard, backend migrations
 # applied; feat-cmux-next: cmux-tui-spec's clippy, React Doctor).
 WORKFLOWS: tuple[str, ...] = (
+    ".github/workflows/changed-tests.yml",
     ".github/workflows/ci.yml",
-    ".github/workflows/cmux-next-guards.yml",
     ".github/workflows/cmux-next-pr-autofix.yml",
     ".github/workflows/pr-checks.yml",
     ".github/workflows/rust-workspaces.yml",
@@ -245,7 +245,8 @@ def gate_condition() -> str:
     of one over the 300-file limit; any other label event skips with no runner."""
     labels = json.dumps(list(LABEL_OPT_INS), separators=(",", ":"))
     over = f"github.event.pull_request.changed_files > {PATHS_FILTER_LIMIT}"
-    return ("${{ ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || "
+    return ("${{ (((github.event.action != 'labeled' && github.event.action != 'unlabeled') && "
+            f"(vars.CI_CONTROLLER_DOCS_FALLBACK_GATE != '1' || {over})) || "
             f"(contains(fromJSON('{labels}'), github.event.label.name) && (github.event.action == 'labeled' || "
             + over + "))) && " + label_guard() + " }}")
 
