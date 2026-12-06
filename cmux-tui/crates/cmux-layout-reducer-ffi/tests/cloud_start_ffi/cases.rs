@@ -238,3 +238,14 @@ fn a_cloud_start_in_place_keeps_its_page() {
     assert_eq!(shown(None), json!({"shown": "rehome"}));
     assert_eq!(shown(Some("0")), json!({"shown": "swap"}));
 }
+
+#[test]
+fn a_listed_cloud_machine_waits_for_its_first_use_when_lazy() {
+    let ask = |event: &str, waiting: bool, env: Option<&str>| {
+        call(c"cloud_lazy_carrier", &json!({"event": event, "waiting": waiting, "lazyEnv": env})).1
+    };
+    assert_eq!(ask("listed", false, Some("1")), json!({"connect": false, "waiting": true}));
+    assert_eq!(ask("listed", false, None), json!({"connect": true, "waiting": false}));
+    assert_eq!(ask("edge", true, Some("1")), json!({"connect": false, "waiting": true}));
+    assert_eq!(ask("used", true, Some("1")), json!({"connect": true, "waiting": false}));
+}

@@ -81,6 +81,28 @@ public nonisolated struct CloudStartCore: Sendable {
         return call("cloud_one_pane", request, as: Reply.self)?.shown == "rehome"
     }
 
+    /// When a Cloud machine's carrier starts (cmux-cloud-start-core `lazy_carriers`): `event` is `listed` (it came in
+    /// with the list read), `created` (a create or claim), `edge` (its record asks to connect or retry) or `used` (an
+    /// attach or explicit connect). Under `CMUX_CLOUD_LAZY_CARRIERS=1` (default off) a listed machine waits for its
+    /// first use. An FFI that does not answer connects at once, as before.
+    public func lazyCarrier(_ event: String, waiting: Bool = false,
+                            lazyEnv: String? = ProcessInfo.processInfo.environment["CMUX_CLOUD_LAZY_CARRIERS"]) -> (connect: Bool, waiting: Bool) {
+        struct Request: Encodable { var event: String, waiting: Bool, lazyEnv: String? }
+        struct Reply: Decodable { var connect: Bool, waiting: Bool }
+        guard let reply = call("cloud_lazy_carrier", Request(event: event, waiting: waiting, lazyEnv: lazyEnv), as: Reply.self) else {
+            return (true, false)
+        }
+        return (reply.connect, reply.waiting)
+    }
+
+    /// Whether a record's connect or retry edge connects a machine (`waiting`: it waits for its first use, kept as Rust answers).
+    public func edgeConnects(_ waiting: inout Bool) -> Bool {
+        guard waiting else { return true }
+        let answer = lazyCarrier("edge", waiting: true)
+        waiting = answer.waiting
+        return answer.connect
+    }
+
     /// The account a send began in as cmux-tui keeps its sends: its user and team, `/`-joined.
     public func accountText(_ account: [String?]) -> String {
         struct Request: Encodable { var account: [String?] }
