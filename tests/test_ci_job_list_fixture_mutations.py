@@ -36,8 +36,8 @@ env), environment (a release environment in another case, for the release and Ap
 check named by an expression, and a runner passed to a reusable workflow's input from the caller's matrix, in
 bracket form). Secrets are the bracket, case and toJSON fixtures above. This branch merges the three list branches, so every module is importable here.
 
-Six more (ResolverGaps) close the fail-opens review found after that: a guard that read runs-on raw (the keychain
-rule on a signing matrix's Linux leg), a fromJSON matrix (a literal one read cell by cell, in the expression or in
+Six more (ResolverGaps) close the fail-opens review found after that: a guard that read runs-on raw (keychain
+rule 8 on a release-pool signer's matrix legs), a fromJSON matrix (a literal one read cell by cell, in the expression or in
 the output a sibling step echoes; a computed one fails unless workflow_jobs.UNRESOLVED_MATRICES names why, where
 guards used to fall back to the raw string), a job copy that dropped the workflow env (copy_job), and a
 `secrets: inherit` call followed into the workflow it calls (or named when it cannot be). Where the fix is one new
@@ -85,6 +85,8 @@ import test_publish_app_token_workflow  # noqa: E402,F401
 import test_seed_derived_data  # noqa: E402,F401
 
 KEYCHAIN = "test_ci_signing_keychain_is_deleted_before_bundle_code"
+# A release-signer script (keychain rule 8, RELEASE_SIGNER_SCRIPT): the matrix fixtures' signer step runs it.
+SIGNER = "scripts/ci/release-signer/sign-app.sh"
 # The runs-on as written (workflow_jobs.runs_on, never patched): the pre-fix reader read it so.
 _RAW_RUNS_ON = workflow_jobs.runs_on
 
@@ -292,19 +294,21 @@ class ResolverGaps(unittest.TestCase):
         cls.routing = importlib.import_module("test_nightly_trusted_routing")
         cls.overflow = importlib.import_module("test_ci_overflow_pick_reads_pool")
 
-    def test_a_signing_job_whose_matrix_linux_leg_reads_a_runner_variable_first_is_named(self) -> None:
-        """Rule 4 per matrix cell: the Linux leg of a signing matrix may not pick its runner from vars.LINUX_RUNNER
-        before an ephemeral label. Read as the raw `${{ matrix.runner }}`, the leg had no variable to check."""
-        job = {"runs-on": "${{ matrix.runner }}",
-               "strategy": {"matrix": {"runner": [
-                   "macos-26", "${{ vars.LINUX_RUNNER && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"]}},
-               "steps": [{"run": "sign", "env": {"K": "${{ secrets['APPLE_CERTIFICATE_PASSWORD'] }}"}}]}
-        failures: list[str] = []
-        self.keychain.check_job("matrix-fixture.yml sign", job, failures)
-        # LINUX_RUNNER no longer resolves to an ephemeral label once the pickers are frozen, so the guard names the
-        # read as a shared-runner pick; either refusal names the leg.
-        self.assertTrue(any(f.startswith("matrix-fixture.yml sign: holds a signing secret")
-                            and "vars.LINUX_RUNNER" in f for f in failures), failures)
+    def test_a_release_pool_signer_matrix_is_checked_per_cell(self) -> None:
+        """Rule 8 per matrix cell: a release-pool signer runs on a literal ubuntu label in every cell. Read as the raw
+        `${{ matrix.runner }}`, a matrix of ubuntu legs named no ubuntu label and was refused; a leg that picks
+        vars.LINUX_RUNNER is still named. (The rule 4 this row checked, signing secrets only on an ephemeral
+        runner, went with #53754.)"""
+        def failures(legs: list[str]) -> list[str]:
+            job = {"runs-on": "${{ matrix.runner }}", "strategy": {"matrix": {"runner": legs}},
+                   "steps": [{"name": "Sign", "env": {"CERT": "${{ secrets.APPLE_CERTIFICATE_BASE64 }}"},
+                              "run": f"./{SIGNER} app"}]}
+            found: list[str] = []
+            self.keychain.check_job("matrix-fixture.yml sign", job, found)
+            return [f for f in found if "release-pool signer" in f]
+
+        self.assertEqual(failures(["ubuntu-24.04", "ubuntu-22.04"]), [])
+        self.assertTrue(failures(["ubuntu-24.04", "${{ vars.LINUX_RUNNER }}"]))
 
     def _control_doc(self, matrix: str, producer: dict | None = None) -> dict:
         doc = copy.deepcopy(self.routing.DOC)
@@ -391,9 +395,11 @@ class MatrixReadsNothingResolves(unittest.TestCase):
     """A matrix read that is not a whole `${{ matrix.KEY }}` is a value nothing resolves, never a known cell (#40784
     review F1): `${{ matrix[inputs.axis] }}` was kept as one literal cell, so a signing job whose matrix picks
     vars.LINUX_RUNNER failed the keychain guard written `matrix.runner` and passed written with a computed index.
-    One row per form; each also checks the dotted twin still fails, so the row is about the form alone."""
+    One row per form; each also checks the dotted twin still fails, and passes on a literal ubuntu label, so the row
+    is about the form alone. The probe is keychain rule 8 (a release-pool signer runs on a literal ubuntu label in
+    every cell): #53754 removed the rule these rows first read (signing secrets only on an ephemeral runner)."""
 
-    SECRET = {"run": "sign", "env": {"K": "${{ secrets['APPLE_CERTIFICATE_PASSWORD'] }}"}}
+    SECRET = {"name": "Sign", "env": {"CERT": "${{ secrets['APPLE_CERTIFICATE_BASE64'] }}"}, "run": f"./{SIGNER} app"}
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -403,11 +409,13 @@ class MatrixReadsNothingResolves(unittest.TestCase):
         job = {"runs-on": runs_on, "strategy": {"matrix": matrix}, "steps": [self.SECRET]}
         failures: list[str] = []
         self.keychain.check_job("matrix-read-fixture.yml sign", job, failures)
-        return failures
+        return [f for f in failures if "release-pool signer" in f]
 
     def _assert_unresolved(self, runs_on: str, key: str = "runner") -> None:
         matrix = {key: ["${{ vars.LINUX_RUNNER }}"], "axis": [key]}
         self.assertTrue(self._failures("${{ matrix.runner }}", {"runner": matrix[key]}), "the dotted twin passes")
+        self.assertEqual(self._failures("${{ matrix.runner }}", {"runner": ["ubuntu-24.04"]}), [],
+                         "the dotted twin fails on a literal ubuntu label")
         job = {"runs-on": runs_on, "strategy": {"matrix": matrix}}
         self.assertIsNone(workflow_jobs.runs_on_cells(job), f"{runs_on} read as a known cell")
         self.assertIsNone(workflow_jobs.expand_matrix(job, runs_on))
@@ -595,8 +603,8 @@ FIXTURES = (
      "test_release_pool_signers_need_an_invocation", None),
     ("MANAGED_KEYCHAINS (a mention is no invocation)", HERE, "KeychainListFixtures",
      "test_managed_keychains_need_an_invocation", None),
-    ("runs-on per matrix cell (keychain rule 4)", HERE, "ResolverGaps",
-     "test_a_signing_job_whose_matrix_linux_leg_reads_a_runner_variable_first_is_named", None),
+    ("runs-on per matrix cell (keychain rule 8)", HERE, "ResolverGaps",
+     "test_a_release_pool_signer_matrix_is_checked_per_cell", None),
     ("fromJSON literal matrix (a credentialed control)", HERE, "ResolverGaps",
      "test_a_control_whose_matrix_is_literal_json_is_checked_per_cell", None),
     ("fromJSON literal matrix (a control on the nightly pool)", HERE, "ResolverGaps",
