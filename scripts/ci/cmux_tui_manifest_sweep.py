@@ -137,6 +137,38 @@ def adopts(rev: str) -> bool:
     return shown.returncode == 0 and ADOPT_JOB in shown.stdout
 
 
+def push_run_lookup(repo: str, branch: str) -> Callable[[str], Mapping[str, Any] | None]:
+    endpoint = f"repos/{repo}/actions/workflows/cmux-tui-artifacts.yml/runs?event=push&branch={branch}"
+    recent_by_head: dict[str, Mapping[str, Any]] | None = None
+
+    def find_run(rev: str) -> Mapping[str, Any] | None:
+        nonlocal recent_by_head
+        if recent_by_head is None:
+            # The sweep's two windows overlap the same recent push runs. Load
+            # their metadata once, only once a missing manifest needs a lookup.
+            page = handoff._gh("api", f"{endpoint}&per_page=100")
+            recent_by_head = {}
+            if page.returncode == 0:
+                for run in json.loads(page.stdout).get("workflow_runs") or []:
+                    head = run["head_sha"]
+                    previous = recent_by_head.get(head)
+                    if previous is None or int(run["id"]) > int(previous["id"]):
+                        recent_by_head[head] = run
+
+        if rev in recent_by_head:
+            return recent_by_head[rev]
+
+        # A commit can be outside the Actions page or absent after a failed
+        # page read. Retain the exact lookup so the sweep can still repair it.
+        result = handoff._gh("api", f"{endpoint}&head_sha={rev}&per_page=5")
+        if result.returncode != 0:
+            raise RuntimeError(f"could not list the runs of {rev[:12]}: {result.stderr.strip()}")
+        runs = json.loads(result.stdout).get("workflow_runs") or []
+        return max(runs, key=lambda run: int(run["id"])) if runs else None
+
+    return find_run
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", required=True)
@@ -146,14 +178,6 @@ def main(argv: list[str]) -> int:
     if not os.environ.get("GH_TOKEN"):
         print("::error::the manifest sweep needs GH_TOKEN")
         return 2
-
-    def find_run(rev: str) -> Mapping[str, Any] | None:
-        result = handoff._gh("api", f"repos/{args.repo}/actions/workflows/cmux-tui-artifacts.yml/runs"
-                                    f"?head_sha={rev}&event=push&branch={args.tip_branch}&per_page=5")
-        if result.returncode != 0:
-            raise RuntimeError(f"could not list the runs of {rev[:12]}: {result.stderr.strip()}")
-        runs = json.loads(result.stdout).get("workflow_runs") or []
-        return max(runs, key=lambda run: int(run["id"])) if runs else None
 
     def rerun(run_id: int) -> bool:
         result, what = handoff.rerun_manifest(args.repo, run_id)
@@ -171,7 +195,8 @@ def main(argv: list[str]) -> int:
 
     try:
         rerun_commits, problems = sweep(git_revs(args.window, args.tip_branch), adopts=adopts,
-                                        status=cdn_status, find_run=find_run, rerun=rerun, coalesced=coalesced)
+                                        status=cdn_status, find_run=push_run_lookup(args.repo, args.tip_branch),
+                                        rerun=rerun, coalesced=coalesced)
     except (RuntimeError, subprocess.CalledProcessError) as error:
         print(f"::error title=manifest sweep failed::{error}")
         return 1

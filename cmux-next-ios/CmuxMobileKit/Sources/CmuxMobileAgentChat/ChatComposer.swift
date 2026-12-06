@@ -288,6 +288,20 @@ struct ChatComposer: View {
             }
             HStack(spacing: 8) {
                 plusMenu
+                // The Thumb palette style (Developer > Command Palette Style): the palette opens
+                // from beside +, where the thumb already is, and draws its field over this one.
+                if let openPalette = CommandPaletteEntry.shared.open {
+                    Button { openPalette() } label: {
+                        Image(systemName: "command")
+                            .font(.system(size: ChatComposerMetrics.plusSize - 1, weight: .regular))
+                            .foregroundStyle(.primary)
+                            .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.cmuxPressFill)
+                    .accessibilityLabel("Command Palette")
+                    .accessibilityIdentifier("agentChat.composer.palette")
+                }
                 if collapsed {
                     // One placeholder: the collapsed capsule reads the same as the field it opens.
                     Text(placeholder)
