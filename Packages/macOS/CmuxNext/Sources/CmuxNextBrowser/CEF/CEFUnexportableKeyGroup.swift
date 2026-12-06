@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 /// Optional API 44 DBSC shim symbols resolved once when `libcmux_cef_shim` loads (CMUX-2534).
-nonisolated struct CEFShimDBSC: @unchecked Sendable {
+nonisolated struct CEFShimDBSC: Sendable {
     let setUnexportableKeyAccessGroup: (@convention(c) (UnsafePointer<CChar>?) -> Int32)?
     let dbscIsSupported: (@convention(c) () -> Int32)?
 
