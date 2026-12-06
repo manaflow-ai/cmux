@@ -2077,6 +2077,7 @@ exit "$status"
 
 [step.tooling-tests-1]
 job = "linux"
+land_gate = true
 timeout = 300
 title = "Tooling tests 1 (release, publication and PR comment scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-asc-developer-id-app to tt-backdrop-art, those the change reaches"
@@ -2121,6 +2122,7 @@ exit "$status"
 
 [step.tooling-tests-2]
 job = "linux"
+land_gate = true
 timeout = 300
 title = "Tooling tests 2 (fast gates, ratchets and test registries)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-fast-gates to tt-swift-cloud-http-tests, those the change reaches"
@@ -2170,6 +2172,7 @@ exit "$status"
 
 [step.tooling-tests-3]
 job = "linux"
+land_gate = true
 timeout = 300
 title = "Tooling tests 3 (iOS simulator, App Store and selector scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-app-crate-licenses to tt-asc-review-package, those the change reaches"
@@ -2218,6 +2221,7 @@ exit "$status"
 
 [step.tooling-tests-4]
 job = "linux"
+land_gate = true
 timeout = 300
 title = "Tooling tests 4 (display suites, Swift package and media scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-display-suites to tt-media-publish-windows, those the change reaches"
@@ -2257,6 +2261,7 @@ exit "$status"
 
 [step.tooling-tests-5]
 job = "linux"
+land_gate = true
 timeout = 300
 title = "Tooling tests 5 (measure, checkup, packaging and web routing scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-macho-candidates to tt-ci-step-table, those the change reaches"
