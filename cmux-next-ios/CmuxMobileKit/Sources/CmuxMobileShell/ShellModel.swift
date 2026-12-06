@@ -91,6 +91,30 @@ final class ShellModel {
             updateShownMacs()
         }
     }
+    /// The Workspaces tab shows the list beside the open workspace (a regular-width window:
+    /// iPhone Duo's inner display) instead of pushing it over the list. `ShellTabs` sets it from
+    /// the layout class, an update after the layout changes. The list stays on screen there, so
+    /// the drawer pan stays too. The tab bar reads the layout itself (``showsTabBar(on:layout:)``),
+    /// in the update that swaps the container.
+    var workspacesSplit = false {
+        didSet {
+            guard workspacesSplit != oldValue else { return }
+            // A fold: the stack takes over with the open workspace pushed (workspacesStackWrote).
+            workspacesStackSettling = workspacesSplit || workspacesPath.isEmpty
+                ? nil : ContinuousClock.now + workspacesStackSettleTime
+            updateInteractiveOpen()
+        }
+    }
+    /// From a fold until the stack's top page comes on screen, at most
+    /// ``workspacesStackSettleTime``: the stack's writes that drop the page are refused
+    /// (``workspacesStackWrote(_:)``).
+    @ObservationIgnored private var workspacesStackSettling: ContinuousClock.Instant?
+    /// How long a fold holds the stack at most. Stacks that settled showed their page 0.18 to
+    /// 0.47 s after the fold (28 dumped folds).
+    @ObservationIgnored var workspacesStackSettleTime: Duration = .seconds(2)
+    /// The stack reads it, so a write it refuses (``workspacesStackWrote(_:)``) hands it the path
+    /// again.
+    private(set) var workspacesStackSync = 0
     /// Which build of the workspace page is up: the page's identity (`WorkspacesScreen`), bumped
     /// when code shows a workspace over a page (`navigate`'s `.workspaces` step), so that page is
     /// built again in place.
@@ -844,11 +868,12 @@ final class ShellModel {
     }
     #endif
 
-    /// How many screens are pushed on `tab`'s stack.
-    private func depth(of tab: RootTab) -> Int {
+    /// How many screens are pushed on `tab`'s stack. A workspace open beside the list (`split`)
+    /// is not pushed.
+    private func depth(of tab: RootTab, split: Bool) -> Int {
         switch tab {
         case .home: homePath.count
-        case .workspaces: workspacesPath.count
+        case .workspaces: split ? 0 : workspacesPath.count
         case .feed: feedPath.count
         case .settings: settingsPath.count
         }
@@ -866,13 +891,43 @@ final class ShellModel {
     /// one update (a link, a notification, the Feed, the launch restore)
     /// showed over the bar, and a screen that hid it in some branches only
     /// (a conversation still loading) showed it in the others.
-    func showsTabBar(on tab: RootTab) -> Bool {
-        tab == .settings || depth(of: tab) == 0
+    ///
+    /// `layout` is the layout the Workspaces tab picks its container from (`WorkspacesScreen`),
+    /// read in the same update, so the container and the bar change together. ``workspacesSplit``
+    /// follows the layout an update later.
+    func showsTabBar(on tab: RootTab, layout: CmuxMobileLayoutClass) -> Bool {
+        tab == .settings || depth(of: tab, split: layout == .wide) == 0
+    }
+
+    /// A workspace page in the phone layout's stack came on screen (UIKit's appearance,
+    /// ``StackPageAppearance``): once it is the top page, the stack has settled after a fold.
+    func workspacesStackShowed(_ id: String) {
+        if workspacesPath.last?.id == id { workspacesStackSettling = nil }
+    }
+
+    /// The phone layout's stack writes its path here: a back tap or swipe, or the back button's
+    /// menu. The app's own opens and closes set ``workspacesPath`` directly.
+    ///
+    /// On iPhone Duo's fold the stack takes over from the split view with the open workspace in
+    /// its path, inside the window's turn. In 28 of 32 dumped folds SwiftUI pushed the page and
+    /// UIKit showed it 0.18 to 0.47 s later. In the other 4 it never pushed the page, and wrote an
+    /// empty path 0.2 to 0.5 s after the fold, so the fold ended on the list. The person can only
+    /// go back from a page on screen, so until the page shows (at most
+    /// ``workspacesStackSettleTime``) a write that drops it is refused, and the stack is handed
+    /// the path again. On an iPhone the container never changes, so nothing is ever refused.
+    func workspacesStackWrote(_ path: [Workspace]) {
+        if path.count < workspacesPath.count, let until = workspacesStackSettling, ContinuousClock.now < until {
+            shellLog.info("the Workspaces stack dropped the open page before showing it after a fold; kept")
+            workspacesStackSync += 1
+            return
+        }
+        workspacesStackSettling = nil
+        workspacesPath = path
     }
 
     /// The drawer pan only opens from a tab root (stack depth 1).
     private func updateInteractiveOpen() {
-        sidebar.allowsInteractiveOpen = depth(of: tab) == 0
+        sidebar.allowsInteractiveOpen = depth(of: tab, split: workspacesSplit) == 0
     }
 
     /// A team switch (a tap or a follow): screens that show the old team's Macs close (an
