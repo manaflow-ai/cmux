@@ -142,6 +142,11 @@ class FakeGitHub:
                           {"id": 20, "event": "push", "head_branch": "feat-cmux-next", "status": "completed",
                            "conclusion": "failure", "head_sha": BASE_SHA}]
         self.routes: list[str] = []
+        self.dispatched: list[tuple[str, str, str]] = []
+
+    def dispatch(self, repo, workflow, ref):
+        self.dispatched.append((repo, workflow, ref))
+        return 77
 
     def json(self, route, *, paginate=False):
         self.routes.append(route)
@@ -229,6 +234,30 @@ class StaleTestedBaseGitHub(FakeGitHub):
             self.routes.append(route)
             return {"status": "ahead"}  # the base's pass is at a commit after the one the head's run tested
         return super().json(route, paginate=paginate)
+
+
+class RefusedAtSetupNeedsNoRunStep(unittest.TestCase):
+    """cmux#73669, run 47094471457: 'session move tests (transfer_cli)' failed on a test's panic and was called
+    "refused at setup by its runner", because the job was read with no steps."""
+
+    PANIC_LOG = ("2026-12-03T11:20:00.0000000Z ##[group]Run cargo test -p acpmux --test transfer_cli\n"
+                 "2026-12-03T11:26:16.5012201Z never hibernated: {}\n"
+                 "2026-12-03T11:26:16.6000000Z test result: FAILED. 44 passed; 1 failed\n")
+
+    def test_no_steps_with_a_log_of_a_run_step_is_not_a_setup_refusal(self):
+        self.assertFalse(excuse.refused_at_setup({"steps": []}, self.PANIC_LOG))
+        self.assertFalse(excuse.refused_at_setup({}, self.PANIC_LOG))
+
+    def test_no_steps_and_no_run_step_is_still_a_setup_refusal(self):
+        self.assertTrue(excuse.refused_at_setup({"steps": []}))
+        self.assertTrue(excuse.refused_at_setup({"steps": []}, "2026-12-03T11:20:00Z Waiting for a runner\n"))
+
+    def test_a_failed_setup_step_or_the_hook_is_a_refusal_whatever_the_log(self):
+        failed = {"steps": [{"name": "Set up runner", "conclusion": "failure"}]}
+        self.assertTrue(excuse.refused_at_setup(failed, self.PANIC_LOG))
+        ok = {"steps": [{"name": "Set up job", "conclusion": "success"}]}
+        self.assertTrue(excuse.refused_at_setup(ok, "##[error]" + excuse.HOOK_REFUSAL + ": busy"))
+        self.assertFalse(excuse.refused_at_setup(ok, self.PANIC_LOG))
 
 
 class StaleTestedBase(unittest.TestCase):
@@ -450,6 +479,63 @@ class FixedAfterTestedBase(unittest.TestCase):
                 self.assertEqual(verdict, "refused")
                 self.assertIn(f"'{SWIFT}' tested a stale base", said)
                 self.assertIn("not fixed after its tested base", said)
+
+
+class FixedAfterTestedBaseRedElsewhere(unittest.TestCase):
+    """hq#48560 and hq#48604, 2026-12-05: main's go workflow was red at 'go vet' for minutes at the PRs' tested bases
+    and at 'go test' ever since, so the newest base verdict and the first one after the tested base were red, at a step
+    the head never failed. The head's red step was the base's at the tested base and passes after it: excused, on a
+    land as on a base merge. A first verdict after it that fails the head's own step still refuses."""
+
+    LINT = "Run lint"
+
+    def red_elsewhere(self, **kwargs):
+        gh = FixedAfterTestedBaseGitHub(**kwargs)
+        for job, run, sha in ((2, 20, NEW_BASE_SHA), (4, 32, FIX_SHA)):
+            gh.jobs[job] = failed_job(job, run, sha)
+            gh.jobs[job]["steps"][2]["conclusion"] = "success"
+            gh.jobs[job]["steps"].append({"name": self.LINT, "status": "completed", "conclusion": "failure"})
+            gh.logs[job] = log(SWIFT, self.LINT, "##[error]lint: Sources/Other.swift:3:1: error: unused")
+        gh.base_runs[0]["conclusion"] = "failure"
+        return gh
+
+    def judged(self, gh):
+        try:
+            return "excused", excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+        except excuse.Refused as refused:
+            return "refused", str(refused)
+
+    def test_a_step_red_at_the_tested_base_and_green_after_it_is_excused_while_the_base_is_red_elsewhere(self):
+        verdict, said = self.judged(self.red_elsewhere())
+        self.assertEqual(verdict, "excused", said)
+        line = "\n".join(said)
+        self.assertIn(f"excused '{SWIFT}': red on its tested base, fixed after it (fix in {STALE_TESTED_BASE}..{FIX_SHA}: "
+                      f"feat-cmux-next run 32 at {FIX_SHA} is the first verdict after the tested base, green on every "
+                      f"step this head failed ({TEST_STEP}), red elsewhere: the base's own; red at or before it in run 30",
+                      line)
+
+    def test_a_first_verdict_after_it_red_on_the_heads_own_step_still_refuses(self):
+        gh = self.red_elsewhere()
+        gh.jobs[4]["steps"][2]["conclusion"] = "failure"
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "refused")
+        self.assertIn("not fixed after its tested base", said)
+        self.assertIn("on a step this head failed", said)
+
+    def test_a_base_not_red_at_the_tested_base_still_refuses(self):
+        verdict, said = self.judged(self.red_elsewhere(red="success"))
+        self.assertEqual(verdict, "refused")
+        self.assertIn("not fixed after its tested base", said)
+
+    def test_steps_green_in_wants_every_failed_step_passed_once(self):
+        head = failed_job(1, 10, HEAD)
+        base = failed_job(2, 20, BASE_SHA)
+        self.assertIsNone(excuse.steps_green_in(head, base))
+        base["steps"][2]["conclusion"] = "success"
+        self.assertEqual(excuse.steps_green_in(head, base), [TEST_STEP])
+        base["steps"].append({"name": TEST_STEP, "conclusion": "failure"})
+        self.assertIsNone(excuse.steps_green_in(head, base))
+        self.assertIsNone(excuse.steps_green_in({**head, "steps": []}, base))
 
 
 class TwoWorkflowGitHub(FakeGitHub):
@@ -1254,6 +1340,8 @@ class GlaedaKeptLog(unittest.TestCase):
         "ios_kit_base_red.py": "not switched yet: follow-up to the glaeda job-log cache",
         "nightly_next_retry_exhausted.py": "not switched yet: follow-up to the glaeda job-log cache",
         "post_merge_batch.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "nightly_status.py": "not switched yet (a50157a006 reads a failed nightly job's log): follow-up to the "
+                             "glaeda job-log cache",
     }
 
     def test_every_job_log_reader_asks_glaeda_gh_first(self):
@@ -1329,6 +1417,7 @@ class SettledEvidence(unittest.TestCase):
 
     BASE_LIST = f"repos/{REPO}/actions/workflows/7/runs?branch=feat-cmux-next&per_page={excuse.BASE_RUNS_PAGE}"
     HEAD_JOBS = f"repos/{REPO}/actions/runs/10/jobs?filter=all&per_page=30&page=1"
+    HEAD_RUNS = f"repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100&page=1"
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -1366,8 +1455,9 @@ class SettledEvidence(unittest.TestCase):
         self.assertNotIn(f"repos/{REPO}/actions/runs/20", first)  # the base list read just now names it whole
         self.assertNotIn("logs", "\n".join(first))  # glaeda-gh keeps both logs
         # Judged again: the head run, its jobs, the base run's jobs and both logs come from what the host holds. Only
-        # the base's window of runs, an answer about now, is read live.
-        self.assertEqual(self.judge(), [self.BASE_LIST])
+        # the answers about now are read live: the head's run list (a newer run of a failed job's workflow may have
+        # passed it since, cmux#71776: superseding_fresh_run) and the base's window of runs.
+        self.assertEqual(self.judge(), [self.HEAD_RUNS, self.BASE_LIST])
 
     def test_a_run_re_run_since_is_read_live_again(self):
         self.judge()
@@ -3277,6 +3367,25 @@ class StatusOnlyChecks(unittest.TestCase):
                                             "is success") for line in lines), lines)
         self.assertFalse([r for r in self.gh.routes if r.endswith("/actions/runs/10")])  # the status decides
 
+    def test_a_success_status_the_pool_posted_with_no_actions_job_is_no_red(self):
+        """cmux#75310 at 9139817bf9c1 (2026-12-05): 'land gates (routed step-table checks)' is a success status from the
+        owned pool with no job of that name in any run that tested the commit; it was refused (red_not_excused).
+        A green status the pool posts is no red, and no run is read for it."""
+        name = "land gates (routed step-table checks)"
+        self.status = {"context": name, "state": "success", "description": "passed on the cmux pool",
+                       "target_url": "http://100.89.225.106:18765/v1/required-checks?head=" + HEAD}
+        lines = excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[name])
+        self.assertTrue(any(line.startswith(f"excused '{name}': its newest status on {HEAD} is success")
+                            for line in lines), lines)
+        self.assertFalse([r for r in self.gh.routes if "/actions/runs/" in r])
+
+    def test_a_failed_pool_status_is_still_refused(self):
+        name = "land gates (routed step-table checks)"
+        self.status = {"context": name, "state": "failure", "description": "failed on the cmux pool (exit 1)",
+                       "target_url": "http://pool.example:18765/v1/required-checks?head=" + HEAD}
+        with self.assertRaises(excuse.Refused):
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[name])
+
     def test_a_dispatch_run_named_for_the_head_tested_the_head_before_and_after(self):
         """cmux#63955 at 3bf87e15 (2026-11-28): cmux-next-hot-verify.yml's result run is a workflow_dispatch on the
         feat-cmux-next tip, so its head_sha is the tip, and its run name names the head it looked at. Before: tested
@@ -4089,6 +4198,22 @@ class WebShardBaseVerdict(unittest.TestCase):
                                     "the newest, a pass in run 20"):
             self.judge(gh)
 
+    def test_a_stale_base_verdict_dispatches_the_workflow_on_the_base_tip_in_any_repo(self):
+        # cmux-platform#3449 waited 2.3 h: no main run at or after the merge-base, and nothing started one.
+        gh = WebShardBaseGitHub()
+        json = gh.json
+
+        def answer(route, *, paginate=False):
+            if f"/compare/{NEW_BASE_SHA}...{PUSHED_BASE_SHA}" in route:
+                return {"status": "behind"}
+            return json(route, paginate=paginate)
+
+        gh.json = answer
+        with self.assertRaisesRegex(excuse.Refused, "merge-base yet: .*: dispatched \\S+ run 77 on the "
+                                    "feat-cmux-next tip for a base verdict"):
+            self.judge(gh)
+        self.assertEqual([(repo, ref) for repo, _, ref in gh.dispatched], [(REPO, "feat-cmux-next")])
+
     def test_a_pull_request_run_of_the_base_caller_is_never_base_evidence(self):
         gh = WebShardBaseGitHub()
         gh.pushed_runs = [run for run in gh.pushed_runs if run["event"] == "pull_request"]
@@ -4341,6 +4466,81 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
             # No post-merge suite takes it first (batch_check), so the entry is the one read.
             suites = json.loads((excuse.WORKFLOWS.parent / "post-merge-batch.json").read_text())["suites"]
             self.assertIsNone(excuse.batch_check(REPO, branch, pr_file, check, None) if suites else None)
+
+
+IOS_FFI_PR = "iOS link FFI on Linux / Swift to Rust FFI on Linux"
+IOS_FFI_BASE = "Swift to Rust FFI on Linux"
+# pr-router.yml callees that never run on a feat-cmux-next push. A red of one has no base workflow to compare with and
+# goes to the other routes (BASE_CHECK_FOR, peers, BASE_DISPATCH). A new callee lands here only on purpose: prefer a
+# path-filtered `push: [feat-cmux-next]` (cmuxterm-hq docs/handbook/pr-only-workflow-has-no-base-verdict.md).
+ROUTED_WITHOUT_BASE_PUSH = frozenset({
+    "bench-relevance-pr.yml", "classic-api-guard.yml", "cmux-next-fast-gates.yml", "cmux-next-motion-frames.yml",
+    "cmux-next-size-budget.yml", "head-fail-fast.yml", "pr-pipeline.yml", "swift-acpmux-protocol.yml",
+    "transcript-replay-perf-report.yml",
+})
+
+
+class RoutedCalleeBaseGitHub(PipelineLinuxBaseGitHub):
+    """cmux#73693 at 239968de (2026-12-03): pr-router.yml run 10 failed 'iOS link FFI on Linux / Swift to Rust FFI on
+    Linux'; ios-link-ffi-linux.yml's own feat-cmux-next push run 40 failed 'Swift to Rust FFI on Linux' the same way."""
+
+    def __init__(self, **kw):
+        super().__init__(names=(IOS_FFI_PR, IOS_FFI_BASE), **kw)
+
+    def json(self, route, *, paginate=False):
+        self.asked = [*getattr(self, "asked", []), route]
+        route = route.replace("/actions/workflows/ios-link-ffi-linux.yml/runs?",
+                              "/actions/workflows/cmux-next-base-linux.yml/runs?")
+        return super().json(route, paginate=paginate)
+
+
+class RoutedCalleeIsItsOwnBase(unittest.TestCase):
+    """A routed workflow that runs on base pushes is the base verdict of its routed check (called_push_check), with no
+    hand-kept map entry."""
+
+    def judge(self, gh):
+        return "\n".join(excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh))
+
+    def test_the_routed_check_maps_to_the_callee_and_its_own_job_name(self):
+        router = {"path": ".github/workflows/pr-router.yml"}
+        self.assertEqual(excuse.base_caller(REPO, "feat-cmux-next", router, IOS_FFI_PR),
+                         ("ios-link-ffi-linux.yml", IOS_FFI_BASE))
+        self.assertIsNone(excuse.base_caller(REPO, "main", router, IOS_FFI_PR))
+        # A callee with no base push keeps the other routes.
+        self.assertIsNone(excuse.base_caller(REPO, "feat-cmux-next", router, "pr pipeline / mac"))
+        # Hand-kept entries still win.
+        self.assertEqual(excuse.base_caller(REPO, "feat-cmux-next", router, PIPELINE_LINUX),
+                         ("cmux-next-base-linux.yml", BASE_LINUX))
+
+    def test_a_red_the_callees_base_push_run_shares_is_a_base_red(self):
+        gh = RoutedCalleeBaseGitHub()
+        text = self.judge(gh)
+        self.assertIn(f"excused '{IOS_FFI_PR}'", text)
+        self.assertIn("run 40", text)
+        self.assertTrue([route for route in gh.asked if "ios-link-ffi-linux.yml" in route], gh.asked)
+
+    def test_a_green_callee_base_push_run_blocks(self):
+        with self.assertRaisesRegex(excuse.Refused, "is not red on feat-cmux-next run 40 \\(success\\)"):
+            self.judge(RoutedCalleeBaseGitHub(base=()))
+
+    def test_every_routed_callee_without_a_base_push_is_listed(self):
+        # The detector for the class: a new routed workflow with no base push fails here, naming itself.
+        yaml = excuse.yaml_module()
+        router = yaml.safe_load((excuse.WORKFLOWS / "pr-router.yml").read_text())
+        without = set()
+        for job_id, job in router["jobs"].items():
+            uses = str(job.get("uses", "")) if isinstance(job, dict) else ""
+            if not uses.startswith("./.github/workflows/"):
+                continue
+            callee = uses.removeprefix("./.github/workflows/")
+            doc = yaml.safe_load((excuse.WORKFLOWS / callee).read_text())
+            push = (doc.get(True, doc.get("on")) or {}).get("push")
+            branches = push.get("branches") if isinstance(push, dict) else None
+            if "feat-cmux-next" not in (branches or []):
+                without.add(callee)
+        self.assertEqual(without - ROUTED_WITHOUT_BASE_PUSH, set(),
+                         "routed with no feat-cmux-next push: its reds have no base verdict "
+                         "(docs/handbook/pr-only-workflow-has-no-base-verdict.md in cmuxterm-hq)")
 
 
 REPLAY = "web / react-apps-base-check (4)"
@@ -8808,6 +9008,59 @@ class UnplacedGitHubQuotaRedIsInfra(unittest.TestCase):
         self.assertIsNone(excuse.unplaced_quota_only(None))
 
 
+class SetupActionMissingToolIsInfra(unittest.TestCase):
+    """hq#47615 (2026-12-02): 'Tooling tests' (run 47044793725, job 144042801745, elastic runner w12) failed only its
+    `uses: oven-sh/setup-bun` step, which restored its cache and printed `Unable to locate executable file:
+    /home/runner/.bun/bin/bun`; main was green, so it was refused as the PR's own red, and a re-run passed. A red whose
+    failed steps are external setup actions that printed only that line is Infra; the same line from a `run:` step or a
+    local action (the repo's own code), or beside another error, keeps the comparison."""
+
+    NAME, STEP = "Tooling tests", "Set up Bun (agent hub deploy targets)"
+    MISSING = ("##[error]Error: Unable to locate executable file: /home/runner/.bun/bin/bun. Please verify either the "
+               "file path exists or the file can be found within a directory specified by the PATH environment "
+               "variable. Also check the file mode to verify the file is executable.")
+
+    def judge(self, header, *lines):
+        github = FakeGitHub()
+        github.jobs[1] = failed_job(1, 10, HEAD, name=self.NAME, step=self.STEP)
+        github.logs[1] = log(self.NAME, self.STEP, f"##[group]Run {header}", "with:", "  bun-version: 1.3.3",
+                             "##[endgroup]", "Cache hit for: bun-linux-x64-1.3.3", *lines)
+        base = failed_job(2, 20, BASE_SHA, name=self.NAME, step=self.STEP)
+        base["conclusion"] = "success"
+        base["steps"] = [dict(step, conclusion="success") for step in base["steps"]]
+        github.base_runs[1]["conclusion"] = "success"
+        github.jobs[2], github.logs[2] = base, log(self.NAME, self.STEP, "ok")
+        return excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github)
+
+    def test_a_setup_action_that_found_no_tool_is_infra(self):
+        with self.assertRaisesRegex(excuse.Infra, "'Tooling tests' is infra, not a verdict .*found no tool.*Unable "
+                                    "to locate executable file.*needs a re-run"):
+            self.judge("oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76", self.MISSING)
+
+    def test_the_same_line_from_the_repos_own_run_step_stays_a_verdict(self):
+        with self.assertRaises(excuse.Refused) as caught:
+            self.judge("bun scripts/agent-hub/deploy-targets.ts", self.MISSING,
+                       "##[error]Process completed with exit code 1.")
+        self.assertNotIsInstance(caught.exception, excuse.Infra)
+
+    def test_the_same_line_from_a_local_action_stays_a_verdict(self):
+        with self.assertRaises(excuse.Refused) as caught:
+            self.judge("./.github/actions/setup-bun", self.MISSING)
+        self.assertNotIsInstance(caught.exception, excuse.Infra)
+
+    def test_another_error_beside_it_stays_a_verdict(self):
+        with self.assertRaises(excuse.Refused) as caught:
+            self.judge("oven-sh/setup-bun@v2", self.MISSING, "##[error]bun.lock does not match package.json")
+        self.assertNotIsInstance(caught.exception, excuse.Infra)
+
+    def test_the_pattern_is_infra_failures_one(self):
+        self.assertEqual(excuse.SETUP_TOOL_MISSING.pattern, excuse.infra_failure.SETUP_TOOL_MISSING)
+        self.assertIsNotNone(excuse.EXTERNAL_ACTION.match("oven-sh/setup-bun@v2"))
+        self.assertIsNotNone(excuse.EXTERNAL_ACTION.match("github/codeql-action/init@v3"))
+        self.assertIsNone(excuse.EXTERNAL_ACTION.match("./.github/actions/setup-bun"))
+        self.assertIsNone(excuse.EXTERNAL_ACTION.match("bun scripts/x.ts"))
+
+
 class RiskEvidenceQuotaJobRed(unittest.TestCase):
     NAME = "risk evidence"
     STEP = "Grade the pull request"
@@ -10244,6 +10497,23 @@ class WsCheckPerTest(unittest.TestCase):
         self.merge_base_case({self.DEPLOY: self.ws_deploy("test_lane_place") + ["Segmentation fault (core dumped)"]})
         with self.assertRaisesRegex(excuse.Refused, "a crash is never a base red"):
             self.judge()
+        # A base commit's read leaves a crashed unit out (it excuses nothing) instead of failing the whole verdict.
+        crashed = {self.DEPLOY: self.ws_deploy("test_lane_place") + ["Segmentation fault (core dumped)"]}
+        self.merge_base_case(crashed)
+        kind, verdict = excuse.ws_check_base_verdict(self.gh.REPO, self.gh.MERGE_BASE, self.gh)
+        self.assertEqual(kind, "fail", verdict)
+        self.assertFalse(verdict.get("unreadable"))
+        self.assertEqual(verdict["steps"][self.DEPLOY]["tests"], frozenset())
+
+    def test_a_crash_word_quoted_in_a_tests_output_is_no_crash(self):
+        # main e51261b31459's test_perf_vm_replay.py red printed its fixture, whose "error" quotes a Bun segfault: its
+        # verdict read as crashed, and so did every main verdict holding that red (12 unreadable).
+        quoted = ('perf-vm-replay: {"frame_p95_ms": null, "commit": "abc123", "error": "the replay wrote no reading '
+                  'in 2 tries: panic: Segmentation fault at address 0x0 | Bun v1.4.4 (Linux x64)"}')
+        self.assertIsNone(excuse.ws_check_crash(["FAIL: test_x (test_perf_vm_replay.Replay)", quoted]))
+        for crash in ("Segmentation fault (core dumped)", "panic: Segmentation fault at address 0x0",
+                      'bash: line 1: 812 Killed python3 "tools/x.py"', 'ran "tools/x.py": Fatal Python error: abort'):
+            self.assertEqual(excuse.ws_check_crash([quoted, crash]), crash)
 
     def test_a_merge_base_red_past_a_base_pass_needs_the_pr_to_leave_the_fix_alone(self):
         # LW#3538: main passed at 209e7eb6 (#3524's fix) after the merge-base 187b3ca3, then went red on another step.
@@ -12273,7 +12543,6 @@ class StaleFfiPinOfAStepARustChange(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "more on this head: .*red check: Localization"):
             self.judge()
 
-    GENERATED = "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy+Fields.generated.swift"
     LINT = "Package conventions lint"
 
     def placed_warn_only(self, listed=("Package conventions lint",)):
@@ -12301,9 +12570,9 @@ class StaleFfiPinOfAStepARustChange(unittest.TestCase):
         self.assertIsNot(excuse.failed_view(copy.deepcopy(self.gh.jobs[1]), self.gh.logs[1], base=False, **UNKNOWN),
                          excuse.UNPLACED)
 
-    def test_40449_generated_data_swift_and_a_warn_only_guard_leave_a_step_a_pin_excused(self):
+    def test_40449_a_warn_only_guard_leaves_a_step_a_pin_excused(self):
         self.placed_warn_only()
-        self.pr_files(*self.RUST, self.GENERATED)
+        self.pr_files(*self.RUST)
         said = self.judge()
         self.assertEqual(len(said), 1, said)
         self.assertTrue(said[0].startswith(f"excused '{self.JOB}': only '{self.PIN}' is red"), said)
@@ -12317,18 +12586,13 @@ class StaleFfiPinOfAStepARustChange(unittest.TestCase):
                     self.judge()
                 self.assertNotIn("excused", str(raised.exception))
 
-    def test_hand_written_swift_beside_the_generated_file_is_still_refused(self):
+    def test_generated_swift_is_refused_like_hand_written_swift(self):
+        # The one data-only generated file step A let through (the phone lane field table) is gone (T45), and with it
+        # the exemption: any Swift beside the Rust may call what the pinned library lacks.
         self.placed_warn_only()
-        self.pr_files(*self.RUST, self.GENERATED, "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppActions.swift")
-        with self.assertRaisesRegex(excuse.Refused, r"#37292 changes Swift \(Packages/.*AppActions.swift\)"):
+        self.pr_files(*self.RUST, "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppActions+Table.generated.swift")
+        with self.assertRaisesRegex(excuse.Refused, r"#37292 changes Swift \(Packages/.*AppActions\+Table\.generated"):
             self.judge()
-
-    def test_data_only_swift_is_a_named_list_of_generated_files(self):
-        for path in excuse.FFI_PIN_DATA_SWIFT:
-            self.assertTrue(path.endswith(".generated.swift"), path)
-            text = (ROOT / path).read_text()
-            self.assertTrue(text.startswith("// GENERATED by "), path)
-            self.assertNotRegex(text, r"\bfunc\b|\bimport\b|\bvar\b|\binit\(|\{\s*\$|\bCCmuxAppFFI\b", path)
 
     def test_a_pr_of_more_than_one_page_of_files_is_read_to_its_last_file(self):
         # cmux#37362 at 54470673 changes 108 files; GitHub lists at most 100 per page.
@@ -15014,7 +15278,7 @@ COMPARATORS = ("signature", "step_errors", "compare_window", "crash_signals", "r
 # a red is excused: each reads failed_views alone (a FailedView parameter, never a raw log), and none places a line
 # itself. A function with a FailedView parameter that is not here fails the scan too.
 VIEW_COMPARATORS = frozenset({
-    "asks_only_rerun", "github_quota_only", "risk_evidence_quota", "warn_only_steps", "without_warn_only",
+    "asks_only_rerun", "github_quota_only", "setup_tool_missing", "risk_evidence_quota", "warn_only_steps", "without_warn_only",
     "signature", "step_errors", "section_lines", "compare_window", "crash_signals", "ratchet_red",
     "ratchet_unmatched", "package_tests", "guard_tests", "fixed_on_base", "guard_group", "guard_group_truncated", "quarantined_only",
     "journey",
@@ -18966,6 +19230,8 @@ SCANNERS = {
     "base_red_excuse.asks_only_rerun": lambda f: (excuse.asks_only_rerun(f.view), excuse.asks_only_rerun(f.base_view)),
     "base_red_excuse.github_quota_only": lambda f: (excuse.github_quota_only(f.view),
                                                    excuse.github_quota_only(f.base_view)),
+    "base_red_excuse.setup_tool_missing": lambda f: (excuse.setup_tool_missing(f.view),
+                                                    excuse.setup_tool_missing(f.base_view)),
     "base_red_excuse.risk_evidence_quota": lambda f: (excuse.risk_evidence_quota(f.view),
                                                      excuse.risk_evidence_quota(f.base_view)),
     "base_red_excuse.tree_handoff_quota_only": lambda f: excuse.tree_handoff_quota_only(f.job, f.log),
@@ -18982,6 +19248,11 @@ SCANNERS = {
     "test_reds.red_steps": lambda f: TR.red_steps(f.log),
     "test_reds.red_lines": lambda f: TR.red_lines(f.log),
     "test_reds.cargo_captured": lambda f: TR.cargo_captured(f.lines),
+    # HostileLog names no cargo test's output (`---- NAME stdout ----`), so after its lines one test's captured
+    # output, which the PR's test prints, holds a panic at its own site per line: each site is set against the sites
+    # already read for that test.
+    "test_reds.cargo_signatures": lambda f: TR.cargo_signatures(
+        [*f.lines, "---- m::t stdout ----", *(f"thread 't' panicked at src/a{n}.rs:1:1:" for n in range(len(f.lines)))]),
     "test_reds._cargo_closing_lists": lambda f: TR._cargo_closing_lists(f.lines),
     "test_reds.outer_lines": lambda f: TR.outer_lines(f.lines),
     "test_reds.failed_in": lambda f: TR.failed_in(f.log, []),
@@ -19796,10 +20067,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
     # test_every_pull_request_workflow_is_classified until it is classified here or in excuse.GUARD_WORKFLOWS.
     NOT_GUARD_WORKFLOWS = {
         "product builds and tests (Swift, Rust, web, backend, cloud, iOS), whose reds read product code": (
-            "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
+            "agent-turn-cloud.yml", "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
             # The Billing lane (cmux#42867): billing web, DB and iOS package tests.
             "billing.yml",
-            "backend.yml", "ci.yml", "cloud-composer-journey.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
+            "backend.yml", "ci.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
             "cloudflare-relay.yml", "device-hub.yml", "cmux-cloud-cli.yml", "cmux-next-crash-class.yml",
             "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
             "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
@@ -19820,12 +20091,12 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-browser-host-release.yml",
             # React Doctor (da29cd0a): a ratchet over the React projects' own code.
             "cmux-next-react-doctor.yml",
+            # Changed test files (#75390): runs the test files a pull request changes; a red is the PR's own tests.
+            "changed-tests.yml",
             # The tab switch check: a display Mac measures the pull request head's tab switches (advisory).
             "cmux-next-tab-switch.yml",
             # The scale fixture gate (#63279): a display Mac times main-thread blocks at 1,100 workspaces (advisory).
             "cmux-next-scale-fixture.yml",
-            # iPhone DEV built ahead (#51721): an advisory fleet build per PR head; never a required check.
-            "cmux-next-ios-try-ahead.yml",
             # PagedList stress (cmux#45778): an iOS simulator run over product code, never a guard.
             "cmux-next-ios-pagedlist-stress.yml",
             # cmux ios verify per iOS PR head (ask-292c9fdd30): dispatches the protected-branch run that posts the
@@ -19858,8 +20129,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # (scripts/ci/pr_router.json), whose check names carry the `pr router / ` prefix, as the fallback's do.
             "pr-router.yml",
             # Staging journeys, perf reports and the self-host chart, path-gated on the code they drive.
-            "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml", "cloud-chief-start.yml",
-            "cloud-chief-turn-proof.yml", "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
+            "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml",
+            "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
             "cloud-wake-echo.yml", "executor-journey.yml", "helm-chart.yml",
             "migrate-journey-pr.yml", "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
             "vm-hassle.yml", "zero-to-going.yml",
@@ -19880,7 +20151,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # The Make cmux Yours intro walk (#60998), path-gated on the onboarding page: a red is that page's.
             "intro-walk-check.yml",
             # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
-            # (#57443) and the pause-policy A/B on staging (#54833).
+            # (#57443), the pause-policy A/B on staging (#54833), and the agent turn overhead bench, whose
+            # Linux build and Cloud run read the measured product ref (#agent-turn-cloud).
             "ios-launch-tti-hosted.yml", "pause-ab.yml"),
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
             "classic-frozen-guard.yml", "labels-sync.yml",
@@ -19905,7 +20177,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
-            "cmux-next-size-budget.yml"),
+            "cmux-next-size-budget.yml",
+            # The workflow start lint outside pr-router (scripts/ci/workflow_start_lint.py): red only on a finding the
+            # change adds over its base.
+            "workflow-file-lint.yml"),
     }
 
     @classmethod
@@ -19943,11 +20218,19 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
         self.assertEqual(excuse.GUARD_JOBS, frozenset(excuse.derive_guard_jobs()["jobs"]))
 
     def test_every_pull_request_workflow_is_classified(self):
-        listed = [file for files in self.NOT_GUARD_WORKFLOWS.values() for file in files]
+        # A set: two pull requests that classify the same new workflow merge cleanly and are both right, so a
+        # repeat is no red (cmux#72666 and #73055 both listed agent-turn-cloud.yml and turned the base red). What
+        # can drift is checked below, every mismatch in one run: a stale entry (removed), a missing one
+        # (unclassified), a contradiction (conflicting), and one workflow under two reasons (two_reasons).
+        listed = {file for files in self.NOT_GUARD_WORKFLOWS.values() for file in files}
         guard = set(excuse.GUARD_WORKFLOWS) | {file for file, _ in excuse.GUARD_JOB_IDS}
-        # Report every mismatch in one run: a duplicate must not hide unclassified workflows after a base merge.
-        with self.subTest(check="duplicates"):
-            self.assertEqual(len(listed), len(set(listed)), "a workflow is listed twice")
+        with self.subTest(check="two_reasons"):
+            reasons = {}
+            for reason, files in self.NOT_GUARD_WORKFLOWS.items():
+                for file in set(files):
+                    reasons.setdefault(file, []).append(reason)
+            self.assertEqual({file: why for file, why in reasons.items() if len(why) > 1}, {},
+                             "a workflow is classified under two reasons: keep one")
         with self.subTest(check="unclassified"):
             self.assertEqual(sorted(self.pull_request_workflows() - guard - set(listed)), [],
                              "a workflow that runs on pull requests is neither in excuse.GUARD_WORKFLOWS nor "
