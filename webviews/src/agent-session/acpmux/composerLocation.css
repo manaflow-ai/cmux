@@ -190,6 +190,50 @@
   outline-offset: 2px;
   color: var(--agent-text);
 }
+/* ONE STRIP INK (https://github.com/manaflow-ai/cmux/issues/72448): every control in the location
+   strip (the folder, the computer, the environment, the branch, and the Cloud options sliders, a
+   picker button) draws its words and its glyphs in one ink, --acpmux-chip-ink, the token New Tab's
+   chips and the chat's bottom-row chips read too. Before, the sliders were a picker button: at rest
+   it took the picker's primary text ink, and over art composerStates.css lifted every picker
+   button's muted ink three quarters toward the text, but not the location buttons beside it, so the
+   sliders drew bright white next to a gray folder and cloud. The strip itself now takes that lift
+   (composerStates.css), so the token resolves once on the strip and every control inherits it.
+   Hover, an open menu and keyboard focus draw them all in the text ink; a disabled one keeps the
+   strip ink. A glyph inside a control never sets a color of its own: it inherits its button's.
+   test/composer-strip-ink.test.ts holds this. */
+.acpmux-composer-context {
+  --acpmux-chip-ink: var(--agent-muted);
+}
+.acpmux-composer-context :is(.acpmux-location-button, .acpmux-location-readonly, .acpmux-picker-button) {
+  color: var(--acpmux-chip-ink, var(--agent-muted));
+}
+.acpmux-composer-context
+  :is(.acpmux-location-button, .acpmux-location-readonly, .acpmux-picker-button)
+  :is(.acpmux-icon, .ui-ghost-icon, .acpmux-cloud-options-icon, .acpmux-cloud-options-lock) {
+  color: inherit;
+}
+.acpmux-composer-context
+  :is(.acpmux-location-button, .acpmux-picker-button):is([aria-expanded="true"], [data-popup-open], :focus-visible) {
+  color: var(--agent-text);
+}
+.acpmux-composer-context .acpmux-picker-button:is([aria-expanded="true"], [data-popup-open]) {
+  background: var(--acpmux-composer-hover);
+}
+.acpmux-composer-context
+  :is(.acpmux-location-button, .acpmux-picker-button):is(:disabled, [data-disabled], [aria-disabled="true"]) {
+  color: var(--acpmux-chip-ink, var(--agent-muted));
+}
+@media (hover: hover) and (pointer: fine) {
+  /* The sliders hover as the location chips beside them do: the text ink, no pill (the open state
+     above keeps its pill). */
+  .acpmux-composer-context
+    :is(.acpmux-location-button, .acpmux-picker-button):hover:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    color: var(--agent-text);
+  }
+  .acpmux-composer-context .acpmux-picker-button:hover:not([aria-expanded="true"], [data-popup-open]) {
+    background: transparent;
+  }
+}
 /* The icon column (Leo 2026-11-07, of New Tab's project chip: "I think they should be sort of like
    center aligned with the bypass permissions symbols"; leo-workspace design/composer.md rule 15): a
    location chip's leading mark centers where a 14 px ghost icon's does, the small ghost button's
@@ -571,7 +615,7 @@
 /* The mode chip names its mode in every row that shows the label: the chat's bar and New Tab's
    Codex row (.nt-pickers). Without .nt-pickers here New Tab's trigger kept the icon-only 34 px width
    above and its centred, clipped label read "s pern" for "Bypass permissions" (Leo 2026-10-31:
-   "OURS IS F***ING SHIT"). test/composer-codex-row.test.ts checks the label is drawn whole. */
+   "Ours is bad"). test/composer-codex-row.test.ts checks the label is drawn whole. */
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-mode-text {
   display: inline;
   white-space: nowrap;
@@ -587,7 +631,7 @@
   height: var(--acpmux-composer-control, 28px);
   /* The model and access chips are capsules at every density (Lucas 2026-11-14). */
   border-radius: var(--acpmux-permission-pill-radius, 999px); /* radius-allow: capsule chips (Lucas 2026-11-14) */
-  color: var(--agent-muted);
+  color: var(--acpmux-chip-ink, var(--agent-muted));
 }
 /* Every chip: its text and icons the row's inset from both edges, an icon or chevron the same
    distance from the text. */
@@ -1524,9 +1568,9 @@
    look already drops the shield and the chevrons), one muted label, as every composer's model chip
    is. The mode was in the soft (tertiary) tone: #838383, 3.84:1 on the light page and 2.04:1 over a
    picture, under the 4.5:1 a button's text holds (test/control-contrast-N.test.ts). */
-.acpmux-composer-foot :is(.acpmux-access, .acpmux-model, .acpmux-effort) .acpmux-picker-button { color: var(--agent-muted); }
-/* The model button is a quiet text button (Leo 2026-10-21, of a bordered capsule: "WTF IS THIS UGLY
-   BULLSHIT"): the model's name in the row's muted ink, its effort one step back of it (secondary
+.acpmux-composer-foot :is(.acpmux-access, .acpmux-model, .acpmux-effort) .acpmux-picker-button { color: var(--acpmux-chip-ink, var(--agent-muted)); }
+/* The model button is a quiet text button (Leo 2026-10-21, of a bordered capsule: "What is this ugly
+   NONSENSE"): the model's name in the row's muted ink, its effort one step back of it (secondary
    ink, in every theme and on hover), no edge and no capsule at rest. Hover draws the row's soft pill, as the mic's. Keyboard focus
    (a menu closed with Esc hands focus back here) draws the same pill and a hairline in the row's
    own ink, never the bright shared ring; Increase Contrast keeps the shared ring. The step back is 88%, the
@@ -1570,8 +1614,8 @@
    prompt (and the shell field), under the attachments' band. Menus over the box are absolute and
    keep its padding box. The strip's or the queue's first mark stands over the + glyph and its last
    over Send's, the box's content columns here.
-   The controls (Leo 2026-10-31: "composer still looks like shit with the + spacing indent to the
-   text" and "why is our shit not vertically centered like claude's is??? applies to the send and
+   The controls (Leo 2026-10-31: "composer still looks bad with the + spacing indent to the
+   text" and "why is our stuff not vertically centered like claude's is??? applies to the send and
    mic buttons"; leo-workspace design/composer.md, Controls): +, the mic and Send are one 28 px
    control, each `--acpmux-composer-inset` (8 px) off the box's sides and
    `--acpmux-composer-block-inset` (10 px) off its top and bottom (Leo 2026-11-01: "there's not
@@ -2090,8 +2134,11 @@
   border-radius: 50%;
   box-sizing: border-box;
 }
-/* The status in words, for screen readers only (the pane does not load ui.css's .ui-sr-only). */
-.acpmux-env-status-text {
+/* The status in words, for screen readers only. The pane does not load ui.css, so .ui-sr-only takes this rule
+   too: without it the composer status dot's aria-live line ("Codex didn't start") drew in the footer,
+   wrapped beside the model chip (RFD 0128 capture 9e3a4b3cbfc241774a319ac2). */
+.acpmux-env-status-text,
+.ui-sr-only {
   position: absolute;
   width: 1px;
   height: 1px;

@@ -1,6 +1,7 @@
 //! Split and viewport layout commands, creation receipts, attached resizes, and daemon shutdown/handoff.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]
 fn split_ids_serialize_stably_and_both_ratio_commands_work() {
@@ -1422,7 +1423,7 @@ fn pane_and_screen_close_detach_views_without_closing_terminal_hosts() {
         let command = if close_screen {
             Command::CloseScreen { screen, end_terminals: false }
         } else {
-            Command::ClosePane { pane, end_terminals: false }
+            Command::ClosePane { pane, end_terminals: false, close_sizing: None }
         };
         handle_command(&mux, mux.local_test_client(0), command, &test_writer()).unwrap();
 

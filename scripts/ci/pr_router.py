@@ -160,6 +160,10 @@ def full_ci_kept(event: dict) -> bool:
 MANIFEST = HERE / "pr_router.json"
 ENTRY = ROOT / ".github" / "workflows" / "pr-router.yml"
 FULL_CI = "full-ci"
+# Workflows pr-router.yml calls that are not routed callees: no `start` gate, each called by a job of its own after
+# another job's result. head-fail-fast.yml: pipeline-fail-fast cancels the head's other heavy runs once pr pipeline
+# fails (scripts/ci/head_fail_fast.py). `check` named it "calls it but pr_router.json does not route it" on every run.
+NOT_ROUTED = frozenset({"head-fail-fast.yml"})
 
 
 def load_manifest(path: Path = MANIFEST) -> dict:
@@ -298,19 +302,27 @@ def pipeline_tier(labels: set[str]) -> str:
     return "full" if FULL_CI in labels or os.environ.get("CI_PR_PIPELINE_TIER") == "full" else "pr"
 
 
-def route(event: dict, callees: dict, files: list[str] | None,
-          draft_switch: str = "1", decided: tuple[str, str] | None = None,
-          land_update: bool = False, carried: set[str] | None = None,
-          same_head: set[str] | None = None) -> tuple[list[str], dict[str, str]]:
-    """(the callee files to start, a reason per callee) for one pull_request event. DECIDED: head_tier's
+def route_candidates(event: dict, callees: dict, files: list[str] | None,
+                     draft_switch: str = "1", decided: tuple[str, str] | None = None,
+                     land_update: bool = False, carried: set[str] | None = None
+                     ) -> tuple[list[str], dict[str, str], set[str]]:
+    """(callee files to start, a reason per callee, candidates for same-head reuse). DECIDED: head_tier's
     (tier, reason) when the caller read the head's facts (route mode); else the draft rule alone. LAND_UPDATE:
     the head is GitHub's base merge into a ready-to-land PR (land_update_head), for `land_handoff_only` callees.
-    CARRIED: callees the red-head base merge rule keeps off (rerun_plan): they passed at the previous head.
-    SAME_HEAD: callees the same-head rerun rule keeps off (same_head_carry): they passed at this very head."""
+    CARRIED: callees the red-head base merge rule keeps off (rerun_plan): they passed at the previous head."""
     tier, tier_reason = decided or head_tier.tier("pull_request", event, draft_switch)
     cheap = tier == "cheap"
     landing_affected = head_tier.land_affected((tier, tier_reason))
     pr = event.get("pull_request") or {}
+    # A person's pull request lands by hand: nothing hands it to land, and land_status posts its cmux/land-tier
+    # success at once (agent gates do not apply, pr_author.py), so the land rule's "not handed off" cheap tier was the
+    # only tier any of its heads ran. cmux#53546 (a person's, 11-30) added MacReachabilityKind.tailscale; its every
+    # router run skipped ios-link-ffi-linux.yml ("not handed off to land yet"), it merged, and the Linux FFI test
+    # compile stayed red on feat-cmux-next until cmux#70795. Such a head runs the affected landing tier instead: the
+    # `land_affected` callees its changed files reach, as an agent's head does when land asks.
+    if (not landing_affected and tier == "cheap" and str(tier_reason).startswith(NOT_HANDED_OFF)
+            and not pr_author.agent_pr(event)):
+        landing_affected = True
     # Fast-track (scripts/ci/fast_track.py): a docs, plans, skills, copy or tests-only change gets the cheap tier.
     # full-ci asks for the full tier, so it beats fast-track.
     fast = False
@@ -330,6 +342,7 @@ def route(event: dict, callees: dict, files: list[str] | None,
     train_tip = (head.get("ref") == TRAIN_TIP
                  and (head.get("repo") or {}).get("full_name") == ((pr.get("base") or {}).get("repo") or {}).get("full_name"))
     start, why = [], {}
+    required = set()
     for name, config in sorted(callees.items()):
         if action not in config["types"]:
             why[name] = f"does not listen to '{action}'"
@@ -343,6 +356,7 @@ def route(event: dict, callees: dict, files: list[str] | None,
             # merge can take when every member's own head is behind the base (cmux_machine_channel_pr_head.py).
             if files is None or (matches_filter(config, files) and reaches(config, files)):
                 start.append(name)
+                required.add(name)
                 why[name] = f"the merge train's tip ({TRAIN_TIP})"
             else:
                 why[name] = "no changed file is one of its inputs"
@@ -363,6 +377,7 @@ def route(event: dict, callees: dict, files: list[str] | None,
             continue
         if added and added in config.get("labels", []):
             start.append(name)
+            required.add(name)
             why[name] = f"label '{added}' added"
             continue
         if tier == "none":
@@ -371,11 +386,6 @@ def route(event: dict, callees: dict, files: list[str] | None,
         if carried and name in carried:
             why[name] = (f"{head_tier.RERUN_REASON}: this base merge's previous head ran it green; only what was "
                          f"red there runs again ({FULL_CI} or the land runs it)")
-            continue
-        if same_head and name in same_head:
-            why[name] = (f"{SAME_HEAD_RERUN_REASON}: an earlier router run at this exact head ran it green with this "
-                         f"workflow file; only what was red there runs again ({FULL_CI} or "
-                         f"${SAME_HEAD_RERUN_VAR}=0 runs it)")
             continue
         gates, gate_reason = landing_gates(config, files) if landing_affected else ([], "")
         if (name == IOS_VERDICT_CALLEE and (head_tier.land_affected((tier, tier_reason))
@@ -430,7 +440,25 @@ def route(event: dict, callees: dict, files: list[str] | None,
             continue
         start.append(name)
         why[name] = "a changed file reaches it"
-    return start, why
+    return start, why, set(start) - required - SAME_HEAD_TIER_ROUTED
+
+
+def apply_same_head(start: list[str], why: dict[str, str], same_head: set[str]) -> list[str]:
+    """Keep off routed callees with a verified pass at this head and record why."""
+    for name in same_head:
+        why[name] = (f"{SAME_HEAD_RERUN_REASON}: an earlier router run at this exact head ran it green with this "
+                     f"workflow file; only what was red there runs again ({FULL_CI} or "
+                     f"${SAME_HEAD_RERUN_VAR}=0 runs it)")
+    return [name for name in start if name not in same_head] if same_head else start
+
+
+def route(event: dict, callees: dict, files: list[str] | None,
+          draft_switch: str = "1", decided: tuple[str, str] | None = None,
+          land_update: bool = False, carried: set[str] | None = None,
+          same_head: set[str] | None = None) -> tuple[list[str], dict[str, str]]:
+    """(callee files to start, a reason per callee) with any supplied same-head passes applied."""
+    start, why, candidates = route_candidates(event, callees, files, draft_switch, decided, land_update, carried)
+    return apply_same_head(start, why, candidates.intersection(same_head or ())), why
 
 
 # The compile preflight (cmux-next-compile-preflight.yml) has no tier rule and no `start` gate: pr-router.yml calls it on
@@ -817,7 +845,7 @@ def check(callees: dict, entry_text: str, workflows: Path) -> list[str]:
                 if unknown:
                     problems.append(f"{name}: table_jobs {unknown} are not jobs of ci/steps.toml")
     for name in jobs:
-        if name not in callees:
+        if name not in callees and name not in NOT_ROUTED:
             problems.append(f"{name}: pr-router.yml calls it but pr_router.json does not route it")
     if any(config.get("areas") for config in callees.values()):
         known = area_names()
@@ -848,6 +876,8 @@ def check(callees: dict, entry_text: str, workflows: Path) -> list[str]:
 
 
 HUMAN_DESC = "A person's pull request: agent gates do not apply (scripts/ci/pr_author.py)"
+# The start of head_tier.tier's land-rule reason for a ready head nobody has handed to land yet.
+NOT_HANDED_OFF = "not handed off to land yet"
 
 
 def land_status(event: dict, decided: tuple[str, str]) -> str:
@@ -962,11 +992,12 @@ def same_head_applies(event: dict, switch: str = "1") -> bool:
 
 
 def earlier_router_runs(runs: list | None, current: str, workflow: str = "pr-router.yml") -> list[dict] | None:
-    """This head's WORKFLOW (a .github/workflows file name) runs other than CURRENT (this run's id), newest first, at
-    most SAME_HEAD_RUNS; None when RUNS is unread. scripts/ci/same_head_job.py reads it for a workflow's own job."""
+    """This head's WORKFLOW runs other than CURRENT, newest first, at most SAME_HEAD_RUNS. Completed, skipped
+    workflows have no verdict to spend a slot on. None when RUNS is unread. Also used by same_head_job.py."""
     if not isinstance(runs, list):
         return None
     mine = [r for r in runs if isinstance(r, dict)
+            and not (r.get("status") == "completed" and r.get("conclusion") == "skipped")
             and str(r.get("path") or "").split("@")[0].endswith(f"/{workflow}")
             and str(r.get("id") or "") != str(current) and re.fullmatch(r"\d+", str(r.get("id") or ""))]
     return sorted(mine, key=lambda r: int(r["id"]), reverse=True)[:SAME_HEAD_RUNS]
@@ -1028,7 +1059,7 @@ def same_head_carry(event: dict, decided: tuple[str, str], callees: dict, runs_r
                     moved=None, candidates: set[str] | None = None) -> set[str]:
     """The callees the same-head rerun rule keeps off at EVENT's head (see SAME_HEAD_RERUN_VAR); set() when it does
     not apply or anything it needs is unread. The readers are head_tier.runs_at, run_jobs and workflow_moved (tests
-    pass fakes). CANDIDATES: the callees whose route the rule can change (same_head_candidates); None is every one.
+    pass fakes). CANDIDATES: the callees whose route the rule can change (route_candidates); None is every one.
     Reads stop once the answer is known: no candidate reads nothing, an older run's jobs are read only while a
     candidate is undecided, and each (workflow file, since) is asked once."""
     if decided[0] == "none" or not same_head_applies(event, os.environ.get(SAME_HEAD_RERUN_VAR, "1")):
@@ -1071,16 +1102,6 @@ def same_head_carry(event: dict, decided: tuple[str, str], callees: dict, runs_r
         if all(moved_once(f".github/workflows/{path}", since) is False for path in (callee, ENTRY.name)):
             keep.add(callee)
     return keep
-
-
-def same_head_candidates(event: dict, callees: dict, files: list[str] | None, decided: tuple[str, str],
-                         land_update: bool, carried: set[str]) -> set[str]:
-    """The callees whose route the same-head rerun rule can change: those route() reaches the rule for (it gives
-    them its reason when every callee is offered). Every other callee starts or stays off for an earlier reason,
-    whatever the rule answers, so its earlier runs' jobs and workflow history need not be read."""
-    _, why = route(event, callees, files, decided=decided, land_update=land_update, carried=carried,
-                   same_head=set(callees))
-    return {name for name, reason in why.items() if str(reason).startswith(SAME_HEAD_RERUN_REASON)}
 
 
 def nightly_gate_table(callees: dict, files: list[str] | None, decided: tuple[str, str], start: list[str],
@@ -1207,10 +1228,10 @@ def main(argv: list[str]) -> int:
         # The same-head rerun rule: callees that passed in an earlier router run at this exact head stay off. Its
         # passes are this head's own, so it holds no land status (as the base merge rule's previous-head ones do).
         land_update = land_update_head(event, callees)
-        candidates = same_head_candidates(event, callees, files, decided, land_update, carried)
-        same_head = same_head_carry(event, decided, callees, candidates=candidates) - carried
-        start, why = route(event, callees, files, decided=decided, land_update=land_update,
-                           carried=carried, same_head=same_head)
+        start, why, candidates = route_candidates(event, callees, files, decided=decided,
+                                                   land_update=land_update, carried=carried)
+        same_head = same_head_carry(event, decided, callees, candidates=candidates)
+        start = apply_same_head(start, why, same_head)
         labels = head_tier.labels_of(event)
         full = decided[0] == "full" or FULL_CI in labels
         table = [job for job in table_jobs_routed(callees, files, full=full,

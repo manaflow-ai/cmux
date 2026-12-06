@@ -175,12 +175,18 @@ impl Mux {
     /// leases go first: this owner keeps listening until it exits, so no new
     /// owner binds the socket before it is removed here.
     pub fn release_ownership(&self, socket_path: &Path) {
-        {
-            let mut registry = self.workspace_registry.lock().unwrap_or_else(|e| e.into_inner());
-            drop(registry.lease.take());
-            drop(registry.session_guard.take());
-        }
+        self.release_session();
         (crate::server_hooks::server_hooks().cleanup)(socket_path);
+    }
+
+    /// Frees the session for the next owner: the writer lease, then the
+    /// session guard a new owner takes first. A worker thread or job can
+    /// still hold this daemon for a moment after `shutdown`; the session
+    /// is free whoever holds it.
+    pub fn release_session(&self) {
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(|e| e.into_inner());
+        drop(registry.lease.take());
+        drop(registry.session_guard.take());
     }
 
     /// Stop the terminal readers and the journal writer; with

@@ -42,7 +42,8 @@ jobs:
   key:
     name: CmuxMobileLinkFFI.xcframework key
     if: ${{ github.repository == 'manaflow-ai/cmux' }}
-    runs-on: cmux-linux
+    # No secret, no write permission, no environment: a small key job: it reads Namespace first, then Blacksmith.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     outputs:
       inputs: ${{ steps.key.outputs.inputs }}
@@ -163,7 +164,7 @@ jobs:
     concurrency:
       group: ios-link-ffi-cache-seed-mac-${{ github.ref }}-${{ needs.key.outputs.key }}
       cancel-in-progress: false
-    runs-on: ${{ vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-size-6c","cmux-mem-16g","cmux-warm-ios-ffi"]', github.run_id, github.run_attempt)) }}
     # 60: a Mac with no warm cargo target compiles all three targets cold, about 16 min each (job
     # 141272505230 was cancelled at 45 min mid host build). The build below keeps a warm target on the
     # host, so only the first seed on a host pays that.
@@ -244,6 +245,22 @@ jobs:
           path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
           key: ${{ steps.key.outputs.key }}
 
+      # CI v2 warm affinity (cmuxterm-hq sched/warm.go, RFD 0106): this Mac's asker reports the marker, and the
+      # controller prefers the Mac whose kept ios-ffi tree is nearest the next job's commit (12 s at most).
+      - name: Mark the warm ios-ffi tree
+        if: ${{ github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' }}
+        continue-on-error: true
+        env:
+          WARM_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          dir="${CMUX_CI_WARM_DIR:-/Users/Shared/cmux-ci/warm}"
+          mkdir -p "$dir"
+          tmp="$(mktemp "$dir/.ios-ffi.XXXXXX")"
+          printf '{"commit": "%s", "at": %s}\n' "$WARM_COMMIT" "$(date +%s)" > "$tmp"
+          chmod 644 "$tmp"
+          mv -f "$tmp" "$dir/ios-ffi.json"
+
   # The same entry in R2, for the Blacksmith Macs. Their actions/cache reads a store of its own, not the one this
   # workflow's cmux-linux jobs write: the key job above hit e141ff51 at 21:21Z (run 46069736597) while every hosted
   # ios fast verdict missed it (jobs 140732828652 at 20:52Z, 140739674555 at 21:13Z) and built the FFI itself, 381 s
@@ -285,3 +302,12 @@ jobs:
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
           KEY: ${{ needs.key.outputs.key }}
         run: bash scripts/ci/r2-cache.sh save cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework "$KEY"
+
+  # GitHub holds the dependency until the copy finishes or skips on a hit. The caller and callee use the
+  # same push commit, so the Mac can take the exact FFI the copy job prepared.
+  derived-data:
+    needs: [key, r2]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && needs.key.outputs.key != '' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ios-fast-verdict-seed.yml

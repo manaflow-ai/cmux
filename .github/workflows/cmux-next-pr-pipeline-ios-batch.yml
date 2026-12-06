@@ -3,7 +3,7 @@ name: cmux-next pr pipeline ios batch
 # Every step of pr-pipeline.yml's `ios` job (ci/steps.toml: ios-kit-macos, ios-kit, ios-phone-cells) at one
 # feat-cmux-next commit, in the post-merge batch (cmux-next-post-merge.yml, suite pr-pipeline-ios).
 #
-# Leo, 2026-11-21: "we need to absolutely get that f***ing CI V2, that Borg design up and running everywhere."
+# Leo, 2026-11-21: "we need to absolutely get that CI V2, that Borg design up and running everywhere."
 # A pull request no longer routes the ios job (scripts/ci/pr_router.json), and the push runs of
 # cmux-next-ios-kit.yml and ios-reliability-matrix.yml ran the same checks once a merge, outside the table. They
 # run here instead, once a batch window and only when the window touched an ios step's inputs (the suite's paths in
@@ -49,7 +49,7 @@ jobs:
   ios-runner:
     name: ios runner
     if: ${{ (inputs.only == '' || inputs.only == 'ios') && github.repository == 'manaflow-ai/cmux' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -268,7 +268,7 @@ jobs:
     name: ios macos
     # Why: a probe of a red `ios macos` (only ios-macos) runs this job alone, not the simulator leg too.
     if: ${{ (inputs.only == '' || inputs.only == 'ios' || inputs.only == 'ios-macos') && github.repository == 'manaflow-ai/cmux' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_BLACKSMITH_MACOS == 'on' && fromJSON(vars.RUNNER_POOLS).macos_26 || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
     # pr-pipeline.yml's bound for the same job.
     timeout-minutes: 70
     permissions:

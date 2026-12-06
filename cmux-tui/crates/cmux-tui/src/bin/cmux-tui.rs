@@ -22,8 +22,16 @@ mod identify;
 // builds, and musl's malloc keeps freed pages: on the shipped musl build at 1,000 items
 // (infinite-items-linux.sh musl=1, run 46246245739) this daemon held 631 MB PSS, 545 MB of it
 // anonymous heap, and grew 153 MB over one day of the freeing clock. A measurement build's dhat
-// allocator (`dhat-heap`, heap_profile.rs) takes its place.
-#[cfg(all(target_os = "linux", target_env = "musl", not(feature = "dhat-heap")))]
+// allocator (`dhat-heap`, heap_profile.rs) takes its place. On macOS only with the bench-only
+// `mimalloc-mac` feature (scripts/measure/chat-size-daemon-alloc-ab.sh); the shipped Mac build keeps
+// the system allocator.
+#[cfg(all(
+    any(
+        all(target_os = "linux", target_env = "musl"),
+        all(target_os = "macos", feature = "mimalloc-mac")
+    ),
+    not(feature = "dhat-heap")
+))]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -31,7 +39,13 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// freed pages go back at once (`purge_delay` 0), arenas commit only what they touch, a thread heap
 /// keeps no free small pages (`page_full_retain` 0), collects every 1000 generic calls, and arenas
 /// reserve 64 MiB at a time. Ids from mimalloc.h's `mi_option_e` (libmimalloc-sys 0.1.49, v3).
-#[cfg(all(target_os = "linux", target_env = "musl", not(feature = "dhat-heap")))]
+#[cfg(all(
+    any(
+        all(target_os = "linux", target_env = "musl"),
+        all(target_os = "macos", feature = "mimalloc-mac")
+    ),
+    not(feature = "dhat-heap")
+))]
 fn tune_allocator() {
     const MI_OPTION_ARENA_EAGER_COMMIT: std::ffi::c_int = 4;
     const MI_OPTION_PURGE_DELAY: std::ffi::c_int = 15;
@@ -55,17 +69,32 @@ fn tune_allocator() {
 #[cfg(not(all(windows, feature = "windows-thin-exe")))]
 fn main() -> std::process::ExitCode {
     // Before any thread starts, so every thread heap reads `page_full_retain`.
-    #[cfg(all(target_os = "linux", target_env = "musl", not(feature = "dhat-heap")))]
+    #[cfg(all(
+        any(
+            all(target_os = "linux", target_env = "musl"),
+            all(target_os = "macos", feature = "mimalloc-mac")
+        ),
+        not(feature = "dhat-heap")
+    ))]
     tune_allocator();
     // The library reads the build identity at run time: cmux-build-identity's
     // build script reruns on every source edit, so only this crate and the
     // link rebuild, not the library (cmux-tui-lib src/build_identity.rs).
-    cmux_tui::build_identity::install(
-        cmux_build_identity::BUILD_IDENTITY,
-        cmux_build_identity::BUILD_TIME,
-    );
+    cmux_tui::build_identity::install(build_identity(), cmux_build_identity::BUILD_TIME);
     cmux_tui_core::server::install_identify(identify::identify);
     cmux_tui::main()
+}
+
+/// `cmux live start --rust` hands each build a fresh identity here, read by
+/// this crate (which every live build recompiles anyway), not by
+/// cmux-build-identity's build script, so that crate stays built
+/// (cmux-build-identity build.rs, `CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD`).
+#[cfg(not(all(windows, feature = "windows-thin-exe")))]
+fn build_identity() -> &'static str {
+    match option_env!("CMUX_TUI_BUILD_IDENTITY_LIVE") {
+        Some(live) if !live.is_empty() => live,
+        _ => cmux_build_identity::BUILD_IDENTITY,
+    }
 }
 
 #[cfg(all(windows, feature = "windows-thin-exe"))]

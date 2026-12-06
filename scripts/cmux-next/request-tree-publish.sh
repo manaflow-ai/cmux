@@ -16,7 +16,8 @@
 #   2. When no publisher of the key is active after CMUX_TUI_TREE_REQUEST_GRACE_SECONDS (default 90), one
 #      dispatch of cmux-tui-artifacts.yml on feat-cmux-next (as publish-bot-head-tree.sh does), which
 #      publishes the newest head's tree: the key, or a newer tree the fallback search then finds.
-# Env: GH_TOKEN (actions: write), GITHUB_REPOSITORY, CMUX_TUI_PIN_SCRIPT (tests), CMUX_TUI_TREE_REQUEST_POLL_SECONDS.
+# Env: GH_TOKEN (actions: write), GH_TOKEN_SPARES (space-separated pool tokens with actions write, tried in turn when
+# a dispatch is refused), GITHUB_REPOSITORY, CMUX_TUI_PIN_SCRIPT (tests), CMUX_TUI_TREE_REQUEST_POLL_SECONDS.
 set -uo pipefail
 key="${1:-}" commit="${2:-}"
 [[ "$key" =~ ^[0-9a-f]{40}$ && "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: request-tree-publish.sh <40-hex tree key> <40-hex commit>" >&2; exit 2; }
@@ -27,6 +28,28 @@ branch=feat-cmux-next
 grace="${CMUX_TUI_TREE_REQUEST_GRACE_SECONDS:-90}"
 poll="${CMUX_TUI_TREE_REQUEST_POLL_SECONDS:-15}"
 
+# dispatch WORKFLOW [ARGS...]: gh workflow run on GH_TOKEN, then on each GH_TOKEN_SPARES token. Prints gh's own
+# error, never a guess: NIGHTLY 46565402781 (2026-12-01) printed "the token needs actions: write" for a job that has
+# actions: write; its token had spent its rate limit (the runs reads beside it were 403 rate limit), and the
+# pool's spares were never tried.
+dispatch() {
+  local wf="$1" err tok n=0
+  shift
+  local -a toks=("${GH_TOKEN:-}")
+  read -r -a spares < <(printf '%s\n' "${GH_TOKEN_SPARES:-}") || true
+  toks+=("${spares[@]}")
+  for tok in "${toks[@]}"; do
+    n=$((n + 1))
+    [[ -n "$tok" ]] || continue
+    if err="$(GH_TOKEN="$tok" gh workflow run "$wf" --repo "$repo" --ref "$branch" "$@" 2>&1 >/dev/null)"; then
+      (( n == 1 )) || echo "request-tree: dispatched $wf on token $n of ${#toks[@]}" >&2
+      return 0
+    fi
+    echo "request-tree: the dispatch of $wf on token $n of ${#toks[@]} failed: $(tr '\n' ' ' < <(printf '%s\n' "$err") | cut -c1-240)" >&2
+  done
+  return 1
+}
+
 published() { env -u CMUX_TUI_TREE_KEY bash "$pin" verify-key "$key" >/dev/null 2>&1; }
 active() { local p; p="$(bash "$pin" active-publisher "$key" 2>/dev/null)" || return 1; [[ -n "$p" && "$p" != unknown ]]; }
 
@@ -34,8 +57,8 @@ if published; then echo "request-tree: tree $key is published; nothing to reques
 if active; then echo "request-tree: a cmux-tui artifacts run is publishing tree $key; not dispatching"; exit 0; fi
 
 echo "request-tree: tree $key of ${commit:0:12} is not published and nothing publishes it; requesting it (cmux-tui-tree-request.yml)" >&2
-gh workflow run cmux-tui-tree-request.yml --repo "$repo" --ref "$branch" -f commit="$commit" >/dev/null 2>&1 \
-  || echo "request-tree: the dispatch of cmux-tui-tree-request.yml failed (the token needs actions: write)" >&2
+dispatch cmux-tui-tree-request.yml -f commit="$commit" \
+  || echo "request-tree: no token could dispatch cmux-tui-tree-request.yml (errors above)" >&2
 
 deadline=$(( $(date +%s) + grace ))
 while (( $(date +%s) < deadline )); do
@@ -44,9 +67,9 @@ while (( $(date +%s) < deadline )); do
 done
 
 echo "request-tree: still no publisher of tree $key; dispatching cmux-tui-artifacts.yml on $branch" >&2
-if gh workflow run cmux-tui-artifacts.yml --repo "$repo" --ref "$branch" >/dev/null 2>&1; then
+if dispatch cmux-tui-artifacts.yml; then
   echo "request-tree: dispatched cmux-tui-artifacts.yml on $branch for tree $key of ${commit:0:12}"
   exit 0
 fi
-echo "request-tree: the dispatch of cmux-tui-artifacts.yml on $branch failed (the token needs actions: write)" >&2
+echo "request-tree: no token could dispatch cmux-tui-artifacts.yml on $branch (errors above)" >&2
 exit 1
