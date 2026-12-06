@@ -581,9 +581,10 @@ final class TerminalDemoDriver {
                 await wait(1.5)
             }
             if open == "first" {
-                // The composer has been on screen 10 s and more: the test reads the photo library count here.
+                // The composer has been on screen 10 s and more: the test reads the photo library count here,
+                // while the note still says so. The note changes in the same turn as the request below.
                 model.demoNote = "photos ready"
-                await wait(1.5)
+                await wait(4)
             }
             mark("photo library \(open), keyboard \(keyboard ? "up" : "down")")
             model.demoNote = "photos \(open)"

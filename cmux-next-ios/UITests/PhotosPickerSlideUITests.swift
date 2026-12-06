@@ -349,11 +349,20 @@ final class PhotosPickerSlideUITests: XCTestCase {
                     app.terminate()
                     continue
                 }
-                // The demo says "photos ready" 1.5 s before its first open, the composer on screen for 10 s and more.
+                // The demo says "photos ready" 4 s before its first open, the composer on screen for 10 s and more. It
+                // asks for the picker on its own clock, in the turn that changes the note: a reading is from before the
+                // request only if the note still said "photos ready" after it. A later one (a slow simulator's snapshot)
+                // counts the picker the request built, so it is not held against the time before.
                 let note = app.staticTexts["debug.terminal-demo"].firstMatch
                 let ready = NSPredicate { _, _ in note.exists && note.label == "photos ready" }
                 if XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 30) == .completed {
-                    checkNoLibraryYet(probe(app), "\(site) (\(look.rawValue))")
+                    let early = probe(app)
+                    if note.label == "photos ready" {
+                        checkNoLibraryYet(early, "\(site) (\(look.rawValue))")
+                    } else {
+                        XCTContext.runActivity(named: "\(site) (\(look.rawValue)): the probe was read after the demo's request; "
+                                               + "its photo library count is not checked") { _ in }
+                    }
                 } else {
                     XCTFail("\(site) (\(look.rawValue)): the demo never said photos ready (\(note.exists ? note.label : "no note"))")
                 }
