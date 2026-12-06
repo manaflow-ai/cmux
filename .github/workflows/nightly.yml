@@ -2413,8 +2413,8 @@ jobs:
 
       # The attest action calls the API with the job's token on its own, outside the gh budget wait above. A
       # refusal for the installation's rate limit failed a whole NIGHTLY after its build was done
-      # ("Failed to persist attestation: API rate limit exceeded for installation"). One refusal now waits for
-      # the token's core budget to come back (bounded) and attests again; a second failure still fails the job.
+      # ("Failed to persist attestation: API rate limit exceeded for installation"). One refusal now pauses
+      # 15 min, with no API call, and attests again; a second failure still fails the job.
       - name: Attest immutable SSH daemon assets
         id: attest_daemon
         if: needs.decide.outputs.build_only != 'true'
@@ -2423,21 +2423,10 @@ jobs:
         with:
           subject-path: remote-daemon-assets/cmuxd-remote-*
 
-      - name: Wait for the API budget after a refused attestation
+      - name: Pause before attesting again
         if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
-        timeout-minutes: 35
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -uo pipefail
-          # GET /rate_limit costs no budget.
-          for _ in $(seq 1 60); do
-            read -r rem reset < <(gh api rate_limit --jq '"\(.resources.core.remaining) \(.resources.core.reset)"' 2>/dev/null || echo "0 0")
-            echo "core remaining=${rem:-0} reset=${reset:-0}"
-            if [ "${rem:-0}" -ge 50 ]; then exit 0; fi
-            sleep 30
-          done
-          echo "::warning::the API budget did not come back in 30 min; attesting again anyway"
+        timeout-minutes: 16
+        run: sleep 900
 
       - name: Attest immutable SSH daemon assets (again)
         if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
