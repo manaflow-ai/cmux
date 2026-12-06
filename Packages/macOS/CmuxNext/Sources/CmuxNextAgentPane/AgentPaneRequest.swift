@@ -229,6 +229,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `cloud.answerStart {key, id, answer}`: the button the person clicked on a question a Cloud
     /// start asks in its card (``AgentPaneCloudAsks``).
     case cloudAnswerStart(AgentPaneCloudAnswer)
+    /// `cloud.inference.consent {title, lines, agree, decline, value}`: the shared-data consent, asked in the
+    /// app's own dialog (``AgentPaneInferenceConsent``, ``AgentPaneModel/onInferenceConsent``).
+    case cloudInferenceConsent(AgentPaneInferenceConsent)
     /// `sandbox.state {wait?}`: this pane's Sandboxed send, for a page that reloaded while it ran
     /// (``AgentPaneSandboxRuns/state(wait:)``).
     case sandboxState(wait: Bool)
