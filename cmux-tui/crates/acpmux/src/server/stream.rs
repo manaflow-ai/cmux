@@ -74,6 +74,12 @@ pub(super) async fn serve_stream_from(
     let out_tx = match restored.as_ref().and_then(|state| super::conn_capture::replay(state)) {
         Some(replay) => {
             for line in replay.lines {
+                // As the reader would have seen it: the replay's `initialize` makes the
+                // connection no longer plain, so the next take-over captures it again rather
+                // than handing it bare with a request in flight (`conn_handover.rs`).
+                if let Some(movable) = &movable {
+                    movable.saw(Some(&line));
+                }
                 let _ = in_tx.try_send(line);
             }
             let (tx, task) = super::conn_capture::filter(replay.expect, out_tx);
