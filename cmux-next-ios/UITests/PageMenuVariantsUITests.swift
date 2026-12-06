@@ -121,7 +121,7 @@ final class PageMenuVariantsUITests: XCTestCase {
         }
     }
 
-    /// The variant's menu is up: the page menu's list, or (D) the drawer.
+    /// The variant's menu is up: the page menu's list, or (D) the chip's native menu.
     @MainActor
     private func waitForMenu(_ app: XCUIApplication, _ variant: String, _ seconds: TimeInterval) -> Bool {
         waitFor(seconds) { self.menuIsOpen(app) }
@@ -129,15 +129,22 @@ final class PageMenuVariantsUITests: XCTestCase {
 
     @MainActor
     private func menuIsOpen(_ app: XCUIApplication) -> Bool {
-        app.descendants(matching: .any)["tabs.pageMenu.list"].firstMatch.exists || app.buttons["tabs.tabDrawer.close"].firstMatch.exists
+        app.descendants(matching: .any)["tabs.pageMenu.list"].firstMatch.exists || chipMenuIsOpen(app)
     }
 
-    /// Closes whatever menu is up: the drawer's close button, or a tap outside the page menu.
+    /// The chip's native menu is up: its Command Palette… row (every kind's menu has it), a menu
+    /// cell, not the page menu's row (ChipTabMenuUITests).
+    @MainActor
+    private func chipMenuIsOpen(_ app: XCUIApplication) -> Bool {
+        !app.descendants(matching: .any)["tabs.pageMenu.list"].firstMatch.exists
+            && app.cells.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Command Palette'")).firstMatch.exists
+    }
+
+    /// Closes whatever menu is up: a tap outside the chip's menu, or outside the page menu.
     @MainActor
     private func close(_ app: XCUIApplication) {
-        let drawerClose = app.buttons["tabs.tabDrawer.close"].firstMatch
-        if drawerClose.exists {
-            drawerClose.tap()
+        if chipMenuIsOpen(app) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
         } else if app.descendants(matching: .any)["tabs.pageMenu.list"].firstMatch.exists {
             // Right of the 250-point panel, halfway down: the menu's dimmed outside.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.45)).tap()
@@ -149,9 +156,9 @@ final class PageMenuVariantsUITests: XCTestCase {
     /// The open menu's rows, for the log.
     @MainActor
     private func menuRows(_ app: XCUIApplication, _ variant: String) -> String {
-        let prefix = app.buttons["tabs.tabDrawer.close"].exists ? "tabs.tabMenu." : "tabs.pageMenu."
-        return app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).allElementsBoundByIndex
-            .filter { $0.identifier != "tabs.tabDrawer.close" }.map(\.label).joined(separator: " | ")
+        if chipMenuIsOpen(app) { return app.cells.buttons.allElementsBoundByIndex.map(\.label).joined(separator: " | ") }
+        return app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "tabs.pageMenu.")).allElementsBoundByIndex
+            .map(\.label).joined(separator: " | ")
     }
 
     /// A line the report cuts the recording by: the wall clock when a menu is about to open.
