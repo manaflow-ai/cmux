@@ -104,7 +104,7 @@ impl Hub {
         const EVERY: std::time::Duration = std::time::Duration::from_secs(60);
         let Some(record) = child.host_record() else { return };
         let hub = self.clone();
-        self.spawn_checkpoint_save(session, Some(EVERY), move |session| {
+        self.spawn_checkpoint_save(session, Saver::Every(EVERY), move |session| {
             hub.save_checkpoint_now(session, &record.incarnation);
         });
     }
@@ -126,7 +126,7 @@ impl Hub {
             return;
         }
         let hub = self.clone();
-        self.spawn_checkpoint_save(session, None, move |session| {
+        self.spawn_checkpoint_save(session, Saver::FoldThread, move |session| {
             let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
             // A host that started meanwhile saves its own; this one would hold its start.
             if !hub.shutting_down() && !Self::host_record_live(&session.id) {
@@ -140,9 +140,13 @@ impl Hub {
     fn spawn_checkpoint_save(
         &self,
         session: &Arc<Session>,
-        every: Option<std::time::Duration>,
+        saver: Saver,
         save: impl FnOnce(&Arc<Session>) + Send + 'static,
     ) {
+        let every = match saver {
+            Saver::Every(every) => Some(every),
+            Saver::FoldThread => None,
+        };
         type Saving = HashMap<String, Option<std::time::Instant>>;
         static SAVING: std::sync::LazyLock<std::sync::Mutex<Saving>> =
             std::sync::LazyLock::new(Default::default);
@@ -168,6 +172,14 @@ impl Hub {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(session.id.clone(), Some(std::time::Instant::now()));
+        };
+        let save: Box<dyn FnOnce() + Send> = Box::new(save);
+        let save = match saver {
+            Saver::FoldThread => match fold_thread::run(save) {
+                Ok(()) => return,
+                Err(save) => save,
+            },
+            Saver::Every(_) => save,
         };
         match tokio::runtime::Handle::try_current() {
             // bare blocking (daemon): owned startup, loader, probe, timer, or restore work
@@ -1095,5 +1107,67 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
                 || (current && head.may_contain(b"\"id\":") && head.may_contain(b"\"method\":"))
         }
         _ => true,
+    }
+}
+
+/// Where [`Hub::spawn_checkpoint_save`] runs a save.
+#[derive(Clone, Copy)]
+enum Saver {
+    /// A pool thread, unless one ended within this gap.
+    Every(std::time::Duration),
+    /// The one `acpmux-load-fold` thread ([`fold_thread`]).
+    FoldThread,
+}
+
+/// One long-lived thread for the folds a load starts (`checkpoint_after_load`). A 1G chat's
+/// fold allocates and frees hundreds of MB; on a pool thread each run can land in a different
+/// glibc arena, and every arena keeps its freed pages, so the daemon's peak RSS counted the
+/// spike once per arena touched. On one thread every fold reuses the same arena's pages.
+mod fold_thread {
+    use std::sync::{Mutex, OnceLock, mpsc};
+
+    type Job = Box<dyn FnOnce() + Send>;
+
+    /// Queues `job` on the fold thread; gives it back if that thread can't start or has ended.
+    pub(super) fn run(job: Job) -> Result<(), Job> {
+        static TX: OnceLock<Option<Mutex<mpsc::Sender<Job>>>> = OnceLock::new();
+        let tx = TX.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Job>();
+            std::thread::Builder::new()
+                .name("acpmux-load-fold".into())
+                .spawn(move || {
+                    for job in rx {
+                        job();
+                    }
+                })
+                .ok()
+                .map(|_| Mutex::new(tx))
+        });
+        match tx {
+            Some(tx) => tx.lock().unwrap_or_else(|e| e.into_inner()).send(job).map_err(|e| e.0),
+            None => Err(job),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn every_job_runs_on_the_one_fold_thread_in_order() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            for i in 0..3 {
+                let tx = tx.clone();
+                assert!(
+                    super::run(Box::new(move || {
+                        let name = std::thread::current().name().map(str::to_owned);
+                        tx.send((i, name, std::thread::current().id())).unwrap();
+                    }))
+                    .is_ok()
+                );
+            }
+            let got: Vec<_> = (0..3).map(|_| rx.recv().unwrap()).collect();
+            assert_eq!(got.iter().map(|g| g.0).collect::<Vec<_>>(), vec![0, 1, 2]);
+            assert!(got.iter().all(|g| g.1.as_deref() == Some("acpmux-load-fold")));
+            assert!(got.iter().all(|g| g.2 == got[0].2));
+        }
     }
 }
