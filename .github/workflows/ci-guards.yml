@@ -29,6 +29,7 @@ env:
 jobs:
   workflow-guard-submodule-forward-only:
     name: workflow-guard-submodule-forward-only
+    # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
@@ -113,6 +114,11 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_repo_variable_defaults.py
 
+      # Why: 2026-12-06, a renamed gate job stalled NIGHTLY for hours because nothing tested the promote gate names.
+      - name: Validate the nightly promote gate names and the promote script syntax
+        if: ${{ matrix.group == 'ci' }}
+        run: node --check scripts/ci/promote-nightly-next.mjs && python3 tests/test_nightly_gate_job_names.py
+
       - name: Validate scripts keep full clones full
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_shallow_dev_fetch.py
@@ -148,7 +154,9 @@ jobs:
 
       - name: Validate the local and fast guard runner
         if: ${{ matrix.group == 'ci' }}
-        run: python3 tests/test_ci_run_guards.py
+        run: |
+          python3 tests/test_ci_run_guards.py
+          python3 tests/test_ci_guards_local_venv.py
 
       - name: Validate the deleted-test guard
         if: ${{ matrix.group == 'ci' }}
@@ -193,6 +201,21 @@ jobs:
           python3 scripts/ci/polling_scan/test_vendored_sync.py
           python3 scripts/ci/polling_scan/test_polling_scan.py
           python3 scripts/ci/polling_scan/polling_scan.py --root . --allowlist scripts/ci/polling_scan/allowlist.json
+
+      # A published plugin or MCP config names a stable origin, never a quick
+      # tunnel: the cmux-cloud plugin's trycloudflare URL broke every install.
+      - name: Refuse tunnel URLs in published plugin and MCP configs
+        if: ${{ matrix.group == 'ci' }}
+        run: |
+          python3 tests/test_check_mcp_config_urls.py
+          python3 scripts/ci/check_mcp_config_urls.py
+
+      # Lawrence, 2026-12-03: "no LLM ever gets called (including evals etc) in CI/CD at ALL ... and it stays
+      # true in the future". No workflow, composite action or CI script runs an agent CLI, an LLM action, a model
+      # key or a model host; an agent test talks to a local fake model server.
+      - name: Refuse language-model calls in CI/CD
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 -I scripts/ci/check_no_llm_in_ci.py
 
       - name: Validate the repository variable check
         if: ${{ matrix.group == 'ci' }}
@@ -278,6 +301,10 @@ jobs:
       - name: Validate fast checks install every locked Bun workspace
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_bun_workspaces.py
+
+      - name: Validate every setup-bun step runs with a private HOME
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_setup_bun_private_home.py
 
       - name: Validate fast checks pin and launch their Playwright browsers
         if: ${{ matrix.group == 'ci' }}
@@ -688,6 +715,9 @@ jobs:
       - name: Set up Bun for guard tests
         if: ${{ matrix.group == 'preflight-agent-chat' || matrix.group == 'release-ios' }}
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         with:
           bun-version: "1.3.6"
 
@@ -965,6 +995,10 @@ jobs:
       - name: Validate scheduled workflows dispatch on the cmux bot App token
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cron_dispatch_token_lint.py
+
+      - name: Validate sparse checkouts hold the sibling modules their scripts import
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_sparse_sibling_import_lint.py
 
       - name: Validate the Debug and Labs keys dispatch skips a ref without the report
         if: ${{ matrix.group == 'ci' }}
@@ -1878,12 +1912,15 @@ jobs:
           python3 tests/test_nightly_next_precheck_scan.py
           python3 tests/test_nightly_fast_pass.py
           python3 tests/test_ci_nightly_push_throttle.py
+          python3 tests/test_ci_nightly_decide_main.py
+          python3 tests/test_nightly_decide_bounded.py
           python3 tests/test_ci_nightly_off_blacksmith.py
           python3 tests/test_classic_nightly_build_runner.py
           python3 tests/test_classic_nightly_one_mini.py
           python3 tests/test_classic_nightly_job_conditions.py
           python3 tests/test_ci_publisher_mac_jobs_move.py
           python3 tests/test_ci_helper_prebuild_lifecycle.py
+          python3 tests/test_ci_killpg_tolerates_eperm.py
 
       - name: Validate test compilation cache seeding
         if: ${{ matrix.group == 'quality-sharding' }}
@@ -2091,6 +2128,7 @@ jobs:
     # The lockfile policy compares the candidate with the exact base parent of
     # GitHub's synthetic PR/merge-group commit. Depth 2 contains HEAD and that
     # parent; the policy does not need the rest of repository history.
+    # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
@@ -2192,6 +2230,7 @@ jobs:
         group: [sidebar-layout, dispatch-ownership]
     # These source-policy scans are independent and each dominates wall time;
     # run them concurrently and aggregate through the reusable-workflow job.
+    # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
@@ -2240,6 +2279,7 @@ jobs:
     # Preserve the guard verdict after a failure, but do not start a rollup
     # after GitHub has cancelled the run.
     if: ${{ !cancelled() }}
+    # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     steps:

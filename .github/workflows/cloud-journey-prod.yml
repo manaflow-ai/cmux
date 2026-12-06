@@ -257,6 +257,11 @@ jobs:
           workspaces: cmux-tui
           # rust-cache deletes ~/.cargo/bin otherwise (tests/test_ci_rust_cache_keeps_runner_bin.py).
           cache-bin: false
+          # Keyed on the pinned toolchain and the lockfile, not rust-cache's environment hash: that hashes every
+          # toolchain the runner keeps, which differs per pool runner, so each run missed and saved a new 667 MB
+          # `v0-rust-journey-...` entry that nothing read (feat-cmux-next tests/test_ci_no_run_scoped_cache_keys.py).
+          shared-key: journey-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          add-rust-environment-hash-key: false
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         if: env.SELECTED == 'true'
@@ -302,6 +307,9 @@ jobs:
             echo "::warning title=Journey not run::the cmux-tui build failed and no published build was available"
           fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         if: env.SELECTED == 'true'
         with:
           bun-version: "1.4.4"
@@ -533,6 +541,9 @@ jobs:
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         with:
           bun-version: "1.4.4"
       - name: Mint the private HQ preclaim store token

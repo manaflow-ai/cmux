@@ -75,7 +75,10 @@ jobs:
 
   gates:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # owned-pool-unfit: one acpmux lib rustc outgrows a shared Linux slot even at CARGO_BUILD_JOBS=1 (job
+    # 144687725017, gates (lid-close), 2026-12-03, after #73838 capped cargo's jobs): no -j cap fits it, so each gate
+    # takes a one-job high-memory VM, the label the machine channel's x86_64 build uses.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-highmem-jit-x64' }} # owned-pool-unfit: one acpmux rustc outgrows a shared slot
     # A pull request runs one short lid (60 s) and no matrix; the nightly, 10 lids of 30 min at once and the matrix.
     timeout-minutes: 300
     strategy:
@@ -117,6 +120,16 @@ jobs:
           use-cache: false
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         uses: ./.github/actions/zig-global-cache
+      # The gates build cmux-tui with a bare cargo, which takes a job per visible core, more than the runner's memory
+      # holds: the kernel SIGKILLed the acpmux rustc (nightly 47076421035, gates (lid-close), 2026-12-03). One job per
+      # 6 GiB of the runner's memory (scripts/ci/cargo-mem-jobs.sh).
+      - name: Cap cargo jobs at this runner's memory
+        shell: bash
+        run: |
+          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
+          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
+          jobs="$(bash "$s" 2>/dev/null || true)"
+          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
       - name: Gate ${{ matrix.gate }}
         if: matrix.gate != 'move' || github.event_name == 'schedule' || inputs.move_matrix
         env:

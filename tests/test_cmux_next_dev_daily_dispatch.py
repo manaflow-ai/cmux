@@ -55,6 +55,64 @@ check("run.head_sha === sha" in text and "activeOrSucceeded" in text,
 check("run.conclusion === 'success'" in text and "run.status" in text,
       "a skipped or failed publisher run must not suppress a retry")
 publish_text = PUBLISH_WORKFLOW.read_text()
+admission = re.search(
+    r"id: publication\n.*?^ {10}script: \|\n(.*?)(?=^ {6}- name:)",
+    publish_text, re.MULTILINE | re.DOTALL,
+)
+check(admission is not None, "the publisher must check for a completed publication before building its signer")
+if admission:
+    receipt_cases = """
+const assert = require('node:assert/strict');
+const title = 'cmux NEXT DEV daily · publish 42';
+const release = {name: 'Publish cmux NEXT DEV', conclusion: 'success'};
+const tip = {name: 'Publish the cmux NEXT DEV tip feed', conclusion: 'success'};
+const prior = {id: 10, display_title: title, conclusion: 'failure'};
+process.env.SOURCE_RUN_ID = '42';
+
+async function decide(runs, receipts) {
+  let published = false;
+  const context = {repo: {owner: 'manaflow-ai', repo: 'cmux'}, runId: 11};
+  const core = {
+    notice() {},
+    setOutput(key, value) { assert.equal(key, 'published'); published = value === 'true'; },
+  };
+  const github = {rest: {actions: {
+    async listWorkflowRuns(query) {
+      assert.equal(query.workflow_id, 'cmux-next-dev-daily.yml');
+      assert.equal(query.branch, 'main');
+      assert.equal(query.event, 'workflow_dispatch');
+      assert.equal(query.status, 'completed');
+      return {data: {workflow_runs: runs}};
+    },
+    async listJobsForWorkflowRun(query) {
+      assert.equal(query.filter, 'latest');
+      assert.ok(receipts.has(query.run_id), `unexpected jobs request for ${query.run_id}`);
+      return {data: {jobs: receipts.get(query.run_id)}};
+    },
+  }}};
+  await (async () => {
+ADMISSION
+  })();
+  return published;
+}
+
+(async () => {
+  assert.equal(await decide([prior], new Map([[10, [release, tip]]])), true);
+  assert.equal(await decide([prior], new Map([[10, [release]]])), false);
+  assert.equal(await decide([prior], new Map([[10, [release, {...tip, conclusion: 'failure'}]]])), false);
+  assert.equal(await decide([prior, {id: 9, name: title}], new Map([[10, [release]], [9, [tip]]])), false);
+  assert.equal(await decide([
+    {...prior, id: 11}, {...prior, id: 12, display_title: 'cmux NEXT DEV daily · publish 420'},
+    {...prior, id: 13, display_title: 'cmux NEXT DEV candidate · head · source 42'},
+  ], new Map()), false);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    result = subprocess.run(
+        ["node", "-"], input=receipt_cases.replace("ADMISSION", admission.group(1)),
+        text=True, capture_output=True, check=False,
+    )
+    check(result.returncode == 0, f"same-source publication receipt cases failed: {result.stderr}")
+
 # The shared GITHUB_TOKEN budget was spent when the publishers started on
 # 2026-10-26 ("Resolve the source run" failed with the installation rate limit).
 sign_job = re.search(r"^  sign:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)", publish_text, re.MULTILINE | re.DOTALL)

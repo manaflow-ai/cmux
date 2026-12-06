@@ -46,7 +46,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event_name == 'schedule' && 'feat-cmux-next' || github.ref }}
+          # cmux-next-ios/ lives on feat-cmux-next only: a schedule, and a dispatch from main (run 46634457162
+          # failed "working directory .../cmux-next-ios/rust: No such file or directory"), type over its tip.
+          ref: ${{ (github.event_name == 'schedule' || github.ref == 'refs/heads/main') && 'feat-cmux-next' || github.ref }}
           persist-credentials: false
 
       - name: Install the toolchain
