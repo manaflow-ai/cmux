@@ -134,9 +134,9 @@ import Testing
         #expect(store.effortOption?.currentValue == start?["effort"]?.stringValue)
         let opus = try #require(reported.first { $0["id"]?.stringValue == "claude-opus-5-5" })
         #expect(store.effortOption?.options.map(\.value) == opus["efforts"]?.arrayValue?.compactMap(\.stringValue))
-        // Every mode the Mac reported, the start mode first, by its names (pairing is the only gate).
-        #expect(store.modes.map(\.id) == ["default", "plan", "auto", "acceptEdits", "bypassPermissions"])
-        #expect(store.modes.map(\.name).prefix(2) == ["Manual", "Plan"])
+        // Every mode the Mac reported, in the Mac's own order and by its names (pairing is the only gate).
+        #expect(store.modes.map(\.id) == ["auto", "default", "acceptEdits", "plan", "bypassPermissions"])
+        #expect(store.modes.map(\.name) == ["Auto", "Manual", "Accept edits", "Plan", "Bypass permissions"])
     }
 
     /// Every harness of the Mac's catalog: its picker shows exactly the Mac's models (its current

@@ -88,13 +88,14 @@ import Testing
         #expect(mac.starts.first?.model == nil)
     }
 
-    /// A harness a phone can't start picks nothing: the chat stays on its own.
-    @Test func aHarnessAPhoneCantStartPicksNothing() async throws {
+    /// A harness the Mac does not list picks nothing: the chat stays on its own. (Every agent the
+    /// Mac lists, cursor included, starts from a paired phone: pairing is its only gate.)
+    @Test func aHarnessTheMacDoesNotListPicksNothing() async throws {
         let mac = EmptyChatPickerTests.Mac(catalog: try EmptyChatPickerTests.macCatalog(), harness: "claude")
         let (source, store) = chat(mac, harness: "claude")
         try await waitUntil { store.newChatHarness == "claude" }
-        store.setHarness("cursor", model: nil)
-        try await Task.sleep(for: .milliseconds(50)) // test: a window for a pick of a harness a phone can't start, which must not come; load only shortens it
+        store.setHarness("not-on-this-mac", model: nil)
+        try await Task.sleep(for: .milliseconds(50)) // test: a window for a pick of a harness the Mac does not list, which must not come; load only shortens it
         #expect(store.newChatHarness == "claude")
         #expect(source.picker?.pickIntents.isEmpty == true)
     }

@@ -328,13 +328,14 @@ import Testing
         #expect(daemon.sent("create-workspace").last?["mutation_id"] == nil)
     }
 
-    /// On an older Mac (no app tab start), a folder it has no workspace in is refused before
-    /// anything is sent, with no Retry (a newer Mac judges any folder itself: AnyFolderChatCreationTests).
+    /// A folder the phone can't name on the Mac (relative, not `~/…` or absolute) is refused before
+    /// anything is sent, with no Retry. Any absolute folder, home included, is the Mac's to judge
+    /// (pairing is the phone's only gate: AnyFolderChatCreationTests).
     @Test func aRefusalEndsTheCreateAtOnceWithoutRetry() async throws {
         let daemon = FakeDaemon()
         daemon.appTabStart = false
         let (backend, _) = try await connected(daemon)
-        let asked = NewWorkspaceRequest(macID: "m", directory: "/Users/me/src/elsewhere", start: .agent(""))
+        let asked = NewWorkspaceRequest(macID: "m", directory: "src/../elsewhere", start: .agent(""))
         let failure = try await creationFailure { try await backend.create(asked, placeholder: placeholder(asked)) }
         #expect(failure.isForPerson)
         #expect(!failure.retrySafe)

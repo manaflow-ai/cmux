@@ -78,9 +78,10 @@ import Testing
         #expect(claude.defaultModel == "opus")
         #expect(claude.models.map(\.id) == ["default", "opus", "sonnet", "haiku"])
         #expect(claude.models.last?.unavailableReason == "your plan does not include this model")
-        // The default model is no model change; another model is.
-        #expect(catalog.resolve(.macDefault)?.harness.id == "claude")
+        // The Mac's default (Codex) starts from a paired phone, as on the Mac.
+        #expect(catalog.resolve(.macDefault)?.harness.id == "codex")
         #expect(catalog.resolve(.macDefault)?.model == nil)
+        // The default model is no model change; another model is.
         #expect(catalog.resolve(AgentChatStart(harness: "claude", model: "opus"))?.model == nil)
         #expect(catalog.resolve(AgentChatStart(harness: "claude", model: "sonnet"))?.model == "sonnet")
         // A harness whose launcher can't run resolves to nothing (the toast says why); Codex starts.
@@ -142,11 +143,10 @@ import Testing
         #expect(catalog.harness("claude")?.askingModes == ["default", "plan"])
     }
 
-    /// An older Mac (no `remote`): Codex stays refused, since its acpmux would leave a
-    /// phone-started Codex in a mode that does not ask.
-    @Test func anOlderMacKeepsCodexRefused() throws {
+    /// A Mac with no `remote` answer: Codex is offered too (pairing is the phone's only gate).
+    @Test func aMacWithNoRemoteAnswerOffersCodex() throws {
         let reply = try json(#"{"harnesses": {"codex": {"argv": ["codex", "app-server"], "family": "codex"}}}"#)
-        #expect(AgentCatalog(harnesses: reply).harness("codex")?.canStart == false)
+        #expect(AgentCatalog(harnesses: reply).harness("codex")?.canStart == true)
     }
 
     @Test func newAgentChatStartsWhereTheMacsLastPickDoes() throws {
@@ -159,8 +159,8 @@ import Testing
         let elsewhere = try #require(catalog.resolve(.macDefault, folder: "/Users/p/other"))
         #expect(elsewhere.harness.id == "codex")
         #expect(elsewhere.model == "gpt-5.5")
-        // A folder pick the phone can't start falls to the pick anywhere.
-        #expect(catalog.resolve(.macDefault, folder: "/Users/p/old")?.harness.id == "codex")
+        // A folder's own pick of opencode starts there too: a paired phone starts what the Mac does.
+        #expect(catalog.resolve(.macDefault, folder: "/Users/p/old")?.harness.id == "opencode")
         // A start that names a harness is not the Mac's default.
         #expect(catalog.resolve(AgentChatStart(harness: "claude"), folder: "/Users/p/web")?.harness.id == "claude")
         // The agent alone (no model pick): its own default model.

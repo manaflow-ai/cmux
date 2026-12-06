@@ -1226,7 +1226,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
                 AgentHarnessChoice(id: "claude-work", name: "Claude Code (work)", family: "claude"),
                 AgentHarnessChoice(id: "claude-review", name: "Claude Code (review)", family: "claude"),
                 AgentHarnessChoice(id: "claude-docs", name: "Claude Code (docs)", family: "claude"),
-                AgentHarnessChoice(id: "codex", name: "Codex", family: "codex", unavailableReason: AgentCatalog.refusedReason),
+                AgentHarnessChoice(id: "codex", name: "Codex", family: "codex"),
             ])
         }
         // As a Mac's acpmux lists them: each model's efforts, the modes a phone may start, and
@@ -1250,7 +1250,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
                                models: [AgentModelChoice(id: "gpt-5.5", name: "GPT-5.5", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
                                         AgentModelChoice(id: "kimi-k2", name: "Kimi K2")],
                                defaultModel: "gpt-5.5", askingModes: ["default", "plan"], reportedModes: modes),
-            AgentHarnessChoice(id: "codex", name: "Codex", family: "codex", unavailableReason: AgentCatalog.refusedReason),
+            AgentHarnessChoice(id: "codex", name: "Codex", family: "codex"),
         ])
     }
 
