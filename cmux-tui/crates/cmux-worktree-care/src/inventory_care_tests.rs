@@ -180,7 +180,7 @@ fn the_common_git_folder_read_costs_microseconds_not_a_fork() {
     let root = crate::store::care_tests::scratch("common-dir-cost");
     let main = root.join("main");
     std::fs::create_dir_all(main.join(".git/objects")).unwrap();
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     for _ in 0..1000 {
         assert!(common_dir_from_files(&main).is_some());
     }
