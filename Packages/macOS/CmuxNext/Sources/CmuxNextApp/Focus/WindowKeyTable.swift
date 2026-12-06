@@ -94,7 +94,7 @@ struct WindowKeyTable {
             let pane = window.shownTopPage == nil ? window.content?.focusedPane : nil, selected = pane?.stripModel.selectedID
             let others = services.windows.registry.members(of: window.state.id).filter { $0 != shown.id }.map { services.machines.workspace(id: $0)?.0 }
             let counts = CloseKeyCounts(shown: shown, others: others, strips: window.workspaceContent?.panes.values.map(\.stripModel) ?? [], focused: pane?.stripModel)
-            let settling = WorkspaceLanes.shared.outstandingCreates(in: window.state.id) > 0 || window.workspaceContent?.focus.state.expectation != nil
+            let settling = WorkspaceLanes.shared.unsettledCreates(in: window.state.id) { services.workspace(id: $0) != nil } > 0 || window.workspaceContent?.focus.state.expectation != nil
                 || pane.flatMap { pane in selected.map { TabCloseGuard.cmdWTarget($0, in: pane) != $0 } } == true // a close still asking: the next tab's
             return window.closeKeyRoute(id, person: invocation.origin == .user, counts: counts, shownIsHome: shown.isAnyHome, topPage: window.shownTopPage != nil,
                                         settling: settling) { [weak window] in window?.window?.closeFromCloseKey() }

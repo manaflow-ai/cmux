@@ -119,6 +119,14 @@ public final class WorkspaceLanes {
         creates[window]?.count ?? 0
     }
 
+    /// How many of `window`'s creates are still on their way: ``prune(_:listed:)`` first, so a create the store
+    /// lists, or has caught up with, no longer counts (``outstandingCreates(in:)`` alone keeps every create no
+    /// prune has seen, and a window that ever made a workspace read as still making one).
+    public func unsettledCreates(in window: String, listed: (String) -> Bool) -> Int {
+        prune(window, listed: listed)
+        return outstandingCreates(in: window)
+    }
+
     private func drop(_ entry: Create, from lane: String) {
         creates[lane]?.removeAll { $0 === entry }
         if creates[lane]?.isEmpty == true { creates[lane] = nil }
