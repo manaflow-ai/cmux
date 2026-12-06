@@ -4905,6 +4905,13 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
         raise Refused(f"'{name}': {state} at base {tested[1][:12] if tested else '(none named)'}"
                       f"{f' (run {run[1]})' if run else ''} is the pull request's own: the fast gates ran on it merged "
                       "with that base, never a base red; fix it, or dispatch them again on the tip if that base is stale")
+    if state == "success" and name != FAST_GATES_STATUS and "/actions/runs/" not in str(status.get("target_url") or ""):
+        # cmux#75310 at 9139817bf9c1 (2026-12-05): 'land gates (routed step-table checks)' is a success status the
+        # required-checks pool posts, with no Actions job of that name in any run that tested the commit, and it
+        # was refused as a red. A status the pool posts has no job behind it, and a green one is no red to excuse.
+        return (f"excused '{name}': its newest status on {sha} is success "
+                f"({status.get('description') or 'no description'}, {status.get('target_url') or 'no link'}), "
+                "posted by the pool with no Actions job behind it")
     if name == UI_PROOF_STATUS and state in ("failure", "error"):
         description = str(status.get("description") or "no description")
         raise Refused(f"'{name}': {state} at {sha[:12]} ({description[:200]}) is a look's verdict or no look, never a "
@@ -6890,6 +6897,16 @@ PACKAGE_JOBS = {
                   "cmux-tui/crates/cmux-window-rules/", "schemas/remote-tab/",
                   # cmux-window-rules tests include both sets of shared vectors (#57843, #57997).
                   "schemas/tab-group-rules/", "schemas/tab-layout-rules/",
+                  # crates and include_str! inputs feat-cmux-next added to the kit's cargo graph since (sidebar,
+                  # window registry, motion, action catalog): test_the_declared_reads_cover_the_tree lists them
+                  "cmux-tui/crates/cmux-action-catalog/", "cmux-tui/crates/cmux-layout-reducer/",
+                  "cmux-tui/crates/cmux-mobile-workspaces-list/", "cmux-tui/crates/cmux-motion/",
+                  "cmux-tui/crates/acpmux/data/protected-folders.json",
+                  "Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json",
+                  "plans/cmux-next/spec-proposals/visuals/design-tokens.json", "schemas/settings/settings-schema.json",
+                  "schemas/sidebar-drag-geometry/", "schemas/sidebar-hover-card-rules/", "schemas/sidebar-item-info/",
+                  "schemas/sidebar-layout-engine/", "schemas/sidebar-layout-fold/", "schemas/sidebar-region-layout/",
+                  "schemas/sidebar-row-rules/", "schemas/window-registry/", "schemas/window-registry-store/",
                   # a crate the kit's manifests reach since #58214 (cmux-vnc's vnc_* JSON ops)
                   "cmux-tui/crates/cmux-vnc/",
                   # cmux-mobile-link and cmux-mobile-host send the dev build's space (cmux-build-space, #43648),
@@ -6940,7 +6957,7 @@ PACKAGE_JOBS = {
                   "cmux-tui/crates/cmux-cloud-phone-acp/",
                   # files those crates include_str! and paths the kit's Swift names as literals (same date)
                   "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/BackdropArt/van-gogh-starry-night.avif",
-                  "cmux-tui/crates/acpmux/src/share_approval_vectors.json", "design/icons/source/agent-composer.json",
+                  "cmux-tui/crates/acpmux/src/share_approval_vectors.json", "cmux-tui/crates/acpmux/data/protected-folders.json", "design/icons/source/agent-composer.json",
                   "schemas/notice-timing/notice-timing.json", "schemas/settings/source/browser.json",
                   "schemas/terminal-sizing/fixtures.json",
                   # cmux-mobile-link-ffi reaches cmux-local-url, cmux-mobile-host reaches cmux-phone-page; the
@@ -6962,7 +6979,14 @@ PACKAGE_JOBS = {
                   "schemas/sidebar-hover-card-rules/vectors.json", "schemas/sidebar-item-info/vectors.json",
                   "schemas/sidebar-layout-engine/vectors.json", "schemas/sidebar-layout-fold/vectors.json",
                   "schemas/sidebar-region-layout/vectors.json", "schemas/sidebar-row-rules/vectors.json",
-                  "schemas/window-registry-store/vectors.json", "schemas/window-registry/vectors.json")
+                  "schemas/window-registry-store/vectors.json", "schemas/window-registry/vectors.json",
+                  # acpmux's one protected-folder list (1b810efc44), which a crate the kit reaches now
+                  # include_str!s (2026-12-06: test_the_declared_reads_cover_the_tree failed on it at feat-cmux-next)
+                  "cmux-tui/crates/acpmux/data/protected-folders.json",
+                  # a crate the kit's manifests now reach, and the vectors its tests include_str! (2026-12-06:
+                  # test_the_declared_reads_cover_the_tree failed on these at feat-cmux-next)
+                  "cmux-tui/crates/cmux-focus-core/", "schemas/agent-cursor-visibility/vectors.json",
+                  "schemas/focus-state-rules/vectors.json")
     },
 }
 SWIFT_PATH_PACKAGE = re.compile(r'\.package\s*\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')
@@ -8577,8 +8601,14 @@ WS_CHECK_TESTED_TIPS = 70  # base commits whose squash tree a run may have teste
 # fail there too (discount_base_reds): the status counts only the run's own failed steps, "N of M steps failed: UNIT
 # (+K base red discounted, main SHA8)", or since lw#9754 "N of M steps failed (+K base red discounted, main SHA8): UNIT",
 # while WS_CHECK_RESULT's `failed` still lists every failed step. ws_check_discount reads that count back from the log.
+# Since leo-workspace tools/ws-check learned per-test discounting (2026-12), a discount with no per-test data on either
+# side counts apart too: ", B by file only" after the flakes, in both forms. Those units are among the K discounted,
+# so the counts this reads are unchanged. Unread, lw#19713 at 67cc708a ("48 failed after discounting 34 on main
+# 5e8dcbc2, 4 by file only: python3 tools/bash32_chec...") was refused "names no failed steps" on 2026-12-06.
+WS_CHECK_BY_FILE = r"(?:, \d+ by file only)?"
 WS_CHECK_DESCRIPTION = re.compile(r"(?:base red \(main [0-9a-f]{8} fails it too\) )?(\d+) of (\d+) steps failed"
-                                  r"(?: \(\+(\d+) base red discounted, main ([0-9a-f]{8})\))?: (.*)", re.S)
+                                  r"(?: \(\+(\d+) base red discounted" + WS_CHECK_BY_FILE
+                                  + r", main ([0-9a-f]{8})\))?: (.*)", re.S)
 # Since lw#11671 (2026-11-26) a discounted status too long for 139 characters keeps its counts, base and first unit:
 # "N failed after discounting K on main SHA8: UNIT", N the run's own failed units (not steps), UNIT the first one's
 # file (a step's " [UNIT]" part, or the step when it has none). Unread, every such red was refused "names no failed
@@ -8591,9 +8621,11 @@ WS_CHECK_DESCRIPTION = re.compile(r"(?:base red \(main [0-9a-f]{8} fails it too\
 # 9 on main 67c96e79, 7 flaky: test_timing_asserts.py") was refused "names no failed steps". A flake is a FAILED label
 # the log keeps as the head's, so the counts split the log's labels as own + discounted + flaky, and the first unit is
 # any of the head's (the flakes, which ws-check leaves out of its own, are not marked in the log this reads).
-WS_CHECK_LONG_DESCRIPTION = re.compile(r"(\d+) failed after discounting (\d+) on main ([0-9a-f]{8})(?:, (\d+) flaky)?: (.*)",
-                                       re.S)
-WS_CHECK_FLAKY_MARKER = re.compile(r" \(\+\d+ base red discounted, (\d+) flaky, main [0-9a-f]{8}\)")
+WS_CHECK_LONG_DESCRIPTION = re.compile(r"(\d+) failed after discounting (\d+) on main ([0-9a-f]{8})(?:, (\d+) flaky)?"
+                                       + WS_CHECK_BY_FILE + r": (.*)", re.S)
+WS_CHECK_FLAKY_MARKER = re.compile(r" \(\+\d+ base red discounted, (\d+) flaky" + WS_CHECK_BY_FILE
+                                   + r", main [0-9a-f]{8}\)")
+WS_CHECK_BY_FILE_MARKER = re.compile(r" \(\+\d+ base red discounted(?:, \d+ flaky)?, (\d+) by file only, main [0-9a-f]{8}\)")
 # leo-workspace tools/ws-check publish_failed ends a main commit's red status with its failed set, " [fails N: HASHES]"
 # (5 base64url characters a label), cutting the text before it so the whole stays at 139. It is no part of the step a
 # description names, so it is dropped before the description is read. 2026-11-27: every red main status carried it
@@ -8684,6 +8716,8 @@ def ws_check_described(named: re.Match, failed: list[str], steps, lines: list[st
     if count != own_steps and not (flaky and 1 <= count < own_steps):
         return False
     flakes = f", {flaky[1]} flaky" if flaky else ""
+    by_file = WS_CHECK_BY_FILE_MARKER.search(described) if not named[3] else None
+    flakes += f", {by_file[1]} by file only" if by_file else ""
     marker = f" (+{discounted} base red discounted{flakes}, main {main[:8]})"
     if named[3]:  # lw#9754's shape: the marker before the unit
         return (int(named[3]), named[4]) == (discounted, main[:8]) and ws_check_names_step(described, own[0])
