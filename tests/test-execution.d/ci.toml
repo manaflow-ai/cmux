@@ -864,6 +864,14 @@ path = "tests/test_ci_no_github_token_polling.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_no_literal_passwords.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_no_public_ports.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_no_repo_script_before_checkout.py"
 lane = "linux-guard"
 

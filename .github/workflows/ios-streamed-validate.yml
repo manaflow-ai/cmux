@@ -156,16 +156,20 @@ jobs:
           # CMUX_PORT=3000 + offset 10000), then apply migrations with drizzle.
           export PGDATA=/tmp/cmuxpg PGPORT=13000
           rm -rf "$PGDATA"; mkdir -p "$PGDATA"
-          initdb -U cmux -A trust "$PGDATA" >/dev/null
-          pg_ctl -D "$PGDATA" -o "-p $PGPORT" -l /tmp/pg.log -w start
-          createdb -h localhost -p "$PGPORT" -U cmux cmux
-          export DATABASE_URL="postgres://cmux:cmux@localhost:${PGPORT}/cmux"
+          # A random per-job password and loopback only (scripts/ci/scratch-db.sh does the same for Docker jobs).
+          PGPASSWORD="$(openssl rand -hex 24)"; echo "::add-mask::$PGPASSWORD"; export PGPASSWORD
+          ( umask 077; printf '%s' "$PGPASSWORD" > "$RUNNER_TEMP/pgpw" )
+          initdb -U cmux -A scram-sha-256 --pwfile="$RUNNER_TEMP/pgpw" "$PGDATA" >/dev/null
+          rm -f "$RUNNER_TEMP/pgpw"
+          pg_ctl -D "$PGDATA" -o "-p $PGPORT -c listen_addresses=127.0.0.1" -l /tmp/pg.log -w start
+          createdb -h 127.0.0.1 -p "$PGPORT" -U cmux cmux
+          export DATABASE_URL="postgres://cmux:${PGPASSWORD}@127.0.0.1:${PGPORT}/cmux"
           export DIRECT_DATABASE_URL="$DATABASE_URL"
           cd web && bun install
           bun scripts/db-migrate.mjs
           # load dev secrets (Stack keys + dedicated CI account); keep our DB url
           set -a; source scripts/load-dev-env.sh; set +a
-          export DATABASE_URL="postgres://cmux:cmux@localhost:${PGPORT}/cmux"
+          export DATABASE_URL="postgres://cmux:${PGPASSWORD}@127.0.0.1:${PGPORT}/cmux"
           export DIRECT_DATABASE_URL="$DATABASE_URL"
           # Run next dev directly (NOT `bun dev`/dev-local.sh, which call the
           # Docker db-local.sh). Detach with nohup + disown (macOS has no setsid)
