@@ -231,6 +231,7 @@ final class PerfHub {
         var state: PerfState
         var samples: [PerfSample]
         var events: [PerfEvent]
+        var causes: [PerfCause]
     }
 
     private func answer(_ request: PerfServer.Request) async -> PerfServer.Reply {
@@ -241,7 +242,7 @@ final class PerfHub {
             // A first read takes the last ten minutes; each later one, what came since.
             let since = request.query["since"].flatMap(Int.init) ?? max(0, monitor.seq - 600)
             let page = monitor.since(sample: since, event: request.query["events"].flatMap(Int.init) ?? 0)
-            return Self.encoded(Page(state: state(), samples: page.samples, events: page.events))
+            return Self.encoded(Page(state: state(), samples: page.samples, events: page.events, causes: monitor.topCauses))
         case ("GET", "/api/state"):
             return Self.encoded(state())
         case ("POST", "/api/bench/start"):

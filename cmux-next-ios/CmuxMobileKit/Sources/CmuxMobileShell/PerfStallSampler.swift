@@ -11,12 +11,19 @@ import os
 ///
 /// A thread pings the main queue. When a ping has waited `bar` unanswered, it signals the main
 /// thread, whose handler records its own stack into a buffer made beforehand; when the ping is
-/// answered at last, the stack goes out with how long the main thread was held. Only the names of
-/// the app's and the system's functions leave the app: no argument, no value.
+/// answered at last, the stack goes out with how long the main thread was held and its cause
+/// (`cause`: the app's innermost function on the stack), which the monitor adds up by. Only the
+/// names of the app's and the system's functions leave the app: no argument, no value.
 final class PerfStallSampler: Sendable {
     static let shared = PerfStallSampler()
-    /// A ping unanswered this long takes the main thread's stack.
-    static let bar: TimeInterval = 0.06
+    /// A ping unanswered this long takes the main thread's stack. Under one 60 Hz frame (16.7 ms),
+    /// so a hold that costs a single frame is named too: a recording of 2026-12-05 had 173 freezes
+    /// in a scrolling list, 171 of them one to three frames long, and at the earlier 60 ms none of
+    /// those had a stack. A ping goes out every `gap`, so a hold of `bar + gap` is always caught
+    /// and a shorter one often. The cost is one `backtrace` on the main thread for each hold.
+    static let bar: TimeInterval = 0.012
+    /// The pause between a ping answered and the next.
+    static let gap: UInt32 = 8000
     /// A hold longer than this is the app suspended, not the main thread busy.
     static let ceiling: Double = 10_000
     /// Frames kept of one stack: the innermost, then the app's own.
@@ -34,15 +41,15 @@ final class PerfStallSampler: Sendable {
     private struct State {
         var generation = 0
         var running = false
-        var report: (@MainActor @Sendable (Double, String) -> Void)?
+        var report: (@MainActor @Sendable (Double, String, String) -> Void)?
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    /// Starts (once per stop), from the main thread. `report` gets each hold: its milliseconds
-    /// and its stack as one line, innermost first.
+    /// Starts (once per stop), from the main thread. `report` gets each hold: its milliseconds,
+    /// its stack as one line, innermost first, and its cause.
     @MainActor
-    func start(report: @escaping @MainActor @Sendable (Double, String) -> Void) {
+    func start(report: @escaping @MainActor @Sendable (Double, String, String) -> Void) {
         let generation: Int? = state.withLock { state in
             guard !state.running else { return nil }
             state.running = true
@@ -95,12 +102,12 @@ final class PerfStallSampler: Sendable {
                 answered.wait()
                 let ms = Double(DispatchTime.now().uptimeNanoseconds - sent) / 1_000_000
                 if ms < Self.ceiling, !addresses.isEmpty {
-                    let stack = Self.describe(addresses)
+                    let (stack, cause) = Self.describe(addresses)
                     let report = state.withLock { $0.generation == generation ? $0.report : nil }
-                    if let report { Task { @MainActor in report(ms, stack) } }
+                    if let report { Task { @MainActor in report(ms, stack, cause) } }
                 }
             }
-            usleep(8000)
+            usleep(Self.gap)
         }
     }
 
@@ -151,19 +158,35 @@ final class PerfStallSampler: Sendable {
     /// (who asked for it). A system frame is its library and its place in it (`UIKitCore+0x1a2b`),
     /// which the phone's symbol files on a Mac turn into a name (`atos -offset`); a phone knows the
     /// names of the functions a library exports only.
-    static func describe(_ addresses: [UnsafeMutableRawPointer]) -> String {
+    static func describe(_ addresses: [UnsafeMutableRawPointer]) -> (line: String, cause: String) {
         // By the bundle's own folder name: the path's lead differs between `/var` and `/private/var`.
         let app = "/\(Bundle.main.bundleURL.lastPathComponent)/"
-        return line(addresses.map { frame($0, app: app) })
+        let frames = addresses.map { frame($0, app: app) }
+        return (line(frames), cause(frames))
     }
 
-    static func line(_ all: [Frame]) -> String {
-        // The handler and the signal trampoline are the sampler's, not the stall's.
-        // (On a phone the trampoline has no name: it is the innermost frame of libsystem_platform.)
+    /// The stall's own frames: the handler and the signal trampoline are the sampler's.
+    /// (On a phone the trampoline has no name: it is the innermost frame of libsystem_platform.)
+    private static func held(_ all: [Frame]) -> [Frame] {
         var frames = all
         if let trampoline = frames.prefix(4).firstIndex(where: { $0.symbol == "_sigtramp" || $0.image == "libsystem_platform.dylib" }) {
             frames.removeFirst(trampoline + 1)
         }
+        return frames
+    }
+
+    /// What to add a hold up by: the app's innermost function on the stack (who asked for the
+    /// work, whatever system code it was in by then), and for a stack with none of the app's, the
+    /// system library it was in. Two holds of one cause differ only below it.
+    static func cause(_ all: [Frame]) -> String {
+        let frames = held(all)
+        if let own = frames.first(where: \.own) { return short(own.symbol) }
+        guard let leaf = frames.first else { return "no stack" }
+        return "system: \(leaf.image)"
+    }
+
+    static func line(_ all: [Frame]) -> String {
+        let frames = held(all)
         var kept: [String] = []
         var own = 0
         for (index, frame) in frames.enumerated() {
