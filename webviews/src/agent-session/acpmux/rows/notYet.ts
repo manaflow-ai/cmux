@@ -109,7 +109,6 @@ export const NOT_IN_CORPUS: readonly NotYet[] = [
   // The group row (home b).
   { field: "group.tasks", home: "b", builder: "2c", note: "the started chats, at most 16 (decision 241)" },
   { field: "group.tasksTotal", home: "b", builder: "2c", note: "when there are more than 16" },
-  { field: "group.answer", home: "b", builder: "2c", note: "for answerId and turnCopy" },
   { field: "group.ask", home: "b", builder: "2c", note: "the next step" },
   { field: "group.walkthrough", home: "b", builder: "2c", note: "the walkthrough's rowId" },
   { field: "group.changedFiles", home: "b", builder: "2c", note: "the turn's changed files" },
