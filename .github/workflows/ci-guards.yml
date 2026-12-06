@@ -1978,6 +1978,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_release_downloads.py
 
+      - name: Validate registered no phone only refusals
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_no_phone_only_refusals.py
+
       - name: Validate registered nightly warm checkout bounded
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_warm_checkout_bounded.py
