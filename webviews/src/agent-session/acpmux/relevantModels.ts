@@ -118,7 +118,9 @@ export function relevantModelSections<T extends Model>(
   top: readonly string[] | undefined,
   running?: string,
 ): { shown: T[]; more: T[] } {
-  const available = (model: T) => (model.offers ?? [model]).some((offer) => !offer.unavailable);
+  // Read for every model of a tab, a router's thousands: no array made per model (cmux#74194).
+  const available = (model: T) =>
+    model.offers ? model.offers.some((offer) => !offer.unavailable) : !model.unavailable;
   const chosen = new Set<T>();
   if (top !== undefined) {
     for (const id of top) {
@@ -138,13 +140,16 @@ export function relevantModelSections<T extends Model>(
       const previous = families.get(key);
       if (!previous || newer(model, previous)) families.set(key, model);
     }
-    const ordered = [...families.values()].sort(
-      (a, b) => (familyOrder.get(familyKey(a)) ?? Infinity) - (familyOrder.get(familyKey(b)) ?? Infinity),
-    );
-    for (const model of ordered) chosen.add(model);
+    // Each family's place read once, not twice per comparison.
+    const ordered = [...families].map(([key, model]) => ({ model, place: familyOrder.get(key) ?? Infinity }));
+    ordered.sort((a, b) => a.place - b.place);
+    for (const { model } of ordered) chosen.add(model);
   }
   const isRunning = (model: T) =>
-    !!running && (model.offers ?? [model]).some((offer) => offer.id === running || offer.release === running);
+    !!running &&
+    (model.offers
+      ? model.offers.some((offer) => offer.id === running || offer.release === running)
+      : model.id === running || model.release === running);
   return newestFirstInPlaces(
     [...chosen],
     models.filter((model) => !chosen.has(model)),

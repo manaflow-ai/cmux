@@ -269,33 +269,78 @@ export function newestFirstInPlaces<T>(
   nameOf: (row: T) => string,
   options: { fixed?: (row: T) => boolean; keep?: (row: T) => boolean } = {},
 ): { shown: T[]; more: T[] } {
-  const fixed = (row: T) => options.fixed?.(row) ?? false;
-  const top = [...newestFirst(shown, nameOf, undefined, fixed)];
-  let rest = [...newestFirst(more, nameOf, undefined, fixed)];
-  const detail = (row: T) => nameOf(row).split(" · ")[1] ?? "";
+  // Each row's key, detail and whether it is fixed, read once (cmux#74194: each shown row looked
+  // through every folded row, reading its name each time; a router's tab without a menu shows hundreds
+  // and folds thousands, and the garbage of those millions of reads filled the page's heap as the menu
+  // opened, so its first full collection fell on a key).
+  type Facts = { key: VersionKey; detail: string; fixed: boolean };
+  const names = new Map<T, string>();
+  const named = (row: T) => {
+    let name = names.get(row);
+    if (name === undefined) names.set(row, (name = nameOf(row)));
+    return name;
+  };
+  const known = new Map<T, Facts>();
+  const factsOf = (row: T): Facts => {
+    let facts = known.get(row);
+    if (!facts) {
+      const name = named(row);
+      // The part after " · " is a detail ("1M context"): a row takes only the place of one with the same.
+      const cut = name.indexOf(" · ");
+      const detail = cut < 0 ? "" : name.slice(cut + 3).split(" · ")[0]!;
+      known.set(row, (facts = { key: versionKey(name), detail, fixed: options.fixed?.(row) ?? false }));
+    }
+    return facts;
+  };
+  const fixed = (row: T) => factsOf(row).fixed;
+  const top = [...newestFirst(shown, named, undefined, fixed)];
+  // The folded rows in slots that keep their places: a row that leaves is a hole, so each line's
+  // slots stay where they are.
+  const slots: (T | undefined)[] = [...newestFirst(more, named, undefined, fixed)];
+  // Each line's folded slots that can take a shown row's place (not fixed, with a version), by line and
+  // detail, in slot order.
+  const byLine = new Map<string, number[]>();
+  const lineOf = (facts: Facts) => `${facts.key.line}\u0000${facts.detail}`;
+  slots.forEach((row, slot) => {
+    const facts = factsOf(row!);
+    if (facts.fixed || facts.key.version.length === 0) return;
+    const line = lineOf(facts);
+    const list = byLine.get(line);
+    if (list) list.push(slot);
+    else byLine.set(line, [slot]);
+  });
   let moved = false;
   for (let at = 0; at < top.length; at += 1) {
     const row = top[at]!;
-    const key = versionKey(nameOf(row));
-    if (fixed(row) || key.version.length === 0) continue;
+    const facts = factsOf(row);
+    if (facts.fixed || facts.key.version.length === 0) continue;
+    const line = byLine.get(lineOf(facts));
+    if (!line) continue;
+    // The biggest version above this row's; at one version, the first slot.
     let best = -1;
-    rest.forEach((candidate, index) => {
-      const other = versionKey(nameOf(candidate));
-      if (fixed(candidate) || other.line !== key.line || detail(candidate) !== detail(row)) return;
-      if (!biggerVersion(other.version, key.version)) return;
-      if (best < 0 || compareVersions(other, versionKey(nameOf(rest[best]!))) < 0) best = index;
-    });
+    let bestKey: VersionKey | undefined;
+    for (const slot of line) {
+      const candidate = slots[slot];
+      if (candidate === undefined) continue;
+      const other = factsOf(candidate).key;
+      if (!biggerVersion(other.version, facts.key.version)) continue;
+      if (best < 0 || compareVersions(other, bestKey!) < 0) {
+        best = slot;
+        bestKey = other;
+      }
+    }
     if (best < 0) continue;
-    top[at] = rest[best]!;
+    top[at] = slots[best]!;
     moved = true;
     if (options.keep?.(row)) {
-      rest.splice(best, 1);
+      // The running model stays shown, right after the row that took its place.
+      slots[best] = undefined;
       top.splice(at + 1, 0, row);
       at += 1;
-    } else rest[best] = row;
+    } else slots[best] = row;
   }
-  if (moved) rest = [...newestFirst(rest, nameOf, undefined, fixed)];
-  return { shown: top, more: rest };
+  const rest = slots.filter((row): row is T => row !== undefined);
+  return { shown: top, more: moved ? [...newestFirst(rest, named, undefined, fixed)] : rest };
 }
 
 /// Whether version `a` is strictly bigger than `b`, number by number (5.10 above 5.9, 5.1 above 5).
