@@ -699,7 +699,7 @@ class Journey:
         self.sim.shot(f"history-replay-top-{self.run_id}")
         check(seen_a, f"after a fresh attach, scrolling up never reached the first line ({first}) of 300 written on the Mac")
         # (b) Codex CLI style history, live.
-        jump = self.sim.find(label="Scroll to bottom")
+        jump = self.sim.find(label="Jump to bottom")
         if jump:
             self.sim.tap_el(jump[0]); time.sleep(1)
         cx = f"CXTOP{random.randint(10000, 99999)}"
@@ -711,7 +711,7 @@ class Journey:
         flicks_b, seen_b = self.scroll_to_find(cx)
         self.sim.shot(f"history-inline-top-{self.run_id}")
         check(seen_b, f"lines an inline TUI printed with a scroll region from the top are not in the phone's history ({cx})")
-        jump = self.sim.find(label="Scroll to bottom")
+        jump = self.sim.find(label="Jump to bottom")
         if jump:
             self.sim.tap_el(jump[0]); time.sleep(1)
         return (f"first of 300 lines ({first}) reached after a fresh attach in {flicks_a} flick(s); "
@@ -1033,7 +1033,7 @@ print("SUBMIT-" + ("OK" if pasted and alone else "MERGED" if pasted else "UNBRAC
         time.sleep(1.5)
         for _ in range(2):
             self.sim.drag(201, 300, 201, 520, duration=0.5, hold=0.3); time.sleep(2.5)
-            jump = self.sim.find(label="Scroll to bottom")
+            jump = self.sim.find(label="Jump to bottom")
             if jump:
                 self.sim.tap_el(jump[0]); time.sleep(2.5)
         text = self.mac_screen(term).get("text", "")
@@ -1127,7 +1127,7 @@ print("SUBMIT-" + ("OK" if pasted and alone else "MERGED" if pasted else "UNBRAC
         check(not flips, f"frames showing another region on the way to the bottom: {flips}")
         check(not black, f"black frames: {black[:10]}")
         check(not moving, "the page still moved after it settled at the bottom")
-        jump = self.sim.find(label="Scroll to bottom")
+        jump = self.sim.find(label="Jump to bottom")
         check(not jump, "not at the bottom after scrolling down (Jump to bottom still shown)")
         return f"scrolled into the bottom: {len(bands)} frames at 60 fps, no frame of another region, settled"
 
@@ -1180,7 +1180,7 @@ w("\r\x1b[2KSTREAMDONE\n")
                  if diff(bands[i - 1], bands[i + 1]) < 4 and diff(bands[i], bands[i - 1]) > 15 and diff(bands[i], bands[i + 1]) > 15]
         black = [i for i, b in enumerate(bands) if max(b.getdata()) < 60]
         self.sim.shot(f"stream-scroll-end-{self.run_id}")
-        following = not self.sim.find(label="Scroll to bottom")
+        following = not self.sim.find(label="Jump to bottom")
         self.mac_write(term, "\x03")
         check(not flips, f"frames showing another region: {flips}")
         check(not black, f"black frames: {black[:10]}")
@@ -1228,14 +1228,14 @@ w("\r\x1b[2KSTREAMDONE\n")
         check(pulls > 0, "the marker was on screen before any pull (the step needs history above the screen)")
         check(seen, f"pull-downs above the keyboard never reached row 1 of `seq 1 80` ({marker}) (R3-1)")
         # Back to the prompt, then a drag into the keyboard dismisses it (M6).
-        jump = self.sim.find(label="Scroll to bottom")
+        jump = self.sim.find(label="Jump to bottom")
         if jump:
             self.sim.tap_el(jump[0]); time.sleep(1)
         self.sim.drag(201, 300, 201, 860, duration=1.2, hold=0.3)
         time.sleep(1.5)
         self.sim.shot(f"shell-pull-dismiss-{self.run_id}")
         check(not self.sim.keyboard(), "a drag into the keyboard did not dismiss it")
-        check(not self.sim.find(label="Scroll to bottom"), "the dismissal left the prompt (jump-to-bottom shown) (M6)")
+        check(not self.sim.find(label="Jump to bottom"), "the dismissal left the prompt (jump-to-bottom shown) (M6)")
         return f"row 1 ({marker}) reached after {pulls} pull-down(s) with the keyboard up; a drag into the keyboard dismissed it on the prompt"
 
     def s_term_keys(self):
