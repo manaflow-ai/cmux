@@ -167,9 +167,7 @@ test("the row leads with the included provider's mark, and with the cloud glyph 
   root = createRoot(container);
   const icon = () => container.querySelector(".acpmux-cloud-hint-icon")!;
   await act(async () =>
-    root!.render(
-      <IncludedZdrHint times={3} mark={providerMarkId("particle")} onSeeHow={() => {}} onClose={() => {}} />,
-    ),
+    root!.render(<IncludedZdrHint times={3} mark={providerMarkId("cmux")} onSeeHow={() => {}} onClose={() => {}} />),
   );
   const marked = icon().innerHTML;
   expect(icon().querySelector("svg")).not.toBeNull();

@@ -76,6 +76,11 @@ export function includedOffer(tiers: InferenceTiers | undefined): IncludedOffer 
 /// The picker entry an offer lists under: its provider's ("Particle" is `particle`), an entry of its own in the
 /// rail, never a row inside the agent that runs it (Austin, 2026-12-05: "particle should be its own harness ... it
 /// should not be categorized as inside of claude"). The id is also the entry's mark (shared/harnessIcons.ts).
+/// The mark of the entry that lists the plan's included models, of its chip, its Ask row and its hint: cmux's own,
+/// since cmux includes them, whoever serves them (Austin 2026-12-06: "instead of particle's logo, let's use the cmux
+/// logo there"). A provider mark id, so no harness of the person's own answers it.
+export const INCLUDED_MARK = providerMarkId("cmux");
+
 export const includedEntryId = (provider: string): string =>
   provider
     .toLowerCase()
@@ -120,9 +125,7 @@ export function includedAsk(
   model: string | undefined,
 ): { agent: string; mark: string; model: string } | undefined {
   const offer = onCloud ? includedOfferFor(includedOffers(tiers), agent, model) : undefined;
-  return offer
-    ? { agent: offer.provider, mark: providerMarkId(includedEntryId(offer.provider)), model: includedRowName(offer) }
-    : undefined;
+  return offer ? { agent: offer.provider, mark: INCLUDED_MARK, model: includedRowName(offer) } : undefined;
 }
 
 /// What a pick in the picker starts: an included entry is a view, so its pick is the agent that runs it with the
@@ -194,7 +197,7 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
       ({
         id,
         name: offer.provider,
-        mark: providerMarkId(id),
+        mark: INCLUDED_MARK,
         ...(account ? { accountName: account } : {}),
         pickable: true,
         models: [],
@@ -234,7 +237,7 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
     ? own.map((entry) => ({
         ...entry,
         name: offer.provider,
-        mark: providerMarkId(includedEntryId(offer.provider)),
+        mark: INCLUDED_MARK,
         models: entry.models.filter((row) =>
           offers.some((listed) => listed.agent === agent && `${listed.agent}/${listed.model}` === row.id),
         ),

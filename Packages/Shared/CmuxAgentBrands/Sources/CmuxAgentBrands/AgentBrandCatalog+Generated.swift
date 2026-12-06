@@ -3,7 +3,7 @@
 
 extension AgentBrandID {
     /// Every brand with a mark, in manifest order.
-    public static let allCases: [AgentBrandID] = [.claude, .anthropic, .openai, .opencode, .pi, .omp, .hermes, .deepseek, .gemini, .cursor, .amp, .copilot, .github, .grok, .kiro, .factory, .qoder, .kimi, .particle, .meta, .codebuddy, .rovodev, .goose, .aider, .qwen, .mistral, .ollama, .openrouter, .lmstudio, .zai, .minimax, .morph, .groq, .together, .fireworks, .cerebras, .baseten, .nvidia, .huggingface, .vercel, .prime, .cloudflare, .bedrock, .azure]
+    public static let allCases: [AgentBrandID] = [.claude, .anthropic, .openai, .opencode, .pi, .omp, .hermes, .deepseek, .gemini, .cursor, .amp, .copilot, .github, .grok, .kiro, .factory, .qoder, .kimi, .particle, .cmux, .meta, .codebuddy, .rovodev, .goose, .aider, .qwen, .mistral, .ollama, .openrouter, .lmstudio, .zai, .minimax, .morph, .groq, .together, .fireworks, .cerebras, .baseten, .nvidia, .huggingface, .vercel, .prime, .cloudflare, .bedrock, .azure]
     public static let claude = AgentBrandID(rawValue: "claude")
     public static let anthropic = AgentBrandID(rawValue: "anthropic")
     public static let openai = AgentBrandID(rawValue: "openai")
@@ -23,6 +23,7 @@ extension AgentBrandID {
     public static let qoder = AgentBrandID(rawValue: "qoder")
     public static let kimi = AgentBrandID(rawValue: "kimi")
     public static let particle = AgentBrandID(rawValue: "particle")
+    public static let cmux = AgentBrandID(rawValue: "cmux")
     public static let meta = AgentBrandID(rawValue: "meta")
     public static let codebuddy = AgentBrandID(rawValue: "codebuddy")
     public static let rovodev = AgentBrandID(rawValue: "rovodev")
@@ -293,6 +294,21 @@ extension AgentBrandCatalog {
             small: nil,
             tile: nil,
             overlays: []
+        ),
+        .cmux: AgentBrandSpec(
+            name: "cmux",
+            isWordmark: false,
+            viewBox: AgentBrandRect(x: 0, y: 0, width: 126, height: 126),
+            tone: AgentBrandTone(dark: 0x2D8CFF, light: 0x2D8CFF),
+            paths: [
+                AgentBrandPathSpec(d: "M19 0L107 63L19 126L19 86L67 63L19 40Z"),
+            ],
+            small: nil,
+            tile: nil,
+            overlays: [
+                AgentBrandGradient(x1: 19, y1: 63, x2: 107, y2: 63, stops: [AgentBrandGradientStop(offset: 0, color: 0x12C7F5, opacity: 1), AgentBrandGradientStop(offset: 0.52, color: 0x12C7F5, opacity: 0)]),
+                AgentBrandGradient(x1: 19, y1: 63, x2: 107, y2: 63, stops: [AgentBrandGradientStop(offset: 0.52, color: 0x6C5CFF, opacity: 0), AgentBrandGradientStop(offset: 1, color: 0x6C5CFF, opacity: 1)]),
+            ]
         ),
         .meta: AgentBrandSpec(
             name: "Meta",
@@ -629,6 +645,7 @@ extension AgentBrandCatalog {
         "claude_code": .claude,
         "claudecode": .claude,
         "cloudflare": .cloudflare,
+        "cmux": .cmux,
         "codebuddy": .codebuddy,
         "codex": .openai,
         "codex-acp": .openai,
