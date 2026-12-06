@@ -89,7 +89,8 @@ export function JumpToLatest({
         className={lens ? "ui-glass ui-glass-fisheye acpmux-jump-latest" : "ui-glass acpmux-jump-latest"}
         data-look={look}
         data-shown={shown ? "" : undefined}
-        data-arrivals={arrived !== undefined ? "" : undefined}
+        // The count, for styles (any value) and the gallery play that waits on it.
+        data-arrivals={arrived !== undefined ? String(arrivals) : undefined}
         data-working-dots={dots ? "" : undefined}
         // Its keyboard focus is its own wash over the glass (conversation.css), not the shared one,
         // whose `box-shadow: none` took the glass's rim and shadow away while it was focused.

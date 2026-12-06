@@ -13,6 +13,7 @@ import { SINCE_DIVIDER } from "./model";
 import { jumpPairLook } from "./jumpPair.experiment";
 import { jumpUpButton } from "./jumpUp.experiment";
 import { sinceLook } from "./conversation/sinceLook.experiment";
+import { unreadBarLook, type UnreadBarArm } from "./conversation/unreadBar.experiment";
 import { JUMP_LATEST_SHOWN } from "./transcriptSelectors";
 
 const MARK = "gallery-unread:41";
@@ -213,6 +214,46 @@ const imageBackground: Play = async (ctx) => {
   await settle(ctx);
 };
 
+// Lawrence, 2026-12-05: "we should have concept of 'new' bar for our chief; make prototypes and show
+// me; think of how to manage scroll here as well". One variant per unread-bar arm (Cmd-Shift-P
+// "Unread Bar: ..." in the app), on the same return: 3 new messages after the person's last prompt.
+// The count arm opens at the latest message with its banner; the others open at the bar.
+const barArm = (arm: UnreadBarArm) => ({
+  note: `${unreadBarLook.arms[arm].label}: ${unreadBarLook.arms[arm].description}`,
+  snapshot: fewNew,
+  // The count arm draws the banner whatever the setting; the play waits for it.
+  play: arm === "count" ? atLatest({ "agentPane.display.unreadBanner": "expanded" }) : landed,
+  experiments: { [unreadBarLook.id]: arm },
+});
+
+/// Messages arrive while the reader is up at the bar: each reply goes through the pane's real
+/// `receive`, as the app's transport sends it. The view never moves (the bar keeps its top within a
+/// pixel), and Jump to latest counts what came ("3 new messages"). The pause between replies paces the
+/// fixture as an agent would; nothing waits on it.
+const ARRIVALS = 3;
+const arrivals: Play = async (ctx) => {
+  await landed(ctx);
+  const view = ctx.document.defaultView!;
+  const bridge = (view as unknown as { cmuxAcpmuxBridge?: { receive(snapshot: unknown): void } }).cmuxAcpmuxBridge;
+  if (!bridge) throw new Error("the pane has no bridge");
+  const bar = () => ctx.document.querySelector(".cv-since")?.getBoundingClientRect().top;
+  const before = bar();
+  let rows = [...fewNew.rows];
+  for (let index = 1; index <= ARRIVALS; index += 1) {
+    await new Promise((done) => view.setTimeout(done, 1_200));
+    rows = [
+      ...rows,
+      activity([tool(`Run fuzz batch ${index}`, "execute", "completed")], 1),
+      assistant(`Fuzz batch ${index} passes: no new crashes, and the corpus grew by ${index * 40} inputs.`, 1),
+    ];
+    bridge.receive(structuredClone({ ...fewNew, rows }));
+    await ctx.waitFor(() => ctx.document.querySelector(`.acpmux-jump-latest[data-arrivals="${index}"]`));
+  }
+  const after = bar();
+  if (before === undefined || after === undefined || Math.abs(after - before) > 1)
+    throw new Error(`the view moved while the reader was up: the bar went from ${before} to ${after}`);
+};
+
 export default agentPaneEntry({
   id: "agent-pane.unread-marker",
   title: "Unread marker",
@@ -301,6 +342,17 @@ export default agentPaneEntry({
       note: "Session Info pushes at the end edge; the banner keeps to the column's start: no overlap.",
       snapshot,
       play: sessionInfo,
+    },
+    "bar-quiet": barArm("quiet"),
+    "bar-labeled": barArm("labeled"),
+    "bar-count": barArm("count"),
+    "bar-pill": barArm("pill"),
+    "bar-current": barArm("current"),
+    arrivals: {
+      note: 'Up at the bar while 3 replies arrive below: the view never moves, and Jump to latest says "3 new messages" (the quiet arm).',
+      snapshot: fewNew,
+      play: arrivals,
+      experiments: { [unreadBarLook.id]: "quiet" },
     },
     "image-background": {
       note: "Over a background image: the glass banner and the accent line, all from the theme's tokens.",
