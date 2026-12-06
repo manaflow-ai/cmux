@@ -121,15 +121,22 @@ describe("short repository names", () => {
     ["a word glued to #", "foo#12 and repo#3 and internal#54"],
     ["a path", "src/cmux#12/x is a path"],
     ["an email", "mail cmux@example.com#1"],
-    ["an unknown repository name", "subrouter-external#54"],
     // No team's own repositories (Leo 2026-11-26: "identify all the weird opinoinated fleet things
     // we shipped into the app and remove them").
-    ["a team's repository name", "subrouter-internal#54 and dev-notes#843"],
     ["a team's alias", "hq#4879 and (lw#1234)"],
     ["number zero", "cmux#0"],
   ];
   test.each(falseHits)("%s stays text", (_name, text) => {
     expect(linked(text).filter(([ref]) => !ref.includes("/"))).toEqual([]);
+  });
+
+  // An unknown repository-shaped name has no link of its own: only the transcript's evidence
+  // resolves it (Leo 2026-12-06, of "leo-workspace#19700": "this isn't getting properly linked").
+  test.each([
+    ["an unknown repository name", "subrouter-external#54", ["subrouter-external#54"]],
+    ["a team's repository name", "subrouter-internal#54 and dev-notes#843", ["subrouter-internal#54", "dev-notes#843"]],
+  ])("%s waits for the transcript", (_name, text, refs) => {
+    expect(linked(text)).toEqual(refs.map((ref) => [ref, ""]));
   });
 
   test("a name two known repositories share names neither", () => {
