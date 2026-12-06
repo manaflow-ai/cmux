@@ -675,6 +675,8 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped("_acpmux/host_health", Request),
         untyped("_acpmux/wireguard_admit", Request),
         untyped("_acpmux/vm_host", Request),
+        untyped("_acpmux/app_launch", Request),
+        untyped("_acpmux/app_list", Request),
         untyped("_acpmux/autocloud_enroll", Request),
         untyped("_acpmux/host_notice", Request),
         untyped("_acpmux/place", Request),

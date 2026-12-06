@@ -4,6 +4,7 @@
 //! `orchestrate` holds the commands other agents and scripts call; `handoff`
 //! is `continue`; `errors` maps every failure to one exit code and envelope.
 
+pub mod app;
 pub mod app_bridge;
 pub mod app_open;
 pub(crate) mod archive;

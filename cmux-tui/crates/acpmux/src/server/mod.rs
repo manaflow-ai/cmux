@@ -857,6 +857,11 @@ impl Conn {
         self.caller.get().map(String::as_str)
     }
 
+    /// The client name its `initialize` gave (`clientInfo.name`), empty before one.
+    pub(super) fn client_name(&self) -> String {
+        self.name.lock_or_recover().clone()
+    }
+
     /// Who closes `target` when this connection asks (`close_why.rs`): a peer daemon or remote
     /// client by its paired machine, the app's pane, an agent closing itself, or the local CLI
     /// (with the session it runs in, when it proved one, and its pid).
@@ -2323,6 +2328,7 @@ pub(crate) use redact::url_without_secrets;
 use requests::handle_notification;
 pub use requests::{DURABLE_DISPATCH_FEATURE, SESSION_RESUME_FEATURE};
 pub(crate) use vault::reply as vault_reply;
+mod app_launch;
 pub(crate) use workflow_activity::owner_call as workflow_owner_call;
 
 /// Whether a message sent down a peer link has a sender host to redact
