@@ -25,7 +25,7 @@
 75100  # host budget: warn before launchd's Mach port table fills
 75088  # agy tabs resume after a power loss (draft)
 75272  # cloud exec --timeout-ms up to 5 minutes
-75341  # acpmux: no WebSocket ping or 95 s idle bound on the local app link (a1212)
+# 75341  # left out (a1212, 2026-12-05): A/B on cmux23 gave no measured effect on app wakes/s; stays open, unmerged
 74327  # hook events trimmed
 74158  # acpmux: no CMUX_CALLER_HOME_CHAT to agents
 74492  # acpmux: no compaction loop on 429
@@ -57,7 +57,7 @@
 # 74326  # left out: base already landed its own pane reveal (fit_pane, F1-F3) in the same function; needs a rebase by its owner: column scroll focus move
 74609  # zoom hides panes (draft)
 74432  # Ctrl-Shift-HJKL resize one edge
-74284  # spaces per window
+# 74284  # left out: Lawrence "stop working on spaces for now" (58755); stays open, unmerged
 75064  # pane motion: one picture at each point (draft)
 75368  # screens bulk select: Shift/Cmd-click, act on all selected (a1493)
 
@@ -104,13 +104,20 @@
 # --- CLI, vault, iOS Chief
 75207  # post-quantum hybrid signed envelopes with a ratchet (a1490; before #75225)
 75225  # X25519MLKEM768 for cmux-tui clients (a1490; stacked on #75207)
+75407  # iPhone-Mac link: ML-KEM-1024 WireGuard PSK and PQ TLS (stacked on #75225)
 # 74830  # left out: base now has its own `cmux feedback` verb (#74825, Austin); the two clash in cli/feedback.rs, its owner must fold it in: cmux feedback CLI
 74948  # vault post-quantum wraps
 74909  # Chief chat page loads in 1 ms
 75037  # iOS Chief history compressed
+75328  # iOS Chief: first page in the opening write, 3 round trips to 2 (stacked on #75037)
 
 # --- broad hardening drafts (tried last)
 # 74289  # left out: draft hardening sweep over 111 files, nothing to see, risks the build: swift hardening (draft)
+75366  # window-rules close_key, Rust step A (SMALL: merges on green; #75361 needs it)
+75361  # close-key rule, app step B: Cmd-W / Shift-Cmd-W close a window left with only its Chief
+75354  # one glass tint painter for workspace rows, tabs and screens (no pixel change)
+75311  # Antigravity chats draw the Antigravity logo; every harness mark checked
+75413  # plugins: one tool definition for the Mac and Cloud (design + text-stats prototype)
 # 74322  # left out: draft sweep over 121 files, conflicts with base: main-thread offload (draft)
 # 74314  # left out: draft sweep over 307 files, conflicts with base: rust hardening (draft)
 # 74256  # left out: draft sweep over 400 files, conflicts with base: perf-measured (draft)
