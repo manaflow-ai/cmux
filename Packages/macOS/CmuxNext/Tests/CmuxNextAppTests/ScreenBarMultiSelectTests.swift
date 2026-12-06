@@ -82,8 +82,9 @@ struct ScreenBarMultiSelectTests {
             #expect(bar.model.selectedTabIDs == [order[2], order[3]], "Shift-click selected \(bar.model.selectedTabIDs)")
             try await Self.press(0, [.command, .shift], on: bar)
             #expect(bar.model.selectedTabIDs == order, "Cmd-Shift-click selected \(bar.model.selectedTabIDs)")
-            try await Self.press(1, [], on: bar)
-            #expect(bar.model.selectedTabIDs == [order[1]], "a plain click keeps \(bar.model.selectedTabIDs)")
+            // A plain press on a selected screen keeps the selection for a drag; its release (a plain click) ends it.
+            if let next = bar.model.click(order[1], .plain) { bar.model.send(.select(next)) }
+            try await PinnedPageTests.until({ bar.model.selectedTabIDs == [order[1]] }, report: { "a plain click keeps \(bar.model.selectedTabIDs)" })
         }
     }
 
