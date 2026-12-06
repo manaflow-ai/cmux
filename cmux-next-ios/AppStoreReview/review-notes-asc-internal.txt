@@ -21,7 +21,7 @@ Sign in (there is no password):
 
 First launch:
 - A short tour of four pages: tap "Skip" (or "Continue" on each page).
-- On "Choose a space", tap "Personal".
+- "Choose a space" does not appear for the demo account.
 - On "Connect your Mac", the demo Mac already shows "MacBook Pro is ready": tap "Continue".
 - If "See what needs you, as it happens" appears, tap "Turn on notifications" or "Not now".
 

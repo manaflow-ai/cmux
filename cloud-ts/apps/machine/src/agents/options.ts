@@ -1,7 +1,7 @@
 import type { Choice, ConfigOption, SessionOptions } from "@cloud-ts/protocol";
 import { CANONICAL_MODES } from "@cloud-ts/protocol";
 import type { Json } from "./map.ts";
-import type { Harness, ModeAlias } from "./registry.ts";
+import type { Harness, ModeTargetAlias } from "./registry.ts";
 
 // Pickers. A harness reports its settings in three ACP shapes, depending on the adapter:
 //   - `configOptions` (claude-agent-acp, codex-acp, opencode): selects with a category
@@ -126,7 +126,9 @@ export function toOptions(st: AcpState, harness: Harness): SessionOptions {
 }
 
 function configAliases(harness: Harness): { config: string; value: string }[] {
-  return Object.values(harness.modeAliases ?? {}).filter((a): a is Exclude<ModeAlias, string> => typeof a !== "string");
+  return Object.values(harness.modeAliases ?? {})
+    .flatMap((a) => (Array.isArray(a) ? a : [a]))
+    .filter((a): a is Exclude<ModeTargetAlias, string> => typeof a !== "string");
 }
 
 type ModeTarget = { mode?: string; config?: string; value?: string };
@@ -134,11 +136,13 @@ type ModeTarget = { mode?: string; config?: string; value?: string };
 /** What a wanted mode (a composer mode or the harness's own id) means for this harness, or null when it has none. */
 export function resolveMode(want: string, opts: SessionOptions, cfg: ConfigOption[], harness: Harness): ModeTarget | null {
   const modes = opts.modes ?? [];
-  const alias = harness.modeAliases?.[want];
-  if (alias && typeof alias !== "string") {
-    const c = cfg.find((x) => x.id === alias.config);
-    if (c?.choices.some((x) => x.id === alias.value)) return { config: alias.config, value: alias.value };
-  } else if (alias && modes.some((m) => m.id === alias)) return { mode: alias };
+  const aliases = harness.modeAliases?.[want];
+  for (const alias of aliases === undefined ? [] : Array.isArray(aliases) ? aliases : [aliases]) {
+    if (typeof alias !== "string") {
+      const c = cfg.find((x) => x.id === alias.config);
+      if (c?.choices.some((x) => x.id === alias.value)) return { config: alias.config, value: alias.value };
+    } else if (modes.some((m) => m.id === alias)) return { mode: alias };
+  }
   const direct = pick(modes, want);
   return direct ? { mode: direct.id } : null;
 }

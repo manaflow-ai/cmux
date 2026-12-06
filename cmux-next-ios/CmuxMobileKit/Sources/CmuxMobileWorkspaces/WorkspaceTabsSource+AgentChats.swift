@@ -20,7 +20,7 @@ extension WorkspaceTabsSource {
         guard let workspace, let chatsBackend else { return "Connect to \(macName) first." }
         do {
             let tab = try await chatsBackend.openAgentChat(chat, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
                 store.appendTab(tab, to: workspaceID)
             }
             activate(tab.id)
@@ -64,7 +64,7 @@ extension WorkspaceTabsSource {
         defer { pendingTabTitle = nil }
         do {
             let terminalTab = try await chatsBackend.openChatFolderInTerminal(tab, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == terminalTab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == terminalTab.id }) != true {
                 store.appendTab(terminalTab, to: workspaceID)
             }
             activate(terminalTab.id)
@@ -95,7 +95,7 @@ extension WorkspaceTabsSource {
         defer { pendingTabTitle = nil }
         do {
             let terminalTab = try await chatsBackend.launchAgentTeams(teams, beside: current, folder: folder, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == terminalTab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == terminalTab.id }) != true {
                 store.appendTab(terminalTab, to: workspaceID)
             }
             activate(terminalTab.id)
