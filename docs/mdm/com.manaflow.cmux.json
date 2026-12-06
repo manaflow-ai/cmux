@@ -351,12 +351,6 @@
       "title" : "Chat Presentation",
       "type" : "string"
     },
-    "agentPane.display.promptCoach" : {
-      "default" : true,
-      "description" : "After a chat with many corrections, shows a better first prompt.",
-      "title" : "Prompt Coach",
-      "type" : "boolean"
-    },
     "agentPane.display.queueing" : {
       "default" : true,
       "description" : "On, Send and ⌘Return queue a prompt sent while a turn runs, and Return steers it into the turn. Off, every send steers, so nothing waits.",
@@ -3577,6 +3571,16 @@
       "title" : "Tint with Desktop Wallpaper",
       "type" : "boolean"
     },
+    "browser.addressBarLayout" : {
+      "default" : "separate",
+      "description" : "Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs.",
+      "enum" : [
+        "separate",
+        "compact"
+      ],
+      "title" : "Search Bar Layout",
+      "type" : "string"
+    },
     "browser.agentMouse.maxMoveMs" : {
       "default" : 350,
       "description" : "The longest time one agent pointer move takes with human motion. Short moves take less.",
@@ -6023,7 +6027,7 @@
     },
     "mobile.allowIPhoneConnections" : {
       "default" : true,
-      "description" : "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once.",
+      "description" : "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once.",
       "title" : "Allow iPhone Connections",
       "type" : "boolean"
     },
@@ -6033,10 +6037,22 @@
       "title" : "Approve Phone Requests Automatically",
       "type" : "boolean"
     },
+    "mobile.phoneFolderAccess" : {
+      "default" : true,
+      "description" : "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones.",
+      "title" : "Let iPhones Browse Folders",
+      "type" : "boolean"
+    },
     "mobile.siteDataHandoff" : {
-      "default" : false,
+      "default" : true,
       "description" : "When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site.",
       "title" : "Share Cookies and Site Data on iPhone",
+      "type" : "boolean"
+    },
+    "mobile.startFromPhone" : {
+      "default" : true,
+      "description" : "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep.",
+      "title" : "Let Your Phone Start cmux",
       "type" : "boolean"
     },
     "mobile.terminalSizing" : {
@@ -6691,6 +6707,12 @@
       ],
       "title" : "Keep Mac Awake for Your Phone",
       "type" : "string"
+    },
+    "phone.keepAwakeWhileConnected" : {
+      "default" : false,
+      "description" : "Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep.",
+      "title" : "Stay Awake While a Phone Is Connected",
+      "type" : "boolean"
     },
     "picker.pinned" : {
       "default" : [
@@ -8285,7 +8307,7 @@
     },
     "tabs.verticalTabs" : {
       "default" : false,
-      "description" : "Tabs in a list beside the panes. A tab bar's menu changes one workspace.",
+      "description" : "Tabs in a list beside the panes, in every workspace.",
       "title" : "Use Vertical Tabs for All Workspaces",
       "type" : "boolean"
     },
@@ -8746,9 +8768,10 @@
       "type" : "string"
     },
     "workspaceColors.indicatorStyle" : {
-      "default" : "leftRail",
+      "default" : "glass",
       "description" : "How a workspace's color shows in the sidebar.",
       "enum" : [
+        "glass",
         "dot",
         "leftRail",
         "fill"

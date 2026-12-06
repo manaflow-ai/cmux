@@ -14,10 +14,13 @@ import { useHoverIntent } from "../../../ui/hoverIntent";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
 import { animateScroll, reducedMotion, stopScroll } from "./scrollMotion";
 import { PreviewCard } from "./PreviewCard";
+import { hideOnReaderWheel, ReaderQuiet } from "./readerWheel";
+import { focusCameFromKey } from "../../../ui/focusModality";
 import { RAIL_ACCESSIBILITY_ID, railEdge, useRailSide } from "./railSide";
 import { ContextMenu } from "../../../ui/ContextMenu";
 import { watchPress } from "../../../ui/pressRelease";
 import type { usePromptMarks } from "./promptMarks";
+import type { TranscriptMover } from "./transcriptMover";
 import {
   CARD_DELAY,
   JUMP_CURVE,
@@ -75,6 +78,7 @@ export function ScrollMap({
   placement,
   marks: bookmarks,
   jump,
+  mover,
   change,
 }: {
   rows: readonly AcpmuxRow[];
@@ -88,6 +92,8 @@ export function ScrollMap({
   marks: PromptMarks;
   /// The compact rail's jump to a prompt (ThreadMinimap), so a click lands and flashes the same.
   jump: (turn: number, how: "click" | "scrub") => number | undefined;
+  /// The transcript's own mover (ThreadMinimap `mover`): a click on a reply's mark asks it.
+  mover?: TranscriptMover;
   /// Where `rows` first differs from the last snapshot (VirtualTranscript), so the marks' rows index
   /// reads only the rows from there (mapGeometry.ts mapRows).
   change?: RowsChange;
@@ -203,6 +209,29 @@ export function ScrollMap({
   const markOf = (key: string | undefined) => (key === undefined ? undefined : marks[byKey.get(key) ?? -1]);
   const cardAt = markOf(cardMark);
   const showCard = preview.shown !== null && cardAt !== undefined;
+  // The reader wheeling the transcript puts the card away, and only a real move on the map brings it
+  // back (readerWheel.ts; Leo: "bro the text getting overly hidden bug is here again"). Keyboard
+  // focus keeps its card.
+  const cardShown = useRef(false);
+  cardShown.current = showCard;
+  const [readerQuiet] = useState(() => new ReaderQuiet());
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    return hideOnReaderWheel(node, (at) => {
+      if (press.current?.moved || !cardShown.current) return;
+      const active = node.ownerDocument.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        (rail.current?.contains(active) || card.current?.contains(active)) &&
+        focusCameFromKey(active)
+      )
+        return;
+      readerQuiet.hold(at);
+      setHovered(undefined);
+      dismiss();
+    });
+  }, [scroller, readerQuiet, dismiss]);
   if (!showCard && cardFocus) setCardFocus(false);
   useEscapeCloses(showCard && cardFocus, dismiss);
   const cardRow = cardAt ? rows[cardAt.row] : undefined;
@@ -243,6 +272,12 @@ export function ScrollMap({
     if (!mark || !node) return;
     if (mark.kind === "user" && mark.turn >= 0) {
       jump(mark.turn, "click");
+      return;
+    }
+    // The list's own mover puts the reply's row at the landing itself, at once.
+    const reply = rows[mark.row];
+    if (mover && reply) {
+      mover.toRow(reply.id, LANDING_OFFSET);
       return;
     }
     const target = () =>
@@ -371,6 +406,7 @@ export function ScrollMap({
           data-reduce={reduce || undefined}
           onPointerEnter={() => setReduce(reducedMotion())}
           onPointerMove={(event) => {
+            if (!press.current && !readerQuiet.moved(event.clientX, event.clientY)) return;
             const y = railY(event.clientY);
             const state = press.current;
             if (state && !state.moved && Math.abs(event.clientY - state.y) >= SCRUB_SLOP) {
@@ -386,6 +422,7 @@ export function ScrollMap({
           }}
           onPointerLeave={(event) => {
             if (press.current?.moved) return;
+            readerQuiet.clear();
             setPointerY(undefined);
             setHovered(undefined);
             if (!within(card.current, event.relatedTarget)) intend(null);

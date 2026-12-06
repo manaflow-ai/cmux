@@ -1635,6 +1635,7 @@ dependencies = [
  "cmux-json",
  "cmux-process",
  "cmux-tcp-listeners",
+ "cmux-tui-platform",
  "getrandom 0.3.4",
  "hmac",
  "libc",
@@ -2418,6 +2419,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tempfile",
  "unicode-segmentation",
 ]
 
@@ -2742,6 +2744,14 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "cmux-mock-codex"
+version = "0.1.0"
+dependencies = [
+ "cmux-codex-acp",
+ "serde_json",
 ]
 
 [[package]]
@@ -3157,6 +3167,7 @@ dependencies = [
  "uuid",
  "x25519-dalek",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -4078,6 +4089,7 @@ dependencies = [
  "cmux-link",
  "cmux-live-sync",
  "cmux-migrate",
+ "cmux-mock-codex",
  "cmux-no-checkout",
  "cmux-palette-ranker",
  "cmux-panic-log",
@@ -4210,6 +4222,7 @@ dependencies = [
  "libc",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "uds_windows",
  "url",
  "windows-sys 0.61.2",

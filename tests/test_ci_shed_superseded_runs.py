@@ -246,6 +246,61 @@ class UnstartedTests(unittest.TestCase):
         self.assertEqual(why(run(name="Web validation")), "superseded")
 
 
+class BaseStartedTests(unittest.TestCase):
+    """2026-12-05: every backend.yml push run on feat-cmux-next from 06:28Z to 12:34Z was cancelled. Run 47512106971
+    finished its development deploy and gates, its next jobs waited for runners, a newer push was listed, and sweep
+    47513346798 shed it as superseded-base; the newer run met the same end, so base had no backend verdict."""
+
+    def backend(self, **over):
+        # A base push workflow with no push group of its own; backend.yml itself is now kept outright (below).
+        return run(**{"head_branch": "feat-cmux-next", "event": "push", "status": "in_progress", "name": "rust workspaces",
+                      "path": ".github/workflows/rust-workspaces.yml", **over})
+
+    def test_backend_push_runs_are_kept_even_when_no_job_has_a_runner(self):
+        """2026-12-06 00:33Z to 02:26Z: cmux-linux wait was about 9 min, pushes landed every few minutes, and each
+        backend.yml push run (47598225414 by the 02:33Z sweep) was shed with every job still queued. backend.yml's push
+        concurrency group already keeps one running and the newest pending."""
+        for status in ("queued", "in_progress"):
+            r = run(head_branch="feat-cmux-next", event="push", status=status, name="backend",
+                    path=".github/workflows/backend.yml")
+            jobs = {r["id"]: [job(name="workerd-changes"), job(name="api-workerd-scope")]}
+            self.assertEqual(shed.verdict(r, REPO, TIPS, jobs, shed.newest_base_runs([r, newer_push(r)])),
+                             "keep:coalesces-its-own-pushes", status)
+            picks, _ = shed.plan([r, newer_push(r)], REPO, TIPS, 10, jobs)
+            self.assertEqual(picks, [], status)
+        lane = run(head_branch="feature", event="push", status="queued", name="backend", path=".github/workflows/backend.yml")
+        self.assertEqual(why(lane), "superseded")
+
+    def test_a_base_push_run_with_a_finished_job_is_kept_behind_a_newer_push(self):
+        r = self.backend()
+        jobs = {r["id"]: [job("completed", name="deploy-development", runner_id=3), job(name="test")]}
+        self.assertTrue(shed.unstarted(jobs[r["id"]]))  # nothing running: the old rule shed it
+        self.assertEqual(shed.verdict(r, REPO, TIPS, jobs, shed.newest_base_runs([r, newer_push(r)])),
+                         "keep:base-started")
+        picks, counts = shed.plan([r, newer_push(r)], REPO, TIPS, 10, jobs)
+        self.assertEqual(picks, [])
+        self.assertEqual(counts["keep:base-started"], 1)
+
+    def test_a_base_push_run_that_never_started_is_still_shed(self):
+        r = self.backend()
+        jobs = {r["id"]: [job(name="workerd-changes"), job(name="test")]}
+        self.assertEqual(shed.verdict(r, REPO, TIPS, jobs, shed.newest_base_runs([r, newer_push(r)])),
+                         "superseded-base")
+        queued = self.backend(status="queued")
+        self.assertEqual(why(queued, [newer_push(queued)]), "superseded-base")
+
+    def test_lane_runs_with_finished_jobs_are_still_shed(self):
+        r = run(status="in_progress")
+        self.assertEqual(shed.verdict(r, REPO, TIPS, {r["id"]: [job("completed"), job()]}), "superseded")
+
+    def test_base_started_reads_finished_and_claimed_jobs(self):
+        self.assertFalse(shed.base_started(None))
+        self.assertFalse(shed.base_started([job(), job()]))
+        self.assertTrue(shed.base_started([job("completed"), job()]))
+        self.assertTrue(shed.base_started([job(runner_name="r")]))
+        self.assertTrue(shed.base_started([job(steps=[{"name": "Set up job"}])]))
+
+
 class PlanTests(unittest.TestCase):
     def test_plan_caps_dedupes_and_orders_oldest_first(self):
         a = run(created_at="2026-11-19T20:03:00Z")

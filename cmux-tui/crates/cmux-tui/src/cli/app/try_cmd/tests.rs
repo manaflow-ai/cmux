@@ -215,12 +215,33 @@ fn live_files(fixture: &Fixture, live: &Live) -> Vec<live::Wanted> {
 fn app_try_parse_reads_try_undo_status_and_dry_run() {
     assert_eq!(
         parse(&words(&["43455"])).unwrap(),
-        Command::Try { target: "43455".into(), dry_run: false, app: None }
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: false }
     );
     assert_eq!(
         parse(&words(&["--dry-run", "lane/app-try", "--app", "/A.app"])).unwrap(),
-        Command::Try { target: "lane/app-try".into(), dry_run: true, app: Some("/A.app".into()) }
+        Command::Try {
+            target: "lane/app-try".into(),
+            dry_run: true,
+            app: Some("/A.app".into()),
+            beside: true
+        }
     );
+    assert_eq!(
+        parse(&words(&["lane/app-try", "--in-place"])).unwrap(),
+        Command::Try { target: "lane/app-try".into(), dry_run: false, app: None, beside: false }
+    );
+    assert_eq!(
+        parse(&words(&["43455", "--beside"])).unwrap(),
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: true }
+    );
+    assert_eq!(
+        parse(&words(&["ours/next"])).unwrap(),
+        Command::Try { target: "ours/next".into(), dry_run: false, app: None, beside: true }
+    );
+    assert!(parse(&words(&["ours/next", "--in-place"])).is_err());
+    assert!(parse(&words(&["lane/x", "--beside", "--in-place"])).is_err());
+    assert!(parse(&words(&["status", "--beside"])).is_err());
+    assert!(parse(&words(&[".", "--in-place"])).is_err());
     assert_eq!(parse(&words(&["undo"])).unwrap(), Command::Undo { dry_run: false });
     assert_eq!(parse(&words(&["undo", "--dry-run"])).unwrap(), Command::Undo { dry_run: true });
     assert_eq!(parse(&words(&["status"])).unwrap(), Command::Status);
@@ -376,7 +397,7 @@ fn app_try_pr_with_a_copy_flag_is_the_pr_in_a_copy() {
     // A bare PR stays a try: its build first, the copy only when there is none (run_try).
     assert_eq!(
         parse(&words(&["43455"])).unwrap(),
-        Command::Try { target: "43455".into(), dry_run: false, app: None }
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: false }
     );
     assert_eq!(
         parse(&words(&["43455", "--stop"])).unwrap(),
@@ -2194,4 +2215,33 @@ fn a_set_from_before_pack_names_no_zstd_copy() {
     let files = live_files(&fixture, &found(good_targets()));
     let signed = live::team_signed(files, TREE, &completion, &fixture.base).unwrap();
     assert!(signed.iter().all(|wanted| wanted.zst_size.is_none()));
+}
+
+#[test]
+fn a_team_signed_app_holds_every_live_try_to_its_own_team() {
+    // 2026-12-06: `cmux app try SHA` by hand (not the channel) swapped the ad-hoc bin/cmux into
+    // a Team-signed NIGHTLY. The app's own Team ID decides, whoever runs the try.
+    use super::{LiveTeam, live_team};
+    assert_eq!(
+        live_team(Some("7WLXT3NR37".to_owned()), false),
+        LiveTeam::App("7WLXT3NR37".to_owned())
+    );
+    assert_eq!(
+        live_team(Some("7WLXT3NR37".to_owned()), true),
+        LiveTeam::App("7WLXT3NR37".to_owned())
+    );
+    assert_eq!(live_team(None, true), LiveTeam::ThisBuild);
+    assert_eq!(live_team(None, false), LiveTeam::None);
+    assert!(LiveTeam::None.check(Path::new("/nonexistent")).is_ok());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_ad_hoc_file_fails_the_apps_team_check() {
+    // The test binary is linker-signed ad hoc, as CI's published mac-live binaries are.
+    let exe = std::env::current_exe().unwrap();
+    assert_eq!(cmux_link::app_caller::team_of_path(&exe).unwrap(), None);
+    let error = super::LiveTeam::App("7WLXT3NR37".to_owned()).check(&exe).unwrap_err();
+    assert!(error.contains("not signed by the app's team 7WLXT3NR37"), "{error}");
+    assert!(super::LiveTeam::App("not a team".to_owned()).check(&exe).is_err());
 }
