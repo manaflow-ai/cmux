@@ -4,4 +4,4 @@ docs: https://cmux.com/docs/next/agents
 gallery: agent-pane.model-picker/quick-search-level-mode
 before: agent-pane.model-picker/quick-search-field-typed
 
-Type a model with a level or Ultracode in the model menu, such as "neon xhigh" or "opus ultracode", and Return picks the agent that runs it that way. Type an agent's name to pick that agent's copy.
+Type a model with a level or Ultracode in the model menu, such as "neon xhigh" or "opus ultracode" in a started chat, and Return picks the agent that runs it that way. Type an agent's name to pick that agent's copy.

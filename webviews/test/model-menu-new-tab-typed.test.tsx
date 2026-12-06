@@ -1,0 +1,293 @@
+// l10n-allow-file: test fixtures.
+// A New Tab's model button (no chat yet; ComposerChips `startsChat`): a typed level, Fast or mode shows
+// in the settings column what Return holds for the chat it starts, and the menu shows it again when
+// reopened. Reported from a dev build on 2026-12-06: "opus ultracode" over a held GPT-6.2 Sol showed
+// Ultracode checked on Opus 5.5, but the chat started at Medium and the reopened menu checked no
+// level; over a held Opus 5.5 it showed no Ultracode row and checked nothing, yet Return sent
+// Ultracode. A start keeps only the levels a model lists, so before a session the menu offers no
+// Ultracode: "ultracode" finds the model at Extra High, the level Ultracode runs at.
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { JSDOM } from "jsdom";
+import { act } from "react";
+import type { Root } from "react-dom/client";
+import { settleReact } from "./support/domTeardown";
+
+const scope = globalThis as Record<string, unknown>;
+const keys = [
+  "window",
+  "document",
+  "navigator",
+  "IS_REACT_ACT_ENVIRONMENT",
+  "Node",
+  "Element",
+  "MouseEvent",
+  "KeyboardEvent",
+  "Event",
+  "CustomEvent",
+  "customElements",
+  "MutationObserver",
+  "localStorage",
+  "getComputedStyle",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+] as const;
+const saved = keys.map((key) => [key, key in scope, scope[key]] as const);
+const added: string[] = [];
+let dom: JSDOM;
+let root: Root | undefined;
+let host: HTMLElement;
+
+beforeAll(() => {
+  dom = new JSDOM("<!doctype html><div id=root></div>", { pretendToBeVisual: true, url: "https://cmux.test/" });
+  Object.assign(dom.window, {
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  });
+  Object.assign(scope, {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    Node: dom.window.Node,
+    Element: dom.window.Element,
+    MouseEvent: dom.window.MouseEvent,
+    KeyboardEvent: dom.window.KeyboardEvent,
+    Event: dom.window.Event,
+    CustomEvent: dom.window.CustomEvent,
+    customElements: dom.window.customElements,
+    MutationObserver: dom.window.MutationObserver,
+    localStorage: dom.window.localStorage,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+    cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+  });
+  // The DOM constructors the menus and App's registered elements read at import time.
+  for (const key of Object.getOwnPropertyNames(dom.window))
+    if (/^(HTML|SVG|CSS|Shadow|Document)/.test(key) && !(key in scope)) {
+      added.push(key);
+      scope[key] = (dom.window as unknown as Record<string, unknown>)[key];
+    }
+  host = dom.window.document.getElementById("root")!;
+});
+
+afterEach(async () => {
+  // A hold made outside a composer (the send's own tests) goes with the test.
+  (await import("../src/agent-session/acpmux/forkHold")).clearHeldFork("s1");
+  act(() => root?.unmount());
+  root = undefined;
+  host.replaceChildren();
+  dom.window.localStorage.clear();
+  for (const popup of dom.window.document.querySelectorAll(".acpmux-cols, .acpmux-quick-menu")) popup.remove();
+  delete (dom.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions;
+});
+
+afterAll(async () => {
+  await settleReact();
+  dom.window.close();
+  for (const key of added) delete scope[key];
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
+});
+
+type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Call = [string, ...unknown[]];
+
+async function bundled(): Promise<Snapshot["catalog"]> {
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  return BUNDLED_MODEL_CATALOG.harnesses
+    .filter((harness) => harness.id === "claude" || harness.id === "codex")
+    .map((harness) => ({
+      id: harness.id,
+      name: harness.name,
+      family: harness.families[0],
+      ...(harness.id === "claude" ? { kind: "claude-stdio" } : {}),
+      models: harness.models.map((model) => ({ id: model.id, name: model.name })),
+    })) as Snapshot["catalog"];
+}
+
+/// A New Tab composer: no session; the chips start the chat on `harness`/`model`. Picks are held as the
+/// switch holds them (harnessSwitch.ts projection): an option the reported list names takes the held value.
+async function mountNewTab(harness: string, model: string, reported: object[], heldStart: Record<string, string> = {}) {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+  const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
+  const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
+  const { OnNewTab } = await import("../src/agent-session/acpmux/newTabComposer");
+  const { heldOptionPick } = await import("../src/agent-session/acpmux/heldOptions");
+  const React = await import("react");
+  const catalog = await bundled();
+  const calls: Call[] = [];
+  let state = { harness, model, held: { ...heldStart } as Record<string, string>, started: Object.keys(heldStart).length > 0 };
+  let bump: () => void = () => undefined;
+  function Host() {
+    const [, setTick] = React.useState(0);
+    bump = () => setTick((n) => n + 1);
+    const options = (reported as { id: string; currentValue?: string; options?: { value: string }[] }[]).map((option) => {
+      const entry = Object.entries(state.held).find(([id, value]) => heldOptionPick(id, value, [option as never], { anyEffortLevel: true })?.configId === option.id);
+      const pick = entry ? heldOptionPick(entry[0], entry[1], [option as never], { anyEffortLevel: true }) : undefined;
+      return pick ? { ...option, currentValue: pick.value } : option;
+    });
+    const snapshot = {
+      type: "snapshot",
+      protocolVersion: 1,
+      rows: [],
+      sessions: [],
+      connection: "test",
+      isWorking: false,
+      queue: [],
+      canLoadOlder: false,
+      catalog,
+      summary: { sessionId: "", turnCount: 0, harness: state.harness, model: state.model, configOptions: options },
+      ...(state.started ? { switching: { harness: state.harness, name: state.harness, phase: "deferred" } } : {}),
+    } as unknown as Snapshot;
+    const picker = usePickerCatalog(snapshot.catalog, { harness: state.harness }, snapshot.sessions);
+    return (
+      <OnNewTab.Provider value={true}>
+        <ComposerPickers
+          snapshot={snapshot}
+          pickerCatalog={picker.catalog}
+          startsChat
+          holdsModePick
+          onModel={(picked) => {
+            calls.push(["model", picked]);
+            state = { ...state, model: picked, started: true };
+            bump();
+          }}
+          onMode={() => undefined}
+          onEffort={(configId, value) => {
+            calls.push(["option", configId, value]);
+            state = { ...state, held: { ...state.held, [configId]: value }, started: true };
+            bump();
+          }}
+          onHarness={(picked, pickedModel, held) => {
+            calls.push(["harness", picked, pickedModel, held]);
+            state = { harness: picked, model: pickedModel ?? state.model, held: { ...(held ?? {}) }, started: true };
+            bump();
+          }}
+          showPlan={false}
+        />
+      </OnNewTab.Provider>
+    );
+  }
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Host />
+      </QueryClientProvider>,
+    ),
+  );
+  return { calls, state: () => state };
+}
+
+const doc = () => dom.window.document;
+const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+const menu = () => doc().querySelector<HTMLElement>(".acpmux-cols");
+async function click(element: HTMLElement) {
+  await act(async () => element.click());
+  await settle();
+}
+const chipButton = () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]') ?? host.querySelector<HTMLButtonElement>("[data-menu]");
+async function open() {
+  await click(chipButton()!);
+}
+const field = () => menu()!.querySelector<HTMLInputElement>(".acpmux-cols-search input[type=search]")!;
+async function press(key: string) {
+  await act(async () => {
+    field().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key, bubbles: true }));
+  });
+  await settle();
+}
+async function search(text: string) {
+  await act(async () => {
+    const input = field();
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+  await settle();
+}
+const radioLabel = (radio: HTMLElement) => radio.querySelector(".acpmux-cols-name")?.textContent ?? radio.textContent ?? "";
+function column() {
+  const radios = [...doc().querySelectorAll<HTMLElement>(".acpmux-cols-tune [role=radio]")];
+  const fast = doc().querySelector<HTMLElement>(".acpmux-cols-tune [role=switch]");
+  return [
+    ...radios.map((radio) => `${radioLabel(radio)}=${radio.getAttribute("aria-checked")}`),
+    ...(fast ? [`Fast=${fast.getAttribute("aria-checked")}`] : []),
+  ].join(", ");
+}
+const highlighted = () => doc().querySelector<HTMLElement>(".acpmux-cols [data-flip][data-hl] .acpmux-cols-name")?.textContent ?? "";
+
+const FAST = { id: "fast-mode", name: "Fast mode", currentValue: "off", options: [{ value: "off" }, { value: "on" }] };
+const EFFORT = (current: string) => ({
+  id: "effort",
+  name: "Effort",
+  category: "thought_level",
+  currentValue: current,
+  options: ["low", "medium", "high", "xhigh", "max"].map((value) => ({ value, name: value })),
+});
+
+// Guards (pass before the Ultracode fix too): over the New Tab's own model, a typed Fast sends the call
+// the Fast switch sends, and the reopened menu shows it.
+test("a New Tab holding Opus 5.5 at Medium: the Fast switch holds Fast for the chat", async () => {
+  const app = await mountNewTab("claude", "claude-opus-5-5", [EFFORT("medium"), FAST], { effort: "medium" });
+  await open();
+  await click(doc().querySelector<HTMLElement>(".acpmux-cols-tune [role=switch]")!);
+  expect(app.calls).toEqual([["option", "fast-mode", "on"]]);
+});
+
+test("a New Tab holding Opus 5.5 at Medium: \"opus 5.5 fast\" shows Fast, Return holds it, and the menu shows it again", async () => {
+  const app = await mountNewTab("claude", "claude-opus-5-5", [EFFORT("medium"), FAST], { effort: "medium" });
+  await open();
+  await search("opus 5.5 fast");
+  expect(highlighted()).toBe("Opus 5.5");
+  expect(column()).toBe("Low=false, Medium=true, High=false, Extra High=false, Max=false, Fast=true");
+  await press("Enter");
+  expect(menu()).toBeNull();
+  expect(app.calls).toEqual([["option", "fast-mode", "on"]]);
+  await open();
+  expect(column()).toBe("Low=false, Medium=true, High=false, Extra High=false, Max=false, Fast=true");
+});
+
+test("a New Tab holding GPT-6.2 Sol at High: \"gpt 6.2 sol fast\" holds Fast at High", async () => {
+  const app = await mountNewTab("codex", "gpt-6.2-sol", [EFFORT("high"), FAST], { effort: "high" });
+  await open();
+  await search("gpt 6.2 sol fast");
+  expect(column()).toBe("Low=false, Medium=false, High=true, Extra High=false, Max=false, Fast=true");
+  await press("Enter");
+  expect(app.calls).toEqual([["option", "fast-mode", "on"]]);
+  await open();
+  expect(column()).toBe("Low=false, Medium=false, High=true, Extra High=false, Max=false, Fast=true");
+});
+
+test("a New Tab holding GPT-6.2 Sol: \"opus ultracode\" shows and starts Opus 5.5 at Extra High, no Ultracode", async () => {
+  const app = await mountNewTab("codex", "gpt-6.2-sol", [EFFORT("high"), FAST], { effort: "high" });
+  await open();
+  await search("opus ultracode");
+  expect(highlighted()).toBe("Opus 5.5");
+  const shown = column();
+  expect(shown).not.toContain("Ultracode");
+  expect(shown).toContain("Extra High=true");
+  await press("Enter");
+  expect(app.calls).toEqual([["harness", "claude", "claude-opus-5-5", { effort: "xhigh" }]]);
+  await open();
+  expect(column(), JSON.stringify(app.state())).toContain("Extra High=true");
+});
+
+test("a New Tab holding Opus 5.5 at Medium: \"opus ultracode\" shows and holds Extra High, no Ultracode", async () => {
+  const app = await mountNewTab("claude", "claude-opus-5-5", [EFFORT("medium"), FAST], { effort: "medium" });
+  await open();
+  await search("opus ultracode");
+  expect(highlighted()).toBe("Opus 5.5");
+  const shown = column();
+  expect(shown).not.toContain("Ultracode");
+  expect(shown).toContain("Extra High=true");
+  await press("Enter");
+  expect(app.calls).toEqual([["option", "effort", "xhigh"]]);
+  await open();
+  expect(column()).toContain("Extra High=true");
+});

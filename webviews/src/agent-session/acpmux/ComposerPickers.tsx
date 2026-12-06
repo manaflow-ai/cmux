@@ -1626,6 +1626,9 @@ export function ComposerPickers({
         <ModelPicker
           catalog={pickerEntries}
           {...(pickerCatalog?.searchWords ? { searchWords: pickerCatalog.searchWords } : {})}
+          // Before a session (a New Tab) the start keeps only the levels a model lists, so a held Ultracode
+          // was lost (2026-12-06): the menu does not offer it there, and shows what lands.
+          {...(summary?.sessionId ? {} : { ultracode: false })}
           harness={harness}
           model={shown}
           {...(predictedModel ? { predictedModel } : {})}

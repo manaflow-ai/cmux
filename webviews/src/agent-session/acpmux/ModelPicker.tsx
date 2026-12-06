@@ -958,15 +958,17 @@ export function ModelPicker(given: ModelPickerProps) {
   );
   // The words besides model names, and each model's other names: built in, plus the delivered catalog's.
   const searchWords = props.searchWords;
+  // Ultracode is found and shown only where a pick can land it (`ultracode`).
+  const holdsUltracode = props.ultracode !== false;
   const spellings = useMemo(() => queryWords(searchWords), [searchWords]);
   const searchOptions = useMemo((): SearchOptions<ModelChoice, HarnessChoice> => {
     const table = modelWordTable(searchWords);
     return {
       words: (model) => modelWords(table, model),
-      modes: harnessModes,
+      modes: holdsUltracode ? harnessModes : () => NO_MODES,
       own: (entry) => entry.ids.includes(harness ?? ""),
     };
-  }, [searchWords, harness]);
+  }, [searchWords, harness, holdsUltracode]);
   const parsed = useMemo(() => parseQuery(query, vocabulary, spellings), [query, vocabulary, spellings]);
   // Switch Model's keys (Ctrl-Cmd-M by default) after the chip's tooltip.
   const switchModelShortcut = useShortcut(SHORTCUT_ACTIONS.switchModel);
@@ -1309,7 +1311,7 @@ export function ModelPicker(given: ModelPickerProps) {
     // are independent; Codex resets its level on a switch).
     const carries = !searching && !(model.id === props.model && owner.ids.includes(harness ?? ""));
     const effort = searching
-      ? landedEffort(model, parsed, harnessModes(owner).includes(parsed.mode ?? ""))
+      ? landedEffort(model, parsed, holdsUltracode && harnessModes(owner).includes(parsed.mode ?? ""))
       : carries
         ? carriedEffort(model)
         : undefined;
@@ -1514,7 +1516,7 @@ export function ModelPicker(given: ModelPickerProps) {
         name: entry.name,
         ...(startEffort ? { startEffort } : {}),
         accountFamily: entry.family ?? entry.acpmuxHarness ?? entry.id,
-        ...(entry.kind === CLAUDE_STDIO_KIND ? { ultracode: true } : {}),
+        ...(entry.kind === CLAUDE_STDIO_KIND && holdsUltracode ? { ultracode: true } : {}),
         ...(hasAgentMark(entry.mark ?? entry.id) ? { mark: entry.mark ?? entry.id } : {}),
         models: shown.map(tabRow),
         more: more.map(tabRow),
@@ -1659,6 +1661,7 @@ export function ModelPicker(given: ModelPickerProps) {
     signedOut,
     claudeConnect,
     unavailableText,
+    holdsUltracode,
   ]);
   /// A compact-menu pick: this harness's model lands in place; another harness's starts a chat there.
   /// A searched row with effort or fast mode lands as one combo. Returns true when the pick sets its
@@ -2658,7 +2661,7 @@ export function ModelPicker(given: ModelPickerProps) {
                           combo={
                             searching && (parsed.effort || parsed.mode || parsed.fast)
                               ? [
-                                  landedEffort(model, parsed, !!owner && harnessModes(owner).includes(parsed.mode ?? "")),
+                                  landedEffort(model, parsed, !!owner && holdsUltracode && harnessModes(owner).includes(parsed.mode ?? "")),
                                   landedFast(model, parsed) ? fastText : undefined,
                                 ]
                                   .filter(Boolean)
