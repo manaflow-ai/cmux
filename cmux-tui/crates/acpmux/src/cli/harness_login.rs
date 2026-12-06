@@ -272,10 +272,11 @@ fn codex_cli_at(
     let layered = resolved(&layered)?;
     let (command, args) =
         layered.argv.split_first().ok_or_else(|| anyhow!("{id} has an empty argv"))?;
+    // A gateway launcher (`sr2 codex app-server`) runs its own codex: `CODEX_PATH` never replaces it.
     let program = layered
         .env
         .get("CODEX_PATH")
-        .filter(|p| !p.is_empty())
+        .filter(|p| !p.is_empty() && !crate::codex_app_server::is_profile_launcher(&layered.argv))
         .cloned()
         .unwrap_or_else(|| command.clone());
     Ok(CodexCli { program, globals: codex_config_args(args), env: layered.env })
@@ -314,9 +315,11 @@ pub(crate) fn catalog_launch(
 
 /// The global options before `app-server` in a bridge launch's args, read
 /// the way `codex_app_server::is_launch` reads them: `--flag=value` is one
-/// word, `-c value` and `--flag value` are two.
+/// word, `-c value` and `--flag value` are two. A gateway launcher's `codex`
+/// word (`sr2 codex -c x app-server`) comes first, kept: its program runs
+/// codex only with it. A bridge launch's args start with `codex` only then.
 pub(crate) fn codex_globals(args: &[String]) -> &[String] {
-    let mut i = 0;
+    let mut i = usize::from(args.first().is_some_and(|a| a == "codex"));
     while let Some(a) = args.get(i) {
         if a == "app-server" || !a.starts_with('-') {
             return &args[..i];
