@@ -63,7 +63,7 @@ final class ChipTabMenuUITests: XCTestCase {
             // The chip sits in the middle of the screen once active.
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY)).tap()
             // The tab's menu, a native menu hanging from the chip. Every kind's menu has the tab's
-            // own rows (Command Palette…, Panes, Copy Tab ID…); a long menu scrolls, so its last rows
+            // own rows (Command Palette…, Copy Tab ID…); a long menu scrolls, so its last rows
             // (Close Tab) are not loaded and are no check. The app's hidden Command Palette key has
             // no size.
             let opened = waitFor(4) { self.menuRow(app) != nil }
