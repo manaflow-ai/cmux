@@ -1816,16 +1816,15 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   "cookies":[{"name", "value", "domain", "path", "expires_ms"?, "secure",
   "http_only", "same_site"?}], "local_storage": [{"origin",
   "items":[[key, value]]}]}`. The phone checks the page is on the site and
-  takes the site's cookies and origins only (and still drops a hand-off over
-  300 cookies, 1,000 storage items or 2 MiB, and caps each expiry at 24
-  hours: `SiteDataHandOff.bounded`), and sets them, HttpOnly, Secure
-  and SameSite as sent, in that Mac's own web data store
+  takes the site's cookies and origins only, unexpired, each with its own
+  expiry, within the same 2 MiB (`SiteDataHandOff.bounded`), and sets them,
+  HttpOnly, Secure and SameSite as sent, in that Mac's own web data store
   (`WKWebsiteDataStore(forIdentifier:)`, one per Mac) before the page's first
   load. Nothing comes back to the Mac (v1).
   Refusals: the person turned the Mac's switch off, `off`; not such a tab, or
   an incognito store: `forbidden`; not an http(s) address: `bad_request`;
-  over 2 MiB: `too_large`; the app did not answer in 5 s: `unavailable`; a machine peer: `not_offered`
-  (never a Mac or Cloud VM); an older Mac: `unknown_service`. A Mac before T45
+  over 2 MiB: `too_large`; the app did not answer in 5 s: `unavailable`; a
+  machine peer: `not_offered` (never a Mac or Cloud VM); an older Mac: `unknown_service`. A Mac before T45
   also refuses a missing trigger (`no_person_action`), the Agents profile
   (`forbidden`) and over 300 cookies or 1,000 storage items (`too_large`),
   and caps every expiry at 24 hours. After any refusal the

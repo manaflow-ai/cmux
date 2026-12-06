@@ -518,12 +518,12 @@ phone.
   (incognito workspaces are hidden from every remote device) and every
   machine peer (a Mac or Cloud VM: `not_offered`). It travels only over the
   paired end-to-end link, like every other channel.
-- **On the phone.** The phone checks what comes again
-  (`SiteDataHandOff.bounded`: the page's site, `http(s)` origins, and still
-  the pre-T45 bounds of 300 cookies, 1,000 storage items, 2 MiB and a
-  24-hour expiry, open T45 work in the iPhone app) and sets what is left in
-  that Mac's own data store (`WKWebsiteDataStore(forIdentifier:)`, an id
-  derived from the Mac's device id): one Mac's sign-ins are never seen by
+- **On the phone.** The phone checks what comes again as hostd does
+  (`SiteDataHandOff.bounded`: the page's site, its cookies and `http(s)`
+  origins only, unexpired cookies with their own expiry, and the 2 MiB
+  frame; no count cap) and sets what is left in that Mac's own data store
+  (`WKWebsiteDataStore(forIdentifier:)`, an id derived from the Mac's
+  device id): one Mac's sign-ins are never seen by
   another Mac's pages or by pages the person opened on the phone alone.
   Values are never logged: the logs say counts and refusal codes, the Mac id
   hashed, and the frame's descriptions and mirror carry counts only
