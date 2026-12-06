@@ -174,7 +174,10 @@ function markFades(list: HTMLElement) {
 /// (ModelRowWindow), from the rows' heights, not the row's drawn place: a row gliding up from far below
 /// scrolled the list down to its old place and it stayed there (Lucas 2026-11-25, a search for "pi").
 function useRowInView(list: React.RefObject<HTMLDivElement | null>, key: unknown) {
-  useLayoutEffect(() => list.current?.querySelector<HTMLElement>("[data-hl]")?.scrollIntoView?.({ block: "nearest" }), [list, key]);
+  useLayoutEffect(
+    () => list.current?.querySelector<HTMLElement>("[data-hl]")?.scrollIntoView?.({ block: "nearest" }),
+    [list, key],
+  );
 }
 
 type QuickSurfaceProps = React.ComponentProps<typeof QuickModelMenu>;

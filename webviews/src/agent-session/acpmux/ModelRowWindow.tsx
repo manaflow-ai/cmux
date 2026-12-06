@@ -86,6 +86,30 @@ function shownOf(items: readonly WindowItem[], offsets: readonly number[], view:
   return shown;
 }
 
+/// The drawn items' heights merged into `sizes` (none: measured afresh), and the first drawn item. `next`
+/// is undefined when nothing changed.
+function measureDrawn(list: HTMLElement, sizes: Sizes | undefined) {
+  const base = sizes ?? EMPTY;
+  let next: Map<string, number> | undefined = sizes ? undefined : new Map();
+  let first: HTMLElement | undefined;
+  const set = (key: string, height: number) => {
+    if (!next) next = new Map(base);
+    next.set(key, height);
+  };
+  for (const child of Array.from(list.children)) {
+    const element = child as HTMLElement;
+    const key = element.dataset?.flip;
+    if (key === undefined) continue;
+    if (!first) first = element;
+    const height = element.offsetHeight;
+    if (!(height > 0)) continue;
+    const typical = element.classList.contains("acpmux-cols-group") ? GROUP_TYPICAL : ROW_TYPICAL;
+    if ((next ?? base).get(key) !== height) set(key, height);
+    if (height < ((next ?? base).get(typical) ?? Number.POSITIVE_INFINITY)) set(typical, height);
+  }
+  return { next, first };
+}
+
 const sameView = (a: View, b: View) =>
   a.top === b.top && a.height === b.height && Math.abs(a.margin - b.margin) < 0.5 && a.width === b.width;
 
@@ -166,20 +190,7 @@ export function ModelRowWindow({
     }
     const width = list.clientWidth;
     // Names wrap: another width is other heights, so the drawn items are measured afresh.
-    const base = view && view.width !== width ? EMPTY : sizes;
-    let next: Map<string, number> | undefined = base === sizes ? undefined : new Map();
-    let first: HTMLElement | undefined;
-    for (const child of Array.from(list.children)) {
-      const element = child as HTMLElement;
-      const key = element.dataset?.flip;
-      if (key === undefined) continue;
-      first ??= element;
-      const height = element.offsetHeight;
-      if (!(height > 0)) continue;
-      const typical = element.classList.contains("acpmux-cols-group") ? GROUP_TYPICAL : ROW_TYPICAL;
-      if ((next ?? base).get(key) !== height) (next ??= new Map(base)).set(key, height);
-      if (height < ((next ?? base).get(typical) ?? Number.POSITIVE_INFINITY)) (next ??= new Map(base)).set(typical, height);
-    }
+    const { next, first } = measureDrawn(list, view && view.width !== width ? undefined : sizes);
     const measured = next ? offsetsOf(items, next) : offsets;
     // Where the items start in the scroller (rows above them, its padding): the first drawn item's place
     // less the empty block drawn before it.
@@ -212,7 +223,8 @@ export function ModelRowWindow({
   let reached = 0;
   for (const index of shown) {
     const start = offsets[index]!;
-    if (start > reached) parts.push(<div key={`gap:${index}`} aria-hidden="true" style={{ height: start - reached }} />);
+    if (start > reached)
+      parts.push(<div key={`gap:${index}`} aria-hidden="true" style={{ height: start - reached }} />);
     parts.push(renderItem(index));
     reached = offsets[index + 1]!;
   }
