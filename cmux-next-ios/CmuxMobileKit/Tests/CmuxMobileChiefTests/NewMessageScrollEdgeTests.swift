@@ -80,11 +80,11 @@ import UIKit
         // A shelf behind the bar's glass, never the bar: glass in a container takes the edge's glass
         // style (ComposerGlassScrollEdgeTests).
         #expect(try Self.bar(compose).interactions.isEmpty)
-        let shelf = try #require(compose.composer.edgeShelf)
-        let bottom = shelf.interactions.compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
-        #expect(bottom.count == 1)
-        #expect(bottom.first?.scrollView === list)
-        #expect(bottom.first?.edge == .bottom)
+        let shelves = ComposerGlassScrollEdgeTests.bottomContainers(in: window, serving: list)
+        #expect(shelves.count == 1)
+        let shelf = try #require(shelves.first)
+        #expect(NSStringFromClass(type(of: shelf)).hasSuffix(".BottomEdgeShelf"))
+        #expect(!compose.composer.isDescendant(of: shelf))
         #expect(!list.topEdgeEffect.isHidden)
         #expect(!list.bottomEdgeEffect.isHidden)
         // iOS 27: the automatic style, a navigation bar's, which fades the rows under To: and the

@@ -479,7 +479,11 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         }
         layoutAudioStage(resting: row, sideInset: sideInset)
         // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
-        edgeShelf?.frame = plusGlass.frame.union(fieldGlass.frame)
+        // The plus from its center and bounds (the audio stage scales it; a frame under a transform is
+        // undefined).
+        let plus = CGRect(x: plusGlass.center.x - plusGlass.bounds.width / 2, y: plusGlass.center.y - plusGlass.bounds.height / 2,
+                          width: plusGlass.bounds.width, height: plusGlass.bounds.height)
+        edgeShelf?.frame = plus.union(fieldGlass.frame)
     }
 
     /// Recording or reviewing an audio message reshapes the row the way

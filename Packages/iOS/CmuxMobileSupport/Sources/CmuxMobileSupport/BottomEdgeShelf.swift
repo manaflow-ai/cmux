@@ -29,7 +29,7 @@ public final class BottomEdgeShelf: UIView {
         edge.edge = .bottom
         edge.scrollView = scrollView
         addInteraction(edge)
-        let element = UILabel(frame: bounds)
+        let element = Element(frame: bounds)
         // A space: the label draws nothing.
         element.text = " "
         element.isAccessibilityElement = false
@@ -42,5 +42,12 @@ public final class BottomEdgeShelf: UIView {
 
     /// The scroll view whose bottom edge follows the bar.
     public var scrollView: UIScrollView? { edge.scrollView }
+
+    /// The element: a label with no size of its own, so the shelf never asks the bar for room.
+    private final class Element: UILabel {
+        override var intrinsicContentSize: CGSize {
+            CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
+        }
+    }
 }
 #endif

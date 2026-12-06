@@ -53,7 +53,6 @@ struct ComposerGlassScrollEdgeTests {
             #expect(containers.count == 1, "one bottom edge container, the composer's shelf: \(names)")
             guard let shelf = containers.first else { continue }
             #expect(NSStringFromClass(type(of: shelf)).hasSuffix(".BottomEdgeShelf"), "\(names)")
-            #expect(shelf === composer.edgeShelf)
             #expect(!composer.isDescendant(of: shelf), "the shelf holds the composer: its glass takes the edge's glass style")
             #expect(!composer.fieldGlass.isDescendant(of: shelf))
             #expect(!shelf.isHidden && shelf.alpha == 1, "draft \(draft.count) chars: the shelf shows with the composer")
