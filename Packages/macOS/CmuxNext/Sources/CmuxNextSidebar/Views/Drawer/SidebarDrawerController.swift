@@ -51,10 +51,6 @@ final class SidebarDrawerController {
         drawerView.onWindowChange = { [weak self] window in
             self?.windowChanged(window)
         }
-        container.sidebarView.drawerChrome.onToggle = { [weak self] in
-            guard let container = self?.container else { return }
-            self?.setOpen(!container.model.drawer.isOpen)
-        }
         settleMotion = TimedProgress { [weak self] t in self?.stepSettle(t) }
         syncContent()
         snap()
@@ -94,7 +90,6 @@ final class SidebarDrawerController {
         drawerView.side = container.side
         drawerView.titlebarHeight = container.sidebarView.titlebarHeight
         drawerView.show(mode: drawer.mode, content: drawer.content)
-        container.sidebarView.drawerChrome.updateBadge(count: drawer.content.totalAttentionCount, in: container.sidebarView)
     }
 
     func syncSide() {
