@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47713089707",
+  "recorded_at": "2026-12-06T23:35:00Z",
+  "reason": "cmux-tui e6f81baacc86 changes the image's cmux-tui (pinned f41fd1174ed1)",
+  "dry_run": false,
+  "cmux_tui": "e6f81baacc866c19a49216c96c4d8a083e4bd1be",
+  "fixes": [
+    {
+      "sha": "5dd4a3342721dccb7b5581a23beaeeeda402cc8d",
+      "mergedAt": "2026-12-06T21:14:09Z",
+      "subject": "acpmux: list a busy background-task folder about once per change (#75824)"
+    },
+    {
+      "sha": "23b85a57777728764e3c7b998ab64ff8f0b7a281",
+      "mergedAt": "2026-12-06T20:53:31Z",
+      "subject": "Stabilize the real Chromium popup close assertion (#75693)"
+    },
+    {
+      "sha": "cb55d55a6d2e01804d1b4d4078efdbd601bb321b",
+      "mergedAt": "2026-12-06T12:48:11-08:00",
+      "subject": "Chief chat: a page of a long chat loads in 1 ms, not 1 s (thread stats through their index) (#74909)"
+    },
+    {
+      "sha": "779d0a26de218fa6610a0452cb315a2aa569b0e9",
+      "mergedAt": "2026-12-06T12:35:37-08:00",
+      "subject": "daemon: the phone's Trust Folder lands in the acpmux its start reads (app tab trust) (#75994)"
+    },
+    {
+      "sha": "a61f850e046482a7b5b6cf6a29891e3b4cf964cf",
+      "mergedAt": "2026-12-06T12:33:13-08:00",
+      "subject": "Settings: give back an \"off\" T45's new phone defaults hid, once (#75973)"
+    },
+    {
+      "sha": "f5ccb37f01d7c121bb02bc85bb5ee2f2b41ad3d5",
+      "mergedAt": "2026-12-06T12:16:52-08:00",
+      "subject": "Cloud repo step: clone and fill through the machine's git cache (#71993)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T23:35:00Z",
+    "snapshot_id": "sh-477a34d84c3a4a9cb794d5cbfce4d355",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47713089707): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8409f6e203b865bd30a575b30eb188b39ca55932",
+    "image": "cloud-native-auto-e6f81baa-47713089707-1",
+    "revision": "ci-47713089707-1",
+    "at": "2026-12-06T23:35:00Z"
+  },
+  "rolled_back": false
+}
