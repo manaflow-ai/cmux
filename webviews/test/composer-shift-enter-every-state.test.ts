@@ -23,22 +23,22 @@ import { COMPOSER_EDITOR, COMPOSER_MD_FIELD } from "../src/agent-session/acpmux/
 /** The prompt as plain text (blocks and breaks as `\n`), the caret's offset in it, prompts sent. */
 type Seen = { text: string; caret: number; sent: number };
 
-const LINE = "Plain Claude Code terminal, never GUI chat or acpmux (changed 5 times)";
-
-/** A formatted line, as Markdown the field takes, and a caret offset inside its formatted words. */
-const FORMATS: { name: string; markdown: string; middle: number }[] = [
-  { name: "quote", markdown: "> quoted words here", middle: 7 },
-  { name: "bold", markdown: "**bold words here**", middle: 5 },
-  { name: "italic", markdown: "*italic words here*", middle: 7 },
-  { name: "code", markdown: "`code words here`", middle: 5 },
-  { name: "bullet list", markdown: "- listed words here", middle: 7 },
-  { name: "numbered list", markdown: "1. numbered words here", middle: 9 },
-  { name: "heading", markdown: "## heading words here", middle: 8 },
-  { name: "link", markdown: "[linked words here](https://cmux.com)", middle: 7 },
-  { name: "mixed", markdown: "> **bold** and *italic* with `code` and [a link](https://cmux.com)", middle: 12 },
-];
-
 await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () => {
+  const LINE = "Plain Claude Code terminal, never GUI chat or acpmux (changed 5 times)";
+
+  /** A formatted line, as Markdown the field takes, and a caret offset inside its formatted words. */
+  const FORMATS: { name: string; markdown: string; middle: number }[] = [
+    { name: "quote", markdown: "> quoted words here", middle: 7 },
+    { name: "bold", markdown: "**bold words here**", middle: 5 },
+    { name: "italic", markdown: "*italic words here*", middle: 7 },
+    { name: "code", markdown: "`code words here`", middle: 5 },
+    { name: "bullet list", markdown: "- listed words here", middle: 7 },
+    { name: "numbered list", markdown: "1. numbered words here", middle: 9 },
+    { name: "heading", markdown: "## heading words here", middle: 8 },
+    { name: "link", markdown: "[linked words here](https://cmux.com)", middle: 7 },
+    { name: "mixed", markdown: "> **bold** and *italic* with `code` and [a link](https://cmux.com)", middle: 12 },
+  ];
+
   const KEYS = ["Shift+Enter", "Alt+Enter"] as const;
   setDefaultTimeout(240_000);
   const engines: [string, BrowserType][] = [];
