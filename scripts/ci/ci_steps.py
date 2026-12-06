@@ -419,6 +419,19 @@ def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, .
             if (step.nightly or step.land_gate) and (not jobs or step.job in jobs) and routed(step, paths, pr_scope=True)]
 
 
+def controller_land_gates(table: Table, paths: list[str] | None) -> list[str]:
+    """The `land_gate` steps of the linux job a diff of PATHS routes (every input kept) that need no tool download and
+    hold no remote machine: the ones the controller's `land-gates` required check runs at a landing head
+    (feat-parity-check.sh land-gates). A `tier = "push"` step (bun, node or rust) and a `remote` one (the build
+    fleet's compile) stay with pr-pipeline.yml's labeled linux job.
+
+    Why: cmux#73232 and #75070 changed cmux-next.yml without tests/test_cmux_next_checks_workflow.py and merged from
+    the cheap tier with no ready-to-land label, so next-checks-structure never ran on either; 17 reds sat on the base
+    until #75260 (e9df6294), each blamed on later pull requests."""
+    return [name for name in nightly_gate_steps(table, paths, ("linux",))
+            if table.steps[name].land_gate and table.steps[name].tier != "push" and not table.steps[name].remote]
+
+
 def route(table: Table, paths: list[str] | None, label: str | None = None,
           pr_scope: bool = False, tier: str = "full") -> dict[str, list[str]]:
     """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"` but not a `land_gate` one; "full"

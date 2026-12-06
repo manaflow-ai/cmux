@@ -43,6 +43,11 @@
 #                        guards whose inputs BASE..HEAD touches (fast_gate_static_checks.py).
 #   compile-rust BASE    cmux-next-fast-gates.yml `compile (changed cmux-tui crates)`: changed-crate
 #                        clippy with --lints-on-changed-lines against BASE.
+#   land-gates BASE      the step table's land_gate steps BASE..HEAD routes (ci_steps.controller_land_gates:
+#                        linux, no tool download, no remote wait), run by `ci/run run --job linux --only`
+#                        on HEAD merged into BASE, as pr-pipeline.yml's linux job runs them on a landing
+#                        head. Nothing routed: green at once. A merge conflict with BASE is red (GitHub
+#                        would refuse the merge too); a setup fault is exit 3 (no verdict).
 #   notices              cmux-next-guards.yml rust-notices-tree's "Generate the Rust notices from
 #                        this tree (as the nightly does)": generate-third-party-notices.sh
 #                        --tui-source tree --write-cargo-trees with CMUX_NOTICES_ALLOW_CARGO=1 (cargo
@@ -56,7 +61,7 @@
 # step: outside one (CMUX_CI_STEP_KEY) the script refuses.
 set -euo pipefail
 usage() {
-  echo "usage: feat-parity-check.sh rust-workspace ROOT | swift-portable PKG | clippy-changed BASE | head-check BASE | react-doctor BASE | static-checks BASE | compile-rust BASE | sdk-rust | sdk-msrv | cef-shim-cpp | web | notices" >&2
+  echo "usage: feat-parity-check.sh rust-workspace ROOT | swift-portable PKG | clippy-changed BASE | head-check BASE | react-doctor BASE | static-checks BASE | compile-rust BASE | land-gates BASE | sdk-rust | sdk-msrv | cef-shim-cpp | web | notices" >&2
   exit 2
 }
 if [[ -z "${CMUX_CI_STEP_KEY:-}" ]]; then
@@ -69,14 +74,14 @@ fi
 mode="${1:-}"
 workspace="${2:-}"
 case "$mode" in
-  rust-workspace | swift-portable | clippy-changed | head-check | react-doctor | static-checks | compile-rust)
+  rust-workspace | swift-portable | clippy-changed | head-check | react-doctor | static-checks | compile-rust | land-gates)
     [[ $# -eq 2 && "$workspace" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && "/$workspace/" != *"/../"* && "/$workspace/" != *"/./"* ]] || usage
     ;;
   sdk-rust | sdk-msrv | cef-shim-cpp | web | notices) [[ $# -eq 1 ]] || usage ;;
   *) usage ;;
 esac
 case "$mode" in
-  clippy-changed | head-check | react-doctor | static-checks | compile-rust) [[ "$workspace" =~ ^[0-9a-f]{40}$ ]] || usage ;;
+  clippy-changed | head-check | react-doctor | static-checks | compile-rust | land-gates) [[ "$workspace" =~ ^[0-9a-f]{40}$ ]] || usage ;;
   *) ;;
 esac
 umask 022
@@ -495,6 +500,46 @@ if [[ "$mode" == static-checks ]]; then
   base="$(required_base "$workspace")" || exit 3
   echo "base: $base"
   step "static checks (changed inputs)" python3 -I scripts/ci/fast_gate_static_checks.py --repo "$root" --base "$base" --head HEAD
+  finish
+fi
+if [[ "$mode" == land-gates ]]; then
+  # The controller's land gates check (HQ build-fleet required_checks.go). cmux#73232 and #75070 changed
+  # cmux-next.yml without tests/test_cmux_next_checks_workflow.py and merged from the cheap tier: no ready-to-land
+  # label, so pr-pipeline.yml's linux job, the only place next-checks-structure (land_gate) ran, never started, and 17
+  # reds sat on feat-cmux-next until #75260. This runs the routed land_gate steps at every landing head instead.
+  tip="$workspace"
+  base="$(required_base "$workspace")" || exit 3
+  echo "base: $base (merge base of $tip)"
+  head="$(git -C "$root" rev-parse HEAD)"
+  lg_dir="$(mktemp -d)"
+  git -C "$root" diff --no-renames --name-only "$base" HEAD > "$lg_dir/changed" || exit 3
+  echo "changed files: $(wc -l < "$lg_dir/changed" | tr -d ' ')"
+  # The merge the land makes: BASE's tip with HEAD merged in. Its step table routes (a head cut before a step was
+  # added is still judged by it), and new_red_only.sh's HEAD^1 there is the base it compares with.
+  tree="$lg_dir/merge"
+  git -C "$root" worktree add --quiet --detach "$tree" "$tip" || exit 3
+  lg_cleanup() { git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -rf "$lg_dir"; }
+  trap lg_cleanup EXIT
+  if ! git -C "$tree" -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head"; then
+    echo "error: $head does not merge cleanly into $tip; update the branch" >&2
+    step_rows+=("merge into ${tip:0:12}"$'\t'"FAIL (conflict)"$'\t'"0")
+    first_rc=1
+    finish
+  fi
+  steps="$(cd "$tree" && python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import ci_steps as c; print(" ".join(c.controller_land_gates(c.load(c.TABLE), open(sys.argv[1]).read().split())))' "$lg_dir/changed")" || exit 3
+  echo "routed land_gate steps: ${steps:-none}"
+  if [[ -z "$steps" ]]; then
+    step_rows+=("land gates"$'\t'"pass (none routed)"$'\t'"0")
+    finish
+  fi
+  lg_run() {
+    local rc=0
+    (cd "$tree" && python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps") || rc=$?
+    # ci/run exits 1 for a blocking step's red; any other code is the runner's own fault, not a verdict.
+    [[ "$rc" -eq 0 || "$rc" -eq 1 ]] || rc=3
+    return "$rc"
+  }
+  step "land gates ($steps)" lg_run
   finish
 fi
 if [[ "$mode" == compile-rust ]]; then
