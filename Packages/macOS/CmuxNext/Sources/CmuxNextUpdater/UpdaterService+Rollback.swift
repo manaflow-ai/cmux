@@ -136,10 +136,10 @@ extension UpdaterService {
     /// The staging keep's first step, the one a quit waits for: the running bundle cloned as `build`
     /// with its record, and no signature read (``KeptVersionStore/Check/later``). Blocking.
     nonisolated static func cloneForRollback(store: KeptVersionStore, bundle: URL, build: String, limit: Int,
-                                             record: KeptRecord, log: UpdateLogBuffer) -> Bool {
+                                             record: KeptRecord, log: UpdateLogBuffer, when: String = "when the update staged") -> Bool {
         do {
             try store.keep(bundle: bundle, build: build, limit: limit, record: record, check: .later)
-            log.append("kept \(build) for rollback when the update staged")
+            log.append("kept \(build) for rollback \(when)")
             return true
         } catch {
             log.append("could not keep \(build) for rollback: \(error)")
@@ -154,21 +154,20 @@ extension UpdaterService {
         if !sealed.isEmpty { log.append("sealed \(sealed.joined(separator: ", ")) for rollback") }
     }
 
+    /// acpmux's `machine update-caller` records who swaps it (update_caller.rs); one spawn, not waited on.
+    nonisolated static func stampCaller(cli: URL, from: String, to: String) { _ = try? Process.run(cli, arguments: ["acp", "machine", "update-caller", "--tool", "app updater", "--from", from, "--to", to]) }
+
     /// Sparkle is about to replace the running bundle. The bundle was kept
     /// when the update staged; only a keep that never ran or failed runs
     /// here (a quit that installs an update staged before this launch).
     public func updaterWillInstallUpdate(build: String) {
         installingBuild = build
         stopPrewarmForInstall()
+        Self.stampCaller(cli: NightlyInstallCheck(self).cli, from: identity.build, to: build)
         guard keptRunningBuild == nil else { return }
-        do {
-            // The install is waiting: the full check of the copy runs at the next launch (sealPending).
-            try keptVersions.keep(bundle: Bundle.main.bundleURL, build: identity.build, limit: preferences.keepPreviousVersions,
-                                  record: runningRecord(), check: .later)
-            log.append("kept \(identity.build) for rollback before installing \(build)")
-        } catch {
-            log.append("could not keep \(identity.build) for rollback: \(error)")
-        }
+        // The install is waiting: the full check of the copy runs at the next launch (sealPending).
+        _ = Self.cloneForRollback(store: keptVersions, bundle: Bundle.main.bundleURL, build: identity.build, limit: preferences.keepPreviousVersions,
+                                  record: runningRecord(), log: log, when: "before installing \(build)")
     }
 
     /// Reads what a rollback to `build` (nil: the previous build) compares, off the main actor.

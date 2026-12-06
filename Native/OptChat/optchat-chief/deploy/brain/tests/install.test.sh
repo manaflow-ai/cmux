@@ -33,6 +33,8 @@ fail() { echo "FAIL: $*"; exit 1; }
 PATH="$tmp/bin:/usr/bin:/bin:/usr/sbin" "$here/install.sh" --optchat-chief "$tmp/bin/optchat-chief" --cmux-tui "$tmp/bin/cmux-tui" \
   --cmux "$tmp/bin/cmux" --acpmux "$tmp/bin/acpmux" --harness codex --no-start > "$tmp/out.log" 2>&1 || { cat "$tmp/out.log"; exit 1; }
 [[ "$(env_of host MUX_HARNESS)" == "codex" ]] || fail "--harness codex is not the host's MUX_HARNESS (got '$(env_of host MUX_HARNESS)')"
+# This second install replaced a running acpmux: it left the caller record the daemon's swap names (acpmux update_caller.rs).
+grep -qF '"tool":"chief install.sh"' "$brain/acpmux/update.caller" 2>/dev/null || fail "a reinstall that replaced acpmux left no update.caller"
 [[ -z "$(env_of acpmux ANTHROPIC_BASE_URL)" ]] || fail "acpmux agent has a Claude route without --claude-base-url"
 PATH="$tmp/bin:/usr/bin:/bin:/usr/sbin" "$here/install.sh" --optchat-chief "$tmp/bin/optchat-chief" --cmux-tui "$tmp/bin/cmux-tui" \
   --cmux "$tmp/bin/cmux" --acpmux "$tmp/bin/acpmux" --claude-base-url http://router.test:31415 --no-start > "$tmp/out.log" 2>&1 || { cat "$tmp/out.log"; exit 1; }
