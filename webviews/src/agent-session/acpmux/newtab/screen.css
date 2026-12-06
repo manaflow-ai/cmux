@@ -1590,6 +1590,10 @@ html:root :is(.nt-composer > .nt-composer-surface, .nt-popover.nt-composer-surfa
   --glass-rim: 0;
   --glass-rim-shadow: 0 0 transparent;
   --glass-elevation: var(--cmux-composer-shadow, var(--glass-material-depth-composer, var(--elevation-1)));
+  /* The family's one edge is the composer's, on the card and its suggestions alike, whichever sheet loads
+     last (`.ui-popup` sets the popups' edge at the same weight as the bare `.nt-composer-surface` above): the
+     App's glass reads it too (glass.css THE ONE EDGE, RESOLVED; issue 74715). */
+  --glass-edge: var(--acpmux-composer-edge);
 }
 /* Borderless, except under Increase Contrast, which keeps the composer's edge. */
 @media not (prefers-contrast: more) {
