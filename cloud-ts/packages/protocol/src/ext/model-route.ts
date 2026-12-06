@@ -93,7 +93,12 @@ export type IncludedModels =
       state: "off" | "none" | "included";
       plan: string | null;
       plan_label: string | null;
-      models: { id: string; name: string }[];
+      /**
+       * `zdr`: a zero data retention route serves the model here; absent on a router that does not say (then only
+       * `default_model` is known to be). `via`: the one provider that serves it, as people read it, when it is not
+       * the model's own maker.
+       */
+      models: { id: string; name: string; zdr?: boolean; via?: string }[];
       monthly_usd: number;
       daily_usd: number;
       used_usd: number;
@@ -162,9 +167,10 @@ export type InferenceStatus =
       /**
        * What a picker lists for a Cloud chat, in this order, above the person's own logins: each entry is ready to
        * use with nothing set up. `name` and `provider` are what people read (never the agent that runs it);
-       * `preselect` is `no_login`: the default only for a person with no model login of their own.
+       * `preselect` is `no_login` on the first entry: the default only for a person with no model login of their own.
+       * An entry's `tier` is its own: `retained` is a model only shared-data mode serves (the person agrees first).
        */
-      offer: { id: string; agent: string; model: string; name: string; provider: string; tier: "zdr" | "retained"; rank: number; preselect: "no_login" }[];
+      offer: { id: string; agent: string; model: string; name: string; provider: string; tier: "zdr" | "retained"; rank: number; preselect?: "no_login" }[];
       included: Exclude<IncludedModels, { state: "unavailable" }>;
       retention: InferenceRetention | null;
     };

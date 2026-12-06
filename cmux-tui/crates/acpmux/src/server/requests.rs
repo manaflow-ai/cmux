@@ -1549,8 +1549,11 @@ async fn fork_session(
     // owner's own daemon's is this machine's (`remote_guard::owner_control`).
     let remote_switch = conn.origin.web_class()
         && !super::remote_guard::owner_control(conn.origin, conn.auth, &params);
-    let retarget = super::fork_through::retarget(&params)?
-        .map(|r| crate::hub::Retarget { remote: remote_switch, ..r });
+    let retarget = super::fork_through::retarget(&params)?.map(|r| crate::hub::Retarget {
+        remote: remote_switch,
+        person: conn.is_person() && !conn.origin.web_class(),
+        ..r
+    });
     let switched = retarget.is_some();
     // A subagent's own conversation, a model, a mode (`hub/fork_subagent.rs`). The mode
     // pick is the person's own on this Mac: one that does not ask widens a narrow policy
@@ -2291,7 +2294,6 @@ async fn dispatch_method(
                     && (conn.is_person()
                         || (conn.origin == super::Origin::Peer && person_admitted(conn, &params))),
                 unproven_owner,
-                coach: None,
                 agent,
                 class,
                 after_turn: None,
@@ -2358,11 +2360,6 @@ async fn dispatch_method(
                 Some(host) => format!("{}@{host}", conn.label()),
                 None => conn.label(),
             };
-            // A correction from the person, proven by the connection, never by a label: a send
-            // from the owner's terminal (`owner_terminal`) proves nobody (`prompt_coach.rs`).
-            if !agent_message && person_admitted(conn, &params) {
-                opts.coach = Some(sent_text.clone());
-            }
             // The person's answer to the suggestion the chat showed, if any (`suggestion_gate.rs`).
             if !agent_message && person_asks(conn) {
                 crate::suggestion_gate::note_prompt(

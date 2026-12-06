@@ -29,7 +29,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::Exec(rest) => {
-            // acpmux's own completions (chat titles, the prompt coach): a made-up title.
+            // acpmux's own completions (chat titles, task names): a made-up title.
             let exec = Exec::parse(&rest);
             let prompt = exec.prompt.unwrap_or_else(|| {
                 let mut text = String::new();

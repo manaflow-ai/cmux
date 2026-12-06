@@ -8,9 +8,10 @@ import { JSDOM } from "jsdom";
 import type { AcpmuxRow } from "../model";
 import { LINE_DWELL_MS, Thinking } from "./Thinking";
 import { WorkingFor } from "./WorkingFor";
+import { translate } from "../i18n";
 import { StatusVerbContext } from "../statusVerbs";
 import { WaitingOnContext } from "./waitingOn";
-import { LiveLinkProgressContext, LiveReconnectingContext } from "./reconnectingLine";
+import { LiveLinkProgressContext, LiveReconnectingContext, liveLinkRetryWords } from "./reconnectingLine";
 import { setChatDisplay } from "../chatDisplay";
 import { WRITING_MS } from "./thinkingModel";
 import { settleReact } from "../../../../test/support/domTeardown";
@@ -465,7 +466,12 @@ test("a link on its way counts its time and an ended one counts down to the app'
     root!.render(
       <LiveReconnectingContext.Provider value="Can't reach cloud-chats-11">
         <LiveLinkProgressContext.Provider
-          value={{ failed: true, retryAt: Date.now() + 25_400, detail: "The machine's connection isn't ready yet" }}
+          value={{
+            failed: true,
+            retryAt: Date.now() + 25_400,
+            retryWords: (left) => liveLinkRetryWords(left, translate),
+            detail: "The machine's connection isn't ready yet",
+          }}
         >
           <Thinking since={T0} now={() => T0} heardAt={T0} heardKey="h:1" turnTotal />
         </LiveLinkProgressContext.Provider>

@@ -44,6 +44,39 @@ const providerOf = (model: string) => {
   return Object.hasOwn(PROVIDER_NAMES, vendor) ? PROVIDER_NAMES[vendor]! : vendor;
 };
 
+/**
+ * What a Cloud picker lists as included with the plan (InferenceStatus `offer`): `first` (the model a chat with no
+ * model login starts on, `firstKept`: only shared-data mode serves it) leads, then the read's other models in its
+ * order that a named provider serves (`via`; a router that names none lists the default alone). All run on the
+ * machine's Claude Code agent. `provider` is who serves the model (`via`), else its maker.
+ */
+export function includedOffers(
+  included: Exclude<IncludedModels, { state: "unavailable" }>,
+  retention: InferenceRetention | null,
+  first: string,
+  firstKept: boolean,
+): Exclude<InferenceStatus, { state: "unavailable" }>["offer"] {
+  const shared = new Set(retention?.available ? retention.models.map((m) => m.id) : []);
+  const listed = new Map(included.models.map((m) => [m.id, m]));
+  const rows: { model: string; tier: "zdr" | "retained" }[] = [{ model: first, tier: firstKept ? "retained" : "zdr" }];
+  for (const m of included.models) {
+    // Only what one named provider serves (`via`: Particle's models) is listed beside the default.
+    if (m.id === first || !m.via) continue;
+    if (m.zdr === true) rows.push({ model: m.id, tier: "zdr" });
+    else if (shared.has(m.id)) rows.push({ model: m.id, tier: "retained" });
+  }
+  return rows.map(({ model, tier }, rank) => ({
+    id: `included:${model}`,
+    agent: "claude",
+    model,
+    name: listed.get(model)?.name ?? model,
+    provider: listed.get(model)?.via ?? providerOf(model),
+    tier,
+    rank,
+    ...(rank === 0 ? { preselect: "no_login" as const } : {}),
+  }));
+}
+
 /** The cmux model router's `GET /v1/inference/credits`. */
 type RouterCredits = { enabled: boolean; can_grant: boolean; can_buy?: boolean; balance?: CreditBalance };
 import { MODEL_DIRECT_ENV, MODEL_ROUTE_THREAD_ENV } from "@cloud-ts/protocol/ext/model-route";
@@ -1117,11 +1150,10 @@ export function modelRoute(): ModelRouteFeature {
             state: included.state,
             tier: retention?.active ? "retained" : "zdr",
             default: { agent: "claude", model, tier: kept ? "retained" : "zdr", consent_needed: kept && !retention?.active },
-            // One entry today: the included model, first among what is ready, named as people read it.
-            offer:
-              included.state === "included"
-                ? [{ id: `included:${model}`, agent: "claude", model, name: included.models.find((m) => m.id === model)?.name ?? model, provider: providerOf(model), tier: kept ? ("retained" as const) : ("zdr" as const), rank: 0, preselect: "no_login" as const }]
-                : [],
+            // The default model first, then every other model the plan includes, each with its own tier: zero data
+            // retention only where the router says a zero data retention route serves it; a model only shared-data
+            // mode serves is offered as that (the person agrees first); one neither serves is not offered.
+            offer: included.state === "included" ? includedOffers(included, retention, model, kept) : [],
             included,
             retention,
           } satisfies InferenceStatus);
