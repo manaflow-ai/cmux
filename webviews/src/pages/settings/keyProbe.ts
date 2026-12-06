@@ -30,8 +30,20 @@ export function installKeyProbe(doc: Document = document): void {
     sentAt = performance.now();
     channel.port2.postMessage(0);
   };
+  let pings = 0;
+  const marks: unknown[][] = [];
+  const mark = (name: string, ...rest: unknown[]) => {
+    if (pending && marks.length < 40) marks.push([name, Math.round((performance.now() - pending.t0) * 100) / 100, ...rest]);
+  };
+  (globalThis as { __kpMark?: (name: string) => void }).__kpMark = mark;
+  for (const type of ["keypress", "beforeinput", "input", "keyup"])
+    doc.addEventListener(type, (event) => event.isTrusted && mark("ev:" + type), true);
   channel.port1.onmessage = () => {
     const delay = performance.now() - sentAt;
+    if (pending && pings < 8) {
+      pings += 1;
+      mark("ping", Math.round(delay * 100) / 100);
+    }
     if (pending && delay > threshold) {
       pending.busy += delay;
       pending.block = Math.max(pending.block, delay);
@@ -52,6 +64,7 @@ export function installKeyProbe(doc: Document = document): void {
       samples.push({
         busy_ms: Math.round(p.busy * 100) / 100,
         block_ms: Math.round(p.block * 100) / 100,
+        phases: marks.splice(0),
         results_ms: Math.round(((p.frameEnds.find((end) => end > p.lastMutation) ?? p.lastMutation) - p.t0) * 100) / 100,
         layout: layoutNow(),
       });
@@ -62,8 +75,12 @@ export function installKeyProbe(doc: Document = document): void {
     requestAnimationFrame(frame);
   };
   const start = (event: Event) => {
-    if (pending) return;
+    if (pending || !event.isTrusted) return;
+    pings = 0;
+    marks.length = 0;
     pending = { t0: event.timeStamp, lastMutation: 0, busy: 0, block: 0, frameEnds: [] };
+    mark("key");
+    requestAnimationFrame(() => mark("raf"));
     quiet = 0;
     send();
     requestAnimationFrame(frame);

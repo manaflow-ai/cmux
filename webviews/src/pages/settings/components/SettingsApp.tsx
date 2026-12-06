@@ -1,5 +1,15 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  lazy,
+  Suspense,
+  useLayoutEffect,
+} from "react";
 import { useStableCallback } from "../../../agent-session/acpmux/stableCallback";
 import { useSettingsRouter, useSettingsState, useStore, useRowState } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
@@ -34,6 +44,9 @@ const DoctorNoticeSlot = lazy(() =>
  * and spotlighting the picked setting directly in place.
  */
 export function SettingsApp() {
+  (globalThis as { __kpMark?: (name: string) => void }).__kpMark?.("render");
+  useLayoutEffect(() => (globalThis as { __kpMark?: (name: string) => void }).__kpMark?.("commit"));
+  useEffect(() => (globalThis as { __kpMark?: (name: string) => void }).__kpMark?.("passive"));
   const router = useSettingsRouter();
   const store = useStore();
   const state = useSettingsState();
@@ -120,6 +133,7 @@ export function SettingsApp() {
     [searching, shownQuery, state],
   );
 
+  (globalThis as { __kpMark?: (name: string) => void }).__kpMark?.("model");
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [trackedQuery, setTrackedQuery] = useState(shownQuery);

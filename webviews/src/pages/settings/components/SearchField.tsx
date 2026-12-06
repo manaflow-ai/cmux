@@ -56,9 +56,13 @@ export function SearchField({
           placeholder={t("settingsPage.search")}
           aria-label={t("settingsPage.search")}
           spellCheck={false}
-          onChange={(event) => onQuery(event.currentTarget.value)}
+          onChange={(event) => {
+            (globalThis as { __kpMark?: (name: string) => void }).__kpMark?.("change");
+            onQuery(event.currentTarget.value);
+          }}
           onBlur={onRest}
           onKeyDown={(event) => {
+            (globalThis as { __kpMark?: (name: string) => void }).__kpMark?.("keydown");
             if (
               (event.key === "ArrowDown" || event.key === "ArrowUp") &&
               !event.metaKey &&
