@@ -39,8 +39,8 @@ PY
     # macOS icon grid: the 824 pt body is centered in the 1024 pt canvas.
     body=$(( (pixels * 824 + 512) / 1024 ))
     "$ICTOOL" "$icon" --export-image --output-file "$work/body.png" --platform macOS \
-      --rendition "$rendition" --width "$body" --height "$body" --scale 1 >/dev/null
-    sips -p "$pixels" "$pixels" "$work/body.png" --out "$set_dir/$file" >/dev/null
+      --rendition "$rendition" --width "$body" --height "$body" --scale 1 </dev/null >/dev/null
+    sips -p "$pixels" "$pixels" "$work/body.png" --out "$set_dir/$file" </dev/null >/dev/null
   done < "$work/$name.list"
   echo "rendered $set_dir"
 done
