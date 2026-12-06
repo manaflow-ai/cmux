@@ -150,17 +150,38 @@ pub(super) async fn capture(
     inbound: &mpsc::Receiver<String>,
 ) -> bool {
     if !movable.begin() {
+        eprintln!("DIAG capture not begun (reader gave it up)");
         return false;
     }
     let until = tokio::time::Instant::now() + IDLE_WITHIN;
     while !(inbound.is_empty() && super::prompt_carry::settled(conn, movable)) {
         if tokio::time::Instant::now() >= until {
+            let (running, _) = conn.in_flight.states();
+            eprintln!(
+                "DIAG capture refused: not settled; inbound={} running={running:?} takes_prompts={}",
+                inbound.len(),
+                crate::daemon::listener_handover::takes_prompts()
+            );
             movable.refuse();
             return false;
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     if frame(conn, movable).is_none() {
+        eprintln!(
+            "DIAG capture refused: frame; hello={} tainted={} person={} trigger={} follows={} created={} watch_all={} page_hidden={} list_hidden={} rows_left={} prep={}",
+            movable.hello().is_some(),
+            movable.tainted(),
+            conn.is_person(),
+            conn.is_trigger(),
+            conn.follows.any(),
+            conn.created.lock().unwrap_or_else(|e| e.into_inner()).len(),
+            conn.watch_all.load(Ordering::SeqCst),
+            conn.page_hidden.load(Ordering::SeqCst),
+            conn.list_hidden_at.load(Ordering::SeqCst),
+            conn.rows_left_out.load(Ordering::SeqCst),
+            conn.preparation_cancels.lock().unwrap_or_else(|e| e.into_inner()).len(),
+        );
         movable.refuse();
         return false;
     }

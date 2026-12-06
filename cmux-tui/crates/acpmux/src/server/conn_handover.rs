@@ -176,6 +176,12 @@ impl Movable {
     pub(crate) fn settle(&self, between_lines: bool) -> bool {
         let plain = self.plain.load(Ordering::SeqCst);
         let parks = between_lines && (plain || self.asked_to_capture());
+        if !plain {
+            eprintln!(
+                "DIAG settle: between_lines={between_lines} asked_to_capture={} parks={parks}",
+                self.asked_to_capture()
+            );
+        }
         let state = match (parks, plain) {
             (false, _) => KEPT,
             (true, true) => PARKED,
@@ -299,6 +305,15 @@ pub(crate) fn park() -> Parked {
         })
         .cloned()
         .collect();
+    for m in LIVE.lock().unwrap_or_else(PoisonError::into_inner).iter().flat_map(HashMap::values) {
+        eprintln!(
+            "DIAG park: plain={} hello={} tainted={} initialized={initialized} takes_prompts={}",
+            m.plain.load(Ordering::SeqCst),
+            m.hello().is_some(),
+            m.tainted(),
+            crate::daemon::listener_handover::takes_prompts()
+        );
+    }
     for movable in &asked {
         movable.capture_ok.store(initialized, Ordering::SeqCst);
         movable.park.notify_one();

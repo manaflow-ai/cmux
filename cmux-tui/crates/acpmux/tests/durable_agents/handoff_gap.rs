@@ -431,6 +431,8 @@ async fn handoff_gap_initialized_across_take_overs_under_load() {
     // The prompt holder's answer: its turn's own, across every take-over (RFD 0082 path 3), not
     // `daemon.restarting`. `prompt_cut`: it was answered before the take-overs ended.
     let prompt_cut = prompter.is_finished();
+    // The held turn ticks for minutes: cancel it, so it ends and its prompt is answered.
+    daemon.rpc().await.send("session/cancel", json!({"sessionId": watched})).await;
     let prompt_answer =
         tokio::time::timeout(PROMPT_WITHIN, prompter).await.ok().and_then(Result::ok).flatten();
     // Turns a take-over settled with no outcome, over every chat of the run.
