@@ -330,3 +330,67 @@ async fn a_capacity_retry_restarts_the_stalled_count_and_holds_past_its_next_try
     let events = hub.events(&session.id, 0, 1_000).unwrap();
     assert_eq!(events.iter().filter(|e| e.kind == "turn_retrying").count(), 3);
 }
+
+fn busy(attempt: u64, status: u64, error: &str) -> Value {
+    claude_retry(&json!({"attempt": attempt, "max_retries": 14, "retry_delay_ms": 62594,
+        "error_status": status, "error": error}))
+}
+
+#[test]
+fn only_a_claude_retry_the_model_called_busy_is_a_busy_model() {
+    assert!(model_busy(&busy(3, 429, "rate_limit")));
+    assert!(model_busy(&busy(3, 529, "overloaded_error")));
+    assert!(!model_busy(&busy(3, 401, "authentication_failed")));
+    assert!(!model_busy(&busy(3, 502, "server_error")));
+    let codex = codex_retry(&json!({"message": "Reconnecting... 3/5",
+        "codexErrorInfo": {"serverOverloaded": {}}}));
+    assert!(!model_busy(&codex), "Codex's capacity retries have their own bound");
+}
+
+/// 2026-12-01: the SR2 pool had no Claude account left, and each turn sat "Waiting for capacity"
+/// through 14 retries a minute apart before it said why. Two retries ride out a moment's limit;
+/// the third ends the turn.
+#[tokio::test]
+async fn a_busy_model_ends_its_turn_at_the_third_retry() {
+    let (hub, session) = running_turn().await;
+    for attempt in 1..=2 {
+        hub.end_model_busy(&session, &busy(attempt, 429, "rate_limit"));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(session.steer_end.borrow().is_none(), "two retries end nothing");
+    hub.end_model_busy(&session, &busy(3, 429, "rate_limit"));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let (turn, answer) = session.steer_end.borrow().clone().expect("the third retry ends it");
+    assert_eq!(turn, "turn-1");
+    assert_eq!(answer.pointer("/_meta/acpmux/modelBusy/errorStatus"), Some(&json!(429)));
+}
+
+/// The tap logs the retry (an answered one restarts the stalled count, moving `stalled_gen`)
+/// before it asks for an early end, so the end it schedules is still this turn's. With the old
+/// order, #71183's restart called every 401 and busy end off.
+#[tokio::test]
+async fn an_answered_retry_logged_first_keeps_its_early_end() {
+    let (hub, session) = running_turn().await;
+    let retry = refused(2);
+    hub.turn_retrying(&session, retry.clone());
+    hub.end_sign_in_refused(&session, &retry);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(session.steer_end.borrow().is_some(), "the 401's end survives its own retry's log");
+}
+
+#[test]
+fn a_busy_models_end_says_why_and_is_waited_out() {
+    let ended = |status: u64, error: &str| {
+        let answer = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"modelBusy":
+            {"attempt": 3, "maxRetries": 14, "errorStatus": status, "error": error}}}});
+        Hub::model_busy_error(&answer).unwrap().message
+    };
+    let limited = ended(429, "rate_limit");
+    assert!(limited.contains("rate limit") && limited.contains("429"), "{limited}");
+    assert_eq!(crate::turn_errors::resume_cause(&limited, &limited), Some("rate_limit"));
+    assert!(crate::recovery::auth_kind(&limited).is_none(), "{limited}");
+    let full = ended(529, "overloaded_error");
+    assert!(full.contains("overloaded"), "{full}");
+    assert_eq!(crate::turn_errors::resume_cause(&full, &full), Some("capacity"));
+    assert!(Hub::model_busy_error(&json!({"stopReason": "cancelled"})).is_none());
+}
