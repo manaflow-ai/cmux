@@ -106,9 +106,12 @@ class BaseRedSkip(unittest.TestCase):
 
     def test_reusable_pipeline_declares_and_receives_the_read_token(self):
         """A reusable workflow reads only the secrets it declares and its caller passes (actionlint refuses the rest)."""
-        with open(os.path.join(WORKFLOWS, "pr-pipeline.yml"), encoding="utf-8") as fh:
-            self.assertIn("      BASE_RED_READ_TOKEN:\n        required: false", fh.read())
-        for name, callers in (("pr-router.yml", 2), ("ios-fast-verdict-dispatch.yml", 1)):
+        # cmux-next-guards.yml is pr-router.yml's callee too since #75106; its decide step reads the token.
+        for callee in ("pr-pipeline.yml", "cmux-next-guards.yml"):
+            with open(os.path.join(WORKFLOWS, callee), encoding="utf-8") as fh:
+                self.assertIn("      BASE_RED_READ_TOKEN:\n        required: false", fh.read(), callee)
+        # pr-router.yml: pr pipeline, pr web pipeline and cmux-next guards.
+        for name, callers in (("pr-router.yml", 3), ("ios-fast-verdict-dispatch.yml", 1)):
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
                 self.assertEqual(fh.read().count("BASE_RED_READ_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN }}"), callers, name)
 
