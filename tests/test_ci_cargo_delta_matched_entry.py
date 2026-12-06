@@ -20,6 +20,7 @@ Why: docs/ci/cmux-next-workflow-notes/2026-11-27-cargo-delta-matched-entry.md
 
 from __future__ import annotations
 
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -40,6 +41,20 @@ def prefix(*args: str) -> str:
     return lines[0].removeprefix("prefix=")
 
 
+STEP_SCRIPT = re.compile(r"\bscripts/ci/[A-Za-z0-9_./-]+\.sh\b")
+
+
+def step_run(step: dict) -> str:
+    """A step's `run:` with the text of each repository script it calls appended: #73893 moved cmux-next.yml's
+    inline blocks (the delta apply among them) into scripts/ci/cmux-next-steps/, so the call is one line there."""
+    run = str(step.get("run", ""))
+    for rel in STEP_SCRIPT.findall(run):
+        path = ROOT / rel
+        if path.is_file():
+            run += "\n" + path.read_text()
+    return run
+
+
 def delta_steps() -> list[tuple[str, str, list[dict]]]:
     """(workflow, job, steps) for every job with a step running cargo-target-delta.sh apply."""
     found = []
@@ -47,7 +62,7 @@ def delta_steps() -> list[tuple[str, str, list[dict]]]:
         doc = yaml.safe_load(path.read_text()) or {}
         for name, job in (doc.get("jobs") or {}).items():
             steps = (job or {}).get("steps") or []
-            if any("cargo-target-delta.sh apply" in str(s.get("run", "")) for s in steps):
+            if any("cargo-target-delta.sh apply" in step_run(s) for s in steps):
                 found.append((path.name, name, steps))
     return found
 
@@ -82,7 +97,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn("r2-cargo-ws-base", ids, "no step keys the delta to the restored entry")
                 base = steps[ids.index("r2-cargo-ws-base")]
                 self.assertLess(ids.index("r2-cargo-target"), ids.index("r2-cargo-ws-base"))
-                self.assertIn("cargo-delta-prefix.sh", base["run"])
+                self.assertIn("cargo-delta-prefix.sh", step_run(base))
                 self.assertIn("steps.r2-cargo-target.outputs.cache-matched-key", base["env"]["MATCHED"])
                 self.assertIn("steps.r2-cargo-key.outputs.target-prefix", base["env"]["TARGET_PREFIX"])
                 self.assertIn("steps.r2-cargo-key.outputs.ws-base", base["env"]["WS_BASE"])
