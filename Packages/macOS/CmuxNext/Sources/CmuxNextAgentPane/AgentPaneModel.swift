@@ -566,11 +566,8 @@ public final class AgentPaneModel {
     }
     /// The page's host is another machine's (cx-k21v): it never becomes this Mac's prewarmed spare.
     @ObservationIgnored public var neverPooled = false
-    /// Its page was closed (``AgentPaneView/close()``): it is no longer a live page (``AgentPageLiveness``).
-    @ObservationIgnored public internal(set) var pageClosed = false {
-        // A closed page's dev build cards stop their watch at once (``AgentPaneDevBuilds/drop(page:)``).
-        didSet { if pageClosed { attentionTabs?.devBuilds.drop(page: ObjectIdentifier(self)) } }
-    }
+    /// Its page was closed (``AgentPaneView/close()``): it is no longer a live page (``AgentPageLiveness``), and its dev build cards stop watching.
+    @ObservationIgnored public internal(set) var pageClosed = false { didSet { if pageClosed { attentionTabs?.devBuilds.drop(page: ObjectIdentifier(self)) } } }
     /// When this tab's page got each step of opening (``AgentPageStamps``), reported by `agent.chat.perf` as `page_stamps`.
     public var pageStamps = AgentPageStamps()
     /// What a new chat inherits from the tab it was opened from.
