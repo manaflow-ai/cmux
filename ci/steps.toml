@@ -1201,7 +1201,7 @@ bun test tests/vm-image-manifest.test.ts tests/vm-image-cmux-vm-lock.test.ts
 # The step table's rules on a landing head. tests/test_ci_step_table.py asserts the workflows' text (a job's
 # timeout, a step's run line), and two pull requests each green alone broke it once merged: #64780 against #65852's
 # matrix minutes, #65969 against its own advisory line's test (fixed forward by #66192, base red on feat-cmux-next
-# for every lane meanwhile). tooling-tests-5 runs it on a pull request's own head only; this runs it on the merged
+# for every lane meanwhile). tooling-tests-9 runs it on a pull request's own head only; this runs it on the merged
 # landing head whenever a workflow, the table or its runner changes.
 [step.ci-step-table-land]
 job = "linux"
@@ -2121,9 +2121,12 @@ exit "$status"
 
 [step.tooling-tests-2]
 job = "linux"
-timeout = 300
-title = "Tooling tests 2 (fast gates, ratchets and test registries)"
-about = "cmux-next-guards.yml tooling-tests' steps tt-fast-gates to tt-swift-cloud-http-tests, those the change reaches"
+# Alone in its shard: tt-fast-gates (test_cmux_next_fast_gates.py and its two companions) took 274 s in
+# cmux-next-guards tooling-tests (job 146079939132, 2026-12-06); beside the fifteen commands after it the step ran
+# past its 300 s on #75786 and #75787 (jobs 146107715431, 146106583938), alone in its retry too.
+timeout = 360
+title = "Tooling tests 2 (the fast gates workflow and its scripts)"
+about = "cmux-next-guards.yml tooling-tests' step tt-fast-gates, when the change reaches it"
 inputs = ["**"]
 # pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
 # no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
@@ -2150,28 +2153,13 @@ fi
 want() { [ "$sel" = all ] || [[ "$sel" == *" $1 "* ]]; }
 status=0
 if want tt-fast-gates; then python3 tests/test_cmux_next_fast_gates.py && python3 tests/test_ci_entry_logs.py && python3 tests/test_ci_palette_coverage_gate.py || status=1; fi
-if want tt-tip-swift-suite; then python3 tests/test_cmux_next_tip_swift_suite.py || status=1; fi
-if want tt-deferred-terminate; then python3 tests/test_cmux_next_deferred_terminate.py || status=1; fi
-if want tt-check-paths; then python3 tests/test_check_paths.py || status=1; fi
-if want tt-toast-targets; then python3 tests/test_check_toast_targets.py || status=1; fi
-if want tt-crash-class-fast-gate; then python3 tests/test_crash_class_fast_gate.py || status=1; fi
-if want tt-crash-gate-no-socket; then python3 tests/test_crash_gate_no_socket.py || status=1; fi
-if want tt-localization-catalog; then python3 tests/test_localization_catalog.py || status=1; fi
-if want tt-next-line; then python3 tests/test_next_line.py || status=1; fi
-if want tt-tap-test-health; then python3 tests/test_tap_test_health.py || status=1; fi
-if want tt-pr-lane-coverage; then python3 tests/test_pr_lane_coverage.py || status=1; fi
-if want tt-test-registry; then python3 scripts/ci/validate_test_execution_registry.py --pr-lanes feat-cmux-next --base-sha "$(git rev-parse HEAD^1)" || status=1; fi
-if want tt-swift-test-coverage; then python3 -I scripts/ci/swift_test_coverage.py --base "$(git rev-parse HEAD^1)" || status=1; fi
-if want tt-swift-test-coverage-tests; then python3 -I tests/test_swift_test_coverage.py || status=1; fi
-if want tt-swift-cloud-http; then python3 -I scripts/cmux-next/swift-cloud-http.py --check || status=1; fi
-if want tt-swift-cloud-http-tests; then python3 -I tests/test_swift_cloud_http.py || status=1; fi
 exit "$status"
 '''
 
-[step.tooling-tests-3]
+[step.tooling-tests-4]
 job = "linux"
 timeout = 300
-title = "Tooling tests 3 (iOS simulator, App Store and selector scripts)"
+title = "Tooling tests 4 (iOS simulator, App Store and selector scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-app-crate-licenses to tt-asc-review-package, those the change reaches"
 inputs = ["**"]
 # pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
@@ -2216,10 +2204,10 @@ if want tt-asc-review-package; then python3 -I tests/test_asc_review_package.py 
 exit "$status"
 '''
 
-[step.tooling-tests-4]
+[step.tooling-tests-5]
 job = "linux"
 timeout = 300
-title = "Tooling tests 4 (display suites, Swift package and media scripts)"
+title = "Tooling tests 5 (display suites, Swift package and media scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-display-suites to tt-media-publish-windows, those the change reaches"
 inputs = ["**"]
 # pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
@@ -2255,21 +2243,12 @@ if want tt-media-publish-windows; then python3 tests/test_cmux_next_media_publis
 exit "$status"
 '''
 
-[step.tooling-tests-5]
+[step.tooling-tests-6]
 job = "linux"
 timeout = 300
-title = "Tooling tests 5 (measure, checkup, packaging and web routing scripts)"
-about = "cmux-next-guards.yml tooling-tests' steps tt-macho-candidates to tt-ci-step-table, those the change reaches"
-# `**` routes every change (pr_scope = false, below); the named inputs name what tt-ci-step-table reads.
-inputs = [
-  "**",
-  "ci/steps.toml",
-  "ci/run",
-  ".github/workflows/*",
-  "scripts/ci/ci_steps.py",
-  "scripts/ci/web_subareas.py",
-  "tests/test_ci_step_table.py",
-]
+title = "Tooling tests 6 (Mach-O, macOS stubs, browser host and origin scripts)"
+about = "cmux-next-guards.yml tooling-tests' steps tt-macho-candidates to tt-origin-net, those the change reaches"
+inputs = ["**"]
 # pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
 # no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
 # tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
@@ -2298,24 +2277,8 @@ if want tt-macho-candidates; then python3 tests/test_list_macho_candidates.py ||
 if want tt-macos-stubs-parity; then python3 tests/test_ci_macos_stubs.py && python3 tests/test_ci_macho_parity.py || status=1; fi
 if want tt-browser-host-release; then python3 tests/test_browser_host_release_package.py || status=1; fi
 if want tt-origin-net; then bash scripts/cmux-next/tests/origin-net.test.sh || status=1; fi
-if want tt-measure-tests; then bash scripts/measure/tests/run-all.sh || status=1; fi
-if want tt-checkup-session-timing; then python3 -I scripts/checkup/tests/session-timing.test.py || status=1; fi
-if want tt-checkup-configuration; then python3 -I scripts/checkup/tests/configuration.test.py || status=1; fi
-if want tt-console-session-hop; then bash scripts/ci/tests/console-session-hop.test.sh || status=1; fi
-if want tt-media-build-app-local-tui; then bash scripts/ci/tests/media-build-app-local-tui.test.sh || status=1; fi
-if want tt-media-merge-base; then bash scripts/ci/tests/media-merge-base.test.sh || status=1; fi
-if want tt-gallery-build; then bash scripts/ci/tests/gallery-build.test.sh || status=1; fi
-if want tt-media-tree-submodules; then bash scripts/ci/tests/media-tree-submodules.test.sh || status=1; fi
-if want tt-launch-ready-cases; then python3 scripts/measure/tests/launch-ready-summary.test.py && bash scripts/measure/tests/launch-ready-cases.test.sh || status=1; fi
-if want tt-next-pkg; then bash scripts/cmux-next/tests/next-pkg.test.sh || status=1; fi
-if want tt-install-zig; then python3 tests/test_install_zig_ci_reviewed_version.py || status=1; fi
-if want tt-normalize-pbxproj; then python3 tests/test_normalize_pbxproj.py || status=1; fi
-if want tt-web-validation; then python3 tests/test_web_validation.py || status=1; fi
-if want tt-tip-test-compile; then python3 tests/test_ci_tip_test_compile.py || status=1; fi
-if want tt-ci-step-table; then python3 tests/test_ci_step_table.py || status=1; fi
 exit "$status"
 '''
-
 # Python-only checks whose pull request runs each took a Linux job of their own (agent-brands.yml's
 # drift job, terminal-hang-diagnostics.yml's release-gate job, repair-nightly-appcast-content-types.yml's
 # test job). Those workflows keep their push, dispatch and macOS runs; a pull request runs these here.

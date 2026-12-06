@@ -210,7 +210,7 @@ jobs:
           fi
       # cmux-next-guards.yml's tooling-tests-base-red job, carried over with the tooling-tests steps (Leo,
       # 2026-11-23: "we're drowning in our own workflow"): while that job is red on feat-cmux-next, a pull request
-      # does not run tooling-tests-1..5, as it does not run the job (scripts/ci/base_red_skip.py: fails open, 10% of
+      # does not run tooling-tests-1..9, as it does not run the job (scripts/ci/base_red_skip.py: fails open, 10% of
       # skips still run as the audit, label full-ci runs them, vars.CI_SKIP_WHILE_BASE_RED == '0' turns it off). The
       # steps are left out of the run rather than passed, so no skip is stored as a pass under their inputs.
       - name: Restore the base's saved tooling-tests verdict (no API call)
@@ -246,7 +246,7 @@ jobs:
         # vars.CI_PR_PIPELINE_LINUX_PR_SCOPE=0 runs the whole route on the pull request again.
         env:
           CI_PR_PIPELINE_LINUX_PR_SCOPE: ${{ github.event_name == 'pull_request' && (vars.CI_PR_PIPELINE_LINUX_PR_SCOPE || '1') || '0' }}
-          # tooling-tests-1..5 leave a step only a wide reach selects to the post-merge batch, as the job does.
+          # tooling-tests-1..9 leave a step only a wide reach selects to the post-merge batch, as the job does.
           CI_TOOLING_TESTS_PR_SCOPE: ${{ vars.CI_TOOLING_TESTS_PR_SCOPE || '1' }}
           TOOLING_TESTS_BASE_RED: ${{ steps.tooling-tests-base-red.outputs.base_red }}
           TIER: ${{ (vars.CI_PR_PIPELINE_TIER || 'pr') != 'full' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && 'pr' || 'full' }}
@@ -259,7 +259,7 @@ jobs:
           # Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period." A blocking step that went
           # red ends the launching of further steps (253 of 493 runs of this job were red 11-28 17-20Z, 3835 of 6006
           # runner-min). Off when vars.CI_PR_PIPELINE_LINUX_FAIL_FAST is set to 0. While the base is red in
-          # tooling-tests it stays on: the run below leaves tooling-tests-1..5 out, so the base's red is not in this
+          # tooling-tests it stays on: the run below leaves tooling-tests-1..9 out, so the base's red is not in this
           # run to hide a head-only red behind it; only when that route cannot be read (every step runs, the base's
           # red too) the run turns it off. It was off for every base-red run before, so each such linux job ran all
           # its routed steps to the end.
@@ -278,7 +278,7 @@ jobs:
               | python3 -I -c 'import json, re, sys
           print(" ".join(n for n in json.load(sys.stdin).get("linux", []) if not re.fullmatch(r"tooling-tests-\d+", n)))')"; then
             if [ -z "$only" ]; then
-              echo "No linux step is routed but tooling-tests-1..5, which the base's red skips."
+              echo "No linux step is routed but tooling-tests-1..9, which the base's red skips."
               exit 0
             fi
           elif [ "${TOOLING_TESTS_BASE_RED:-}" = true ]; then

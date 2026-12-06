@@ -206,7 +206,7 @@ class GuardStepsReachedTest(unittest.TestCase):
     }
 
     def test_every_pull_request_step_can_route_under_pr_scope(self) -> None:
-        # #57511's --pr-scope routes a step only on its named inputs (no `**`). tooling-tests-1..5 (cmux-next-guards.yml
+        # #57511's --pr-scope routes a step only on its named inputs (no `**`). tooling-tests-1..9 (cmux-next-guards.yml
         # tooling-tests' tests, a job a pull request skips), generated-drift and cdn-user-agent listed only `**`
         # globs, so they ran on no pull request: a change to a file their tests read merged with them skipped
         # (hosted#1651's class). Such a step sets pr_scope = false (or names its inputs) to run on the pull request.
@@ -220,7 +220,7 @@ class GuardStepsReachedTest(unittest.TestCase):
 
     # cmux-next-guards.yml jobs a feat-cmux-next pull request skips (no full-ci label), whose checks then run only
     # after merge. nightly-guards, release-notary and ci-guard-group run ci-guards.yml groups (guard_read_paths.py);
-    # tooling-tests is tooling-tests-1..5; security-holes is the security-holes step.
+    # tooling-tests is tooling-tests-1..9; security-holes is the security-holes step.
     PR_SKIPPED_GUARD_JOBS = ("static-checks", "own-change-checks", "pinned-asset-store", "rust-notices-tree")
     # A script such a job runs that no step-table step runs, with why that is fine.
     GUARD_SCRIPT_NOT_ON_A_PULL_REQUEST = {
@@ -2228,10 +2228,10 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(started(None, draft=True)[0], [])
         self.assertEqual(started(None)[0], ["pr-pipeline.yml"])
         # Under --pr-scope a whole-tree `**` routes nothing, so tt-ci-step-table runs on a pull request only through
-        # tooling-tests-5's named inputs: a change to the table or a workflow routes it.
+        # tooling-tests-9's named inputs: a change to the table or a workflow routes it.
         for path in ("ci/steps.toml", ".github/workflows/pr-router.yml"):
             with self.subTest(path=path):
-                self.assertIn("tooling-tests-5", ci_steps.route(ci_steps.load(ci_steps.TABLE), [path], pr_scope=True)["linux"])
+                self.assertIn("tooling-tests-9", ci_steps.route(ci_steps.load(ci_steps.TABLE), [path], pr_scope=True)["linux"])
         # A ready head into feat-cmux-next is cheap until ready-to-land or full-ci is added; either runs it on that head.
         # ready-to-land stays on for later heads; full-ci is one-shot (CI_FULL_CI_ONE_SHOT=0 makes it sticky).
         repo = {"full_name": "manaflow-ai/cmux"}
@@ -2625,7 +2625,7 @@ class PipelineTest(unittest.TestCase):
         self.assertIn('exit "$status"', holes.run)
         guards = wf["jobs"]
         # tooling-tests: on a feat-cmux-next pull request (not the fallback's call) the job keeps only the tt- steps the
-        # linux job cannot run; tooling-tests-1..5 carry every other tt- step's command, each behind the job's selection.
+        # linux job cannot run; tooling-tests-1..9 carry every other tt- step's command, each behind the job's selection.
         route = next(s for s in guards["tooling-tests"]["steps"] if s.get("id") == "setup-tooling-route")
         staying = ("tt-remote-p10k", "tt-cli-path-folder-access", "tt-webviews-tests-per-file", "tt-web-lint-prepush", "tt-tailnet")
         self.assertIn('[ "${GITHUB_BASE_REF:-}" = feat-cmux-next ] && [ "$GITHUB_WORKFLOW" != "docs-only fallback" ]',

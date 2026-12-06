@@ -1,0 +1,49 @@
+# One of cmux-next-guards.yml tooling-tests' shards on a feat-cmux-next pull request (ci/steps.toml holds tooling-tests-1, 2 and 4 to 6;
+# 3 and 7 to 9 were parts of tooling-tests-2 and -5 until they outgrew their 300 s, 2026-12-06).
+[step.tooling-tests-3]
+job = "linux"
+timeout = 300
+title = "Tooling tests 3 (ratchets and test registries)"
+about = "cmux-next-guards.yml tooling-tests' steps tt-tip-swift-suite to tt-swift-cloud-http-tests, those the change reaches"
+inputs = ["**"]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
+run = '''
+# Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
+sel=all
+if [ -n "${CI_PATHS_FILE:-}" ]; then
+  out="$(mktemp)"
+  added=()
+  git diff --no-renames --name-only --diff-filter=AD HEAD^1 HEAD > "$out.ad" 2>/dev/null && added=(--added-deleted "$out.ad")
+  # --pr-scope, as the job passes it: a step only a wide reach selects is left to the post-merge batch
+  # (cmux-next-tooling-tests-batch.yml). `vars.CI_TOOLING_TESTS_PR_SCOPE` set to `0` runs the whole selection here again.
+  scope=(--pr-scope)
+  [ "${CI_TOOLING_TESTS_PR_SCOPE:-1}" = 0 ] && scope=()
+  if python3 scripts/ci/tooling_steps.py route --workflow .github/workflows/cmux-next-guards.yml --job tooling-tests \
+      --changed-files "$CI_PATHS_FILE" ${added[@]+"${added[@]}"} --event pull_request ${scope[@]+"${scope[@]}"} \
+      --github-output "$out" >/dev/null \
+      && grep -qx 'tooling_all=false' "$out"; then
+    sel="$(sed -n 's/^tooling_steps=//p' "$out")"
+  fi
+fi
+want() { [ "$sel" = all ] || [[ "$sel" == *" $1 "* ]]; }
+status=0
+if want tt-tip-swift-suite; then python3 tests/test_cmux_next_tip_swift_suite.py || status=1; fi
+if want tt-deferred-terminate; then python3 tests/test_cmux_next_deferred_terminate.py || status=1; fi
+if want tt-check-paths; then python3 tests/test_check_paths.py || status=1; fi
+if want tt-toast-targets; then python3 tests/test_check_toast_targets.py || status=1; fi
+if want tt-crash-class-fast-gate; then python3 tests/test_crash_class_fast_gate.py || status=1; fi
+if want tt-crash-gate-no-socket; then python3 tests/test_crash_gate_no_socket.py || status=1; fi
+if want tt-localization-catalog; then python3 tests/test_localization_catalog.py || status=1; fi
+if want tt-next-line; then python3 tests/test_next_line.py || status=1; fi
+if want tt-tap-test-health; then python3 tests/test_tap_test_health.py || status=1; fi
+if want tt-pr-lane-coverage; then python3 tests/test_pr_lane_coverage.py || status=1; fi
+if want tt-test-registry; then python3 scripts/ci/validate_test_execution_registry.py --pr-lanes feat-cmux-next --base-sha "$(git rev-parse HEAD^1)" || status=1; fi
+if want tt-swift-test-coverage; then python3 -I scripts/ci/swift_test_coverage.py --base "$(git rev-parse HEAD^1)" || status=1; fi
+if want tt-swift-test-coverage-tests; then python3 -I tests/test_swift_test_coverage.py || status=1; fi
+if want tt-swift-cloud-http; then python3 -I scripts/cmux-next/swift-cloud-http.py --check || status=1; fi
+if want tt-swift-cloud-http-tests; then python3 -I tests/test_swift_cloud_http.py || status=1; fi
+exit "$status"
+'''
