@@ -189,6 +189,7 @@
     "newTab.setTemplate": "newTab.setTemplate",
     "newTab.toolbarMenu": "newTab.toolbarMenu",
     "newTab.touched": "newTab.touched",
+    "newTab.viewShown": "newTab.viewShown",
     "newTab.warm": "newTab.warm",
     "nowPlaying.command": "nowPlaying.command",
     "pane.action": "pane.action",

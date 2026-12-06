@@ -196,7 +196,10 @@ public final class TerminalFeed {
     /// The Mac's tree arrived (`connection` names the daemon channel it came
     /// on): a new connection reads the ledger (history); a changed unread
     /// marker reads it again (a new notification, or a read on the Mac).
-    public func treeChanged(_ tree: DaemonTree, macID: String, connection: Int, changedWorkspaceIDs: Set<String>? = nil) {
+    /// `changedRows`: the rows of `changedWorkspaceIDs` as `tree` holds them, when the caller has
+    /// them (`WorkspaceSync.publishedRows`): they are read instead of every row of the tree.
+    public func treeChanged(_ tree: DaemonTree, macID: String, connection: Int, changedWorkspaceIDs: Set<String>? = nil,
+                            changedRows: [Workspace]? = nil) {
         if macID != self.macID {
             texts = [:]
             textOrder = []
@@ -219,8 +222,10 @@ public final class TerminalFeed {
         }
         self.tree = tree
         var resumed: Set<Int> = []
-        for workspace in tree.workspaces + tree.homeWorkspaces where changedWorkspaceIDs?.contains(workspace.id) ?? true {
-            for tab in workspace.tabs where tab.kind == .terminal {
+        let changedRows = changedWorkspaceIDs == nil ? nil : changedRows
+        Self.each(tree, in: changedWorkspaceIDs, rows: changedRows) { workspace in
+            // The stubs: every workspace of the Mac is read here, and none from disk.
+            for tab in workspace.tabStubs where tab.kind == .terminal {
                 guard let surface = tree.surfaces[tab.id] else { continue }
                 if let harness = tab.harness { harnesses[surface] = harness }
                 // Only a change seen here counts: a first sight of "working" may predate the ask.
@@ -236,7 +241,7 @@ public final class TerminalFeed {
         markers = tree.notificationMarkers
         // One Feed change for the whole tree, not one per item it touches.
         store.batch {
-            apply(changedWorkspaceIDs: changedWorkspaceIDs)
+            apply(changedWorkspaceIDs: changedWorkspaceIDs, changedRows: changedRows)
             // Back at work or no longer waiting: the asks shown on that terminal were answered there.
             // An ask that arrives later waits again.
             guard !resumed.isEmpty else { return }
@@ -419,9 +424,9 @@ public final class TerminalFeed {
     /// Maps the ledger onto the Feed: history merges in, a row new to this
     /// connection goes on top, the Mac's reads mark items read, and a
     /// terminal waiting for input is resolved once it moved on.
-    private func apply(changedWorkspaceIDs: Set<String>? = nil) {
+    private func apply(changedWorkspaceIDs: Set<String>? = nil, changedRows: [Workspace]? = nil) {
         guard let tree, !macID.isEmpty else { return }
-        let places = Self.places(tree, workspaceIDs: changedWorkspaceIDs)
+        let places = Self.places(tree, workspaceIDs: changedWorkspaceIDs, rows: changedRows)
         var history: [FeedItem] = []
         var fresh: [FeedItem] = []
         for entry in entries {
@@ -434,8 +439,8 @@ public final class TerminalFeed {
                 continue
             }
             guard let place = places[surface] else { continue }
-            guard place.tab.kind == .terminal else { continue }
-            let harness = place.tab.harness ?? harnesses[surface] ?? Self.harness(title: entry.title) ?? "terminal"
+            guard place.stub.kind == .terminal else { continue }
+            let harness = place.stub.harness ?? harnesses[surface] ?? Self.harness(title: entry.title) ?? "terminal"
             let isFresh = known == nil && hydrated && !historyIDs.contains(entry.id)
             // `entries` is oldest first, so an older Mac's events claim their rows in order.
             if isFresh, texts[entry.id] == nil, entry.source == "agent", let kept = unclaimed[surface]?.first {
@@ -542,20 +547,40 @@ public final class TerminalFeed {
         return out
     }
 
+    /// A tab and its workspace. The tab is read when asked for: the places of a whole tree
+    /// name every workspace of the Mac, and only the few a Feed row is on are read.
     struct Place {
         var workspace: Workspace
-        var tab: WorkspaceTab
+        var stub: WorkspaceTabStub
+        var tab: WorkspaceTab {
+            workspace.tabs.first { $0.id == stub.id } ?? WorkspaceTab(id: stub.id, kind: stub.kind, title: "", harness: stub.harness,
+                                                                     agentStatus: stub.agentStatus)
+        }
     }
 
-    static func places(_ tree: DaemonTree, workspaceIDs: Set<String>? = nil) -> [Int: Place] {
+    static func places(_ tree: DaemonTree, workspaceIDs: Set<String>? = nil, rows: [Workspace]? = nil) -> [Int: Place] {
         var places: [Int: Place] = [:]
-        // The Mac's home workspace too: an agent there still reaches the Feed.
-        for workspace in tree.workspaces + tree.homeWorkspaces where workspaceIDs?.contains(workspace.id) ?? true {
-            for tab in workspace.tabs {
-                if let surface = tree.surfaces[tab.id] { places[surface] = Place(workspace: workspace, tab: tab) }
+        each(tree, in: workspaceIDs, rows: rows) { workspace in
+            for tab in workspace.tabStubs {
+                if let surface = tree.surfaces[tab.id] { places[surface] = Place(workspace: workspace, stub: tab) }
             }
         }
         return places
+    }
+
+    /// The tree's workspaces, then the Mac's home workspaces (an agent there still reaches the
+    /// Feed), or only those in `ids`, each read where it is. The two lists joined into one was a
+    /// copy of every workspace of the Mac, made twice for each frame an agent reported in: a
+    /// tenth of the main thread with a 10,000-workspace Mac at work.
+    /// `rows`: the rows of `ids`, when the caller already has them (no pass over the tree).
+    static func each(_ tree: DaemonTree, in ids: Set<String>?, rows: [Workspace]? = nil, _ body: (Workspace) -> Void) {
+        if ids != nil, let rows {
+            for index in rows.indices { body(rows[index]) }
+            return
+        }
+        for list in [tree.workspaces, tree.homeWorkspaces] {
+            for index in list.indices where ids?.contains(list[index].id) ?? true { body(list[index]) }
+        }
     }
 
     static func item(_ entry: Entry, id: String, harness: String, workspace: Workspace, tab: WorkspaceTab,
@@ -647,7 +672,7 @@ public final class TerminalFeed {
         }
         let newest = entries.filter { $0.surface == surface && !isEcho($0) }.max { $0.createdAt < $1.createdAt }
         guard newest?.id == entry.id else { return "The agent has posted since. Reply to its newest event, or open the terminal." }
-        guard let tab = Self.places(tree)[surface]?.tab, tab.kind == .terminal, let harness = tab.harness else {
+        guard let tab = Self.places(tree)[surface]?.stub, tab.kind == .terminal, let harness = tab.harness else {
             return "The agent is no longer running in that terminal."
         }
         guard let item = store.item(id: itemID), item.harness != "terminal" else { return "Open the terminal to reply." }
