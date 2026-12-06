@@ -623,7 +623,7 @@ describe("G1 excludes a source-fenced staging skip", () => {
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = new URL(String(input))
       if (url.host !== "api.github.com") throw new Error(`unexpected host ${url.host}`)
-      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: [{ id: 3, head_sha: "stale" }, { id: 2, head_sha: "red" }, { id: 1, head_sha: "green" }] })
+      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: [{ id: 3, event: "push", head_sha: "stale" }, { id: 2, event: "push", head_sha: "red" }, { id: 1, event: "push", head_sha: "green" }] })
       const id = /\/runs\/(\d+)\/jobs$/.exec(url.pathname)?.[1]
       if (!id) throw new Error(`unexpected GitHub path ${url.pathname}`)
       return Response.json({ jobs: jobs(id === "3" ? "superseded" : id === "2" ? "red" : "green") })
@@ -660,7 +660,7 @@ describe("G1 excludes a staging deploy that never got a runner", () => {
     ]
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = new URL(String(input))
-      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: [{ id: 3, head_sha: "shed" }, { id: 2, head_sha: "cut" }, { id: 1, head_sha: "green" }] })
+      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: [{ id: 3, event: "push", head_sha: "shed" }, { id: 2, event: "push", head_sha: "cut" }, { id: 1, event: "push", head_sha: "green" }] })
       const id = /\/runs\/(\d+)\/jobs$/.exec(url.pathname)?.[1]
       if (!id) throw new Error(`unexpected GitHub path ${url.pathname}`)
       return Response.json({ jobs: jobs(id === "3" ? "shed" : id === "2" ? "cut" : "green") })
@@ -840,7 +840,7 @@ describe("gates after a rollback (no person needed to move forward)", () => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
       if (url.host === "api.cloudflare.com") return fakeFetch(input)
       if (url.host !== "api.github.com") throw new Error(`unexpected host ${url.host}`)
-      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: [{ id: 1, head_sha: greenSha }] })
+      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: [{ id: 1, event: "push", head_sha: greenSha }] })
       if (url.pathname.endsWith("/runs/1/jobs")) return Response.json({ jobs: greenJobs })
       if (url.pathname.endsWith("/issues")) return Response.json(url.searchParams.get("labels")?.endsWith("P0") ? [{ number: 7 }] : [])
       throw new Error(`unexpected GitHub path ${url.pathname}`)
@@ -917,7 +917,7 @@ describe("one promote job reads each finished staging run's jobs once (the share
       if (url.host === "api.cloudflare.com") return fakeFetch(input)
       if (url.host !== "api.github.com") throw new Error(`unexpected host ${url.host}`)
       calls.push(url.pathname.replace(/^\/repos\/[^/]+\/[^/]+/, ""))
-      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: listed })
+      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: listed.map((r) => ({ event: "push", ...r })) })
       if (/\/runs\/\d+\/jobs$/.test(url.pathname)) return Response.json({ jobs: greenJobs("2026-10-19T00:00:00Z") })
       if (url.pathname.endsWith("/issues")) return Response.json([])
       throw new Error(`unexpected GitHub path ${url.pathname}`)
