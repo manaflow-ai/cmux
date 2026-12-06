@@ -1,0 +1,104 @@
+use cmuxd_proto::{
+    AgentKind, AgentSessionId, PaneId, ScreenId, SplitDirection, TabId, TabKind, TerminalId,
+    WorkspaceId,
+};
+use std::fmt;
+
+/// Deterministic commands processed by `KernelState::apply`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KernelCommand {
+    CreateWorkspace {
+        title: String,
+        cwd: String,
+    },
+    FocusWorkspace {
+        workspace_id: WorkspaceId,
+    },
+    CloseWorkspace {
+        workspace_id: WorkspaceId,
+    },
+    CreateScreen {
+        workspace_id: WorkspaceId,
+        title: String,
+    },
+    FocusScreen {
+        workspace_id: WorkspaceId,
+        screen_id: ScreenId,
+    },
+    SplitPane {
+        pane_id: PaneId,
+        direction: SplitDirection,
+        ratio_bps: u16,
+    },
+    FocusPane {
+        pane_id: PaneId,
+    },
+    ClosePane {
+        pane_id: PaneId,
+    },
+    CreateTab {
+        pane_id: PaneId,
+        kind: TabKind,
+        title: String,
+        terminal_id: Option<TerminalId>,
+        agent_session_id: Option<AgentSessionId>,
+    },
+    FocusTab {
+        tab_id: TabId,
+    },
+    CloseTab {
+        tab_id: TabId,
+    },
+    UndoCloseTab {
+        pane_id: Option<PaneId>,
+    },
+    BindTerminal {
+        terminal_id: Option<TerminalId>,
+        tab_id: Option<TabId>,
+        cwd: String,
+        cols: u16,
+        rows: u16,
+    },
+    CloseTerminal {
+        terminal_id: TerminalId,
+        exit_code: Option<i32>,
+    },
+    RegisterAgent {
+        session_id: Option<AgentSessionId>,
+        kind: AgentKind,
+        tab_id: Option<TabId>,
+        title: String,
+        cwd: String,
+    },
+    UpdateAgentStatus {
+        session_id: AgentSessionId,
+        status: String,
+    },
+    UpdateRoom {
+        room_id: String,
+        workspace_id: WorkspaceId,
+        members: Vec<String>,
+    },
+}
+
+/// Errors produced by invalid kernel transitions or replay sequence mismatches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KernelError {
+    NotFound(String),
+    InvalidState(String),
+    SequenceMismatch { expected: u64, got: u64 },
+}
+
+impl fmt::Display for KernelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound(m) => write!(f, "not found: {m}"),
+            Self::InvalidState(m) => write!(f, "invalid state: {m}"),
+            Self::SequenceMismatch { expected, got } => {
+                write!(f, "event seq mismatch: expected {expected}, got {got}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for KernelError {}

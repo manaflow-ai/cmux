@@ -1,0 +1,299 @@
+use cmuxd_proto::{
+    AgentKind, AgentSessionId, EventSeq, PaneId, ScreenId, SplitDirection, TabId, TabKind,
+    TerminalId, WorkspaceId,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Maximum closed tabs retained in the undo stack.
+pub const MAX_CLOSED_TAB_UNDO: usize = 64;
+
+/// Binary split-tree layout for panes within a screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SplitNode {
+    Leaf(PaneId),
+    Split {
+        direction: SplitDirection,
+        ratio_bps: u16,
+        first: Box<SplitNode>,
+        second: Box<SplitNode>,
+    },
+}
+
+impl SplitNode {
+    pub fn contains(&self, target: &PaneId) -> bool {
+        match self {
+            Self::Leaf(id) => id == target,
+            Self::Split { first, second, .. } => first.contains(target) || second.contains(target),
+        }
+    }
+
+    pub fn leaves(&self) -> Vec<PaneId> {
+        let mut out = Vec::new();
+        self.collect_leaves(&mut out);
+        out
+    }
+
+    fn collect_leaves(&self, out: &mut Vec<PaneId>) {
+        match self {
+            Self::Leaf(id) => out.push(id.clone()),
+            Self::Split { first, second, .. } => {
+                first.collect_leaves(out);
+                second.collect_leaves(out);
+            }
+        }
+    }
+
+    /// Replace leaf `target` with a split containing `[target, new_pane]`.
+    pub fn split_leaf(
+        &mut self,
+        target: &PaneId,
+        new_pane: PaneId,
+        direction: SplitDirection,
+        ratio_bps: u16,
+    ) -> bool {
+        match self {
+            Self::Leaf(id) if id == target => {
+                let existing = id.clone();
+                *self = Self::Split {
+                    direction,
+                    ratio_bps: ratio_bps.clamp(1_000, 9_000),
+                    first: Box::new(Self::Leaf(existing)),
+                    second: Box::new(Self::Leaf(new_pane)),
+                };
+                true
+            }
+            Self::Leaf(_) => false,
+            Self::Split { first, second, .. } => {
+                first.split_leaf(target, new_pane.clone(), direction, ratio_bps)
+                    || second.split_leaf(target, new_pane, direction, ratio_bps)
+            }
+        }
+    }
+
+    /// Remove leaf `target`, collapsing its parent split into its remaining sibling.
+    /// Returns `Ok(None)` if `target` was the only leaf in the tree.
+    pub fn remove_leaf(self, target: &PaneId) -> Result<Option<Self>, Self> {
+        match self {
+            Self::Leaf(ref id) if id == target => Ok(None),
+            Self::Leaf(_) => Err(self),
+            Self::Split {
+                direction,
+                ratio_bps,
+                first,
+                second,
+            } => match first.remove_leaf(target) {
+                Ok(None) => Ok(Some(*second)),
+                Ok(Some(new_first)) => Ok(Some(Self::Split {
+                    direction,
+                    ratio_bps,
+                    first: Box::new(new_first),
+                    second,
+                })),
+                Err(orig_first) => match second.remove_leaf(target) {
+                    Ok(None) => Ok(Some(orig_first)),
+                    Ok(Some(new_second)) => Ok(Some(Self::Split {
+                        direction,
+                        ratio_bps,
+                        first: Box::new(orig_first),
+                        second: Box::new(new_second),
+                    })),
+                    Err(orig_second) => Err(Self::Split {
+                        direction,
+                        ratio_bps,
+                        first: Box::new(orig_first),
+                        second: Box::new(orig_second),
+                    }),
+                },
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub id: WorkspaceId,
+    pub title: String,
+    pub cwd: String,
+    pub screen_order: Vec<ScreenId>,
+    pub active_screen: ScreenId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Screen {
+    pub id: ScreenId,
+    pub workspace_id: WorkspaceId,
+    pub title: String,
+    pub layout: SplitNode,
+    pub active_pane: PaneId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pane {
+    pub id: PaneId,
+    pub workspace_id: WorkspaceId,
+    pub screen_id: ScreenId,
+    pub tab_order: Vec<TabId>,
+    pub active_tab: Option<TabId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tab {
+    pub id: TabId,
+    pub workspace_id: WorkspaceId,
+    pub pane_id: PaneId,
+    pub kind: TabKind,
+    pub title: String,
+    pub terminal_id: Option<TerminalId>,
+    pub agent_session_id: Option<AgentSessionId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClosedTabRecord {
+    pub tab: Tab,
+    pub closed_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalMeta {
+    pub id: TerminalId,
+    pub tab_id: Option<TabId>,
+    pub cwd: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub alive: bool,
+    pub exit_code: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentMeta {
+    pub id: AgentSessionId,
+    pub kind: AgentKind,
+    pub tab_id: Option<TabId>,
+    pub title: String,
+    pub cwd: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomState {
+    pub room_id: String,
+    pub workspace_id: WorkspaceId,
+    pub members: Vec<String>,
+}
+
+/// Complete deterministic state owned by `cmuxd-kernel`.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KernelState {
+    pub head_seq: EventSeq,
+    pub workspace_order: Vec<WorkspaceId>,
+    pub active_workspace: Option<WorkspaceId>,
+    pub workspaces: BTreeMap<WorkspaceId, Workspace>,
+    pub screens: BTreeMap<ScreenId, Screen>,
+    pub panes: BTreeMap<PaneId, Pane>,
+    pub tabs: BTreeMap<TabId, Tab>,
+    pub terminals: BTreeMap<TerminalId, TerminalMeta>,
+    pub agents: BTreeMap<AgentSessionId, AgentMeta>,
+    pub closed_tabs: Vec<ClosedTabRecord>,
+    pub rooms: BTreeMap<String, RoomState>,
+}
+
+impl KernelState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Verify all structural and focus invariants across the state graph.
+    pub fn check_invariants(&self) -> Result<(), String> {
+        if self.workspace_order.len() != self.workspaces.len() {
+            return Err("workspace_order length mismatch".into());
+        }
+        if let Some(active_ws) = &self.active_workspace {
+            if !self.workspaces.contains_key(active_ws) {
+                return Err(format!("active_workspace {active_ws} missing"));
+            }
+        } else if !self.workspaces.is_empty() {
+            return Err("active_workspace is None while workspaces exist".into());
+        }
+
+        let mut seen_screens = BTreeSet::new();
+        let mut seen_panes = BTreeSet::new();
+        let mut seen_tabs = BTreeSet::new();
+
+        for ws_id in &self.workspace_order {
+            let ws = self
+                .workspaces
+                .get(ws_id)
+                .ok_or_else(|| format!("workspace {ws_id} in order but missing"))?;
+            if !ws.screen_order.contains(&ws.active_screen) {
+                return Err(format!(
+                    "workspace {ws_id} active_screen missing from order"
+                ));
+            }
+            for scr_id in &ws.screen_order {
+                if !seen_screens.insert(scr_id.clone()) {
+                    return Err(format!("duplicate screen {scr_id}"));
+                }
+                let scr = self
+                    .screens
+                    .get(scr_id)
+                    .ok_or_else(|| format!("screen {scr_id} missing"))?;
+                if &scr.workspace_id != ws_id {
+                    return Err(format!("screen {scr_id} workspace mismatch"));
+                }
+                let leaves = scr.layout.leaves();
+                if leaves.is_empty() {
+                    return Err(format!("screen {scr_id} has empty layout"));
+                }
+                if !leaves.contains(&scr.active_pane) {
+                    return Err(format!("screen {scr_id} active_pane not in layout"));
+                }
+                for pane_id in leaves {
+                    if !seen_panes.insert(pane_id.clone()) {
+                        return Err(format!("duplicate pane {pane_id} across layouts"));
+                    }
+                    let pane = self
+                        .panes
+                        .get(&pane_id)
+                        .ok_or_else(|| format!("layout leaf pane {pane_id} missing"))?;
+                    if &pane.screen_id != scr_id || &pane.workspace_id != ws_id {
+                        return Err(format!("pane {pane_id} parent mismatch"));
+                    }
+                    if let Some(active_tab) = &pane.active_tab {
+                        if !pane.tab_order.contains(active_tab) {
+                            return Err(format!("pane {pane_id} active_tab not in tab_order"));
+                        }
+                    } else if !pane.tab_order.is_empty() {
+                        return Err(format!("pane {pane_id} active_tab None with tabs present"));
+                    }
+                    for tab_id in &pane.tab_order {
+                        if !seen_tabs.insert(tab_id.clone()) {
+                            return Err(format!("duplicate tab {tab_id}"));
+                        }
+                        let tab = self
+                            .tabs
+                            .get(tab_id)
+                            .ok_or_else(|| format!("tab {tab_id} missing"))?;
+                        if tab.pane_id != pane_id || &tab.workspace_id != ws_id {
+                            return Err(format!("tab {tab_id} parent mismatch"));
+                        }
+                    }
+                }
+            }
+        }
+
+        if seen_screens.len() != self.screens.len() {
+            return Err("orphan screen detected".into());
+        }
+        if seen_panes.len() != self.panes.len() {
+            return Err("orphan pane detected".into());
+        }
+        if seen_tabs.len() != self.tabs.len() {
+            return Err("orphan tab detected".into());
+        }
+        if self.closed_tabs.len() > MAX_CLOSED_TAB_UNDO {
+            return Err("closed_tabs exceeded MAX_CLOSED_TAB_UNDO".into());
+        }
+        Ok(())
+    }
+}

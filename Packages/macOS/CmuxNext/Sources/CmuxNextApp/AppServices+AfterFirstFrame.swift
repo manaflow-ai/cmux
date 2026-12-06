@@ -85,6 +85,7 @@ extension AppServices {
             self?.notifications.attention.marksChanged(items, eligibleRequests: eligibleRequests)
         })
         attentionTabs.places.follow({ [weak self] in self?.linkPlaceWorkspaces() }, titles: .init(workspace: { [weak self] in self?.shownWorkspaceName($0) ?? $0.displayName }, tabs: { [weak self] in self.map(SidebarBridge.tabTitle) ?? { $1.displayTitle } }))
+        CmuxDaemonV2Bridge.startSideBySideIfEnabled(resources: Bundle.main.resourceURL, work: work)
         DebugTimings.markLaunch("launch.non_paint_services")
     }
 
