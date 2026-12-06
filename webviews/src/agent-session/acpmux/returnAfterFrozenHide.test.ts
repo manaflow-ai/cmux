@@ -3,7 +3,7 @@
 // show, `markSeen` found nothing after its cursor (the records were still on their way), drew no
 // line, and the rows that came next were marked seen: the reply read as read. acpmux kept the count
 // while the page could not run and answers it on the show's `_acpmux/view` (`lastReturn`,
-// hub/seen.rs); the page threw it away (dogfood on mega-1206-next: 4 of 4 returns drew no line).
+// hub/seen.rs); the page threw it away (a dev build: 4 of 4 returns drew no line).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
