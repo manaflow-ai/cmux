@@ -76,7 +76,7 @@ final class ChiefBenchUITests: ChiefBenchCase {
         pause(2)
         send("end")
         shot("history-back-at-bottom")
-        send("begin", ["name": "deep-older"])
+        send("begin", ["name": "deep-older", "trace": true])
         send("deep", ["pages": 200], timeout: 300)
         send("end")
         send("begin", ["name": "deep-rest", "still": true])

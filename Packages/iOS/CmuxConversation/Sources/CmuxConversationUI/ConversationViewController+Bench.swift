@@ -63,6 +63,10 @@ public struct ConversationBenchUpdate: Sendable {
     public var landsInPlace: Bool
     /// The time the update took on the main thread (ms).
     public var milliseconds: Double
+    /// The bubble that moved the farthest, and its top edge before and after.
+    public var movedRowID: String?
+    public var movedFrom: CGFloat = 0
+    public var movedTo: CGFloat = 0
 }
 
 extension ConversationViewController {
@@ -85,8 +89,10 @@ extension ConversationViewController {
         guard let observer = benchUpdateObserver else { return }
         let after = benchBubbleTops()
         var moved: CGFloat = 0
+        var movedRow: (String, CGFloat, CGFloat)?
         for (id, top) in after {
             guard let old = before[id] else { continue }
+            if abs(top - old) > moved { movedRow = (id, old, top) }
             moved = max(moved, abs(top - old))
         }
         let animated = collectionView.layer.animationKeys()?.isEmpty == false
@@ -102,7 +108,8 @@ extension ConversationViewController {
         default: name = "other"
         }
         observer(ConversationBenchUpdate(change: name, followsBottom: followsBottom, moved: moved, animated: animated, landsInPlace: landsInPlace,
-                                         milliseconds: (CACurrentMediaTime() - start) * 1000))
+                                         milliseconds: (CACurrentMediaTime() - start) * 1000,
+                                         movedRowID: movedRow?.0, movedFrom: movedRow?.1 ?? 0, movedTo: movedRow?.2 ?? 0))
     }
 
     /// The transcript as drawn now.

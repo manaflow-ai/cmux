@@ -89,6 +89,12 @@ Per phase:
   frames, the streaming reply (drawn over the end of the transcript) covered the newest row on screen.
 - **History edge**: `edgeFrames` (frames that showed the loading row: the reader out-ran the window) and
   how long each page took to land.
+  `deep-older` holds its reader on that edge for 200 pages, and 11 of them move rows (`readerShifts`, up
+  to 143 pt): a reply among the window's first rows whose quoted message is in the page not loaded yet
+  shows no quote, and gains it when that page lands, moving the rows under it. A message does not carry
+  the one it quotes, so only the page can bring it; the phase is not judged for it. A traced phase
+  writes one `"shift"` line per update that moved a reader (the row, from where to where, the change),
+  which is how this was found.
 - **Memory**: `phys_footprint` at the start, the peak and the end; the most messages the store's window
   held (`messagesMax`), rows, measured layouts, and messages the kept-history cache holds in memory
   (`keptMax`).

@@ -266,7 +266,17 @@ final class ChiefBenchRecorder {
             }
         } else {
             open.phase.readerShiftMax = max(open.phase.readerShiftMax, moved)
-            if moved > 0.5 { open.phase.readerShifts += 1 }
+            if moved > 0.5 {
+                open.phase.readerShifts += 1
+                // Which update moved a reader, and which bubble it moved from where to where.
+                if open.traced, let controller = observed {
+                    let frame = controller.benchFrame()
+                    trace.append("{\"shift\":\(String(format: "%.2f", moved)),\"change\":\"\(update.change)\",\"row\":\"\(update.movedRowID ?? "")\","
+                        + "\"from\":\(String(format: "%.2f", Double(update.movedFrom))),\"to\":\(String(format: "%.2f", Double(update.movedTo))),"
+                        + "\"y\":\(String(format: "%.2f", Double(frame.offsetY))),\"topGap\":\(String(format: "%.2f", Double(frame.topGap))),"
+                        + "\"loading\":\(frame.showsLoadingRow),\"oldest\":\(frame.rowsOldestSeq ?? -1),\"msgs\":\(frame.messageCount),\"rows\":\(frame.rowCount)}")
+                }
+            }
         }
         self.open = open
     }
