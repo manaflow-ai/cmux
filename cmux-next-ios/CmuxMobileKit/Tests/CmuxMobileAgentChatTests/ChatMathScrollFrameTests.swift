@@ -416,7 +416,14 @@ import UIKit
     /// frame it moves in takes more than a 60 Hz frame of main-thread time. Once it rests, the bodies on screen
     /// take the web views the bodies that left gave back, a few a frame, and no frame that does takes more than a
     /// 60 Hz frame either; at rest every web view is on screen (a body there waits only when more show than the cap).
-    @Test func denseMathTakesNoWebViewAndNoFrameOverBudgetWhileTheTranscriptMoves() async throws {
+    ///
+    /// A frame's cost is the main thread's CPU time between two frames (`mainThreadCPUSeconds`), which counts
+    /// every other `@MainActor` suite's work on that thread in the same frame, so it runs only in a run of its own
+    /// (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py). Beside `ChatFollowMotionTests` in one
+    /// process (2026-12-06), one settling frame read 24.6 ms against the 16.7 ms budget (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "counts the main thread's CPU time per frame: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func denseMathTakesNoWebViewAndNoFrameOverBudgetWhileTheTranscriptMoves() async throws {
         let salt = " (\(UUID().uuidString.prefix(8)))"
         let rig = try await Self.rig(turns: 40, salt: salt, turn: Self.denseTurn, dense: true)
         defer {
