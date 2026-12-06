@@ -34,6 +34,26 @@ pub(crate) fn without_ui<T>(body: impl FnOnce() -> T) -> Result<T, &'static str>
     Ok(body())
 }
 
+/// `SecKeychainGetStatus`'s bit for an unlocked keychain (`kSecUnlockStateStatus`).
+const UNLOCKED: u32 = 1;
+
+#[link(name = "Security", kind = "framework")]
+unsafe extern "C" {
+    /// The status of `keychain`; null asks about the default keychain. Reads the state, asks nothing.
+    fn SecKeychainGetStatus(keychain: *const std::ffi::c_void, status: *mut u32) -> i32;
+}
+
+/// Whether a `/usr/bin/security` call on the default keychain would raise macOS's unlock prompt: the keychain
+/// is locked, or there is none (`security` would offer to make one). On an unattended Mac (a fleet runner, a
+/// CI daemon in a scratch HOME) nobody answers it, and a `security` child whose caller dies keeps the prompt
+/// up. Asked without UI; an error counts as locked, so a caller fails fast instead of asking.
+pub(crate) fn default_keychain_locked() -> bool {
+    let mut status = 0u32;
+    // SAFETY: a null keychain is the documented "default keychain"; `status` is a valid out pointer.
+    let code = without_ui(|| unsafe { SecKeychainGetStatus(std::ptr::null(), &mut status) });
+    !matches!(code, Ok(0)) || status & UNLOCKED == 0
+}
+
 impl SubscriptionItems {
     #[cfg(not(test))]
     pub(crate) fn open() -> Result<Self, &'static str> {
