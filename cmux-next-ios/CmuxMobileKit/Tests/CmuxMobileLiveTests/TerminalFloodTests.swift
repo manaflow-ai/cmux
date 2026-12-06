@@ -91,7 +91,7 @@ import Testing
             await inbox.push([.output(Data("x".utf8))])
             done.set()
         }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50)) // test: a window for the paused reader to go on, which must not come; load only shortens it
         #expect(!done.value, "a paused screen holds the reader back")
         inbox.setPaused(false)
         _ = await reader.value
@@ -104,7 +104,7 @@ import Testing
             await inbox.push([.output(Data("y".utf8))])
             second.set()
         }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50)) // test: a window for the reader behind to go on, which must not come; load only shortens it
         #expect(!second.value)
         hops.runAll()
         _ = await behind.value
