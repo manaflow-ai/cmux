@@ -80,7 +80,7 @@ jobs:
     name: Guard (a maintainer cuts the RC, from feat-cmux-next)
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 10
+    timeout-minutes: 40  # the API wait (scripts/ci/ios_beta_testflight.py API_WAIT_S) and the reads
     permissions:
       contents: read
     outputs:
@@ -146,7 +146,7 @@ jobs:
     needs: guard
     if: needs.guard.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
-    timeout-minutes: 10
+    timeout-minutes: 40  # the people check may wait out a spent GitHub API limit
     environment: release
     permissions:
       contents: read
@@ -443,7 +443,7 @@ jobs:
     needs: [guard, stamp]
     if: ${{ !cancelled() && needs.guard.result == 'success' && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }} # ephemeral signer (Blacksmith is trusted like hosted); the signing key stays off owned machines
-    timeout-minutes: 140  # waits out the archive job (90) before its own work, processing included
+    timeout-minutes: 170  # the people check's API wait (30), the archive job (90), then its own work
     environment: release
     permissions:
       contents: read
@@ -655,7 +655,7 @@ jobs:
     needs: [guard, stamp, upload]
     if: ${{ !cancelled() && needs.guard.result == 'success' && needs.upload.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
-    timeout-minutes: 30
+    timeout-minutes: 60  # the people check's API wait, then processing and the hand-off
     environment: release
     permissions:
       contents: read

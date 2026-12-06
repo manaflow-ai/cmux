@@ -155,15 +155,47 @@ def _summary(line: str) -> None:
 
 # ---- guard ----
 
-def gh_api(path: str, runner=subprocess.run) -> dict | None:
-    """`gh api PATH` as JSON; None for a 404, and for the 422 GitHub answers a commit it does not have."""
-    result = runner(["gh", "api", path], capture_output=True, text=True, timeout=60)
-    if result.returncode != 0:
+# The repository's GITHUB_TOKEN shares one REST quota with every workflow; it runs out (run 47609659356's guard:
+# 0 of 5000 left for 17 minutes, HTTP 403). A spent limit is waited out, up to API_WAIT_S, never read as a refusal.
+RATE_LIMITED = re.compile(r"rate limit|secondary limit|abuse detection|HTTP 429", re.I)
+API_WAIT_S = 30 * 60
+API_WAIT_STEP_S = 60
+
+
+def api_reset_in(runner=subprocess.run, clock=time.time) -> float | None:
+    """Seconds until the spent core REST limit resets; None when it is not spent or GitHub cannot say.
+    /rate_limit itself spends no quota."""
+    try:
+        result = runner(["gh", "api", "rate_limit"], capture_output=True, text=True, timeout=60)
+        core = json.loads(result.stdout or "{}").get("resources", {}).get("core", {})
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not isinstance(core, dict) or core.get("remaining", 1) > 0 or not isinstance(core.get("reset"), (int, float)):
+        return None
+    return max(0.0, core["reset"] - clock())
+
+
+def gh_api(path: str, runner=subprocess.run, sleep=time.sleep, clock=time.monotonic,
+           max_wait: float = API_WAIT_S) -> dict | None:
+    """`gh api PATH` as JSON; None for a 404, and for the 422 GitHub answers a commit it does not have. A spent
+    or secondary rate limit is waited out (until GitHub's reset, else a minute at a time) for up to MAX_WAIT."""
+    deadline = clock() + max_wait
+    while True:
+        result = runner(["gh", "api", path], capture_output=True, text=True, timeout=60)
+        if result.returncode == 0:
+            return json.loads(result.stdout)
         err = result.stderr or ""
         if "HTTP 404" in err or "Not Found" in err or ("HTTP 422" in err and "No commit found" in err):
             return None
-        raise RuntimeError(f"gh api {path.split('?')[0]} failed: {(result.stderr or '').strip()[-300:]}")
-    return json.loads(result.stdout)
+        reset = api_reset_in(runner) if ("HTTP 403" in err or "HTTP 429" in err) else None
+        limited = RATE_LIMITED.search(err) or reset is not None
+        left = deadline - clock()
+        if not limited or left <= 0:
+            raise RuntimeError(f"gh api {path.split('?')[0]} failed: {err.strip()[-300:]}")
+        wait = max(1.0, min((reset + 5) if reset is not None else API_WAIT_STEP_S, left))
+        print(f"::warning::GitHub's API is rate-limited for this run's token; waiting {int(wait)} s "
+              f"(up to {int(left)} s more) to read {path.split('?')[0]}", flush=True)
+        sleep(wait)
 
 
 def check_people(logins: list[str], role_of) -> list[str]:

@@ -141,6 +141,14 @@ class Workflows(unittest.TestCase):
         for name in ("6783338052", "6791408425", "6757092429", "6830475502", "com.cmux.app ", "dev.cmux.app.internal"):
             self.assertNotIn(name, BUILD_WORKFLOW.read_text() + PROMOTE_WORKFLOW.read_text(), name)
 
+    def test_jobs_that_read_github_have_room_to_wait_out_a_spent_limit(self):
+        wait = b.API_WAIT_S // 60
+        for path in (BUILD_WORKFLOW, PROMOTE_WORKFLOW):
+            for name, job in load(path)["jobs"].items():
+                if any("ios_beta_testflight.py guard" in str(s.get("run", "")) or "ios_beta_testflight.py people"
+                       in str(s.get("run", "")) for s in job.get("steps", [])):
+                    self.assertGreater(job["timeout-minutes"], wait, f"{path.name}:{name}")
+
     def test_inputs_reach_shell_only_through_env(self):
         for path in (BUILD_WORKFLOW, PROMOTE_WORKFLOW):
             for name, job in load(path)["jobs"].items():
@@ -284,6 +292,45 @@ class People(unittest.TestCase):
         self.assertEqual(b.cmd_guard(SHA, "1.1.0", "1", ["aziz"], api), 1)
         with self.assertRaises(RuntimeError):  # anything else is an outage, never read as "no such commit"
             api(f"repos/{b.REPO}/compare/{SHA}...feat-cmux-next")
+
+    def test_a_spent_rate_limit_is_waited_out_not_read_as_a_refusal(self):
+        answers = [mock.Mock(returncode=1, stdout="", stderr="gh: API rate limit exceeded for installation. If you "
+                             "reach out to GitHub Support for help, please include the request ID X (HTTP 403)"),
+                   mock.Mock(returncode=0, stdout='{"role_name": "admin"}', stderr="")]
+        reset = mock.Mock(returncode=0, stdout='{"resources": {"core": {"remaining": 0, "reset": %d}}}' % (10**10),
+                          stderr="")
+        calls, slept = [], []
+
+        def run(argv, **kwargs):
+            calls.append(argv[2])
+            return reset if argv[2] == "rate_limit" else answers.pop(0)
+
+        found = b.gh_api(f"repos/{b.REPO}/collaborators/aziz/permission", runner=run, sleep=slept.append,
+                         clock=lambda: 0.0, max_wait=600)
+        self.assertEqual(found, {"role_name": "admin"})
+        self.assertEqual(slept, [600], "waits for the reset, no longer than it may")
+
+    def test_a_refusal_that_is_not_a_rate_limit_is_not_waited_on(self):
+        def run(argv, **kwargs):
+            if argv[2] == "rate_limit":
+                return mock.Mock(returncode=0, stdout='{"resources": {"core": {"remaining": 4000, "reset": 1}}}')
+            return mock.Mock(returncode=1, stdout="", stderr="gh: Resource not accessible by integration (HTTP 403)")
+
+        slept = []
+        with self.assertRaises(RuntimeError):
+            b.gh_api(f"repos/{b.REPO}/collaborators/aziz/permission", runner=run, sleep=slept.append)
+        self.assertEqual(slept, [])
+
+    def test_the_wait_ends_at_its_bound(self):
+        clock = iter(range(0, 10000, 100))
+
+        def run(argv, **kwargs):
+            if argv[2] == "rate_limit":
+                return mock.Mock(returncode=0, stdout="{}")
+            return mock.Mock(returncode=1, stdout="", stderr="gh: You have exceeded a secondary rate limit (HTTP 403)")
+
+        with self.assertRaises(RuntimeError):
+            b.gh_api("repos/x", runner=run, sleep=lambda s: None, clock=lambda: next(clock), max_wait=300)
 
     def test_promote_guard(self):
         api, _ = self.fake_api()
