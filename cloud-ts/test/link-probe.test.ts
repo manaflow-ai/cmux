@@ -112,3 +112,24 @@ test("a driver that does not pause by itself is never asked", async () => {
     plain.stop();
   }
 });
+
+test("keys typed into an open terminal wake a machine its provider paused under it", async () => {
+  const m = await machine();
+  let out = "";
+  const sub = { principal: { kind: "open" as const }, send: (msg: { op: string; data?: string }) => void (msg.op === "term.data" && (out += Buffer.from(msg.data!, "base64").toString())) };
+  await app.control.termOpen(m.id, "t_keys", 80, 24, sub as never);
+  const type = (text: string) => app.control.termInput("t_keys", Buffer.from(text).toString("base64"));
+  type("echo o''ne\n");
+  await until(() => out.includes("one"));
+  const before = driver.resumes;
+
+  await driver.pause(providerOf(m.id));
+  await Bun.sleep(300);
+  // Three keys in a row: one wake, and they arrive in order.
+  type("echo t''");
+  type("w''");
+  type("o\n");
+  await until(() => out.includes("two"));
+  expect(driver.resumes).toBe(before + 1);
+  app.control.termClose("t_keys");
+});
