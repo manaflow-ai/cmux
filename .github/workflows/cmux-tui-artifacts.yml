@@ -3036,7 +3036,7 @@ jobs:
           # Keep the verified, patched tree across jobs. The key includes the
           # archive and std patch hashes, so jobs with different pins can overlap.
           if [[ "$USE_ZIG_TOOL_CACHE" == true && -n "${RUNNER_TOOL_CACHE:-}" ]] && command -v flock >/dev/null; then
-            if key=$(ZIG_PRINT_TREE_KEY=1 ./scripts/install-zig-ci.sh) && [[ -n "$key" ]]; then
+            if key=$(ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PRINT_TREE_KEY=1 ./scripts/install-zig-ci.sh) && [[ -n "$key" ]]; then
               cache="$RUNNER_TOOL_CACHE/cmux-zig/$key"
               if mkdir -p "$cache" && { exec 9>"$cache/.install.lock"; } && flock -w 5 9; then
                 ZIG_KEEP_DIR="$cache" ZIG_FORCE_LOCAL_INSTALL=1 ./scripts/install-zig-ci.sh
