@@ -130,6 +130,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// button appears (a hosting view that grew from its empty size inside a
     /// layout animation flew the circle in from the host's old frame).
     static let jumpHostSize: CGFloat = 44
+    /// From the jump button's host down to the stack's top edge.
+    static let jumpGap: CGFloat = 8
     /// The external stack's bottom with the keyboard down, view coordinates.
     private var externalRest: CGFloat?
     /// The keyboard's last notified frame is docked on screen (`keyboardWillChangeFrame`).
@@ -297,6 +299,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         view.backgroundColor = .clear
         #if DEBUG
         drawnStackMarker.opacity = 0
+        drawnStackMarker.actions = ["bounds": NSNull()]
         view.layer.addSublayer(drawnStackMarker)
         markDrawnStackHeight()
         #endif
@@ -461,7 +464,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             jump.isUserInteractionEnabled = surface.showJump
             NSLayoutConstraint.activate([
                 jump.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                jump.bottomAnchor.constraint(equalTo: dockGuide.topAnchor, constant: -8),
+                jump.bottomAnchor.constraint(equalTo: dockGuide.topAnchor, constant: -Self.jumpGap),
                 jump.widthAnchor.constraint(equalToConstant: Self.jumpHostSize),
                 jump.heightAnchor.constraint(equalToConstant: Self.jumpHostSize),
             ])
@@ -490,6 +493,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         super.viewDidAppear(animated)
         // The push has landed: warm the rows' first draws now, not under the push animation.
         list.allowWarmUp()
+        #if DEBUG
+        // `CMUX_MOBILE_CHAT_BENCH=1`: the scroll bench drives this transcript once it has loaded.
+        if ChatScrollBench.isRequested { ChatScrollBench.start(benchPort()) }
+        #endif
     }
 
     override func viewDidLayoutSubviews() {
@@ -583,14 +590,20 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     }
 
     private var distanceFromBottom: CGFloat {
-        bottomOffset.y - scrollView.contentOffset.y
+        // The list ends before the chat's newest turn (newer turns wait on disk): its end is not
+        // the bottom, and resting there follows nothing.
+        if list.endsBeforeNewest { return bottomOffset.y - scrollView.contentOffset.y + Self.farFromBottom }
+        return bottomOffset.y - scrollView.contentOffset.y
     }
+
+    /// Added to a distance from the bottom while newer turns wait on disk below the list's end.
+    private static let farFromBottom: CGFloat = 100_000
 
     /// The distance from the bottom with the rubber band clamped off: a
     /// pull past either end is not a scroll away from the newest turn.
     private var scrolledDistanceFromBottom: CGFloat {
-        JumpToBottomVisibility.distance(offsetY: scrollView.contentOffset.y,
-                                        minOffsetY: -pinnedTop, maxOffsetY: bottomOffset.y)
+        JumpToBottomVisibility.distance(offsetY: scrollView.contentOffset.y, minOffsetY: -pinnedTop,
+                                        maxOffsetY: bottomOffset.y + (list.endsBeforeNewest ? Self.farFromBottom : 0))
     }
 
     /// The finger is pulling a docked keyboard down (an interactive
@@ -665,7 +678,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // the stack's growth reaches here (`stackHeightFrame`), so the content moves with it.
             // This reverses cmux#42737's "a new composer line moves nothing": that kept the
             // reader's rows still while the taller composer covered the ones above it.
-            y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
+            // A rubber band past either end, with the stack still: the bounce owns the offset.
+            // Clamped into range here, on every layout pass a streamed token brings, the pull past
+            // the top snapped back with no bounce (Aziz, 2026-12-04).
+            let bouncing = bottomDelta == 0 && (scrollView.isDecelerating || scrollView.isDragging)
+                && (y < -top - 0.5 || y > max(-top, bottomOffset.y) + 0.5)
+            if !bouncing {
+                y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
+            }
         }
         place(y, headerBottom: headerBottom, overFinger: keyboardAnimates)
         lastOffsetY = scrollView.contentOffset.y
@@ -994,7 +1014,16 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         dockContainer?.interactiveHeight = height
         dockHeightConstraint?.constant = height
         view.setNeedsLayout()
-        UIView.performWithoutAnimation { updateInsets() }
+        UIView.performWithoutAnimation {
+            updateInsets()
+            // The jump button sits on the stack's top edge. Its constraint moves it in the next
+            // layout pass, a frame or more after the stack drew at this height (it trailed the
+            // composer as it grew and shrank): it is put where that pass will put it, now.
+            if let jump = jumpHost?.view {
+                let y = dockGuide.layoutFrame.maxY - height - Self.jumpGap - Self.jumpHostSize / 2
+                if abs(jump.center.y - y) > 0.01 { jump.center.y = y }
+            }
+        }
         // The stack's own spring landed: its bottom is where it rests now (if nothing else moves it).
         if placement == .external, let target = surface.stackHeight, abs(target - height) < 0.5 { externalMetricsChanged() }
     }
@@ -1316,7 +1345,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // A following chat is on its newest row or on its way there (a chase, Jump to bottom).
             let following = surface.following && positionedInitially && !scrollView.isTracking
             shown = jumpVisibility.update(offsetY: following ? bottomOffset.y : scrollView.contentOffset.y, minOffsetY: -pinnedTop,
-                                          maxOffsetY: bottomOffset.y, keyboardDragging: keyboardDragging)
+                                          maxOffsetY: bottomOffset.y + (list.endsBeforeNewest ? Self.farFromBottom : 0),
+                                          keyboardDragging: keyboardDragging)
         }
         guard surface.showJump != shown else { return }
         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { surface.showJump = shown }
@@ -1334,11 +1364,25 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         guard !toTop else {
             stopChase()
             surface.following = false
+            // The chat's first turns are on disk: the list becomes its first page, already laid
+            // out, and the reader is put on it (no scroll through rows that are not there).
+            if list.showOldest({ [weak self] in self?.landAtTop() }) { return }
+            list.prepareTop()
             view.layoutIfNeeded()
             scroll(to: CGPoint(x: 0, y: -pinnedTop), animated: animated)
             return
         }
         jumpToBottom(animated: animated)
+    }
+
+    /// The list now holds the chat's first page (`ChatTranscriptList.showOldest`): the reader is
+    /// on its first row.
+    private func landAtTop() {
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: -pinnedTop) }
+        lastOffsetY = scrollView.contentOffset.y
+        updateJump()
     }
 
     /// Jump to bottom (I57, Aziz 2026-12-04: "jump to bottom must always work animatedly, sometimes
@@ -1350,6 +1394,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// laid out there first, then written each frame toward the newest row as it is that frame.
     private func jumpToBottom(animated: Bool) {
         stopChase()
+        // Newer turns on disk: the list becomes the chat's newest turns first (nothing is read back).
+        list.showNewest()
         // Laid out where the reader is, not following yet: a pending layout moves nothing.
         view.layoutIfNeeded()
         surface.following = true
@@ -1543,6 +1589,26 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 /// What the DEBUG keyboard pin trace measures `ChatBottomPin` by: the transcript and the bottom
 /// stack's top edge as drawn this frame (the stack's height is reported once per drawn frame,
 /// `stackHeightFrame`).
+#if DEBUG
+extension ChatTranscriptController {
+    /// What the scroll bench (`ChatScrollBench`) reads and drives: this controller's own list,
+    /// geometry and jump entry points.
+    fileprivate func benchPort() -> ChatScrollBench.Port {
+        ChatScrollBench.Port(
+            scrollView: scrollView, list: list, surface: surface,
+            isPositioned: { [weak self] in self?.positionedInitially ?? false },
+            headerBottom: { [weak self] in self?.headerBottom ?? 0 },
+            stackTop: { [weak self] in self.map { $0.view.bounds.height - $0.pinnedBottom } ?? 0 },
+            // Jump to bottom is the jump button's action; Jump to top the transcript's own entry point.
+            jump: { [weak self] toTop in
+                guard let self else { return }
+                if toTop { self.scrollTranscript(toTop: true, animated: true) } else { self.surface.scrollToBottom() }
+            },
+            animateJumps: { [weak self] in self?.reducesMotion = { false } })
+    }
+}
+#endif
+
 extension ChatTranscriptController: ChatBottomPinSource {
     var chatPinTranscript: UIScrollView? { scrollView }
 
