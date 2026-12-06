@@ -25,7 +25,7 @@ import Testing
                 "marked_unread": false,
             ]
         }
-        let data = try JSONSerialization.data(withJSONObject: ["rows": encoded])
+        let data = try JSONSerialization.data(withJSONObject: ["me": HomeUnreadWithoutModelTests.me.id, "rows": encoded])
         return try JSONDecoder().decode(HomeInboxRequest.Response.self, from: data)
     }
 
