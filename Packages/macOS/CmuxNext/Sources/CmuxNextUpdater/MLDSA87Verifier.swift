@@ -274,13 +274,9 @@ public nonisolated struct MLDSA87Verifier: Sendable {
         }
         var c = [Int32](repeating: 0, count: n)
         for i in (n - tau)..<n {
-            var j = 0
-            while true {
-                let candidate = Int(sponge.squeezeByte())
-                if candidate <= i {
-                    j = candidate
-                    break
-                }
+            var j = Int(sponge.squeezeByte())
+            while j > i {
+                j = Int(sponge.squeezeByte())
             }
             c[i] = c[j]
             c[j] = (signs & 1) == 1 ? (q - 1) : 1
