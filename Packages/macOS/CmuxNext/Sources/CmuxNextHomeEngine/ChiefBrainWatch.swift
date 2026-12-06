@@ -1,4 +1,4 @@
-import CmuxNextHomeModel
+internal import CmuxNextHomeModel
 import Darwin
 public import Foundation
 import os
@@ -36,10 +36,10 @@ public final class ChiefBrainWatch {
     /// holds raises it, which is the window ``armOnLock`` must not open; the tests read it.
     private(set) var lockSourceOpens = 0
     /// The rules' state between steps.
-    private var state = WatchState()
+    private var state = HomeRules.WatchState()
     /// It stopped restarting a host that kept dying (``deathLimit`` within a minute), until
     /// the next ask or a host it finds; Home's Auto then gives the Hosted Chief (``ChiefHome/isOn(canStart:gaveUp:isChiefHost:)``).
-    public var hasGivenUp: Bool { state.hasGivenUp == true }
+    public var hasGivenUp: Bool { state.hasGivenUp }
     private let clock = ContinuousClock()
     /// The origin of the death times the rules keep, in milliseconds since it.
     private let origin: ContinuousClock.Instant
@@ -65,19 +65,19 @@ public final class ChiefBrainWatch {
 
     /// Watches `pid`, or the host that holds the lock now when `pid` is nil.
     public func watch(_ pid: pid_t?) {
-        guard state.stopped != true else { return }
-        step(WatchEvent(kind: "watch", pid: pid, locked: lockedPID, launcher: pid.map(isFilesHostLauncher) ?? false))
+        guard !state.stopped else { return }
+        step(.watch(pid: pid, locked: lockedPID, launcher: pid.map(isFilesHostLauncher) ?? false))
     }
 
     /// Quit stopped it for good.
-    public var isStopped: Bool { state.stopped == true }
+    public var isStopped: Bool { state.stopped }
 
     /// Whether a host process is watched now.
-    public var isWatching: Bool { source != nil || state.restarting == true }
+    public var isWatching: Bool { source != nil || state.restarting }
 
     /// Quit: the brain stops on purpose and is not started again.
     public func stop() {
-        step(WatchEvent(kind: "stop"))
+        step(.stop)
     }
 
     /// A launch whose pid the shell did not print leaves nothing to watch until the host takes the
@@ -92,49 +92,36 @@ public final class ChiefBrainWatch {
     /// The tests call this directly. The rules reach it only through a folder change with no
     /// pending host, so it is the rules' `arm_on_lock` run here: arm, then the `mayHaveHost` read.
     func armOnLock() {
-        guard state.stopped != true, state.sourcePid == nil else { return }
+        guard !state.stopped, state.sourcePid == nil else { return }
         ensureLockSources()
-        guard state.restarting != true, state.sourcePid == nil, let pid = lockedPID else { return }
+        guard !state.restarting, state.sourcePid == nil, let pid = lockedPID else { return }
         watch(pid)
     }
 
     /// One step of `chief_brain.watch_step`; the state is kept before the effects run, since an
     /// effect may step again. A failed call changes nothing.
-    private func step(_ event: WatchEvent) {
-        guard let reply: WatchReply = try? HomeRules.chiefBrain("watch_step", WatchRequest(state: state, event: event))
+    private func step(_ event: HomeRules.WatchEvent) {
+        guard let reply: HomeRules.WatchStepReply = try? HomeRules.chiefBrain(
+            "watch_step", HomeRules.WatchStepRequest(state: state, event: event))
         else { return }
         state = reply.state
         for effect in reply.effects { run(effect) }
     }
 
-    private func run(_ effect: WatchEffect) {
-        switch effect.kind {
-        case "cancelExitSource":
+    private func run(_ effect: HomeRules.WatchEffect) {
+        switch effect {
+        case .cancelExitSource:
             source?.cancel()
             source = nil
-        case "armExitSource":
-            if let pid = effect.pid { armExitSource(pid) }
-        case "ensureLockSources":
-            ensureLockSources()
-        case "cancelLockSources":
-            cancelLockSources()
-        case "readLock":
-            step(WatchEvent(kind: "lockRead", locked: lockedPID))
-        case "report":
-            watching?(effect.pid)
-        case "restart":
-            restartHost()
-        case "terminate":
-            if let pid = effect.pid { kill(pid, SIGTERM) }
-        case "log":
-            let message = effect.message ?? ""
-            if effect.level == "error" {
-                logger.error("\(message, privacy: .public)")
-            } else {
-                logger.info("\(message, privacy: .public)")
-            }
-        default:
-            logger.error("chief brain watch: unknown effect \(effect.kind, privacy: .public)")
+        case .armExitSource(let pid): armExitSource(pid)
+        case .ensureLockSources: ensureLockSources()
+        case .cancelLockSources: cancelLockSources()
+        case .readLock: step(.lockRead(locked: lockedPID))
+        case .report(let pid): watching?(pid)
+        case .restart: restartHost()
+        case .terminate(let pid): kill(pid, SIGTERM)
+        case .log(.error, let message): logger.error("\(message, privacy: .public)")
+        case .log(.info, let message): logger.info("\(message, privacy: .public)")
         }
     }
 
@@ -169,8 +156,8 @@ public final class ChiefBrainWatch {
     /// The lock, or the folder holding it, changed. The lock read it may need runs on the main
     /// actor: one line of a small local file plus a `proc_pidpath`, once per lock change.
     private func lockChanged(folder: Bool) {
-        guard state.stopped != true else { return }
-        step(WatchEvent(kind: "lockChanged", folder: folder))
+        guard !state.stopped else { return }
+        step(.lockChanged(folder: folder))
     }
 
     /// One `.write` source on `url`, or nil when it cannot be opened (no such file yet).
@@ -211,9 +198,9 @@ public final class ChiefBrainWatch {
 
     private func exited(_ pid: pid_t) {
         // The rules drop a late event of an older watch, or a second report of the same exit.
-        guard state.stopped != true, state.restarting != true, pid == state.watchedPid else { return }
+        guard !state.stopped, !state.restarting, pid == state.watchedPid else { return }
         let nowMs = Double((clock.now - origin) / .milliseconds(1))
-        step(WatchEvent(kind: "exited", pid: pid, locked: lockedPID, shutdownMarker: shutdownMarkerExists, nowMs: nowMs))
+        step(.exited(pid: pid, locked: lockedPID, shutdownMarker: shutdownMarkerExists, nowMs: nowMs))
     }
 
     private func restartHost() {
@@ -223,60 +210,10 @@ public final class ChiefBrainWatch {
             let next = await restart()
             let shutdown = shutdownMarkerExists
             // Quit, or `cmux chief shutdown`, came while it started: this host must not outlive it.
-            let nextIsHost = (state.stopped == true || shutdown)
+            let nextIsHost = (state.stopped || shutdown)
                 && next.map { isChiefHost($0) || ChiefHostStop.isFilesHostLauncher($0) } == true
-            step(WatchEvent(kind: "restarted", locked: lockedPID, launcher: next.map(isFilesHostLauncher) ?? false,
-                            shutdownMarker: shutdown, next: next, nextIsHost: nextIsHost))
+            step(.restarted(next: next, shutdownMarker: shutdown, nextIsHost: nextIsHost, locked: lockedPID,
+                            launcher: next.map(isFilesHostLauncher) ?? false))
         }
     }
-}
-
-/// `chief_brain::watch::WatchState`; every field is defaulted on the Rust side.
-private nonisolated struct WatchState: Codable {
-    nonisolated struct ReadFor: Codable {
-        var kind: String
-        var pid: Int32?
-        var launcher: Bool?
-    }
-
-    var stopped: Bool?
-    var restarting: Bool?
-    var hasGivenUp: Bool?
-    var sourcePid: Int32?
-    var watchedPid: Int32?
-    var pendingLockPid: Int32?
-    var pendingLauncher: Bool?
-    var deathsMs: [Double]?
-    var readFor: ReadFor?
-}
-
-/// `chief_brain::watch::WatchEvent`, flat: `kind` names the case.
-private nonisolated struct WatchEvent: Encodable {
-    var kind: String
-    var pid: Int32?
-    var locked: Int32?
-    var launcher: Bool?
-    var folder: Bool?
-    var shutdownMarker: Bool?
-    var nowMs: Double?
-    var next: Int32?
-    var nextIsHost: Bool?
-}
-
-/// `chief_brain::watch::WatchEffect`, flat.
-private nonisolated struct WatchEffect: Decodable {
-    var kind: String
-    var pid: Int32?
-    var level: String?
-    var message: String?
-}
-
-private nonisolated struct WatchRequest: Encodable {
-    var state: WatchState
-    var event: WatchEvent
-}
-
-private nonisolated struct WatchReply: Decodable {
-    var state: WatchState
-    var effects: [WatchEffect]
 }
