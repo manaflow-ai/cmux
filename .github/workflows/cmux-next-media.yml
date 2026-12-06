@@ -1055,6 +1055,7 @@ jobs:
   # PR_MEDIA_PRIVATE_TERMS secret and admits only main, feat-cmux-next and
   # nightly-next; a pull request run's ref, refs/pull/N/merge, is refused).
   hand-off:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: Hand the tour to the publisher
     needs: [route, tour]
     if: ${{ github.event_name == 'pull_request' && !cancelled() && needs.route.result == 'success' && needs.route.outputs.wanted == 'true' }}
