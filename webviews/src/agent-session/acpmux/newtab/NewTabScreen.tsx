@@ -3328,9 +3328,7 @@ export function NewTabScreen(props: Props) {
           </div>
           {props.above !== undefined && <div className="nt-above-room">{props.above}</div>}
           {composerCard}
-          {props.isSplit && !props.history ? (
-            <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} />
-          ) : null}
+          {props.isSplit ? <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} /> : null}
           {props.notice}
           {environmentPanel}
         </>
@@ -3345,9 +3343,7 @@ export function NewTabScreen(props: Props) {
             minimal && <div className="nt-composer-room" />
           )}
           {composerCard}
-          {props.isSplit && !props.history ? (
-            <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} />
-          ) : null}
+          {props.isSplit ? <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} /> : null}
           {props.notice}
           {environmentPanel}
           {widgetGrid}
