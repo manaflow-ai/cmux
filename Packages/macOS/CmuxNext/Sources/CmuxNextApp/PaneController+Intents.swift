@@ -267,6 +267,8 @@ extension PaneController {
     /// and then calls its `finish`.
     func prepareClose(_ ids: [StripTabID]) -> PreparedTabClose? {
         guard !ids.isEmpty else { return nil }
+        // A tab out of its strip while its page decided: its hide ends as this close takes it out (same turn).
+        services.closedTabs?.undoToasts.pageHides.lift(ids.map(\.rawValue))
         var commands: [DaemonService.CloseRun] = []
         var surfaces: [SurfaceID] = []
         var keys: [String] = []

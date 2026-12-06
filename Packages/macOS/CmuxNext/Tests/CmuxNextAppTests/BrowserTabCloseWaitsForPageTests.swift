@@ -8,77 +8,143 @@ import CmuxNextDaemonService
 import Foundation
 import Testing
 
-/// User 2026-11-12: "i press cmd w, it closes the tab, then it shows the leave site dialog (and reopens the
-/// page itself)". As in Chrome, a person's close of a live Chromium tab whose page runs beforeunload
-/// (`BrowserUserClosing`) keeps the tab where it is, selected, while the page decides: the page's own close
-/// (no handler, or Leave) closes it then; a page that asks keeps it as it was on Stay, the same page, never
-/// taken out and brought back. The page that decides is the injected `pageDecidesClose`; its own close is
-/// the `.close` request BrowserPageRequests gets (as `CEFTab.browserDidClose` sends it). Through the app
+/// Leo 2026-12-04: "closing tabs is really slow for some reason. it's like... waiting for a tab to load then closing
+/// instead of just closing it?" A person's close of a live Chromium tab whose page runs beforeunload
+/// (`BrowserUserClosing`) takes the tab out of its strip in the close's own turn and shows its neighbour; the page
+/// decides in the background (`PageCloseHides`). Its own close (no handler, or Leave) closes the tab then; a page that
+/// asks brings its tab back at its place, selected, with the same page (User 2026-11-12: never a new page); a page
+/// silent past the limit closes without asking. A pane whose last tab is a deciding page still waits for it. The page
+/// that decides is the injected `pageDecidesClose`; its own close is the `.close` request BrowserPageRequests gets (as
+/// `CEFTab.browserDidClose` sends it), its question the `.activate` `CEFTab.beforeUnloadAsked` sends. Through the app
 /// against a same-tree daemon.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct BrowserTabCloseWaitsForPageTests {
-    /// Cmd-W on a deciding page's tab: it stays in its strip, at its place and selected, until its page closes it.
-    @Test func aDecidingPagesTabStaysInPlaceUntilItsPageCloses() async throws {
-        try await PinnedPageTests.withApp { services, connection in
-            let store = services.daemon.store
-            let pane = try #require(services.windows.active?.focusedPane)
-            let handle = pane.pane.handle
-            let kept = try await connection.newFrontendBrowserTab(url: "https://example.com/kept", engine: .webkit, in: handle, activate: false)
-            let closed = try await connection.newFrontendBrowserTab(url: "https://example.com/form", engine: .webkit, in: handle, activate: true)
-            try await PinnedPageTests.until({ [kept, closed].allSatisfy { store.tab(surface: $0.surface).map { pane.orderedIDs.map(\.rawValue).contains($0.id) } == true } })
-            let id = try #require(store.tab(surface: closed.surface)).id
+    /// Tabs `names` (browser pages) in the focused pane, the last selected, each page made; returns the pane, ids and pages.
+    private func pagesInFocusedPane(_ services: AppServices, _ connection: DaemonConnection,
+                                    _ names: [String]) async throws -> (PaneController, [String], [any BrowserTab]) {
+        let store = services.daemon.store
+        let pane = try #require(services.windows.active?.focusedPane)
+        var ids: [String] = []
+        for name in names {
+            let surface = try await connection.newFrontendBrowserTab(url: "https://example.com/\(name)", engine: .webkit,
+                                                                    in: pane.pane.handle, activate: true).surface
+            try await PinnedPageTests.until({ store.tab(surface: surface).map { pane.orderedIDs.map(\.rawValue).contains($0.id) } == true })
+            ids.append(try #require(store.tab(surface: surface)).id)
+        }
+        var pages: [any BrowserTab] = []
+        for id in ids {
             pane.select(StripTabID(id))
             try await PinnedPageTests.until({ services.cache.browsers[id] != nil }, report: { "the page of \(id) was never made" })
-            let page = try #require(services.cache.browsers[id]?.tab)
-            let order = pane.orderedIDs
+            pages.append(try #require(services.cache.browsers[id]?.tab))
+        }
+        return (pane, ids, pages)
+    }
+
+    /// Cmd-W on a deciding page's tab: the tab leaves its strip and its neighbour shows in the close's own turn, never
+    /// after the page answers; the page's own close then closes the tab. The timing test of the 2026-12-04 report.
+    @Test func aDecidingPagesTabLeavesAtOnceAndItsNeighbourShows() async throws {
+        try await PinnedPageTests.withApp { services, connection in
+            let store = services.daemon.store
+            let (pane, ids, pages) = try await pagesInFocusedPane(services, connection, ["kept", "form"])
+            let (kept, id, page) = (ids[0], ids[1], pages[1])
             let undo = try #require(services.closedTabs?.undoToasts)
             var deciding: Set<String> = [id]
             undo.pageDecidesClose = { _, tab in deciding.contains(tab.rawValue) }
 
+            let start = ContinuousClock.now
             #expect(services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id), origin: .user)))
-            #expect(pane.orderedIDs == order, "the tab left its strip before its page decided: \(pane.orderedIDs) for \(order)")
-            #expect(pane.stripModel.selectedID?.rawValue == id, "the deciding tab lost the selection")
+            let took = ContinuousClock.now - start
+            // Same turn: no await between the close and these reads, so nothing the page or the daemon answers can count.
+            #expect(!pane.orderedIDs.map(\.rawValue).contains(id), "the close waited for its page: \(pane.orderedIDs) after \(took)")
+            #expect(pane.stripModel.selectedID?.rawValue == kept, "the neighbour did not show at once: \(String(describing: pane.stripModel.selectedID))")
+            #expect(took < .milliseconds(100), "the close took \(took) on the main actor")
+            #expect(store.liveTreeLists(tab: id) == true, "the tab closed before its page decided")
 
-            // The page closes (no handler, or Leave): its tab closes then, at once.
+            // The page closes (no handler, or Leave): its tab closes then.
             deciding.remove(id)
             services.cache.pageRequests.browserTab(page, didRequest: .close)
+            #expect(!pane.orderedIDs.map(\.rawValue).contains(id), "the page's close showed its tab again")
             try await PinnedPageTests.until({ store.liveTreeLists(tab: id) == false }, within: .seconds(4),
-                                            report: { "the page's close did not close its tab: \(store.pane(handle)?.tabs.map(\.id) ?? [])" })
-            #expect(!pane.orderedIDs.map(\.rawValue).contains(id))
-            #expect(store.tab(surface: kept.surface) != nil, "the other tab closed")
+                                            report: { "the page's close did not close its tab: \(pane.orderedIDs)" })
+            #expect(store.tab(id: kept) != nil, "the other tab closed")
         }
     }
 
-    /// The page asks ("Leave site?") and the person stays: the tab never left its strip, stays selected with the
-    /// same page (no new page, no reload), and nothing closes it later without asking.
-    @Test func aPageThatAsksKeepsItsTabAndPageWhenThePersonStays() async throws {
+    /// Cmd-W, Cmd-W: the second close, on the neighbour the first one showed (its page deciding too, as a page still
+    /// loading does), also takes effect at once; neither waits for the other's page.
+    @Test func aQuickSecondCloseNeverWaitsForTheNextTabsPage() async throws {
         try await PinnedPageTests.withApp { services, connection in
             let store = services.daemon.store
-            let pane = try #require(services.windows.active?.focusedPane)
-            let handle = pane.pane.handle
-            let kept = try await connection.newFrontendBrowserTab(url: "https://example.com/kept", engine: .webkit, in: handle, activate: false)
-            let asking = try await connection.newFrontendBrowserTab(url: "https://example.com/form", engine: .webkit, in: handle, activate: true)
-            try await PinnedPageTests.until({ [kept, asking].allSatisfy { store.tab(surface: $0.surface).map { pane.orderedIDs.map(\.rawValue).contains($0.id) } == true } })
-            let id = try #require(store.tab(surface: asking.surface)).id
-            pane.select(StripTabID(id))
-            try await PinnedPageTests.until({ services.cache.browsers[id] != nil }, report: { "the page of \(id) was never made" })
-            let page = try #require(services.cache.browsers[id]?.tab)
+            let (pane, ids, pages) = try await pagesInFocusedPane(services, connection, ["kept", "loading", "first"])
+            let (kept, next, first) = (ids[0], ids[1], ids[2])
+            let undo = try #require(services.closedTabs?.undoToasts)
+            var deciding: Set<String> = [next, first]
+            undo.pageDecidesClose = { _, tab in deciding.contains(tab.rawValue) }
+
+            let close = { () -> Bool in
+                guard let selected = pane.stripModel.selectedID else { return false }
+                return services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: selected.rawValue), origin: .user))
+            }
+            #expect(close())
+            #expect(pane.stripModel.selectedID?.rawValue == next, "the first close did not show its neighbour at once")
+            #expect(close())
+            #expect(!pane.orderedIDs.map(\.rawValue).contains { [next, first].contains($0) }, "the second close waited for a page: \(pane.orderedIDs)")
+            #expect(pane.stripModel.selectedID?.rawValue == kept)
+
+            deciding = []
+            for page in pages.dropFirst() { services.cache.pageRequests.browserTab(page, didRequest: .close) }
+            try await PinnedPageTests.until({ [next, first].allSatisfy { store.liveTreeLists(tab: $0) == false } }, within: .seconds(6),
+                                            report: { "open: \(pane.orderedIDs)" })
+            #expect(pane.orderedIDs.map(\.rawValue).contains(kept))
+        }
+    }
+
+    /// The page asks ("Leave site?") and the person stays: the tab comes back at its place, selected, with the same
+    /// page (no new page, no reload), and nothing closes it later without asking.
+    @Test func aPageThatAsksBringsItsTabBackWithTheSamePage() async throws {
+        try await PinnedPageTests.withApp { services, connection in
+            let store = services.daemon.store
+            let (pane, ids, pages) = try await pagesInFocusedPane(services, connection, ["kept", "form"])
+            let (id, page) = (ids[1], pages[1])
             let order = pane.orderedIDs
             let undo = try #require(services.closedTabs?.undoToasts)
+            undo.pageHides.limit = .seconds(1)
             undo.pageDecidesClose = { _, tab in tab.rawValue == id }
 
             #expect(services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id), origin: .user)))
-            // The page asks and the person answers Stay: the page never closes. Watch past any close deadline.
+            #expect(!pane.orderedIDs.map(\.rawValue).contains(id), "the close waited for its page")
+            // The page asks: as `CEFTab.beforeUnloadAsked`, it asks to come forward.
+            services.cache.pageRequests.browserTab(page, didRequest: .activate)
+            #expect(pane.orderedIDs == order, "the asking tab did not come back at its place: \(pane.orderedIDs)")
+            #expect(pane.stripModel.selectedID?.rawValue == id, "the asking tab is not selected")
+            // The person stays: watch past the silent-page limit.
             var left = false
-            let until = ContinuousClock.now + .seconds(6)
+            let until = ContinuousClock.now + .seconds(3)
             while ContinuousClock.now < until {
                 if pane.orderedIDs != order || pane.stripModel.selectedID?.rawValue != id { left = true }
                 try await Task.sleep(for: .milliseconds(10))
             }
             #expect(!left, "the asking tab left its strip or its selection")
-            #expect(pane.orderedIDs == order)
             #expect(services.cache.browsers[id]?.tab === page, "the tab got a new page (reloaded)")
             #expect(store.liveTreeLists(tab: id) == true, "a page that asks was closed without the person's Leave")
+        }
+    }
+
+    /// A page that never answers (a hung renderer) never keeps its tab: past the limit it closes without asking.
+    @Test func aSilentPageClosesItsTabPastTheLimit() async throws {
+        try await PinnedPageTests.withApp { services, connection in
+            let store = services.daemon.store
+            let (pane, ids, _) = try await pagesInFocusedPane(services, connection, ["kept", "hung"])
+            let id = ids[1]
+            let undo = try #require(services.closedTabs?.undoToasts)
+            undo.pageHides.limit = .milliseconds(300)
+            undo.pageDecidesClose = { _, tab in tab.rawValue == id }
+
+            #expect(services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id), origin: .user)))
+            #expect(!pane.orderedIDs.map(\.rawValue).contains(id))
+            try await PinnedPageTests.until({ store.liveTreeLists(tab: id) == false }, within: .seconds(5),
+                                            report: { "the silent page's tab never closed: \(pane.orderedIDs)" })
+            #expect(!pane.orderedIDs.map(\.rawValue).contains(id), "the silent page's tab came back")
         }
     }
 
