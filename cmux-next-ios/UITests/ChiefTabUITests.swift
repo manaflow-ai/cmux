@@ -204,8 +204,11 @@ final class ChiefTabUITests: XCTestCase {
         // The bar's own frame holds its glass; its buttons sit inside it.
         let buttonsTop = bar.buttons.allElementsBoundByIndex.filter(\.exists).map(\.frame.minY).min() ?? bar.frame.minY
         let tabTop = bar.frame.height > 20 ? min(bar.frame.minY, buttonsTop) : buttonsTop
+        let probe = app.descendants(matching: .any)["chief.root.tabBarClearance"].firstMatch
+        let measured = probe.exists ? (probe.value as? String ?? "-") : "no probe"
         XCTAssertLessThanOrEqual(plus.frame.maxY, tabTop - 4,
-                                 "the message box (\(plus.frame)) rests above the tab bar (\(bar.frame), buttons from \(buttonsTop))", file: file, line: line)
+                                 "the message box (\(plus.frame)) rests above the tab bar (\(bar.frame), buttons from \(buttonsTop)); "
+                                 + "the root measured \(measured)", file: file, line: line)
     }
 
     @MainActor
@@ -215,7 +218,7 @@ final class ChiefTabUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         // Chief's AI sharing was agreed to before, so a send goes out at once.
-        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-tabbar-probe",
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", look, "-cmuxMobile.chief.aiSharingConsent", "YES"]
         app.launchArguments += arguments

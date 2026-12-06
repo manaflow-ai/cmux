@@ -35,7 +35,8 @@ final class TabBarVisibilityUITests: XCTestCase {
     private func checkScrolling(tab: String, extraArguments: [String] = [], scrolls rowID: String? = nil) {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", tab, "-cmux-mobile-no-restore"] + extraArguments
+        // The Feed tab shows only with its developer switch on (FeedHiddenUITests): this suite checks all four.
+        app.launchArguments += ["-cmux-mobile-tab", tab, "-cmux-mobile-no-restore", "-devswitch.features.feed", "on"] + extraArguments
         app.launch()
         // First run of mock data: pick the team.
         app.passFirstRunSetup()

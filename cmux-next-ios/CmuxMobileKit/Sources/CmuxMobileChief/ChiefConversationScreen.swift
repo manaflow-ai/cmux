@@ -772,6 +772,11 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         return top === self || view.isDescendant(of: top.view)
     }
 
+    public override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        clearTabBar()
+    }
+
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         clearTabBar()
@@ -788,21 +793,64 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     static let tabBarGap: CGFloat = 4
 
     /// The Chief tab's root sits over the floating tab bar, which leaves the root's bottom safe
-    /// area a few points short of its glass: the message box touched it, partly under it. The
-    /// missing height and a gap (``tabBarGap``) go into the bottom safe area, so the message box
-    /// rests above the bar and the transcript still scrolls under it. The keyboard is unchanged:
-    /// it covers the bar, and the message box rides the keyboard's top. A pushed Chief (no tab
-    /// bar) gets nothing.
+    /// area a few points short of the bar: the message box touched it, partly under it. The
+    /// missing height and a gap (``tabBarGap``) go into the conversation's bottom safe area, so
+    /// the message box rests above the bar and the transcript still scrolls under it. The
+    /// conversation's own (`additionalSafeAreaInsets` of the child): SwiftUI owns the safe area
+    /// of the view it hosts. The keyboard is unchanged: it covers the bar, and the message box
+    /// rides its top. A pushed Chief (no tab bar) gets nothing.
     private func clearTabBar() {
-        guard root != nil else { return }
+        guard root != nil, conversation.isViewLoaded else { return }
+        let content = conversation.view!
         var inset: CGFloat = 0
-        if let tabs = tabBarController, !tabs.isTabBarHidden, tabs.tabBar.window != nil, !tabs.tabBar.isHidden {
-            let barTop = tabs.tabBar.convert(tabs.tabBar.bounds, to: view).minY
-            let base = view.safeAreaInsets.bottom - additionalSafeAreaInsets.bottom
-            inset = Self.tabBarInset(viewHeight: view.bounds.height, barTop: barTop, safeBottom: base)
+        var barTop: CGFloat?
+        let base = content.safeAreaInsets.bottom - conversation.additionalSafeAreaInsets.bottom
+        if let bar = shownTabBar {
+            let top = bar.convert(bar.bounds, to: content).minY
+            barTop = top
+            inset = Self.tabBarInset(viewHeight: content.bounds.height, barTop: top, safeBottom: base)
         }
-        if abs(additionalSafeAreaInsets.bottom - inset) > 0.5 { additionalSafeAreaInsets.bottom = inset }
+        if abs(conversation.additionalSafeAreaInsets.bottom - inset) > 0.5 { conversation.additionalSafeAreaInsets.bottom = inset }
+        #if DEBUG
+        guard Self.probesTabBar else { return }
+        tabBarClearanceProbe.accessibilityValue = "inset=\(Int(inset)) barTop=\(barTop.map { "\(Int($0))" } ?? "-") "
+            + "safeBottom=\(Int(base)) height=\(Int(content.bounds.height))"
+        #endif
     }
+
+    /// The tab bar on screen under the root: its tab bar controller's (an ancestor's, else the
+    /// window's), while it shows.
+    private var shownTabBar: UITabBar? {
+        var tabs = tabBarController
+        if tabs == nil, let rootController = view.window?.rootViewController {
+            var queue = [rootController]
+            while tabs == nil, !queue.isEmpty {
+                let next = queue.removeFirst()
+                tabs = next as? UITabBarController
+                queue += next.children
+            }
+        }
+        guard let tabs, !tabs.isTabBarHidden else { return nil }
+        let bar = tabs.tabBar
+        guard bar.window != nil, !bar.isHidden, bar.alpha > 0.01 else { return nil }
+        return bar
+    }
+
+    #if DEBUG
+    /// UI tests only (`-cmux-mobile-tabbar-probe`, as the shell's tab bar probe).
+    private static let probesTabBar = CommandLine.arguments.contains("-cmux-mobile-tabbar-probe")
+
+    /// What ``clearTabBar()`` measured, for a UI test's message (`chief.root.tabBarClearance`).
+    private lazy var tabBarClearanceProbe: UIView = {
+        let probe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        probe.isUserInteractionEnabled = false
+        probe.isAccessibilityElement = true
+        probe.accessibilityIdentifier = "chief.root.tabBarClearance"
+        probe.accessibilityLabel = "Tab bar clearance"
+        view.addSubview(probe)
+        return probe
+    }()
+    #endif
 
     /// The extra bottom safe area that puts the message box ``tabBarGap`` above a tab bar whose
     /// top is `barTop` (in a view `viewHeight` tall whose own bottom safe area is `safeBottom`).
@@ -875,6 +923,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        clearTabBar()
         enableEdgePop()
         Self.shown = self
         session.isVisible = true
