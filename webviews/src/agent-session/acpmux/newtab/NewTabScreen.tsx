@@ -97,6 +97,7 @@ import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
 import { DEFAULT_PICK_MODEL, useChipPick, useLastModelLookup } from "../lastPick";
 import { useGhostSuffix, useGhostText } from "../composer/ghostText";
 import { learnHarness, predictHarness, readRouting, type RoutingReason, writeRouting } from "./harnessRouting";
+import { mergedSites, readTypedSites, withTypedSite, writeTypedSites } from "./siteCompletion";
 import { holdCloudAgentPick } from "../cloudAgentPick";
 import type { ChatStartPick } from "../chatStartPick";
 import { useDeviceChats } from "./deviceChats";
@@ -1248,6 +1249,15 @@ export function NewTabScreen(props: Props) {
   // Read again at the page's first key: a prewarmed spare page then has the picks other pages taught.
   const [routing, setRouting] = useState(readRouting);
   const routingRead = useRef(false);
+  // The hosts the person opened from New Tab by typing (siteCompletion.ts): what short text completes to,
+  // also where a site redirects elsewhere (gmail.com to mail.google.com). Read again at the first key too.
+  const [typedSites, setTypedSites] = useState(readTypedSites);
+  const rememberOpened = (url: string) => {
+    if (!/^https?:/i.test(url.trim())) return;
+    const next = withTypedSite(readTypedSites(), shortHost(url), Date.now());
+    setTypedSites(next);
+    writeTypedSites(next);
+  };
   const basePick = useChipPick(chatFolder, startAsLocal);
   const routable = useMemo(
     () => snapshot.catalog.filter((entry) => !entry.folder && !entry.unavailable).map((entry) => entry.id),
@@ -1583,12 +1593,18 @@ export function NewTabScreen(props: Props) {
     barText ? listingWanted(barText, barAgents, home, harness) : undefined,
     props.completeFolder,
   );
+  // The host's lists, with the sites this page saw typed merged in; a new object only when either changes.
+  const barSites = useMemo(() => mergedSites(omnibar.sites, typedSites), [omnibar.sites, typedSites]);
+  const barOmnibar = useMemo(
+    () => ({ ...omnibar, sites: barSites, ...(profiles ? {} : { profiles: undefined }) }),
+    [omnibar, barSites, profiles],
+  );
   const suggested = profilePick
     ? profileRows(typed, profilePick.url, profiles ?? [])
     : touched && !shell && !commandTyping
       ? searchWords(
           screenRows(typed, {
-            omnibar: profiles ? omnibar : { ...omnibar, profiles: undefined },
+            omnibar: barOmnibar,
             home,
             translate: nt,
             create: props.onCreate ? ["terminal", "browser", "chat"] : ["chat"],
@@ -1930,8 +1946,10 @@ export function NewTabScreen(props: Props) {
       case "search":
         return props.onSearch(row.text, how);
       case "open":
+        rememberOpened(row.url);
         return props.onOpen(row.url, how);
       case "history":
+        rememberOpened(row.url);
         return props.onOpen(row.url, how);
       case "tab":
         return props.onJump("tab", row.id);
@@ -1985,6 +2003,7 @@ export function NewTabScreen(props: Props) {
     if (!routingRead.current) {
       routingRead.current = true;
       setRouting(readRouting());
+      setTypedSites(readTypedSites());
     }
     emoji.request();
     setTouched(true);

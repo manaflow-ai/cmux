@@ -8,9 +8,13 @@ import { EMPTY_OMNIBAR, omnibarContext, type OmnibarContext } from "../src/agent
 import { ghostSuffix, screenRows, type ScreenRow } from "../src/agent-session/acpmux/newtab/screenModel";
 import {
   HALF_LIFE_MS,
+  mergedSites,
   type OmnibarSite,
+  readTypedSites,
   SHORT_INPUT_LENGTH,
   siteCompletion,
+  withTypedSite,
+  writeTypedSites,
 } from "../src/agent-session/acpmux/newtab/siteCompletion";
 
 const NOW = Date.UTC(2026, 11, 5, 20);
@@ -121,6 +125,34 @@ describe("screenRows: the completed site leads and the field ghosts its rest", (
   test("three letters keep the full rules: visited pages, then the top sites", () => {
     const rows = rowsFor("red", { sites: [] });
     expect(rows.some((row) => row.type === "open" && row.text === "reddit.com")).toBe(true);
+  });
+});
+
+describe("typed sites: what the person typed, not where it redirected", () => {
+  test("gmail.com typed twice completes 'gm' though the browser kept only mail.google.com", () => {
+    const history = [site("mail.google.com", 0, 80), site("google.com", 0, 300)];
+    expect(siteCompletion("gm", history, NOW)).toBe(undefined);
+    const typed = withTypedSite(withTypedSite([], "gmail.com", NOW - DAY), "www.gmail.com", NOW);
+    expect(typed).toEqual([{ host: "gmail.com", typed: 2, visits: 2, last: NOW }]);
+    expect(siteCompletion("gm", mergedSites(history, typed), NOW)).toBe("gmail.com");
+  });
+
+  test("counts add per host and the later visit stands", () => {
+    const merged = mergedSites([site("github.com", 1, 10, 3)], [site("github.com", 2, 2, 1), site("linear.app", 1, 1)]);
+    expect(merged).toEqual([site("github.com", 3, 12, 1), site("linear.app", 1, 1)]);
+  });
+
+  test("the store keeps at most 200 hosts, newest first, and survives a bad value", () => {
+    const items = new Map<string, string>();
+    const store = { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) };
+    let sites: OmnibarSite[] = [];
+    for (let index = 0; index < 250; index += 1) sites = withTypedSite(sites, `site${index}.example`, NOW + index);
+    writeTypedSites(sites, store);
+    const read = readTypedSites(store);
+    expect(read.length).toBe(200);
+    expect(read[0]!.host).toBe("site249.example");
+    items.set("cmux.agentPane.typedSites", "{bad");
+    expect(readTypedSites(store)).toEqual([]);
   });
 });
 

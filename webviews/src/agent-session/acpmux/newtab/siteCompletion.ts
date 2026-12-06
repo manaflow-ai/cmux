@@ -73,3 +73,62 @@ export function omnibarSites(value: unknown): OmnibarSite[] {
   }
   return sites;
 }
+
+/// The sites this page saw the person open by typing (newtab `activate`): the host they typed or picked, not
+/// where it redirected. A browser keeps only a page's final address, so "gmail.com" lands in history as
+/// mail.google.com and "gm" could never complete; this keeps what was typed. This origin's localStorage
+/// only, at most MAX_NEW_TAB_SITES hosts (the oldest drop first).
+const TYPED_KEY = "cmux.agentPane.typedSites";
+
+type Store = { getItem(name: string): string | null; setItem(name: string, value: string): void };
+
+function pageStore(): Store | undefined {
+  try {
+    return typeof localStorage === "undefined" ? undefined : localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readTypedSites(store: Store | undefined = pageStore()): OmnibarSite[] {
+  try {
+    return omnibarSites(JSON.parse(store?.getItem(TYPED_KEY) ?? "[]"));
+  } catch {
+    return [];
+  }
+}
+
+/// `sites` after the person opened `host` at `now`: one more typed visit, newest first, bounded.
+export function withTypedSite(sites: readonly OmnibarSite[], host: string, now: number): OmnibarSite[] {
+  const key = host.trim().toLowerCase().replace(/^www\./, "");
+  if (!key || /\s/.test(key)) return [...sites];
+  const known = sites.find((site) => site.host === key);
+  const next = { host: key, typed: (known?.typed ?? 0) + 1, visits: (known?.visits ?? 0) + 1, last: now };
+  return [next, ...sites.filter((site) => site.host !== key)].slice(0, MAX_NEW_TAB_SITES);
+}
+
+export function writeTypedSites(sites: readonly OmnibarSite[], store: Store | undefined = pageStore()): void {
+  try {
+    store?.setItem(TYPED_KEY, JSON.stringify(sites));
+  } catch {
+    // A full or refused store: the next page starts from the last list kept.
+  }
+}
+
+/// The host's visited sites and the page's typed ones, one row per host: counts add (they count different
+/// visits: a page load, an address typed here), the later visit stands.
+export function mergedSites(host: readonly OmnibarSite[] | undefined, typed: readonly OmnibarSite[]): OmnibarSite[] {
+  if (!typed.length) return host ? [...host] : [];
+  const byHost = new Map<string, OmnibarSite>();
+  for (const site of host ?? []) byHost.set(site.host, site);
+  for (const site of typed) {
+    const known = byHost.get(site.host);
+    byHost.set(
+      site.host,
+      known
+        ? { host: site.host, typed: known.typed + site.typed, visits: known.visits + site.visits, last: Math.max(known.last, site.last) }
+        : site,
+    );
+  }
+  return [...byHost.values()];
+}

@@ -9,6 +9,10 @@ if you changed a prompt to Claude because you like Claude for these prompts, or 
 Code: `webviews/src/agent-session/acpmux/newtab/siteCompletion.ts`; the host sends `newTab.omnibar.sites`
 (`AgentPaneOmnibar.sites(of:now:)`), at most 200 sites by host with typed and plain visit counts.
 
+The page also keeps the hosts the person opened from New Tab (typed or picked) in its own localStorage
+(`cmux.agentPane.typedSites`, at most 200): cmux's history keeps only a page's final address, so a typed
+`gmail.com` is stored as `mail.google.com` and would never complete "gm". The two lists merge by host.
+
 Rule, below `SHORT_INPUT_LENGTH` (3) characters: lowercase text with no space completes to the site
 whose weight `(10 × typed + visits) × 0.5^(age / 30 days)` is above half the weight of every site that
 starts with it and at least 1. A site with no typed visit needs 5 visits for one letter, 2 for two.
