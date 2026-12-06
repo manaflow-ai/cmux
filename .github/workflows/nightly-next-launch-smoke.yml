@@ -186,15 +186,10 @@ jobs:
     name: smoke ${{ needs.pick.outputs.build }}
     needs: pick
     if: needs.pick.result == 'success' && needs.pick.outputs.checked != 'true' && (github.event_name != 'schedule' || needs.pick.outputs.in_flight == '')
-    # No secrets and no environment: it runs the published app. A scheduled run takes the nightly slot, with no
-    # runner read: the slot admits only nightly jobs, so its queue moves (on 2026-11-02 at 15:09Z eleven smokes sat on
-    # the side label behind PR jobs while eight slot listeners were idle). A refused attempt is re-run by
-    # owned_pool_rescue.SIDE_WORKFLOW_PATHS. With no nightly slot named, a scheduled run takes Blacksmith macOS 26,
-    # never the side label, which no rescue watches for it. A dispatch, which the slot refuses, and a same-repository
-    # pull request ask the CI controller for a GUI session on attempt 1 (`cmux-mac` plus `cmux-gui-ready`, CI v2 step
-    # 9, hq#49042: a console carrier with a granted CuaDriver, one display job per GUI user session, never a whole
-    # Mac), then MACOS_RUNNER_26 or Blacksmith macOS 26. Never a GitHub-hosted Mac.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || github.event_name == 'schedule' && startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || github.event_name == 'schedule' && (vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && vars.CI_SIDE_LANE_RUNNER || 'blacksmith-6vcpu-macos-26') || vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && fromJSON('["cmux-mac","cmux-gui-ready"]') || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }}
+    # The scheduled smoke needs a GUI session on an ARM64 Mac with 2 cores and 4 GiB.
+    # On the third automated attempt and later, use the existing hosted escape.
+    # Dispatch and pull request jobs keep their separate runner selection.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || github.event_name == 'schedule' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && fromJSON('["cmux-mac","ARM64","cmux-size-2c","cmux-mem-4g","cmux-gui-ready"]') || github.event_name == 'schedule' && 'blacksmith-6vcpu-macos-26' || vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && fromJSON('["cmux-mac","cmux-gui-ready"]') || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 20
     permissions:
       contents: read
