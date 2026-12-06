@@ -9047,133 +9047,264 @@
         }
       }
     },
-    "terminal.noFreePty.todo": {
+    "terminal.noFreePty.title.remote": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Close tabs or apps you no longer need, then try again."
+            "value": "This machine is out of terminals"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "أغلق علامات التبويب أو التطبيقات التي لم تعد تحتاجها، ثم حاول مرة أخرى."
+            "value": "نفدت الطرفيات على هذا الجهاز"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zatvorite kartice ili aplikacije koje vam više ne trebaju, pa pokušajte ponovo."
+            "value": "Ova mašina je ostala bez terminala"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Luk faner eller apps, du ikke længere har brug for, og prøv igen."
+            "value": "Denne maskine har ikke flere terminaler"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Schließe Tabs oder Apps, die du nicht mehr brauchst, und versuche es erneut."
+            "value": "Dieser Rechner hat keine freien Terminals mehr"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Cierra las pestañas o apps que ya no necesites y vuelve a intentarlo."
+            "value": "Esta máquina se ha quedado sin terminales"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Fermez les onglets ou les apps dont vous n’avez plus besoin, puis réessayez."
+            "value": "Cette machine n’a plus de terminaux disponibles"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chiudi le schede o le app che non ti servono più, poi riprova."
+            "value": "Questa macchina ha esaurito i terminali"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "不要になったタブやアプリを閉じてから、もう一度お試しください。"
+            "value": "このマシンのターミナルの空きがありません"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "បិទផ្ទាំង ឬកម្មវិធីដែលអ្នកលែងត្រូវការ រួចព្យាយាមម្ដងទៀត។"
+            "value": "ម៉ាស៊ីននេះអស់ terminal ហើយ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "더 이상 필요 없는 탭이나 앱을 닫은 다음 다시 시도하세요."
+            "value": "이 컴퓨터에서 더 이상 터미널을 열 수 없습니다"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Lukk faner eller apper du ikke lenger trenger, og prøv igjen."
+            "value": "Denne maskinen har ikke flere terminaler"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zamknij niepotrzebne karty lub aplikacje, a potem spróbuj ponownie."
+            "value": "Ta maszyna nie ma już wolnych terminali"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Feche as abas ou apps de que não precisa mais e tente de novo."
+            "value": "Esta máquina ficou sem terminais"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Закройте ненужные вкладки или приложения и попробуйте снова."
+            "value": "На этой машине закончились терминалы"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ปิดแท็บหรือแอปที่ไม่ต้องใช้แล้ว แล้วลองอีกครั้ง"
+            "value": "เครื่องนี้ไม่มีเทอร์มินัลว่างแล้ว"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Artık gerekmeyen sekmeleri veya uygulamaları kapatıp yeniden deneyin."
+            "value": "Bu makinede boş terminal kalmadı"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Закрийте непотрібні вкладки або програми й спробуйте ще раз."
+            "value": "На цій машині закінчилися термінали"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Đóng các tab hoặc ứng dụng bạn không còn cần, rồi thử lại."
+            "value": "Máy này đã hết terminal"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "关闭不再需要的标签页或应用，然后重试。"
+            "value": "这台机器的终端已用尽"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "關閉不再需要的分頁或 App，然後再試一次。"
+            "value": "這台機器的終端機已用盡"
+          }
+        }
+      }
+    },
+    "terminal.noFreePty.wait": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close tabs or apps you no longer need. The shell starts once one is free."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "أغلق علامات التبويب أو التطبيقات التي لم تعد تحتاجها. تبدأ الصدفة عندما تتوفر واحدة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zatvorite kartice ili aplikacije koje vam više ne trebaju. Ljuska se pokreće čim se jedan oslobodi."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Luk faner eller apps, du ikke længere har brug for. Skallen starter, så snart en er ledig."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Schließe Tabs oder Apps, die du nicht mehr brauchst. Die Shell startet, sobald eines frei ist."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cierra las pestañas o apps que ya no necesites. La shell se inicia en cuanto haya uno libre."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fermez les onglets ou les apps dont vous n’avez plus besoin. Le shell démarre dès qu’un terminal se libère."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chiudi le schede o le app che non ti servono più. La shell si avvia appena se ne libera uno."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "不要になったタブやアプリを閉じてください。空きができるとシェルが起動します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បិទផ្ទាំង ឬកម្មវិធីដែលអ្នកលែងត្រូវការ។ សែលនឹងចាប់ផ្ដើមនៅពេលមានមួយទំនេរ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "더 이상 필요 없는 탭이나 앱을 닫으세요. 자리가 나면 셸이 시작됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Lukk faner eller apper du ikke lenger trenger. Skallet starter så snart en er ledig."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zamknij niepotrzebne karty lub aplikacje. Powłoka uruchomi się, gdy któryś się zwolni."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Feche as abas ou apps de que não precisa mais. O shell inicia assim que um ficar livre."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Закройте ненужные вкладки или приложения. Оболочка запустится, как только один освободится."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ปิดแท็บหรือแอปที่ไม่ต้องใช้แล้ว เชลล์จะเริ่มเมื่อมีที่ว่าง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Artık gerekmeyen sekmeleri veya uygulamaları kapatın. Biri boşalınca kabuk başlar."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Закрийте непотрібні вкладки або програми. Оболонка запуститься, щойно один звільниться."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đóng các tab hoặc ứng dụng bạn không còn cần. Shell sẽ khởi động khi có chỗ trống."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "关闭不再需要的标签页或应用。有空闲时 shell 会自动启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "關閉不再需要的分頁或 App。有空位時 shell 會自動啟動。"
           }
         }
       }
@@ -9698,137 +9829,6 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "macOS 最多同時允許 %1$lld 個。已占用 %2$lld 個。"
-          }
-        }
-      }
-    },
-    "terminal.noFreePty.retry": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try Again"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "حاول مرة أخرى"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pokušaj ponovo"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Prøv igen"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Erneut versuchen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Reintentar"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Réessayer"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Riprova"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "もう一度試す"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ព្យាយាមម្ដងទៀត"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "다시 시도"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Prøv igjen"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Spróbuj ponownie"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tentar de novo"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Повторить"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ลองอีกครั้ง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Yeniden Dene"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Спробувати ще раз"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Thử lại"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "重试"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "再試一次"
           }
         }
       }

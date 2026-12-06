@@ -219,6 +219,23 @@ pub(super) fn resource_terminal_surface(
     mux: &Mux,
     selectors: &crate::ResourceSelectors,
 ) -> Result<(TerminalPublicId, Arc<crate::Surface>), ResourceError> {
+    resource_terminal_surface_with(mux, selectors, Mux::wake_lazy_terminal)
+}
+
+/// [`resource_terminal_surface`] for a view attaching or a renderer: a parked
+/// terminal whose last start failed stays dead (`Mux::wake_lazy_tab_for_view`).
+pub(super) fn resource_terminal_view(
+    mux: &Mux,
+    selectors: &crate::ResourceSelectors,
+) -> Result<(TerminalPublicId, Arc<crate::Surface>), ResourceError> {
+    resource_terminal_surface_with(mux, selectors, Mux::wake_lazy_terminal_for_view)
+}
+
+fn resource_terminal_surface_with(
+    mux: &Mux,
+    selectors: &crate::ResourceSelectors,
+    wake: fn(&Mux, &TerminalPublicId) -> bool,
+) -> Result<(TerminalPublicId, Arc<crate::Surface>), ResourceError> {
     let mut route = selectors.clone();
     route.client = None;
     let terminal_id = mux
@@ -226,7 +243,7 @@ pub(super) fn resource_terminal_surface(
         .terminal
         .ok_or_else(|| ResourceError::not_found("terminal", "<resolved>"))?;
     // A parked terminal starts on its first need (mux/terminal_respawn/lazy.rs).
-    mux.wake_lazy_terminal(&terminal_id);
+    wake(mux, &terminal_id);
     let surface_id = mux
         .resource_surface_for_terminal(&terminal_id)
         .ok_or_else(|| ResourceError::not_found("terminal", terminal_id.as_str()))?;

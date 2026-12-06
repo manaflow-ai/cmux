@@ -308,6 +308,8 @@ fn holder_environment(
     for key in crate::shell_integration::keys_to_unset_in_child(&launch.env) {
         env.remove(OsStr::new(key));
     }
+    // A test's injected PTY failures are the holder's alone, never a shell's.
+    env.remove(OsStr::new(cmux_holder::TEST_OPENPTY_FAILURES_ENV));
     env
 }
 

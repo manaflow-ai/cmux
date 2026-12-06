@@ -21,8 +21,8 @@ use super::mark_resource_client_attached;
 use super::message_writer::long_connection::stream_start_error;
 use super::render_state_message;
 use super::resource_browser_surface;
+use super::resource_clients::resource_terminal_view;
 use super::resource_stream_end;
-use super::resource_terminal_surface;
 use super::rollback_failed_attach;
 use super::wait_for_initial_browser_resize;
 use crate::BrowserAttachState;
@@ -239,7 +239,7 @@ pub(super) fn prepare_terminal_resource_attach(
     request: &crate::resource_router::ParsedResourceRequest,
 ) -> Result<(Value, TerminalResourceAttachStart), ResourceError> {
     let operation = "terminal.attach";
-    let (terminal_id, surface) = resource_terminal_surface(mux, &request.selectors)?;
+    let (terminal_id, surface) = resource_terminal_view(mux, &request.selectors)?;
     let stream_id = resource_stream_id(request)?;
     let initial_size = super::wire_values::paired_attach_size::<u16>(request, "cols", "rows")?;
     // A read-only attach watches: its size never reaches terminal sizing.

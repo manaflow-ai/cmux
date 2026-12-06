@@ -144,10 +144,16 @@ impl Mux {
             if reserve_replayed {
                 anyhow::bail!("terminal_create_replayed");
             }
-            // A plain shell (no command, no extra environment) that finds no
-            // free PTY keeps its tab (below).
-            let plain_shell =
-                prelaunched.is_none() && opts.command.is_none() && reservation_env.is_empty();
+            // A shell (the default one, or an interactive shell the caller
+            // integrated, with any environment) in a workspace that finds no
+            // free PTY keeps its tab (below); a command's caller waits for
+            // its program, so it gets the error.
+            let keeps_tab_without_pty = prelaunched.is_none()
+                && !detached_terminals::is_detached_key(workspace_key)
+                && opts
+                    .command
+                    .as_deref()
+                    .is_none_or(crate::workspace_registry::relaunch_store::is_interactive_shell);
             let launched =
                 prelaunched.as_ref().map_or(&opts, |prelaunched| prelaunched.launch_opts());
             if !incognito {
@@ -215,7 +221,10 @@ impl Mux {
                         // the cause, and its next need starts it once a PTY is
                         // free (`terminal_respawn/lazy.rs`).
                         #[cfg(unix)]
-                        if plain_shell && !incognito {
+                        if keeps_tab_without_pty
+                            && !incognito
+                            && terminal_respawn::lazy::in_lazy_scope()
+                        {
                             return self.create_terminal_without_pty(
                                 id,
                                 opts,

@@ -22,7 +22,7 @@ final class TerminalLinkWatch {
     private weak var io: DaemonTerminalIO?
     private weak var model: TerminalSurfaceModel?
     private weak var session: TerminalSession?
-    private let surface: SurfaceID
+    private let surface: SurfaceID, local: Bool // local: it runs on this Mac, so this Mac's PTY table is its own.
     private var epoch: Int
     private var dead: Bool
     private var stall: TerminalShellStall?
@@ -30,16 +30,13 @@ final class TerminalLinkWatch {
     /// a reconnect never repeats an old view's folder onto a reused surface.
     private var directory: String?
     private var stopped = false
-    /// The terminal runs on this Mac, so this Mac's PTY table is its own.
-    private let local: Bool
 
     // cx-qxxu: released with its terminal, which Cmd-T's New Tab page can withdraw while its
     // action runs; a main-actor deinit's hop traps there (cx-t7hu).
     nonisolated deinit {}
 
     init(store: DaemonStore, surface: SurfaceID, io: DaemonTerminalIO, session: TerminalSession, local: Bool = false) {
-        self.local = local
-        self.store = store
+        self.local = local; self.store = store
         self.surface = surface
         self.io = io
         self.session = session
@@ -64,7 +61,7 @@ final class TerminalLinkWatch {
             _ = store.tab(surface: surface)?.dead
             _ = store.tab(surface: surface)?.end
             _ = store.tab(surface: surface)?.terminalState
-            _ = model?.workingDirectory
+            _ = (model?.workingDirectory, session?.view.noFreePtyCmuxTerminals == nil ? nil : store.runningTerminalCount)
         } onChange: { [weak self] in
             // task-owner: one hop per observed change, re-arms itself; ends with the watch
             Task { @MainActor [weak self] in self?.changed() }
@@ -116,10 +113,7 @@ final class TerminalLinkWatch {
         let tab = store?.tab(surface: surface)
         let loss = (tab?.dead ?? false) ? Self.hostLoss(tab?.end) : nil
         session?.hostLossCause = loss == nil ? nil : tab?.end?.cause.map(Self.hostLossCause)
-        // This Mac ran out of PTYs: the notice in the terminal says how many of them cmux's terminals hold.
-        session?.noFreePtyCmuxTerminals = loss == .restartFailedNoFreeTerminal && local
-            ? store?.liveTabs.count(where: { $0.kind == .pty && !$0.dead }) : nil
-        session?.hostLoss = loss
+        session?.view.noFreePtyCmuxTerminals = loss == .restartFailedNoFreeTerminal && local ? store?.runningTerminalCount : nil; session?.hostLoss = loss
     }
 
     /// The banner's evidence for a host loss's `end.cause`.

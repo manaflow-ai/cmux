@@ -111,22 +111,33 @@ pub fn spawn_may_have_started(error: &io::Error) -> bool {
 /// Whether the holder refused a [`HolderLink::spawn`] because the machine has
 /// no free PTY: its `PTY_EXHAUSTED` answer, or the words a holder from before
 /// that code (one keeps running across updates) put in its `SPAWN_FAILED`
-/// answer for a full table: `open a PTY: ` and the errno ENXIO, EAGAIN or -6.
+/// answer for a full table: `open a PTY: ` and the errno ENXIO, EAGAIN, -6
+/// or ENOSPC, unless the table it names (`N PTYs open of LIMIT`) had room.
 pub fn spawn_found_no_free_pty(error: &io::Error) -> bool {
-    use crate::holder::error_code::{PTY_EXHAUSTED, SPAWN_FAILED};
-    let Some(refusal) = error.get_ref().and_then(|inner| inner.downcast_ref::<NotStarted>())
-    else {
+    use crate::error_code::{PTY_EXHAUSTED, SPAWN_FAILED};
+    let Some(refusal) = error.get_ref().and_then(|inner| inner.downcast_ref::<NotStarted>()) else {
         return false;
     };
     match refusal.code {
         Some(PTY_EXHAUSTED) => true,
         Some(SPAWN_FAILED) => {
-            let full = [libc::ENXIO, libc::EAGAIN, -6].map(|errno| format!("(os error {errno})"));
+            let full = [libc::ENXIO, libc::EAGAIN, -6, libc::ENOSPC]
+                .map(|errno| format!("(os error {errno})"));
             refusal.message.starts_with("open a PTY: ")
                 && full.iter().any(|words| refusal.message.contains(words.as_str()))
+                && !named_table_has_room(&refusal.message)
         }
         _ => false,
     }
+}
+
+/// Whether an older holder's `open a PTY` words name a table with room:
+/// `(N PTYs open of LIMIT)` with N clearly under LIMIT.
+fn named_table_has_room(message: &str) -> bool {
+    let Some((head, tail)) = message.rsplit_once(" PTYs open of ") else { return false };
+    let open = head.rsplit(['(', ' ']).next().and_then(|n| n.parse::<usize>().ok());
+    let limit = tail.split(')').next().and_then(|n| n.trim().parse::<usize>().ok());
+    matches!((open, limit), (Some(open), Some(limit)) if open + 4 < limit)
 }
 
 /// A holder's answer to an ADOPT, still on its way ([`HolderLink::adopt`]):
@@ -590,8 +601,10 @@ fn read_loop(
                             acked.remove(&chan);
                         }
                         if let Some(waiter) = waiter {
-                            let _ = waiter
-                                .try_send(Err(io::Error::other(NotStarted { message, code: Some(code) })));
+                            let _ = waiter.try_send(Err(io::Error::other(NotStarted {
+                                message,
+                                code: Some(code),
+                            })));
                         } else {
                             if let Some(adoption) = adoption {
                                 let _ = adoption.try_send(Err(io::Error::other(message.clone())));

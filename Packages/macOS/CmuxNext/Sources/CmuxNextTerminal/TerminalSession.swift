@@ -70,13 +70,6 @@ public final class TerminalSession {
         didSet { if hostLoss != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause) } }
     }
 
-    /// How many terminals cmux has open on this Mac, set by the App before ``hostLoss`` turns to
-    /// `.restartFailedNoFreeTerminal` for a terminal of this Mac (nil: another machine's), so the notice in the
-    /// terminal can say how much of the full PTY table is cmux's.
-    public var noFreePtyCmuxTerminals: Int? {
-        didSet { if noFreePtyCmuxTerminals != oldValue { view.noFreePtyCmuxTerminals = noFreePtyCmuxTerminals } }
-    }
-
     /// What the lost host left as evidence (who signalled it, whether it had
     /// panicked), shown after the reason. Set it before `hostLoss`.
     public var hostLossCause: TerminalHostLossCause? {
@@ -533,7 +526,7 @@ public final class TerminalSession {
         #endif
         switch event {
         case .replay(let data):
-            if surfaceHasContent { swapSurface() }
+            if surfaceHasContent || surfaceView.lane?.cursorHidden == true { swapSurface() }
             surfaceView.lane?.processOutput(data, replacesScreen: true)
             surfaceHasContent = true
             frameHold.contentQueued()
@@ -544,7 +537,7 @@ public final class TerminalSession {
             // this view attaches in snapshot mode (S2b), the VT part is
             // replayed and on-screen Kitty images come back only when the
             // program draws them again.
-            if surfaceHasContent { swapSurface() }
+            if surfaceHasContent || surfaceView.lane?.cursorHidden == true { swapSurface() }
             surfaceView.lane?.processOutput(replay.vt, replacesScreen: true)
             surfaceHasContent = true
             frameHold.contentQueued()
@@ -572,10 +565,11 @@ public final class TerminalSession {
             guard columns > 0, rows > 0 else { return }
             await applyCanonicalGrid(TerminalGridSize(columns: columns, rows: rows))
         case .exited:
-            model.hasExited = true
+            model.hasExited = true // A scripted IO's end; a daemon's view reports `.status(.exited)`.
             frameHold.end()
         case .status(let status):
             model.connection = status
+            if status == .exited, !model.hasExited { surfaceView.lane?.hideCursor() } // no process, no input
             model.hasExited = status == .exited
             if status == .exited { frameHold.end() }
             surfaceView.updateReflowPreview()
