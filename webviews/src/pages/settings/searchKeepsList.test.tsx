@@ -40,10 +40,15 @@ test("a search hides the category list and shows the same list again when the fi
   expect(before!.hidden).toBe(false);
 });
 
-/** The page's stylesheets that style the category list. */
-const sheets = ["styles.css", "layout.css", "refined.css", "look.css"].map((name) =>
-  readFileSync(join(import.meta.dir, name), "utf8"),
-);
+/** The page's stylesheets: styles.css first, then every sheet page.css imports. */
+const sheets = [
+  ...new Set([
+    "styles.css",
+    ...[...readFileSync(join(import.meta.dir, "page.css"), "utf8").matchAll(/@import\s+"([^"]+)"/g)].map(
+      (found) => found[1]!,
+    ),
+  ]),
+].map((name) => readFileSync(join(import.meta.dir, name), "utf8"));
 /** The fallback for a WebKit without content-visibility, cut out of `css`. */
 const FALLBACK = /@supports\s+not\s*\(\s*content-visibility\s*:\s*hidden\s*\)\s*\{\s*\.section-list\[hidden\]\s*\{\s*display\s*:\s*none\s*;?\s*\}\s*\}/;
 
@@ -78,23 +83,46 @@ test("the list shows again with no transition: what changed while it was hidden 
   // (display: none) never moved.
   const marked = sheets[0]!.match(/\.section-list\[data-shown-again\]\s*:is\(([^)]*)\)\s*\{([^}]*)\}/);
   expect(marked?.[2]).toMatch(/transition\s*:\s*none\s*!important/);
-  for (const moving of [".section-link", ".sidebar-more-chevron", ".sidebar-more-links"])
-    expect(marked?.[1]).toContain(moving);
-  page = await renderPage({ path: "/settings/general" });
-  const field = page.container.querySelector<HTMLInputElement>("[data-settings-search]")!;
-  const list = page.container.querySelector<HTMLElement>(".sidebar .section-list")!;
-  expect(list.hasAttribute("data-shown-again")).toBe(false);
-  await changeValue(field, "f");
-  expect(list.hasAttribute("data-shown-again")).toBe(false);
-  await changeValue(field, "");
-  expect(list.hasAttribute("data-shown-again")).toBe(true);
-  // Gone after the frames it shows again in: later changes move as before.
-  await act(async () => {
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
-    );
-  });
-  expect(list.hasAttribute("data-shown-again")).toBe(false);
+  for (const moving of [".section-link", ".sidebar-more", ".sidebar-more-chevron", ".sidebar-more-links"])
+    expect(marked?.[1]?.split(",").map((selector) => selector.trim())).toContain(moving);
+  // The frames come when the test says, so no timer of the test page ends the mark first.
+  // The page calls the global ones (testDom copies the window's onto globalThis).
+  const realFrame = globalThis.requestAnimationFrame;
+  const realCancel = globalThis.cancelAnimationFrame;
+  const queued = new Map<number, FrameRequestCallback>();
+  let ids = 0;
+  globalThis.requestAnimationFrame = (callback) => {
+    ids += 1;
+    queued.set(ids, callback);
+    return ids;
+  };
+  globalThis.cancelAnimationFrame = (id) => queued.delete(id);
+  /** One frame: the callbacks asked for before it, not those they ask for. */
+  const frame = async () => {
+    const due = [...queued];
+    queued.clear();
+    await act(async () => {
+      for (const [, callback] of due) callback(performance.now());
+    });
+  };
+  try {
+    page = await renderPage({ path: "/settings/general" });
+    const field = page.container.querySelector<HTMLInputElement>("[data-settings-search]")!;
+    const list = page.container.querySelector<HTMLElement>(".sidebar .section-list")!;
+    expect(list.hasAttribute("data-shown-again")).toBe(false);
+    await changeValue(field, "f");
+    expect(list.hasAttribute("data-shown-again")).toBe(false);
+    await changeValue(field, "");
+    expect(list.hasAttribute("data-shown-again")).toBe(true);
+    await frame();
+    expect(list.hasAttribute("data-shown-again")).toBe(true);
+    // Gone after the two frames it shows again in: later changes move as before.
+    await frame();
+    expect(list.hasAttribute("data-shown-again")).toBe(false);
+  } finally {
+    globalThis.requestAnimationFrame = realFrame;
+    globalThis.cancelAnimationFrame = realCancel;
+  }
 });
 
 test("the folder tab's surface rule looks only at a shown category list", () => {
