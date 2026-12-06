@@ -109,11 +109,11 @@ const RESUME_WAIT: Duration = Duration::from_secs(30);
 #[path = "codex_pool_rejoin.rs"]
 mod rejoin;
 pub use rejoin::{INTERRUPTED, Rejoin, UNANSWERED};
+#[path = "codex_pool_children.rs"]
+mod children;
+use children::ended_within;
 #[cfg(unix)]
-#[path = "codex_pool_server_exit.rs"]
-mod server_exit;
-#[cfg(unix)]
-use server_exit::{ServerExit, end_server, reap_when_it_ends};
+use children::{ServerExit, end_server, reap_when_it_ends};
 
 /// Whether a chat's local Codex launch goes through the pool: on unless `ACPMUX_CODEX_POOL=0`
 /// in the profile's env or the daemon's.
@@ -219,7 +219,7 @@ fn quick_output(program: &Path, args: &[&str]) -> Option<String> {
         .stderr(cmux_process::Stdio::null())
         .spawn()
         .ok()?;
-    if child.wait_timeout(Duration::from_secs(3)).ok()?.is_none() {
+    if !ended_within(&mut child, Duration::from_secs(3))? {
         let _ = child.kill();
         let _ = child.wait();
         return None;
