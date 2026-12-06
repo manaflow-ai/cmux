@@ -89,17 +89,14 @@ final class ChiefVideoUITests: XCTestCase {
         try require(chrome.waitForExistence(timeout: 15), "the system picker at the large detent", app)
         C.pause(1.5)
         step(app, "\(name)-1-picker")
-        // The picker's own items (not the drawer's grid under it): the newest video first.
-        let video = app.descendants(matching: .any).matching(NSPredicate(
-            format: "(label BEGINSWITH[c] 'Video' OR label CONTAINS[c] 'video,') AND NOT (identifier BEGINSWITH 'conversation.')"
-        )).firstMatch
-        try require(video.waitForExistence(timeout: 15), "a video in the system picker", app)
+        // One of the picker's own items (Photos labels each "Video, six seconds, <date>"), never its
+        // grid group, whose label starts with the first item's and whose middle is a photo.
+        let video = pickerVideo(app, seconds: "six")
+        try require(video.waitForExistence(timeout: 15), "the 0:06 video in the system picker", app)
         video.tap()
         step(app, "\(name)-2-picked")
-        // Back to the drawer's height: the composer shows the card.
-        drawer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.005))
-            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
-        try card(app, nil, name)
+        // The picker hands each pick over as it is made: the composer under it has the card.
+        try card(app, Self.scenes, name)
         step(app, "\(name)-3-card")
         try closeDrawer(app, name)
         try send(app, name)
@@ -145,7 +142,8 @@ final class ChiefVideoUITests: XCTestCase {
         again.terminate()
     }
 
-    /// Limited access: the app sees only what it may (its own saved samples here), and a video from it
+    /// Limited access: the person shares the 0:06 sample in the system's picker; the drawer shows only
+    /// what the app may see (that video and the samples the app saved itself), and a video from it
     /// sends the same way.
     @MainActor
     func testLimitedAccess() throws {
@@ -181,35 +179,61 @@ final class ChiefVideoUITests: XCTestCase {
         return app
     }
 
-    /// Answers the Photos access alert the demo's seeding raises: Allow Full Access, or Limit Access
-    /// with nothing picked (the app's own saved samples are still its to see).
+    /// Answers the Photos access alert the demo's seeding raises: Allow Full Access, or limited access
+    /// with the 0:06 sample picked in the system's list of what to share (iOS 27 names the choice
+    /// "Select Photos", earlier versions "Limit Access"; the TCC identifiers are the same).
     @MainActor
     private func allowPhotos(_ app: XCUIApplication, full: Bool, _ name: String) throws {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let choice = full ? "Allow Full Access" : "Limit Access"
-        let button = springboard.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", choice)).firstMatch
-        try require(button.waitForExistence(timeout: 30), "the Photos access alert's \(choice)", springboard)
+        let choice = NSPredicate(format: full
+            ? "identifier == 'kTCCServicePhotos-allow-button' OR label BEGINSWITH 'Allow Full Access'"
+            : "identifier == 'kTCCServicePhotos-limited-button' OR label BEGINSWITH 'Limit Access' OR label == 'Select Photos'")
+        let button = springboard.alerts.buttons.matching(choice).firstMatch
+        try require(button.waitForExistence(timeout: 30), "the Photos access alert's \(full ? "Allow Full Access" : "Select Photos")", springboard)
         step(app, "\(name)-0-access-alert")
         button.tap()
-        // Later iOS versions confirm the choice in a second alert, or (Limited) show the picker of
-        // what to share: Done or Continue with nothing picked.
-        for _ in 0..<3 {
+        // Full access: later iOS versions confirm it in a second alert.
+        // Limited: the system's picker of what to share; the sample video is picked, then Done.
+        var picked = false
+        for _ in 0..<6 {
             C.pause(1.5)
-            let again = springboard.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", choice)).firstMatch
+            let again = springboard.alerts.buttons.matching(choice).firstMatch
             if again.exists { again.tap(); continue }
             guard !full else { break }
+            if !picked {
+                for owner in [app, springboard] {
+                    let video = pickerVideo(owner, seconds: "six")
+                    if video.exists, video.isHittable {
+                        video.tap()
+                        picked = true
+                        C.pause(1)
+                        step(app, "\(name)-0b-share-picker")
+                        break
+                    }
+                }
+            }
             var tapped = false
             for owner in [app, springboard] {
-                let done = owner.buttons.matching(NSPredicate(format: "label IN {'Done', 'Continue', 'Allow Access'}")).firstMatch
+                let done = owner.buttons.matching(NSPredicate(
+                    format: "label IN {'Done', 'Continue'} OR label BEGINSWITH 'Allow Access'"
+                )).firstMatch
                 if done.exists, done.isHittable {
                     done.tap()
                     tapped = true
                     break
                 }
             }
-            if !tapped { break }
+            if !tapped, picked { break }
         }
         print("CHIEFVIDEO \(name)-access \(full ? "full" : "limited") wall=\(Date().timeIntervalSince1970)")
+    }
+
+    /// A video item of the system photo picker: Photos labels each "Video, six seconds, <date>".
+    @MainActor
+    private func pickerVideo(_ owner: XCUIApplication, seconds: String) -> XCUIElement {
+        owner.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'PXGGridLayout-Info' AND label BEGINSWITH %@", "Video, \(seconds) seconds"
+        )).firstMatch
     }
 
     @MainActor
@@ -237,14 +261,18 @@ final class ChiefVideoUITests: XCTestCase {
         try require(card.waitForExistence(timeout: timeout), "the composer card \(label ?? "Video, …")", app)
     }
 
+    /// Drags the drawer down by its grabber; from the picker's height it can take a second drag (the
+    /// sheet stops at the drawer's height first).
     @MainActor
     private func closeDrawer(_ app: XCUIApplication, _ name: String) throws {
         let drawer = C.any(app, "conversation.photoDrawer")
-        guard drawer.exists else { return }
-        drawer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01))
-            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: drawer)
-        try require(XCTWaiter().wait(for: [gone], timeout: 10) == .completed, "the drawer closed", app)
+        for _ in 0..<3 where drawer.exists {
+            drawer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: drawer)
+            if XCTWaiter().wait(for: [gone], timeout: 4) == .completed { return }
+        }
+        try require(!drawer.exists, "the drawer closed", app)
     }
 
     @MainActor
