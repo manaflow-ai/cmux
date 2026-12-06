@@ -143,6 +143,7 @@ fn a_link_works_once_and_a_retried_redeem_gets_the_same_guest() {
                     name: "Theo".into(),
                     attempt_id: attempt.into(),
                     account: None,
+                    team_id: None,
                     avatar_url: None,
                 };
                 (attempt, mux.control_clients().agent_sessions.link_shares.redeem(None, redeem))
@@ -352,7 +353,7 @@ fn a_provisioning_share_arms_its_expiry_timer() {
             None,
             SESSION.into(),
             1,
-            ShareTerms { ttl_secs: 60, uses: 1, create_id: None, role: None, signed_in_role: None },
+            ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
             true,
         )
         .unwrap()["expires_at"]
@@ -380,13 +381,7 @@ fn a_share_its_uses_kicks_and_revoke_survive_a_restart() {
             dir,
             "acp_x".into(),
             3,
-            ShareTerms {
-                ttl_secs: 3600,
-                uses: 3,
-                create_id: None,
-                role: None,
-                signed_in_role: None,
-            },
+            ShareTerms { ttl_secs: 3600, uses: 3, ..ShareTerms::default() },
             false,
         )
         .unwrap();
@@ -400,6 +395,7 @@ fn a_share_its_uses_kicks_and_revoke_survive_a_restart() {
                 name: "Ann".into(),
                 attempt_id: attempt.into(),
                 account: None,
+                team_id: None,
                 avatar_url: None,
             },
         )
@@ -822,13 +818,7 @@ fn invitees_survive_a_restart_and_an_old_file_without_them_loads() {
             dir,
             SESSION.into(),
             1,
-            ShareTerms {
-                ttl_secs: 3600,
-                uses: 1,
-                create_id: None,
-                role: None,
-                signed_in_role: None,
-            },
+            ShareTerms { ttl_secs: 3600, uses: 1, ..ShareTerms::default() },
             false,
         )
         .unwrap();
@@ -852,6 +842,7 @@ fn invitees_survive_a_restart_and_an_old_file_without_them_loads() {
             name: "Ann".into(),
             attempt_id: "a1".into(),
             account: Some("ann@example.com".into()),
+            team_id: None,
             avatar_url: None,
         },
     );
@@ -867,8 +858,7 @@ fn an_invite_and_the_list_carry_the_invite_link() {
     std::fs::create_dir_all(&directory).unwrap();
     let dir = Some(directory.as_path());
     let registry = LinkShares::default();
-    let terms =
-        ShareTerms { ttl_secs: 3600, uses: 1, create_id: None, role: None, signed_in_role: None };
+    let terms = ShareTerms { ttl_secs: 3600, uses: 1, ..ShareTerms::default() };
     let created = registry.insert(dir, SESSION.into(), 1, terms, false).unwrap();
     let share_id = created["share_id"].as_str().unwrap().to_owned();
     let invite =
@@ -904,13 +894,7 @@ fn every_acknowledged_change_reloads_however_many_invitees_join() {
     std::fs::create_dir_all(&directory).unwrap();
     let dir = Some(directory.as_path());
     let shares = LinkShares::default();
-    let terms = || ShareTerms {
-        ttl_secs: 3600,
-        uses: 1,
-        create_id: None,
-        role: None,
-        signed_in_role: None,
-    };
+    let terms = || ShareTerms { ttl_secs: 3600, uses: 1, ..ShareTerms::default() };
     let mut refused = false;
     'fill: for index in 0..MAX_SHARES {
         let created = match shares.insert(dir, format!("acp_{index}"), 1, terms(), false) {
@@ -945,6 +929,7 @@ fn every_acknowledged_change_reloads_however_many_invitees_join() {
                     name: "n".repeat(64),
                     attempt_id: format!("{a}-{g}-{}", "y".repeat(100)),
                     account: Some(account.clone()),
+                    team_id: None,
                     avatar_url: None,
                 };
                 if let Err(code) = shares.redeem(dir, redeem) {
@@ -986,7 +971,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
 }
 
 fn terms() -> ShareTerms {
-    ShareTerms { ttl_secs: 3600, uses: 1, create_id: None, role: None, signed_in_role: None }
+    ShareTerms { ttl_secs: 3600, uses: 1, ..ShareTerms::default() }
 }
 
 /// A create whose new share does not fit goes on once the ended shares it may drop are gone, even
@@ -1062,6 +1047,7 @@ fn ending_everything_in_a_full_registry_stays_within_the_bound() {
                 name: "n".repeat(64),
                 attempt_id: format!("{a}-{}", "y".repeat(100)),
                 account: Some(account),
+                team_id: None,
                 avatar_url: None,
             };
             if let Err(code) = shares.redeem(dir, redeem) {
@@ -1089,6 +1075,7 @@ fn ending_everything_in_a_full_registry_stays_within_the_bound() {
             name: "n".repeat(64),
             attempt_id: format!("late-{}", "y".repeat(100)),
             account: Some(account),
+            team_id: None,
             avatar_url: None,
         };
         let _ = shares.redeem(dir, redeem);
@@ -1621,6 +1608,7 @@ fn a_link_shares_role_survives_a_restart_and_old_files_have_none() {
                 name: "Ann".into(),
                 attempt_id: "a1".into(),
                 account: None,
+                team_id: None,
                 avatar_url: None,
             },
         )
@@ -1661,6 +1649,7 @@ fn a_view_link_redeemed_900_times_leaves_room_for_another_chats_share() {
         create_id: None,
         role: Some(Role::View),
         signed_in_role: None,
+        team_id: None,
     };
     let share = shares.insert(dir, "acp_view".into(), 1, view, false).unwrap();
     let share_id = share["share_id"].as_str().unwrap().to_owned();
@@ -1672,6 +1661,7 @@ fn a_view_link_redeemed_900_times_leaves_room_for_another_chats_share() {
             name: "n".repeat(64),
             attempt_id: attempt,
             account: None,
+            team_id: None,
             avatar_url: None,
         };
         shares.redeem(dir, redeem)
@@ -1765,6 +1755,7 @@ fn join_until(mux: &Mux, share: &Value, done: impl Fn(&[LinkShare]) -> bool) {
             name: "n".repeat(64),
             attempt_id: format!("fill-{i}-{}", "y".repeat(100)),
             account: None,
+            team_id: None,
             avatar_url: None,
         };
         shares.redeem(directory.as_deref(), redeem).unwrap();
@@ -1980,6 +1971,7 @@ fn a_signed_in_link_guest_is_forgotten_once_gone_and_an_invitee_is_not() {
                 name: "Guest".into(),
                 attempt_id: attempt.into(),
                 account: Some(account.into()),
+                team_id: None,
                 avatar_url: Some("https://lh3.example.com/a.png".into()),
             },
         )
@@ -2015,6 +2007,7 @@ fn a_guest_whose_picture_would_not_fit_joins_without_it() {
         create_id: None,
         role: Some(Role::Talk),
         signed_in_role: None,
+        team_id: None,
     };
     let share = shares.insert(dir, "acp_fit".into(), 1, talk, false).unwrap();
     let share_id = share["share_id"].as_str().unwrap().to_owned();
@@ -2030,6 +2023,7 @@ fn a_guest_whose_picture_would_not_fit_joins_without_it() {
                 name: "Sam".into(),
                 attempt_id: attempt,
                 account,
+                team_id: None,
                 avatar_url,
             },
         )
@@ -2043,7 +2037,7 @@ fn a_guest_whose_picture_would_not_fit_joins_without_it() {
         attempt_id_sha256: "0".repeat(64),
         account: Some("sam@example.com".into()),
         role: Some(Role::Talk),
-        via: Some(Via::Link),
+        via: Some(Via::GeneralAccess),
         avatar_url,
     };
     // Small anonymous joins (far smaller than the picture) until the signed-in guest fits only
@@ -2140,6 +2134,7 @@ fn a_link_join_recorded_before_the_upgrade_is_found_again() {
         name: "Sam".into(),
         attempt_id: "s1".into(),
         account: account.map(str::to_owned),
+        team_id: None,
         avatar_url: None,
     };
     // As the older daemon kept it: the account dropped.
@@ -2150,3 +2145,6 @@ fn a_link_join_recorded_before_the_upgrade_is_found_again() {
     assert_eq!(all[0].uses_left, 1, "the retry spent no use");
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[path = "agent_session_shares_team_tests.rs"]
+mod team;
