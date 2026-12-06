@@ -883,7 +883,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             sections = ListSectionIDs.unique(next.sections)
             plan = Self.timed("ws.plan") { ListApplyPlan.make(old: shownSections, oldItems: items, new: sections, newItems: next.items) }
         }
-        if indicatorMode == .length, heightsTrial != "all", pagesMoved || rowsCame {
+        if indicatorMode == .length, pagesMoved || rowsCame {
             // The rows this model brings: the layout has no height for them yet.
             for id in next.items.keys where items[id] == nil { heightsWaiting.insert(id) }
         }
@@ -1899,16 +1899,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private var selfSized: Set<String> = []
     private var roomMeasureWaits = false
     private var roomMeasureTries = 0
-    /// `length` on trial (launch argument `cmuxMobile.lengthTrial.heights`, until the numbers pick
-    /// one): when the heights of the rows a page brings go to the layout. `all`: with the page,
-    /// in one pass of their own. `trickle`: under a moving list a few a frame, the nearest the
-    /// screen first (`trickleHeights`), and the rest once it rests. `below`: as `trickle` for
-    /// the rows below the screen; the rows above wait for the rest.
-    private var heightsTrial = UserDefaults.standard.string(forKey: "cmuxMobile.lengthTrial.heights") ?? "all"
-    /// Items held whose height the layout has not been given (`trickleHeights`).
+    /// `length`: items held whose height the layout has not been given. A page that comes to a
+    /// list at rest gets its heights with it, in one pass (`settleRoom`). Under a moving list
+    /// that pass held the main thread (real flings, 10 down and 10 up, 2026-12-06: 1,862 and
+    /// 1,938 ms of stalls against 662 for the list with no room kept), so there the rows below
+    /// the screen get theirs a few a frame (`trickleHeights`: 851 and 1,141 ms), and the rows
+    /// above wait for the list to rest (`giveWaitingHeights`): a height given above the screen
+    /// moves the rows on screen, and during a coast that showed as steps of 130 pt.
     private var heightsWaiting: Set<String> = []
     private var heightsTimer: Timer?
-    private var lastTrickleY: CGFloat = 0
     /// Heights the layout is given a frame while the list moves.
     static let heightsAFrame = 8
     /// The text size and the list's width the row was last measured at (`keepRoom`).
@@ -2050,10 +2049,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             ListApplyProbe.shared.count("ws.room.told")
             #endif
         }
-        // Heights on trial: under a moving list they go a few a frame (`trickleHeights`), not in a
-        // pass of their own here. (Not for a list sent to a place: the rows there are placed by
-        // the heights of the rows before them.)
-        let later = indicatorMode == .length && heightsTrial != "all" && keepingReader && !heightsWaiting.isEmpty
+        // Under a moving list the heights go a few a frame (`trickleHeights`), not in a pass of
+        // their own here. (Not for a list sent to a place: the rows there are placed by the
+        // heights of the rows before them.)
+        let later = indicatorMode == .length && keepingReader && !heightsWaiting.isEmpty
             && isScrolling(now: CACurrentMediaTime())
         if later {
             watchHeights()
@@ -2112,18 +2111,17 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         return taken
     }
 
-    /// `length`, heights on trial: under a moving list, the layout is given the heights of a few
-    /// of the rows it has none for, the nearest the screen first, on the side the list moves to.
-    /// It runs as the list scrolls, before the frame's own layout pass, which places them: no
-    /// pass of its own. The rows on screen size themselves, as every row on screen does.
+    /// `length`: under a moving list, the layout is given the heights of a few of the rows below
+    /// the screen it has none for, the nearest the screen first. It runs as the list scrolls,
+    /// before the frame's own layout pass, which places them: no pass of its own, and nothing on
+    /// screen moves, since every row given a height is below the last one shown. The rows on
+    /// screen size themselves, as every row on screen does; the rows above wait
+    /// (`giveWaitingHeights`).
     private func trickleHeights() {
         guard indicatorMode == .length, !heightsWaiting.isEmpty, !applyingRows, !filling, let collectionView, let layout,
               !collectionView.isLayingOut else { return }
         let visible = collectionView.indexPathsForVisibleItems
-        guard let first = visible.min(), let last = visible.max(), last.section < shownSections.count else { return }
-        let y = collectionView.contentOffset.y
-        let down = y >= lastTrickleY
-        lastTrickleY = y
+        guard let last = visible.max(), last.section < shownSections.count else { return }
         let size = heights.textSize
         var batch: [(attributes: UICollectionViewLayoutAttributes, height: CGFloat)] = []
         func take(_ indexPath: IndexPath) {
@@ -2136,37 +2134,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                   abs(attributes.size.height - height) > 0.5 else { return }
             batch.append((attributes, height))
         }
-        func below() {
-            var section = last.section, item = last.item + 1
-            while section < shownSections.count, batch.count < Self.heightsAFrame {
-                let count = shownSections[section].items.count
-                while item < count, batch.count < Self.heightsAFrame {
-                    take(IndexPath(item: item, section: section))
-                    item += 1
-                }
-                section += 1
-                item = 0
+        var section = last.section, item = last.item + 1
+        while section < shownSections.count, batch.count < Self.heightsAFrame {
+            let count = shownSections[section].items.count
+            while item < count, batch.count < Self.heightsAFrame {
+                take(IndexPath(item: item, section: section))
+                item += 1
             }
-        }
-        func above() {
-            var section = first.section, item = first.item - 1
-            while section >= 0, batch.count < Self.heightsAFrame {
-                while item >= 0, batch.count < Self.heightsAFrame {
-                    take(IndexPath(item: item, section: section))
-                    item -= 1
-                }
-                section -= 1
-                if section >= 0 { item = shownSections[section].items.count - 1 }
-            }
-        }
-        if heightsTrial == "below" {
-            below()
-        } else if down {
-            below()
-            above()
-        } else {
-            above()
-            below()
+            section += 1
+            item = 0
         }
         guard !batch.isEmpty else { return }
         let taken = layout.presize(batch)
@@ -2176,9 +2152,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         #endif
     }
 
-    /// Heights on trial: the heights that waited for a moving list go to the layout once it
-    /// rests, in one pass, with the rows on screen kept where they are. Looked for every 0.1 s
-    /// while any waits (a scroll from code ends with no callback: `watchForRest`).
+    /// `length`: the heights that waited for a moving list go to the layout once it rests, in
+    /// one pass, with the rows on screen kept where they are. Looked for every 0.1 s while any
+    /// waits (a scroll from code ends with no callback: `watchForRest`).
     private func giveWaitingHeights() {
         guard indicatorMode == .length, !heightsWaiting.isEmpty else { return stopWatchingHeights() }
         guard !applyingRows, let collectionView, !collectionView.isLayingOut, !isScrolling(now: CACurrentMediaTime()) else { return }
@@ -2439,7 +2415,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             + " room=\(f(length.laidOut.before)),\(f(length.laidOut.after)) row=\(f(length.row))"
             + " told=\(roomToldCount) sized=\(presizedCount) fills=\(pageFillCount) jumps=\(pageJumpCount) misses=\(pageFillMissCount)"
             + " fillms=\(Int(fillMs.all)),\(Int(fillMs.model)),\(Int(fillMs.apply)),\(Int(fillMs.presize)),\(Int(fillMs.settle))"
-            + " heights=\(heightsTrial),\(heightsWaiting.count)"
+            + " waiting=\(heightsWaiting.count)"
     }
     #endif
 
