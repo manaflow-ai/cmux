@@ -154,6 +154,30 @@ struct HomeLaunchRevealTests {
         #expect(swapped == 1)
     }
 
+    /// Every warm launch-tti round logged `launch_shell.content_timeout` then `swapped.mismatch`: each
+    /// `PaneContentView` holds its content for `.pane`, the hidden pane spare and Cmd-N's reserved workspace
+    /// (made in idle steps after the first frame) too, and neither ever draws a saved frame, so the visible
+    /// panes' saved frames never let the shell swap. Held views off screen are not waited for.
+    @Test func panesOffScreenDoNotHoldTheShellSwap() {
+        let reveal = LaunchReveal(clock: ManualClock(), deadline: .milliseconds(1500))
+        let shown = NSView(), spareHost = NSView(), spare = NSView(), prewarmed = NSView()
+        spareHost.isHidden = true
+        spareHost.addSubview(spare)
+        prewarmed.alphaValue = 0
+        reveal.hold(shown, until: .pane)
+        reveal.hold(spare, until: .pane)
+        reveal.hold(prewarmed, until: .pane)
+        var swapped = 0
+        reveal.whenContentReady { swapped += 1 }
+        reveal.markReady(.sidebar)
+        reveal.markReady(.tabs)
+        #expect(swapped == 0, "the shell swapped before the shown pane drew its saved frame")
+        #expect(reveal.contentWaiting() == "pane.1", "the late region counted panes no one sees")
+        reveal.release(shown)
+        #expect(swapped == 1, "a hidden spare or a prewarmed pane kept the shell up past the shown pane's saved frame")
+        #expect(!reveal.isReady(.pane))
+    }
+
     /// Leo's NIGHTLY wrote no `launch-times.jsonl` line across six quit/relaunch rounds: his windows
     /// restore other workspaces, so Home is never held, its reveal never comes, and the record waited
     /// for it alone. A launch that never shows Home still records its times, once, after the wait.
