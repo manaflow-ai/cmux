@@ -6,11 +6,13 @@ import UIKit
 /// `-cmux-mobile-handoff-meter`: when the root's screen changes (Welcome, setup, Home), reads the window
 /// as the screen shows it at each display link frame for `duration` seconds and writes the frames to
 /// `Documents/handoff-meter/` (`NNN.png`, 6 points a pixel, and `index.txt`, one line per
-/// frame: `n=<n> t=<s> gap=<ms>`). The first frame is read in the update that changes the screen,
+/// frame: `n=<n> t=<s> gap=<ms> cpu=<ms>`). The first frame is read in the update that changes the screen,
 /// before it is drawn: the screen being left. `drawHierarchy(afterScreenUpdates: false)` draws what was
 /// on screen then, sheets and animations in flight included; the keyboard is another window and is
 /// not in the frames. A read costs about 10 to 20 ms on a fleet simulator; T48's runs read every
-/// display frame at the median (17 ms), missing one now and then (`gap=`).
+/// display frame at the median (17 ms), missing one now and then (`gap=`). `cpu=`: the main thread's own
+/// CPU time since the frame before, the meter's reads left out: the app's work in that gap. A host that
+/// keeps the app off its cores stretches `gap` but not `cpu`.
 ///
 /// SignInHandoffUITests judges the frames: T48 (Aziz, 2026-12-05, "code success to onboarding had no
 /// transition"): the email sheet went in one frame when its code signed in. A screenshot loop in the
@@ -38,7 +40,9 @@ final class HandoffMeter: NSObject {
     private var link: CADisplayLink?
     private let start = CACurrentMediaTime()
     private var lastRead: CFTimeInterval?
-    private var frames: [(t: CFTimeInterval, gap: Double, image: CGImage)] = []
+    private var frames: [(t: CFTimeInterval, gap: Double, cpu: Double, image: CGImage)] = []
+    /// The main thread's CPU time (ms) when the last read ended.
+    private var cpuAfterRead: Double?
     private var events: [(t: CFTimeInterval, event: ScreenHandoff.Event)] = []
     private let width: Int
     private let height: Int
@@ -96,7 +100,12 @@ final class HandoffMeter: NSObject {
         finish()
     }
 
+    /// The calling thread's CPU time in ms (the meter reads on the main thread).
+    private static var threadCPU: Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000 }
+
     private func read(at time: CFTimeInterval) {
+        let cpuBefore = Self.threadCPU
+        defer { cpuAfterRead = Self.threadCPU }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
@@ -107,7 +116,7 @@ final class HandoffMeter: NSObject {
         guard let cg = image.cgImage else { return }
         let gap = lastRead.map { (time - $0) * 1000 } ?? 0
         lastRead = time
-        frames.append((time - start, gap, cg))
+        frames.append((time - start, gap, cpuAfterRead.map { max(0, cpuBefore - $0) } ?? 0, cg))
     }
 
     private func finish() {
@@ -115,7 +124,7 @@ final class HandoffMeter: NSObject {
         for (n, frame) in frames.enumerated() {
             let url = Self.directory.appendingPathComponent(String(format: "%03d.png", n))
             try? UIImage(cgImage: frame.image).pngData()?.write(to: url)
-            index += String(format: "n=%d t=%.4f gap=%.1f\n", n, frame.t, frame.gap)
+            index += String(format: "n=%d t=%.4f gap=%.1f cpu=%.1f\n", n, frame.t, frame.gap, frame.cpu)
         }
         try? Data(index.utf8).write(to: Self.directory.appendingPathComponent("index.txt"))
         ScreenHandoff.observer = nil

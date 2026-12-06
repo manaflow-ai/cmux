@@ -19,9 +19,10 @@ import XCTest
 /// tell a sheet that vanished from one that slid away fast. Light and dark. The run's `video` films
 /// it; `reducemotion=1` runs it with Reduce Motion.
 ///
-/// The main thread's holds are budgeted too (`HandoffStalls`): the next screen's first build, the motion
-/// read at every frame, and work that waits for the motion (`ScreenHandoff`) run after it. Each route
-/// runs once and is judged on what it read: a hold that hides the motion is a failure, not a retry.
+/// The main thread's holds are budgeted too (`HandoffStalls`, in its own CPU time): the next screen's first
+/// build, the work between two frames while the screen moves, and work that waits for the motion
+/// (`ScreenHandoff`) run after it. Each route runs once and is judged on what it read: a hold that hides
+/// the motion is a failure, not a retry.
 final class SignInHandoffUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -145,7 +146,7 @@ final class SignInHandoffUITests: XCTestCase {
             XCTFail("\(name): the meter's frames could not be read (\(meter.frames.count))")
             return
         }
-        let stalls = HandoffStalls(verdict, events: meter.events)
+        let stalls = HandoffStalls(meter.frames, verdict, events: meter.events)
         print("T48-HANDOFF \(name) \(verdict.summary) \(stalls.summary)")
         attach(name, frames: meter.frames, verdict: verdict, events: meter.events)
         XCTAssertGreaterThan(verdict.span, 6, "\(name): the screens before and after differ (\(verdict.summary))")
@@ -162,13 +163,11 @@ final class SignInHandoffUITests: XCTestCase {
             XCTAssertTrue(verdict.movedAfterArriving.isEmpty,
                           "\(name): the screen moved after it arrived: frames \(verdict.movedAfterArriving) (\(verdict.summary))")
         }
-        // The stall budget.
-        XCTAssertGreaterThanOrEqual(meter.frames.count, HandoffStalls.minFrames,
-                                    "\(name): the meter read \(meter.frames.count) frames in its \(Int(Self.meterSeconds)) s run: the main thread held most of them (\(stalls.summary))")
-        XCTAssertLessThanOrEqual(stalls.firstMs, HandoffStalls.firstBudgetMs,
-                                 "\(name): the main thread held \(Int(stalls.firstMs)) ms before the first frame after the change (\(stalls.summary))")
-        XCTAssertLessThanOrEqual(stalls.motionMs, HandoffStalls.motionBudgetMs,
-                                 "\(name): the main thread held \(Int(stalls.motionMs)) ms while the screen moved (\(stalls.summary))")
+        // The stall budget, in the main thread's own CPU time.
+        XCTAssertLessThanOrEqual(stalls.firstCPUMs, HandoffStalls.firstBudgetMs,
+                                 "\(name): the main thread worked \(Int(stalls.firstCPUMs)) ms before the first frame after the change (\(stalls.summary))")
+        XCTAssertLessThanOrEqual(stalls.motionCPUMs, HandoffStalls.motionBudgetMs,
+                                 "\(name): the main thread worked \(Int(stalls.motionCPUMs)) ms between two frames while the screen moved (\(stalls.summary))")
         XCTAssertTrue(stalls.ranEarly.isEmpty,
                       "\(name): work that waits for the change of screen ran while the screen still moved: \(stalls.ranEarly) (\(stalls.summary))")
         if home {
@@ -240,7 +239,8 @@ final class SignInHandoffUITests: XCTestCase {
                 unreadable.append(String(line))
                 continue
             }
-            frames.append(MeterFrame(t: t, gapMs: fields["gap"].flatMap(Double.init) ?? 0, image: image, pixels: pixels))
+            frames.append(MeterFrame(t: t, gapMs: fields["gap"].flatMap(Double.init) ?? 0, cpuMs: fields["cpu"].flatMap(Double.init) ?? 0,
+                                     image: image, pixels: pixels))
         }
         XCTAssertTrue(unreadable.isEmpty, "\(name): \(unreadable.count) of the meter's frames are not readable: \(unreadable.prefix(3))")
         // `t=<s> started|still|ran <name>` (`ScreenHandoff`); none when nothing waited.
@@ -287,7 +287,7 @@ final class SignInHandoffUITests: XCTestCase {
         strip.lifetime = .keepAlways
         add(strip)
         let values = XCTAttachment(string: verdict.summary + "\n" + frames.indices.map {
-            String(format: "#%d t=%.4f gap=%.1f next=%.3f to-go=%.3f%@", $0, frames[$0].t, frames[$0].gapMs, verdict.newShares[$0],
+            String(format: "#%d t=%.4f gap=%.1f cpu=%.1f next=%.3f to-go=%.3f%@", $0, frames[$0].t, frames[$0].gapMs, frames[$0].cpuMs, verdict.newShares[$0],
                    verdict.distances[$0] / max(verdict.span, 0.001), verdict.blankFrames.contains($0) ? " BLANK" : "")
         }.joined(separator: "\n") + events.map { String(format: "\n@ t=%.4f %@", $0.t, $0.what) }.joined())
         values.name = "handoff~\(name)~values"
@@ -310,10 +310,11 @@ final class SignInHandoffUITests: XCTestCase {
 }
 
 /// One frame the app's hand-off meter read: when (seconds from the screen change), the gap from the
-/// frame before, and its pixels.
+/// frame before, the main thread's own CPU time in that gap (the meter's reads left out), and its pixels.
 private struct MeterFrame {
     let t: TimeInterval
     let gapMs: Double
+    let cpuMs: Double
     let image: UIImage
     let pixels: HandoffPixels
 }
@@ -330,53 +331,60 @@ private struct MeterRun {
     let events: [MeterEvent]
 }
 
-/// The main thread's holds over one hand-off, from the meter's frame gaps (T48: a 530 to 890 ms hold on
-/// every returning account's way into Home, on the base and with the first version of the motion).
+/// The main thread's holds over one hand-off (T48: a 530 to 890 ms hold on every returning account's way
+/// into Home, on the base and with the first version of the motion). Budgeted in the main thread's own
+/// CPU time between two frames (`cpu=`), which a loaded host does not stretch; the wall-clock gaps are
+/// reported beside it.
 ///
-/// - `firstMs`: from the change to the first frame read after it: the next screen's first build and
-///   the update that changes the screen. Home's is the largest (its tab bar, navigation and search
-///   bars, list and sidebar, built in the change's update).
-/// - `motionMs`: the longest gap after that frame until the next screen arrived: frames the main thread
-///   held while the render server moved the screen, which the meter cannot read.
-/// - `ranEarly`: work that waits for the motion (`ScreenHandoff.whenStill`) and ran before its last
-///   moving frame. Home's warm-ups (New Message's views, the terminal engine) ran as Home first
-///   appeared, holding the main thread 60 to 200 ms into the motion.
+/// - `first`: from the change to the first frame read after it: the update that changes the screen and
+///   the next screen's first build. Home's is the largest (its tab bar, navigation and search bars,
+///   list and sidebar).
+/// - `motion`: the largest hold between two frames after that one, while the screen still moves: frames
+///   the render server drew and the meter could not read.
+/// - `ranEarly`: work that waits for the motion (`ScreenHandoff.whenStill`) and ran before the screen
+///   stopped moving (the last frame before the next screen arrived, or the motion's end, `still`, when
+///   that comes first: Home's own content may change after it arrived). Home's warm-ups (New Message's
+///   views, the terminal engine) ran as Home first appeared, 80 to 200 ms gaps inside the motion.
 private struct HandoffStalls {
-    /// The meter's 2 s run reads about 120 frames; a host that held the app's main thread most of that
-    /// time (seen at a load average near 550: 3 frames in 2 s) shows no motion to judge.
-    static let minFrames = 40
-    /// Home's first build held 450 to 870 ms on fleet hosts (a DEBUG build, under load); setup's and
-    /// Welcome's 80 to 290 ms. Over a second, the person waits on a frozen screen.
+    /// Home's first build worked 450 to 870 ms of wall time on fleet hosts (a DEBUG build, under load);
+    /// setup's and Welcome's 80 to 290 ms. Over a second, the person waits on a frozen screen.
     static let firstBudgetMs = 1000.0
-    /// Five display frames: a motion read with at most four frames missed in a row.
-    static let motionBudgetMs = 100.0
+    /// Three display frames of the main thread's own work between two frames read while the screen moves.
+    /// Home's warm-ups take 40 to 60 ms (New Message's views) and about 35 ms (the terminal engine).
+    static let motionBudgetMs = 50.0
     /// Home's work that waits for the motion, by `ScreenHandoff.whenStill` name.
     static let homeWarmUps = ["new-message", "terminal-engine"]
 
     let firstMs: Double
+    let firstCPUMs: Double
     let motionMs: Double
+    let motionCPUMs: Double
     let ran: [(name: String, t: TimeInterval)]
     let ranEarly: [String]
     private let moving: TimeInterval
     private let still: TimeInterval?
 
-    init(_ verdict: HandoffFrames, events: [MeterEvent]) {
-        let gaps = verdict.gaps, times = verdict.times
-        let first = times.indices.first { $0 > 0 && times[$0] > 0 } ?? times.count - 1
-        firstMs = gaps[...first].max() ?? 0
-        let arrived = verdict.arrivedAt ?? times.count - 1
-        motionMs = first < arrived ? gaps[(first + 1)...arrived].max() ?? 0 : 0
+    init(_ frames: [MeterFrame], _ verdict: HandoffFrames, events: [MeterEvent]) {
+        let first = frames.indices.first { $0 > 0 && frames[$0].t > 0 } ?? frames.count - 1
+        let still = events.last { $0.what == "still" }?.t
+        let arrived = verdict.arrivedAt ?? frames.count - 1
         // The last frame before the one that arrived: the screen was still moving there.
-        let moving = times[max(0, arrived - 1)]
+        let moving = min(frames[max(0, arrived - 1)].t, still ?? .infinity)
+        let motion = first < arrived ? frames[(first + 1)...arrived].filter { $0.t <= (still ?? .infinity) } : []
+        firstMs = frames[...first].map(\.gapMs).max() ?? 0
+        firstCPUMs = frames[...first].map(\.cpuMs).reduce(0, +)
+        motionMs = motion.map(\.gapMs).max() ?? 0
+        motionCPUMs = motion.map(\.cpuMs).max() ?? 0
         let ran = events.compactMap { $0.what.hasPrefix("ran ") ? (name: String($0.what.dropFirst(4)), t: $0.t) : nil }
         self.moving = moving
+        self.still = still
         self.ran = ran
-        still = events.last { $0.what == "still" }?.t
         ranEarly = ran.filter { $0.t < moving }.map { String(format: "%@ at %.0f ms", $0.name, $0.t * 1000) }
     }
 
     var summary: String {
-        String(format: "first=%.0fms motion=%.0fms moving-until=%.0fms still=%@ ran=[%@]", firstMs, motionMs, moving * 1000,
+        String(format: "first=%.0fms(cpu %.0f) motion=%.0fms(cpu %.0f) moving-until=%.0fms still=%@ ran=[%@]",
+               firstMs, firstCPUMs, motionMs, motionCPUMs, moving * 1000,
                still.map { String(format: "%.0fms", $0 * 1000) } ?? "-",
                ran.map { String(format: "%@@%.0fms", $0.name, $0.t * 1000) }.joined(separator: ","))
     }

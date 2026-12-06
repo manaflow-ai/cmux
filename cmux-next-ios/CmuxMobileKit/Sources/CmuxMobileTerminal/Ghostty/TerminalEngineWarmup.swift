@@ -22,7 +22,8 @@ public final class TerminalEngineWarmup {
 
     private init() {}
 
-    /// Starts the engine the next time the main run loop is about to wait (nothing else queued).
+    /// Starts the engine the next time the main run loop is about to wait (nothing else queued), or,
+    /// while a change of screen is moving, once it has finished (`ScreenHandoff.whenStill`).
     public func schedule() {
         guard !scheduled else { return }
         scheduled = true
