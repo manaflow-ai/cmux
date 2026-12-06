@@ -145,6 +145,14 @@ SIGNATURES = (
     sig("gui-token-unavailable", MACHINE,
         r"^Could not take this Mac's gui token for the app-host tests \(take-gui exited ",
         "the runner could not acquire the GUI token for app-host tests"),
+    # Homebrew's own refusal and brew-ensure.sh's marker both mean the runner
+    # could not provision a package. A real test failure later still wins.
+    sig("homebrew-prefix-unwritable", MACHINE,
+        r"^(?:Error: )?The following directories are not writable by your user:",
+        "the Mac's Homebrew prefix is not writable by the runner user", yields_to_code=True),
+    sig("brew-provision-failed", MACHINE, r"^\[cmux-ci machine: brew-provision\]",
+        "the Mac is missing a package the tests need and Homebrew could not install it",
+        yields_to_code=True),
     # The CLI and the package framework it links came from different builds:
     # the runner staged products from another job. Compiled together, they match.
     sig("mixed-products", MACHINE, r"dyld\[\d+\]: Symbol not found: ",
