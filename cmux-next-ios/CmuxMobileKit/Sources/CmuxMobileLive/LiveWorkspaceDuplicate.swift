@@ -135,7 +135,7 @@ extension LiveWorkspaceCreationBackend {
         }
         let firstID = DaemonTree.tabID(surface: first)
         guard let pane = listed.tabPlaces[firstID]?.pane,
-              let created = listed.workspaces.first(where: { $0.tabs.contains { $0.id == firstID } }) else {
+              let created = listed.workspaces.first(where: { $0.tabStubs.contains { $0.id == firstID } }) else {
             // Its first tab is all there is of it: close it, so no empty copy stays.
             _ = try? await client.request("close-surface", params: ["surface": first])
             throw WorkspaceCreationError("The new workspace didn't appear on the Mac")
