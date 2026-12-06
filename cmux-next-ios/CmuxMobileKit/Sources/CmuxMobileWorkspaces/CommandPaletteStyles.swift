@@ -356,9 +356,9 @@ struct DetentPaletteSheet: View {
                                 .padding(.horizontal, 6)
                         }
                     }
+                    .accessibilityIdentifier("palette.results")
                     // The field bar below is this list's bottom edge.
                     .paletteScrollEdges(bottom: AnyView(EmptyView()))
-                    .accessibilityIdentifier("palette.results")
                 }
         }
         .frame(maxHeight: .infinity)
@@ -480,8 +480,10 @@ struct PaletteResultsList: View {
             .defaultScrollAnchor(reversed ? .bottom : .top)
             .scrollDismissesKeyboard(.never)
             .scrollBounceBehavior(.basedOnSize)
-            .paletteScrollEdges(top: top, bottom: bottom)
+            // On the scroll view itself, before its bars: set after them it also named the
+            // chips' own scroll view, so a swipe meant for the list landed on a chip and ran it.
             .accessibilityIdentifier("palette.results")
+            .paletteScrollEdges(top: top, bottom: bottom)
         }
     }
 
@@ -497,7 +499,9 @@ struct PaletteResultsList: View {
 /// An edge band (`safeAreaBar`): empty and untouchable, it only tells the scroll view where its
 /// edge effect goes, here the card's own rounded edge.
 private struct PaletteEdgeBand: View {
-    var height: CGFloat = 8
+    /// Tall enough for the soft effect to read as a fade: at 8 pt a row under the card's edge
+    /// looked cut off.
+    var height: CGFloat = 16
     var body: some View {
         Color.clear.frame(height: height).allowsHitTesting(false).accessibilityHidden(true)
     }
