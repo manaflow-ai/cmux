@@ -83,6 +83,11 @@ pub struct Provider {
     pub headers: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env: Vec<String>,
+    /// The entries of Claude Code's user settings this provider replaces, left out of the
+    /// settings of every Claude Code chat the daemon starts (`hook_owned_settings.rs`): a URL
+    /// prefix (`http://…`) for `"type": "http"` entries, else a glob over a command entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owns: Vec<String>,
 }
 
 fn default_timeout() -> u64 {
@@ -108,6 +113,9 @@ impl Provider {
         }
         if self.timeout_s == 0 || self.timeout_s > 600 {
             return Some(format!("timeout {} s: 1 to 600", self.timeout_s));
+        }
+        if self.owns.iter().any(|o| o.trim().is_empty()) {
+            return Some("--owns: an empty pattern".into());
         }
         if let Some(m) = &self.matcher
             && regex::Regex::new(m).is_err()
@@ -229,6 +237,11 @@ pub fn remove(home: &Path, name: &str) -> Result<bool, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
+}
+
+/// Every `owns` pattern of `providers`: the user-settings hook entries they replace.
+pub fn owned_patterns(providers: &[Provider]) -> Vec<String> {
+    providers.iter().flat_map(|p| p.owns.iter().cloned()).collect()
 }
 
 /// Adds one callback entry per provider and event to Claude Code's `initialize` `request`.

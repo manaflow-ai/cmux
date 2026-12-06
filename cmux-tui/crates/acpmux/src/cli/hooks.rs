@@ -41,6 +41,11 @@ pub enum ProviderCmd {
         header: Vec<(String, String)>,
         #[arg(long)]
         env: Vec<String>,
+        /// Hook entries of your Claude user settings this provider replaces: a URL prefix
+        /// (http://127.0.0.1:PORT/) for http entries, else a glob over a command (* any run of
+        /// characters). Claude chats the daemon starts load the user settings without them.
+        #[arg(long)]
+        owns: Vec<String>,
     },
     /// Lists the registered providers.
     #[command(alias = "list")]
@@ -62,10 +67,19 @@ pub async fn run(cmd: HooksCmd, json_out: bool) -> i32 {
     let home = crate::config::home();
     let HooksCmd::Provider(cmd) = cmd;
     match cmd {
-        ProviderCmd::Add { name, url, events, matcher, timeout, on_error, header, env } => {
+        ProviderCmd::Add { name, url, events, matcher, timeout, on_error, header, env, owns } => {
             let headers = header.into_iter().collect();
-            let provider =
-                Provider { name, url, events, matcher, timeout_s: timeout, on_error, headers, env };
+            let provider = Provider {
+                name,
+                url,
+                events,
+                matcher,
+                timeout_s: timeout,
+                on_error,
+                headers,
+                env,
+                owns,
+            };
             match hook_providers::save(&home, &provider) {
                 Ok(path) => {
                     println!("registered hook provider {} ({})", provider.name, path.display());
@@ -87,8 +101,13 @@ pub async fn run(cmd: HooksCmd, json_out: bool) -> i32 {
             for p in hook_providers::load(&home) {
                 let on_error = if p.on_error == OnError::Deny { "deny" } else { "allow" };
                 let events = p.events.join(",");
+                let owns = if p.owns.is_empty() {
+                    String::new()
+                } else {
+                    format!("\towns={}", p.owns.join(","))
+                };
                 println!(
-                    "{}\t{}\t{events}\ton-error={on_error}\ttimeout={}s",
+                    "{}\t{}\t{events}\ton-error={on_error}\ttimeout={}s{owns}",
                     p.name, p.url, p.timeout_s
                 );
             }
