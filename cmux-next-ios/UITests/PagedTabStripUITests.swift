@@ -107,7 +107,7 @@ final class PagedTabStripUITests: XCTestCase {
         // Partly under the strip's trailing fade: tap its visible leading edge, as a person would.
         if zsh.waitForExistence(timeout: 5), let at = liveFrame(app, "t-strip-zsh") {
             // Where it is now (its own frame can trail the row on iOS 27.2), partly under the New Tab
-            // chip held at the trailing edge: tap its part left of that chip, as a person would.
+            // chip held at the trailing edge: tap its part left of that chip's "+", as a person would.
             let x = min(at.minX + at.width * 0.2, newTabMinX(app).map { $0 + 8 } ?? .infinity)
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: at.midY)).tap()
         }
@@ -145,12 +145,20 @@ final class PagedTabStripUITests: XCTestCase {
         assertActive(app, "t-strip-long", "three flings reach the last tab")
         report(app, "\(a)-long")
 
-        // The active chip opens the page menu.
+        // The active chip opens the tab's menu. The drawer out of its chip (cmux#74924) covers the
+        // page, so it closes with its own close button: a tap at the middle of the screen picked one
+        // of its rows (Command Palette…), and the grid never came. A native menu (a branch without
+        // the drawer) closes with a tap outside it.
         let active = chip(app, "t-strip-long")
         if active.isHittable { active.tap() }
         pause(1.0)
         shot(app, "\(a)-08-active-chip-menu")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).tap()
+        let close = app.buttons["tabs.tabDrawer.close"].firstMatch
+        if close.waitForExistence(timeout: 3) {
+            close.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).tap()
+        }
         pause(0.8)
 
         // The grid: a tab of another pane opens in the same row of every pane's tabs.
@@ -549,6 +557,11 @@ final class PagedTabStripUITests: XCTestCase {
     /// very top (beside the status bar's clock and icons) is the page's own color below the bar.
     /// The top is read at both screen edges, outside the page's text margins: a chat's text runs up
     /// under the bar, blurred, so the middle of the top reads that text (iOS 27.2, 2026-12-04).
+    /// Even at the edges that blur lifts a black chat page a little where the text is long: 13 at
+    /// x 3 and 11 at x 399 over 0 (iPhone 17 Pro, 2026-12-05). A seam, the bar's own color, is far
+    /// more: a dark system background is 28 or more over black.
+    static let seamTolerance = 16
+
     private func assertNoSeam(_ app: XCUIApplication, below y: CGFloat, _ label: String) {
         let image = app.screenshot().image
         let page = pixel(image, at: CGPoint(x: app.frame.maxX - 3, y: y))
@@ -557,7 +570,7 @@ final class PagedTabStripUITests: XCTestCase {
             print("CMUX_STRIP_SEAM \(label) x=\(Int(x)) top=\(top) page=\(page) y=\(Int(y))")
             guard let top, let page else { return XCTFail("\(label): no pixels") }
             let delta = zip(top, page).map { abs(Int($0) - Int($1)) }.max() ?? 0
-            XCTAssertLessThanOrEqual(delta, 12, "\(label): the top of the screen at x \(Int(x)) \(top) is not the page's color \(page)")
+            XCTAssertLessThanOrEqual(delta, Self.seamTolerance, "\(label): the top of the screen at x \(Int(x)) \(top) is not the page's color \(page)")
         }
     }
 

@@ -1,0 +1,17 @@
+{
+  "id": "new-tab-plus-tap",
+  "title": "Every tap on the + at the top of a workspace tab (the New Tab chip held at the strip's trailing edge) rolls the row to it and opens its menu, for the terminal, the agent chat and a web page scrolled down, light and dark: at rest, right after the menu closes, while the page still scrolls, while the row springs back from a short drag, and while the tab grid zooms back to the page",
+  "source": [
+    "regression:new-tab-plus-tap"
+  ],
+  "ui": [
+    "NewTabPlusTapUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PagedTabStrip.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/StripPaging.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "cmux-next-ios/UITests/NewTabPlusTapUITests.swift"
+  ]
+}
