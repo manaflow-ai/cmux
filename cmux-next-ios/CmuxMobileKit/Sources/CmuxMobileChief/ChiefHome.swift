@@ -150,8 +150,8 @@ public struct ChiefHome: View {
                                 retrying: retrying, canRetry: session.canRetryConnecting) {
         case .link: return linkNotice()
         case .noMac:
-            return PageNotice(.page(String(localized: "Connect your Mac to talk to Chief."), symbol: "desktopcomputer", id: "chief.noMac",
-                                    action: openSetUp.map { _ in (title: String(localized: "Set Up"), id: "chief.noMac.setUp") }),
+            return PageNotice(.page(String(localized: "mobile.chief.tab.noMac", defaultValue: "Connect your Mac to talk to Chief.", bundle: .module), symbol: "desktopcomputer", id: "chief.noMac",
+                                    action: openSetUp.map { _ in (title: String(localized: "mobile.chief.tab.setUp", defaultValue: "Set Up", bundle: .module), id: "chief.noMac.setUp") }),
                               action: openSetUp)
         case let .unavailable(reason, retrying, canRetry):
             let session = session
@@ -176,13 +176,13 @@ public struct ChiefHome: View {
             UIAction(title: other.title, image: UIImage(systemName: "bubble.left")) { _ in open(other.route) }
         }
         if !chiefs.isEmpty {
-            items.append(UIMenu(title: String(localized: "Other Chiefs"), options: .displayInline, children: chiefs))
+            items.append(UIMenu(title: String(localized: "mobile.chief.tab.otherChiefs", defaultValue: "Other Chiefs", bundle: .module), options: .displayInline, children: chiefs))
         }
         if feed.rows?.contains(where: { $0.kind != .chief }) == true {
             // The Mac's other conversations (with agents, channels, groups), in the Mac's list order:
             // built when the submenu opens, so a long list costs nothing until it is wanted.
             let list = UIDeferredMenuElement.uncached { completion in completion(conversationItems()) }
-            items.append(UIMenu(title: String(localized: "Conversations"), image: UIImage(systemName: "bubble.left.and.bubble.right"),
+            items.append(UIMenu(title: String(localized: "mobile.chief.tab.conversations", defaultValue: "Conversations", bundle: .module), image: UIImage(systemName: "bubble.left.and.bubble.right"),
                                 children: [list]))
         }
         if macs.count > 1 {
@@ -192,7 +192,7 @@ public struct ChiefHome: View {
                 UIAction(title: mac.title, subtitle: mac.detail, image: UIImage(systemName: "desktopcomputer"),
                          state: homeMacID == mac.id ? .on : .off) { _ in selectHome(mac.id) }
             }
-            items.append(UIMenu(title: String(localized: "Chief on"), options: .displayInline, children: choices))
+            items.append(UIMenu(title: String(localized: "mobile.chief.tab.chiefOn", defaultValue: "Chief on", bundle: .module), options: .displayInline, children: choices))
         }
         return [UIMenu(options: .displayInline, children: items)]
     }

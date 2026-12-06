@@ -8,9 +8,10 @@ import Testing
 @testable import CmuxMobileShell
 
 /// I37 (Aziz, 2026-12-03, on the Message Chief sheet: "remove it"): Send Message… on a workspace
-/// or a tab, and the Message Chief shortcut, open Home's Chief with the message in its own message
-/// box and the keyboard up, as the Mac's Home message box gets the link chip. No sheet, and
-/// nothing is sent until the person sends it there.
+/// or a tab, and the Message Chief shortcut, open the Chief tab (its root is the main Chief's
+/// conversation) with the message in its own message box and the keyboard up, as the Mac's Home
+/// message box gets the link chip. No sheet, nothing pushed over the root, and nothing is sent
+/// until the person sends it there.
 @MainActor @Suite(.serialized) struct MessageChiefNoSheetTests {
     func makeShell() -> ShellModel {
         let auth = CmuxMobileAuthModel.live(environment: ["CMUX_MOBILE_MOCK_AUTH": "1"], bundleIdentifier: "dev.cmux.mobile.tests",
@@ -27,7 +28,7 @@ import Testing
         _ = ChiefSources.shared.mac.takeCarriedComposer()
         shell.messageChief(about: subject)
         #expect(shell.tab == .chief)
-        #expect(shell.chiefPath.count == 1)
+        #expect(shell.chiefPath.isEmpty)
         let carried = ChiefSources.shared.mac.takeCarriedComposer()
         #expect(carried?.text == "[api (prod)](cmux://workspace/ws_01ABC) ")
         #expect(carried?.focused == true)
@@ -39,7 +40,7 @@ import Testing
         _ = ChiefSources.shared.mac.takeCarriedComposer()
         shell.messageChief(text: "Ship the build")
         #expect(shell.tab == .chief)
-        #expect(shell.chiefPath.count == 1)
+        #expect(shell.chiefPath.isEmpty)
         let carried = ChiefSources.shared.mac.takeCarriedComposer()
         #expect(carried?.text == "Ship the build")
         #expect(carried?.focused == true)

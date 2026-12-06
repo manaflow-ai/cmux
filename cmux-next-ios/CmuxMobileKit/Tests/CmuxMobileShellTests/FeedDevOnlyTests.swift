@@ -51,7 +51,7 @@ import Testing
         #expect(FeedGate.isEnabled(in: defaults))
     }
 
-    /// Turning the switch off while on the Feed goes Home and drops a chat open on it.
+    /// Turning the switch off while on the Feed goes to Chief and drops a chat open on it.
     @Test func hidingTheFeedLiveLeavesIt() {
         let shell = makeShell(feedEnabled: true)
         shell.tab = .settings
@@ -82,8 +82,8 @@ import Testing
         }
     }
 
-    /// A person who left the app on the Feed (a TestFlight build that had it) lands on the first tab, Home.
-    @Test func aSavedFeedTabOpensOnHome() {
+    /// A person who left the app on the Feed (a TestFlight build that had it) lands on the first tab, Chief.
+    @Test func aSavedFeedTabOpensOnChief() {
         let shell = makeShell(feedEnabled: false, saved: LastOpenLocation(rootTab: RootTab.feed.rawValue))
         shell.beginRestore()
         #expect(shell.tab == .chief)
@@ -98,7 +98,7 @@ import Testing
             #expect(shell.tab != .feed, "\(target)")
             #expect(shell.feedPath.isEmpty, "\(target)")
         }
-        // A chat opens on Home, which shows agent chats too.
+        // A chat opens over Chief, which shows agent chats too.
         let shell = makeShell(feedEnabled: false)
         shell.open(target: .chat(chat))
         #expect(shell.tab == .chief)
@@ -110,7 +110,7 @@ import Testing
         #expect(shell.routeFallbackTab == .chief)
     }
 
-    /// The whole tap path (`openRoute`): routes whose screen is gone settle on Home, never the Feed,
+    /// The whole tap path (`openRoute`): routes whose screen is gone settle on Chief, never the Feed,
     /// and the toast does not name a Feed this build has no tab for.
     @Test func everyNotificationRouteLandsOffAHiddenFeed() {
         let routes = [
