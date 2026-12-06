@@ -767,8 +767,8 @@ function Columns({
     runningIndex < 0 && families.current && (current || effort || fast) && (!shown || shown.id === families.current)
       ? { id: current ?? "", name: current ? modelIdName(current, t) : "", family: families.current }
       : undefined;
-  // The row a move put the highlight on, else the held row, else the running row (also under a search
-  // that lists them), else the first match. Enter lands it.
+  // A search leads with its first match (typing puts the highlight on it), which Enter lands. With no
+  // search, the held row, then the running row.
   const hl =
     modelHl >= 0 && modelHl < rows.length
       ? modelHl
@@ -818,8 +818,8 @@ function Columns({
   };
   /// Fast as another model lands it: its own (a search's "fast"), else the chat's where that model runs Fast (#48444).
   const carriedFast = (model: QuickModel) =>
-    !!model.fast ||
-    (fastOffFor !== `${model.family}\u0000${model.id}` && !!(held?.fast ?? fast?.checked) && !!model.canFast);
+    fastOffFor !== `${model.family}\u0000${model.id}` &&
+    (!!model.fast || (!!(held?.fast ?? fast?.checked) && !!model.canFast));
   // Lowest first: Low up to Max, then Ultracode (Lucas 2026-11-12).
   const ladder = focus ? levelsOf(focus) : [];
   // The key includes the names' font, so density, Text Size or font changes re-measure on next open; a loading web font re-measures once loaded.
@@ -1039,8 +1039,11 @@ function Columns({
     setChosenLevel(value);
     setHandPickedUnder(typedKey(query));
     if (focusRuns && effort && !picked) {
-      setHeld({ ...mine, key: focusKey, effort: value });
+      // A Fast the query named stays, as the column shows it: it lands with the level.
+      const typedFast = !!named?.fast && !!fast && !fast.checked;
+      setHeld({ ...mine, key: focusKey, effort: value, ...(typedFast ? { fast: true } : {}) });
       effort.onPick(value);
+      if (typedFast) fast!.onChange(true);
       return;
     }
     hold(picked ?? focus, { effort: value, fast: fastOn });
@@ -1053,7 +1056,10 @@ function Columns({
     // A pick lands Fast only on (a combo never turns it off); off on a running model goes through the session, even right after a pick here.
     if (focusRuns && fast) {
       // A level the query named stays: it lands with the switch, as the column shows it.
-      const typedLevel = named?.effort && effort && named.effort !== effort.current ? named.effort : undefined;
+      const typedLevel =
+        named?.effort && effort && named.effort !== effort.current && picked?.effort !== named.effort
+          ? named.effort
+          : undefined;
       setHeld({ ...mine, key: focusKey, fast: on, ...(typedLevel ? { effort: typedLevel } : {}) });
       if (typedLevel) effort!.onPick(typedLevel);
       fast.onChange(on);
@@ -1171,11 +1177,18 @@ function Columns({
       }
       // Return commits: it lands the highlighted row and closes the menu.
       if (col === 2 && tuneKeys) runTune(tuneHl);
-      else if (col === 1 && focus && !picked) pickModel(hl);
+      else if (col === 1 && focus && !picked) {
+        // A level or Fast set by hand under this query: the running row has it already (the session
+        // landed it); another row lands as the column shows it.
+        if (query && handPickedUnder === typedKey(query)) {
+          if (!focusRuns)
+            hold(withoutChoice(focus), { ...(canLandEffort && level ? { effort: level } : {}), fast: fastOn });
+        } else pickModel(hl);
+      }
       // A row already picked or held lands again when the query names a level or Fast it does not have,
-      // with the level, provider and Fast the column shows.
+      // with the level, provider and Fast the column shows (a level only when one is chosen, not carried).
       else if (col === 1 && picked && named && namedDiffers(named, picked))
-        hold(picked, { ...(canLandEffort && level ? { effort: level } : {}), fast: fastOn });
+        hold(picked, { ...(canLandEffort && levelChosen && level ? { effort: level } : {}), fast: fastOn });
       close();
       return;
     }

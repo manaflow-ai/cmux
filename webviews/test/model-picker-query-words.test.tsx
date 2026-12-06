@@ -351,7 +351,7 @@ describe("model menu search over a realistic catalog", () => {
   }
 });
 
-const LEVEL_NAMES = /^(low|medium|high|extra high|xhigh|max|ultracode)$/i;
+const LEVEL_NAMES = /^(none|minimal|low|medium|high|extra high|xhigh|max|ultra|ultracode)$/i;
 const radioLabel = (radio: HTMLElement) => (radio.getAttribute("aria-label") ?? radio.textContent ?? "").trim();
 
 /** The settings column: the checked level, the checked provider, Fast, and every row's state for failure messages. */
@@ -402,6 +402,32 @@ const SOL_HELD = { harness: "codex", model: "gpt-6.2-sol", name: "Codex" };
 function lastCombo(landed: Landed[]) {
   return [...landed].reverse().find((pick) => pick.kind === "combo") as Extract<Landed, { kind: "combo" }> | undefined;
 }
+
+/** An OpenCode chat on GLM 5.3 whose menu has DeepSeek V4 Pro from two providers, each with levels. */
+const deepseekChat = (): ChatState => {
+  const levels = ["low", "medium", "high"];
+  return {
+    harness: "opencode",
+    model: "zai/glm-5.3",
+    entries: [
+      {
+        id: "opencode",
+        name: "OpenCode",
+        models: [
+          { id: "zai/glm-5.3", name: "GLM 5.3", efforts: levels },
+          { id: "opencode/deepseek-v4-pro", name: "DeepSeek V4 Pro", efforts: levels },
+          { id: "openrouter/deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro", efforts: levels },
+        ],
+      },
+    ],
+  };
+};
+const SOL_RUNNING = (fastOn: boolean): ChatState => ({
+  harness: "codex",
+  model: "gpt-6.2-sol",
+  effort: { levels: ["low", "medium", "high", "xhigh"], current: "medium" },
+  fast: fastOn,
+});
 
 // Reported 2026-12-06 on a dev build: with "neon xhigh" typed, the first row was right, but the Reasoning
 // column kept Medium checked and Return left the chat at Medium: the chat held a fork pick of Gemini 4 Neon at
@@ -485,6 +511,8 @@ describe("a typed level or Fast over a model the chat runs or holds", () => {
     expect(landed.slice(before).filter((pick) => pick.kind === "combo"), JSON.stringify(landed)).toEqual([]);
   });
 
+  // Guards (pass on 0f3d7d6ba45a too, fail on e4ff738c006e): the Fast switch and a provider pick already
+  // used the typed level there.
   test("the Fast switch keeps the typed level on a held pick", async () => {
     const landed = await openPicker(undefined, forkHolding({ ...SOL_HELD, effort: "medium" }));
     await type("gpt 6.2 sol high");
@@ -516,22 +544,7 @@ describe("a typed level or Fast over a model the chat runs or holds", () => {
   });
 
   test("a provider picked in the column keeps the typed level", async () => {
-    const levels = ["low", "medium", "high"];
-    const landed = await openPicker(undefined, {
-      harness: "opencode",
-      model: "zai/glm-5.3",
-      entries: [
-        {
-          id: "opencode",
-          name: "OpenCode",
-          models: [
-            { id: "zai/glm-5.3", name: "GLM 5.3", efforts: levels },
-            { id: "opencode/deepseek-v4-pro", name: "DeepSeek V4 Pro", efforts: levels },
-            { id: "openrouter/deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro", efforts: levels },
-          ],
-        },
-      ],
-    });
+    const landed = await openPicker(undefined, deepseekChat());
     await type("deepseek v4 pro high");
     expect(column().level, column().all.join(", ")).toEqual([expect.stringMatching(LEVEL.high)]);
     await clickSetting("OpenRouter");
@@ -544,6 +557,63 @@ describe("a typed level or Fast over a model the chat runs or holds", () => {
       model: "openrouter/deepseek/deepseek-v4-pro",
       effort: "high",
     });
+  });
+
+  test("Return after a provider pick and a new typed level lands that provider at the new level", async () => {
+    const landed = await openPicker(undefined, deepseekChat());
+    await type("deepseek v4 pro high");
+    await clickSetting("OpenRouter");
+    await type("deepseek v4 pro medium");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.level, context).toEqual([expect.stringMatching(LEVEL.medium)]);
+    expect(shown.provider, context).toEqual(["OpenRouter"]);
+    const before = landed.length;
+    await pressReturn();
+    expect(landed.slice(before), context).toEqual([
+      expect.objectContaining({ kind: "combo", model: "openrouter/deepseek/deepseek-v4-pro", effort: "medium" }),
+    ]);
+  });
+
+  test("a level picked by hand on the running model stays after a space, and Return lands nothing more", async () => {
+    const landed = await openPicker(undefined, SOL_RUNNING(false));
+    await type("gpt 6.2 sol high");
+    await clickSetting("low");
+    expect(landed, JSON.stringify(landed)).toContainEqual({ kind: "effort", effort: "low" });
+    await type("gpt 6.2 sol high ");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.level, context).toEqual([expect.stringMatching(/^low$/i)]);
+    const before = landed.length;
+    await pressReturn();
+    expect(landed.slice(before), context).toEqual([]);
+  });
+
+  test("a level picked by hand on the running model keeps the typed Fast", async () => {
+    const landed = await openPicker(undefined, SOL_RUNNING(false));
+    await type("gpt 6.2 sol high fast");
+    expect(column().fast, column().all.join(", ")).toBe(true);
+    await clickSetting("low");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.level, context).toEqual([expect.stringMatching(/^low$/i)]);
+    expect(shown.fast, context).toBe(true);
+    expect(landed, context).toContainEqual({ kind: "effort", effort: "low" });
+    expect(landed, context).toContainEqual({ kind: "fast", on: true });
+  });
+
+  test("the Fast switch turns a typed Fast off on a shown model, and Return lands it without Fast", async () => {
+    const landed = await openPicker(undefined, CLAUDE_CHAT);
+    await type("gpt 6.2 sol fast");
+    expect(column().fast, column().all.join(", ")).toBe(true);
+    await clickSetting("fast");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.fast, context).toBe(false);
+    await pressReturn();
+    const combo = lastCombo(landed);
+    expect(combo?.model, context).toBe("gpt-6.2-sol");
+    expect(combo?.fast === true, `${context}; Return landed ${JSON.stringify(landed)}`).toBe(false);
   });
 });
 
