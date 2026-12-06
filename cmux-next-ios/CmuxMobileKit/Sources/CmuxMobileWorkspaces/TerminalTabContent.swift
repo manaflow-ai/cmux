@@ -5,7 +5,8 @@ import SwiftUI
 
 /// What a terminal tab's page needs to know from the tabs chrome.
 public struct TerminalTabContext {
-    /// Status bar (top) and tab toolbar (bottom) over the page.
+    /// Status bar (top) and tab toolbar (bottom) over the page, and the screen's side insets
+    /// (`TabsKitContentContext.safeAreaInsets`): keep the rows and controls between them.
     public var safeAreaInsets: EdgeInsets
     /// The page is settled full screen and takes input.
     public var isInteractive: Bool
@@ -204,6 +205,9 @@ struct PlaceholderTerminalPage: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
+                // Inside the screen's side insets (the black still runs under them).
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
                 .padding(.bottom, insets.bottom + 8)
             }
             .ignoresSafeArea()
