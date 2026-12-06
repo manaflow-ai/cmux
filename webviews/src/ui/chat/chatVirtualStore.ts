@@ -134,7 +134,9 @@ export class ChatVirtualStore {
     const el = this.scrollElement;
     if (!el || !this.mounted || this.isFollowingState) return;
     const liveTop = el.scrollTop;
-    if (Math.abs(liveTop - (this.virtualizer.scrollOffset ?? 0)) > 0.25) {
+    const maxScroll = Math.max(0, this.virtualizer.getTotalSize() - el.clientHeight);
+    const clampedExpected = Math.min(this.lastKnownScrollTop, maxScroll);
+    if (Math.abs(liveTop - clampedExpected) > 0.25) {
       this.lastKnownScrollTop = liveTop;
       this.notifyVirtualOffset?.(liveTop, false);
       this.captureParkedAnchor();

@@ -95,8 +95,10 @@ export function resolveAnchoredScroll(
     current = cache.find((item) => item.key === anchor.key);
   }
   if (!current || current.start === anchor.start) return null;
-  const unappliedUserDelta = el.scrollTop - lastKnownScrollTop;
   const maxScroll = Math.max(0, virtualizer.getTotalSize() - el.clientHeight);
+  // Distinguish a browser clamp when content above shrinks from an unapplied user wheel/scroll delta.
+  const clampedLastKnown = Math.min(lastKnownScrollTop, maxScroll);
+  const unappliedUserDelta = el.scrollTop - clampedLastKnown;
   const desired = Math.min(maxScroll, Math.max(0, current.start - anchor.offsetInViewport + unappliedUserDelta));
   return { current, desired };
 }
