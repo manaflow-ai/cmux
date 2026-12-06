@@ -266,7 +266,7 @@ async fn preflight(options: &Options) -> Value {
 
 fn run(global: &GlobalArgs, options: &Options) -> i32 {
     let json_out = global.output == OutputMode::Json;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let answer = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime.block_on(preflight(options)),
         Err(e) => error_json("cli.runtime", &e.to_string()),

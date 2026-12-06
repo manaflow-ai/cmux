@@ -86,16 +86,43 @@ if [ -f release-notes/next/retired-feed-announcements.json ]; then
   signed+=(notes/retired-feed-announcements.json)
 fi
 # Invite-wave flags for cmux-tui testers (tui-tester-rollout #10): the reviewed
-# release-notes/next/flags.json, signed with the same content-signing key.
+# release-notes/next/flags.json, signed with the same content-signing key, plus a
+# hybrid cmux-signed-envelope sibling (notes/flags.envelope.json) with bounded expires_at.
 if [ -f release-notes/next/flags.json ]; then
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert type(d.get("version")) is int and d["version"]==1 and isinstance(d.get("default"),dict) and isinstance(d.get("cohorts"),dict) and all(isinstance(v,dict) and isinstance(v.get("DisabledFeatures",[]),list) for v in [d["default"], *d["cohorts"].values()])' release-notes/next/flags.json
-  cp release-notes/next/flags.json notes/flags.json
+  python3 - release-notes/next/flags.json notes/flags.json notes/flags.envelope-payload.json <<'PY'
+import json, sys, time
+src, dst, env_dst = sys.argv[1], sys.argv[2], sys.argv[3]
+d = json.load(open(src))
+assert type(d.get("version")) is int and d["version"] == 1
+assert isinstance(d.get("default"), dict) and isinstance(d.get("cohorts"), dict)
+assert all(isinstance(v, dict) and isinstance(v.get("DisabledFeatures", []), list) for v in [d["default"], *d["cohorts"].values()])
+now = int(time.time())
+if "expires_at" not in d:
+    d["expires_at"] = now + 30 * 86400
+with open(dst, "w", encoding="utf-8") as out:
+    json.dump(d, out, indent=2, sort_keys=True)
+    out.write("\n")
+env_payload = dict(d)
+env_payload["schema"] = 1
+env_payload["purpose"] = "cmux-feature-flags"
+env_payload.setdefault("published_at", now)
+with open(env_dst, "w", encoding="utf-8") as out:
+    json.dump(env_payload, out, sort_keys=True, separators=(",", ":"))
+PY
   signed+=(notes/flags.json)
 fi
 key="$(mktemp)"
-trap 'rm -f "$key"' EXIT
-printf '%s\n' "$CONTENT_SIGNING_ED25519_PEM" > "$key"
+trap 'rm -f "$key" notes/flags.envelope-payload.json' EXIT
+(umask 077; printf '%s\n' "$CONTENT_SIGNING_ED25519_PEM" > "$key")
 python3 scripts/cmux-next/release-notes.py sign --key "$key" "${signed[@]}"
 for f in "${signed[@]}"; do
   python3 scripts/cmux-next/release-notes.py verify --public-key "$CONTENT_PUBLIC_KEY" "$f"
 done
+if [ -f notes/flags.envelope-payload.json ]; then
+  python3 scripts/cmux-next/release-notes.py sign-envelope \
+    --key "$key" --public-key "$CONTENT_PUBLIC_KEY" \
+    --payload notes/flags.envelope-payload.json --out notes/flags.envelope.json
+  python3 scripts/cmux-next/release-notes.py verify-envelope \
+    --public-key "$CONTENT_PUBLIC_KEY" --purpose cmux-feature-flags notes/flags.envelope.json
+  rm -f notes/flags.envelope-payload.json
+fi

@@ -119,7 +119,7 @@ async fn http_get(
 ) -> (reqwest::StatusCode, reqwest::header::HeaderMap, String) {
     // reqwest's rustls-no-provider build needs the process default
     // provider, exactly like main() installs it.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = reqwest::Client::new();
     let mut request = client.get(format!("http://127.0.0.1:{port}{path}"));
     for (name, value) in headers {

@@ -397,7 +397,7 @@ impl Default for HttpTransport {
 
 impl HttpTransport {
     pub fn new() -> HttpTransport {
-        let agent = ureq::AgentBuilder::new()
+        let agent = optchat_host::tls::agent_builder()
             .try_proxy_from_env(false)
             .redirects(0)
             .user_agent(USER_AGENT)

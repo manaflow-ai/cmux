@@ -99,6 +99,11 @@ pub enum SignalPayload {
         /// which never join.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         relay: Option<String>,
+
+        /// The dialer's ML-KEM-1024 encapsulation key, base64 (PROTOCOL.md "Post-quantum key
+        /// exchange", dial/wireguard_pq.rs); absent from older phones, which keep a classical tunnel.
+        #[serde(rename = "pqKey", default, skip_serializing_if = "Option::is_none")]
+        pq_key: Option<String>,
     },
     #[serde(rename = "wg-resp")]
     WgResp {
@@ -126,6 +131,11 @@ pub enum SignalPayload {
         /// older Macs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         relay: Option<String>,
+
+        /// The ML-KEM-1024 ciphertext to the dialer's `pqKey`, base64: the tunnel's preshared key
+        /// comes from it. Absent from older Macs and when the phone sent no `pqKey`.
+        #[serde(rename = "pqCiphertext", default, skip_serializing_if = "Option::is_none")]
+        pq_ciphertext: Option<String>,
     },
     /// A WireGuard side's new endpoints after a roam (or a new TURN
     /// allocation), the same announcement it sends inside the tunnel
@@ -227,7 +237,8 @@ pub enum SignalMessage {
     Presence {
         mac: MacPresence,
     },
-    Signal(SignalEnvelope),
+    /// Boxed: a `wg-init` with its ML-KEM key is far larger than every other message.
+    Signal(Box<SignalEnvelope>),
     /// Backend → Mac: sealed replies held for it (API 0.13.0).
     Mailbox {
         items: Vec<MailboxItem>,
@@ -831,14 +842,14 @@ impl SignalingClient {
         session_id: &str,
         payload: SignalPayload,
     ) -> Result<(), SignalingError> {
-        let message = SignalMessage::Signal(SignalEnvelope {
+        let message = SignalMessage::Signal(Box::new(SignalEnvelope {
             to: to.to_owned(),
             from: self.shared.device_id.clone(),
             session_id: session_id.to_owned(),
             payload,
             from_user_id: None,
             relay_ticket: None,
-        });
+        }));
         let text = serde_json::to_string(&message).expect("signal serializes");
         self.shared.out.push_signal(Signal::Text(text))
     }
@@ -1032,6 +1043,7 @@ impl Shared {
                 let _ = self.events.send(SignalingEvent::OfflineNoted(reason));
             }
             SignalMessage::Signal(envelope) => {
+                let envelope = *envelope;
                 let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(tx) = sessions.get(&envelope.session_id) {
                     if tx.send(SessionEvent::Signal(envelope.clone())).is_err() {
@@ -1179,8 +1191,24 @@ mod tests {
     }
 
     #[test]
+    fn the_ml_kem_fields_are_optional_both_ways() {
+        // A phone's pqKey reaches an older Mac as an unknown field (ignored); an older phone's
+        // wg-init and an older Mac's wg-resp parse with neither field.
+        let init: SignalPayload = serde_json::from_value(serde_json::json!(
+            {"kind":"wg-init","publicKey":"k","endpoints":[],"overlayIP":"10.77.0.2","pqKey":"a2V5"}))
+        .unwrap();
+        assert!(matches!(init, SignalPayload::WgInit { pq_key: Some(ref k), .. } if k == "a2V5"));
+        let old: SignalPayload = serde_json::from_value(serde_json::json!(
+            {"kind":"wg-resp","publicKey":"k","endpoints":[],"overlayIP":"10.77.0.1"}))
+        .unwrap();
+        assert!(matches!(old, SignalPayload::WgResp { pq_ciphertext: None, .. }));
+        let sent = serde_json::to_value(&old).unwrap();
+        assert!(sent.get("pqCiphertext").is_none(), "an absent field is not sent");
+    }
+
+    #[test]
     fn wire_shapes_match_the_contract() {
-        let offer = SignalMessage::Signal(SignalEnvelope {
+        let offer = SignalMessage::Signal(Box::new(SignalEnvelope {
             to: "mac".into(),
             from: "phone".into(),
             session_id: "s".into(),
@@ -1191,7 +1219,7 @@ mod tests {
             },
             from_user_id: None,
             relay_ticket: None,
-        });
+        }));
         let json: serde_json::Value = serde_json::to_value(&offer).unwrap();
         assert_eq!(
             json,

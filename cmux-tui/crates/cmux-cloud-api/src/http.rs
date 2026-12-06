@@ -198,7 +198,7 @@ pub struct Http {
 impl Http {
     pub fn new(request: &Request) -> Result<Self, Failure> {
         let base = base_url(&request.api).map_err(Failure::Transport)?;
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         // A dev build's space on every request (`x-cmux-build-space`); a dev build
         // without a usable one calls nothing rather than nightly's backend.
         let space = cmux_build_space::headers().map_err(|e| Failure::Transport(e.to_string()))?;

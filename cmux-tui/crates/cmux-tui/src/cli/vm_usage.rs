@@ -292,7 +292,7 @@ impl Reader {
         let api = set("CMUX_CLOUD_API_URL")
             .ok_or("CMUX_CLOUD_ACCESS_TOKEN is set: name its cmux API with CMUX_CLOUD_API_URL")?;
         let api = cmux_cloud_api::session::secure_origin(&api)?;
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let ua = concat!("cmux/", env!("CARGO_PKG_VERSION"), " vm-usage");
         let team = set("CMUX_CLOUD_TEAM");
         let (base, http) = cmux_cloud_client::http(

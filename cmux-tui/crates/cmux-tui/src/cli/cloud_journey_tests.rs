@@ -274,7 +274,7 @@ fn sweep_picks_stale_idle_journey_machines_only() {
 /// `cmux_tui::cli::cloud_journey`.
 #[test]
 fn seeded_secrets_ride_only_in_authorization_the_team_header_and_the_write_body() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let credential = "SEEDjourneyBearer-d93a";
     let team = "SEEDjourneyTeam-17be";

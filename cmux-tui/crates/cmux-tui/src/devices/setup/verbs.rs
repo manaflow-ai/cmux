@@ -105,7 +105,7 @@ pub(super) fn local_json(args: &[&str]) -> Result<Value, AskError> {
 #[cfg(unix)]
 pub(super) fn http_get(url: &str) -> Result<Vec<u8>, String> {
     // reqwest's rustls-no-provider build needs the workspace's ring provider.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

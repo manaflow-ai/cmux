@@ -465,6 +465,7 @@ pub fn run(paths: &Paths) -> bool {
         return true;
     };
     let Some(target) = channel::local_target() else { return true };
+    channel::persist_ratchet_at(paths.at(super::STATE_DIR).join("pq-ratchet.json"));
     let started = Instant::now();
     let deadline = started + BOUND;
     let first = role::within(deadline, || before_ready(paths, target, deadline, &mut Machine));

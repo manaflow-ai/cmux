@@ -114,10 +114,22 @@ pub fn verify(
     base: &str,
     now: u64,
 ) -> Result<Bundle, String> {
+    verify_at(body, keys, target, base, now, None)
+}
+
+/// [`verify`] using an isolated persistent post-quantum ratchet at `ratchet_path` when provided.
+pub fn verify_at(
+    body: &[u8],
+    keys: &[Key],
+    target: &str,
+    base: &str,
+    now: u64,
+    ratchet_path: Option<&Path>,
+) -> Result<Bundle, String> {
     if body.len() > MAX_BUNDLE_BYTES {
         return Err(format!("the bundle is {} bytes, over {MAX_BUNDLE_BYTES}", body.len()));
     }
-    let bytes = crate::open(body, keys)?;
+    let bytes = crate::open_with_partners_and_ratchet(body, keys, &[], ratchet_path)?;
     let payload: Payload = serde_json::from_slice(&bytes)
         .map_err(|err| format!("the bundle payload is not a bundle: {err}"))?;
     if payload.purpose != PURPOSE {
@@ -161,7 +173,7 @@ pub fn verify(
         let bytes = b64
             .decode(&entry.content)
             .map_err(|_| format!("{}: content is not base64", entry.path))?;
-        if hex(&Sha256::digest(&bytes)) != entry.sha256 {
+        if !crate::ct_eq(&hex(&Sha256::digest(&bytes)), &entry.sha256) {
             return Err(format!("{}: the content does not hash to its sha256", entry.path));
         }
         files.push(PatchFile { path: entry.path, bytes });
@@ -191,13 +203,20 @@ pub enum Outcome {
     RolledBack { id: String, why: String },
 }
 
-/// The bundle a host last applied (`<state>/applied.json`).
+/// The bundle a host last applied (`<state>/applied.json`), along with the monotonic history of
+/// bundle ids and highest `issued_at` applied onto this build so older bundles cannot be replayed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppliedRecord {
     pub id: String,
     pub target: String,
     pub base: String,
     pub files: Vec<String>,
+    /// All bundle ids applied onto this `(target, base)` build.
+    #[serde(default)]
+    pub applied_ids: BTreeSet<String>,
+    /// Highest `issued_at` applied onto this `(target, base)` build.
+    #[serde(default)]
+    pub max_issued_at: u64,
 }
 
 /// The record of the bundle applied last in `state`, if any.
@@ -229,8 +248,27 @@ pub fn apply(
     if let Some(why) = bad(state, &bundle.id) {
         return Err(format!("bundle {} is marked bad on this host: {}", bundle.id, why.trim()));
     }
-    if applied(state).is_some_and(|record| record.id == bundle.id) {
-        return Ok(Outcome::AlreadyApplied { id: bundle.id.clone() });
+    let applied_path = state.join("applied.json");
+    let prior_applied = if applied_path.exists() {
+        Some(applied(state).ok_or_else(|| {
+            format!("{} is unreadable or corrupt; refusing to apply bundle", applied_path.display())
+        })?)
+    } else {
+        None
+    };
+    if let Some(record) = &prior_applied {
+        if record.id == bundle.id || record.applied_ids.contains(&bundle.id) {
+            return Ok(Outcome::AlreadyApplied { id: bundle.id.clone() });
+        }
+        if record.target == bundle.target
+            && record.base == bundle.base
+            && bundle.issued_at < record.max_issued_at
+        {
+            return Err(format!(
+                "bundle {} (issued_at {}) is older than applied bundle {} (issued_at {}): a replayed bundle is refused",
+                bundle.id, bundle.issued_at, record.id, record.max_issued_at
+            ));
+        }
     }
     let prev = state.join("prev").join(&bundle.id);
     if prev.exists() {
@@ -256,11 +294,24 @@ pub fn apply(
     let healthy = write_all(bundle, root).and_then(|()| probe());
     match healthy {
         Ok(()) => {
+            let mut applied_ids = BTreeSet::new();
+            let mut max_issued_at = bundle.issued_at;
+            if let Some(prev) = &prior_applied
+                && prev.target == bundle.target
+                && prev.base == bundle.base
+            {
+                applied_ids.extend(prev.applied_ids.iter().cloned());
+                applied_ids.insert(prev.id.clone());
+                max_issued_at = max_issued_at.max(prev.max_issued_at);
+            }
+            applied_ids.insert(bundle.id.clone());
             let record = AppliedRecord {
                 id: bundle.id.clone(),
                 target: bundle.target.clone(),
                 base: bundle.base.clone(),
                 files: bundle.files.iter().map(|file| file.path.clone()).collect(),
+                applied_ids,
+                max_issued_at,
             };
             let body = serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?;
             write_replacing(&state.join("applied.json"), &body, None)?;
