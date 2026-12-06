@@ -8,6 +8,7 @@ entries), incremental state, and the top-level binaries of each profile dir. A d
 
 Workspace names come from `cargo metadata --no-deps` (the workflow passes its JSON, or the names, so this script
 needs no cargo).
+--cargo-lock FILE also removes path packages outside the workspace, such as patched dependencies.
 --workspace-crates are package and library names: every entry of theirs goes. --workspace-binaries are the
 test, bench, bin and example target names: only their executables in deps/ go. Such a name may equal a
 third-party crate's (cmux-tailnet-local's tests/http.rs is `http`, acpmux-team-space's tests/digest.rs is
@@ -112,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     names.add_argument("--cargo-metadata", type=Path)
     names.add_argument("--workspace-crates", nargs="+")
     parser.add_argument("--workspace-binaries", nargs="*", default=[])
+    parser.add_argument("--cargo-lock", type=Path)
     parser.add_argument("--keep", nargs="*", default=[])
     args = parser.parse_args(argv)
     if not args.target.is_dir():
@@ -121,6 +123,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.cargo_metadata is not None:
         crates, more = metadata_names(args.cargo_metadata)
         binaries = binaries + more
+    if args.cargo_lock is not None:
+        # Workflows run Python in isolated mode; resolve the sibling from this script's location.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from cargo_lock_members import lock_members
+
+        crates.extend(lock_members(args.cargo_lock.parent, args.cargo_lock.name))
     removed, freed = strip(args.target, normalized(crates), normalized(binaries), normalized(args.keep))
     print(f"cargo_target_strip: removed {removed} workspace entries, {freed / 2**20:.0f} MiB")
     return 0
