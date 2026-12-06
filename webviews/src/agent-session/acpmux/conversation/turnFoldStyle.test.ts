@@ -231,6 +231,10 @@ test("New since you looked stays under a reply the person read", () => {
     const shown = ids(drawn("codex", folds, rows));
     expect(shown.indexOf(SINCE_DIVIDER)).toBeGreaterThan(shown.indexOf("a"));
     expect(shown.indexOf(`${WORKED}-p`)).toBeLessThan(shown.indexOf("a"));
+    // Left mid-turn, under a reply with more after it: the line still rides the Worked for (#66130).
+    const mid = [prompt, work("w1", 1_000, 1), say("n1", 10_000, NOTE), since, say("a", 50_000, "Done."), end];
+    const midShown = ids(drawn("codex", folds, mid));
+    expect(midShown.indexOf(SINCE_DIVIDER)).toBe(midShown.indexOf(`${WORKED}-p`) - 1);
   }
 });
 
