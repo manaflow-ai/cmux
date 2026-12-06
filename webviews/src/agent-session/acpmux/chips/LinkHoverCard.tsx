@@ -16,6 +16,7 @@
 // A pull request's head also has a quiet Review left of Open (review from link, prReview.ts): a side
 // chat reviews it in its own worktree and leaves drafts in the diff viewer for the person to post.
 // Open keeps its place at the row's end.
+import type { IdCandidate } from "./githubIdStore";
 import { useEffect, type PointerEvent, type ReactNode } from "react";
 import { AnchoredCard } from "../../../ui/Tooltip";
 import { OpenInMenu } from "../previewCard/OpenInMenu";
@@ -48,6 +49,7 @@ export function LinkHoverCard({
   mark,
   siteTitle,
   pullRequest,
+  candidates,
   side,
   onOpenLink,
 }: {
@@ -62,6 +64,8 @@ export function LinkHoverCard({
   siteTitle?: string;
   /// A pull request link: what the page already knows about it.
   pullRequest?: KnownPullRequest;
+  /** A bare id found in more than one repository: each, to open the one meant. */
+  candidates?: IdCandidate[];
   side?: "top" | "bottom";
   /** Pages without the agent host keep the original link's navigation route. */
   onOpenLink?: (url: string) => void;
@@ -149,6 +153,26 @@ export function LinkHoverCard({
           <PullRequestCardBody url={href} known={pullRequest} open={hover.open} head={head} />
         ) : (
           head(siteTitle ?? host, mark, addressBeyond(href, host, siteTitle ?? host))
+        )}
+        {candidates && candidates.length > 1 && (
+          <ul className="cv-link-preview__candidates">
+            {candidates.map((candidate) => (
+              <li key={candidate.url}>
+                <button
+                  type="button"
+                  className={`cv-link-preview__candidate${candidate.url === href ? " is-current" : ""}`}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    openLink(candidate.url);
+                  }}
+                >
+                  <span className="cv-link-preview__candidate-repo">{candidate.repo}</span>
+                  {candidate.title && <span className="cv-link-preview__candidate-title">{candidate.title}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
     </AnchoredCard>

@@ -73,10 +73,11 @@ pub mod github_cli_joined;
 /// `cmux github` on a machine a Mac lends GitHub to: the ask goes to its acpmux daemon.
 #[cfg(unix)]
 pub mod github_cli_lane;
+/// The Mac app's GitHub calls as data: what acpmux's `_acpmux/github_rest` runs with an App token.
+pub mod github_ids;
 /// The machine's GitHub state, checked with the create (`cmux github check`), for its agents.
 #[cfg(unix)]
 pub mod github_machine_state;
-/// The Mac app's GitHub calls as data: what acpmux's `_acpmux/github_rest` runs with an App token.
 pub mod github_rest;
 #[cfg(unix)]
 pub mod github_wiring;

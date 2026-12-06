@@ -3,6 +3,7 @@
 // model's context, its reason or message, its plain output and its stderr, as Claude Code's
 // verbose view (ctrl+o) shows them. Leo, 2026-12-03: "why dont we have verbose mode for claude
 // code/the transcript".
+import { intl } from "../../../ui/intl";
 import { type StringKey, usePaneLanguage, useT } from "../i18n";
 import type { AcpmuxRow } from "../model";
 import { HOOK_TEXT_PARTS, type HookRun, type HookText, hookRunPreview, hookRunTone } from "./hookRun";
@@ -43,7 +44,7 @@ export function HookRunNote({ row, run }: { row: AcpmuxRow; run: HookRun }) {
           : undefined;
   const preview = hookRunPreview(run);
   const kilobytes = (bytes: number) =>
-    new Intl.NumberFormat(language, { style: "unit", unit: "kilobyte", maximumFractionDigits: 1 }).format(bytes / 1000);
+    intl.NumberFormat(language, { style: "unit", unit: "kilobyte", maximumFractionDigits: 1 }).format(bytes / 1000);
   const part = (key: (typeof HOOK_TEXT_PARTS)[number][0], titleKey: StringKey, text: HookText) => (
     <section key={key} className="cv-hook-run__part" data-part={key}>
       <h4 className="cv-hook-run__title">{t(titleKey)}</h4>

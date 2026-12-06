@@ -159,6 +159,7 @@
     "github.connect": "github.connect",
     "github.repos.checkout": "github.repos.checkout",
     "github.repos.list": "github.repos.list",
+    "github.resolve": "github.resolve",
     "github.status": "github.status",
     "handshake": "ready",
     "harness.restart": "harness.restart",
@@ -319,6 +320,11 @@
     ],
     "file.drag": [
       "path"
+    ],
+    "github.resolve": [
+      "id",
+      "kind",
+      "repos"
     ],
     "image.copy": [
       "name",

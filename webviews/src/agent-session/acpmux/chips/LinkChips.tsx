@@ -10,6 +10,7 @@
 // 2026-10-21, #22896 grew into "#22896 · cmux-next updates: …" after a hover). Titles and favicons
 // live in the shared link card (LinkHoverCard.tsx) that hovering opens: Open and Open in, and a
 // pull request's title, state, author and checks.
+import type { IdCandidate } from "./githubIdStore";
 import { useContext, useLayoutEffect, useState, type FocusEvent, type PointerEvent, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { callChipHost } from "./host";
@@ -141,9 +142,12 @@ export function UrlChip({
   target,
   icon,
   reference = false,
+  candidates,
   children,
 }: {
   href: string;
+  /** Every repository a bare id was found in (githubIdStore.ts), when more than one has it. */
+  candidates?: IdCandidate[];
   /** Run-step links keep opening a new browsing context while sharing the preview card. */
   target?: "_blank";
   icon?: ReactNode;
@@ -263,6 +267,7 @@ export function UrlChip({
           hover={hover}
           mark={cardMark}
           siteTitle={site?.title}
+          candidates={candidates}
           pullRequest={
             pullRequest && {
               repo: pullRequest.repo,

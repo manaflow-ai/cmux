@@ -21,6 +21,7 @@
 
 use crate::github_app_token::{AppLease, Source};
 use crate::rpc::RpcError;
+use cmux_host::github_ids as ids;
 use cmux_host::github_rest::{self as rest, Author, Plan};
 use serde_json::{Value, json};
 
@@ -52,15 +53,74 @@ pub async fn serve(params: Value, app: &AppLease) -> Result<Value, RpcError> {
 }
 
 async fn serve_at(params: Value, app: &AppLease, api: &str, gh: &str) -> Result<Value, RpcError> {
+    if params.get("op").and_then(Value::as_str) == Some("ids.resolve") {
+        return resolve(&params, app, api, gh).await;
+    }
     let plan = rest::plan(&params).map_err(invalid)?;
+    call(&plan, app, api, gh).await
+}
+
+/// Every `ids.resolve` answer this daemon has, by repository and id (`cmux_host::github_ids`).
+static IDS: std::sync::LazyLock<std::sync::Mutex<ids::Cache>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// `ids.resolve {kind, id, repos}`: which of `repos` have the id. Each repository the cache has
+/// no fresh answer for is one read, all at once, each with the login [`call`] picks for it; the
+/// reply's `body` is `{candidates: [{repo, url, title, state}], unknown: [repo]}`.
+async fn resolve(params: &Value, app: &AppLease, api: &str, gh: &str) -> Result<Value, RpcError> {
+    let request = ids::parse(params).map_err(invalid)?;
+    let id = &request.id;
+    let kept: Vec<Option<ids::Probe>> = {
+        let cache = IDS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = std::time::Instant::now();
+        request.repos.iter().map(|repo| cache.get(repo, id, now)).collect()
+    };
+    let unasked = request.repos.iter().zip(&kept).filter(|(_, kept)| kept.is_none());
+    let asked = futures::future::join_all(unasked.map(|(repo, _)| async move {
+        let plan = ids::probe(repo, id);
+        match call(&plan, app, api, gh).await {
+            Ok(reply) => ids::classify(
+                id,
+                repo,
+                reply["ok"] == true,
+                reply["status"].as_u64().and_then(|s| u16::try_from(s).ok()),
+                reply["body"].as_str().unwrap_or_default(),
+            ),
+            // No login at all, or gh could not run: no answer about this repository.
+            Err(_) => ids::Probe::Unknown,
+        }
+    }))
+    .await;
+    let mut asked = asked.into_iter();
+    let mut cache = IDS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let now = std::time::Instant::now();
+    let probes: Vec<ids::Probe> = request
+        .repos
+        .iter()
+        .zip(kept)
+        .map(|(repo, kept)| {
+            kept.unwrap_or_else(|| {
+                let probe = asked.next().unwrap_or(ids::Probe::Unknown);
+                cache.put(repo, id, probe.clone(), now);
+                probe
+            })
+        })
+        .collect();
+    drop(cache);
+    let body = ids::reply(&request.repos, &probes);
+    Ok(json!({"ok": true, "status": 200, "body": body.to_string(), "source": "resolver"}))
+}
+
+/// One checked call, with the login the module docs pick.
+async fn call(plan: &Plan, app: &AppLease, api: &str, gh: &str) -> Result<Value, RpcError> {
     let started = std::time::Instant::now();
     // A review or a reply is the person's: their own gh says it when it has a login.
     if plan.author != Author::Any {
-        match run_gh(&plan, gh).await {
-            Gh::Ran(answer) => return Ok(done(&plan, Source::Keyring, answer, started)),
-            Gh::Failed(e) => return Err(logged(&plan, "keyring", Err(e))),
+        match run_gh(plan, gh).await {
+            Gh::Ran(answer) => return Ok(done(plan, Source::Keyring, answer, started)),
+            Gh::Failed(e) => return Err(logged(plan, "keyring", Err(e))),
             Gh::Unusable if plan.author == Author::PersonOnly => {
-                return Err(logged(&plan, "none", Err(person_only())));
+                return Err(logged(plan, "none", Err(person_only())));
             }
             Gh::Unusable => {}
         }
@@ -70,35 +130,35 @@ async fn serve_at(params: Value, app: &AppLease, api: &str, gh: &str) -> Result<
             Some(Ok(source)) => {
                 crate::github_app_token::still_lent(&source, app)?;
                 let token = source.token().unwrap_or_default();
-                let answer = http(&plan, api, token).await?;
+                let answer = http(plan, api, token).await?;
                 (source, answer)
             }
             // Asked already (above) for the person's own words.
             Some(Err(mint_error)) if plan.author != Author::Any => {
-                return Err(logged(&plan, "app", Err(mint_error)));
+                return Err(logged(plan, "app", Err(mint_error)));
             }
             None if plan.author != Author::Any => {
-                return Err(logged(&plan, "none", Err(crate::github_app_token::not_connected())));
+                return Err(logged(plan, "none", Err(crate::github_app_token::not_connected())));
             }
             // The App cannot cover it: the person's own gh, if it works; else the App's reason.
-            Some(Err(mint_error)) => match run_gh(&plan, gh).await {
+            Some(Err(mint_error)) => match run_gh(plan, gh).await {
                 Gh::Ran(answer) => (Source::Keyring, answer),
-                Gh::Unusable => return Err(logged(&plan, "app", Err(mint_error))),
-                Gh::Failed(e) => return Err(logged(&plan, "keyring", Err(e))),
+                Gh::Unusable => return Err(logged(plan, "app", Err(mint_error))),
+                Gh::Failed(e) => return Err(logged(plan, "keyring", Err(e))),
             },
-            None => match run_gh(&plan, gh).await {
+            None => match run_gh(plan, gh).await {
                 Gh::Ran(answer) => (Source::Keyring, answer),
                 Gh::Unusable => {
                     return Err(logged(
-                        &plan,
+                        plan,
                         "none",
                         Err(crate::github_app_token::not_connected()),
                     ));
                 }
-                Gh::Failed(e) => return Err(logged(&plan, "keyring", Err(e))),
+                Gh::Failed(e) => return Err(logged(plan, "keyring", Err(e))),
             },
         };
-    Ok(done(&plan, source, answer, started))
+    Ok(done(plan, source, answer, started))
 }
 
 /// Logs a call GitHub answered (op, repository, login, status; never its params) and replies.
