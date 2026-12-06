@@ -121,12 +121,25 @@ public final class WebMarkdownRenderer {
         }
     }
 
-    /// Every web view is made here, under the cap.
-    private func make() -> PooledWebView? {
+    /// What a new web view is made for: a host that asked, the measurer, or the ready pool (`prewarm`).
+    private enum Purpose {
+        case host(WebMarkdownUIView)
+        case measuring
+        case ready
+    }
+
+    /// Every web view is made here, under the cap. DEBUG notes each one where it went (the host's `madeWebViews`,
+    /// `measurersMade`): the census counts every web view of the process, and a test counts its own hosts'.
+    private func make(_ purpose: Purpose) -> PooledWebView? {
         guard Self.live < Self.engineCap else { return nil }
         let view = PooledWebView(renderer: self)
         #if DEBUG
         peak = max(peak, Self.live)
+        switch purpose {
+        case .host(let host): host.noteMade(PooledWebView.made.load(ordering: .relaxed))
+        case .measuring: measurersMade &+= 1
+        case .ready: break
+        }
         #endif
         return view
     }
@@ -166,7 +179,7 @@ public final class WebMarkdownRenderer {
     public func prewarm(count: Int = 6) {
         let missing = max(0, min(count, maxIdle) - idle.count)
         for _ in 0..<missing {
-            guard let view = make() else { return }
+            guard let view = make(.ready) else { return }
             idle.append(view)
         }
     }
@@ -180,7 +193,7 @@ public final class WebMarkdownRenderer {
         clock &+= 1
         host.lastAsked = clock
         waitingForRest.remove(host)
-        if let view = idle.popLast() ?? make() ?? evict(below: host.demand, sparing: host) {
+        if let view = idle.popLast() ?? make(.host(host)) ?? evict(below: host.demand, sparing: host) {
             waiters.remove(host)
             holders.add(host)
             return view
@@ -263,7 +276,7 @@ public final class WebMarkdownRenderer {
 
     /// Hosts waiting for a web view take ready ones, and new ones while the cap allows, most demand first.
     func serveWaiters() {
-        while let next = bestWaiter(above: .kept), let view = idle.popLast() ?? make() {
+        while let next = bestWaiter(above: .kept), let view = idle.popLast() ?? make(.host(next)) {
             waiters.remove(next)
             holders.add(next)
             next.receive(view)
@@ -354,7 +367,7 @@ public final class WebMarkdownRenderer {
         // Only a web view no host needs: one that is ready, or one the cap still allows.
         if measurer == nil {
             guard bestWaiter(above: .kept) == nil else { return }
-            measurer = idle.popLast() ?? make()
+            measurer = idle.popLast() ?? make(.measuring)
         }
         guard let measurer else { return }
         let (markdown, style, width) = measureQueue.removeFirst()
@@ -409,6 +422,8 @@ public final class WebMarkdownRenderer {
     }
 
     private var peak = 0
+    /// Web views made to measure ahead since launch (a ready one taken for it is not counted).
+    private(set) var measurersMade = 0
 
     var census: Census {
         let live = Self.live
@@ -935,6 +950,15 @@ public final class WebMarkdownUIView: UIView {
     var heldWebView: PooledWebView? { web }
     /// Web views it has taken since it was made (tests: a cell built for a row off screen never takes one).
     private(set) var attachCount = 0
+    /// Each web view made for it (a new WebContent process; one ready in the pool, or taken from another host, is
+    /// not), by its number in the census's `created`, the last 32: a test counts those its own hosts got since it
+    /// began, while other suites' Feeds, transcripts and warm-ups in the same process make theirs.
+    private(set) var madeWebViews: [Int] = []
+
+    fileprivate func noteMade(_ number: Int) {
+        madeWebViews.append(number)
+        if madeWebViews.count > 32 { madeWebViews.removeFirst(madeWebViews.count - 32) }
+    }
     #endif
 
     /// Takes, keeps or gives back a web view as `demand` says, and renders the body into the one it holds.

@@ -1,3 +1,4 @@
+import { timing } from "./timing.ts";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
@@ -146,14 +147,23 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     folderPath = realpathSync(p);
   }
   const machineSel = str(a, "machine");
+  // With CMUX_CLOUD_V2_TIMING=1: where this command's own seconds go, one line per step on stderr (timing.ts).
+  const t = timing(c.env);
+  t.mark("cli.start");
   const size = str(a, "size") ?? defaultMachineSize(c.env) ?? c.opts.size;
   // Asked before anything is read or sent: a start the plan refuses brings no folder and makes no thread.
-  if (machineSel) await admit(c, { machineId: (await c.ops.machine(machineSel)).id });
-  else await admit(c, { size });
+  // What this computer reads for the start (its `gh` login, its git name: a second or two of `gh` and `git`) is read
+  // while the plan is asked, not after it: nothing of it is sent before the plan says yes.
+  const github = a.github_login !== false ? t.span("cli.github_login", () => new GithubLogin(c.client, c.env, c.log).startFieldsSoon()) : undefined;
+  github?.catch(() => {});
+  await t.span("cli.admit", async () => {
+    if (machineSel) await admit(c, { machineId: (await c.ops.machine(machineSel)).id });
+    else await admit(c, { size });
+  });
 
   const extra: Json = { clientRef: newId("cli") };
   // This computer's GitHub login rides to the machine as it does from the composer (`gh auth status` works there).
-  if (a.github_login !== false) Object.assign(extra, new GithubLogin(c.client, c.env, c.log).startFields());
+  if (github) Object.assign(extra, await github);
   else {
     // The login stays here; who the commits are by still goes (it is no secret).
     const identity = gitIdentity(c.env);
@@ -174,7 +184,7 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   // The model login rides with the start as it does from the composer: the chat answers where no team route does.
   const agent = (str(a, "agent") ?? c.opts.agent) as AgentKind;
   if (a.model_login === false) c.noModelLogin = true;
-  const login = a.model_login !== false ? await modelLogin(c)(agent, str(a, "model")) : undefined;
+  const login = a.model_login !== false ? await t.span("cli.model_login", () => modelLogin(c)(agent, str(a, "model"))) : undefined;
   if (login) extra.credentials = { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) };
   // With no login of its own the chat runs on the plan's included models, which are called as the person.
   await handAccount(c);
@@ -182,14 +192,17 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   const said: string[] = [];
   if (folderPath) {
     try {
-      folder = await folderStart(
-        c.client,
-        folderPath,
-        (l) => {
-          said.push(l);
-          c.log(l);
-        },
-        { statePath: c.opts.statePath, env: c.env },
+      const path = folderPath;
+      folder = await t.span("cli.folder_prepare", () =>
+        folderStart(
+          c.client,
+          path,
+          (l) => {
+            said.push(l);
+            c.log(l);
+          },
+          { statePath: c.opts.statePath, env: c.env },
+        ),
       );
     } catch (e) {
       if (e instanceof FolderError || e instanceof MoveError) throw new OpError(`folder.${e.code}`, e.message, EXIT.failed);
@@ -198,6 +211,7 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     extra.folder = folder.field;
   }
   let sent: Promise<void> | undefined;
+  const tStart = performance.now();
   const out = await c.ops.chatStart({
     prompt: str(a, "prompt"),
     agent: str(a, "agent") ?? c.opts.agent,
@@ -215,9 +229,12 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     timeout_s: typeof a.timeout === "number" ? a.timeout : undefined,
     extra,
     onCreated: () => {
-      sent = folder?.send();
+      t.mark(`cli.thread_made.${Math.round(performance.now() - tStart)}ms`);
+      const made = folder?.send();
+      sent = made && t.span("cli.folder_sent", () => made);
     },
   });
+  t.mark(`cli.${a.wait === true ? "reply" : "started"}.${Math.round(performance.now() - tStart)}ms`);
   await sent;
   // What the start could not do and went on without (an environment's secrets the vault would not grant, say): the
   // chat's own start steps say it, and a caller that reads only this answer is told too.

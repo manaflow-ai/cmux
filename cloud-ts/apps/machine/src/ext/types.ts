@@ -24,6 +24,8 @@ export interface MachineExt {
   readonly ns: string;
   init?(api: MachineApi): void | Promise<void>;
   handle(msg: Ext, api: MachineApi): void | Promise<void>;
+  /** What `init` began that a session needs before it starts or is loaded again (a folder being mounted): waited for by both. */
+  ready?(): Promise<void>;
   /** Runs before a session.start reaches its harness; the returned fields override the start. */
   beforeSessionStart?(opts: StartOpts, api: MachineApi): Partial<StartOpts> | void | Promise<Partial<StartOpts> | void>;
   /** MCP servers to configure every ACP session with; `cwd` is the session's folder. */
