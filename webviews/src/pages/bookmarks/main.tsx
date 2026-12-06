@@ -4,6 +4,7 @@
 // DESKTOP-FEEL (R139): the shared desktop layer loads first.
 import "../shared/desktop";
 import "../shared/transientMaterial";
+import { installKeyProbe } from "../settings/keyProbe";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
 import { createStrings } from "../shared/i18n";
@@ -18,6 +19,8 @@ import { MockBookmarksProvider } from "./mockProvider";
 import { BookmarksStore } from "./store";
 import "../shared/pageBase.css";
 import "../../ui/ui.css";
+
+installKeyProbe();
 import "./styles.css";
 
 export function mountBookmarksPage(root: HTMLElement, client: PageClient | null = defaultClient()): BookmarksStore {
