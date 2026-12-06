@@ -317,15 +317,23 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             guard let id = conversationID else { return nil }
             var data = Data()
             while true {
-                var params: [String: Any] = ["conversation": id, "hash": hash, "offset": data.count, "length": Self.chunkBytes]
-                // The original is the owner's default: asked as before, so an older Mac reads it the same.
-                if variant != "original" { params["variant"] = variant }
-                guard let chunk = try? await call("conversation-attachment-read", params),
-                      let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else { return nil }
+                // A fresh dictionary each call (it is sent to the link): the original is the owner's
+                // default, asked as before, so an older Mac reads it the same.
+                guard let chunk = try? await call("conversation-attachment-read", Self.readParams(
+                    conversation: id, hash: hash, offset: data.count, variant: variant
+                )), let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else { return nil }
                 data.append(bytes)
                 if chunk["eof"] as? Bool ?? true || bytes.isEmpty { break }
             }
             return data.isEmpty ? nil : data
+        }
+
+        /// `conversation-attachment-read`'s parameters for one chunk; `variant` only when it is not
+        /// the original.
+        static func readParams(conversation: String, hash: String, offset: Int, variant: String) -> [String: Any] {
+            var params: [String: Any] = ["conversation": conversation, "hash": hash, "offset": offset, "length": chunkBytes]
+            if variant != "original" { params["variant"] = variant }
+            return params
         }
 
         static func sha256(_ data: Data) -> String {
