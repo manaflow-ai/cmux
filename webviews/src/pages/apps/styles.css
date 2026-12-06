@@ -584,8 +584,20 @@ code {
   padding: 0;
 }
 
-.apps-switch.on {
+/* The on track is a layer that fades in as the knob slides, on one duration and easing: both run on
+   the compositor, so a busy page never stops the colour half-way (ui/controls.css, the shared switch). */
+.apps-switch::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background: var(--page-text-2);
+  opacity: 0;
+  transition: opacity var(--cmux-motion-micro) ease;
+}
+
+.apps-switch.on::before {
+  opacity: 1;
 }
 
 .apps-switch-knob {
@@ -727,6 +739,7 @@ code {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .apps-switch::before,
   .apps-switch-knob,
   .apps-card {
     transition: none;

@@ -189,6 +189,10 @@
   --ui-switch-h: var(--ds-control-icon);
   --ui-switch-w: var(--ds-space-6);
   --ui-switch-inset: var(--grid-half-step);
+  /* The toggle is one motion: the thumb's slide and both colour fades share this duration and easing
+     (a look sets them once, never per part). */
+  --ui-switch-duration: var(--cmux-motion-standard);
+  --ui-switch-ease: var(--cmux-ease-spring);
   position: relative;
   display: inline-flex;
   flex: none;
@@ -204,7 +208,28 @@
      hairline separator read 1.3:1). */
   box-shadow: inset 0 0 0 1px
     color-mix(in srgb, var(--cmux-text-tertiary, var(--ds-color-separator)) 50%, var(--cmux-text-secondary, var(--ds-color-separator)));
-  transition: background-color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+/* Every part of the toggle moves on the compositor (translate and opacity), never by a colour
+   transition: a colour transition runs on the page's main thread, and the settings write after each
+   click holds that thread, so the track froze at a dim mid colour for half a second and then snapped
+   while the thumb had long arrived (Lawrence 2026-12-03, test/switch-motion-browser.test.ts). The on
+   colours are layers over the off ones that fade in: the track's ::before, the thumb's ::after. */
+.ui-switch::before,
+.ui-switch-thumb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ui-switch-duration) var(--ui-switch-ease);
+}
+.ui-switch::before {
+  background: var(--ds-color-accent);
+}
+.ui-switch[data-checked]::before,
+.ui-switch[data-checked] .ui-switch-thumb::after {
+  opacity: 1;
 }
 .ui-switch[data-size="sm"] {
   --ui-switch-h: var(--ds-icon-16);
@@ -223,19 +248,14 @@
   border-radius: 50%;
   background: var(--ds-color-surface);
   box-shadow: var(--elevation-1);
-  /* The thumb is a selection that travels: it settles on the one spring over the large step (Leo
-     2026-11: "a toggle is nicer than a checkbox, just make it look better"), and its fill crosses
-     over as the track's does. */
-  transition:
-    translate var(--cmux-motion-large) var(--cmux-ease-spring),
-    background-color var(--cmux-motion-micro) var(--cmux-ease-out);
+  /* The thumb is a selection that travels: it settles on the switch's one spring (Leo 2026-11: "a
+     toggle is nicer than a checkbox, just make it look better"); its on fill fades in with the track's. */
+  transition: translate var(--ui-switch-duration) var(--ui-switch-ease);
 }
-.ui-switch[data-checked] {
-  background: var(--ds-color-accent);
-  box-shadow: none;
+.ui-switch-thumb::after {
+  background: var(--ds-color-on-accent);
 }
 .ui-switch[data-checked] .ui-switch-thumb {
-  background: var(--ds-color-on-accent);
   translate: calc(var(--ui-switch-w) - var(--ui-switch-h)) 0;
 }
 .ui-switch:dir(rtl)[data-checked] .ui-switch-thumb {
@@ -412,13 +432,17 @@
 @media (prefers-reduced-motion: reduce) {
   .ui-btn,
   .ui-switch,
+  .ui-switch::before,
   .ui-switch-thumb,
+  .ui-switch-thumb::after,
   .ui-input,
   .ui-tabs-trigger {
     transition: none;
   }
 }
-:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) :is(.ui-btn, .ui-switch, .ui-switch-thumb, .ui-input, .ui-tabs-trigger) {
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) :is(.ui-btn, .ui-switch, .ui-switch-thumb, .ui-input, .ui-tabs-trigger),
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .ui-switch::before,
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .ui-switch-thumb::after {
   transition: none;
 }
 

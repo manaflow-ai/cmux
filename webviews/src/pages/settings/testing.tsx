@@ -149,6 +149,13 @@ export function rowElement(container: ParentNode, key: string): HTMLElement {
   return row;
 }
 
+/** A segment of a segmented control (glisseControls.tsx GlisseSegmented: Glisse's role=radio buttons) by
+ * its label, or null. Its state is `aria-checked`, not an input's `checked`. */
+export function segment(container: ParentNode, label: string): HTMLButtonElement | null {
+  const segments = [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  return segments.find((each) => each.textContent?.trim() === label) ?? null;
+}
+
 /** The texts the search marks inside `element` (components/Highlight.tsx), in document order. */
 export function markedTexts(element: Element): string[] {
   return [...element.querySelectorAll("mark")].map((mark) => mark.textContent ?? "");
