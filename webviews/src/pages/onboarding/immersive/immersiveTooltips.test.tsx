@@ -233,6 +233,10 @@ describe("immersive onboarding hints are ui/Tooltip", () => {
     await act(async () => play.click());
     const paused = control(root, "button.imm-bb-scrubber-btn", "Play");
     expect(text(paused)).toBe("▶");
+    // A press closes a control's tooltip and keeps it shut until focus leaves the control (Base UI), as a
+    // click hides a title tooltip: focus it once and leave, then its hint shows again.
+    await act(async () => paused.focus());
+    await act(async () => paused.blur());
     expect(await hintOf(paused)).toContain("Play (Space)");
 
     const marks = [...root.querySelectorAll<HTMLButtonElement>("button.imm-bb-scrubber-mark")];
@@ -273,13 +277,14 @@ describe("immersive onboarding hints are ui/Tooltip", () => {
     sent.length = 0;
     await act(async () => control(root, "button.imm-bb-scrubber-btn", "Replay").click());
     expect(sent).toContainEqual({ action: "splashRevealWindow", alpha: 0, durationMs: 0 });
-    // It restarts from 0 ms and plays again, so the readout falls back below the CTA marker.
-    await act(async () => {
-      // timeout: a test's wait for the replay; past it the test's own assertion fails.
-      const deadline = Date.now() + 5000;
-      while (Number.parseInt(readout(root), 10) >= ctaMs && Date.now() < deadline)
+    // It restarts from 0 ms (a 32 ms timer, then the timeline's effect) and plays again, so the readout falls
+    // back below the CTA marker. Each turn is its own act, so React commits what the timer set.
+    // timeout: a test's wait for the replay; past it the test's own assertion fails.
+    const deadline = Date.now() + 3000;
+    while (Number.parseInt(readout(root), 10) >= ctaMs && Date.now() < deadline)
+      await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+      });
     expect(Number.parseInt(readout(root), 10)).toBeLessThan(ctaMs);
     await done();
   });
