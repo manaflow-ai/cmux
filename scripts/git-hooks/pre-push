@@ -52,9 +52,8 @@
 #    profanity check and the web lint to CI's `profanity` step and `web lint` job (each refuses there as it would
 #    here), and always runs the gate as on a loaded host (the CI layers to the PR's fast-gates job; every hook-only
 #    layer, the guardrails and the arch ratchet still refuse here). A push to feat-cmux-next, main or perf/* keeps
-#    every gate layer (the gate decides), and still runs the profanity check and the web lint. 2026-12-05 on
-#    cosmic-gray (load 240-330 on 15 cores, about 50 lanes pushing): one push's hook took 536 s, profanity 66 s,
-#    web lint 75 s and the gate 181 s (its limit), all of which the PR's CI ran again.
+#    every gate layer (the gate decides), and still runs the profanity check and the web lint. On a loaded owner's
+#    Mac those three steps took most of a push's hook time, and the PR's CI ran all of them again.
 # Time limits: every step but the extras and the namespace autofix runs in its own process group under a wall-clock
 # limit; past it the group is stopped (SIGTERM, SIGKILL 5 s later), one line names the limit, and the push goes on
 # (CI checks it). Each limit's variable, in seconds (0: none): checks refresh CMUX_PREPUSH_REFRESH_TIMEOUT_SECONDS
