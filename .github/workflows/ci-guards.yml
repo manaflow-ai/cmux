@@ -171,6 +171,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_check_pq_libraries.py
 
+      - name: Hybrid Ed25519 + ML-DSA-87 web-ota-pointer tests
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_web_ota_pointer_hybrid.py
+
       # No LLM is called in CI/CD (Lawrence, 2026-12-03): no claude -p, codex exec, LLM action, model key or model
       # host in a workflow, composite action or CI script. A test that needs an agent talks to the model stub.
       - name: No language-model call in CI/CD

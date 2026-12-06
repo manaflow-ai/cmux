@@ -510,7 +510,7 @@ clr_verify_envelope() {
           "inspect $clr_ratchet; do not delete it unless you intentionally reset post-quantum enforcement"
         return 1
       fi
-      if grep -Evq '^[0-9a-f]{16}$' "$clr_ratchet" 2>/dev/null; then
+      if [ ! -s "$clr_ratchet" ] || grep -Evq '^[0-9a-f]{16}$' "$clr_ratchet" 2>/dev/null; then
         clr_refuse "$2 refused: ML-DSA-87 ratchet file $clr_ratchet is corrupt; nothing was installed" \
           "inspect $clr_ratchet; do not delete it unless you intentionally reset post-quantum enforcement"
         return 1

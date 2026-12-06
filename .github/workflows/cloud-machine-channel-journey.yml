@@ -36,6 +36,8 @@ on:
         required: false
       CMUX_WEB_OTA_SIGNING_KEY:
         required: false
+      CMUX_WEB_OTA_PQ_SIGNING_KEY:
+        required: false
 
 permissions:
   contents: read

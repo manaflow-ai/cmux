@@ -566,6 +566,11 @@ if openssl genpkey -algorithm ML-DSA-87 -out "$root/pq-probe.pem" >/dev/null 2>&
   run_script "$root/install-hrat.sh"
   refused "ML-DSA-87"
   check "older hybrid build stays after classical downgrade attempt" installed_is "$root/bin1"
+  # Truncating pq-ratchet to 0 bytes must fail closed rather than disarming the ratchet.
+  : >"$d/home/.cmux/pq-ratchet"
+  run_script "$root/install-hrat.sh"
+  refused "ratchet file"
+  check "older hybrid build stays after 0-byte ratchet truncation" installed_is "$root/bin1"
 fi
 
 printf 'linux-release-verify.test.sh: %d passed, %d failed\n' "$passes" "$fails"

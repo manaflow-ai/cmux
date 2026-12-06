@@ -348,5 +348,38 @@ class HybridSignTest(unittest.TestCase):
         self.assertIn("replacing the published pointer", replace.stderr)
 
 
+class WorkflowPqSecretWiringTest(unittest.TestCase):
+    def test_reusable_workflows_using_pq_signing_key_declare_and_receive_it(self) -> None:
+        workflows_dir = ROOT / ".github" / "workflows"
+        for wf in sorted(workflows_dir.glob("*.yml")):
+            text = wf.read_text(encoding="utf-8")
+            if "secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY" not in text:
+                continue
+            if "workflow_call:" not in text:
+                continue
+            header = text.split("\njobs:", 1)[0]
+            if "CMUX_WEB_OTA_SIGNING_KEY:" not in header:
+                continue
+            self.assertIn(
+                "CMUX_WEB_OTA_PQ_SIGNING_KEY:",
+                header,
+                f"{wf.name} declares CMUX_WEB_OTA_SIGNING_KEY in workflow_call.secrets but omits CMUX_WEB_OTA_PQ_SIGNING_KEY",
+            )
+            rel = f"./.github/workflows/{wf.name}"
+            for caller in sorted(workflows_dir.glob("*.yml")):
+                caller_text = caller.read_text(encoding="utf-8")
+                if rel not in caller_text:
+                    continue
+                for block in caller_text.split(rel)[1:]:
+                    # Bound to this caller job block (until the next top-level job under `  <id>:`).
+                    job_tail = re.split(r"\n  [A-Za-z0-9_-]+:\n", block, maxsplit=1)[0]
+                    if "CMUX_WEB_OTA_SIGNING_KEY:" in job_tail:
+                        self.assertIn(
+                            "CMUX_WEB_OTA_PQ_SIGNING_KEY:",
+                            job_tail,
+                            f"{caller.name} calls {wf.name} with CMUX_WEB_OTA_SIGNING_KEY without forwarding CMUX_WEB_OTA_PQ_SIGNING_KEY",
+                        )
+
+
 if __name__ == "__main__":
     unittest.main()
