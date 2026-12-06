@@ -226,6 +226,12 @@ public struct CmuxMobileToast: Sendable, Hashable, Identifiable {
     /// One button beside the text (Retry). A toast with one stays up longer and a tap on its
     /// text doesn't dismiss it.
     public let action: Action?
+    /// It holds something the person would lose (unsent text): it stays until they act on it or
+    /// dismiss it, instead of going after `lifetime`.
+    public let staysUntilDismissed: Bool
+    /// How long it stays, when its caller knows better than the default (`lifetime`): a line that
+    /// says why the screen moved stays long enough to read it.
+    public let shownFor: Duration?
 
     public struct Action: Sendable, Hashable {
         public let title: String
@@ -241,15 +247,21 @@ public struct CmuxMobileToast: Sendable, Hashable, Identifiable {
         public func hash(into hasher: inout Hasher) { hasher.combine(id) }
     }
 
-    public init(symbol: String? = nil, text: String, detail: String? = nil, action: Action? = nil) {
+    public init(symbol: String? = nil, text: String, detail: String? = nil, action: Action? = nil,
+                staysUntilDismissed: Bool = false, shownFor: Duration? = nil) {
         self.symbol = symbol
         self.text = text
         self.detail = detail
         self.action = action
+        self.staysUntilDismissed = staysUntilDismissed
+        self.shownFor = shownFor
     }
 
     /// How long it stays up: long enough to read a reason and reach its button.
-    public var lifetime: Duration { action != nil ? .seconds(8) : detail != nil ? .seconds(5) : .seconds(3) }
+    public var lifetime: Duration {
+        if let shownFor { return shownFor }
+        return action != nil ? .seconds(8) : detail != nil ? .seconds(5) : .seconds(3)
+    }
 }
 
 extension View {
@@ -257,8 +269,13 @@ extension View {
     /// y - 12. It takes its own room: the content below (a list) is inset
     /// by the banner's height at every text size, so it covers nothing (R2-4).
     /// A swipe up or sideways, or a tap, hides it until the state changes.
-    public func cmuxMobileBanner(_ state: ConnectionBannerState?, retry: (() -> Void)? = nil) -> some View {
-        safeAreaInset(edge: .top, spacing: 0) { BannerHost(state: state, retry: retry) }
+    ///
+    /// SwiftUI content gets the room as a safe-area inset. A UIKit list that runs under the bars
+    /// (`ignoresSafeArea`, the Workspaces list) ignores that inset too; it reads the slot's height
+    /// from `\.cmuxMobileBannerInset` and carries it with ``BannerContentInset``.
+    public func cmuxMobileBanner(_ state: ConnectionBannerState?, retry: (() -> Void)? = nil,
+                                 onDismiss: (() -> Void)? = nil) -> some View {
+        modifier(BannerSlot(state: state, retry: retry, onDismiss: onDismiss))
     }
 
     /// Shows a toast under the top safe area for 3 s. One at a time; newest replaces.
@@ -267,11 +284,27 @@ extension View {
     }
 }
 
+/// A page's notice (``PageNotice``) as its screen's top toast, over the page: the connection
+/// banner's look and dismissal, which ``View/cmuxMobileBanner(_:retry:)`` shows taking its own
+/// room above a list. A dismissal hides it until it changes and runs the notice's `dismiss`.
+public struct ConnectionToast: View {
+    let notice: PageNotice?
+
+    public init(_ notice: PageNotice?) {
+        self.notice = notice
+    }
+
+    public var body: some View {
+        BannerHost(state: notice?.state, retry: notice?.action, onDismiss: notice?.dismiss)
+    }
+}
+
 /// The connection banner's slot: dismissible like every toast (`cmuxMobileDismissibleToast`); a
 /// dismissed state stays hidden until the state changes (to no banner, or to another one).
-private struct BannerHost: View {
+struct BannerHost: View {
     let state: ConnectionBannerState?
     let retry: (() -> Void)?
+    let onDismiss: (() -> Void)?
     @State private var dismissed: ConnectionBannerState?
 
     var body: some View {
@@ -280,7 +313,10 @@ private struct BannerHost: View {
                 ConnectionBanner(state, retry: retry)
                     .cmuxMobileDismissibleToast(entry: .top, announcement: state.text,
                                                tapDismisses: !(state.offersRetry && retry != nil)) {
-                        withAnimation(theme.motion.snappy.animation.unlessReduceMotion) { dismissed = state }
+                        withAnimation(theme.motion.snappy.animation.unlessReduceMotion) {
+                            dismissed = state
+                            onDismiss?()
+                        }
                     }
                     .padding(.top, 8)
                     .padding(.bottom, 8)
@@ -320,6 +356,7 @@ private struct ToastHost: View {
                     .transition(.opacity.combined(with: .offset(y: -12)))
                     .id(value.id)
                     .task(id: value.id) {
+                        guard !value.staysUntilDismissed else { return }
                         try? await Task.sleep(for: value.lifetime)
                         if toast?.id == value.id { toast = nil }
                     }

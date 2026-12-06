@@ -6,6 +6,7 @@
 // Hand-written until the cmux-pane-protocol schemars macro generates the client.
 
 import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
+import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import type { WorktreeRecipe } from "../../worktreeRecipe";
 import type { AccountFamily, AccountRowWire, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
@@ -387,6 +388,20 @@ export type IPhoneHostState = {
   /** "Blocked requests: N" after Don't Allow quieted prompts (or too many asked); null when none. */
   blocked?: string | null;
   blocked_help?: string;
+  /** Starting cmux from a phone (mobile.startFromPhone) and what a sleeping Mac means; absent from older apps. */
+  standby?: IPhoneStandbyState;
+};
+
+/** `IPhoneHostStandby.page` in the app: the Mobile card's standby and sleep lines. */
+export type IPhoneStandbyState = {
+  title: string;
+  /** Where starting cmux from a phone stands while the setting applies, else null. */
+  line: string | null;
+  /** `on`, `needs_approval`, `failed` (cmux keeps trying) or `unsupported` (this build can't) while the setting applies; null otherwise. */
+  state: string | null;
+  sleep_title: string;
+  /** What a sleeping Mac means for phones, with Wake for network access as the Mac reads it; null while phones may not connect. */
+  sleep: string | null;
 };
 
 /** `ComputerUseSetup.Phase` in the app. */
@@ -756,10 +771,12 @@ export interface AllotmentDecision {
 }
 
 /** One meter of `cmux billing usage --json` (cmux-tui cli/billing_usage.rs): used of the plan's
- * limit, with what is left and the bar's fraction already worked out there. */
+ * limit, with what is left and the bar's fraction already worked out there. `ai_models`: this
+ * month's use of the AI models the plan includes, in plan credits (USD from a router before
+ * credits), from the model router's `/v1/inference/included`. */
 export interface BillingMeter {
-  id: "machine_hours" | "machines_running" | "memory" | "saved_machines" | "spend_past_plan";
-  unit: "hours" | "machines" | "gib" | "usd";
+  id: "machine_hours" | "machines_running" | "memory" | "saved_machines" | "spend_past_plan" | "ai_models";
+  unit: "hours" | "machines" | "gib" | "usd" | "credits";
   used: number;
   /** null: no limit on this plan, or none reported. */
   limit: number | null;
@@ -781,8 +798,85 @@ export interface BillingSummary {
   meters: BillingMeter[];
   payment: { attached: boolean; brand: string | null; last4: string | null } | null;
   test_mode: boolean;
-  /** Reads that failed: "usage", "machines". */
+  /** Reads that failed: "usage", "machines", "models". */
   missing: string[];
+  /** The account's model quotas, credits and packs (`GET /v1/account/usage`); absent where the backend has none. */
+  account_usage?: AccountUsage | null;
+}
+
+/** Mirrors cloud-ts/packages/protocol/src/ext/pricing.ts (`AccountUsage`, `UsageBar`, `CreditBalance`, `CreditPack`). */
+export type AccountCreditKind = "inference" | "machine_minutes";
+export interface AccountCreditWallet {
+  kind?: AccountCreditKind;
+  balance: number;
+  granted?: number;
+  spent?: number;
+  expires_at?: number | null;
+}
+export interface AccountCredits {
+  balance: number;
+  can_buy?: boolean;
+  expires_at?: number | null;
+}
+export interface AccountUsageBar {
+  kind:
+    | "inference_zdr"
+    | "inference_retained"
+    | "machine_minutes"
+    | "machines"
+    | "saved_machines"
+    | "size"
+    | "spend_cap";
+  scope: "person" | "team";
+  unit: "usd" | "minutes" | "machines";
+  used: number;
+  limit: number;
+  /** A team admin's view of one member's own quota: whose bar this is. Absent: the reader's own, or the team's. */
+  member?: { id: string; name: string };
+  /** A rolling window's length; absent: the month. */
+  window_hours?: number;
+  /** Unix milliseconds; null for a rolling window. */
+  resets_at: number | null;
+}
+export interface AccountUsage {
+  version: string;
+  plan: {
+    id: string | null;
+    label: string | null;
+    price_usd: number | null;
+    upgrade_to: string | null;
+    /** The price is per seat (cmux NEXT Team). */
+    per_seat?: boolean;
+  };
+  /** A per-seat plan's seats. `can_manage`: the reader may add or remove one (a team admin). */
+  seats?: { used: number; total: number; can_manage?: boolean } | null;
+  bars: AccountUsageBar[];
+  /** Top-up credits: one balance for machine time and model usage alike. An older backend answers one wallet
+   * per kind; the page then shows their sum. */
+  credits: AccountCredits | AccountCreditWallet[];
+  /** How much of the team's credits the reader may draw, where the team sets a limit per member. */
+  credit_draw?: { used: number; limit: number | null } | null;
+  retained: {
+    available: boolean;
+    providers: string[];
+    agreed_at: number | null;
+    team_required: boolean;
+    team_enabled: boolean;
+    can_manage_team: boolean;
+    active: boolean;
+  };
+  retained_multiplier: number | null;
+  estimated_prompts: { zdr: number | null; retained: number | null };
+  auto_top_up: {
+    available: boolean;
+    enabled: boolean;
+    cap_usd: number;
+    default_cap_usd: number;
+    max_cap_usd: number;
+    used_usd: number;
+  };
+  packs: { id: string; price_usd: number; credits: number }[];
+  can_grant: boolean;
 }
 
 /** Answer of `cmux.settings.cloud.allotment.get` and `.set`; `allotment` is null until an admin sets one. */
@@ -796,6 +890,9 @@ export interface AllotmentView {
 }
 
 export type AllotmentPosition = AllotmentDecision["position"];
+
+/** What Settings > Models > Included models can change (`cmux.settings.cloud.inference.set`). */
+export type CloudInferenceChange = "agree" | "revoke" | "team:on" | "team:off";
 
 /** Answer of `cmux.settings.cloud.plan.get`: active team's Cloud plan limits for Default Machine Size. */
 export type CloudPlanLimits = {
@@ -2873,6 +2970,14 @@ export type SettingsOps = {
   "cmux.settings.cloud.allotment.set": [AllotmentSet, AllotmentView];
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits. */
   "cmux.settings.cloud.plan.get": [Record<string, never>, CloudPlanLimits];
+  /** Settings > Models > Included models: the backend's inference status (`GET /v1/model-route/inference`,
+   * cloud-ts protocol ext/model-route.ts `InferenceStatus`) passed through. Refused where the host has no such
+   * part: the section then draws nothing. */
+  "cmux.settings.cloud.inference.get": [Record<string, never>, InferenceTiers];
+  /** The person's click on that section: agree to or revoke shared-data mode, or (a team admin) allow or forbid
+   * it for the team (`PUT /v1/model-route/retention`); answers the status after it. The host runs it only on a
+   * click in Settings. */
+  "cmux.settings.cloud.inference.set": [{ change: CloudInferenceChange }, InferenceTiers];
   /** Native: this Mac's chat shares (Settings > Privacy and Security > Shared Links). */
   "cmux.settings.shares.list": [Record<string, never>, SharesState];
   /** Native: the share stops and its guests leave at once; a daemon refusal rejects. */

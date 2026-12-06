@@ -105,16 +105,24 @@ export function cloudSizeWords(size: CloudSize, t: Translate = translate): strin
 
 /// A `cloud_size_locked` refusal's details (`{ needed, allowed, upgrade_plan, folder_bytes }`): the size the
 /// folder needs, the plan's largest, and the plan to upgrade to (none: already on the largest).
-export type CloudSizeLocked = { needed: CloudSize; allowed: CloudSize | null; upgradePlan: CloudPlanId | null };
+/// `picked`: the person picked the size (Cloud v2 refuses a picked size the plan lacks; it never sizes a folder), so
+/// the card speaks of the plan, not of a folder.
+export type CloudSizeLocked = {
+  needed: CloudSize;
+  allowed: CloudSize | null;
+  upgradePlan: CloudPlanId | null;
+  picked?: true;
+};
 
 export function cloudSizeLocked(details: unknown): CloudSizeLocked | undefined {
   if (!details || typeof details !== "object" || Array.isArray(details)) return undefined;
-  const { needed, allowed, upgrade_plan: upgrade } = details as Record<string, unknown>;
+  const { needed, allowed, upgrade_plan: upgrade, picked } = details as Record<string, unknown>;
   if (!isCloudSize(needed)) return undefined;
   return {
     needed,
     allowed: isCloudSize(allowed) ? allowed : null,
     upgradePlan: isCloudPlanId(upgrade) ? upgrade : null,
+    ...(picked === true ? { picked: true as const } : {}),
   };
 }
 
@@ -122,6 +130,7 @@ export function cloudSizeLocked(details: unknown): CloudSizeLocked | undefined {
 /// largest plan already, that the folder is too large for Cloud.
 export function cloudSizeLockedMessage(locked: CloudSizeLocked): string {
   const size = cloudSizeWords(locked.needed);
+  if (locked.picked) return translate("cloudStart.sizeLocked.picked", { size });
   return locked.upgradePlan
     ? translate("cloudStart.sizeLocked.message", { size })
     : translate("cloudStart.sizeLocked.tooLarge", { size });

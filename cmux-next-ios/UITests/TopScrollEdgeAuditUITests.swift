@@ -74,7 +74,8 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
             // 40 older lines, so the transcript passes under the header.
             ("chief", ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-long-history"], [:], true, 6),
             ("file-preview", ["-cmux-mobile-demo", "file-preview"], [:], false, 6),
-            ("home", ["-cmux-mobile-tab", "home"], list.merging(["CMUX_MOBILE_LIST_SCREEN": "home"]) { $1 }, false, 4),
+            // The Chief tab's root: the same header over the main Chief's transcript, the tab bar under it.
+            ("chief-root", ["-cmux-mobile-tab", "chief", "-cmux-mobile-chief-long-history"], [:], true, 6),
             ("workspaces", ["-cmux-mobile-tab", "workspaces"], list.merging(["CMUX_MOBILE_LIST_SCREEN": "workspaces"]) { $1 }, false, 4),
             ("settings", ["-cmux-mobile-tab", "settings"], [:], false, 4),
             ("new-message", ["-cmux-mobile-demo", "new-message-many"], [:], false, 6),
@@ -84,14 +85,12 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
             let app = launch(a, screen.arguments, env: screen.env)
             pause(screen.settle)
             if screen.name == "new-message" {
-                // The demo leaves Home's compose button to a real touch (NewMessageScrollEdgeUITests).
-                let compose = app.buttons["home.compose"].firstMatch
-                guard compose.waitForExistence(timeout: 20) else {
-                    XCTFail("\(a): Home's compose button\n\(app.debugDescription)")
+                // The demo leaves New Message to a real touch: the Chief header's "…" menu (NewMessageScrollEdgeUITests).
+                guard app.openNewMessageFromChief(timeout: 20) else {
+                    XCTFail("\(a): the Chief menu's New Message\n\(app.debugDescription)")
                     app.terminate()
                     continue
                 }
-                compose.tap()
                 guard app.tables["conversation.compose.suggestions"].waitForExistence(timeout: 10) else {
                     XCTFail("\(a): New Message's list\n\(app.debugDescription)")
                     app.terminate()
@@ -101,13 +100,16 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
             }
             // A diff's code starts below its pinned file header and never passes under the bar (a hard
             // cut at the header by design, DiffCodeList's `.hard` style): recorded, not asserted.
-            // Home's bar has no title, only glass buttons, and the system's own edge under it ends at
-            // the buttons' middle; Chief's header ends its soft edge 8 pt under the name capsule, as
-            // Messages' bar does (ConversationHeaderView): both reach past the bar, as asserted, and
-            // are not held to a titled bar's depth. New Message: its list, above its message bar and
-            // the keyboard.
+            // Chief's header (pushed, and the Chief tab's root) ends its soft edge 8 pt under the name
+            // capsule, as Messages' bar does (ConversationHeaderView): it reaches past the bar, as
+            // asserted, and is not held to a titled bar's depth. New Message: its list, above its message bar and
+            // the keyboard. New Message is a page sheet over the Chief tab's root, whose transcript stays
+            // in the window under it and is the probe's first scroll view: its room would turn the drags
+            // toward the top, so the sheet's list is dragged toward its end by name.
+            let sheetDrags: [CGFloat]? = screen.name == "new-message" ? [-app.frame.height * 0.2, -40, -40] : nil
             record(app, a, screen.name, towardTop: screen.towardTop, expectsEdge: screen.name != "diff",
-                   coversBar: !["home", "chief"].contains(screen.name), dragAt: screen.name == "new-message" ? 0.35 : 0.55)
+                   coversBar: !["chief", "chief-root"].contains(screen.name), dragAt: screen.name == "new-message" ? 0.35 : 0.55,
+                   drags: sheetDrags)
             if screen.name == "file-preview" {
                 // Source: the file's text in a SwiftUI scroll view under the same bar.
                 let bar = app.navigationBars.firstMatch
@@ -191,7 +193,7 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         // page's top edge takes the automatic style (TopBarEdgeShelf): before the fix it was an empty
         // view over a `.soft` edge.
         if underTabsBar {
-            let edges = reports.flatMap { EdgeProfile.servedTopEdges(report: $0) }
+            let edges = reports.flatMap { EdgeProfile.servedEdges(report: $0) }.filter { $0.edge == "top" }
             XCTAssertFalse(edges.isEmpty, "\(name): no top edge container serves the page's scroll view")
             for edge in edges {
                 XCTAssertGreaterThan(edge.elements, 0, "\(name): the top edge container \(edge.container) holds no element")
@@ -350,17 +352,18 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
 /// faded into the ground. Pixels that stay put while the content moves (the clock, the bar's
 /// glyphs) are left out: they are the same in both frames.
 struct EdgeProfile {
-    /// (top of the band in points, shown), from the top of the screen down to 240 pt.
+    /// (top of the band in points, shown), from the top of the screen down to `through` (240 pt:
+    /// under a top bar).
     var bands: [(y: CGFloat, shown: Double?)] = []
 
-    init(pairs: [(shown: XCUIScreenshot, hidden: XCUIScreenshot)], points: CGSize) {
+    init(pairs: [(shown: XCUIScreenshot, hidden: XCUIScreenshot)], points: CGSize, through: CGFloat = 240) {
         let drawn = pairs.map { Luma($0.shown) }
         let plain = pairs.map { Luma($0.hidden) }
         guard let first = plain.first, first.width > 0 else { return }
         let scale = CGFloat(first.width) / max(1, points.width)
         let ground = first.mode(rows: Int(CGFloat(first.height) * 0.4)..<Int(CGFloat(first.height) * 0.6))
         let band = 4
-        for top in stride(from: 0, to: 240, by: band) {
+        for top in stride(from: 0, to: min(Int(through), Int(points.height)), by: band) {
             var numerator = 0.0, denominator = 0.0
             let rows = Int(CGFloat(top) * scale)..<min(first.height, Int(CGFloat(top + band) * scale))
             for y in rows {
@@ -406,23 +409,39 @@ struct EdgeProfile {
     /// fix: 0.93-1.00).
     static let footLimit = 0.82
 
-    /// Each top edge container on screen that serves a scroll view on screen, from the edge probe's
-    /// report: its view's class, how many elements it holds (`container;top;CLASS;X,Y,W,H;subviews=N;
-    /// scroll=I`) and the style of that scroll view's top edge (`scroll I;...;edge=shown,STYLE`).
-    static func servedTopEdges(report: String) -> [(container: String, elements: Int, style: String)] {
+    /// An edge container on screen serving a scroll view on screen, from the edge probe's report:
+    /// `container;EDGE;CLASS;X,Y,W,H;subviews=N;scroll=I` (the view the interaction sits on, its
+    /// frame in window points and how many elements it holds), and the style of that scroll view's
+    /// edge on that side (`scroll I;...;edge=shown,STYLE;bottom-edge=shown,STYLE`).
+    struct ServedEdge {
+        let edge: String
+        let container: String
+        let frame: CGRect
+        let elements: Int
+        let style: String
+    }
+
+    static func servedEdges(report: String) -> [ServedEdge] {
         let lines = report.split(separator: "\n")
-        var styles: [Int: String] = [:]
+        var styles: [Int: (top: String, bottom: String)] = [:]
         for line in lines where line.hasPrefix("scroll ") {
             let fields = line.split(separator: ";")
-            guard let index = Int(fields[0].dropFirst(7)), let edge = fields.last(where: { $0.hasPrefix("edge=") }) else { continue }
-            styles[index] = edge.split(separator: ",").last.map(String.init)
+            guard let index = Int(fields[0].dropFirst(7)) else { continue }
+            func style(_ key: String) -> String {
+                fields.first { $0.hasPrefix(key) }.flatMap { $0.split(separator: ",").last.map(String.init) } ?? "-"
+            }
+            styles[index] = (style("edge="), style("bottom-edge="))
         }
-        return lines.filter { $0.hasPrefix("container;top;") }.compactMap { line -> (container: String, elements: Int, style: String)? in
+        return lines.filter { $0.hasPrefix("container;") }.compactMap { line -> ServedEdge? in
             let fields = line.split(separator: ";")
-            guard fields.count >= 6, let index = Int(fields[5].dropFirst(7)), fields[5].hasPrefix("scroll="),
-                  let style = styles[index] else { return nil }
+            guard fields.count >= 6, fields[5].hasPrefix("scroll="), let index = Int(fields[5].dropFirst(7)),
+                  let style = styles[index], fields[1] == "top" || fields[1] == "bottom" else { return nil }
+            let frame = fields[3].split(separator: ",").compactMap { Double($0) }
+            guard frame.count == 4 else { return nil }
             let elements = fields[4].hasPrefix("subviews=") ? Int(fields[4].dropFirst(9)) ?? 0 : 0
-            return (container: String(fields[2]), elements: elements, style: style)
+            return ServedEdge(edge: String(fields[1]), container: String(fields[2]),
+                              frame: CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3]),
+                              elements: elements, style: fields[1] == "top" ? style.top : style.bottom)
         }
     }
 

@@ -17,8 +17,9 @@ public final class PaneTabRowFieldRow {
     /// From a tab's icon to its title; from the field's icon to its text in the row.
     public static var iconTitleGap: CGFloat { Metrics.compactTabs ? Metrics.space2 : (Metrics.densityToken("tabIconTitleGap") ?? Metrics.space3) }
 
-    /// From the field to the first tab: twice the gap between two tabs, on the pixels of a `scale` display.
-    public static func gap(scale: CGFloat) -> CGFloat { (4 * Metrics.tabBackgroundInset * scale).rounded() / max(scale, 1) }
+    /// From the tabs' end to a field's buttons at the row's trailing end: twice the gap between two tabs, on the pixels
+    /// of a `scale` display.
+    public static func buttonsGap(scale: CGFloat) -> CGFloat { (4 * Metrics.tabBackgroundInset * scale).rounded() / max(scale, 1) }
 
     /// Whether `strip` starts after a field in its pane's row. A scrolled strip keeps a fade's length before the tab it
     /// brings into view, and beside a field that length read as an empty slot (30 pt against the row's 6, 2026-12-04):
@@ -70,7 +71,7 @@ public final class PaneTabRowFieldRow {
             offer = PaneTabRowFieldOffer(
                 height: frame.height, tabTop: tabs.top, tabHeight: PaneChromeMetrics.current.tabHeight,
                 leading: Self.leading(of: frame, in: pane, inset: tabs.inset), tabInset: tabs.inset, width: pane.bounds.width - tools,
-                trailingInset: tools, gap: Self.gap(scale: pane.window?.backingScaleFactor ?? 2), dims: pane.window.map { !$0.isMainWindow } ?? false)
+                trailingInset: tools, gap: Self.gap(after: frame, in: pane, inset: tabs.inset), dims: pane.window.map { !$0.isMainWindow } ?? false)
         }
         let next = content == nil ? nil : field
         let holds = keeps && content != nil
@@ -85,7 +86,7 @@ public final class PaneTabRowFieldRow {
         liesUnderRow = taken != nil
         if holds, shown !== next { taken = shown?.takeTabRowField(offer, from: self) }
         take = taken
-        if shown != nil, let taken { endRoom = tools + taken.trail }
+        if shown != nil, let taken, taken.trail > 0 { endRoom = tools + taken.trail } // a field with no buttons (the Markdown tab's) keeps the room, as the pane's own row
         placeOwnRow(shown == nil && placement == .compact ? offer : nil, in: frame, pane: pane, below: strip)
 
         let lead = take?.lead ?? 0, end = take.map { max(tools + $0.trail, endRoom) } ?? 0
@@ -129,6 +130,17 @@ public final class PaneTabRowFieldRow {
         guard let take else { return }
         let rowFrame = NSRect(x: frame.minX, y: frame.minY, width: take.lead + offer.tabInset, height: frame.height)
         if row.frame != rowFrame { row.frame = rowFrame }
+    }
+
+    /// From a field in the row `frame` of `pane` to the first tab: what shows before a field at the row's start. That
+    /// is the strip's gap before its first tab (`inset`), less what a chrome line covers of the pane's leading edge
+    /// (``PaneLeadingLineHosting``), on the display's pixels. Beside the sidebar's border the field showed 4.5 pt
+    /// from the line and 5 pt from the first tab (Lucas 2026-12-05: "we need this to be pixel perfect").
+    private static func gap(after frame: NSRect, in pane: NSView, inset: CGFloat) -> CGFloat {
+        guard let window = pane.window, let host = sequence(first: pane.superview, next: { $0?.superview }).lazy.compactMap({ $0 as? any PaneLeadingLineHosting }).first else { return inset }
+        let scale = max(window.backingScaleFactor, 1)
+        let cover = (host.leadingLineCover(of: pane.convert(frame, to: nil)) * scale).rounded(.down) / scale
+        return max(0, inset - cover)
     }
 
     /// Where a field in the row `frame` of `pane` starts: the strip's gap before its first tab, or after the window's
