@@ -52,16 +52,5 @@ final class CEFSafeBrowsingGate {
     }
 }
 
-extension CEFRuntime {
-    /// Safe Browsing for Chromium tabs: one gate, on the shim this runtime loaded.
-    var safeBrowsing: CEFSafeBrowsingGate { CEFSafeBrowsingGate.shared }
-}
-
-extension CEFSafeBrowsingGate {
-    // lint:allow singleton - CefInitialize runs once per process, so CEFRuntime.shared is process-wide and so is its gate
-    static let shared = CEFSafeBrowsingGate(
-        service: .shared,
-        answer: { token, refuse in _ = CEFRuntime.shared.shim?.safeBrowsingAnswer(token, refuse ? 1 : 0) },
-        setHolding: { on in CEFRuntime.shared.shim?.safeBrowsingSetEnabled(on ? 1 : 0) }
-    )
-}
+// TODO(handoff): construct one gate at the composition root (AppServices) with the runtime's shim
+// (safeBrowsingAnswer / safeBrowsingSetEnabled) and inject it into CEFRuntime; no static singleton (arch-ratchet).

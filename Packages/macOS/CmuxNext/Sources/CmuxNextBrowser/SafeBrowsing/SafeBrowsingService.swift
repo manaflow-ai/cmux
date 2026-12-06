@@ -58,8 +58,8 @@ public final class SafeBrowsingService {
         self.now = now
     }
 
-    // lint:allow singleton - one Safe Browsing cache per process, shared by both engines' tabs and downloads
-    public static let shared = SafeBrowsingService(backend: SafeBrowsingConfiguration.resolve().map { SafeBrowsingHTTPBackend(configuration: $0) })
+    // TODO(handoff): the App makes one service at its composition root:
+    // SafeBrowsingService(backend: SafeBrowsingConfiguration.resolve().map { SafeBrowsingHTTPBackend(configuration: $0) }).
 
     /// Whether `url` is looked up at all: web addresses on public hosts,
     /// while lookups are active.
