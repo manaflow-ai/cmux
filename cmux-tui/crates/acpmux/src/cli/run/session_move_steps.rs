@@ -241,6 +241,14 @@ pub(super) async fn move_steps(
     if staged.is_none() {
         super::transfer::whole_freeze_refusal(&mut src_end, &id).await?;
     }
+    if args.cwd.is_none() && !args.leave_dirty {
+        data::output(source.ssh(), "command -v python3 >/dev/null && command -v lsof >/dev/null")
+            .await
+            .context("source move cleanup requires Python 3 and lsof; source has not frozen")?;
+        data::output(Some(&target.ssh), "command -v python3 >/dev/null")
+            .await
+            .context("destination checkout readback requires Python 3; source has not frozen")?;
+    }
     // Registered build/cache data pre-copies before the chat freezes. A checkout root,
     // rather than its session subfolder, owns the relative lane-data paths.
     let stage = std::time::Instant::now();
