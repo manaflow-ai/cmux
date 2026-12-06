@@ -197,7 +197,7 @@ final class BrowserSignInDemoFixture {
         macLine = capabilities.contains(NativeBrowserTabs.siteDataCapability) ? "shares sign-ins"
             : capabilities.contains(NativeBrowserTabs.siteDataSwitchCapability) ? "sharing off" : "older cmux"
         native.siteData = { [weak self] _, tab, url, trigger in
-            // hostd's answer: the tab's site only (`localhost`), its cookie capped at 24 hours here.
+            // hostd's answer: the tab's site only (`localhost`), its cookie with the Mac's own expiry.
             // `refused`: the Mac's tab is in a private (incognito) window: hostd refuses `forbidden`.
             let refused = scene == "refused"
             self?.handOffLine = "site-data \(tab) trigger=\(trigger.rawValue) → \(refused ? "forbidden (incognito)" : "1 cookie")"

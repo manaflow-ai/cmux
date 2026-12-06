@@ -661,15 +661,18 @@ class Lint:
                 self.add("ai.consent", "5.1.2(i)", "blocker",
                          "the app sends messages to third-party AI models with no consent asked first "
                          "(ChiefAIConsent: name the providers, Agree before the first send, a way to withdraw)", APP_DIR)
-            elif not re.search(r"defaultValue: \"[^\"\n]*Anthropic[^\"\n]*OpenAI", joined):
+            elif not all(re.search(r"defaultValue: \"" + name + r" \(", joined) for name in ("Anthropic", "OpenAI")):
+                # The question names the company of the engine Chief runs on (ChiefAIProviders):
+                # Anthropic for Claude Code, Chief's default, and OpenAI for Codex.
                 self.add("ai.consent", "5.1.2(i)", "blocker",
-                         "the AI sharing question does not name the providers (Anthropic, OpenAI)", APP_DIR)
-            elif not re.search(r"\.sendGate\s*=\s*\{[^}]*ChiefAIConsent\.isGranted", joined):
+                         "the AI sharing question does not name the providers (Anthropic (Claude), OpenAI (Codex))", APP_DIR)
+            elif not re.search(r"\.sendGate\s*=\s*\{[^}]*ChiefAIConsent\.isGranted\(for:", joined):
                 # The Send button is one of several send paths (Return, the effect picker, voice,
-                # polls, Send Now); the conversation's sendGate sees them all.
+                # polls, Send Now); the conversation's sendGate sees them all. The agreement is
+                # checked for the services of Chief's current engine: another company asks again.
                 self.add("ai.consent", "5.1.2(i)", "blocker",
-                         "the AI sharing question is not asked on every send path "
-                         "(set ConversationViewController.sendGate to check ChiefAIConsent.isGranted)", APP_DIR)
+                         "the AI sharing question is not asked on every send path, or not for Chief's engine "
+                         "(set ConversationViewController.sendGate to check ChiefAIConsent.isGranted(for:))", APP_DIR)
             # 1.2 / 4.7.1: chatbots and user-generated content need a way to report content.
             if not re.search(r"ChiefReport\.open\(", joined):
                 self.add("ugc.report", "1.2", "blocker",

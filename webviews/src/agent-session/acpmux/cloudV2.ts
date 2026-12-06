@@ -25,6 +25,21 @@ export const CLOUD_V2_EFFORT_OPTION = "effort";
 
 /// The agents a Cloud v2 machine runs; any other Cloud pick starts the bridge's default.
 const CLOUD_V2_AGENTS = ["claude", "codex"];
+/// Every agent id the bridge may put before a model id (cloud-ts/apps/cmux-bridge/src/bridge.ts `AGENTS`): the
+/// chat's own list never shows another's ("Gemini CLI default" in a Claude chat's list, 2026-12-06).
+const CLOUD_V2_LISTED_AGENTS = new Set([
+  "echo",
+  "claude",
+  "codex",
+  "gemini",
+  "opencode",
+  "pi",
+  "cursor",
+  "antigravity",
+  "hermes",
+  "openclaw",
+  "muse",
+]);
 
 /// Whether Cloud v2 is on: acpmux's catalog lists the bridge harness.
 export function cloudV2On(catalog: readonly { id: string }[] | undefined): boolean {
@@ -545,7 +560,11 @@ export function rememberCloudV2Model(model: string | undefined): void {
 /// in a Claude chat's list, 2026-12-05). The same list while the agent is unknown.
 export function cloudV2OwnModels<M extends { id: string }>(models: readonly M[], agent: string | undefined): M[] {
   if (!agent) return models as M[];
-  const own = models.filter((model) => (cloudV2Agent(model.id) ?? agent) === agent);
+  const own = models.filter((model) => {
+    const head = model.id.split("/")[0]!;
+    // A bare id, or one whose head names no agent, is the chat's own (a configured list).
+    return head === model.id || !CLOUD_V2_LISTED_AGENTS.has(head) || head === agent;
+  });
   return own.length === models.length ? (models as M[]) : own;
 }
 
@@ -599,11 +618,15 @@ type CatalogHarness<M> = {
 /// The model picker's catalog with the bridge's models named as their agent's (the picker's and the chip's rows):
 /// `claude/claude-opus-5-5` is "Opus 5.5" with Claude Code's levels, as on a local Claude chat. The ids stay the
 /// bridge's (a pick sends `<agent>/<model>`). `agent`: the agent of the chat the picker is for, if it has one.
+/// One row for one model: a machine lists Claude Code's short ids (`claude/opus`) and the bridge adds the chat's
+/// own model when its id is not among them (`claude/claude-opus-5-5`), which is the same model under its release
+/// id. Of two rows that are one of the agent's models, the chat's own (`current`) stays, else the first.
 /// The same object while the catalog has no bridge harness.
 export function cloudV2PickerCatalog<M extends CatalogModel, H extends CatalogHarness<M>, C extends { harnesses: H[] }>(
   catalog: C,
   named: (bare: string) => string,
   agent?: string,
+  current?: string,
 ): C {
   const at = catalog.harnesses.findIndex((entry) => (entry.acpmuxHarness ?? entry.id) === CLOUD_V2_HARNESS);
   if (at < 0) return catalog;
@@ -617,7 +640,23 @@ export function cloudV2PickerCatalog<M extends CatalogModel, H extends CatalogHa
     );
     return kin?.models.find((model) => model.id === bare || model.release === bare);
   };
-  const models = bridge.models.map((model) => {
+  // Which of the agent's own rows each listed model is, and the listed model that stands for that row.
+  const same = new Map<string, string>();
+  const keyOf = (id: string) => {
+    const agent = cloudV2Agent(id);
+    const row = rowOf(agent, cloudV2ModelId(id));
+    // By the release a short id stands for, so the short id's row and the release's own row are one model.
+    return row ? `${agent}/${typeof row.release === "string" && row.release ? row.release : row.id}` : undefined;
+  };
+  for (const model of bridge.models) {
+    const key = keyOf(model.id);
+    if (key && (!same.has(key) || model.id === current)) same.set(key, model.id);
+  }
+  const once = bridge.models.filter((model) => {
+    const key = keyOf(model.id);
+    return !key || same.get(key) === model.id;
+  });
+  const models = once.map((model) => {
     const agent = cloudV2Agent(model.id);
     const bare = cloudV2ModelId(model.id);
     const row = rowOf(agent, bare);
@@ -767,11 +806,12 @@ export function cloudV2StartPush(
 /// bridge listed, and an app that says signed in stays signed in when the bridge could not read its list (`error`: a
 /// refused team, Cloud v2 down), which only empties the list (cmux#75337: the picker read Sign in for Cloud to a
 /// signed-in person). Only for an app reply that names no state (an older app) does the bridge decide: a list it read
-/// says signed in, one it could not read does not.
-export function cloudV2ListSignedIn(own: unknown, listError?: string): boolean {
+/// says signed in; a failed list says nothing about auth. A disconnected account reader plus a team or service
+/// failure must stay unknown, never turn machine availability into a signed-out verdict.
+export function cloudV2ListSignedIn(own: unknown, listError?: string): boolean | undefined {
   const said = (own as { signedIn?: unknown } | null | undefined)?.signedIn;
   if (typeof said === "boolean") return said;
-  return !listError;
+  return listError ? undefined : true;
 }
 
 /// The names a v2 chat's page lists for the App (`pane.commandAvailability`) while its Terminal and Browser are its
