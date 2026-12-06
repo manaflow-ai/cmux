@@ -111,7 +111,7 @@ test("a compiled bridge is its own CLI; a fixed token gets a launcher file, neve
   expect(selfCommand("/Apps/cmux-cloud-v2-bridge", true)).toBe("'/Apps/cmux-cloud-v2-bridge'");
   expect(selfCommand("/usr/local/bin/bun", false)).toMatch(/^'\/usr\/local\/bin\/bun' '.*\/apps\/cmux-bridge\/src\/cli\.ts'$/);
   expect(terminalCommand({ CMUX_CLOUD_V2_URL: "http://127.0.0.1:1", CMUX_CLOUD_V2_TOKEN_COMMAND: `["x"]` }, "/Apps/bridge-real", true)).toBe(
-    `env CMUX_CLOUD_V2_URL='http://127.0.0.1:1' CMUX_CLOUD_V2_TOKEN_COMMAND='["x"]' BUN_OPTIONS= '/Apps/bridge-real' term`,
+    `env CMUX_CLOUD_V2_URL='http://127.0.0.1:1' CMUX_CLOUD_V2_TOKEN_COMMAND='["x"]' BUN_OPTIONS= '/Apps/bridge-real' term --clear`,
   );
 
   const dir = join(mkdtempSync(join(tmpdir(), "cv2-term-")), "state");
@@ -125,5 +125,5 @@ test("a compiled bridge is its own CLI; a fixed token gets a launcher file, neve
   const text = readFileSync(file, "utf8");
   expect(text).toContain(`export CMUX_CLOUD_V2_TOKEN='to'\\''ken'`);
   expect(text).toContain(`export CMUX_CLOUD_V2_URL='http://127.0.0.1:1'`);
-  expect(text).toContain(`exec '/Apps/bridge-real' term "$@"`);
+  expect(text).toContain(`exec '/Apps/bridge-real' term --clear "$@"`);
 });
