@@ -168,7 +168,14 @@ if [[ ",$harness," == *",claude,"* ]]; then
   # Opus, Sonnet and Haiku slots, the first the default. They must be ids of the router's catalog
   # (cmux-platform src/server/inference/Catalog.ts): claude-* ids are 404 model.not_found there, and the
   # doctor's prompt never ended (run 47638093411, "turn did not end in 90 s").
-  if "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url "$cmux_models" \
+  # The program by the path the install reported (its JSON line `path`; a bare `claude` is not on the doctor's
+  # PATH: run 47687954440 "command `claude` is not on PATH"), else the one already on this host.
+  claude_bin=""
+  [[ -s "$out/harness-install-claude.log" ]] && claude_bin="$(tail -n 1 "$out/harness-install-claude.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
+  [[ -x "$claude_bin" ]] || claude_bin="$(command -v claude 2>/dev/null || true)"
+  [[ -x "$claude_bin" ]] || { [[ -x "$HOME/.local/bin/claude" ]] && claude_bin="$HOME/.local/bin/claude"; }
+  claude_cmd=(); [[ -x "$claude_bin" ]] && claude_cmd=(--command "$claude_bin")
+  if "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url "$cmux_models" ${claude_cmd[@]+"${claude_cmd[@]}"} \
       --model deepseek/deepseek-v4-flash,z-ai/glm-5.3,qwen/qwen3.7-flash \
       --name "Claude (cmux models)" >"$out/claude-cmux-models.log" 2>&1; then
     # A profile without the apiKeyHelper is a plain keyless endpoint: every turn "Not logged in" (run 47583277018).
@@ -200,8 +207,15 @@ if [[ -z "$install_fail" && "$ready" != 2 ]]; then
     python3 -I -c 'import subprocess,sys
 try: sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)
 except subprocess.TimeoutExpired: print("doctor: no answer in", sys.argv[1], "s"); sys.exit(124)' \
-      240 "$cli" acp harness doctor "$id" --timeout 90 >"$out/doctor-$h.log" 2>&1 || doc_rc=$?
+      240 "$cli" acp harness doctor "$id" --timeout 90 </dev/null >"$out/doctor-$h.log" 2>&1 || doc_rc=$?
     while IFS= read -r line; do echo "CMM doctor $h: $line"; done < <(grep -v '^[[:space:]]*$' "$out/doctor-$h.log" | tail -n 12)
+    # The codex profile runs `codex app-server`, which the daemon bridges to ACP itself (codex_app_server::is_launch);
+    # the doctor speaks ACP straight to the program and answers `unknown variant session/new`, and its own hint says
+    # so. That is the bridge case, not a down agent: the rows are the real test.
+    if [[ "$doc_rc" != 0 && "$h" == codex ]] && grep -q "not the acpmux bridge" "$out/doctor-$h.log"; then
+      echo "CMM doctor $h: app-server profile, the daemon bridges it; the doctor cannot speak to it, going on"
+      doc_rc=0
+    fi
     if [[ "$doc_rc" != 0 ]]; then
       why="$(grep -E '^FAIL|^doctor: no answer' "$out/doctor-$h.log" | head -n 1 | tr -s ' ' | cut -c1-300)"
       harness_down+=(--harness-down "$h=${why:-doctor exit $doc_rc}")

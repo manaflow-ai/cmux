@@ -234,6 +234,7 @@ struct ShellView: View {
             // Before the demo: WorkspacesLaunchStatesUITests reads every frame of its first load.
             LaunchBandMeter.startIfRequested()
             MainStallWatchdog.startPingLogIfRequested()
+            PerfStallSampler.startLogIfRequested()
             NewTabLiveProbe.attach(shell)
             PhoneNavRig.attach(shell)
             // Settings > Developer > Performance: the monitor, its dashboard and the stress bench.
