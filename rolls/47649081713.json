@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47649081713",
+  "recorded_at": "2026-12-06T12:52:28Z",
+  "reason": "cmux-tui 21e473ac480c changes the image's cmux-tui (pinned 2348e240b6d0)",
+  "dry_run": false,
+  "cmux_tui": "21e473ac480c957dcc633fc1e359f9a9a88e0846",
+  "fixes": [
+    {
+      "sha": "5e1a0f8d395e8c89457bafb65dcf1d40e4b414f7",
+      "mergedAt": "2026-12-06T02:03:17-08:00",
+      "subject": "feat(window-rules): close_key, the one rule for Cmd-W and Shift-Cmd-W naming no object (step A) (#75366)"
+    },
+    {
+      "sha": "4fde0b4b5914295e3dbe6bf45a5f5b0cd2aa3884",
+      "mergedAt": "2026-12-06T02:02:39-08:00",
+      "subject": "fix(acpmux): recover adopted elicitations and enforce schema bounds (#75641)"
+    },
+    {
+      "sha": "956cd9f1d17833b04ef99335efbdbf15eb80d858",
+      "mergedAt": "2026-12-06T01:47:15-08:00",
+      "subject": "fix(acpmux): support acp form elicitation and clarify wrap_up steer (#75628)"
+    },
+    {
+      "sha": "ec22bccb313db5350a6958d6485e5c34438da4bf",
+      "mergedAt": "2026-12-06T00:51:14-08:00",
+      "subject": "cmux next: switch a chat to an antigravity or cloud model from the model menu (#75574)"
+    },
+    {
+      "sha": "d94c50948890361484fd91a048cf3fa165541ba1",
+      "mergedAt": "2026-12-06T00:26:25-08:00",
+      "subject": "feat(chat): native TanStack Virtual scroller, pretext removal, and faster trajectory paging (#75544)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T12:52:28Z",
+    "snapshot_id": "sh-15a40b0c429844aea81d6a7bf8fa694c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47649081713): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7578eff4d16e4ba4052cf31f2a72b752075330db",
+    "image": "cloud-native-auto-21e473ac-47649081713-1",
+    "revision": "ci-47649081713-1",
+    "at": "2026-12-06T12:52:28Z"
+  },
+  "rolled_back": false
+}
