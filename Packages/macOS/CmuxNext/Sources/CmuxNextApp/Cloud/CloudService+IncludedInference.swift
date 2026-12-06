@@ -4,8 +4,7 @@ import Foundation
 
 extension CloudService {
     /// The Cloud control plane's included-models calls as the signed-in person (``CloudAccountAPI``, the daemon's
-    /// `cloud.owner.account` through the bundled cmux): the address the sign-in's API names, the build's data space and
-    /// the person's access token read per call (never kept).
+    /// `cloud.owner.account`): the address the sign-in's API names, the build's data space and the token read per call.
     /// Settings > Cloud > Included models, the billing card's usage and Buy credits all ask through it.
     ///
     /// No team is named: the call acts in the team the access token was minted for, as the person's Cloud chats do
