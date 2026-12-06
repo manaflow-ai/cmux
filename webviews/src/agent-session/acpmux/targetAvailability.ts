@@ -6,6 +6,7 @@
 // instead (cloudStartAgent). Before, a pick made for this Mac carried over to Cloud as it was: the
 // composer's chip read "Claude Code (sr2 internal)" while the picker under it, which lists only
 // Cloud's agents, read "Claude Code".
+import { CLOUD_V2_AGENTS, cloudV2On } from "./cloudV2";
 import type { CloudServed } from "./cloudServed";
 import { cloudPickerState } from "./cloudServed";
 import { CLOUD_DEFAULT_AGENT, CLOUD_MACHINE_AGENTS, cloudStartAgent } from "./harnessModes";
@@ -38,6 +39,10 @@ export function cloudLaunchAgent(id: string): string {
  *  the picker then lists (cloudPickerEntries). A Claude Code or Codex whose Cloud connection is not set
  *  up is available: a send on it shows Set up Cloud, which is the way to run it. */
 export function cloudUnavailable(id: string, served: CloudServed | undefined): CloudUnavailable | undefined {
+  if (served?.runnableHarnesses) {
+    if (cloudLaunchAgent(id) !== id) return "localProfile";
+    return served.runnableHarnesses.includes(id) ? undefined : "notOnMachine";
+  }
   if (served && hostNamed(served, id)) return undefined;
   if (cloudLaunchAgent(id) !== id) return "localProfile";
   // An agent the machine lacks (UniiChat, which only this Mac's acpmux bundles; amp): a send names none.
@@ -52,4 +57,20 @@ export function cloudAgentFor(id: string, served: CloudServed | undefined): stri
   const why = cloudUnavailable(id, served);
   if (!why) return id;
   return why === "localProfile" ? cloudLaunchAgent(id) : CLOUD_DEFAULT_AGENT;
+}
+
+/** V2 runs the bridge's agents, not the retired machine image's wider list. Keep the host's account
+ * names, but not v1 gateway or machine-login readiness, which cannot authorize a v2 start. */
+export function cloudTargetServed(
+  catalog: readonly { id: string }[],
+  served: CloudServed | undefined,
+): CloudServed | undefined {
+  return cloudV2On(catalog)
+    ? {
+        runnableFamilies: CLOUD_V2_AGENTS,
+        runnableHarnesses: CLOUD_V2_AGENTS,
+        families: {},
+        ...(served?.accounts ? { accounts: served.accounts } : {}),
+      }
+    : served;
 }

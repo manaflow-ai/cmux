@@ -78,7 +78,8 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
   const ordered = [...catalog.filter((entry) => !entry.notInstalled), ...catalog.filter((entry) => entry.notInstalled)];
   for (const entry of ordered) {
     if (entry.folder || (entry.pickable === false && !entry.notInstalled)) continue;
-    const name = agentName(entry.id, entry.name);
+    // A bridge entry can name its actual agent through its explicit mark.
+    const name = agentName(entry.mark ?? entry.id, entry.name);
     const key = entry.endpoint ? `endpoint:${entry.id}` : `name:${name}`;
     const existing = byName.get(key);
     // An installed harness of the same name already stands for it.

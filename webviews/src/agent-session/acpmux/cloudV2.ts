@@ -24,7 +24,7 @@ export const CLOUD_V2_SIZE_OPTION = "cloud_machine_size";
 export const CLOUD_V2_EFFORT_OPTION = "effort";
 
 /// The agents a Cloud v2 machine runs; any other Cloud pick starts the bridge's default.
-const CLOUD_V2_AGENTS = ["claude", "codex"];
+export const CLOUD_V2_AGENTS: readonly string[] = ["claude", "codex"];
 
 /// Whether Cloud v2 is on: acpmux's catalog lists the bridge harness.
 export function cloudV2On(catalog: readonly { id: string }[] | undefined): boolean {

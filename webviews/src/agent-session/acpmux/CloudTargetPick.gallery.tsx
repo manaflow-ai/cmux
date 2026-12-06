@@ -29,7 +29,7 @@ const SERVED: CloudServed = {
   accounts: { claude: { id: "claude-token-1", label: "Work token", kind: "claude-token" } },
 };
 
-type Props = { place: "cloud" | "local" };
+type Props = { place: "cloud" | "local"; v2?: boolean; started?: boolean };
 
 async function load() {
   const [{ ChatComposerChips }, { CloudServedContext }, { holdCloudAgentPick }, { QueryClient, QueryClientProvider }] =
@@ -39,7 +39,7 @@ async function load() {
       import("./cloudAgentPick"),
       import("@tanstack/react-query"),
     ]);
-  return function GalleryCloudTargetPick({ place }: Props) {
+  return function GalleryCloudTargetPick({ place, v2, started }: Props) {
     const [client] = useState(() => {
       // The pick Cloud's chips were handed: this Mac's sr2 chat, split with Cloud picked.
       holdCloudAgentPick({ harness: "claude-sr2" }, { remember: false });
@@ -54,16 +54,23 @@ async function load() {
       isWorking: false,
       queue: [],
       canLoadOlder: false,
-      catalog: CATALOG,
+      catalog: v2
+        ? [
+            ...CATALOG,
+            { id: "cloud-v2", name: "Cloud V2", models: [{ id: "claude/claude-opus-5-5", name: "Opus 5.5" }] },
+            { id: "pi", name: "pi", models: [] },
+            { id: "opencode", name: "OpenCode", models: [] },
+          ]
+        : CATALOG,
       origin: "local",
       summary: {
-        sessionId: "",
-        harness: "claude-sr2",
-        model: OPUS.id,
-        turnCount: 0,
+        sessionId: started ? "cloud-chat" : "",
+        harness: started ? "cloud-v2" : "claude-sr2",
+        model: started ? "claude/claude-opus-5-5" : OPUS.id,
+        turnCount: started ? 2 : 0,
         cwd: "/Users/you/src/cmuxterm-hq",
       },
-      ...(place === "cloud" ? { startsOnCloud: true as const } : {}),
+      ...(place === "cloud" && !started ? { startsOnCloud: true as const } : {}),
     };
     return (
       <QueryClientProvider client={client}>
@@ -108,6 +115,14 @@ export default componentEntry<Props>({
         const rail = ctx.document.querySelector(".acpmux-chips")?.textContent ?? "";
         if (rail.includes("sr2")) throw new Error(`Cloud's chip names this Mac's profile: ${rail}`);
       },
+    },
+    "cloud-v2": {
+      note: "Cloud v2 offers Claude and Codex only, with the setup-token account.",
+      props: { place: "cloud", v2: true },
+    },
+    "cloud-v2-started": {
+      note: "The opened v2 chat keeps the same Cloud setup-token account.",
+      props: { place: "cloud", v2: true, started: true },
     },
     local: {
       note: "This Mac picked: the same chat keeps its sr2 profile.",

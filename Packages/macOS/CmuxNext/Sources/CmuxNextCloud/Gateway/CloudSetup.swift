@@ -20,6 +20,7 @@ public final class CloudSetup {
     public struct Connection: Sendable, Equatable {
         public var id: String
         public var families: [String]
+        public var defaultFor: [String]
         public var signedIn: Bool
         public var enabled: Bool
         public var servesCloud: Bool
@@ -33,8 +34,9 @@ public final class CloudSetup {
         package var credentialInstance: String?
 
         public init(id: String, families: [String], signedIn: Bool = true, enabled: Bool = true, servesCloud: Bool = true, canServeCloud: Bool? = nil,
-                    endpointProfile: Bool = false, endpointCredentials: Bool = false, launchHarness: String? = nil, subscriptionCredentials: Bool = false, kind: String? = nil, credentialInstance: String? = nil, label: String? = nil) {
+                    endpointProfile: Bool = false, endpointCredentials: Bool = false, launchHarness: String? = nil, subscriptionCredentials: Bool = false, kind: String? = nil, credentialInstance: String? = nil, label: String? = nil, defaultFor: [String] = []) {
             (self.id, self.families, self.signedIn, self.enabled, self.servesCloud) = (id, families, signedIn, enabled, servesCloud)
+            self.defaultFor = defaultFor
             self.canServeCloud = canServeCloud ?? servesCloud
             (self.endpointProfile, self.endpointCredentials) = (endpointProfile, endpointCredentials)
             self.launchHarness = launchHarness
@@ -82,8 +84,8 @@ public final class CloudSetup {
 
         /// The connection a Cloud chat on `family` uses (Revision 2): the picker's `account` when it
         /// serves Cloud for that family. An explicitly selected connection with Cloud use off
-        /// refuses the start. Otherwise use the first enabled Cloud-serving connection in the
-        /// daemon's order, then the organization's shared key. When this Mac's connections
+        /// refuses the start. Otherwise use the family's enabled Cloud-serving default, then the first such connection
+        /// in daemon order, then the organization's shared key. When this Mac's connections
         /// are unread and there is no shared key, ``Choice/fallback`` represents unknown readiness.
         public func choice(family: String, model: String?, account: String?) -> Choice {
             if let personal {
@@ -92,7 +94,7 @@ public final class CloudSetup {
                     return .localOnly
                 }
                 let serving = personal.filter { $0.enabled && $0.signedIn && $0.servesCloud && $0.families.contains(family) }
-                if let pick = serving.first(where: { $0.id == account }) ?? serving.first {
+                if let pick = serving.first(where: { $0.id == account }) ?? serving.first(where: { $0.defaultFor.contains(family) }) ?? serving.first {
                     return .connection(id: pick.id, family: family, credentialInstance: pick.credentialInstance)
                 }
             }

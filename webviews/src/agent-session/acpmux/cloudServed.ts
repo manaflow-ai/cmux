@@ -7,6 +7,8 @@ export type CloudConnectionReason = "none" | "signedOut" | "off" | "cloudOff";
 
 export type CloudServed = {
   runnableFamilies: readonly string[];
+  /// An exact target capability list, when the Cloud backend has one.
+  runnableHarnesses?: readonly string[];
   servedHarnesses?: readonly string[];
   pendingHarnesses?: readonly string[];
   unavailableEndpointHarnesses?: readonly string[];
@@ -289,3 +291,15 @@ export const CloudServedContext = createContext<
   | { served?: CloudServed; linkedClaude?: CloudServed; refresh?(): void; openSettings?(family: string): void }
   | undefined
 >(undefined);
+
+
+/** Account metadata and its Settings action for a v2 picker. It never gates a v2 start using the
+ * retired gateway's readiness, nor changes the chosen agent after Settings returns. */
+export function useCloudAccountSetup(call: Native, active: boolean) {
+  const setup = useCloudServed(call, active);
+  return useMemo(() => ({
+    ...(setup.served ? { served: setup.served } : {}),
+    refresh: setup.refresh,
+    openSettings: (family: string) => setup.openSettings(family, () => undefined),
+  }), [setup]);
+}

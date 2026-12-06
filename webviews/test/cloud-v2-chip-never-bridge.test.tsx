@@ -289,7 +289,7 @@ test("an opened v2 chat names its Cloud setup-token account instead of this Mac'
   );
   await click(host.querySelector<HTMLButtonElement>('button[data-menu="Model"]')!);
   const avatar = dom.window.document.querySelector<HTMLButtonElement>(".acpmux-cols-profile");
-  expect(avatar?.getAttribute("aria-label")).toContain("Work setup token");
+  expect(avatar?.getAttribute("aria-label")).toBe("Claude Code · Account: Work setup token");
   await click(avatar!);
   const text = dom.window.document.body.textContent ?? "";
   expect(text).toContain("Work setup token");

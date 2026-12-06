@@ -1,3 +1,4 @@
+import { cloudTargetServed, cloudUnavailable } from "./targetAvailability";
 import { composerPickerEntries } from "./composerPickerEntries";
 import { useLiveSummary, useLiveSummaryValue } from "./liveSummary";
 import { acpmuxPerf } from "./perf";
@@ -329,7 +330,8 @@ export function ComposerPickers({
     [sendOption],
   );
   const cloudSetup = useContext(CloudServedContext);
-  const cloudServed = cloudSetup?.served;
+  const cloudServed =
+    onCloud || isCloudV2Chat(summary) ? cloudTargetServed(snapshot.catalog, cloudSetup?.served) : cloudSetup?.served;
   const cloudSwitch = onCloud && locked && !forks;
   // On Cloud, never this Mac's list: no listed machine agents leaves the picker empty.
   // Cloud v2 on (cloudV2.ts): its bridge harness is no agent to pick, on Cloud or on this Mac. A Cloud picker then lists the machine's agents, each pickable (v2's machines carry them; this Cloud's connections say nothing about v2), and a chat already on v2 lists its own entry under its agent's name.
@@ -346,7 +348,7 @@ export function ComposerPickers({
   // A Cloud picker lists only the Cloud machine's agents; this Mac's launch profiles (claude-sr2) stay out, served or not (cmux#66503).
   const pickerEntries = v2
     ? onCloud && !isCloudV2Chat(summary)
-      ? cloudPickerEntries(v2Entries)
+      ? cloudPickerEntries(v2Entries.filter((entry) => !cloudUnavailable(entry.id, cloudServed)))
       : v2Entries
     : legacyCloud
       ? cloudPickerEntries(allEntries)
@@ -1542,19 +1544,22 @@ export function ComposerPickers({
       : undefined;
   // A chat a Cloud machine starts runs on the Cloud connection the host chose for its family (the Settings >
   // Cloud models row), which the account card names; this Mac's sign-in (`authSource`) is not its.
-  const cloudStarts = onCloud && !summary?.sessionId;
+  const cloudStarts = (onCloud && !summary?.sessionId) || isCloudV2Chat(summary);
   const quickCloud: QuickMenuExtras["cloud"] = cloudStarts
     ? {
         accounts: Object.fromEntries(
           pickerEntries.flatMap((entry) => {
-            const connection = cloudAccountFor(cloudServed, entry.id);
+            const family = isCloudV2Chat(summary) ? v2Agent : entry.id;
+            const connection = family ? cloudAccountFor(cloudServed, family) : undefined;
             return connection ? [[entry.id, { name: connection.label }] as const] : [];
           }),
         ),
         ...(cloudSetup?.openSettings
           ? {
               add: (id: string) => {
-                const family = cloudPickerFamily(cloudServed, id) ?? cloudFamilyOf(id);
+                const family = isCloudV2Chat(summary)
+                  ? v2Agent
+                  : (cloudPickerFamily(cloudServed, id) ?? cloudFamilyOf(id));
                 if (family) cloudSetup.openSettings?.(family);
               },
             }

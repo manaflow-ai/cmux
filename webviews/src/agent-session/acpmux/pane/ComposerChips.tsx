@@ -1,3 +1,4 @@
+import { cloudTargetServed } from "../targetAvailability";
 import { useCallback, useEffect, useRef, useState, useContext } from "react";
 import { type AcpmuxSnapshot } from "../model";
 import { newTabChipSnapshot } from "../newtab/chipDefaults";
@@ -91,7 +92,7 @@ function PickerChips({
   const thisMac = localPickForCloud(snapshot);
   // What the host says Cloud serves: a pick of an agent Cloud lacks reads as the one Cloud runs.
   // None (an older host, a linked machine): the machine's own agents, as the picker then lists.
-  const served = useContext(CloudServedContext)?.served ?? null;
+  const served = cloudTargetServed(snapshot.catalog, useContext(CloudServedContext)?.served) ?? null;
   const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked ?? null, served).harness : undefined;
   const picker = usePickerCatalog(
     snapshot.catalog,

@@ -1,3 +1,4 @@
+import { cloudTargetServed } from "../targetAvailability";
 // The New Tab chip before a pick (cx-e2aa decision, chief 2026-10-09): it names the shown agent's
 // default model from the model catalog, never a bare "Model" or "Default".
 import { useContext, useMemo } from "react";
@@ -148,7 +149,7 @@ export function useNewTabChipPick(snapshot: AcpmuxSnapshot): NewTabChipPick {
   const picked = useCloudAgentPicked();
   const onCloud = isCloudPickerActive(snapshot);
   const thisMac = useMemo(() => localPickForCloud(snapshot), [snapshot]);
-  const served = useContext(CloudServedContext)?.served ?? null;
+  const served = cloudTargetServed(snapshot.catalog, useContext(CloudServedContext)?.served) ?? null;
   const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked ?? null, served).harness : undefined;
   const sessionHarness = onCloud ? cloudAgent : snapshot.summary?.harness;
   const picker = useMemo(
