@@ -11,6 +11,8 @@ name: Staging INTERNAL_TOKEN
 #   3. cmux-api-staging, its only other staging caller (the PLATFORM binding: Slack bridge and machine join mint),
 #      only when that Worker already has INTERNAL_TOKEN. A Worker without one is left without one: nothing turns on.
 # A failed put leaves the earlier ones rotated; a rerun mints again and puts all of them. Any hand-kept copy goes stale.
+# A bot, or a person below admin on this repository, is refused before the mint (scripts/ci/rotation_storer_guard.py):
+# only an admin can store the sealed half, and the Workers' half takes effect at once.
 # Then store the bundle as an account with write access to this repository's environment secrets:
 #   gh run download RUN_ID -R manaflow-ai/cmux -n sealed-secrets -D "$(mktemp -d)"
 #   python3 scripts/ci/sealed_secrets.py put DIR/sealed-secrets.json
@@ -63,6 +65,16 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -qq --no-install-recommends libsodium23
           fi
+
+      # The Workers get the new token in this job, but PLATFORM_STAGING_INTERNAL_TOKEN in cloud-vm-staging (what
+      # classic-migration-staging.yml reads) waits for a person's `sealed_secrets.py put`. A bot or lane dispatch would
+      # leave that proof calling with the old token (the class of cmux run 46317135814; cmuxterm-hq
+      # docs/handbook/rotation-with-no-one-to-store-it.md), so the guard refuses one before anything is minted.
+      - name: Refuse a rotation no person will store
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/rotation_storer_guard.py --store-repo manaflow-ai/cmux --what PLATFORM_STAGING_INTERNAL_TOKEN
 
       - name: Mint INTERNAL_TOKEN, seal it, put it on cmux-platform-staging and cmux-api-staging
         env:

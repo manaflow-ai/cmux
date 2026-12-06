@@ -320,6 +320,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_capture_provision.py
 
+      - name: Validate every credential rotation refuses a dispatcher who cannot store it
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_rotation_storer_guard.py
+
       - name: Validate the Cloud chat proof script
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_chat_proof.py
