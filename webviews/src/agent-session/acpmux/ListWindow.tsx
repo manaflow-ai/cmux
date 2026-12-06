@@ -121,7 +121,8 @@ function placeEntries(
   const at = new Float64Array(keys.count + 1);
   for (let index = 0; index < keys.count; index++) {
     const key = at[index]! < reach ? keys.key(index) : keys.known(index);
-    at[index + 1] = at[index]! + ((key === undefined ? undefined : sizes.get(key)) ?? unmeasured(learned, estimate(index)));
+    at[index + 1] =
+      at[index]! + ((key === undefined ? undefined : sizes.get(key)) ?? unmeasured(learned, estimate(index)));
   }
   return at;
 }

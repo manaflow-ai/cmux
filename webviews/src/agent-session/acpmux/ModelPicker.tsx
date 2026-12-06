@@ -182,7 +182,6 @@ function choicesFor(entry: HarnessChoice | undefined, lang?: string): ModelChoic
   return [...latest, ...older];
 }
 
-
 /// The rail's Starred tab (never a harness id).
 const STARRED = "\u0000starred";
 

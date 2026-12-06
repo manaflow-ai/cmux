@@ -522,7 +522,7 @@ export function sectionsOfRows(found: readonly QuickModel[]): QuickSearchSection
   const kept = sectionsKept.get(found);
   if (kept) return kept;
   const sections: QuickSearchSection[] = [];
-  for (let start = 0; start < found.length; ) {
+  for (let start = 0; start < found.length;) {
     const first = found[start]!;
     let end = start + 1;
     while (end < found.length && found[end]!.family === first.family) end += 1;
@@ -598,7 +598,8 @@ export function searchSectionGroups(
   const { tabs, tabOf, leads } = railTabs(rail, running);
   type Building = { id: string; name: string; lead?: string; sections: QuickSearchSection[] };
   const building = new Map<string, Building>();
-  for (const tab of tabs) building.set(tab.key, { id: tab.key, name: tab.name, lead: leads.get(tab.key), sections: [] });
+  for (const tab of tabs)
+    building.set(tab.key, { id: tab.key, name: tab.name, lead: leads.get(tab.key), sections: [] });
   for (const section of sections) {
     if (section.size === 0) continue;
     const key = tabOf.get(section.family)?.key ?? section.family;

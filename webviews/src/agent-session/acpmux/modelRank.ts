@@ -204,9 +204,7 @@ export function newestFirst<T>(
     order = new Array<number>(count);
     for (let index = 0; index < count; index++) order[starts[strengths[index]!]!++] = index;
   } else
-    order = Array.from({ length: count }, (_, index) => index).sort(
-      (a, b) => strengths[a]! - strengths[b]! || a - b,
-    );
+    order = Array.from({ length: count }, (_, index) => index).sort((a, b) => strengths[a]! - strengths[b]! || a - b);
   const numbered = new Set<string>();
   for (const key of keys) if (key.version.length > 0) numbered.add(key.line);
   // Each line's places, by strength then line.
@@ -228,9 +226,7 @@ export function newestFirst<T>(
   for (const byLine of lines.values())
     for (const places of byLine.values()) {
       if (places.length < 2) continue;
-      const members = places
-        .map((at) => order[at]!)
-        .sort((a, b) => compareVersions(keys[a]!, keys[b]!) || a - b);
+      const members = places.map((at) => order[at]!).sort((a, b) => compareVersions(keys[a]!, keys[b]!) || a - b);
       places.forEach((at, slot) => (ordered[at] = members[slot]!));
     }
   return ordered.every((index, at) => index === at) ? rows : ordered.map((index) => rows[index]!);

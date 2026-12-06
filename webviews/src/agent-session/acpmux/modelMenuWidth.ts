@@ -310,7 +310,10 @@ export function tuneMetrics(tune: HTMLElement | null | undefined): TuneMetrics |
 /// the next bound is under the widest measured. Blink keeps every text a canvas that never draws measured
 /// (measureContext.ts), so measuring every model name of a router's thousands held 6 MB of the page and
 /// brought a collection on a key of the search (cmux#74194); the widest is among the first few measured.
-export function widestText(context: { measureText(text: string): { width: number } }, texts: readonly string[]): number {
+export function widestText(
+  context: { measureText(text: string): { width: number } },
+  texts: readonly string[],
+): number {
   const ascii = new Float64Array(128).fill(-1);
   const other = new Map<number, number>();
   const charWidth = (code: number) => {

@@ -106,7 +106,15 @@ test("a size kept under a retired key is dropped once; the new key keeps the nex
 test("the default width fits the widest of thousands of names, measuring a few of them", () => {
   // A proportional font: each character its own width, a few pairs drawn closer (kerning).
   const advance = (char: string) =>
-    /[mwMW@]/u.test(char) ? 11 : /[A-Z]/u.test(char) ? 9 : /[ilj.,:;'|!/-]/u.test(char) ? 3 : /\d/u.test(char) ? 7 : 6.5;
+    /[mwMW@]/u.test(char)
+      ? 11
+      : /[A-Z]/u.test(char)
+        ? 9
+        : /[ilj.,:;'|!/-]/u.test(char)
+          ? 3
+          : /\d/u.test(char)
+            ? 7
+            : 6.5;
   let measures = 0;
   const context = {
     font: "",

@@ -242,7 +242,20 @@ test("a router model's search keys hold its name once and share its harness's", 
     flat: `${compact(model.name)} ${compact(model.id)} ${compact(harness)}`,
     harness: { text: "", flat: "" },
   });
-  const queries = ["o", "op", "opus", "pi", "claude", "code", "claude code", "5.5", "gpt-5", "gpt5", "openai/", "hi-fi"];
+  const queries = [
+    "o",
+    "op",
+    "opus",
+    "pi",
+    "claude",
+    "code",
+    "claude code",
+    "5.5",
+    "gpt-5",
+    "gpt5",
+    "openai/",
+    "hi-fi",
+  ];
   for (const query of queries) {
     const parsed = parseQuery(query, new Set());
     const flats = queryFlatWords(parsed);

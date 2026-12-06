@@ -15,7 +15,13 @@ import {
   type QuickFamily,
   type QuickModel,
 } from "./quickModelMenuModel";
-import { choiceClasses, quickSearchRows, quickSearchSections, type ModelChoice, type QuickRowReads } from "./quickSearch";
+import {
+  choiceClasses,
+  quickSearchRows,
+  quickSearchSections,
+  type ModelChoice,
+  type QuickRowReads,
+} from "./quickSearch";
 
 /** Each router list ten times over, as the keystroke bench's catalog ×10 (model-menu.case.tsx `routed`). */
 const routed = (ids: readonly string[], copies: number): ModelChoice[] =>
@@ -38,7 +44,11 @@ function catalog(copies: number) {
   ];
   const modelsOf = new Map(list.map(({ entry, models }) => [entry, models]));
   const entries = list.map(({ entry }) => entry);
-  const index = new ModelSearchIndex(entries, (entry) => modelsOf.get(entry)!, (entry) => entry.name);
+  const index = new ModelSearchIndex(
+    entries,
+    (entry) => modelsOf.get(entry)!,
+    (entry) => entry.name,
+  );
   const reads: QuickRowReads = {
     harness: "pi",
     model: undefined,
@@ -94,7 +104,9 @@ describe("compact menu search over 11,000 models", () => {
       }
       expect(read).toEqual(all);
       const families = [...new Set(all.map((row) => row.family))];
-      const expected = twinRows(families.map((family) => ({ id: family, name: family, rows: all.filter((row) => row.family === family) })));
+      const expected = twinRows(
+        families.map((family) => ({ id: family, name: family, rows: all.filter((row) => row.family === family) })),
+      );
       expect(twins).toEqual(all.map((row) => expected.has(row)));
     }
   });
@@ -114,7 +126,9 @@ describe("compact menu search over 11,000 models", () => {
     const route = (id: string, name: string): QuickFamily => ({
       id,
       name,
-      models: counted(routed(routers.pi, 10).map((model): QuickModel => ({ id: model.id, name: model.name, family: id }))),
+      models: counted(
+        routed(routers.pi, 10).map((model): QuickModel => ({ id: model.id, name: model.name, family: id })),
+      ),
       more: counted([]),
     });
     const tab = { key: "pi", name: "Pi", routes: [route("pi", "Pi"), route("omp", "oh-my-pi")] };

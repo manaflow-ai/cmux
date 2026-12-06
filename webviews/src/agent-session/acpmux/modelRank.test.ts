@@ -28,7 +28,12 @@ function reference<T>(
   fixed?: (row: T) => boolean,
 ): readonly T[] {
   if (rows.length < 2) return rows;
-  const items = rows.map((row, index) => ({ row, index, key: versionKey(nameOf(row)), strength: strength?.(row) ?? 0 }));
+  const items = rows.map((row, index) => ({
+    row,
+    index,
+    key: versionKey(nameOf(row)),
+    strength: strength?.(row) ?? 0,
+  }));
   if (strength) items.sort((a, b) => a.strength - b.strength);
   const numbered = new Set(items.filter((item) => item.key.version.length > 0).map((item) => item.key.line));
   const lines = new Map<string, number[]>();
