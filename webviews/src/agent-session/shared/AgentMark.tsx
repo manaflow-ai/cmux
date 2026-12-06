@@ -269,7 +269,15 @@ function BrandMark({ agent, size = 16, label, onDark, reserve, fallback, tint }:
   // At small sizes a traced mark draws its owner's simpler art (Hermes Agent's wing).
   const spec: AgentBrandSpec | undefined =
     full?.small && size <= AGENT_BRAND_SMALL_POINT_SIZE
-      ? { ...full, viewBox: full.small.viewBox, paths: full.small.paths, overlays: undefined, small: undefined }
+      ? {
+          ...full,
+          viewBox: full.small.viewBox,
+          paths: full.small.paths,
+          overlays: undefined,
+          glows: undefined,
+          small: undefined,
+          crop: undefined,
+        }
       : full;
   const a11y = label ? { role: "img", "aria-label": label } : { "aria-hidden": true as const };
   // A mark nobody knows (a profile's own id, a file icon) draws nothing: a placeholder square read
@@ -316,15 +324,61 @@ function BrandMark({ agent, size = 16, label, onDark, reserve, fallback, tint }:
     >
       {tile && (
         <rect
-          x={tile.viewBox[0]}
-          y={tile.viewBox[1]}
-          width={tile.viewBox[2]}
-          height={tile.viewBox[3]}
+          x={tile.rect[0]}
+          y={tile.rect[1]}
+          width={tile.rect[2]}
+          height={tile.rect[3]}
           rx={tile.radius}
           fill={tone(tile.tone, dark)}
         />
       )}
-      {spec.paths.map((path, index) => drawPath(path, index))}
+      {spec.crop ? (
+        // Art past the owner's crop (Hermes Agent's portrait) stays hidden in the padded slot.
+        <>
+          <defs>
+            <clipPath id={`${gradientId}-crop`}>
+              <rect x={spec.crop[0]} y={spec.crop[1]} width={spec.crop[2]} height={spec.crop[3]} />
+            </clipPath>
+          </defs>
+          <g clipPath={`url(#${gradientId}-crop)`}>{spec.paths.map((path, index) => drawPath(path, index))}</g>
+        </>
+      ) : (
+        spec.paths.map((path, index) => drawPath(path, index))
+      )}
+      {brand && spec.glows && (
+        // The owner's blurred color shapes (Antigravity's full-color arch), clipped to the mark as the
+        // owner's file masks them.
+        <>
+          <defs>
+            <clipPath id={`${gradientId}-clip`}>
+              {spec.paths.map((path, index) =>
+                path.strokeWidth ? null : (
+                  <path key={index} d={path.d} clipRule={path.evenOdd ? "evenodd" : undefined} />
+                ),
+              )}
+            </clipPath>
+            {spec.glows.map((glow, index) => (
+              <filter
+                key={index}
+                id={`${gradientId}-glow${index}`}
+                x={glow.region[0]}
+                y={glow.region[1]}
+                width={glow.region[2]}
+                height={glow.region[3]}
+                filterUnits="userSpaceOnUse"
+                colorInterpolationFilters="sRGB"
+              >
+                <feGaussianBlur stdDeviation={glow.blur} />
+              </filter>
+            ))}
+          </defs>
+          <g clipPath={`url(#${gradientId}-clip)`}>
+            {spec.glows.map((glow, index) => (
+              <path key={index} d={glow.d} fill={glow.color} filter={`url(#${gradientId}-glow${index})`} />
+            ))}
+          </g>
+        </>
+      )}
       {brand &&
         spec.overlays?.map((gradient, index) => (
           <React.Fragment key={`overlay${index}`}>
@@ -342,8 +396,9 @@ function BrandMark({ agent, size = 16, label, onDark, reserve, fallback, tint }:
                 ))}
               </linearGradient>
             </defs>
+            {/* Paths with their own tone (OpenClaw's eyes) keep it: the gradient is the body color. */}
             {spec.paths.map((path, pathIndex) =>
-              path.strokeWidth ? null : drawPath(path, pathIndex, `url(#${gradientId}-${index})`),
+              path.strokeWidth || path.tone ? null : drawPath(path, pathIndex, `url(#${gradientId}-${index})`),
             )}
           </React.Fragment>
         ))}

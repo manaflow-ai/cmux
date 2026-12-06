@@ -13,10 +13,13 @@ final class CmuxToastPlaygroundView: NSView, CmuxToastStyleFollowing {
     private let cards: [CmuxToastPlaygroundCard]
     private let openKeycaps: (@MainActor () -> Void)?
     private let openTooltips: (@MainActor () -> Void)?
+    private let openToolMarks: (@MainActor () -> Void)?
     /// Opens the Keycap Playground (nil without ``openKeycaps``).
     private(set) var keycapsButton: NSButton?
     /// Opens the Tooltip Gallery (nil without ``openTooltips``).
     private(set) var tooltipsButton: NSButton?
+    /// Opens the Tool Icon Gallery (nil without ``openToolMarks``).
+    private(set) var toolMarksButton: NSButton?
     let scrollView = OverlayScrollView()
 
     /// - Parameters:
@@ -27,13 +30,15 @@ final class CmuxToastPlaygroundView: NSView, CmuxToastStyleFollowing {
     ///   - cards: Sidebar cards it shows for real, one Show button each (``CmuxToastPlaygroundCard``).
     ///   - openKeycaps: Opens the Keycap Playground from a button at the top; nil shows none.
     ///   - openTooltips: Opens the Tooltip Gallery from a button beside it; nil shows none.
+    ///   - openToolMarks: Opens the Tool Icon Gallery (``ToolMarkGalleryWindow``) from a button beside it; nil shows none.
     init(center: CmuxToastCenter, themes: CmuxToastPlaygroundThemes, focus: CmuxToastPlaygroundFocus = .all,
          cards: [CmuxToastPlaygroundCard] = [], openKeycaps: (@MainActor () -> Void)? = nil,
-         openTooltips: (@MainActor () -> Void)? = nil, fire: @escaping (CmuxToastStyle) -> Void) {
+         openTooltips: (@MainActor () -> Void)? = nil, openToolMarks: (@MainActor () -> Void)? = nil, fire: @escaping (CmuxToastStyle) -> Void) {
         self.center = center
         self.cards = cards
         self.openKeycaps = openKeycaps
         self.openTooltips = openTooltips
+        self.openToolMarks = openToolMarks
         super.init(frame: .zero)
         let tuning = center.tuning
         rows = focus.styles.map { style in
@@ -91,12 +96,12 @@ final class CmuxToastPlaygroundView: NSView, CmuxToastStyleFollowing {
         NSLayoutConstraint.activate(constraints)
     }
 
-    /// "Keycaps and tooltips": opens the Keycap Playground and the Tooltip Gallery, which work before the palette has
+    /// "Galleries": opens the Keycap Playground, the Tooltip Gallery and the Tool Icon Gallery, which work before the palette has
     /// their actions (the pinned app FFI's catalog gains `debug.keycapPlayground` and `debug.tooltipGallery` only with
     /// a re-pin).
     private func keycapsRow() -> [NSView] {
-        guard openKeycaps != nil || openTooltips != nil else { return [] }
-        let label = ThemedLabel(labelWithString: "Keycaps and tooltips")
+        guard openKeycaps != nil || openTooltips != nil || openToolMarks != nil else { return [] }
+        let label = ThemedLabel(labelWithString: "Galleries")
         label.font = Typography.system(size: TypeScale.body, weight: TypeScale.emphasis)
         label.themeColor = { Palette.textPrimary }
         var views: [NSView] = [label]
@@ -114,6 +119,13 @@ final class CmuxToastPlaygroundView: NSView, CmuxToastStyleFollowing {
             tooltipsButton = button
             views.append(button)
         }
+        if openToolMarks != nil {
+            let button = NSButton(title: "Open Tool Icon Gallery", target: self, action: #selector(toolMarksPressed(_:)))
+            button.bezelStyle = .push
+            button.setAccessibilityIdentifier("cmux.toastPlayground.toolMarks")
+            toolMarksButton = button
+            views.append(button)
+        }
         let row = NSStackView(views: views)
         row.orientation = .horizontal
         row.spacing = 12
@@ -126,6 +138,10 @@ final class CmuxToastPlaygroundView: NSView, CmuxToastStyleFollowing {
 
     @objc private func tooltipsPressed(_ sender: Any?) {
         openTooltips?()
+    }
+
+    @objc private func toolMarksPressed(_ sender: Any?) {
+        openToolMarks?()
     }
 
     /// "Sidebar cards": one Show button per card, which shows it in the window the person works in.
