@@ -15,9 +15,26 @@ export type SessionRecord = {
   cwd?: string;
   repo?: RepoRef;
   /** The composer's Cloud options for the start (extras.ts): an environment, a snapshot, variables. */
-  start?: { environmentId?: string; snapshot?: string; env?: Record<string, string>; noFolder?: boolean };
+  start?: {
+    environmentId?: string;
+    snapshot?: string;
+    env?: Record<string, string>;
+    envRefs?: Record<string, string>;
+    noFolder?: boolean;
+    /** A machine of the person's picked for the start (machines.ts), and the folder on it to start in. */
+    machineId?: string;
+    machineCwd?: string;
+  };
+  /**
+   * Set on a fork of a Cloud chat (`session/fork`): the chat and thread it was forked from, and the last event
+   * of that thread the fork holds. A fork starts on its parent's machine, in its folder there (`start.machineId`,
+   * `start.machineCwd`); every other new chat gets a machine of its own.
+   */
+  forkOf?: { session: string; threadId: string; seq: number };
   /** Set when the chat shows a moved chat's thread (moves.ts): Cloud v2's id for that chat. */
   movedChat?: string;
+  /** cmux's own id for the chat (the agent daemon's ACPMUX_SESSION_ID), which outlives this id: see bridge.ts `rejoin`. */
+  chat?: string;
   createdAt: number;
 };
 
@@ -43,6 +60,14 @@ export class SessionStore {
     this.map = { ...this.read(), ...this.map };
     const found = Object.entries(this.map)
       .filter(([, r]) => r.threadId === threadId)
+      .sort((a, b) => b[1].createdAt - a[1].createdAt)[0];
+    return found ? { id: found[0], record: found[1] } : undefined;
+  }
+  /** The newest started chat cmux knows by `chat`, other than `not`. */
+  byChat(chat: string, not: string): { id: string; record: SessionRecord } | undefined {
+    this.map = { ...this.read(), ...this.map };
+    const found = Object.entries(this.map)
+      .filter(([id, r]) => id !== not && r.chat === chat && r.threadId)
       .sort((a, b) => b[1].createdAt - a[1].createdAt)[0];
     return found ? { id: found[0], record: found[1] } : undefined;
   }

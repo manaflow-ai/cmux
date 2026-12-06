@@ -8,13 +8,14 @@ import type {
   MachineEnvUpdate,
   ModelCredentials,
   ModelFamily,
+  ModelLoginNeeded,
   ModelUsageGroup,
   ModelUsageGroupBy,
   ModelUsageResponse,
   ModelUsageRow,
   ModelUsageTotals,
 } from "@cloud-ts/protocol/ext/model-route";
-import { MODEL_ROUTE_NS, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import { MODEL_LOGIN_EVENT, MODEL_LOGIN_NEEDED_CODE, MODEL_ROUTE_NS, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import { visibleTo } from "../control.ts";
 import type { SqlValue } from "../sql.ts";
 import { UsageMeter, type Usage } from "./model-route/meter.ts";
@@ -27,6 +28,7 @@ import {
   upstreamHeaders,
   upstreamUrl,
 } from "./model-route/upstream.ts";
+import { sealed, type Sealed } from "../seal.ts";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, RouteHandler, Routes } from "./types.ts";
 
@@ -39,6 +41,8 @@ import type { Feature, FeatureCtx, RouteHandler, Routes } from "./types.ts";
 //   CLOUD_TS_MODEL_ROUTE          auto (default): route a family when the platform has a credential for it; on: always; off
 //   CLOUD_TS_MODEL_ROUTE_URL      public http(s) base of this control plane as machines reach it
 //   CLOUD_TS_MODEL_ROUTE_TTL_MS   route token lease (default 1 h), renewed while the machine is in use
+//   CLOUD_TS_MODEL_LOGIN_WAIT_MS  how long a model call of a thread on the person's own login waits for that login
+//                                 to be sent again when it is not held (default 20 s; 0: no wait)
 //   CLOUD_TS_ANTHROPIC_API_KEY | CLOUD_TS_ANTHROPIC_AUTH_TOKEN, CLOUD_TS_OPENAI_API_KEY    platform credentials
 //   CLOUD_TS_ANTHROPIC_UPSTREAM, CLOUD_TS_OPENAI_UPSTREAM, CLOUD_TS_CHATGPT_UPSTREAM       upstream bases (tests, gateways)
 
@@ -92,9 +96,16 @@ export function modelRoute(): ModelRouteFeature {
   let ttlMs = DEFAULT_TTL_MS;
   let sweeper: (() => void) | null = null;
   const own = new Map<string, OwnCreds>(); // threadId -> the person's own credential, memory only
+  // Where the deployment sets a sealing key, also kept encrypted (seal.ts): a runtime that drops memory when
+  // idle (edge) would otherwise lose a login seconds after it was sent.
+  let ownStore: Sealed<OwnCreds> | null = null;
   const pinned = new Set<string>(); // `${threadId}:${family}` that must use an own credential (mirrors the table)
   const active = new Map<string, string>(); // machineId -> thread that prompted last
   const renewedAt = new Map<string, number>(); // machineId -> last lease renewal
+  const resumeTokens = new Map<string, string>(); // machineId -> the token a resumed session is given (memory only)
+  const loginWaiters = new Map<string, Set<() => void>>(); // threadId -> model calls waiting for its login
+  const askedAt = new Map<string, number>(); // threadId -> when its login was last asked for on the thread
+  const failedAt = new Map<string, number>(); // threadId -> when a turn of it was last ended for want of a login
 
   const mode = () => ctx.env.CLOUD_TS_MODEL_ROUTE ?? "auto";
   /** Families whose route env every machine gets at boot. */
@@ -103,6 +114,7 @@ export function modelRoute(): ModelRouteFeature {
     const e = ctx.env;
     if (e.CLOUD_TS_MODEL_ROUTE_URL) return e.CLOUD_TS_MODEL_ROUTE_URL.replace(/\/+$/, "");
     if (e.CLOUD_TS_PUBLIC_WS) return new URL(e.CLOUD_TS_PUBLIC_WS.replace(/^ws/, "http")).origin;
+    if (e.CLOUD_TS_PUBLIC_URL) return e.CLOUD_TS_PUBLIC_URL.replace(/\/+$/, "");
     return `http://127.0.0.1:${e.PORT ?? 4780}`;
   };
   const routeEnv = (token: string, families: ModelFamily[]) => {
@@ -115,7 +127,8 @@ export function modelRoute(): ModelRouteFeature {
   // ---------- route tokens: stored only as hashes, leased, bound to one machine ----------
 
   const mint = (machineId: string) => {
-    const token = `cmr_${randomBytes(32).toString("base64url")}`;
+    // The harness presents this with no team named: the suffix says which control plane issued it (routing only).
+    const token = `cmr_${randomBytes(32).toString("base64url")}${ctx.routeTag()}`;
     const now = Date.now();
     ctx.sql.run("DELETE FROM model_route_tokens WHERE machine_id = ? AND expires_at < ?", machineId, now);
     ctx.sql.run("INSERT INTO model_route_tokens (hash, machine_id, created_at, expires_at) VALUES (?, ?, ?, ?)", hashOf(token), machineId, now, now + ttlMs);
@@ -131,10 +144,12 @@ export function modelRoute(): ModelRouteFeature {
   const revoke = (machineId: string) => {
     ctx.sql.run("DELETE FROM model_route_tokens WHERE machine_id = ?", machineId);
     renewedAt.delete(machineId);
+    resumeTokens.delete(machineId);
     active.delete(machineId);
   };
   const rotate = (machineId: string, graceMs = 0) => {
     const now = Date.now();
+    resumeTokens.delete(machineId);
     if (graceMs > 0)
       ctx.sql.run(
         "UPDATE model_route_tokens SET rotated_at = ?, expires_at = MIN(expires_at, ?) WHERE machine_id = ? AND rotated_at IS NULL",
@@ -169,7 +184,11 @@ export function modelRoute(): ModelRouteFeature {
       if (!m || m.state === "deleted") revoke(r.machine_id);
     }
     ctx.sql.run("DELETE FROM model_route_tokens WHERE expires_at < ?", now - 24 * 3600_000);
-    for (const [id, c] of own) if (!ctx.control.getThread(id) || now - c.usedAt > 7 * 24 * 3600_000) own.delete(id);
+    for (const [id, c] of own)
+      if (!ctx.control.getThread(id) || now - c.usedAt > 7 * 24 * 3600_000) {
+        own.delete(id);
+        ownStore?.del(id);
+      }
   };
 
   // ---------- credentials ----------
@@ -178,7 +197,12 @@ export function modelRoute(): ModelRouteFeature {
     const creds = ownCredentials(c?.env);
     const families = Object.keys(creds) as ModelFamily[];
     if (!families.length) throw new Error("no usable credential in credentials.env");
-    own.set(threadId, { creds: { ...own.get(threadId)?.creds, ...creds }, expiresAt: typeof c.expiresAt === "number" ? c.expiresAt : null, usedAt: Date.now() });
+    const kept: OwnCreds = { creds: { ...own.get(threadId)?.creds, ...creds }, expiresAt: typeof c.expiresAt === "number" ? c.expiresAt : null, usedAt: Date.now() };
+    own.set(threadId, kept);
+    ownStore?.put(threadId, kept);
+    askedAt.delete(threadId);
+    failedAt.delete(threadId);
+    for (const go of loginWaiters.get(threadId) ?? []) go();
     for (const f of families) {
       pinned.add(`${threadId}:${f}`);
       ctx.sql.run("INSERT OR IGNORE INTO model_route_own (thread_id, family) VALUES (?, ?)", threadId, f);
@@ -187,6 +211,7 @@ export function modelRoute(): ModelRouteFeature {
   };
   const clearCredentials = (threadId: string) => {
     own.delete(threadId);
+    ownStore?.del(threadId);
     for (const f of FAMILIES) pinned.delete(`${threadId}:${f}`);
     ctx.sql.run("DELETE FROM model_route_own WHERE thread_id = ?", threadId);
   };
@@ -195,17 +220,70 @@ export function modelRoute(): ModelRouteFeature {
    * (control plane restarted) or expired, the request fails with a clear error instead of
    * quietly billing the platform's key.
    */
-  const resolve = (family: ModelFamily, thread: ThreadInfo | null): { cred: Credential; source: "platform" | "own" } | { error: string } => {
+  const resolve = (
+    family: ModelFamily,
+    thread: ThreadInfo | null,
+  ): { cred: Credential; source: "platform" | "own" } | { error: string; need?: ModelLoginNeeded["reason"] } => {
     if (thread && pinned.has(`${thread.id}:${family}`)) {
       const o = own.get(thread.id);
       const cred = o?.creds[family];
-      if (!o || !cred) return { error: "This chat runs on your own model login, and the control plane no longer holds it. Send it again to continue." };
-      if (o.expiresAt !== null && o.expiresAt < Date.now()) return { error: "Your model login for this chat has expired. Send a fresh one to continue." };
+      if (!o || !cred) return { error: "This chat runs on your own model login, and the control plane no longer holds it. Send it again to continue.", need: "missing" };
+      if (o.expiresAt !== null && o.expiresAt < Date.now()) return { error: "Your model login for this chat has expired. Send a fresh one to continue.", need: "expired" };
       o.usedAt = Date.now();
       return { cred, source: "own" };
     }
     const cred = platform[family];
     return cred ? { cred, source: "platform" } : { error: "No model credential is set up for this chat." };
+  };
+
+  const loginWaitMs = () => {
+    const n = Number(ctx.env.CLOUD_TS_MODEL_LOGIN_WAIT_MS);
+    return ctx.env.CLOUD_TS_MODEL_LOGIN_WAIT_MS !== undefined && Number.isFinite(n) && n >= 0 ? n : 20_000;
+  };
+  /** Says on the thread that its login is needed (at most every few seconds), for a client that holds it to send. */
+  const askLogin = (thread: ThreadInfo, family: ModelFamily, reason: ModelLoginNeeded["reason"]) => {
+    const now = Date.now();
+    if (now - (askedAt.get(thread.id) ?? 0) < 5000) return;
+    askedAt.set(thread.id, now);
+    const data: ModelLoginNeeded = { state: "needed", family, reason };
+    ctx.control.append(thread.id, { t: "raw", kind: MODEL_LOGIN_EVENT, data });
+  };
+  /**
+   * The thread's login is not held: ask for it on the thread and wait for it. Resolves true when one arrived.
+   * Every call of the thread waits on the same ask; a call the agent gave up on stops waiting.
+   */
+  const awaitLogin = (thread: ThreadInfo, family: ModelFamily, reason: ModelLoginNeeded["reason"], signal: AbortSignal): Promise<boolean> => {
+    const ms = loginWaitMs();
+    // A turn of this thread was just ended for want of the login: its later calls are not held again.
+    if (!ms || Date.now() - (failedAt.get(thread.id) ?? 0) < 60_000) return Promise.resolve(false);
+    askLogin(thread, family, reason);
+    return new Promise<boolean>((res) => {
+      let set = loginWaiters.get(thread.id);
+      if (!set) loginWaiters.set(thread.id, (set = new Set()));
+      const end = (got: boolean) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", lost);
+        set!.delete(go);
+        if (!set!.size) loginWaiters.delete(thread.id);
+        res(got);
+      };
+      const go = () => end(true);
+      const lost = () => end(false);
+      const timer = setTimeout(lost, ms);
+      signal.addEventListener("abort", lost);
+      set.add(go);
+    });
+  };
+  /**
+   * No login came (or the provider refused the one held): the turn ends with the reason and a code a client acts
+   * on, instead of the agent sitting at its own sign-in until someone gives up on it. Once per turn.
+   */
+  const failLogin = (thread: ThreadInfo, family: ModelFamily, reason: ModelLoginNeeded["reason"], message: string) => {
+    const now = Date.now();
+    if (now - (failedAt.get(thread.id) ?? 0) < 60_000) return;
+    failedAt.set(thread.id, now);
+    ctx.control.append(thread.id, { t: "error", message, code: MODEL_LOGIN_NEEDED_CODE, details: { family, reason } });
+    ctx.control.cancel(thread.id);
   };
 
   /**
@@ -280,8 +358,21 @@ export function modelRoute(): ModelRouteFeature {
       if (typeof machine === "string")
         return routeError(family, 401, "authentication_error", machine === "expired" ? "The model route token has expired." : "A valid model route token is required.");
       const thread = attribute(req, machine.id);
-      const r = resolve(family, thread);
+      let r = resolve(family, thread);
+      // The person's own login is not here (this plane restarted, or it ran out): a client that holds it is asked
+      // on the thread, and the call waits for it rather than failing the agent's turn.
+      if ("error" in r && r.need && thread) {
+        // Stay in memory while it waits (edge): the login arrives on another request.
+        const waiting = awaitLogin(thread, family, r.need, req.signal);
+        ctx.waitUntil(waiting);
+        if (await waiting) r = resolve(family, thread);
+        if ("error" in r) {
+          if (!req.signal.aborted) failLogin(thread, family, r.need ?? "missing", r.error);
+          return routeError(family, 401, "authentication_error", r.error);
+        }
+      }
       if ("error" in r) return routeError(family, 401, "authentication_error", r.error);
+      const { cred, source } = r;
       // A model call can be silent for longer than the server's idle timeout (thinking, a long tool-free answer).
       rc.setIdleTimeout?.(0);
 
@@ -294,14 +385,14 @@ export function modelRoute(): ModelRouteFeature {
       req.signal.addEventListener("abort", onAbort);
       const done = (status: number, outcome: UsageRecord["outcome"], usage: Usage | null, ttfbMs: number | null) => {
         req.signal.removeEventListener("abort", onAbort);
-        if (api.metered) record({ machine, thread, api, credential: r.source, status, outcome, usage, ttfbMs, durationMs: performance.now() - t0 });
+        if (api.metered) record({ machine, thread, api, credential: source, status, outcome, usage, ttfbMs, durationMs: performance.now() - t0 });
       };
 
       let up: Response;
       try {
-        up = await fetch(upstreamUrl(ctx.env, r.cred, api.path, rc.url.search), {
+        up = await fetch(upstreamUrl(ctx.env, cred, api.path, rc.url.search), {
           method: req.method,
-          headers: upstreamHeaders(req.headers, r.cred),
+          headers: upstreamHeaders(req.headers, cred),
           body,
           signal: abort.signal,
           redirect: "manual",
@@ -314,6 +405,8 @@ export function modelRoute(): ModelRouteFeature {
       }
       const ttfbMs = performance.now() - t0;
       const headers = downstreamHeaders(up.headers);
+      // The provider refused the person's own login: said on the thread, so a client can send a fresh one.
+      if (up.status === 401 && source === "own" && thread) askLogin(thread, family, "rejected");
       if (!up.body || !api.metered) {
         done(up.status, up.ok ? "ok" : "error", null, ttfbMs);
         return new Response(up.body, { status: up.status, headers });
@@ -411,8 +504,6 @@ export function modelRoute(): ModelRouteFeature {
 
   return {
     name: "model-route",
-    // Bun only: a streaming proxy; on the edge it belongs in the stateless Worker, not in a team object.
-    runtimes: ["bun"],
     mint,
     rotate,
     revoke,
@@ -437,7 +528,16 @@ export function modelRoute(): ModelRouteFeature {
       `);
       for (const r of c.sql.all<{ thread_id: string; family: string }>("SELECT thread_id, family FROM model_route_own")) pinned.add(`${r.thread_id}:${r.family}`);
       sweeper?.();
-      sweeper = c.timers.every(60_000, sweep);
+      const store = (ownStore = sealed(c, "model-route.own"));
+      // Only while there is something to clear: an idle team arms no wake-up for this.
+      sweeper = c.timers.every(60_000, sweep, {
+        when: () => own.size > 0 || !!c.sql.get("SELECT 1 AS x FROM model_route_tokens WHERE expires_at < ? LIMIT 1", Date.now() - 24 * 3600_000),
+      });
+      // Nothing to wait for without a sealing key: init stays synchronous then.
+      if (!store.on) return;
+      return store.load().then((m) => {
+        for (const [k, v] of m) if (!own.has(k)) own.set(k, v);
+      });
     },
 
     shutdown() {
@@ -467,6 +567,18 @@ export function modelRoute(): ModelRouteFeature {
       const env = routeEnv(mint(machine.id), [family]);
       if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}`;
       return { env };
+    },
+
+    // Own login on a machine not booted with the route: a session the machine lost needs the route again. One
+    // token per machine for this control plane's life, so a prompt mints nothing.
+    sessionEnv(thread) {
+      const family = familyOf(thread.agent);
+      if (!family || !thread.machineId || mode() === "off" || routed().includes(family) || !pinned.has(`${thread.id}:${family}`)) return undefined;
+      let token = resumeTokens.get(thread.machineId);
+      if (!token) resumeTokens.set(thread.machineId, (token = mint(thread.machineId)));
+      const env = routeEnv(token, [family]);
+      if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}`;
+      return env;
     },
 
     onThreadEvent(thread, e) {
