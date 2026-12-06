@@ -54,6 +54,10 @@ export const CLOUD = {
   machine: "cloud_machine",
   machines: "cloud_machines",
   prewarm: "cloud_prewarm",
+  /// Included models and their data tiers (`status`), and the person's own choices: `agree` and `revoke` (that the
+  /// named provider may retain and use prompts and outputs), `team:on` and `team:off` (a shared team's admin).
+  /// The answer is `_meta["cmux.cloud"].inference`. A page sets `agree` only on the person's own press.
+  inference: "cloud_inference",
 } as const;
 const IDS = new Set<string>(Object.values(CLOUD));
 
@@ -91,6 +95,8 @@ export class Extras {
   private readonly pickers = new Map<string, { at: number; picker: GithubPicker }>();
   /** A `cloud_catalog` answer, carried the same way. */
   private readonly catalogs = new Map<string, { at: number; catalog: CatalogAnswer }>();
+  private readonly inferences = new Map<string, { at: number; inference: unknown }>();
+  private readonly checkouts = new Map<string, { at: number; url: string }>();
   /** The machine list of a `cloud_machines` ask or of a chat told it unasked, carried the same way. */
   private readonly lists = new Map<string, { at: number; list: MachineList }>();
   private readonly auto: AutoCloud;
@@ -157,6 +163,24 @@ export class Extras {
       case CLOUD.catalog:
         this.catalogs.set(s.id, { at: Date.now(), catalog: await catalogAsk(this.host.client, value) });
         return;
+      case CLOUD.inference: {
+        // `checkout`, `checkout:pack_25` (an older page names a kind there: one balance, so it is not read): the
+        // payment page of one pack, as the backend makes it. Refused in the backend's words where nothing is sold.
+        const buy = /^checkout(?::([\w-]+))?$/.exec(value);
+        if (buy) {
+          const pack = buy[1]?.startsWith("pack_") ? buy[1] : "pack_10";
+          const made = await this.host.client.call<{ url?: unknown }>("POST", "/v1/model-route/credits/checkout", { pack, success_url: "https://cmux.com/", cancel_url: "https://cmux.com/" });
+          // Only a web page over TLS is ever handed on.
+          if (typeof made?.url !== "string" || !/^https:\/\//i.test(made.url)) throw new Error("purchases are not available here");
+          this.checkouts.set(s.id, { at: Date.now(), url: made.url });
+          return;
+        }
+        const change = { agree: { consent: true }, revoke: { consent: false }, "team:on": { team_enabled: true }, "team:off": { team_enabled: false } }[value];
+        if (!change && value !== "status") throw new Error(`cloud_inference takes status, agree, revoke, team:on, team:off or checkout, not ${value.slice(0, 40)}`);
+        if (change) await this.host.client.call("PUT", "/v1/model-route/retention", change);
+        this.inferences.set(s.id, { at: Date.now(), inference: await this.host.client.call("GET", "/v1/model-route/inference") });
+        return;
+      }
       case CLOUD.machines:
         this.lists.set(s.id, { at: Date.now(), list: await machinesAsk(this.host.client, value) });
         return;
@@ -398,10 +422,18 @@ export class Extras {
     const cataloged = this.catalogs.get(s.id);
     const catalog = cataloged && Date.now() - cataloged.at < 5000 ? cataloged.catalog : undefined;
     if (cataloged && !catalog) this.catalogs.delete(s.id);
+    const asked = this.inferences.get(s.id);
+    const inference = asked && Date.now() - asked.at < 5000 ? asked.inference : undefined;
+    if (asked && !inference) this.inferences.delete(s.id);
+    const bought = this.checkouts.get(s.id);
+    const checkout = bought && Date.now() - bought.at < 5000 ? { url: bought.url } : undefined;
+    if (bought && !checkout) this.checkouts.delete(s.id);
     const listed = this.lists.get(s.id);
     const machines = listed && Date.now() - listed.at < 5000 ? listed.list : undefined;
     if (listed && !machines) this.lists.delete(s.id);
     return {
+      ...(inference ? { inference } : {}),
+      ...(checkout ? { checkout } : {}),
       ...(machines ? { machines } : {}),
       ...(picker ? { githubPicker: picker } : {}),
       ...(catalog ? { catalog } : {}),

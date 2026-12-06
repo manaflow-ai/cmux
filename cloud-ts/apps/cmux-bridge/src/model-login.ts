@@ -220,6 +220,12 @@ export class ModelLogins {
       now?: () => number;
       /** How long one read may take. */
       waitMs?: number;
+      /**
+       * Whether `model` is one the person's cmux plan includes for `agent`. A chat picked onto one runs on the plan:
+       * the person's own login is not read or sent for it (it stays where it is, untouched), so the control plane
+       * never pins the chat to it.
+       */
+      included?: (agent: AgentKind, model: string) => Promise<boolean>;
     },
   ) {}
 
@@ -229,6 +235,10 @@ export class ModelLogins {
 
   private async read(key: string, agent: AgentKind, model: string | undefined): Promise<ModelLogin | undefined> {
     if (this.closed || !loginMayGoTo(this.d.baseUrl)) return undefined;
+    if (model && this.d.included && (await this.d.included(agent, model).catch(() => false))) {
+      this.d.log?.(`model login: not sent (${model.slice(0, 80)} is a model the plan includes)`);
+      return undefined;
+    }
     try {
       // A source that never answers (a daemon mid-restart) must not hold a start: the chat goes on without.
       let timer: ReturnType<typeof setTimeout> | undefined;

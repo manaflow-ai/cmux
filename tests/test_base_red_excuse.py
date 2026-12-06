@@ -10476,6 +10476,23 @@ class WsCheckPerTest(unittest.TestCase):
         self.merge_base_case({self.DEPLOY: self.ws_deploy("test_lane_place") + ["Segmentation fault (core dumped)"]})
         with self.assertRaisesRegex(excuse.Refused, "a crash is never a base red"):
             self.judge()
+        # A base commit's read leaves a crashed unit out (it excuses nothing) instead of failing the whole verdict.
+        crashed = {self.DEPLOY: self.ws_deploy("test_lane_place") + ["Segmentation fault (core dumped)"]}
+        self.merge_base_case(crashed)
+        kind, verdict = excuse.ws_check_base_verdict(self.gh.REPO, self.gh.MERGE_BASE, self.gh)
+        self.assertEqual(kind, "fail", verdict)
+        self.assertFalse(verdict.get("unreadable"))
+        self.assertEqual(verdict["steps"][self.DEPLOY]["tests"], frozenset())
+
+    def test_a_crash_word_quoted_in_a_tests_output_is_no_crash(self):
+        # main e51261b31459's test_perf_vm_replay.py red printed its fixture, whose "error" quotes a Bun segfault: its
+        # verdict read as crashed, and so did every main verdict holding that red (12 unreadable).
+        quoted = ('perf-vm-replay: {"frame_p95_ms": null, "commit": "abc123", "error": "the replay wrote no reading '
+                  'in 2 tries: panic: Segmentation fault at address 0x0 | Bun v1.4.4 (Linux x64)"}')
+        self.assertIsNone(excuse.ws_check_crash(["FAIL: test_x (test_perf_vm_replay.Replay)", quoted]))
+        for crash in ("Segmentation fault (core dumped)", "panic: Segmentation fault at address 0x0",
+                      'bash: line 1: 812 Killed python3 "tools/x.py"', 'ran "tools/x.py": Fatal Python error: abort'):
+            self.assertEqual(excuse.ws_check_crash([quoted, crash]), crash)
 
     def test_a_merge_base_red_past_a_base_pass_needs_the_pr_to_leave_the_fix_alone(self):
         # LW#3538: main passed at 209e7eb6 (#3524's fix) after the merge-base 187b3ca3, then went red on another step.

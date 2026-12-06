@@ -259,6 +259,7 @@ import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
 import { cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
+import { cloudInference } from "./cloudV2Inference";
 import { cloudV2Meta as cloudV2MoveMeta, type CloudV2Meta as CloudV2MoveMeta } from "./cloudV2Moves";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
@@ -10360,6 +10361,8 @@ export class AcpmuxDirectClient {
     // A Cloud v2 chat's bridge says where its thread is (`_meta["cmux.cloud"]`: start stage, machine, its
     // terminal). The summary keeps the latest; such an update has nothing more to draw.
     const cloudV2 = update?.sessionUpdate === SESSION_INFO_KIND ? cloudV2Meta(update._meta) : undefined;
+    // Included inference's status, when the bridge says it beside a refusal or its machines (cloudV2Inference.ts).
+    if (update?.sessionUpdate === SESSION_INFO_KIND) cloudInference.hear(update._meta);
     if (cloudV2 && this.summary) {
       this.summary = { ...this.summary, cloudV2 };
       if (update.title === undefined) return;
@@ -17181,13 +17184,17 @@ export class AcpmuxDirectClient {
   /// first: the session's start would spend the press it rides on.
   /// `keepMs`: the session outlives the answer by that long. The bridge answers `cloud_prewarm` at once and asks
   /// the backend afterwards; a session ended with the answer took the bridge's process with it before it had asked.
-  async cloudV2Ask(harness: string, configId: string, value: string, keepMs = 0): Promise<unknown> {
-    const ticket = await postNative<{ ticket?: string }>("transport.gesture", {
-      intent: { method: "session/set_config_option", params: { configId, value } },
-    }).then(
-      (reply) => reply?.ticket,
-      () => undefined,
-    );
+  /// `pressed`: a ticket already taken at the person's press (the consent sheet's Agree, inferenceConsent.ts), used
+  /// in place of one taken here.
+  async cloudV2Ask(harness: string, configId: string, value: string, keepMs = 0, pressed?: string): Promise<unknown> {
+    const ticket =
+      pressed ??
+      (await postNative<{ ticket?: string }>("transport.gesture", {
+        intent: { method: "session/set_config_option", params: { configId, value } },
+      }).then(
+        (reply) => reply?.ticket,
+        () => undefined,
+      ));
     const made = await this.request("session/new", newSessionParams({}, harness, true));
     const sessionId = typeof made?.sessionId === "string" ? made.sessionId : undefined;
     // l10n-allow: never shown.
