@@ -18,7 +18,7 @@ extension AppControl {
                 let rows: [JSONValue] = services.machines.ssh.map { session in
                     let store = session.daemon.store
                     let compat = services.machines.compatibility(of: session.daemon)
-                    let status = SidebarBridge.sshStatus(session, compatibility: compat)
+                    let status = SidebarBridge.sshStatus(session, compatibility: compat, headers: services.machines.headers)
                     let workspaces: [JSONValue] = store.workspaces.enumerated().map { index, workspace in
                         .object(["id": .string(workspace.id), "ref": .string("\(session.host.label):workspace:\(index + 1)"),
                                  "name": .string(workspace.displayName)])
