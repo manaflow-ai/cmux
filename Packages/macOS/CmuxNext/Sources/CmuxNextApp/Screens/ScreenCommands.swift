@@ -45,7 +45,11 @@ enum ScreenCommands {
         let intent = content?.beginFocusIntent()
         let extended = daemon.supports(DaemonCapability.screenMetadata.rawValue)
         let targetSize = content.flatMap { workspaceProjectedNewScreenTerminalSize($0, nextScreenCount: workspace.screens.count + 1) }
+        let window = content?.layoutView.window, keyRouter = content?.services.keyRouter
+        let keys = keyRouter?.creationInputCoordinator.begin(in: window, generation: intent, earlyTab: nil, tab: nil, machine: daemon.machineID)
         Task {
+            var landed = false
+            defer { if let keys { keyRouter?.creationInputCoordinator.resolve(keys, landed: landed, in: window) } }
             for (spec, cwd) in specs {
                 do {
                     let surface: SurfaceID
@@ -55,6 +59,7 @@ enum ScreenCommands {
                         surface = try await connection.newScreen(in: handle, size: targetSize).surface
                     }
                     content?.expectFocus(on: surface, generation: intent)
+                    landed = true
                 } catch {
                     daemon.logger.error("new-screen failed: \(String(describing: error), privacy: .public)")
                 }

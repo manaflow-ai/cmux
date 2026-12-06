@@ -3,6 +3,7 @@
 // (native host today, a Rust config service later). Other host ops go through the page client.
 // This class drives the fetches and owns only UI state: the owner link and per-row refusals,
 // which components read via useSettingsState (context.ts).
+import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { MutationObserver, type QueryClient } from "@tanstack/react-query";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import { userMessage } from "../shared/userMessage";
@@ -68,9 +69,9 @@ import {
   type AgentsRun,
   type AgentsState,
   type AppUpdateAction,
+  type ChannelsState,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
-  type ChannelsState,
   type LibraryListing,
   type LibraryRun,
   type SharesState,
@@ -138,6 +139,7 @@ import {
   type DeveloperTokensRun,
   type DeveloperTokensState,
   type CloudPlanLimits,
+  type CloudInferenceChange,
   type VaultRun,
   type VaultRunReply,
   type VaultState,
@@ -1279,6 +1281,16 @@ export class SettingsStore {
     return this.request("cmux.settings.billing.summary", {});
   }
 
+  /** Settings > Models > Included models: the backend's inference status; the refusal where the host has none. */
+  async cloudInference(): Promise<Reply<InferenceTiers>> {
+    return this.request("cmux.settings.cloud.inference.get", {});
+  }
+
+  /** The person's click there: agree, revoke, or the team admin's switch; the status after it. */
+  async cloudInferenceSet(change: CloudInferenceChange): Promise<Reply<InferenceTiers>> {
+    return this.request("cmux.settings.cloud.inference.set", { change });
+  }
+
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits; null when unavailable. */
   async cloudPlan(): Promise<CloudPlanLimits | null> {
     const reply = await this.request("cmux.settings.cloud.plan.get", {});
@@ -2169,7 +2181,13 @@ export function managedOf(state: SettingsState, key: string): ManagedInfo | null
 
 /** The current value of a row, falling back to the schema default before the first list. */
 export function valueOf(state: SettingsState, key: string): unknown {
-  const row = state.rows.get(key);
+  return valueOfRows(state.rows, key);
+}
+
+/** `valueOf` from the rows alone: the owner's value, else the schema's default. The search reads it,
+ * so its prepared text and its scoring read the same values. */
+export function valueOfRows(rows: SettingsState["rows"], key: string): unknown {
+  const row = rows.get(key);
   return row ? row.value : rowsByKey.get(key)?.default;
 }
 

@@ -305,3 +305,30 @@ test("a person with only a CLI login: the daemon answers, nothing serves Cloud, 
   expect(noCloudConnection([{ id: "k", families: ["claude"], enabled: false }, { id: "s", families: ["claude"], signed_in: false }], "claude")).toContain("(k off; s signed out)");
   expect(noCloudConnection("junk", "claude")).toContain("listed 0 connection(s)");
 });
+
+test("a chat picked onto a model the plan includes runs on the plan: the person's own login is neither read nor sent", async () => {
+  const puts: string[] = [];
+  const lines: string[] = [];
+  let reads = 0;
+  const logins = new ModelLogins({
+    source: async () => {
+      reads++;
+      return { env: { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE }, connection: "claude-b" };
+    },
+    put: async (threadId) => void puts.push(threadId),
+    baseUrl: "https://cloud.example.com",
+    log: (l) => lines.push(l),
+    included: async (agent, model) => agent === "claude" && model === "particle-ai/particle-1",
+  });
+  // The person has a Claude login, and picked the included model for this chat: the pick wins.
+  expect(await logins.forStart("chat-1", "claude", "particle-ai/particle-1")).toBeUndefined();
+  expect(await logins.deliver("chat-1", "thr_1", "claude", "particle-ai/particle-1")).toBe(false);
+  expect(reads).toBe(0);
+  expect(puts).toEqual([]);
+  expect(lines.some((l) => l.includes("a model the plan includes"))).toBe(true);
+  expect(lines.join("\n")).not.toContain(CLAUDE);
+  // Their next chat on a model of their own login still rides on that login.
+  expect(await logins.forStart("chat-2", "claude", "opus")).toEqual({ env: { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE } });
+  expect(reads).toBe(1);
+  logins.close();
+});
