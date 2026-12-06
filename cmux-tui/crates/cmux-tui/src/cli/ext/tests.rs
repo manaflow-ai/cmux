@@ -17,6 +17,49 @@ use super::source::{self, Source};
 use super::{DevOptions, Request, exit, parse, scaffold, scene, share, shot};
 use crate::cli::GlobalArgs;
 
+/// An agent's `ext dev` asks no install and removes its copy on exit, unless
+/// its words ask by name; the person's keeps today's defaults (Leo, 12-05:
+/// "this isn't supposed to be on by default right? why am i seeing this").
+#[test]
+fn agent_dev_leaves_nothing_in_the_persons_cmux() {
+    let env = |set: &'static [(&'static str, &'static str)]| {
+        move |key: &str| set.iter().find(|(k, _)| *k == key).map(|(_, v)| (*v).to_owned())
+    };
+    assert!(dev::agent_caller_in(&env(&[("ACPMUX_SESSION_ID", "01a2")])));
+    assert!(dev::agent_caller_in(&env(&[("CLAUDECODE", "1")])));
+    assert!(dev::agent_caller_in(&env(&[("CODEX_THREAD_ID", "t")])));
+    assert!(!dev::agent_caller_in(&env(&[("CLAUDECODE", " ")])), "empty is unset");
+    assert!(!dev::agent_caller_in(&env(&[("HOME", "/Users/x")])));
+
+    let person = |words_: &str| {
+        let Ok(Request::Dev(options)) = parse(&words(words_)) else { panic!("{words_}") };
+        options
+    };
+    let mut options = person("dev");
+    dev::agent_defaults(&mut options, false, false, false);
+    assert!(options.install && !options.remove_on_exit, "the person's defaults stay");
+    let mut options = person("dev");
+    dev::agent_defaults(&mut options, false, false, true);
+    assert!(!options.install && options.remove_on_exit, "an agent's: preview, removed on exit");
+    let mut options = person("dev --install --keep");
+    dev::agent_defaults(&mut options, true, true, true);
+    assert!(options.install && !options.remove_on_exit, "an agent's explicit flags win");
+}
+
+/// `ext remove` drops cmux's installed record too, also when an older
+/// `ext remove` already deleted the folder (12-05: `ext list` still showed it).
+#[test]
+fn installed_in_reads_the_apps_list_record() {
+    let data = json!({"apps": [
+        {"id": "local/pull-watch", "installed": true},
+        {"id": "local/clock", "installed": false},
+    ]});
+    assert!(dev::installed_in(&data, "local/pull-watch"));
+    assert!(!dev::installed_in(&data, "local/clock"));
+    assert!(!dev::installed_in(&data, "local/none"));
+    assert!(!dev::installed_in(&json!({}), "local/pull-watch"));
+}
+
 pub(super) fn words(text: &str) -> Vec<String> {
     text.split_whitespace().map(str::to_string).collect()
 }
@@ -71,6 +114,11 @@ fn parses_new_dev_list_remove_and_help() {
         panic!("keep")
     };
     assert!(!options.remove_on_exit, "--keep after --remove-on-exit keeps");
+    let Ok(Request::Dev(options)) = parse(&words("dev --no-install --install")) else {
+        panic!("install")
+    };
+    assert!(options.install, "--install after --no-install asks");
+    assert!(parse(&words("shot --install")).is_err(), "ext shot installs nothing");
     assert_eq!(options.build_timeout, dev::BUILD_TIMEOUT);
     let Ok(Request::Dev(options)) = parse(&words("dev --build-timeout 5")) else {
         panic!("build timeout")
