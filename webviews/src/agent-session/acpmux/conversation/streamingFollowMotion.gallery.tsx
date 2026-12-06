@@ -124,7 +124,7 @@ export default componentEntry<{ variant: MotionVariant }>({
     anchorMovePx: { value: 0, reason: "Streaming content must not move the fixed stream control." },
     settleMaxMs: { value: 4_000, reason: "The deterministic stream has a fixed 1.3 second duration." },
   },
-  covers: ["agent-session/acpmux/ChatTimeline.tsx#ChatTimeline"],
+  covers: ["agent-session/acpmux/timeline/ChatTimeline.tsx#ChatTimeline"],
   load: async () => StreamingFollowMotionGallery,
   pane: true,
   styles: () =>

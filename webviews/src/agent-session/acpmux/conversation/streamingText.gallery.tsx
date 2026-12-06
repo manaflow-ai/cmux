@@ -140,7 +140,7 @@ export default componentEntry<{ cadence: Cadence }>({
     },
   },
   covers: [
-    "agent-session/acpmux/ChatTimeline.tsx#ChatTimeline",
+    "agent-session/acpmux/timeline/ChatTimeline.tsx#ChatTimeline",
     "agent-session/acpmux/conversation/RevealedMarkdown.tsx",
   ],
   load: async () => StreamingTextGallery,

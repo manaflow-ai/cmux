@@ -30,10 +30,7 @@ function syncStreamingIntoTail(
       for (let below = index + 1; below < paneRows.length; below += 1) {
         const line = paneRows[below]!;
         if (line.kind === THINKING && line.quietKey === stale) {
-          tailStore.upsertRow(
-            { ...line, quietKey: `${row.id}:${version}`, version: line.version + live.ahead },
-            true,
-          );
+          tailStore.upsertRow({ ...line, quietKey: `${row.id}:${version}`, version: line.version + live.ahead }, true);
           nextIds.add(line.id);
         }
       }

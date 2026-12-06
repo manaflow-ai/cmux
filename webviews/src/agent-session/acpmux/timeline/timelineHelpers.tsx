@@ -1,12 +1,39 @@
-// Focused UI helper components for ChatTimeline: read-only boundary and jump button overlay.
+// Focused UI helper components for ChatTimeline: provider shell and jump button overlay.
 import type React from "react";
 import { MessageScrollerButton } from "../../../ui/chat/MessageScroller";
+import { FindReveal } from "../conversation/chatFind";
 import { GuestActionsBoundary } from "../conversation/GuestActionsBoundary";
+import { LiveLinePulseContext } from "../conversation/liveLinePulse";
+import { RetryTargetContext } from "../conversation/turnActions";
 import type { TranscriptNeedsYou } from "../needsYou/JumpPill";
+import { PromptMarksSession } from "../threadMinimap/promptMarks";
 import { JumpToLatest, JumpUp } from "./JumpButtons";
 
-export function ReadOnlyBoundary({ readOnly, children }: { readOnly: boolean; children: React.ReactNode }) {
-  return readOnly ? <GuestActionsBoundary>{children}</GuestActionsBoundary> : <>{children}</>;
+export function TimelineProviders({
+  readOnly,
+  sessionId,
+  retryTarget,
+  livePulse,
+  findReveal,
+  children,
+}: {
+  readOnly: boolean;
+  sessionId?: string;
+  retryTarget: React.ContextType<typeof RetryTargetContext>;
+  livePulse: React.ContextType<typeof LiveLinePulseContext>;
+  findReveal: React.ContextType<typeof FindReveal>;
+  children: React.ReactNode;
+}) {
+  const inner = (
+    <PromptMarksSession.Provider value={sessionId}>
+      <RetryTargetContext.Provider value={retryTarget}>
+        <LiveLinePulseContext.Provider value={livePulse}>
+          <FindReveal.Provider value={findReveal}>{children}</FindReveal.Provider>
+        </LiveLinePulseContext.Provider>
+      </RetryTargetContext.Provider>
+    </PromptMarksSession.Provider>
+  );
+  return readOnly ? <GuestActionsBoundary>{inner}</GuestActionsBoundary> : inner;
 }
 
 export function TimelineJumpControls({

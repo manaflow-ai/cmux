@@ -55,7 +55,7 @@ export default componentEntry<Record<string, never>>({
   height: 680,
   pane: true,
   covers: [
-    "agent-session/acpmux/ChatTimeline.tsx#ChatTimeline",
+    "agent-session/acpmux/timeline/ChatTimeline.tsx#ChatTimeline",
     "agent-session/acpmux/conversation/ToolRun.tsx",
   ],
   load: async () => ToolGroupOverlapGallery,

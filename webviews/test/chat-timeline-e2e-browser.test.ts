@@ -211,7 +211,9 @@ await requireBrowserLane("chat-timeline-e2e-browser.test.ts", async () => {
 
           // 5b. Click the transcript fold toggle (`.cv-worked` / row `button[aria-expanded]`) and verify expand + collapse
           const foldTrigger = page
-            .locator('.acpmux-thread button.cv-worked, .acpmux-thread button[aria-expanded]:not([aria-disabled="true"])')
+            .locator(
+              '.acpmux-thread button.cv-worked, .acpmux-thread button[aria-expanded]:not([aria-disabled="true"])',
+            )
             .last();
           expect(await foldTrigger.count()).toBeGreaterThan(0);
           await foldTrigger.scrollIntoViewIfNeeded();

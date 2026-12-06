@@ -58,7 +58,7 @@ export default componentEntry<Props>({
   area: "Agent pane",
   height: 760,
   pane: true,
-  covers: ["agent-session/acpmux/ChatTimeline.tsx#ChatTimeline"],
+  covers: ["agent-session/acpmux/timeline/ChatTimeline.tsx#ChatTimeline"],
   load: async () => ContinuationSpacing,
   styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
   variants: {

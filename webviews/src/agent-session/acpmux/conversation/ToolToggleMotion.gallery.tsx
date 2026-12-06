@@ -104,7 +104,7 @@ export default componentEntry<{ look: FoldLook }>({
   covers: [
     "agent-session/acpmux/conversation/fold.ts#useFold",
     "agent-session/acpmux/conversation/useAnchoredCollapse.ts#useAnchoredCollapse",
-    "agent-session/acpmux/ChatTimeline.tsx#ChatTimeline",
+    "agent-session/acpmux/timeline/ChatTimeline.tsx#ChatTimeline",
   ],
   load: async () => ToolToggleMotionGallery,
   pane: true,

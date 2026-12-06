@@ -87,6 +87,7 @@ export function resolveAnchoredScroll(
   el: HTMLDivElement,
   anchor: ParkedAnchor,
   virtualizer: Virtualizer<HTMLDivElement, HTMLElement>,
+  lastKnownScrollTop: number,
 ): { current: VirtualItem; desired: number } | null {
   const cache = virtualizer.measurementsCache;
   let current: VirtualItem | undefined = cache[anchor.index];
@@ -94,8 +95,9 @@ export function resolveAnchoredScroll(
     current = cache.find((item) => item.key === anchor.key);
   }
   if (!current || current.start === anchor.start) return null;
+  const unappliedUserDelta = el.scrollTop - lastKnownScrollTop;
   const maxScroll = Math.max(0, virtualizer.getTotalSize() - el.clientHeight);
-  const desired = Math.min(maxScroll, Math.max(0, current.start - anchor.offsetInViewport));
+  const desired = Math.min(maxScroll, Math.max(0, current.start - anchor.offsetInViewport + unappliedUserDelta));
   return { current, desired };
 }
 

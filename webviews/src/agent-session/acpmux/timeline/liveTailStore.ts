@@ -49,14 +49,13 @@ export class LiveTailStore {
     return this.rows.get(rowId);
   }
 
-  /** Inserts or replaces a live row. New IDs notify the order list; existing IDs notify only that row. */
+  /** Inserts or replaces a live row. New IDs notify both order and row listeners; existing IDs notify only that row. */
   upsertRow(row: AcpmuxRow, immediate = false): void {
     const existed = this.rows.has(row.id);
     this.rows.set(row.id, row);
     if (!existed) {
       this.order = Object.freeze([...this.order, row.id]);
       this.emitOrder();
-      return;
     }
     if (immediate) {
       this.emitRow(row.id);
@@ -81,15 +80,16 @@ export class LiveTailStore {
   commitSettled(settledIds: readonly string[]): void {
     if (settledIds.length === 0 || this.order.length === 0) return;
     const settled = new Set(settledIds);
-    let changed = false;
+    const removed: string[] = [];
     for (const id of settled) {
-      if (this.rows.delete(id)) changed = true;
+      if (this.rows.delete(id)) removed.push(id);
       this.dirtyRowIds.delete(id);
     }
-    if (!changed) return;
+    if (removed.length === 0) return;
     const remaining = this.order.filter((id) => !settled.has(id));
     this.order = remaining.length === 0 ? EMPTY_ORDER : Object.freeze(remaining);
     this.emitOrder();
+    for (const id of removed) this.emitRow(id);
   }
 
   clear(): void {
@@ -99,9 +99,11 @@ export class LiveTailStore {
     }
     this.dirtyRowIds.clear();
     if (this.rows.size === 0 && this.order.length === 0) return;
+    const cleared = [...this.rows.keys()];
     this.rows.clear();
     this.order = EMPTY_ORDER;
     this.emitOrder();
+    for (const id of cleared) this.emitRow(id);
   }
 
   private emitOrder(): void {

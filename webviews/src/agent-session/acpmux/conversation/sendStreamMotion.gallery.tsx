@@ -94,7 +94,7 @@ export default componentEntry<{ turn: ScriptedTurn }>({
     settleMaxMs: { value: 10_000, reason: "A scripted turn streams for up to four seconds, then settles." },
   },
   covers: [
-    "agent-session/acpmux/ChatTimeline.tsx#ChatTimeline",
+    "agent-session/acpmux/timeline/ChatTimeline.tsx#ChatTimeline",
     "agent-session/acpmux/conversation/followChase.ts#createFollowChase",
   ],
   load: async () => SendStreamMotionGallery,

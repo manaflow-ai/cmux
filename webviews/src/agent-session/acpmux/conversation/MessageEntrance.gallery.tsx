@@ -65,7 +65,7 @@ export default componentEntry<{ variant: Variant }>({
   height: 560,
   anchors: [{ selector: "[data-message-entrance]" }],
   covers: [
-    "agent-session/acpmux/ChatTimeline.tsx",
+    "agent-session/acpmux/timeline/ChatTimeline.tsx",
     "agent-session/acpmux/conversation/conversation.css#cv-message-enter",
   ],
   styles: () =>

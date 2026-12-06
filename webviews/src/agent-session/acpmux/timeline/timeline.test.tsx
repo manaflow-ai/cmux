@@ -6,6 +6,7 @@ import { LiveTailStore } from "./liveTailStore";
 import { buildPageIndex, chatHistoryQueryKey, commitSettledRowsToCache } from "./useChatHistory";
 import { EMPTY_ROW_SELECTION, selectedRowsCopyText, stepRowSelection } from "./rowNavigation";
 import { estimateRowHeight, isScrollAnchorRow, rowGapKind } from "./rowSpacing";
+import { buildMinimapModel, buildMinimapSlots, jumpToVirtualTurn } from "./timelineMinimapHelpers";
 import { createMockChatTransport, type RowPage } from "./transport";
 import { createLocalAcpmuxTransport } from "./localAcpmuxTransport";
 
@@ -31,19 +32,27 @@ describe("LiveTailStore", () => {
     store.upsertRow(row("r1", "assistant", "Hel", { streaming: true }), true);
     store.upsertRow(row("r2", "assistant", "Other", { streaming: true }), true);
     expect(orderHits).toBe(2);
+    expect(r1Hits).toBe(1);
+    expect(r2Hits).toBe(1);
     expect(store.getOrder()).toEqual(["r1", "r2"]);
 
     store.appendDelta("r1", "lo");
     expect(store.getRow("r1")?.text).toBe("Hello");
     expect(store.getRow("r1")?.version).toBe(2);
     expect(orderHits).toBe(2);
-    expect(r1Hits).toBe(1);
-    expect(r2Hits).toBe(0);
+    expect(r1Hits).toBe(2);
+    expect(r2Hits).toBe(1);
 
     store.commitSettled(["r1"]);
     expect(store.getOrder()).toEqual(["r2"]);
     expect(store.getRow("r1")).toBeUndefined();
     expect(orderHits).toBe(3);
+    expect(r1Hits).toBe(3);
+    expect(r2Hits).toBe(1);
+
+    store.clear();
+    expect(store.getOrder()).toEqual([]);
+    expect(r2Hits).toBe(2);
   });
 });
 
@@ -184,5 +193,40 @@ describe("ChatSessionTransport implementations", () => {
     } as never);
     unsub();
     expect(events).toEqual(["row_upsert", "turn_settled"]);
+  });
+});
+
+describe("TimelineMinimap pretext-free helpers", () => {
+  test("builds entries, windowed slots, and virtualizer jumps from rows without pretext", () => {
+    const rows = [
+      row("user-1", "user", "First prompt"),
+      row("asst-2", "assistant", "First answer"),
+      row("user-3", "user", "Second prompt"),
+      row("asst-4", "assistant", "Second answer"),
+    ];
+    const model = buildMinimapModel({ rows, sessionId: "s-minimap", show: "prompts" });
+    expect(model.entries.length).toBe(2);
+    const slots = buildMinimapSlots({
+      entries: model.entries,
+      ranges: [[0, 2]],
+      band: { first: 0, last: 1, lit: 1, end: 1 },
+      activeIndex: 0,
+    });
+    expect(slots.length).toBe(2);
+    expect(slots[0]?.kind === "tick" && slots[0].tone).toBe("active");
+    expect(slots[1]?.kind === "tick" && slots[1].tone).toBe("current");
+
+    const jumpedOffsets: number[] = [];
+    jumpToVirtualTurn({
+      virtualizer: {
+        getItemStart: (idx) => (idx === 2 ? 420 : undefined),
+        scrollToOffset: (offset) => jumpedOffsets.push(offset),
+        scrollToIndex: () => {},
+      } as never,
+      turn: model.entries.at(1)!,
+      topInset: 20,
+    });
+    expect(jumpedOffsets.length).toBe(1);
+    expect(jumpedOffsets[0]).toBeLessThan(420);
   });
 });

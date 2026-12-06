@@ -2,13 +2,7 @@
 import type React from "react";
 import { HIDDEN_SCROLLER_ATTRIBUTE } from "../../../scrollers";
 import { Button } from "../../../ui/Button";
-import {
-  ROW_PITCH,
-  railFade,
-  replyMore,
-  type MinimapTurn,
-  type ReplyBlock,
-} from "../threadMinimap/model";
+import { ROW_PITCH, railFade, replyMore, type MinimapTurn, type ReplyBlock } from "../threadMinimap/model";
 import { PreviewCard } from "../threadMinimap/PreviewCard";
 import type { usePromptMarks } from "../threadMinimap/promptMarks";
 import type { RailSide } from "../threadMinimap/railSide";
@@ -82,7 +76,10 @@ export function TimelineMinimapList({
               onBlur={() => onBlurTick(slot.index)}
             >
               <span className="acpmux-minimap__bar" style={{ transform: `scaleX(${slot.scaleX.toFixed(4)})` }} />
-              <span className="acpmux-minimap__dot" style={{ transform: `translateX(${slot.lengthPx.toFixed(2)}px)` }} />
+              <span
+                className="acpmux-minimap__dot"
+                style={{ transform: `translateX(${slot.lengthPx.toFixed(2)}px)` }}
+              />
             </Button>
           </li>
         ),
@@ -140,9 +137,7 @@ export function TimelineMinimapCard({
       railLeft={railLeft}
       side={side}
       bookmark={
-        marks.can(activeTurn)
-          ? { marked: marks.has(activeTurn), toggle: () => marks.toggle(activeTurn) }
-          : undefined
+        marks.can(activeTurn) ? { marked: marks.has(activeTurn), toggle: () => marks.toggle(activeTurn) } : undefined
       }
       onPointerLeave={(event) => {
         if (isRelatedTargetInside(railRef.current, event.relatedTarget)) return;

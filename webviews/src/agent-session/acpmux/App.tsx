@@ -3145,7 +3145,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (chatView !== "normal" || chatPresentation === "messages" || warmed.sessionId === shownSessionId) return;
     if (chatFolds.has(warmed.sessionId) || leftChatTurns.current.has(warmed.sessionId)) return;
     const expanded = new Set<string>();
-    const live = shapeAhead(warmed, {
+    shapeAhead(warmed, {
       expanded,
       doneLines: doneLines.current,
       workflowLabsEnabled,

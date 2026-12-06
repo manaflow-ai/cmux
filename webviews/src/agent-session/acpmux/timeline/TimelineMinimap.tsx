@@ -105,7 +105,14 @@ export function TimelineMinimap({
   const tops = buildVirtualRowTops(virtualizer, rows.length);
   const foot = Math.max(0, viewportHeight - dockSpace);
   const band = visibleTurns(entries, tops, totalSize, scrollOffset, viewportHeight, entries.heldStart, topInset, foot);
-  const height = railHeight(count, viewportHeight, viewportHeight, foot, Math.max(1, band.end - band.lit + 1), railHeightConfig(exp.heightArm));
+  const height = railHeight(
+    count,
+    viewportHeight,
+    viewportHeight,
+    foot,
+    Math.max(1, band.end - band.lit + 1),
+    railHeightConfig(exp.heightArm),
+  );
   const boxTop = railTop(height, viewportHeight, foot);
   const overflow = count * ROW_PITCH > height;
   const placement = resolveMinimapPlacement({ paneWidth: viewportWidth, display, scale, side });
@@ -125,7 +132,13 @@ export function TimelineMinimap({
   useLayoutEffect(() => {
     const listNode = listRef.current;
     if (!listNode || !overflow || ui.hovered !== undefined || ui.scrubbing) return;
-    const targetTop = railScrollTop({ first: band.first, last: band.last }, count, height, listNode.scrollTop, ROW_PITCH);
+    const targetTop = railScrollTop(
+      { first: band.first, last: band.last },
+      count,
+      height,
+      listNode.scrollTop,
+      ROW_PITCH,
+    );
     if (Math.abs(listNode.scrollTop - targetTop) > 0.5) {
       listNode.scrollTop = targetTop;
       dispatch({ type: "scroll", top: targetTop });
@@ -218,7 +231,13 @@ export function TimelineMinimap({
             const turn = entries.at(idx);
             if (turn) maybeLoadPreview(turn);
             if (ui.scrubbing) jumpToTick(idx);
-            else getController().aimWave(() => railRef.current, () => listRef.current, () => count, event.clientY);
+            else
+              getController().aimWave(
+                () => railRef.current,
+                () => listRef.current,
+                () => count,
+                event.clientY,
+              );
           }}
           onPointerDown={(event) => {
             if (event.button !== 0) return;
@@ -231,7 +250,8 @@ export function TimelineMinimap({
           }}
           onPointerUp={(event) => {
             if (!ui.scrubbing) return;
-            if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+            if (event.currentTarget.hasPointerCapture(event.pointerId))
+              event.currentTarget.releasePointerCapture(event.pointerId);
             dispatch({ type: "scrubEnd" });
           }}
           onPointerLeave={(event) => {

@@ -138,7 +138,7 @@ export default componentEntry<{ variant: Variant; frozen?: boolean }>({
   anchors: [{ selector: "[data-blank-load-fade]" }],
   covers: [
     "agent-session/shared/loadFade.ts",
-    "agent-session/acpmux/ChatTimeline.tsx",
+    "agent-session/acpmux/timeline/ChatTimeline.tsx",
     "pages/shared/desktop.css#cmux-load-fade",
   ],
   styles: () =>

@@ -79,8 +79,7 @@ export function buildMinimapModel(args: {
   const hasPersonEntries =
     filtered.turns.length > 0 || keptEarlier.length > 0 || keptLater.length > 0 || pendingCount > 0;
   const activeTurns = hasPersonEntries || show !== "prompts" ? filtered.turns : snapshot.turns;
-  const activeEarlier =
-    hasPersonEntries || show !== "prompts" ? keptEarlier : (snapshot.earlier ?? PromptHeads.EMPTY);
+  const activeEarlier = hasPersonEntries || show !== "prompts" ? keptEarlier : (snapshot.earlier ?? PromptHeads.EMPTY);
   const activeLater = hasPersonEntries || show !== "prompts" ? keptLater : (snapshot.later ?? PromptHeads.EMPTY);
   const entries = turnRows(activeTurns, pendingCount, sessionId, activeEarlier, activeLater);
   return {
@@ -149,12 +148,7 @@ export class MinimapController {
     return this.pendingJump?.sessionId === sessionId ? this.pendingJump.id : undefined;
   }
 
-  aimWave(
-    rail: () => HTMLElement | null,
-    list: () => HTMLElement | null,
-    rows: () => number,
-    clientY: number,
-  ): void {
+  aimWave(rail: () => HTMLElement | null, list: () => HTMLElement | null, rows: () => number, clientY: number): void {
     this.wave ??= new ZipperWave(rail, list, rows, ROW_PITCH);
     this.wave.aim(clientY);
   }
