@@ -231,7 +231,9 @@ def main() -> int:
 
     # Exercise the actual decision script: manual cache seeding must not
     # start app builds or publish, even when other dispatch flags are set.
-    nightly = load_workflow("nightly.yml")
+    # decide's script lives in scripts/ci/nightly-steps/decide.cjs; nightly_text() puts it back inline.
+    from nightly_workflow_text import nightly_text
+    nightly = yaml.load(nightly_text(), Loader=_LOADER)
     decision = next(
         step for step in nightly["jobs"]["decide"]["steps"] if step.get("id") == "decide"
     )["with"]["script"]

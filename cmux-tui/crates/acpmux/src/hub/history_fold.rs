@@ -66,7 +66,8 @@ impl HistoryFold {
         let mut opened = false;
         match e.kind.as_str() {
             "user_message" if e.msg.get("steer").and_then(Value::as_bool) != Some(true) => {
-                if let Some(t) = fold.cur.take() {
+                if let Some(mut t) = fold.cur.take() {
+                    end_orphan(&mut t, e.at);
                     fold.turns.push(Value::Object(t));
                 }
                 let mut t = serde_json::Map::new();
@@ -158,6 +159,19 @@ impl HistoryFold {
         let n = all.len();
         all.into_iter().skip(n.saturating_sub(limit)).collect()
     }
+}
+
+/// A turn a newer prompt opened over with no end in the log (an older daemon's replaced turn,
+/// `turn_terminal.rs`) reads as superseded at that prompt, never as running forever.
+fn end_orphan(t: &mut Map<String, Value>, at: u64) {
+    if t.get("endedAt").is_some() || t.get("status").and_then(Value::as_str) != Some("running") {
+        return;
+    }
+    t.insert("status".into(), json!(super::turn_terminal::SUPERSEDED));
+    t.insert("reason".into(), json!(super::turn_terminal::reason::NO_TERMINAL_EVENT));
+    t.insert("endedAt".into(), json!(at));
+    let started = t.get("startedAt").and_then(Value::as_u64).unwrap_or(at);
+    t.insert("wallMs".into(), json!(at.saturating_sub(started)));
 }
 
 /// The kinds [`Hub::history`] reads: the summary's and the timing's.

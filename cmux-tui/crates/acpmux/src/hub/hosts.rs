@@ -386,16 +386,31 @@ impl Hub {
             }
             return Some(child);
         }
-        let dir = agent_host::hosts_dir();
-        let (good, _) = agent_host::load_records(&dir).ok()?;
+        self.readopt_record(session, &agent_host::hosts_dir(), &off).await
+    }
+
+    /// [`Hub::readopt`] of a chat with no agent in this process: its host's record in `dir`,
+    /// adopted for the first time.
+    pub(super) async fn readopt_record(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        dir: &Path,
+        off: &OffLatch,
+    ) -> Option<Arc<ChildAgent>> {
+        let (good, _) = agent_host::load_records(dir).ok()?;
         let (_, record) = good.into_iter().find(|(_, r)| r.session_id == session.id)?;
+        // A prompt can reach a host before the start's pass: one left in an ended login is ended
+        // here too (`login_hosts.rs`), and the caller starts a fresh agent once it is gone.
+        if self.end_host_of_other_login(session, dir, &record).await.is_some() {
+            return None;
+        }
         // A host that runs and was adopted before is slow on a loaded Mac, not wedged: a missed
         // 5 s hello here ended a live agent and started a second one (cmuxterm-hq#5545). The
         // cost: a truly wedged host holds this chat's spawn lock (its prompt, a mode change) and
         // an MDM off's family gate for up to 30 s before it is ended.
         let adopted = agent_host::link::with_hello_budget(
             agent_host::link::ADOPT_HELLO_BUDGET,
-            self.adopt_one(session, record, &off),
+            self.adopt_one(session, record, off),
         )
         .await;
         if let Err(e) = adopted {
@@ -638,6 +653,14 @@ impl Hub {
         // daemon handed it: held until it is proven gone (`hold_unresolved`).
         if self.ends_before_adoption(&session, off.off()).await {
             if !Self::host_record_gone(&session.id) {
+                self.hold_unresolved(Some(&session.id)).await;
+            }
+            return false;
+        }
+        // A host left in an ended login cannot read the keychain: ended, not adopted
+        // (`login_hosts.rs`). One that did not end is held as the cleared grant's is above.
+        if let Some(ended) = self.end_host_of_other_login(&session, dir, &record).await {
+            if !ended {
                 self.hold_unresolved(Some(&session.id)).await;
             }
             return false;
@@ -1288,6 +1311,32 @@ impl Hub {
                 self.finish_agent_request(session, &id, Some(incarnation));
                 continue;
             }
+            if m == super::elicitation::METHOD {
+                if work.withdrawn.contains(&id.to_string()) {
+                    let _ = child.respond(id.clone(), Ok(json!({"action": "cancel"}))).await;
+                    self.finish_agent_request(session, &id, Some(incarnation));
+                    continue;
+                }
+                if let Some((permission_id, request, decided)) =
+                    work.permissions.get(&id.to_string()).cloned()
+                {
+                    let log_cancel = work.cancelled_permissions.contains(&id.to_string());
+                    self.recover_elicitation(
+                        session,
+                        child,
+                        id,
+                        params.unwrap_or(Value::Null),
+                        permission_id,
+                        request,
+                        decided,
+                        incarnation,
+                        floored,
+                        log_cancel,
+                    )
+                    .await;
+                    continue;
+                }
+            }
             if m == method::SESSION_REQUEST_PERMISSION
                 && let Some((permission_id, request, decided)) =
                     work.permissions.get(&id.to_string()).cloned()
@@ -1480,7 +1529,7 @@ async fn turn_answer(
     }
 }
 
-fn permission_answer(mut outcome: Value) -> Value {
+pub(super) fn permission_answer(mut outcome: Value) -> Value {
     // Who answered is audit only (`ANSWERED_BY_SLOT`), never sent to the agent.
     if let Some(o) = outcome.as_object_mut() {
         o.remove(ANSWERED_BY_SLOT);
@@ -1505,6 +1554,13 @@ fn response_result(msg: &Value) -> Result<Value, RpcError> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test seam: every end by nonce on this thread fails, as `ACPMUX_TEST_HOST_END_FAILS` makes
+    /// a daemon's fail.
+    pub(super) static HOST_END_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// `agent_host::terminate_unadoptable` off the async runtime.
 pub(super) async fn end_host_blocking(
     dir: std::path::PathBuf,
@@ -1515,6 +1571,12 @@ pub(super) async fn end_host_blocking(
     // Debug builds only: `ACPMUX_TEST_HOST_END_FAILS` makes every end by nonce fail (`=once`: only
     // the first), as one does on a host that outlives its proof, so the daemon's integration
     // tests can drive that path. Release builds have no seam.
+    // Its in-process twin for lib tests (`HOST_END_FAILS`): the variable is process-wide, so a
+    // lib test that set it would fail other tests' ends.
+    #[cfg(test)]
+    if HOST_END_FAILS.get() {
+        return false;
+    }
     #[cfg(debug_assertions)]
     if let Ok(how) = std::env::var("ACPMUX_TEST_HOST_END_FAILS") {
         static FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

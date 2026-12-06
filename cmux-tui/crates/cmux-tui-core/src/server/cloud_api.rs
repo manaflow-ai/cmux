@@ -256,7 +256,7 @@ mod calls {
         };
         let worker_mux = Arc::clone(mux);
         let worker_writer = writer.clone();
-        let worker_id = id.clone();
+        let worker_id = id;
         rt.spawn(async move {
             let result = answer(&worker_mux, operation, &call, key).await;
             let learned = app && call.call == "owner.op" && {

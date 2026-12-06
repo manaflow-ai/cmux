@@ -331,6 +331,7 @@ fn fresh(
         no_saved_window_open,
         classic_home,
         home_ensured,
+        home_listed: false,
         home_not_ensured_yet: false,
     }
 }
@@ -375,6 +376,7 @@ fn home_not_ensured_yet_waits_for_home() {
             no_saved_window_open,
             classic_home,
             home_ensured: false,
+            home_listed: false,
             home_not_ensured_yet: true,
         };
         assert_eq!(fresh_landing(&facts), FreshLanding::WaitForHome, "{facts:?}");
@@ -398,6 +400,32 @@ fn a_relaunch_before_home_is_ensured_waits_then_reopens_the_saved_front() {
     );
 }
 
+/// Dev build itp-setting-58: the person used only Home (browser tabs and a page in a split beside the Chief), quit
+/// and relaunched, and the launch made and focused a New Tab workspace, "workspace-1". This launch's `ensure_home`
+/// named no Home (it failed, or the daemon could not ensure Home for a moment), so a tree of Home alone read as
+/// empty with no Home to land on. The restored tree still lists Home: the launch lands there and makes nothing.
+/// Classic Home still has no Home workspace, a tree with workspaces of the person's own still reopens the saved
+/// windows, and while Home is not ensured yet the launch still waits (a fresh install's tree can list Home before
+/// its kind).
+#[test]
+fn a_home_only_relaunch_whose_ensure_home_named_none_lands_on_the_listed_home() {
+    let listed = FreshFacts { empty_tree: true, home_listed: true, ..FreshFacts::default() };
+    assert_eq!(fresh_landing(&listed), FreshLanding::Home);
+    let none_open = FreshFacts { no_saved_window_open: true, ..listed.clone() };
+    assert_eq!(fresh_landing(&none_open), FreshLanding::Home);
+    let ensured_too = FreshFacts { home_ensured: true, ..listed.clone() };
+    assert_eq!(fresh_landing(&ensured_too), FreshLanding::Home);
+    let classic = FreshFacts { classic_home: true, ..listed.clone() };
+    assert_eq!(fresh_landing(&classic), FreshLanding::NewTab);
+    let own = FreshFacts { empty_tree: false, ..listed.clone() };
+    assert_eq!(fresh_landing(&own), FreshLanding::Saved);
+    let waiting = FreshFacts { home_not_ensured_yet: true, ..listed.clone() };
+    assert_eq!(fresh_landing(&waiting), FreshLanding::WaitForHome);
+    // Neither ensured nor listed: no Home to land on, a New Tab workspace as before.
+    let no_home = FreshFacts { home_listed: false, ..listed };
+    assert_eq!(fresh_landing(&no_home), FreshLanding::NewTab);
+}
+
 /// The app's JSON, both ways.
 #[test]
 fn fresh_landing_reads_and_answers_camel_case_json() {
@@ -408,6 +436,12 @@ fn fresh_landing_reads_and_answers_camel_case_json() {
     .unwrap();
     assert_eq!(
         serde_json::to_value(fresh_landing(&facts)).unwrap(),
+        serde_json::json!({"kind": "home"})
+    );
+    let listed: FreshFacts =
+        serde_json::from_value(serde_json::json!({"emptyTree": true, "homeListed": true})).unwrap();
+    assert_eq!(
+        serde_json::to_value(fresh_landing(&listed)).unwrap(),
         serde_json::json!({"kind": "home"})
     );
     let waiting: FreshFacts =

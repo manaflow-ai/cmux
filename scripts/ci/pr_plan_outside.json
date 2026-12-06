@@ -10,8 +10,6 @@
   "ci-pr-superseded-cancel.yml",
   "ci.yml",
   "cloud-chief-machine.yml",
-  "cloud-chief-start.yml",
-  "cloud-chief-turn-proof.yml",
   "cloud-fork-placement.yml",
   "cloud-journey-pr.yml",
   "cloud-resume-matrix.yml",

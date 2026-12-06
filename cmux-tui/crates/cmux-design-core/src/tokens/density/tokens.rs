@@ -205,8 +205,12 @@ pub enum DensityPreset {
 
 /// `DensityPreset.spaciousGapNudge`.
 pub const SPACIOUS_GAP_NUDGE: f64 = 0.5;
+/// `DensityPreset.compactTabToOmnibarExtra`.
+pub const COMPACT_TAB_TO_OMNIBAR_EXTRA: f64 = 1.0;
 /// `DensityPreset.chromeOmnibarHeight`.
 pub const CHROME_OMNIBAR_HEIGHT: f64 = 34.0;
+/// `DensityPreset.chromeToolbarGap`.
+pub const CHROME_TOOLBAR_GAP: f64 = 6.0;
 /// `DensityPreset.defaultStripPadding`.
 pub const DEFAULT_STRIP_PADDING: f64 = 5.0;
 /// `DensityPreset.defaultOmnibarCapHeight`.
@@ -338,6 +342,10 @@ impl DensityPreset {
             let padding = half(DEFAULT_STRIP_PADDING * t) + nudge;
             sizes.insert("browserRowGap".into(), padding);
             sizes.insert("tabStripHeight".into(), row + 2.0 * padding);
+            sizes.insert("omnibarRowGap".into(), half(CHROME_TOOLBAR_GAP * t) + nudge);
+        }
+        if self == DensityPreset::Compact {
+            sizes.insert("tabToOmnibarGap".into(), half(3.0 * t) + COMPACT_TAB_TO_OMNIBAR_EXTRA);
         }
         if self == DensityPreset::Cozy {
             for (key, value) in &DensityPreset::Compact.tokens().tokens {

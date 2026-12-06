@@ -1078,6 +1078,17 @@ fn terminal_output_read_parses_cursor_and_bounded_window() {
     assert_eq!(resumed.params["after"], "4096");
     assert_eq!(resumed.params["max_bytes"], 65536);
 
+    // `--after end`: only output printed from now on (FEEDBACK 9b).
+    let from_end = protocol(&["terminal", TERMINAL, "output", "read", "--after", "end"]);
+    assert_eq!(from_end.params["after"], "end");
+    assert!(
+        parse(
+            &strings(&["terminal", TERMINAL, "output", "read", "--after", "tail"]),
+            super::super::Surface::CmuxTui
+        )
+        .is_err()
+    );
+
     assert!(
         parse(
             &strings(&["terminal", TERMINAL, "output", "read", "--after", "-1"]),

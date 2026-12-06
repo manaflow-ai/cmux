@@ -19,7 +19,7 @@ only_test="${2:-}"
 filter="${3:-cmux_next_}"
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo/cmux-tui"
-read -r -a args <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh "$member")"
+read -r -a args < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh "$member")")
 if [[ -n "$only_test" ]]; then
   # The gate's own target only, so the gate's saved target covers it and a red here is a red there.
   [[ " ${args[*]} " == *" --test $only_test "* ]] || { echo "::error::$member's gate targets (${args[*]}) have no --test $only_test"; exit 2; }
@@ -29,7 +29,7 @@ if [[ -n "$only_test" ]]; then
   # span-locations among them, which re-hashes every syn-built crate) and the gate's saved target misses: 154
   # third-party and 98 workspace crates compiled, 32 to 37 minutes a landing head (job 140967378678). `--test NAME`
   # builds only the named packages' NAME targets, so the test binaries are the gate's own.
-  read -r -a gate <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh)"
+  read -r -a gate < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
   args=()
   for ((i = 0; i < ${#gate[@]}; i++)); do
     if [[ "${gate[$i]}" == -p ]]; then args+=(-p "${gate[$((i + 1))]}"); fi
@@ -56,7 +56,7 @@ for ((i = 0; i < ${#targets[@]}; i++)); do
 done
 owner_args=()
 for name in "${!owners[@]}"; do owner_args+=("$name=${owners[$name]}/Cargo.toml"); done
-read -r -a gate <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh)"
+read -r -a gate < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
 selected=()
 for ((i = 0; i < ${#gate[@]}; i++)); do
   case "${gate[i]}" in

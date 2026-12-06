@@ -13,9 +13,12 @@ public enum TurnRow: Identifiable, Hashable, Sendable {
     case question(String)
     case subagents(id: String, ids: [String])
     case steer(SteeredMessage)
+    /// A note acpmux wrote where it happened (``AgentNotice``): one quiet line.
+    case notice(AgentNotice)
 
     public var id: String {
         switch self {
+        case .notice(let notice): "n-\(notice.id)"
         case .steer(let message): "st-\(message.promptID)"
         case .subagents(let id, _): "s-\(id)"
         case .message(let id, _): "m-\(id)"
@@ -39,6 +42,12 @@ extension AgentTurn {
 
 /// The row rules (`AgentTurn.rows`) over `items[from...]`, with the item each row starts at, so
 /// a list that changes at its tail builds rows from there only (`SubagentRowsMemo`).
+///
+/// The rows are the Mac pane's at Normal detail (webviews `toolGroups.ts`, `runStretches`, Aziz
+/// 2026-12-03: "full parity with mac"): thoughts draw nothing and split no run; consecutive calls
+/// are one run, drawn as one line (a lone call, one group "Ran 3 commands", or a stretch of several
+/// groups "Read 2 files and ran a command", `MacToolRun.label`). An approved ask draws nothing; a
+/// refused or cancelled one draws its record. A reply with no text splits nothing.
 enum TurnRowBuilder {
     /// The tool calls a permission request covers (their pending row hides under its card).
     static func permissionTools(_ items: [TurnItem]) -> Set<String> {
@@ -61,6 +70,10 @@ enum TurnRowBuilder {
         func flush() {
             switch pending.count {
             case 0: break
+            // A lone edit keeps its diff snippet (the Mac draws an "Edited <file>" line that opens to it).
+            // A failed call keeps the diffs it proposed, but nothing was edited: it stays a tool row,
+            // "Couldn't edit dial.rs" with its red mark, as the Mac marks it failed (EditedFilesCard.tsx).
+            case 1 where !pending[0].diffs.isEmpty && !pending[0].isFailed: add(.edit(pending[0]), pendingStart)
             case 1: add(.tool(pending[0]), pendingStart)
             default: add(.toolGroup(id: pending[0].id, calls: pending), pendingStart)
             }
@@ -71,33 +84,27 @@ enum TurnRowBuilder {
             case .tool(let call):
                 if hidden.contains(call.id) {
                     continue
-                } else if !call.diffs.isEmpty {
-                    flush()
-                    add(.edit(call), index)
                 } else if permissionTools.contains(call.id), call.status == .pending {
                     continue
                 } else if WhoElseCall(call) != nil {
                     // "Who else is working on these files" stands alone: its row draws as the card.
                     flush()
                     add(.tool(call), index)
-                } else if call.hasImages {
-                    // A call that holds pictures (a screenshot, an image the agent sent) stands
-                    // alone, its pictures drawn under its line (`ToolRowView`), never folded
-                    // into a group's summary.
-                    flush()
-                    add(.tool(call), index)
                 } else {
                     if pending.isEmpty { pendingStart = index }
                     pending.append(call)
                 }
-            case .thought(let id, let text):
-                // Thoughts sit inside the work run without breaking a group.
-                flush()
-                add(.thought(id: id, text: text), index)
+            case .thought:
+                // Normal detail draws no thoughts, and a thought splits no run (it sits in the run's step).
+                continue
             case .message(let id, let markdown):
+                // A reply with no text draws nothing, so it splits nothing (turns.ts `drawsNothing`).
+                if markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
                 flush()
                 add(.message(id: id, markdown: markdown), index)
             case .permission(let record):
+                // An approved ask is the call's own business: the call draws, the ask does not.
+                if case .chose(let option)? = record.resolution, option.isAllow { continue }
                 flush()
                 add(.permission(record), index)
             case .question(let question):
@@ -109,6 +116,10 @@ enum TurnRowBuilder {
             case .steer(let message):
                 flush()
                 add(.steer(message), index)
+            case .notice(let notice):
+                // A note between calls ends their run, as it ends the Mac's (`endAssistantSegment`).
+                flush()
+                add(.notice(notice), index)
             }
         }
         flush()
@@ -116,73 +127,31 @@ enum TurnRowBuilder {
     }
 }
 
-extension TurnRow {
-    /// Port of the Mac transcript's `lateSteersLast` (turns.ts), for an ended turn: a person's steer
-    /// with no tool call started after it draws under the turn's work and over its final reply (Leo,
-    /// 2026-11-25: "worked for above my message and then yours and then boom that's it"). The agent's
-    /// message rows just above the first such steer move with the reply. `rows` itself when none move.
-    static func lateSteersLast(_ rows: [TurnRow]) -> [TurnRow] {
-        func calls(_ row: TurnRow) -> [ACPToolCall] {
-            switch row {
-            case .tool(let call), .edit(let call): [call]
-            case .toolGroup(_, let calls): calls
-            default: []
-            }
-        }
-        func isLateSteer(_ row: TurnRow) -> Bool {
-            if case .steer(let message) = row { return message.incoming == nil }
-            return false
-        }
-        func isMessage(_ row: TurnRow) -> Bool {
-            if case .message = row { return true }
-            return false
-        }
-        var late = -1
-        scan: for at in stride(from: rows.count - 1, through: 0, by: -1) {
-            if isLateSteer(rows[at]), case .steer(let steer) = rows[at] {
-                // A call below it that started after the send (or has no start time) was the agent's work on it.
-                for below in rows[(at + 1)...] {
-                    for call in calls(below) where call.startedAt.map({ $0 >= steer.at }) ?? true { break scan }
-                }
-                late = at
-            }
-        }
-        guard late >= 0 else { return rows }
-        var from = late
-        while from > 0, isMessage(rows[from - 1]) { from -= 1 }
-        let region = Array(rows[from...])
-        guard let reply = rows.lastIndex(where: isMessage), reply >= from else { return rows }
-        let steers = region.filter(isLateSteer)
-        let said = region.filter(isMessage)
-        let work = region.filter { !isLateSteer($0) && !isMessage($0) }
-        let reordered = work + steers + said
-        guard reordered != region else { return rows }
-        return Array(rows[..<from]) + reordered
-    }
-}
-
 /// Wording for tool rows and groups (acpmux en strings).
 public struct ToolWording: Sendable {
     public init() {}
 
+    /// The row's verb and its object. A call that failed never reads as done ("Couldn't edit",
+    /// not "Edited", over the failure's red sign: I35 audit); a failed command keeps "Failed".
     public func verb(_ call: ACPToolCall) -> (verb: String, object: String?) {
         let running = call.isRunning
+        func done(_ verb: String, failed: String) -> String { call.isFailed ? failed : verb }
         switch call.kind {
         case .read:
-            return (running ? "Reading" : "Read", call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Read "))
+            return (running ? "Reading" : done("Read", failed: "Couldn't read"), call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Read "))
         case .edit, .fileChange:
-            return (running ? "Editing" : "Edited", call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Edit "))
+            return (running ? "Editing" : done("Edited", failed: "Couldn't edit"), call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Edit "))
         case .delete:
-            return (running ? "Deleting" : "Deleted", call.locations.first.map { ($0.path as NSString).lastPathComponent })
+            return (running ? "Deleting" : done("Deleted", failed: "Couldn't delete"), call.locations.first.map { ($0.path as NSString).lastPathComponent })
         case .move:
-            return (running ? "Moving" : "Moved", call.locations.first.map { ($0.path as NSString).lastPathComponent })
+            return (running ? "Moving" : done("Moved", failed: "Couldn't move"), call.locations.first.map { ($0.path as NSString).lastPathComponent })
         case .search:
-            return (running ? "Searching for" : "Searched for", call.rawInput?["pattern"]?.stringValue ?? strip(call.title, "Search "))
+            return (running ? "Searching for" : done("Searched for", failed: "Couldn't search for"), call.rawInput?["pattern"]?.stringValue ?? strip(call.title, "Search "))
         case .execute:
             let verb = call.status == .pending ? "Run" : (running ? "Running" : (call.isFailed ? "Failed" : "Ran"))
             return (verb, call.command ?? call.title)
         case .fetch:
-            return (running ? "Fetching" : "Fetched", call.title)
+            return (running ? "Fetching" : done("Fetched", failed: "Couldn't fetch"), call.title)
         case .think:
             return ("Thought", nil)
         case .switchMode:
@@ -208,7 +177,7 @@ public struct ToolWording: Sendable {
         case .fetch: return "globe"
         case .think: return "brain"
         case .switchMode: return "arrow.triangle.swap"
-        case .other: return call.hasImages ? "photo" : "puzzlepiece.extension"
+        case .other: return "puzzlepiece.extension"
         }
     }
 
@@ -224,7 +193,8 @@ public struct ToolWording: Sendable {
             case .read:
                 if let path = call.locations.first?.path, !readPaths.insert(path).inserted { continue }
                 add("read")
-            case .edit, .fileChange, .delete, .move: add("edit")
+            // A failed edit edited nothing: it counts as a tool used, not "edited a file".
+            case .edit, .fileChange, .delete, .move: add(call.isFailed ? "tool" : "edit")
             case .search: add("search")
             case .execute: add("run")
             case .fetch: add("web")
@@ -277,8 +247,8 @@ extension Array where Element == TurnRow {
             return !calls.contains(where: \.isRunning)
         case .permission(let record):
             return record.resolution != nil
-        // A message just steered in: the agent is still working on it.
-        case .subagents, .steer:
+        // A message just steered in: the agent is still working on it. After a note it goes on too.
+        case .subagents, .steer, .notice:
             return true
         }
     }

@@ -6,6 +6,7 @@
 //
 // `createMockClient` connects a page client to it over the protocol's in-memory transport
 // pair, so the page's calls cross the real envelope (call/ok/err/sub/ev).
+import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { runMockAgentKeys } from "./mockAgentKeys";
 import { mockAutocloudState, runMockAutocloud } from "./mockAutocloud";
 import { mockHubState, runMockHub } from "./mockHub";
@@ -17,6 +18,7 @@ import { mockBilling } from "./mockBilling";
 import { createMockPair } from "../../protocol/adapters/mock";
 import { updatable } from "./harnesses";
 import { MockTeams } from "./mockTeams";
+import { MockCloudEnvironments } from "./mockCloudEnvironments";
 import { ACCOUNT_ACTIONS } from "../shared/signIn/accountSignIn";
 import { MockAccountSignIn } from "../shared/signIn/mockSignIn";
 import { mockContextMenus, setMockMenuLayout } from "./mockMenus";
@@ -38,8 +40,6 @@ import {
   type AccountsState,
   type DevicesJoinState,
   type DevicesRelay,
-  type CloudEnvironmentsRun,
-  type CloudEnvironmentsState,
   type SharesState,
   type TailnetState,
   type DevicesRun,
@@ -105,6 +105,12 @@ import {
   type DeveloperTokensRun,
   type DeveloperTokensState,
   type ModelsAccessResult,
+  type VaultRun,
+  type VaultRunReply,
+  type VaultState,
+  type CloudEnvironmentCall,
+  type CloudEnvironmentsRun,
+  type CloudEnvironmentsState,
 } from "./ops";
 import { mockLooks, previewLook, runLooks } from "./mockLooks";
 import { rowsByKey, schema, hostRowsByKey } from "./schema";
@@ -912,6 +918,10 @@ export class MockSettingsProvider {
         this.revokeShare(String((params as { share_id?: unknown }).share_id ?? "")),
       "cmux.settings.environments.state": () => this.environments,
       "cmux.settings.environments.run": (params) => this.runEnvironments(params as unknown as CloudEnvironmentsRun),
+      "cmux.settings.vault.state": () => this.vault,
+      "cmux.settings.vault.run": (params) => this.runVault(params as unknown as VaultRun),
+      "cmux.settings.cloud_environment": (params) =>
+        this.cloudEnvironments.run(params as unknown as CloudEnvironmentCall),
       // Settings > Extensions: the daemon's apps.settings.list / apps.settings.set.
       "cmux.settings.extensions.list": () => {
         if (this.extensionsUnsupported)
@@ -946,6 +956,26 @@ export class MockSettingsProvider {
       "cmux.settings.billing.summary": () => {
         if (!this.billing) throw new ProtocolError("cmux.settings.unavailable", "this host has no Billing part");
         return this.billing;
+      },
+      "cmux.settings.cloud.inference.get": () => {
+        if (!this.inference)
+          throw new ProtocolError("cmux.settings.unavailable", "this host has no Included models part");
+        return this.inference;
+      },
+      "cmux.settings.cloud.inference.set": (params) => {
+        const r = this.inference?.retention;
+        if (!this.inference || !r)
+          throw new ProtocolError("cmux.settings.unavailable", "this host has no Included models part");
+        if (this.inferenceRefuses) throw new ProtocolError("cmux.settings.failed", "the backend refused");
+        const { change } = params as { change: string };
+        const next = { ...r };
+        if (change === "agree") next.consented_at = 1;
+        if (change === "revoke") next.consented_at = null;
+        if (change === "team:on") next.team_enabled = true;
+        if (change === "team:off") next.team_enabled = false;
+        next.active = next.consented_at !== null && (!next.team_required || next.team_enabled);
+        this.inference = { ...this.inference, tier: next.active ? "retained" : "zdr", retention: next };
+        return this.inference;
       },
       "cmux.settings.cloud.allotment.get": () => {
         if (!this.allotment) throw new ProtocolError("cmux.settings.unavailable", "this host has no Compute part");
@@ -1332,6 +1362,8 @@ export class MockSettingsProvider {
       "cmux.settings.models.state",
       "cmux.settings.models.run",
       "cmux.settings.billing.summary",
+      "cmux.settings.cloud.inference.get",
+      "cmux.settings.cloud.inference.set",
       "cmux.settings.cloud.allotment.get",
       "cmux.settings.cloud.allotment.set",
       "cmux.settings.cloud.plan.get",
@@ -1339,6 +1371,9 @@ export class MockSettingsProvider {
       "cmux.settings.devices.run",
       "cmux.settings.environments.state",
       "cmux.settings.environments.run",
+      "cmux.settings.vault.state",
+      "cmux.settings.vault.run",
+      "cmux.settings.cloud_environment",
       "cmux.settings.customize.run",
       "cmux.settings.shares.list",
       "cmux.settings.customize.library",
@@ -1449,6 +1484,9 @@ export class MockSettingsProvider {
   /** Settings > Accounts > Billing as `cmux billing usage --json` answers it (mockBilling.ts); null is a
    * host without the part (the switch off, signed out, or a failed read). */
   billing: BillingSummary | null = structuredClone(mockBilling.midUsage);
+  /** Settings > Models > Included models; null: this host has no such part (the section is hidden). */
+  inference: InferenceTiers | null = null;
+  inferenceRefuses = false;
 
   /** Settings > Team > Compute as the backend serves it (mockAllotments.ts); null is a host without it. */
   allotment: AllotmentView | null = structuredClone(mockAllotments.proposalUp);
@@ -1797,6 +1835,73 @@ export class MockSettingsProvider {
     return { state: "starting" };
   }
 
+  /** Settings > Cloud > Environment as the daemon's `vault-env` answers it (values never come back). */
+  vault: VaultState = {
+    available: true,
+    unsupported: false,
+    entries: [
+      { name: "NODE_ENV", revision: 2, updatedAt: Date.UTC(2026, 10, 20, 9, 30), delivery: "env", allowedHosts: [] },
+      {
+        name: "GITHUB_TOKEN",
+        revision: 4,
+        updatedAt: Date.UTC(2026, 10, 26, 16, 5),
+        delivery: "proxy",
+        allowedHosts: ["api.github.com", "*.githubusercontent.com"],
+      },
+      {
+        name: "STRIPE_SECRET_KEY",
+        revision: 1,
+        updatedAt: Date.UTC(2026, 10, 27, 11, 0),
+        delivery: "proxy",
+        allowedHosts: [],
+      },
+    ],
+    grants: [
+      {
+        kind: "joined",
+        id: "mac-studio",
+        expiresAt: Date.UTC(2026, 11, 3, 12, 0),
+        grantedAt: Date.UTC(2026, 10, 26, 12, 0),
+      },
+      {
+        kind: "cloud",
+        id: "vm_7f3a",
+        entries: ["GITHUB_TOKEN"],
+        expiresAt: 0,
+        grantedAt: Date.UTC(2026, 10, 25, 8, 0),
+      },
+    ],
+  };
+  /** Every vault write the page sent, in order (tests). Values are kept here only because this is a mock. */
+  vaultRuns: VaultRun[] = [];
+
+  private runVault(run: VaultRun): VaultRunReply {
+    this.vaultRuns.push(run);
+    const { name } = run.params;
+    const entries = this.vault.entries;
+    const at = entries.findIndex((entry) => entry.name === name);
+    const keyShaped = /(^|_)(API_KEY|APIKEY|TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD)$/i.test(
+      name,
+    );
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) throw new ProtocolError("vault.invalid_name", "invalid name");
+    if (run.action === "rm") {
+      this.vault = { ...this.vault, entries: entries.filter((entry) => entry.name !== name) };
+      return { result: { name, revision: (entries[at]?.revision ?? 0) + 1 } };
+    }
+    const delivery = run.params.delivery ?? entries[at]?.delivery ?? "proxy";
+    if (delivery === "env" && keyShaped)
+      throw new ProtocolError("vault.key_shaped_variable", "a key-shaped name must be a secret");
+    const allowedHosts = run.params.allowedHosts ?? entries[at]?.allowedHosts ?? [];
+    const revision = (entries[at]?.revision ?? 0) + 1;
+    const entry = { name, revision, updatedAt: Date.now(), delivery, allowedHosts };
+    this.vault = {
+      ...this.vault,
+      entries: at < 0 ? [...entries, entry] : entries.map((old, i) => (i === at ? entry : old)),
+    };
+    const warning = delivery === "proxy" && allowedHosts.length === 0 ? "no allowed hosts" : undefined;
+    return { result: { name, revision, ...(warning ? { warning } : {}) } };
+  }
+
   /** Settings > Accounts > Cloud Environments as the app's model serves it. */
   environments: CloudEnvironmentsState = {
     available: true,
@@ -1895,6 +2000,9 @@ export class MockSettingsProvider {
         return {};
     }
   }
+
+  /** Settings > Cloud > Cloud Environments: the account's environments as the platform answers them. */
+  cloudEnvironments = new MockCloudEnvironments();
 
   /** What the app's devices model does to the state (enough for the page and the gallery). A
    * relay's secret is never part of the state: only `hasSecret` says this Mac holds one. */
@@ -2919,7 +3027,13 @@ export class MockSettingsProvider {
   }
 
   private list(section: string | undefined): ListRow[] {
-    return schema.rows.filter((row) => !section || row.section === section).map((row) => this.row(row.key));
+    // The app's host lists every setting it knows, page-hidden ones too (SettingsController+PageRows.swift), so a
+    // page-hidden key the file sets reaches the page.
+    const hidden = [...this.values.keys()].filter((key) => hostRowsByKey.has(key) && !rowsByKey.has(key));
+    return [
+      ...schema.rows.filter((row) => !section || row.section === section).map((row) => this.row(row.key)),
+      ...hidden.filter((key) => !section || hostRowsByKey.get(key)!.section === section).map((key) => this.row(key)),
+    ];
   }
 
   private snapshot(): SnapshotResult {
@@ -2942,7 +3056,7 @@ export class MockSettingsProvider {
   }
 
   private row(key: string): ListRow {
-    const row = rowsByKey.get(key)!;
+    const row = hostRowsByKey.get(key)!;
     const managed = this.managed.get(key);
     return {
       key,

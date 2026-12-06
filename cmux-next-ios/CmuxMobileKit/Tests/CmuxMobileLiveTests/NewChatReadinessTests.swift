@@ -55,7 +55,8 @@ import Testing
         #expect(before.isEmpty)
         #expect(creator.targetMac == nil)
 
-        await sync.bind(try await Self.daemonLink().openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
+        let link = Self.daemonLink()
+        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "m", owner: link)
         #expect(notified.withLock { $0 }, "binding the daemon channel must notify Observation so New Workspace enables")
         #expect(creator.availableMacs.map(\.id) == ["m"])
         #expect(creator.targetMac?.id == "m")
@@ -86,7 +87,8 @@ import Testing
 
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         sync.onTree = { store.replaceWorkspaces(macID: "m", with: $0.workspaces) }
-        await sync.bind(try await Self.daemonLink().openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
+        let link = Self.daemonLink()
+        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "m", owner: link)
 
         let hub = AcpmuxHub()
         #expect(!hub.isReady)

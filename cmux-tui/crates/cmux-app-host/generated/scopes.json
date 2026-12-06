@@ -713,6 +713,14 @@
       "scope": "domain:read",
       "class": "read"
     },
+    "effect.shake": {
+      "scope": "effect:write",
+      "class": "mutation"
+    },
+    "effect.sparks": {
+      "scope": "effect:write",
+      "class": "mutation"
+    },
     "feed.adopt": {
       "scope": "feed:write",
       "class": "mutation"
