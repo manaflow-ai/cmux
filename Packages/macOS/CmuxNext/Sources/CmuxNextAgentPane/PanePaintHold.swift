@@ -13,6 +13,8 @@ public protocol PaneFirstPaintGated: AnyObject {
     var neverPainted: Bool { get }
     /// Runs `body` once the content has painted (now if it has).
     func whenFirstPainted(_ body: @escaping () -> Void)
+    /// Optional tighter hold deadline for this content (nil uses ``PanePaintHold/limit``).
+    var paintHoldLimit: Duration? { get }
     /// A hold's short limit passed before it painted: it shows the picture it keeps of itself (a chat's or New Tab page's
     /// last frame) under it until it paints, and says true. False: it has none (a brand-new chat), and the hold keeps
     /// what it showed for it, as long as before (``PanePaintHold/limit``), rather than show a clear or empty frame.
@@ -21,6 +23,7 @@ public protocol PaneFirstPaintGated: AnyObject {
 
 extension PaneFirstPaintGated {
     public var neverPainted: Bool { awaitsFirstPaint }
+    public var paintHoldLimit: Duration? { nil }
     public func standInUntilPainted() -> Bool { false }
 }
 
@@ -154,9 +157,11 @@ public final class PanePaintHold {
         // A later hold replaces this deadline; the token keeps it to its own hold. A hand-off to the next swap starts the
         // next one's own limit: a run of swaps faster than the limit keeps one view on screen and never shows the views it
         // passes over (ending holds mid-burst showed each one and started a new hold on it, cmux#44329).
-        let first = firstLimit(in: host)
+        let cap = gated.paintHoldLimit ?? Self.limit
+        let first = min(cap, firstLimit(in: host))
+        let rest = cap > first ? cap - first : .zero
         deadline.schedule(after: first) { @MainActor [weak self] in
-            self?.firstLimitPassed(token, rest: Self.limit - first)
+            self?.firstLimitPassed(token, rest: rest)
         }
     }
 
@@ -231,6 +236,14 @@ public final class PanePaintHold {
         guard holding, (incoming as? AgentPaneView)?.model.opensOnSubagent == true else { return false }
         end()
         return true
+    }
+
+    /// Cancels an active hold on teardown without invoking callbacks, freeing timers and view refs.
+    public func cancel() {
+        token &+= 1; holding = false; deadline.cancel()
+        release = nil; ended = nil; afterEnd = []
+        releasePlace(); showUnseen()
+        incoming?.alphaValue = 1; outgoing = nil; incoming = nil
     }
 
     /// Ends the hold (only hold `token`, when given): the outgoing view goes
@@ -313,13 +326,13 @@ public struct DrawnPages {
 
     public init(in root: NSView) {
         var found: [any WorkspacePageRedrawing] = []
+        let clips = !root.bounds.isEmpty
         func visit(_ view: NSView) {
             for child in view.subviews where !child.isHidden {
-                guard let page = child as? any WorkspacePageRedrawing else {
-                    visit(child)
-                    continue
-                }
-                if page.hasDrawnFrame, child.convert(child.bounds, to: root).intersects(root.bounds) { found.append(page) }
+                if let pending = (child as? any RevealPendingHosting)?.pendingRevealView,
+                   let page = pending as? any WorkspacePageRedrawing, page.hasDrawnFrame || page.needsRevealRedraw { found.append(page) }
+                guard let page = child as? any WorkspacePageRedrawing else { visit(child); continue }
+                if page.hasDrawnFrame || page.needsRevealRedraw, !clips || child.convert(child.bounds, to: root).intersects(root.bounds) { found.append(page) }
             }
         }
         visit(root)
