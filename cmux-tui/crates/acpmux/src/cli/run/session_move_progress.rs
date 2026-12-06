@@ -36,7 +36,7 @@ pub(super) fn suffix() -> String {
 
 /// The words for `done` of `total` bytes of `what`.
 fn text(what: &str, done: u64, total: u64) -> String {
-    let percent = if total == 0 { 100 } else { done * 100 / total };
+    let percent = (done * 100).checked_div(total).unwrap_or(100);
     format!(", sending {what} {} of {} ({percent}%)", tenths(done), megabytes(total))
 }
 
