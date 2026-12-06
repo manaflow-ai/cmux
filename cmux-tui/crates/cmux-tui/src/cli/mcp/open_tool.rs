@@ -643,11 +643,11 @@ fn annotate_stale_open_target(answer: Value, target: Option<&str>, newly_split: 
     let target_label = target.unwrap_or("current");
     let message = if newly_split {
         format!(
-            r#"the cmux app did not recognize newly created target {target_label} (its mirror of the daemon may still be syncing after a restart); retry or pass an explicit `pane` from `pane_list({{ workspace: "current" }})`"#
+            r#"the cmux app did not recognize newly created target {target_label} (its mirror of the daemon may still be syncing after a restart); pass an explicit `pane` from `pane_list({{ workspace: "current" }})`"#
         )
     } else {
         format!(
-            r#"current target (resolved to stale {target_label}) no longer exists in the cmux app — the layout or daemon session may have restarted; pass an explicit `pane` from `pane_list({{ workspace: "current" }})`, or retry"#
+            r#"current target (resolved to stale {target_label}) no longer exists in the cmux app — the layout or daemon session may have restarted; pass an explicit `pane` from `pane_list({{ workspace: "current" }})`"#
         )
     };
     error.insert("message".into(), json!(message));

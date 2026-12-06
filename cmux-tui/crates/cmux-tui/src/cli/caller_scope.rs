@@ -187,12 +187,10 @@ pub(in crate::cli) fn stale_current_error(field: &str, stale_id: &str, original:
     details.insert("stale_id".into(), json!(stale_id));
     details.insert("scope".into(), json!(field));
     let hint = match field {
-        "pane" => r#"pass an explicit `pane` from `pane_list({ workspace: "current" })`, or retry"#,
-        "screen" => {
-            r#"pass an explicit `screen` from `screen_list({ workspace: "current" })`, or retry"#
-        }
-        "tab" => r#"pass an explicit `tab` from `tab_list({ workspace: "current" })`, or retry"#,
-        _ => "pass an explicit id from the corresponding `*_list` tool, or retry",
+        "pane" => r#"pass an explicit `pane` from `pane_list({ workspace: "current" })`"#,
+        "screen" => r#"pass an explicit `screen` from `screen_list({ workspace: "current" })`"#,
+        "tab" => r#"pass an explicit `tab` from `tab_list({ workspace: "current" })`"#,
+        _ => "pass an explicit id from the corresponding `*_list` tool",
     };
     json!({
         "code": code,
