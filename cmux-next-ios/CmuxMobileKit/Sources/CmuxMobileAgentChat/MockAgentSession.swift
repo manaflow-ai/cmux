@@ -97,9 +97,9 @@ public final class MockAgentSession: AgentSessionSource {
         case .prompt(let text, let attachments, let steer, let sentID, _):
             if faultRefusesPrompt(text: text, attachments: attachments, promptID: sentID) { return }
             let promptID = UUID().uuidString
-            // `chat.reply=fail-pause`: a prompt sent while the turn runs waits in the queue (so the
-            // failure holds it), whatever the composer asked.
-            if running != nil, !steer || MockFaults.mode("chat.reply") == "fail-pause" {
+            // `chat.reply=fail-pause`: a prompt sent while the turn runs, or while the failure holds
+            // the queue, waits in it, whatever the composer asked.
+            if (running != nil && (!steer || MockFaults.mode("chat.reply") == "fail-pause")) || faultQueueHeld {
                 queued.append((promptID, text, attachments))
                 emit(.queued(text: text, promptId: promptID, position: queued.count))
             } else {

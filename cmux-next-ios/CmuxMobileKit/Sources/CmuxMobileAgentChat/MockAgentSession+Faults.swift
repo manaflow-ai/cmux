@@ -15,7 +15,7 @@ import Foundation
 ///   one more turn after the history.
 /// - `chat.link=drop`: the Mac drops 1.5 s after the history; `chat.reset=N`: N s after the
 ///   history the Mac resets the chat (its store is rebuilt; the new one has no subagents).
-/// - `chat.reply=hang|fail-rate-limit|retry-busy|retry-down|fail-pause|compact|compact-fail`:
+/// - `chat.reply=short|hang|fail-rate-limit|retry-busy|retry-down|fail-pause|compact|compact-fail`:
 ///   what a sent prompt's turn does.
 /// - `chat.send=unreachable|start-refused|start-waiting`: a sent prompt doesn't run.
 /// - `chat.output=hang`, `chat.checkpoints=hang|fail|unavailable|empty`, `chat.restore=hang|fail`,
@@ -229,6 +229,13 @@ extension MockAgentSession {
         let read = ACPToolCall(id: "\(turnID)-read", title: "Read LinkDialer.swift", kind: .read, status: .completed,
                                content: [.content(.text(MockScript.readSnippet))], locations: [.init(path: MockScript.dialerPath)])
         switch mode {
+        case "short":
+            // A turn that answers in a line and ends.
+            return { [weak self] in
+                try await self?.pause(500)
+                self?.emit(.update(.agentMessageChunk(text: "All 14 runners are online.", messageId: "\(turnID)-m")))
+                return (.completed, nil)
+            }
         case "hang":
             // The turn was sent; the agent's first token never comes.
             return { try await Self.hang() }

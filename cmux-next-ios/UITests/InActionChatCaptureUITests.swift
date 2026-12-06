@@ -385,9 +385,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
             Scene(id: "agentchat-subagent-offline", args: S.list, faults: "chat.scene=subagents-running,chat.link=drop", reach: { app in
                 C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Subagents") },
                          { // The scene's subagents are the last rows (still running: no Done/Failed in their line).
-                           let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Relay RTT probe'")).allElementsBoundByIndex
-                           guard let row = rows.filter({ C.onScreen($0) }).max(by: { $0.frame.minY < $1.frame.minY }) else { return "no running subagent" }
-                           return C.tap(row, "a running subagent") }])
+                           C.tap(C.label(app, contains: "Relay RTT probe"), "a running subagent") }])
             }, expect: "Mac offline", timeout: 30, hold: 0.6),
             Scene(id: "agentchat-subagent-states", args: S.list, faults: "chat.scene=subagents-ended",
                   reach: { app in C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Subagents") }]) },
@@ -395,10 +393,10 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
             Scene(id: "agentchat-subagents-empty", args: S.list, faults: "chat.history=none",
                   reach: { app in C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Subagents") }]) },
                   expect: "No subagents", hold: 0.6),
-            Scene(id: "agentchat-subagent-not-found", args: S.list, faults: "chat.scene=subagents-ended,chat.reset=8", reach: { app in
+            Scene(id: "agentchat-subagent-not-found", args: S.list, faults: "chat.scene=subagents-ended,chat.reset=20", reach: { app in
                 C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Subagents") },
-                         { C.tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'ICE timeout check'")).firstMatch, "a subagent") }])
-            }, expect: "Subagent not found", timeout: 20, hold: 0.6),
+                         { C.tap(C.label(app, contains: "ICE timeout check"), "a subagent") }])
+            }, expect: "Subagent not found", timeout: 35, hold: 0.6),
             Scene(id: "agentchat-status-loading", args: S.list, faults: "chat.status=hang",
                   reach: { app in C.steps([{ S.openWorkspace(app) }, { S.send(app, "/status") }, { C.pause(1.0); return nil }]) },
                   hold: 0.8),
@@ -483,10 +481,10 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     func test_10_info() {
         let info: @MainActor (XCUIApplication) -> String? = { app in C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Session Info") }]) }
         scenes([
-            Scene(id: "agentchat-edit-resend-sending", args: S.list, faults: "chat.history=seqs,fork.earlier=hang", reach: { app in
+            Scene(id: "agentchat-edit-resend-sending", args: S.list, faults: "chat.history=seqs,fork.earlier=hang,chat.reply=short", reach: { app in
                 // The history's last prompt becomes an earlier one once a new turn has finished.
                 C.steps([{ S.openWorkspace(app) }, { S.send(app, "Check the fleet runners") },
-                         { C.pause(10); return nil }, { app.swipeDown(velocity: .slow); C.pause(1.0); return nil },
+                         { C.pause(3); return nil }, { app.swipeDown(velocity: .slow); C.pause(1.0); return nil },
                          { // The earlier turn's More: the second lowest on screen (the lowest is the new turn's).
                            let all = app.buttons.matching(NSPredicate(format: "label == 'More'")).allElementsBoundByIndex
                                .filter { $0.isHittable && $0.frame.minY > 150 }.sorted { $0.frame.minY < $1.frame.minY }
@@ -528,11 +526,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     @MainActor
     func test_11_retry() {
         Self.retryOnly = [
-            "agentchat-destination-loading",
-            "agentchat-tool-output-failed", "agentchat-tool-no-output", "agentchat-tool-failed", "agentchat-subagent-states",
-            "agentchat-queue-paused", "agentchat-subagent-offline", "agentchat-checkpoint-restoring",
-            "agentchat-checkpoint-restore-failed", "agentchat-handoff-start-failed", "agentchat-subagent-not-found",
-            "agentchat-edit-resend-sending",
+            "agentchat-queue-paused", "agentchat-subagent-offline", "agentchat-subagent-not-found", "agentchat-edit-resend-sending",
         ]
         defer { Self.retryOnly = nil }
         test_2_newTask(); test_3_chooserVoiceDestination(); test_5_chatSend(); test_6_chatCards()
