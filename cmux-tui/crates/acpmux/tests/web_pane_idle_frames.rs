@@ -171,21 +171,53 @@ async fn frames_in(ws: &mut Ws, window: Duration) -> BTreeMap<String, u32> {
     }
 }
 
+/// The startup model probe (`hub/model_probe.rs`) waits `KEPT_LIST_PROBE_DEFER` (60 s), then asks
+/// each harness: the first lists of a fresh home are a real change, past it.
+const PAST_STARTUP_PROBE: Duration = Duration::from_secs(100);
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_idle_app_pane_gets_no_frame() {
-    idle_app_pane(QUIET).await;
+    let (_d, mut ws) = app_pane("idle35").await;
+    let _startup = frames_in(&mut ws, SETTLE).await;
+    no_frames(&mut ws, QUIET).await;
 }
 
-/// The same over 3 minutes, for senders slower than one per [`QUIET`]: `--ignored` runs it.
-/// (The hermetic re-exec clears the environment, so the window cannot come from a variable.)
+/// Past the startup probe, 3 minutes with no frame: the guard for senders slower than one per
+/// [`QUIET`]. `--ignored` runs it. (The hermetic re-exec clears the environment, so the window
+/// cannot come from a variable.)
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "3 minutes: run with --ignored when looking for slow senders"]
+#[ignore = "5 minutes: run with --ignored when looking for slow senders"]
 async fn an_idle_app_pane_gets_no_frame_in_three_minutes() {
-    idle_app_pane(Duration::from_secs(180)).await;
+    let (_d, mut ws) = app_pane("idle180").await;
+    let _startup = frames_in(&mut ws, PAST_STARTUP_PROBE).await;
+    no_frames(&mut ws, Duration::from_secs(180)).await;
 }
 
-async fn idle_app_pane(window: Duration) {
-    let d = Daemon::start(&format!("idle{}", window.as_secs()));
+/// The startup probe batch tells the page once that its lists changed: before, each harness's
+/// probe announced on its own, 3 `harnesses_changed` in 40 ms, 65 s after the start (rbx,
+/// 2026-12-06), each one a wake and a model-list read of every watching page.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "100 s: run with --ignored"]
+async fn the_startup_probe_batch_announces_once() {
+    let (_d, mut ws) = app_pane("probe").await;
+    let seen = frames_in(&mut ws, PAST_STARTUP_PROBE).await;
+    let announces = seen.get("_acpmux/harnesses_changed").copied().unwrap_or(0);
+    assert!(announces <= 1, "the startup probe batch announced {announces} times: {seen:?}");
+}
+
+async fn no_frames(ws: &mut Ws, window: Duration) {
+    let idle = frames_in(ws, window).await;
+    assert!(
+        idle.is_empty(),
+        "an idle app pane got frames in {} s (kind: count): {idle:?}",
+        window.as_secs()
+    );
+}
+
+/// A daemon and the app's pane connection to it, started as the idle app's: initialized with the
+/// LocalApp token, the chat list followed, an agent warm, a status read.
+async fn app_pane(tag: &str) -> (Daemon, Ws) {
+    let d = Daemon::start(tag);
     let mut req = d.ws.as_str().into_client_request().unwrap();
     let h = req.headers_mut();
     h.insert("authorization", format!("Bearer {}", d.listener_token).parse().unwrap());
@@ -215,12 +247,5 @@ async fn idle_app_pane(window: Duration) {
     .await;
     assert_eq!(warmed["result"]["accepted"], true, "{warmed}");
     let _ = call(&mut ws, 5, "_acpmux/status", json!({})).await;
-
-    let _startup = frames_in(&mut ws, SETTLE).await;
-    let idle = frames_in(&mut ws, window).await;
-    assert!(
-        idle.is_empty(),
-        "an idle app pane got frames in {} s (kind: count): {idle:?}",
-        window.as_secs()
-    );
+    (d, ws)
 }
