@@ -807,6 +807,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         surface.onEvent = { [weak self] event in self?.surfaceEvent(event) }
         surface.onShownChange = { [weak self] shown in self?.pageShownChanged(shown) }
+        // Output that waited for the surface's first size goes now (`pumpOutput`).
+        surface.onFirstSize = { [weak self] in self?.scheduleOutput() }
         surface.onPresent = { [weak self] in
             guard let self else { return }
             self.measured("present") { self.surfacePresented() }
@@ -1655,6 +1657,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Held for the keyboard: no display link meanwhile (`keyboardStopped`
         // schedules again).
         if replayHold.holding { return }
+        // Not sized yet: its first size schedules again (`pumpOutput`).
+        if !surface.hasSize { return }
         if feedsHidden { return armHiddenFeed() }
         if pacer.canFeed(at: CACurrentMediaTime()) {
             pumpOutput()
@@ -1728,6 +1732,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// until the page is seen, and once it is, what it shows is current.
     private func pumpOutput(catchUp: Bool = false) {
         outputCounts.pumps += 1
+        // Not before Ghostty has the surface's size: its terminal is at the placeholder grid
+        // (36 x 12 on a phone) until then, and a mirror's resize keeps the rows parsed there
+        // (Claude Code's screen stayed wrapped in that block, Aziz 2026-12-05). The output
+        // waits here, under backpressure, and the row shift is worked out at the real grid;
+        // the first size schedules it (`TerminalSurfaceView.onFirstSize`).
+        guard surface.hasSize else {
+            stopOutputLink()
+            return
+        }
         // The Mac's redraw waits for the keyboard to stop (`replayHold`).
         if replayHold.holding { return }
         if !catchUp, !pacer.canFeed(at: CACurrentMediaTime()) {
@@ -2531,8 +2544,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     func probeGrids() {
         guard EdgeSwipeProbe.enabled else { return }
         if probeTimer == nil {
-            probeTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.probeGrids() }
+            probeTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
+                MainActor.assumeIsolated {
+                    guard let self else { return timer.invalidate() }
+                    self.probeGrids()
+                }
             }
         }
         guard view.window != nil, model.pageShown else { return }

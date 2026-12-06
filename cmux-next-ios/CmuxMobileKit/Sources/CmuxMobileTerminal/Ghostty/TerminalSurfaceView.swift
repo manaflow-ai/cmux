@@ -324,8 +324,11 @@ final class TerminalSurfaceView: UIView {
     }
 
     private var lastPixelSize: (UInt32, UInt32) = (0, 0)
-    /// Ghostty has this view's size (`syncSize` gave it one).
-    private var hasSize: Bool { surface != nil && lastPixelSize.0 > 0 && lastPixelSize.1 > 0 }
+    /// Ghostty has this view's size (`syncSize` gave it one). Until then its terminal is at the
+    /// placeholder grid, and the screen feeds it nothing (`TerminalViewController.pumpOutput`).
+    var hasSize: Bool { surface != nil && lastPixelSize.0 > 0 && lastPixelSize.1 > 0 }
+    /// Ghostty got this view's first size: output that waited for it can go.
+    var onFirstSize: (() -> Void)?
 
     /// Hands Ghostty the output that came before it had the view's size, in order.
     private func feedPendingOutput() {
@@ -359,6 +362,7 @@ final class TerminalSurfaceView: UIView {
         let scale = renderScale
         let size = (UInt32(bounds.width * scale), UInt32(bounds.height * scale))
         guard size.0 > 0, size.1 > 0, size != lastPixelSize || scale != lastScale else { return }
+        let first = !hasSize
         lastPixelSize = size
         viewportEpoch += 1
         prediction?.gridChanged()
@@ -367,6 +371,7 @@ final class TerminalSurfaceView: UIView {
         ghostty_surface_set_size(surface, size.0, size.1)
         // The first size: the output that waited for it is parsed at it.
         feedPendingOutput()
+        if first { onFirstSize?() }
         if let pinnedRow { scrollViewport(pinnedRow) }
         // Out of a window nothing shows: the next frame in one draws it.
         if window != nil { drawNow() }
