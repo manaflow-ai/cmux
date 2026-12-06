@@ -204,6 +204,7 @@ class App:
         self.bundle_id, self.executable = smoke.bundle_info(__import__("pathlib").Path(bundle))
         self.aside = None
         self.process = None
+        self.acpmux_home = None
 
     def launch(self):
         from pathlib import Path
@@ -227,6 +228,8 @@ class App:
         env.pop("CMUX_NEXT_NO_ACTIVATE", None)  # the window is in front on the worker's display: the capture reads it
         env.update({"CMUX_NEXT_SKIP_ONBOARDING": "1", "CMUX_NEXT_TEST_WINDOW_FRAME": WINDOW_FRAME,
                     "CMUX_NEXT_DOWNLOADS_DIR": os.path.join(self.root, "downloads")})
+        if self.acpmux_home:
+            env["ACPMUX_HOME"] = self.acpmux_home
         os.makedirs(env["CMUX_NEXT_DOWNLOADS_DIR"], exist_ok=True)
         binary = os.path.join(self.bundle, "Contents/MacOS", self.executable)
         self.log = open(os.path.join(self.root, "app.log"), "a")
@@ -438,6 +441,19 @@ def daemon_home_from_lock(socket_path, rows, open_files=None):
     return None
 
 
+def seed_long_chat(seeder, home, rows, cwd):
+    harness, script = TURNS_AGENT
+    result = subprocess.run([seeder, home, "--chat-rows", str(rows), harness, cwd, sys.executable, script],
+                            capture_output=True, text=True, timeout=120)
+    if result.returncode:
+        raise Unmeasurable(f"long chat seeder: {result.stderr.strip()[-600:]}")
+    seeded = json.loads(result.stdout.strip().splitlines()[-1])
+    if seeded.get("rows") != rows or seeded.get("last_seq") != rows or not seeded.get("session"):
+        raise Unmeasurable(f"long chat fixture receipt did not match {rows} rows: {seeded}")
+    say(f"seeded long chat: {json.dumps(seeded)}")
+    return seeded
+
+
 class Agents:
     """Chats on the app's own acpmux (the test agents registered as harnesses of the app)."""
 
@@ -453,7 +469,9 @@ class Agents:
                 if "timeout" not in json.dumps(added):
                     break
                 time.sleep(5)  # test script: the app is still starting; the add goes on, try again
-        socket_path = bm.FakeChats.acpmux_socket(bundle)
+        seeded_home = getattr(app, "acpmux_home", None)
+        socket_path = (bm.FakeChats.acpmux_socket(bundle, home=seeded_home) if seeded_home
+                       else bm.FakeChats.acpmux_socket(bundle))
         self.env = dict(os.environ, ACPMUX_SOCKET=socket_path)
         # ACPMUX_SOCKET counts only beside the ACPMUX_HOME it belongs to (acpmux config.rs autostart_refusal): with the
         # step's own home inherited, `acpmux new` refused the app's socket ("acpmux starts a daemon only where its lock
@@ -470,6 +488,8 @@ class Agents:
             tried["build homes"] = home = daemon_home_for(socket_path, os.path.join(app.root, "h"))
         self.home_lookup = f"socket {socket_path}, home {home} ({', '.join(f'{k}: {v}' for k, v in tried.items())})"
         say(f"acpmux {self.home_lookup}")
+        if seeded_home and (not home or os.path.realpath(home) != os.path.realpath(seeded_home)):
+            raise Unmeasurable(f"expected the seeded acpmux home {seeded_home}: {self.home_lookup}")
         if home:
             self.env["ACPMUX_HOME"] = home
         self.streaming = []
@@ -519,22 +539,6 @@ class Agents:
         for session in self.make_stream_sessions(max(0, count - len(self.background))):
             self.app.control.action("agent.openSessionWorkspace", focus=False, session=session)
             self.background.append(session)
-
-    def hundred_k_chat(self, rows):
-        """A chat of `rows` transcript rows (chat_open_agent.py `rows:`, 10,000 a turn), made once."""
-        if getattr(self, "big", None):
-            return self.big
-        started = time.monotonic()
-        per = 10000
-        session = self.new(TURNS_AGENT[0], f"rows: {min(per, rows)}")
-        for _ in range(max(0, (rows - 1) // per)):
-            sent = subprocess.run([self.cli, "send", session, f"rows: {per}"], capture_output=True, text=True,
-                                  timeout=600, env=self.env)
-            if sent.returncode != 0:
-                raise Unmeasurable(f"send rows: {(sent.stdout + sent.stderr).strip()[-600:]}")
-        say(f"100k-row chat {session}: {rows} rows in {round(time.monotonic() - started, 1)} s")
-        self.big = session
-        return session
 
     def start(self, sessions, seconds, rate):
         for session in sessions:
@@ -805,7 +809,7 @@ class Harness:
             self.wait_workspace(self.workspace_id, "the measured workspace shown again")
         if spec.get("chat100k"):
             try:
-                session = agents.hundred_k_chat(self.opt("chat_rows", 100000))
+                session = self.seeded_chat["session"]
                 reply = self.c.action("agent.openSessionTab", session=session, target=f"pane:{self.pane_id}")
                 if reply.get("error"):
                     raise Unmeasurable(f"agent.openSessionTab: {reply['error']}")
@@ -830,7 +834,8 @@ class Harness:
                 notes.append(f"chat-100k: {type(error).__name__}: {error}"[:300])
         if spec.get("live"):
             chunks, lines = spec["live"]
-            session = getattr(self, "chat_session", None) or getattr(self, "long_session", None)
+            session = (getattr(self, "chat_session", None) if spec.get("chat100k")
+                       else getattr(self, "long_session", None))
             if session and agents:
                 agents.live(session, seconds, chunks, lines)
             else:
@@ -1475,7 +1480,7 @@ def main(argv=None):
     parser.add_argument("--scale", default="none",
                         help="the settle matrix's scale (tab_switch_matrix.py): leo (10,789 sessions, 206 workspaces), "
                              "SESSIONSxWORKSPACES, or none")
-    parser.add_argument("--seeder", help="the built cmux-tui acpmux example scale_home (needed with --scale)")
+    parser.add_argument("--seeder", help="the built acpmux example scale_home (for --scale or a 100k-row load)")
     parser.add_argument("--launch-record", type=float, default=8.0, help="seconds recorded after each relaunch")
     parser.add_argument("--chat-perf", action="store_true",
                         help="the settle matrix also runs the measured chat page's own capture (agent.chat.perf) over "
@@ -1493,15 +1498,19 @@ def main(argv=None):
         scale = matrix.parse_scale(args.scale)
     except ValueError as error:
         parser.error(str(error))
-    if scale and not args.seeder:
-        parser.error("--scale needs --seeder (cargo build --release -p acpmux --example scale_home)")
+    specs = {}
     for load in loads:
         try:
-            parse_load(load)
+            specs[load] = parse_load(load)
         except ValueError:
             bad.append(load)
     if bad or not (args.app or args.dmg):
         parser.error(f"unknown load or scenario {bad}" if bad else "--app or --dmg")
+    needs_long_chat = any(spec.get("chat100k") for spec in specs.values())
+    if (scale or needs_long_chat) and not args.seeder:
+        parser.error("seeded loads need --seeder (cargo build --release -p acpmux --example scale_home)")
+    if args.chat_rows < 1:
+        parser.error("--chat-rows must be positive")
     loads = order_loads(loads)
     args.webkit = "webkit-return" in scenarios
     os.makedirs(args.out, exist_ok=True)
@@ -1511,7 +1520,7 @@ def main(argv=None):
                       "macos": subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True).stdout.strip(),
                       "cores": os.cpu_count()},
              "rounds": args.rounds, "chat_turns": args.chat_turns, "agents": args.agents,
-             "loads": {load: parse_load(load) for load in loads}, "record_s": args.record,
+             "loads": {load: specs[load] for load in loads}, "record_s": args.record,
              "settle_quiet_ms": settle.QUIET_MS}
     app = recorder = watch = None
     started = time.time()
@@ -1525,10 +1534,15 @@ def main(argv=None):
                                                  capture_output=True, text=True).stdout.strip()
         app = App(bundle, root, smoke)
         scale_ids = []
+        if scale or needs_long_chat:
+            # An explicit home outside ~/.acpmux works for NIGHTLY and tagged apps alike.
+            app.acpmux_home = os.path.join(root, "acpmux")
+            os.makedirs(app.acpmux_home)
         if scale:
-            # The NIGHTLY's daemon home is ~/.acpmux of the app's HOME (fresh_env: ROOT/h), written before its first exec.
-            scale_ids = matrix.seed_home(args.seeder, os.path.join(root, "h", ".acpmux"), scale[0], say)
+            scale_ids = matrix.seed_home(args.seeder, app.acpmux_home, scale[0], say)
             extra["scale"] = {"sessions": len(scale_ids), "workspaces": scale[1]}
+        if needs_long_chat:
+            extra["long_chat_fixture"] = seed_long_chat(args.seeder, app.acpmux_home, args.chat_rows, root)
         app.launch()
         # The chat and the chat loads are optional: a setup fault in either leaves the terminal and page scenarios
         # measured, and names the fault on the rows it cost.
@@ -1559,6 +1573,7 @@ def main(argv=None):
                             "permissions": recorder.permissions, "recorder": "CuaDriver"}
         say(f"capture {json.dumps(extra['capture'])}")
         harness = Harness(args, app, recorder, root)
+        harness.seeded_chat = extra.get("long_chat_fixture")
         watch = foreign.Watch(args.tools, {app.process.pid, recorder.marker.process.pid}, recorder.window, recorder.scale,
                               display=recorder.display)
         if not watch.ready():
