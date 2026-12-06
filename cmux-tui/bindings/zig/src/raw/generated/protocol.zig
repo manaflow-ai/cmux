@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "c5f279ee3bf1e432c74e58694943730ecc2b9f608fcf8175500a1b22b1835129";
+pub const ir_sha256 = "ea094730e6651836f2af243a1ec8df6b894257892694488e5a01c75c4c7b3d6b";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -8674,6 +8674,8 @@ pub const NewRemoteTerminalTabRequest = struct {
     rows: wire.Field(u16) = .absent,
     session_id: []const u8,
     session_name: []const u8,
+    /// With pane: the remote-terminal tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it.
+    split: wire.Field(ConversationTabSplit) = .absent,
     terminal_id: []const u8,
     title: wire.Field([]const u8) = .absent,
 };
@@ -8688,6 +8690,9 @@ pub fn newRemoteTerminalTab(client: anytype, request: NewRemoteTerminalTabReques
             .authority = "control",
             .since = 12,
             .capability = "remote-terminal-tabs-v1",
+            .fields = &.{
+                .{ .name = "split", .since = null, .capability = "remote-terminal-tab-split-v1" },
+            },
         },
         request,
     );

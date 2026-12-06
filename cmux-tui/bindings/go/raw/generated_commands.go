@@ -22688,8 +22688,10 @@ type NewRemoteTerminalTabRequest struct {
 	Rows        Presence[uint16] `json:"-"`
 	SessionID   string           `json:"session_id"`
 	SessionName string           `json:"session_name"`
-	TerminalID  string           `json:"terminal_id"`
-	Title       Presence[string] `json:"-"`
+	// With pane: the remote-terminal tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it.
+	Split      Presence[ConversationTabSplit] `json:"-"`
+	TerminalID string                         `json:"terminal_id"`
+	Title      Presence[string]               `json:"-"`
 }
 
 func (value NewRemoteTerminalTabRequest) MarshalJSON() ([]byte, error) {
@@ -22738,6 +22740,18 @@ func (value NewRemoteTerminalTabRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["rows"] = encodedField
 	}
+	if value.Split.IsAbsent() {
+		delete(object, "split")
+	} else if value.Split.IsNull() {
+		object["split"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Split.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewRemoteTerminalTabRequest.Split: %w", err)
+		}
+		object["split"] = encodedField
+	}
 	if value.Title.IsAbsent() {
 		delete(object, "title")
 	} else if value.Title.IsNull() {
@@ -22758,13 +22772,14 @@ func (value *NewRemoteTerminalTabRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode NewRemoteTerminalTabRequest: expected object")
 	}
 	var fields struct {
-		Cols        Presence[uint16] `json:"cols"`
-		Pane        Presence[ID]     `json:"pane"`
-		Rows        Presence[uint16] `json:"rows"`
-		SessionID   *string          `json:"session_id"`
-		SessionName *string          `json:"session_name"`
-		TerminalID  *string          `json:"terminal_id"`
-		Title       Presence[string] `json:"title"`
+		Cols        Presence[uint16]               `json:"cols"`
+		Pane        Presence[ID]                   `json:"pane"`
+		Rows        Presence[uint16]               `json:"rows"`
+		SessionID   *string                        `json:"session_id"`
+		SessionName *string                        `json:"session_name"`
+		Split       Presence[ConversationTabSplit] `json:"split"`
+		TerminalID  *string                        `json:"terminal_id"`
+		Title       Presence[string]               `json:"title"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode NewRemoteTerminalTabRequest: %w", err)
@@ -22782,6 +22797,7 @@ func (value *NewRemoteTerminalTabRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode NewRemoteTerminalTabRequest: required field session_name is missing or null")
 	}
 	decoded.SessionName = *fields.SessionName
+	decoded.Split = fields.Split
 	if fields.TerminalID == nil {
 		return fmt.Errorf("decode NewRemoteTerminalTabRequest: required field terminal_id is missing or null")
 	}
@@ -22794,10 +22810,12 @@ func (value *NewRemoteTerminalTabRequest) UnmarshalJSON(data []byte) error {
 type NewRemoteTerminalTabResult = JSONValue
 
 type NewRemoteTerminalTabOptions struct {
-	Cols  Presence[uint16] `json:"-"`
-	Pane  Presence[ID]     `json:"-"`
-	Rows  Presence[uint16] `json:"-"`
-	Title Presence[string] `json:"-"`
+	Cols Presence[uint16] `json:"-"`
+	Pane Presence[ID]     `json:"-"`
+	Rows Presence[uint16] `json:"-"`
+	// With pane: the remote-terminal tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it.
+	Split Presence[ConversationTabSplit] `json:"-"`
+	Title Presence[string]               `json:"-"`
 }
 
 func (value NewRemoteTerminalTabOptions) MarshalJSON() ([]byte, error) {
@@ -22846,6 +22864,18 @@ func (value NewRemoteTerminalTabOptions) MarshalJSON() ([]byte, error) {
 		}
 		object["rows"] = encodedField
 	}
+	if value.Split.IsAbsent() {
+		delete(object, "split")
+	} else if value.Split.IsNull() {
+		object["split"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Split.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewRemoteTerminalTabOptions.Split: %w", err)
+		}
+		object["split"] = encodedField
+	}
 	if value.Title.IsAbsent() {
 		delete(object, "title")
 	} else if value.Title.IsNull() {
@@ -22866,10 +22896,11 @@ func (value *NewRemoteTerminalTabOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode NewRemoteTerminalTabOptions: expected object")
 	}
 	var fields struct {
-		Cols  Presence[uint16] `json:"cols"`
-		Pane  Presence[ID]     `json:"pane"`
-		Rows  Presence[uint16] `json:"rows"`
-		Title Presence[string] `json:"title"`
+		Cols  Presence[uint16]               `json:"cols"`
+		Pane  Presence[ID]                   `json:"pane"`
+		Rows  Presence[uint16]               `json:"rows"`
+		Split Presence[ConversationTabSplit] `json:"split"`
+		Title Presence[string]               `json:"title"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode NewRemoteTerminalTabOptions: %w", err)
@@ -22879,6 +22910,7 @@ func (value *NewRemoteTerminalTabOptions) UnmarshalJSON(data []byte) error {
 	decoded.Cols = fields.Cols
 	decoded.Pane = fields.Pane
 	decoded.Rows = fields.Rows
+	decoded.Split = fields.Split
 	decoded.Title = fields.Title
 	*value = NewRemoteTerminalTabOptions(decoded)
 	return nil
