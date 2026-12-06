@@ -41,18 +41,24 @@ class AgentMarkChecks(unittest.TestCase):
         with self.assertRaisesRegex(gen.SourceError, "has no mark"):
             gen.check_agent_mark({"id": "x", "name": "X", "brand": None, "aliases": []}, self.by_id)
 
-    def test_a_loose_crop_fails_the_optical_size(self):
-        omp = copy.deepcopy(self.by_id["omp"])
-        omp["viewBox"] = [0, 0, 120, 90]  # the owner's canvas before the crop: the glyph spans 83%
-        with self.assertRaisesRegex(gen.SourceError, "spans 83%"):
-            gen.check_fit(omp, "agent omp")
-        gen.check_fit(self.by_id["omp"], "agent omp")
+    def test_every_mark_has_a_margin_and_one_optical_size(self):
+        # Lawrence 2026-12-05: "problem for a lot of them is not enough padding". The view box a surface draws is the
+        # mark's slot, padded by the manifest's `optics` rule: the edge-to-edge source crop fails.
+        for bid in ("omp", "aider", "browser-use", "claude", "antigravity"):
+            gen.check_fit(self.by_id[bid], f"agent {bid}")
+            tight = copy.deepcopy(self.by_id[bid])
+            tight["viewBox"] = tight["sourceViewBox"]
+            with self.assertRaisesRegex(gen.SourceError, "live area|of its slot"):
+                gen.check_fit(tight, f"agent {bid}")
 
-    def test_an_off_center_mark_fails(self):
-        agy = copy.deepcopy(self.by_id["antigravity"])
-        agy["viewBox"] = [0, 0, 180, 180]  # the press kit's padded canvas: centered, but 75% wide
-        with self.assertRaisesRegex(gen.SourceError, "view box"):
-            gen.check_fit(agy, "agent antigravity")
+    def test_dense_and_thin_marks_weigh_the_same(self):
+        # A dense square (Aider) is drawn smaller than a thin ring (Browser Use) until they weigh the same.
+        def span(bid):
+            b = self.by_id[bid]
+            x0, y0, x1, y1 = gen.optics.measure(b["paths"], b["viewBox"], gen.parse_path)["bbox"]
+            return max(x1 - x0, y1 - y0) / b["viewBox"][2]
+        self.assertLess(span("aider"), span("browser-use"))
+        self.assertLessEqual(max(span(b["id"]) for b in self.brands if b["kind"] != "wordmark"), gen.OPTICS["cap"] + 0.02)
 
     def harness(self, body):
         directory = Path(tempfile.mkdtemp())

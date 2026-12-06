@@ -53,10 +53,6 @@ TRACED_SEGMENTS = 1000
 HARNESSES = REPO / "cmux-tui/crates/acpmux/harnesses"
 # Built-in glyphs a harness profile may name instead of a mark (acpmux config::harness_icon::GLYPHS).
 GLYPHS = ("terminal", "generic")
-# A mark's art (its `small` art when it has one) must span at least this share of its view box
-# along the longer side, centered within CENTER_TOLERANCE: the crop is the glyph, not the owner's canvas.
-MIN_FILL = 0.95
-CENTER_TOLERANCE = 0.03
 HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
@@ -70,6 +66,21 @@ def load_path_tools():
 
 
 parse_path, fmt = load_path_tools()
+
+
+def load_optics():
+    spec = importlib.util.spec_from_file_location("agent_icons_optics", Path(__file__).resolve().parent / "optics.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+optics = load_optics()
+# The ink mask's grid: 128 cells across the mark's square keeps a 16 pt mark's padding within 1/8 pt.
+OPTICS_GRID = 128
+# How far a mark's perceived size may sit from the target (a share of the slot): the grid's rounding, no more.
+OPTICS_TOLERANCE = 0.02
+OPTICS = json.loads((Path(__file__).resolve().parents[2] / "design/agent-icons/manifest.json").read_text())["optics"]
 
 
 class SourceError(Exception):
@@ -233,6 +244,14 @@ def load():
             if sizes[bid + ".small"] > default_budget:
                 raise SourceError(f"svg/{bid}.small.svg is {sizes[bid + '.small']} B, over the {default_budget} B budget")
             spec["small"] = {"viewBox": small_box, "paths": small_paths}
+        if entry["kind"] != "wordmark":
+            # The slot the mark draws in: its ink padded by one optical rule (manifest `optics`), so every surface
+            # draws it into its full icon square and every mark reads the same size.
+            spec["sourceViewBox"] = view_box
+            spec["viewBox"] = optical_box(spec["paths"], view_box, manifest["optics"], f"brand {bid}")
+            if "small" in spec:
+                spec["small"]["viewBox"] = optical_box(spec["small"]["paths"], spec["small"]["viewBox"], manifest["optics"],
+                                                       f"brand {bid} small")
         segments = sum(len(re.findall("[MLC]", p["d"])) for p in spec["paths"])
         if segments > TRACED_SEGMENTS and "small" not in spec:
             raise SourceError(f"brand {bid}: the mark has {segments} path segments, a traced picture that turns into a "
@@ -308,6 +327,48 @@ def check_agent_mark(agent, brands):
     check_fit(brands[brand], where)
 
 
+def optical_box(paths, view_box, rule, where):
+    """The square view box a mark draws in: its ink scaled to one perceived size and centered by eye.
+
+    Perceived size is the geometric mean of the ink's bounding-box side and its ink area's side,
+    (bbox area x ink area) ** 1/4 at `blend` 0.5: a thin mark (a ring, a cursor) is drawn larger than a dense one (a
+    filled square) until they weigh the same. It is `target` of the slot, but the ink's longer side never passes
+    `cap` of it, so every mark keeps a margin. The center leans from the bbox's center toward the ink's centroid by
+    `centroid`, held so the ink stays inside the cap.
+    """
+    m = optics.measure(paths, view_box, parse_path, n=OPTICS_GRID)
+    if m is None:
+        raise SourceError(f"{where}: draws no ink")
+    side = max(view_box[2], view_box[3])
+    x0, y0, x1, y1 = m["bbox"]
+    bw, bh = x1 - x0, y1 - y0
+    ink = m["coverage"] * side * side
+    blend = rule["blend"]
+    perceived = math.sqrt(bw * bh) ** (1 - blend) * math.sqrt(ink) ** blend
+    box = max(perceived / rule["target"], max(bw, bh) / rule["cap"])
+    cx = (x0 + x1) / 2 + (m["centroid"][0] - (x0 + x1) / 2) * rule["centroid"]
+    cy = (y0 + y1) / 2 + (m["centroid"][1] - (y0 + y1) / 2) * rule["centroid"]
+    # Keep the ink inside the cap's square after the lean.
+    room = box * rule["cap"] / 2
+    cx = min(max(cx, x1 - room), x0 + room) if bw <= 2 * room else (x0 + x1) / 2
+    cy = min(max(cy, y1 - room), y0 + room) if bh <= 2 * room else (y0 + y1) / 2
+    decimals = decimals_for(view_box) + 1
+    return [round(cx - box / 2, decimals), round(cy - box / 2, decimals), round(box, decimals), round(box, decimals)]
+
+
+def optical_fill(brands):
+    """The mean share of the slot a padded mark's ink spans along its longer side, to 3 decimals."""
+    spans = []
+    for b in brands:
+        if b["kind"] == "wordmark":
+            continue
+        art = b.get("small") or b
+        m = optics.measure(art["paths"], art["viewBox"], parse_path, n=OPTICS_GRID)
+        x0, y0, x1, y1 = m["bbox"]
+        spans.append(max(x1 - x0, y1 - y0) / art["viewBox"][2])
+    return round(sum(spans) / len(spans), 3)
+
+
 def art_bounds(paths):
     """The drawn extent of normalized paths (curves sampled), as (minX, minY, maxX, maxY)."""
     xs, ys = [], []
@@ -335,20 +396,28 @@ def art_bounds(paths):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def check_fit(brand, where):
-    """The art an agent's tab draws spans its view box and sits centered in it (one optical size)."""
+def check_fit(brand, where, rule=None):
+    """Every mark has one optical size and a margin in its slot (optical_box): its ink stays inside `cap` of the
+    view box, and its perceived size is `target` of it unless the cap holds it smaller. A wordmark (Amp) is exempt:
+    its letters keep their line box."""
+    if brand["kind"] == "wordmark":
+        return
+    rule = rule or OPTICS
     art = brand.get("small") or brand
     box = art["viewBox"]
-    x0, y0, x1, y1 = art_bounds(art["paths"])
-    side = max(box[2], box[3])
-    fill = max(min(x1, box[0] + box[2]) - max(x0, box[0]), min(y1, box[1] + box[3]) - max(y0, box[1])) / side
-    cx = ((x0 + x1) / 2 - box[0]) / box[2]
-    cy = ((y0 + y1) / 2 - box[1]) / box[3]
-    # A wordmark (Amp) keeps its type's line box vertically: its letters sit on a baseline.
-    off_center = abs(cx - 0.5) > CENTER_TOLERANCE or (brand["kind"] != "wordmark" and abs(cy - 0.5) > CENTER_TOLERANCE)
-    if fill < MIN_FILL or off_center:
-        raise SourceError(f"{where}: mark {brand['id']} spans {fill:.0%} of its view box centered at ({cx:.2f}, {cy:.2f}); "
-                          f"crop the view box to the glyph (at least {MIN_FILL:.0%}, centered) so it matches the other marks")
+    m = optics.measure(art["paths"], box, parse_path, n=OPTICS_GRID)
+    side = box[2]
+    x0, y0, x1, y1 = m["bbox"]
+    grid = side / OPTICS_GRID
+    margin = (1 - rule["cap"]) / 2 * side - 2 * grid
+    inside = x0 - box[0] >= margin and y0 - box[1] >= margin and box[0] + side - x1 >= margin and box[1] + side - y1 >= margin
+    perceived = math.sqrt((x1 - x0) * (y1 - y0)) ** (1 - rule["blend"]) * math.sqrt(m["coverage"]) ** rule["blend"] * side ** rule["blend"]
+    capped = max(x1 - x0, y1 - y0) >= side * rule["cap"] - 3 * grid
+    sized = abs(perceived / side - rule["target"]) <= OPTICS_TOLERANCE or (capped and perceived / side < rule["target"])
+    if not inside or not sized:
+        raise SourceError(f"{where}: mark {brand['id']} is {perceived / side:.2f} of its slot (target {rule['target']}) and "
+                          f"{'inside' if inside else 'past'} the {rule['cap']:.0%} live area; run generate.py, which pads "
+                          f"every mark by the manifest's `optics` rule, instead of cropping its view box by hand")
 
 
 def check_harness_profiles(agents, lookup, directory=HARNESSES):
@@ -477,7 +546,10 @@ def swift(brands, agents, lookup, cases):
     lines += ["    ]", "", f"    /// Marks drawn at this many points or smaller use their `small` art.",
               f"    public static let smallPointSize: Double = {SMALL_POINT_SIZE}",
               f"    /// A mark with more path segments than this is a traced picture and needs `small` art.",
-              f"    public static let tracedSegments = {TRACED_SEGMENTS}", "", "    /// Agent, alias, provider and brand ids, lowercased, to a brand; nil means known but without a mark.",
+              f"    public static let tracedSegments = {TRACED_SEGMENTS}", "",
+              "    /// The mean share of its slot a padded mark's ink spans (manifest `optics`): a surface that sets a mark in a",
+              "    /// container (a terminal tile, an avatar disc) and wants the ink at share s of it draws the slot at s / this.",
+              f"    public static let opticalFill: Double = {swift_num(optical_fill(brands))}", "", "    /// Agent, alias, provider and brand ids, lowercased, to a brand; nil means known but without a mark.",
               "    static let lookup: [String: AgentBrandID?] = ["]
     for key, brand in lookup.items():
         lines.append(f"        {swift_str(key)}: " + (f".{swift_member(brand)}" if brand else "nil") + ",")

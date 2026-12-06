@@ -190,3 +190,7 @@ Packages/macOS/CmuxNext/harness-marks-gallery/
 Packages/macOS/CmuxNext/harness-marks-gallery.tar
 Packages/macOS/CmuxNext/tool-marks-gallery/
 Packages/macOS/CmuxNext/tool-marks-gallery.tar
+
+# agent mark padding gallery output
+Packages/macOS/CmuxNext/mark-padding-gallery/
+Packages/macOS/CmuxNext/mark-padding-gallery.tar

@@ -2,6 +2,13 @@
   "about": "Brand marks for the coding agents, harnesses and model providers cmux supports. svg/<brand>.svg is the monochrome mark (currentColor); `color` says how the brand style paints it; `import` is the recipe scripts/agent-icons/import.py re-imports it from. scripts/agent-icons/generate.py turns this file into the Swift catalog (Packages/Shared/CmuxAgentBrands) and the TS module (webviews/src/agent-session/shared/agentBrands.generated.ts); --check fails when they drift. Each mark is the owner's trademark and identifies the agent or provider a session uses; it implies no endorsement. Path data is the owner's artwork, minimized with svgo (merged paths, rounded coordinates); nothing is redrawn.",
   "retrieved": "2026-10-04",
   "sizeBudgetBytes": 4096,
+  "optics": {
+    "about": "How generate.py pads each mark (optical_box): perceived size (bbox area x ink area)^(1/4) at blend 0.5 is `target` of the slot, the ink's longer side at most `cap` of it, centered `centroid` of the way from the bbox's center to the ink's centroid.",
+    "blend": 0.5,
+    "target": 0.6,
+    "cap": 0.875,
+    "centroid": 0.5
+  },
   "brands": [
     {
       "id": "claude",
