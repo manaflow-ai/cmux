@@ -106,9 +106,6 @@ public final class PaletteModel {
     /// A closing command refused: the controller shows the palette again on
     /// the same page with `notice`.
     @ObservationIgnored public var onRefusal: (@MainActor (String) -> Void)?
-    /// Cmd-K on a row that runs a registry action: opens the shortcut
-    /// recorder. Returns false when it cannot (then the Actions menu opens).
-    @ObservationIgnored public var onEditShortcut: (@MainActor (ActionID) -> Bool)?
     /// A page change dropped an open shortcut recorder.
     @ObservationIgnored var onDropShortcutRecorder: (() -> Void)?
     /// Accessibility announcement of the scope now on top (the controller

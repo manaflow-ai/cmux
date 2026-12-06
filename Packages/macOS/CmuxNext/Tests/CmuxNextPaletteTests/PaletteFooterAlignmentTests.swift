@@ -132,7 +132,7 @@ struct PaletteFooterAlignmentTests {
             measured.append(keys.keycaps.joined())
         }
         #expect(measured.contains(PaletteStrings.actions), "\(label): measured \(measured)")
-        #expect(measured.contains("↩") && measured.contains("⇥"), "\(label): measured \(measured)")
+        #expect(measured.contains("↩") && measured.contains("⌘K"), "\(label): measured \(measured)")
         #expect(measured.contains(model.primaryTitle ?? "-"), "\(label): measured \(measured)")
     }
 

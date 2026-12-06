@@ -85,7 +85,6 @@ public final class PaletteController {
         // and the palette comes back on the same page.
         model.performer = { [registry] handler in registry.reportingRefusal(handler) }
         model.onRefusal = { [weak self] _ in self?.presentAgain() }
-        model.onEditShortcut = { [weak self] id in self?.shortcutRecorder.begin(id) ?? false }
         model.onDropShortcutRecorder = { [weak self] in self?.shortcutRecorder.abandon() }
         model.scopePage = { [weak self] scope, context in self?.page(forScope: scope, context: context) }
         model.onAnnounce = { [weak self] text in

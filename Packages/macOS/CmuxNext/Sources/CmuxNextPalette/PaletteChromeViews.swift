@@ -24,8 +24,9 @@ final class PaletteClickView: NSView {
 }
 
 /// Footer: current page on the left; the row's close command with Cmd-W
-/// (when it has one), the primary action with Return and "Actions ⇥" on
-/// the right, all clickable.
+/// (when it has one), then one pill at the right end with the primary action
+/// and Return and "Actions ⌘K", all clickable. The Cmd-K menu rises out of
+/// the pill's right end and goes back into it.
 final class PaletteFooterView: NSView {
     var onPrimary: (() -> Void)?
     var onActions: (() -> Void)?
@@ -46,9 +47,8 @@ final class PaletteFooterView: NSView {
     private let closeButton = PaletteClickView()
     private let closeLabel = PaletteText.label(Typography.caption, tone: .secondary)
     private let closeKeys = PaletteKeycapsView()
-    /// The preview look's pill behind the primary action and Actions (`experiments.palettePreview`).
+    /// The pill behind the primary action and Actions, in every look (Lawrence 2026-12-06).
     private let pill = NSView()
-    private var showsPill = false
     /// How far the pill ends from the footer's right edge: the Actions menu anchors its right edge there.
     static var pillTrailing: CGFloat { PaletteLayout.listInset }
 
@@ -60,11 +60,10 @@ final class PaletteFooterView: NSView {
         closeButton.addSubview(closeKeys)
         closeButton.isHidden = true
         primaryKeys.keycaps = ["↩"]
-        actionsKeys.keycaps = ["⇥"]
+        actionsKeys.keycaps = ["⌘", "K"]
         actionsLabel.stringValue = PaletteStrings.actions
         divider.wantsLayer = true
         pill.wantsLayer = true
-        pill.isHidden = true
         addSubview(pill)
         primaryButton.onClick = { [weak self] in self?.onPrimary?() }
         actionsButton.onClick = { [weak self] in self?.onActions?() }
@@ -79,14 +78,8 @@ final class PaletteFooterView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     func update(pageTitle: String, pageSymbol: String, primaryTitle: String?, actionsEnabled: Bool, closeTitle: String? = nil,
-                crumbs titles: [String] = [], pill showsPill: Bool = false) {
+                crumbs titles: [String] = []) {
         if titles != crumbs.map(\.label.stringValue) { setCrumbs(titles) }
-        if showsPill != self.showsPill {
-            // The preview look: the primary action and "Actions ⌘ K" in one pill; otherwise today's "Actions ⇥".
-            self.showsPill = showsPill
-            actionsKeys.keycaps = showsPill ? ["⌘", "K"] : ["⇥"]
-            pill.isHidden = !showsPill
-        }
         pageLabel.isHidden = !titles.isEmpty
         closeLabel.stringValue = closeTitle ?? ""
         closeButton.isHidden = closeTitle == nil
@@ -111,11 +104,9 @@ final class PaletteFooterView: NSView {
         performWithTheme {
             pageIcon.contentTintColor = Palette.textSecondary
             divider.layer?.backgroundColor = Palette.separator.cgColor
-            if showsPill {
-                pill.layer?.backgroundColor = Palette.hoverFill.cgColor
-                pill.layer?.borderColor = Palette.separator.cgColor
-                pill.layer?.borderWidth = Metrics.dividerThickness
-            }
+            pill.layer?.backgroundColor = Palette.hoverFill.cgColor
+            pill.layer?.borderColor = Palette.separator.cgColor
+            pill.layer?.borderWidth = Metrics.dividerThickness
         }
         let padding = PaletteLayout.horizontalPadding
         let midY = bounds.midY
@@ -124,7 +115,7 @@ final class PaletteFooterView: NSView {
         // The pill holds the primary action and Actions with its own inset; it ends near the panel's edge.
         let pillInset = Metrics.space3
         let pillRight = bounds.maxX - Self.pillTrailing
-        var right = showsPill ? pillRight - pillInset : bounds.maxX - padding
+        var right = pillRight - pillInset
         right = layoutButton(actionsButton, label: actionsLabel, keys: actionsKeys, right: right)
         if !primaryButton.isHidden {
             right -= Metrics.space4
@@ -134,13 +125,11 @@ final class PaletteFooterView: NSView {
             right -= Metrics.dividerThickness + Metrics.space4
             right = layoutButton(primaryButton, label: primaryLabel, keys: primaryKeys, right: right)
         }
-        if showsPill {
-            right -= pillInset
-            let pillHeight = max(0, bounds.height - Metrics.space2 * 2)
-            let size = NSSize(width: pillRight - right, height: pillHeight)
-            pill.frame = pixelAligned(NSRect(x: right, y: midY - pillHeight / 2, width: size.width, height: size.height))
-            pill.layer?.cornerRadius = Metrics.buttonCornerRadius(fitting: size)
-        }
+        right -= pillInset
+        let pillHeight = max(0, bounds.height - Metrics.space2 * 2)
+        let pillSize = NSSize(width: pillRight - right, height: pillHeight)
+        pill.frame = pixelAligned(NSRect(x: right, y: midY - pillHeight / 2, width: pillSize.width, height: pillSize.height))
+        pill.layer?.cornerRadius = Metrics.buttonCornerRadius(fitting: pillSize)
         if !closeButton.isHidden {
             right -= Metrics.space5
             right = layoutButton(closeButton, label: closeLabel, keys: closeKeys, right: right)
@@ -186,7 +175,7 @@ final class PaletteFooterView: NSView {
     }
 
     /// A label and its keycaps, right-aligned at `right`: the label's capitals and the keycaps centered on the
-    /// footer's middle, so "Search", "Run Command ↩" and "Actions ⇥" share one center line at every text size
+    /// footer's middle, so "Search", "Run Command ↩" and "Actions ⌘K" share one center line at every text size
     /// (#48512). The button is the union of the two, so neither draws outside it.
     private func layoutButton(_ button: NSView, label: NSTextField, keys: PaletteKeycapsView, right: CGFloat) -> CGFloat {
         let midY = bounds.midY
