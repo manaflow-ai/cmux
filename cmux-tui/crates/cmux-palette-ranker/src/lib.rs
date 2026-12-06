@@ -19,10 +19,12 @@
 
 pub mod ffi;
 pub mod filter;
+pub mod nav;
 pub mod global_search;
 pub mod model;
 mod rank;
 mod shortcut;
+pub mod tab_search;
 mod text;
 mod tier;
 
