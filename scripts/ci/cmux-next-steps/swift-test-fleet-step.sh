@@ -76,9 +76,11 @@ pkg=Packages/macOS/CmuxNext
 
 step "Select Xcode" . 5 ./scripts/select-ci-xcode.sh || { printf '%s\n' "${results[@]}"; exit 1; }
 
-suites_only="${SWIFT_SUITES_ONLY:-}"
+suites_only=""
+[[ "${SWIFT_SUITES_ONLY:-}" == 1 ]] && suites_only=1
 if [[ -n "$suites_only" && -z "$SWIFT_PRIORITY_FILTER" ]]; then
   echo "::error title=cmux-next swift test (fleet)::SWIFT_SUITES_ONLY=1 needs SWIFT_PRIORITY_FILTER (the changed suites)"
+  printf '%s\n' "cmux-next swift test (fleet step):" "- SWIFT_PRIORITY_FILTER: exit 2 (0s)"
   exit 2
 fi
 if [[ -z "$suites_only" && "${LAYOUT_REDUCER:-1}" == 1 ]]; then
@@ -92,10 +94,14 @@ if [[ -n "$SWIFT_TARGETS" ]]; then
   if step "Build package and tests" "$pkg" 60 swift build --build-tests; then
     step "Compile string catalogs into the resource bundles" "$pkg" 10 ../../../scripts/cmux-next/compile-string-catalogs.sh || true
     if [[ -n "$suites_only" ]]; then
+      # The suites the full pass runs in processes of their own (fresh-process CloudBringBack cases, the commit-boundary
+      # audit, the main-thread-heavy suites) are left out of the shared run here; the tip suite runs them.
+      step "Find the main-thread-heavy suites" . 5 bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh || true
+      own="CloudBringBackTests|CommitBoundaryAppKitTests${CMUX_NEXT_MAIN_THREAD_HEAVY:+|$CMUX_NEXT_MAIN_THREAD_HEAVY}"
       CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
         step "Run the changed Swift suites" "$pkg" 40 \
         ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel \
-        --filter "$SWIFT_PRIORITY_FILTER" || true
+        --filter "$SWIFT_PRIORITY_FILTER" --skip "$own" || true
     else  # the broad pass and the fixed regression passes, as the job runs them
     step "Find the main-thread-heavy suites" . 5 bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh || true
     CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \

@@ -1930,7 +1930,7 @@ jobs:
     needs: [compile-route, resolve]
     if: ${{ !cancelled() && (needs.compile-route.outputs.ts_workspaces != '' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.ts_workspaces != '') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 30
+    timeout-minutes: 40  # setup about 5 min, then the typecheck step's own 28
     permissions:
       contents: read
     steps:

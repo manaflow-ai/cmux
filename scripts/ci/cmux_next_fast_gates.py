@@ -1120,12 +1120,12 @@ def ts_judge(name: str, merge: tuple[int, str], base: tuple[int, str] | None) ->
     code, out = merge
     if code == 0:
         return "pass", "typechecks"
+    if code == 124:
+        return "fail", "stopped on the merge at its time bound (judged nothing; a rerun on a quieter runner judges it)"
     if base is None or base[0] == 127:
         return "fail", "red, and the base has no such workspace to compare"
     if base[0] == 0:
         return "fail", "red on the merge, green on the base: the change breaks it"
-    if code == 124:
-        return "fail", "stopped on the merge"
     new = ts_errors(out) - ts_errors(base[1])
     if new:
         return "fail", f"{len(new)} error line(s) the base does not have"
@@ -1145,7 +1145,9 @@ def ts_check(args: argparse.Namespace) -> int:
     repo = args.repo.resolve()
     with ThreadPoolExecutor(max_workers=min(4, len(names))) as pool:
         merged = dict(zip(names, pool.map(lambda n: ts_typecheck(repo, n), names)))
-    red = [n for n in names if merged[n][0] != 0]
+    # A stopped typecheck (124) fails whatever the base says (ts_judge), so its base is not typechecked: the two runs
+    # together would pass the step's bound.
+    red = [n for n in names if merged[n][0] not in (0, 124)]
     based: dict[str, tuple[int, str, float]] = {}
     if red:
         worktree = Path(tempfile.mkdtemp(prefix="ts-check-base-", dir=ci_scratch.scratch_root(repo)))

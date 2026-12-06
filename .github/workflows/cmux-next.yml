@@ -3834,7 +3834,7 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - id: run
         env:
-          REF: ${{ github.sha }}
+          REF: ${{ github.event.pull_request.head.sha || github.sha }}  # a pull request's own commit: its merge ref moves with the base
           SWIFT_TARGETS: ${{ needs.path_route.outputs.swift_targets }}
           SWIFT_FILTER: ${{ needs.path_route.outputs.swift_filter }}
           SWIFT_PRIORITY_FILTER: ${{ needs.path_route.outputs.swift_priority_filter }}

@@ -874,14 +874,36 @@ class PullRequestSwiftSuites(unittest.TestCase):
         self.assertFalse(evaluate(job["if"], dispatch))
         self.assertTrue(evaluate(job["if"], {**dispatch, "vars.CI_CMUX_NEXT_SWIFT_TEST_STEP": "1"}))
 
+    def test_a_filter_past_the_fleet_env_limit_keeps_the_suites_that_fit(self):
+        suites = [f"Suite{i:02d}WithALongEnoughNameTests" for i in range(40)]
+        long_filter = ".*(" + "|".join(suites) + ")\\."
+        self.assertGreater(len(long_filter), 1024)
+        with tempfile.TemporaryDirectory() as tmp:
+            client = Path(tmp) / "client"
+            client.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "$ARGS_OUT"\nexit 0\n')
+            client.chmod(0o755)
+            done = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh")],
+                                  env={"PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "CMUX_CI_CLIENT": str(client),
+                                       "REF": "f" * 40, "SWIFT_SUITES_ONLY": "1", "SWIFT_PRIORITY_FILTER": long_filter,
+                                       "ARGS_OUT": str(Path(tmp) / "args"), "GITHUB_OUTPUT": str(Path(tmp) / "out")},
+                                  capture_output=True, text=True, timeout=15)
+            args = (Path(tmp) / "args").read_text().splitlines()
+        sent = next(a for a in args if a.startswith("SWIFT_PRIORITY_FILTER="))[len("SWIFT_PRIORITY_FILTER="):]
+        self.assertLessEqual(len(sent.encode()), 1024)
+        self.assertTrue(sent.startswith(".*(Suite00WithALongEnoughNameTests|") and sent.endswith(")\\."), sent)
+        self.assertIn("left out to keep the filter within 1024 bytes", done.stdout)
+        self.assertIn("SWIFT_SUITES_ONLY=1", args)
+
     def test_suites_only_runs_the_changed_suites_and_nothing_else(self):
         status, verdict, rows, calls = run_fleet_swift_tests(
             build_exit=0, extra_env={"SWIFT_SUITES_ONLY": "1", "SWIFT_PRIORITY_FILTER": self.PRIORITY})
         self.assertEqual((status, verdict), (0, "verdict=pass"))
         self.assertEqual([name for name, _ in rows], ["Select Xcode", "Web bundles", "Build package and tests",
                                                       "Compile string catalogs into the resource bundles",
+                                                      "Find the main-thread-heavy suites",
                                                       "Run the changed Swift suites"])
-        self.assertIn(f"--filter {self.PRIORITY}", calls)
+        # The suites the full pass runs in processes of their own stay out of the shared run.
+        self.assertIn(f"--filter {self.PRIORITY} --skip CloudBringBackTests|CommitBoundaryAppKitTests|HeavyTests", calls)
         status, verdict, rows, _ = run_fleet_swift_tests(
             build_exit=0, suite_exit=3, extra_env={"SWIFT_SUITES_ONLY": "1", "SWIFT_PRIORITY_FILTER": self.PRIORITY})
         self.assertEqual((status, verdict), (1, "verdict=fail"))
