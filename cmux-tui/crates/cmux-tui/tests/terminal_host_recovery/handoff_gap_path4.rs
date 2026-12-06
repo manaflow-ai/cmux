@@ -58,7 +58,11 @@ fn identify_pid(socket: &Path) -> Option<u64> {
     (reply["ok"] == true).then(|| reply["data"]["pid"].as_u64()).flatten()
 }
 
-fn read_output(socket: &Path, terminal: &str, after: Option<u64>) -> Option<serde_json::Value> {
+fn read_output(
+    socket: &Path,
+    terminal: &str,
+    after: Option<u64>,
+) -> Option<Result<serde_json::Value, String>> {
     let mut params = serde_json::json!({
         "machine": "current", "session": "current", "terminal": terminal, "max_bytes": 65536,
     });
@@ -72,7 +76,7 @@ fn read_output(socket: &Path, terminal: &str, after: Option<u64>) -> Option<serd
             "operation": "terminal.output_read", "params": params,
         }),
     )?;
-    (reply["ok"] == true).then(|| reply["result"].clone())
+    Some(if reply["ok"] == true { Ok(reply["result"].clone()) } else { Err(reply.to_string()) })
 }
 
 /// Runs `f` with a deadline: a call still running after READ_BOUND counts as failed (its thread
@@ -90,6 +94,8 @@ struct Seen {
     /// (when, owner pid) of every answered output read.
     answers: Vec<(Instant, u64)>,
     failed: u64,
+    /// Why each failed read failed (the first few).
+    failures: Vec<String>,
     /// How many times each printed line number was read.
     lines: HashMap<u64, u32>,
     /// Text after the last newline of the previous contiguous window.
@@ -135,7 +141,13 @@ fn reader(socket: PathBuf, terminal: String, stop: Arc<AtomicBool>, seen: Arc<Mu
             pid.and_then(|_| bounded(move || read_output(&read_socket, &read_terminal, after)));
         let mut seen = seen.lock().unwrap();
         match (pid, read) {
-            (Some(pid), Some(result)) => {
+            (Some(_), Some(Err(error))) | (None, Some(Err(error))) => {
+                seen.failed += 1;
+                if seen.failures.len() < 8 {
+                    seen.failures.push(error.chars().take(300).collect());
+                }
+            }
+            (Some(pid), Some(Ok(result))) => {
                 let start = result["start_offset"].as_str().and_then(|v| v.parse::<u64>().ok());
                 let end = result["next_offset"].as_str().and_then(|v| v.parse::<u64>().ok());
                 seen.answers.push((Instant::now(), pid));
@@ -155,7 +167,13 @@ fn reader(socket: PathBuf, terminal: String, stop: Arc<AtomicBool>, seen: Arc<Mu
                     }
                 }
             }
-            _ => seen.failed += 1,
+            (pid, _) => {
+                seen.failed += 1;
+                if seen.failures.len() < 8 {
+                    let what = if pid.is_none() { "identify" } else { "read" };
+                    seen.failures.push(format!("{what}: no answer within {READ_BOUND:?}"));
+                }
+            }
         }
         drop(seen);
         if let Some(rest) = PROBE_EVERY.checked_sub(tick.elapsed()) {
@@ -317,7 +335,7 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
         "p50_ms": p50, "p95_ms": p95, "max_ms": max,
         "failed_requests": seen.failed, "lost_bytes": lost_bytes, "dup_bytes": dup_bytes,
         "lines_seen": seen.lines.len(), "first_line": lo, "last_line": hi,
-        "rewinds": seen.rewinds, "holes": seen.holes, "unrecovered": unrecovered,
+        "rewinds": seen.rewinds, "holes": seen.holes, "failures": seen.failures, "unrecovered": unrecovered,
         "gaps_ms": gaps, "all_running_ms": ready_ms,
     });
     println!("HANDOFF_GAP_PATH4 {result}");
