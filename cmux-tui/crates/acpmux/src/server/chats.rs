@@ -121,6 +121,9 @@ pub(super) async fn route(
     params: Value,
     sender_token: Option<crate::sender_token::Presented>,
 ) -> Result<Value, RpcError> {
+    if m == crate::rpc::method::SESSION_PROMPT {
+        crate::prompt_probe::mark_params("route", &params);
+    }
     // A read-only paired machine reads, nothing else (`pairing.rs`), before any dispatcher.
     let params = super::pairing::gate(conn, m, params)?;
     // So does a teammate through the Cloud carrier, to its verbs (`carrier.rs`).
@@ -139,6 +142,9 @@ pub(super) async fn route(
         );
     }
     hub.prepare_store_request(m, &params).await;
+    if m == crate::rpc::method::SESSION_PROMPT {
+        crate::prompt_probe::mark_params("gate", &params);
+    }
     if m == crate::rpc::method::MUX_SHUTDOWN {
         tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: store gate passed");
     }
@@ -205,6 +211,9 @@ pub(super) async fn route(
     // So do the sub-session methods (`subsessions.rs`): this daemon's own sessions only.
     if let Some(reply) = heap(|| super::subsessions::dispatch(hub, conn, m, &params)).await {
         return reply;
+    }
+    if m == crate::rpc::method::SESSION_PROMPT {
+        crate::prompt_probe::mark_params("mid", &params);
     }
     if let Some(reply) = heap(|| super::races::dispatch(hub, conn, m, &params)).await {
         return reply;

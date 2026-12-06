@@ -175,6 +175,7 @@ pub(crate) mod kept_credential;
 pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;
+pub mod model_router;
 pub mod parked_wait;
 pub(crate) mod pause_quiet;
 pub mod spec_exec;
@@ -471,6 +472,7 @@ pub mod sim_agent;
 pub(crate) mod slow_notice;
 // The scanner is `test_support`'s, a unix module; the scan reads the same sources anywhere.
 pub mod perf_watch;
+pub mod prompt_probe;
 pub mod scorecard;
 pub mod scorecard_replay;
 #[cfg(all(test, acpmux_tests_rest, unix))]
