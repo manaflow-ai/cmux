@@ -419,27 +419,32 @@ final class KeyboardPinTrace: NSObject {
         return nil
     }
 
-    /// The chat surface on screen (`ChatBottomPinSource`): the one whose
-    /// transcript shows the most of itself in the window (a workspace's tab
-    /// pages keep their neighbours laid out beside the one shown).
+    /// The chat surface on screen (`ChatBottomPinSource`): the one holding the
+    /// composer field that has the keyboard, else the one whose transcript
+    /// shows the most of itself in the window (a workspace's tab pages keep
+    /// their neighbours laid out beside the one shown). A conversation under a
+    /// sheet shows more of itself than the sheet's own: the Chief tab's root
+    /// under New Message, whose conversation under To: is the one typed in.
     static func pinSource(in window: UIWindow) -> (source: any ChatBottomPinSource, transcript: UIScrollView, page: UIView)? {
-        var best: (source: any ChatBottomPinSource, transcript: UIScrollView, page: UIView)?
-        var bestArea: CGFloat = 0
+        var shown: [(source: any ChatBottomPinSource, transcript: UIScrollView, page: UIView, area: CGFloat)] = []
+        var typedIn: UIView?
         func walk(_ view: UIView) {
             guard !view.isHidden, view.alpha > 0.01 else { return }
             if let source = view.next as? any ChatBottomPinSource, let transcript = source.chatPinTranscript,
                transcript.window === window {
                 let visible = MobileKeyboardProbe().onScreen(transcript, in: window).intersection(window.bounds)
                 let area = visible.isNull ? 0 : visible.width * visible.height
-                if area > bestArea {
-                    best = (source, transcript, view)
-                    bestArea = area
-                }
+                if area > 0 { shown.append((source, transcript, view, area)) }
+            }
+            if typedIn == nil, view.isFirstResponder, let id = view.accessibilityIdentifier, fieldIDs.contains(id) {
+                typedIn = view
             }
             for sub in view.subviews { walk(sub) }
         }
         walk(window)
-        return best
+        let holding = typedIn.map { field in shown.filter { field.isDescendant(of: $0.page) } } ?? []
+        // The first of the largest, as the walk meets them.
+        return (holding.isEmpty ? shown : holding).max { $0.area < $1.area }.map { ($0.source, $0.transcript, $0.page) }
     }
 
     /// The newest row drawn in a transcript (the lowest visible cell of a collection view, else the
