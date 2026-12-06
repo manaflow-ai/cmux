@@ -6859,6 +6859,9 @@ jobs:
         timeout-minutes: 12  # the check is bounded at 10 (scripts/ci/timeout.sh 600)
         run: scripts/ci/cmux-machine-channel-skew.sh "$GITHUB_SHA" "$RUNNER_TEMP/machine-channel-skew.txt"
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Sign and upload the channel
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -7062,6 +7065,9 @@ jobs:
             fi
           fi
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       # cmuxterm-hq docs/design/nightly-live-updates.md step 1: cmux-tui/<sha>/mac-live.json (written once; `cmux app
       # try SHA` takes it live) and cmux-tui/channels/mac-live.json (forward only), the same envelope and key with
       # purpose cmux-mac-live-update. It names the commit's darwin daemon binaries from the manifest (the Cloud
