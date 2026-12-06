@@ -519,7 +519,7 @@ public final class StreamedBrowserModel: BrowserTabState {
                 ? String(localized: "This page is open on another device.")
                 : String(localized: "Your Mac stopped this page."))
         case .waitForLink:
-            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : String(localized: "Reconnecting to the Mac…"))
+            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : LinkError.reconnectingLine())
         }
     }
 
@@ -656,8 +656,8 @@ public final class StreamedBrowserModel: BrowserTabState {
     }
 
     /// The Mac did not load an address: the page stays where it is (the address bar
-    /// goes back to it) and the person reads why, in this phone's words when the Mac
-    /// named the reason.
+    /// goes back to it) and the person reads why: the Mac's own words, as they come (T45: the
+    /// phone adds no rule of its own, such as "can't open from your iPhone").
     func refused(code: String?, reason: String?) {
         // The refusal of the phone's own navigation: nothing loads. A link's inside the
         // page: the Mac is taking the page back, and its reports say when it is done.
@@ -666,16 +666,13 @@ public final class StreamedBrowserModel: BrowserTabState {
             url = from
             isLoading = false
         }
-        notice = Self.refusalText(code: code) ?? reason ?? String(localized: "Your Mac can't open this address.")
+        notice = reason.flatMap { $0.isEmpty ? nil : $0 } ?? Self.refusalText(code: code) ?? String(localized: "Your Mac can't open this address.")
     }
 
+    /// Words for a refusal the Mac sent with no reason of its own.
     static func refusalText(code: String?) -> String? {
         switch code {
-        case "file_not_shared": String(localized: "This file isn't in a folder this Mac shares with your iPhone.")
-        case "file_missing": String(localized: "There's no such file in the folders this Mac shares.")
-        case "script": String(localized: "Scripts can't run from your iPhone's address bar.")
-        case "browser_page": String(localized: "Browser settings and internal pages can't open from your iPhone.")
-        case "app_scheme": String(localized: "Links that open other apps on your Mac can't open from your iPhone.")
+        case "file_missing": String(localized: "There's no such file on this Mac.")
         case "malformed": String(localized: "This address can't be opened.")
         default: nil
         }

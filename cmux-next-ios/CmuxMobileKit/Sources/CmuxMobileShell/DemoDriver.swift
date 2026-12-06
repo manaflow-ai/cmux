@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "home-pull-refresh", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "home-pull-refresh", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -328,7 +328,9 @@ struct DemoDriver {
         case "onboarding": break  // driven by CmuxMobileOnboarding's script until the shell appears
         case "live": await live()
         case "live-terminal": await liveTerminal()
+        case "review-terminal": await reviewTerminal()
         case _ where Self.shellOpenNames.contains(name): await shellOpen(name)
+        case _ where Self.closedUnderYouNames.contains(name): await closedUnderYou(name)
         case _ where Self.navRouteNames.contains(name): await navRoute(name)
         case _ where Self.edgeSwipeNames.contains(name): await edgeSwipe(name)
         case "terminal-bench": await terminalBench()
@@ -458,6 +460,7 @@ struct DemoDriver {
         case "swipe-between-tabs": await swipeBetweenTabs()
         case _ where Self.feedClosedTabsNames.contains(name): await feedClosedTabs(name)
         case _ where Self.pageNoticeNames.contains(name): await pageNotice(name)
+        case _ where Self.linkNoticeNames.contains(name): await linkNotice(name)
         case _ where Self.updatingToastNames.contains(name): await updatingToast(name)
         case _ where Self.macStartingNames.contains(name): await macStarting(name)
         case _ where Self.offlineReasonNames.contains(name): await offlineReasons(name)
@@ -861,6 +864,38 @@ struct DemoDriver {
             step("result \(item.id): resolution=\(after?.resolution ?? "-") error=\(after?.error ?? "-")")
         }
         step("plan done")
+    }
+
+    /// The App Review demo's website terminal (`CMUX_MOBILE_REVIEW_DEMO=1`), sent each command of
+    /// `CMUX_MOBILE_DEMO_TERMINAL_COMMANDS` (separated by `;;`) through its composer's own send,
+    /// `CMUX_MOBILE_DEMO_TERMINAL_PAUSE` seconds apart (default 3): recordings of the demo shell's
+    /// answers on a simulator that takes no taps.
+    private func reviewTerminal() async {
+        let env = ProcessInfo.processInfo.environment
+        let commands = (env["CMUX_MOBILE_DEMO_TERMINAL_COMMANDS"] ?? "pwd")
+            .components(separatedBy: ";;")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let pace = env["CMUX_MOBILE_DEMO_TERMINAL_PAUSE"].flatMap(Double.init) ?? 3
+        let tabID = "review-t-web-zsh"
+        step("review-terminal start")
+        shell.tab = .workspaces
+        guard await until(30, { shell.store.workspace(id: "review-ws-web") != nil }),
+              let ws = shell.store.workspace(id: "review-ws-web") else { return step("review-terminal no workspace") }
+        shell.store.requestOpen(tabID: tabID, in: ws.id)
+        shell.workspacesPath = [ws]
+        await pause(1.5)
+        WorkspaceDemoDirector.shared.post(.activate(tabID))
+        guard await until(20, { shell.terminalTabs.model(forTabID: tabID) != nil }),
+              let model = shell.terminalTabs.model(forTabID: tabID) else { return step("review-terminal no model") }
+        await pause(pace)
+        for command in commands {
+            model.composerText = command
+            model.send()
+            step("review-terminal sent \(command)")
+            await pause(pace)
+        }
+        step("review-terminal done")
     }
 
     /// Live end to end (real Mac): the paired Mac's first terminal, with its colors printed in it,
@@ -1511,13 +1546,15 @@ final class DemoStartScript {
         AgentHarnessChoice(id: "claude", name: "Claude Code", family: "claude", isDefault: true,
                            models: [AgentModelChoice(id: "opus-9", name: "Opus 9", efforts: ["low", "medium", "high"], defaultEffort: "high"),
                                     AgentModelChoice(id: "sonnet-9", name: "Sonnet 9", efforts: ["low", "medium", "high"], defaultEffort: "medium")],
-                           defaultModel: "opus-9", askingModes: ["default", "plan"], startEffort: "high",
-                           reportedModes: [AgentSettingChoice(id: "default", name: "Manual"), AgentSettingChoice(id: "plan", name: "Plan")]),
+                           defaultModel: "opus-9", startEffort: "high",
+                           reportedModes: [AgentSettingChoice(id: "default", name: "Manual"), AgentSettingChoice(id: "plan", name: "Plan"),
+                                           AgentSettingChoice(id: "bypassPermissions", name: "Bypass permissions")]),
         AgentHarnessChoice(id: "codex", name: "Codex", family: "codex",
                            models: [AgentModelChoice(id: "luna-2", name: "Luna 2", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
                                     AgentModelChoice(id: "sol-2", name: "Sol 2", efforts: ["low", "medium", "high"], defaultEffort: "high")],
-                           defaultModel: "sol-2", askingModes: ["ask"], startEffort: "medium",
-                           reportedModes: [AgentSettingChoice(id: "ask", name: "Ask")]),
+                           defaultModel: "sol-2", startEffort: "medium",
+                           reportedModes: [AgentSettingChoice(id: "ask", name: "Ask"),
+                                           AgentSettingChoice(id: "agent-full-access", name: "Agent (full access)")]),
     ])
 
     init(_ script: String, catalog shown: AgentCatalog? = nil) {
