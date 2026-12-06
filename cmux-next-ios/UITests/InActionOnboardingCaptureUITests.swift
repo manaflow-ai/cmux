@@ -67,7 +67,11 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
     static func emailSent(_ app: XCUIApplication, address: String = "someone@example.com") -> String? {
         C.steps([
             { C.tap(labeled(app, "Continue with email"), "Continue with email", timeout: 25) },
-            { C.showKeyboard(app, field: app.textFields["Email"].firstMatch, "email field") },
+            {
+                // The address field takes focus as the sheet opens (its keyboard is up); tap it only if not.
+                if app.keyboards.firstMatch.waitForExistence(timeout: 8) { return nil }
+                return C.showKeyboard(app, field: app.textFields.firstMatch, "email field")
+            },
             { app.typeText(address + "\n"); return nil },
         ])
     }
@@ -98,13 +102,34 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
     /// Pulls a list down and holds it while its refresh runs.
     @MainActor
     static func pull(_ app: XCUIApplication) -> String? {
-        for _ in 0..<2 {
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
-            from.press(forDuration: 0.2, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)),
-                       withVelocity: .slow, thenHoldForDuration: 1.0)
-            if app.activityIndicators.firstMatch.waitForExistence(timeout: 1.5) { return nil }
+        let ledger = app.descendants(matching: .any)["refresh.ledger"]
+        func began() -> Bool {
+            guard ledger.exists, let value = ledger.value as? String else { return false }
+            return !value.contains("began=0 ")
+        }
+        for _ in 0..<3 {
+            pause(0.6)
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)),
+                       withVelocity: .slow, thenHoldForDuration: 0.25)
+            if began() || app.activityIndicators.firstMatch.waitForExistence(timeout: 1) { return nil }
         }
         return "no refresh spinner after the pull"
+    }
+
+    /// The refresh ledger's readout (DEBUG), so a pull is known to have started a refresh.
+    static let ledger = ["CMUX_MOBILE_REFRESH_LEDGER": "1"]
+
+    /// Scrolls a lazy list down so its lower sections (a result message under the offers) are built.
+    @MainActor
+    static func scrollDown(_ app: XCUIApplication, times: Int = 2) -> String? {
+        pause(0.8)
+        for _ in 0..<times {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+            pause(0.4)
+        }
+        return nil
     }
 
     // MARK: Welcome and email sign-in
@@ -284,7 +309,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                   reach: { app in Self.settingsRow(app, label: "Manaflow") }, expect: "Loading members", hold: 0.8),
             Scene(id: "settings-members-failed", faults: "auth.members=fail",
                   reach: { app in Self.settingsRow(app, label: "Manaflow") }, expect: "Couldn't load the team's members"),
-            Scene(id: "settings-members-pull", faults: "auth.members=refresh=10",
+            Scene(id: "settings-members-pull", env: Self.ledger, faults: "auth.members=refresh=10",
                   reach: { app in
                       C.steps([
                           { Self.settingsRow(app, label: "Manaflow") },
@@ -294,13 +319,53 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                   }, hold: 0.5),
             Scene(id: "settings-copy-logs", faults: "settings.copylogs=slow=10",
                   reach: { app in Self.settingsRow(app, id: "settings.copyLogs") }, hold: 1),
-            Scene(id: "app-locked", args: ["-cmuxMobile.settings.requireFaceID", "YES"], faults: "applock.auth=fail",
+            Scene(id: "app-locked", faults: "applock.auth=fail",
                   reach: { app in
-                      // Require Face ID is on (for this launch only, so nothing is left on): cmux opens locked, and
-                      // the owner check answers no, so the lock stays.
-                      C.wait(C.any(app, "cmuxMobile.appLock"), "the lock screen")
-                  }, expect: "cmux is locked", hold: 1),
+                      // Settings → Require Face ID on, cmux to the background and back: it locks, and the owner
+                      // check answers no, so the lock stays.
+                      C.steps([
+                          { C.tabBar(app, "Settings") },
+                          { Self.flipFaceID(app) },
+                          {
+                              // The lock holds from the next time cmux leaves the screen.
+                              XCUIDevice.shared.press(.home)
+                              _ = app.wait(for: .runningBackground, timeout: 8)
+                              Self.pause(1)
+                              app.activate()
+                              _ = app.wait(for: .runningForeground, timeout: 10)
+                              return nil
+                          },
+                          { C.wait(C.any(app, "cmuxMobile.appLock"), "the lock screen") },
+                      ])
+                  }, expect: "cmux is locked", hold: 1,
+                  after: { app in Self.faceIDOff(app) }),
         ])
+    }
+
+    @MainActor
+    static func faceIDSwitch(_ app: XCUIApplication) -> XCUIElement {
+        app.switches.matching(NSPredicate(format: "label CONTAINS[c] %@", "Require Face ID")).firstMatch
+    }
+
+    /// Settings → Require Face ID: its switch, tapped on the knob.
+    @MainActor
+    static func flipFaceID(_ app: XCUIApplication) -> String? {
+        let toggle = faceIDSwitch(app)
+        _ = toggle.waitForExistence(timeout: 6)
+        if let miss = reveal(app, toggle, "Require Face ID switch") { return miss }
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        return nil
+    }
+
+    /// Leaves Require Face ID stored off: a fresh launch (pinned off) turns the switch on and off again.
+    @MainActor
+    static func faceIDOff(_ app: XCUIApplication) {
+        app.terminate()
+        app.launch()
+        guard C.tabBar(app, "Settings") == nil, flipFaceID(app) == nil else { return }
+        pause(0.6)
+        _ = flipFaceID(app)
+        pause(0.6)
     }
 
     // MARK: Settings: Devices, Connection, Terminal Sizing
@@ -308,7 +373,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
     @MainActor
     func testSettingsDevicesConnection() {
         run([
-            Scene(id: "devices-loading", faults: "devices.load=hang",
+            Scene(id: "devices-loading", faults: "devices.load=hang,macs.account=empty",
                   reach: { app in Self.settingsRow(app, id: "settings.devices") }, expect: "Loading…", hold: 0.6),
             Scene(id: "devices-empty", faults: "devices.load=empty",
                   reach: { app in Self.settingsRow(app, id: "settings.devices") }, expect: "Sign in to cmux on your Mac"),
@@ -316,7 +381,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                   reach: { app in Self.settingsRow(app, id: "settings.devices") }, expect: "Couldn't load devices"),
             Scene(id: "devices-network-unavailable", faults: "devices.relay=off",
                   reach: { app in Self.settingsRow(app, id: "settings.devices") }, expect: "Connections outside this network"),
-            Scene(id: "devices-pull", faults: "devices.load=refresh=10",
+            Scene(id: "devices-pull", env: Self.ledger, faults: "devices.load=refresh=10",
                   reach: { app in
                       C.steps([
                           { Self.settingsRow(app, id: "settings.devices") },
@@ -329,7 +394,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                       C.steps([
                           { Self.settingsRow(app, id: "settings.devices") },
                           { C.swipeLeft(app.cells.containing(NSPredicate(format: "label CONTAINS %@", "Mac Studio")).firstMatch, "Mac Studio row") },
-                          { C.tap(app.buttons["Delete"].firstMatch, "swipe Delete") },
+                          { C.tap(app.buttons["Remove"].firstMatch, "swipe Remove") },
                           { C.tap(app.alerts.buttons["Remove"].firstMatch, "alert Remove") },
                           { Self.pause(0.8); self.extraShot("devices-remove-failed", "removing"); return nil },
                       ])
@@ -344,11 +409,10 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                           {
                               // A fresh install asks for the camera: the sheet waits on the system's question.
                               let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-                              let ask = springboard.alerts.firstMatch
-                              if ask.waitForExistence(timeout: 6) {
+                              let deny = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["Don’t Allow", "Don't Allow"])).firstMatch
+                              if deny.waitForExistence(timeout: 6) {
                                   self.extraShot("pair-scanner-camera", "asking")
-                                  let deny = ask.buttons["Don’t Allow"].exists ? ask.buttons["Don’t Allow"] : ask.buttons["Don't Allow"]
-                                  if deny.exists { deny.tap() }
+                                  deny.tap()
                               }
                               return nil
                           },
@@ -390,7 +454,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
     func testSettingsBilling() {
         let free = ["CMUX_MOBILE_BILLING_DEMO": "free"]
         let buyPro: @MainActor (XCUIApplication) -> String? = { app in
-            C.steps([{ Self.plans(app) }, { Self.scrollTap(app, C.any(app, "BillingOfferBuy.pro"), "Pro buy button") }])
+            C.steps([{ Self.plans(app) }, { Self.scrollTap(app, C.any(app, "BillingOfferBuy.pro"), "Pro buy button") }, { Self.scrollDown(app) }])
         }
         run([
             Scene(id: "billing-loading", args: Self.billingArgs, env: free, faults: "billing.account=hang",
@@ -408,14 +472,14 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
             Scene(id: "billing-purchase-progress", args: Self.billingArgs, env: free, faults: "billing.purchase=hang",
                   reach: buyPro, expect: "Completing your purchase", hold: 0.6),
             Scene(id: "billing-purchase-progress+restoring", args: Self.billingArgs, env: free, faults: "billing.restore=hang",
-                  reach: { app in C.steps([{ Self.plans(app) }, { Self.scrollTap(app, C.any(app, "BillingRestore"), "Restore Purchases") }]) },
+                  reach: { app in C.steps([{ Self.plans(app) }, { Self.scrollTap(app, C.any(app, "BillingRestore"), "Restore Purchases") }, { Self.scrollDown(app) }]) },
                   expect: "Restoring purchases", hold: 0.6),
             Scene(id: "billing-purchase-progress+pending", args: Self.billingArgs, env: free, faults: "billing.purchase=pending",
                   reach: buyPro, expect: "waiting for approval"),
             Scene(id: "billing-purchase-progress+awaiting-server", args: Self.billingArgs, env: free, faults: "billing.purchase=deferred",
                   reach: buyPro, expect: "as soon as cmux confirms"),
             Scene(id: "billing-restored-none", args: Self.billingArgs, env: free,
-                  reach: { app in C.steps([{ Self.plans(app) }, { Self.scrollTap(app, C.any(app, "BillingRestore"), "Restore Purchases") }]) },
+                  reach: { app in C.steps([{ Self.plans(app) }, { Self.scrollTap(app, C.any(app, "BillingRestore"), "Restore Purchases") }, { Self.scrollDown(app) }]) },
                   expect: "No active App Store subscription"),
         ])
     }
@@ -424,7 +488,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
     func testSettingsBillingFailures() {
         let free = ["CMUX_MOBILE_BILLING_DEMO": "free"]
         let buyPro: @MainActor (XCUIApplication) -> String? = { app in
-            C.steps([{ Self.plans(app) }, { Self.scrollTap(app, C.any(app, "BillingOfferBuy.pro"), "Pro buy button") }])
+            C.steps([{ Self.plans(app) }, { Self.scrollTap(app, C.any(app, "BillingOfferBuy.pro"), "Pro buy button") }, { Self.scrollDown(app) }])
         }
         run([
             Scene(id: "billing-failures", args: Self.billingArgs, env: free, faults: "billing.purchase=mismatch",
@@ -459,7 +523,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
     @MainActor
     static func longLook(_ app: XCUIApplication) -> String? {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let allow = springboard.alerts.buttons.matching(NSPredicate(format: "label == 'Allow'")).firstMatch
+        let allow = springboard.buttons.matching(NSPredicate(format: "label == 'Allow'")).firstMatch
         if allow.waitForExistence(timeout: 10) { allow.tap() }
         pause(3)
         XCUIDevice.shared.press(.home)

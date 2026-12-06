@@ -28,9 +28,10 @@ enum MockFaults {
         mode.map { String($0.split(whereSeparator: { $0 == ":" || $0 == "=" }).first ?? "") }
     }
 
-    /// Never returns (the loading state stays), short of cancellation.
+    /// Never returns, cancelled or not (the loading state stays): a server that never answers. A view's
+    /// `.task` cancelled on navigation must not turn the hang into an answer.
     static func hang() async {
-        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+        await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
     }
 }
 #endif
