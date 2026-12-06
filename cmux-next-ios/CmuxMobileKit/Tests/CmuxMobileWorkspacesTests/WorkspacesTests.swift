@@ -872,13 +872,18 @@ import SwiftUI
         }
     }
 
-    @Test func backLeavesTheWorkspaceWithoutPageHistory() {
+    /// Back on a tab with no page history (an agent tab, a docs tab) leaves the workspace. It leaves once: since
+    /// #75569 the screen goes back to Workspaces once (`exitOnce`), whichever way asks first, so a second Back
+    /// while it leaves does not pop the screen under it. Each tab gets its own screen here.
+    @Test(arguments: ["t-claude", "t-docs"])
+    func backLeavesTheWorkspaceWithoutPageHistory(_ id: String) {
         let (_, source) = make()
         var left = 0
         source.exit = { left += 1 }
-        source.goBack("t-claude")
-        source.goBack("t-docs")
-        #expect(left == 2)
+        source.goBack(id)
+        #expect(left == 1)
+        source.goBack(id)
+        #expect(left == 1, "a second Back while the screen leaves popped the screen under it")
     }
 }
 /// A terminal content that adds its own page menu actions and records grid prep.
