@@ -230,7 +230,7 @@ public final class MainThreadWatchdog: Sendable {
     /// The starvation probe's chain of checks (+Starvation), and whether an answer or its report is outstanding.
     /// A check may run up to 2.5 s early on a wake that already happened (``WakeCoalescer``): at idle it costs no wake
     /// of its own (0.20/s on cmux20-bench, 2026-11-25).
-    let probeTimer = DemandTimer(owner: "MainThreadWatchdog.starvationProbe", early: .milliseconds(2_500))
+    let probeTimer = MainThreadWatchdog.makeProbeTimer()
     let probeReportQueue = DispatchQueue(label: "cmux-next.starvation-reports", qos: .utility)
     let probeOutstanding = Atomic<Bool>(false)
     /// Starvation records so far: their hang files' keys (+Starvation).
