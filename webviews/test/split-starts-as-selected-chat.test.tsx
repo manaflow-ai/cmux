@@ -165,7 +165,8 @@ test("a Cloud chat's agent is held for the page's Cloud start without becoming C
   holdCloudAgentPick({ harness: "codex", model: "gpt-6.2-sol", effort: "xhigh", handed: true }, { remember: false });
   expect(cloudAgentPick()).toEqual({ harness: "codex", model: "gpt-6.2-sol", effort: "xhigh", handed: true });
   expect(cloudLastPick()).toBeUndefined();
-  // A person's Cloud pick is still remembered.
+  // A person's Cloud pick is still remembered, as the agent the machine runs: this Mac's sr2 profile of
+  // Claude Code is Claude Code there (targetAvailability.ts).
   holdCloudAgentPick({ harness: "claude-sr2", model: "claude-opus-5-5" });
-  expect(cloudLastPick()?.harness).toBe("claude-sr2");
+  expect(cloudLastPick()).toEqual({ harness: "claude", model: "claude-opus-5-5" });
 });

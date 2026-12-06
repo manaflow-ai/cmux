@@ -3,7 +3,15 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { teardownDom } from "../../../test/support/domTeardown";
-import { cloudPickerReason, cloudPickerState, readCloudServed, useCloudServed, type CloudServed } from "./cloudServed";
+import {
+  cloudAccountFor,
+  cloudPickerReason,
+  cloudPickerState,
+  readCloudServed,
+  useCloudServed,
+  useCloudAccountSetup,
+  type CloudServed,
+} from "./cloudServed";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -236,4 +244,45 @@ test("the host's endpoint support is exact and overrides family prefixes", () =>
   expect(cloudPickerState(served, "deepseek-copy")).toBe("unsupported");
   expect(cloudPickerState(served, "claude-local")).toBe("unsupported");
   expect(cloudPickerState(served, "claude")).toBe("ready");
+});
+
+// The host names the connection a Cloud start runs on per family (CloudSetup `Account`, `cloud.setupState`
+// `accounts`): the composer's account card names it on Cloud ("Work token"), not this Mac's CLI login.
+test("the host's Cloud accounts are read per family and found for a harness of that family", () => {
+  const served = readCloudServed({
+    runnableFamilies: ["claude", "codex"],
+    families: { claude: true, codex: false },
+    accounts: {
+      claude: { id: "claude-token-1", label: "Work token", kind: "claude-token" },
+      codex: { id: "", label: "nameless" },
+      gemini: "bad",
+    },
+  });
+  expect(served?.accounts).toEqual({ claude: { id: "claude-token-1", label: "Work token", kind: "claude-token" } });
+  expect(cloudAccountFor(served, "claude")?.label).toBe("Work token");
+  expect(cloudAccountFor(served, "codex")).toBeUndefined();
+  expect(readCloudServed({ runnableFamilies: ["claude"], families: { claude: true } })?.accounts).toBeUndefined();
+});
+
+test("the v2 account context refreshes the Cloud account name and opens that family's settings", async () => {
+  const container = installDom();
+  const calls: { method: string; params?: Record<string, unknown> }[] = [];
+  let label = "Work setup token";
+  const call = async (method: string, params?: Record<string, unknown>) => {
+    calls.push({ method, params });
+    return { ...reply({ claude: true }), accounts: { claude: { id: "work-token", label, kind: "claude-token" } } };
+  };
+  let seen!: ReturnType<typeof useCloudAccountSetup>;
+  function Probe() {
+    seen = useCloudAccountSetup(call, true);
+    return null;
+  }
+  root = createRoot(container);
+  await act(async () => root!.render(<Probe />));
+  expect(cloudAccountFor(seen.served, "claude")?.label).toBe("Work setup token");
+  label = "Replacement setup token";
+  await act(async () => seen.refresh());
+  expect(cloudAccountFor(seen.served, "claude")?.label).toBe(label);
+  await act(async () => seen.openSettings("claude"));
+  expect(calls.at(-1)).toEqual({ method: "cloud.connect", params: { family: "claude" } });
 });

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { cloudTargetServed } from "../targetAvailability";
+import { useCallback, useEffect, useRef, useState, useContext } from "react";
 import { type AcpmuxSnapshot } from "../model";
 import { newTabChipSnapshot } from "../newtab/chipDefaults";
 import { useHarnessesPage } from "../harnesses/harnessesPage";
@@ -26,6 +27,7 @@ import { useSignIn } from "../signIn";
 import { callNative } from "../callNative";
 import { holdModePick } from "../heldModePick";
 import { TerminalPickersNote } from "../TerminalPickersNote";
+import { CloudServedContext } from "../cloudServed";
 
 /// New Tab composer chips (cx-e2aa): no chat exists yet, so a pick starts a deferred switch to the shown
 /// agent in the page's project (`chat.new {deferred}`). acpmux starts the session behind the page, which
@@ -88,7 +90,10 @@ function PickerChips({
   const picked = useCloudAgentPicked();
   const onCloud = isCloudPickerActive(snapshot);
   const thisMac = localPickForCloud(snapshot);
-  const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked ?? null).harness : undefined;
+  // What the host says Cloud serves: a pick of an agent Cloud lacks reads as the one Cloud runs.
+  // None (an older host, a linked machine): the machine's own agents, as the picker then lists.
+  const served = cloudTargetServed(snapshot.catalog, useContext(CloudServedContext)?.served) ?? null;
+  const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked ?? null, served).harness : undefined;
   const picker = usePickerCatalog(
     snapshot.catalog,
     onCloud
@@ -103,7 +108,7 @@ function PickerChips({
   // The pick drawn and sent. A pick naming no model or level starts on the catalog's default for the
   // agent and that model's default level, so the start runs what the chip says, never the machine's
   // saved defaults.
-  const cloud = onCloud ? resolveCloudPick(thisMac, picker.catalog.harnesses, picked) : undefined;
+  const cloud = onCloud ? resolveCloudPick(thisMac, picker.catalog.harnesses, picked, served) : undefined;
   // Chips and Cloud send share one source (cloudStartPick).
   publishCloudAgentShown(cloud);
   const localSession = cloud !== undefined && !!snapshot.summary?.sessionId;

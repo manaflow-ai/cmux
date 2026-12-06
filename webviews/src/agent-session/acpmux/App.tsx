@@ -1,3 +1,4 @@
+import { CloudServedContext, useCloudAccountSetup } from "./cloudServed";
 import { composerHealthHarness } from "./composerPickerEntries";
 import { cloudStartGoes } from "./cloudStartJustGo.experiment";
 import { useFold } from "./conversation/fold";
@@ -5634,6 +5635,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const cloudSetupNeed = heldCloudSetup(cloudStart);
   const cloudSetupWaiting = cloudStart?.signingIn === true;
   const accountMachines = useCloudMachines();
+  const cloudAccountPickerActive = cloudPicked || isCloudV2Chat(snapshot.summary);
+  const cloudPickerSetup = useCloudAccountSetup(callNative, cloudAccountPickerActive);
   const modelConnect = useMemo(
     () =>
       setupConnect(
@@ -12863,7 +12866,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               <OpenBackgroundTasks.Provider value={quick ? undefined : openBackgroundTask}>
                 <ClaudeConnectContext.Provider value={modelConnect}>
                   <TranscriptRowsContext.Provider value={rowsRef}>
-                    <NoticeSlot>{pane}</NoticeSlot>
+                    <CloudServedContext.Provider value={cloudAccountPickerActive ? cloudPickerSetup : undefined}>
+                      <NoticeSlot>{pane}</NoticeSlot>
+                    </CloudServedContext.Provider>
                   </TranscriptRowsContext.Provider>
                 </ClaudeConnectContext.Provider>
               </OpenBackgroundTasks.Provider>

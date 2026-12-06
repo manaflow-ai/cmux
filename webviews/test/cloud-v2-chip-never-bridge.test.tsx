@@ -80,7 +80,11 @@ const OPUS = "claude/claude-opus-5-5";
 
 /// The composer's chips for a chat on the Cloud v2 bridge, as acpmux lists the bridge: a harness named
 /// "Cloud V2" beside the person's agents. `summary` is the chat's; `sessions` the pane's listed rows.
-async function mountBridgeChat(summary: Record<string, unknown> | undefined, more: Record<string, unknown> = {}) {
+async function mountBridgeChat(
+  summary: Record<string, unknown> | undefined,
+  more: Record<string, unknown> = {},
+  served?: unknown,
+) {
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
@@ -133,11 +137,14 @@ async function mountBridgeChat(summary: Record<string, unknown> | undefined, mor
       />
     );
   }
+  const { CloudServedContext } = await import("../src/agent-session/acpmux/cloudServed");
   root = createRoot(host);
   await act(async () => {
     root!.render(
       <QueryClientProvider client={new QueryClient()}>
-        <Host />
+        <CloudServedContext.Provider value={served ? { served: served as never } : undefined}>
+          <Host />
+        </CloudServedContext.Provider>
       </QueryClientProvider>,
     );
   });
@@ -268,4 +275,45 @@ test("a running bridge chat's model menu is its agent's: no bridge mark or name,
   expect(text).not.toContain("Codex");
   expect(text).not.toContain("Cloud V2");
   expect(text).not.toMatch(/\bCV\b/);
+});
+
+test("an opened v2 chat names its Cloud setup-token account instead of this Mac's auth source", async () => {
+  await mountBridgeChat(
+    { sessionId: "s-account", model: OPUS, turnCount: 2, authSource: "SR2 token" },
+    {},
+    {
+      runnableFamilies: ["claude", "codex"],
+      families: { claude: true },
+      accounts: { claude: { id: "claude-token-work", label: "Work setup token", kind: "claude-token" } },
+    },
+  );
+  await click(host.querySelector<HTMLButtonElement>('button[data-menu="Model"]')!);
+  const avatar = dom.window.document.querySelector<HTMLButtonElement>(".acpmux-cols-profile");
+  expect(avatar?.getAttribute("aria-label")).toBe("Claude Code · Account: Work setup token");
+  await click(avatar!);
+  const text = dom.window.document.body.textContent ?? "";
+  expect(text).toContain("Work setup token");
+  expect(text).not.toContain("SR2 token");
+  expect(text).not.toContain("CLI login");
+  neverBridge();
+});
+
+test("a v2 chat waiting for its model names the same agent and Cloud account as its remembered pill", async () => {
+  const { rememberCloudV2Model } = await import("../src/agent-session/acpmux/cloudV2");
+  rememberCloudV2Model(OPUS);
+  await mountBridgeChat(
+    { sessionId: "s-pending-account" },
+    {},
+    {
+      runnableFamilies: ["claude", "codex"],
+      families: { claude: true },
+      accounts: { claude: { id: "work-token", label: "Work setup token", kind: "claude-token" } },
+    },
+  );
+  expect(chip()).toContain("Opus 5.5");
+  await click(host.querySelector<HTMLButtonElement>('button[data-menu="Model"]')!);
+  expect(dom.window.document.querySelector(".acpmux-cols-profile")?.getAttribute("aria-label")).toBe(
+    "Claude Code · Account: Work setup token",
+  );
+  neverBridge();
 });

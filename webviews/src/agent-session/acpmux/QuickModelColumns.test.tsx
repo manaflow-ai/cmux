@@ -240,7 +240,8 @@ function Harness({
             calls.fast.push(on);
           },
         },
-        account: { sessionId: "chat-1", accounts },
+        // A Cloud start's menu has no chat routes: its account is the Cloud connection (`menu.cloud`).
+        ...(session.cloud ? { cloud: session.cloud } : { account: { sessionId: "chat-1", accounts } }),
         search: {
           // A trailing level word names the level a match lands with, as the real search's does ("sol high").
           find: (query) => {
@@ -288,6 +289,8 @@ type Session = {
   /// The pane runs a harness's own login in a terminal (ChatAccounts.logIn).
   terminalLogIn?: boolean;
   setup?: { text: string; detail?: string; busy: boolean; actions: { label: string; run(): void }[] };
+  /// The menu is for a chat a Cloud machine starts: its Cloud accounts by harness, and Add account's way in.
+  cloud?: { accounts: Record<string, { name: string } | undefined>; add?(harness: string): void };
 };
 
 async function openMenu(
@@ -1772,4 +1775,33 @@ test("harness install/setup strip sits in the models column, not above the left 
   const wrap = lists.querySelector(":scope > .acpmux-cols-setup-wrap");
   expect(wrap).not.toBeNull();
   expect(wrap?.querySelector(".acpmux-cols-setup")?.textContent).toContain("Installing Gemini CLI…");
+});
+
+// With Cloud as the target, the card named "CLI login · Claude Code", this Mac's own Claude login, which serves
+// no Cloud chat. It names the connection a Cloud start runs on (the Settings > Cloud models row), and Add
+// account… opens Cloud's settings for it, never this Mac's sign-in sheet.
+test("on Cloud the card names Cloud's connection for the harness, never CLI login", async () => {
+  const added: string[] = [];
+  const calls = await openMenu([claudeCode, codex], "medium", undefined, {
+    signIn: "Claude subscription (keychain)",
+    cloud: { accounts: { claude: { name: "Work token" } }, add: (harness) => added.push(harness) },
+  });
+  const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
+  expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
+  await openCard();
+  const who = cardWho();
+  expect(who.name).toBe("Work token");
+  expect(who.detail).toBe("Claude Code");
+  expect(accountCard()!.textContent).not.toContain("CLI login");
+  const add = [...accountCard()!.querySelectorAll<HTMLElement>(".acpmux-cols-add")].at(0)!;
+  await click(add);
+  expect(added).toEqual(["claude"]);
+  expect(calls.added).toEqual([]);
+});
+
+test("on Cloud a harness with no Cloud connection is named by itself, not by this Mac's login", async () => {
+  await openMenu([claudeCode, codex], "medium", undefined, { cloud: { accounts: {} } });
+  await openCard();
+  expect(cardWho().name).toBe("Claude Code");
+  expect(accountCard()!.textContent).not.toContain("CLI login");
 });
