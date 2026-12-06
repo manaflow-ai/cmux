@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+@testable import CmuxNextDesign
 @testable import CmuxNextTerminal
 import CmuxNextTestSupport
 import Foundation
@@ -14,16 +15,21 @@ import Testing
     final class Harness {
         let io = ScriptedTerminalIO()
         let session: TerminalSession
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 240), styleMask: [.borderless],
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 480, height: 240), styleMask: [.borderless],
                               backing: .buffered, defer: false)
+        /// The scroll keys keep the cursor on screen from Ghostty's scrollbar update, which comes
+        /// from the renderer: the window draws while the runner's window server occludes it.
+        let drew = WindowDrawPolicy.drawsWhenOccluded
 
         @MainActor init() throws {
             _ = NSApplication.shared
             _ = GhosttyRuntime.shared
+            WindowDrawPolicy.drawsWhenOccluded = true
             session = TerminalSession(io: io)
             try #require(session.surfaceView.surface != nil, "libghostty created no surface")
             window.isReleasedWhenClosed = false
             window.contentView = session.view
+            window.orderFrontRegardless()
             session.view.layoutSubtreeIfNeeded()
             try #require(window.makeFirstResponder(session.surfaceView))
         }
@@ -32,6 +38,7 @@ import Testing
             session.surfaceView.toggleCopyModeOff()
             io.finish()
             window.close()
+            WindowDrawPolicy.drawsWhenOccluded = drew
         }
 
         var view: TerminalSurfaceView { session.surfaceView }

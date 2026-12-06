@@ -32,10 +32,9 @@ import Testing
         guard let config = ghostty_config_new() else { return ["no config"] }
         defer { ghostty_config_free(config) }
         let line = "keybind = ctrl+shift+f12=\(action)\n"
-        line.withCString { ghostty_config_load_string(config, $0, UInt(line.utf8.count), "test") }
-        return (0..<ghostty_config_diagnostics_count(config)).map {
-            ghostty_config_get_diagnostic(config, $0).message.map { String(cString: $0) } ?? ""
-        }
+        // An absolute path: Ghostty resolves the config's relative paths against its folder.
+        line.withCString { ghostty_config_load_string(config, $0, UInt(line.utf8.count), "/cmux-test/keybind.conf") }
+        return (0..<ghostty_config_diagnostics_count(config)).map { String(cString: ghostty_config_get_diagnostic(config, $0).message) }
     }
 
     @Test func theLinkedGhosttyReportsAnActionItDoesNotKnow() {
