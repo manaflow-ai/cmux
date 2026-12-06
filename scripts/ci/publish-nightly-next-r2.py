@@ -129,7 +129,8 @@ def stored_digest(key: str) -> tuple[int, str]:
     """(size, SHA-256) of the object's bytes as R2 stores them, read back through the S3 API.
 
     Straight from R2, not the public base: a CDN read can trickle (files.cmux.com served a binary at
-    4-35 KB/s), and upload-r2-object.py --download-to bounds each attempt and retries."""
+    4-35 KB/s), and upload-r2-object.py --download-to bounds each attempt and retries. A transient
+    read-back transport failure after the write is retried by upload_one."""
     with tempfile.TemporaryDirectory(prefix="nightly-next-r2-readback-") as scratch:
         copy = Path(scratch) / "object"
         subprocess.run([sys.executable, str(UPLOADER), "--endpoint-url", env("R2_ENDPOINT"),
