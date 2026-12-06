@@ -242,6 +242,8 @@ class LandTest(unittest.TestCase):
         self.assertIn("GH013", posts[0]["body"])
         self.assertEqual(out["_branch_calls"], [f"start revert/pr-49052 {self.tip[:7]}",
                                                 "+HEAD:refs/heads/revert/pr-49052"])
+        # the revert unblocks the NIGHTLY: labelled so an App approves it at compile-green
+        self.assertIn(("POST", "repos/o/r/issues/9/labels", {"labels": ["nightly-blocker"]}), api.calls)
 
     def test_teammate_culprit_opens_a_held_pr(self) -> None:
         api = FakeApi(author="lawrencecchen")
@@ -365,7 +367,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("feat-cmux-next", jobs["land"]["if"])
 
     def test_cargo_option(self) -> None:
-        # Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+        # Leo, 2026-11-29: "this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge".
         wf = self.load(fh.WORKFLOW)
         dispatch = (wf.get("on") or wf.get(True))["workflow_dispatch"]["inputs"]["check"]
         self.assertEqual(sorted(dispatch["options"]), sorted(fh.CHECKS))
