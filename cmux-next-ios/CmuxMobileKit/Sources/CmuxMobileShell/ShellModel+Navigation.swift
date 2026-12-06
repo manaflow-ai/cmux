@@ -12,6 +12,10 @@ enum ShellNavigationStep {
     /// Workspaces shows exactly `path`. A page already up is replaced in place and built again
     /// (`rebuild`: also when it is the same page, so it opens again on the tab just asked for).
     case workspaces([Workspace], rebuild: Bool)
+    /// Workspaces shows `workspace`'s page, at `tabID` when one is named (a link, a tapped
+    /// notification, a Feed item), decided from the pages in the stack when this step runs
+    /// (``ShellModel/placeWorkspacePage(_:tabID:)``): its page already up stays and shows the tab.
+    case workspacePage(Workspace, tabID: String?)
     case home(NavigationPath)
     case feed([AgentChatDestination])
     case settings([SettingsRoute])
@@ -20,7 +24,7 @@ enum ShellNavigationStep {
     var pathTab: RootTab? {
         switch self {
         case .tab: nil
-        case .workspaces: .workspaces
+        case .workspaces, .workspacePage: .workspaces
         case .home: .home
         case .feed: .feed
         case .settings: .settings
@@ -89,6 +93,8 @@ extension ShellModel {
             // LinkOverOpenWorkspaceUITests).
             if !workspacesPath.isEmpty, !path.isEmpty { workspacePage &+= 1 }
             workspacesPath = path
+        case .workspacePage(let workspace, let tabID):
+            placeWorkspacePage(workspace, tabID: tabID)
         case .home(let path):
             homePath = path
         case .feed(let path):

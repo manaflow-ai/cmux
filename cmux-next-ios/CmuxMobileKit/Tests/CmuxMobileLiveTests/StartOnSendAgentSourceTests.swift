@@ -76,13 +76,6 @@ import Testing
         (AgentChatStore(source: source), Task {})
     }
 
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
-    }
-
     @Test func theFirstMessageShowsAtOnceWithStartingThenGoesToTheStartedChat() async throws {
         let mac = Mac([.success(.bound(session: "sess-1"))])
         mac.holdStarts = true
@@ -264,7 +257,7 @@ import Testing
         let source = source(mac, supported: false)
         let (store, task) = store(source)
         defer { task.cancel() }
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(200)) // test: a window for a notice before a Send, which must not come; load only shortens it
         #expect(store.clientError == nil, "nothing before a Send")
         #expect(!store.hasTurns)
         source.send(prompt("hi", "p1"))
@@ -281,9 +274,9 @@ import Testing
         let source = source(mac, supported: false)
         let (first, task) = store(source)
         defer { task.cancel() }
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(100)) // test: spaces the reopen after the first reader; at any spacing neither shows a notice
         let reopened = AgentChatStore(source: source)
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(200)) // test: a window for a notice, which must not come; load only shortens it
         #expect(first.clientError == nil)
         #expect(reopened.clientError == nil)
     }
@@ -310,7 +303,7 @@ import Testing
         try await waitUntil { store.returnedDraft != nil }
         #expect(store.returnedDraft?.text == "one")
         mac.release()
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50)) // test: a window for a send to the late session, which must not come; load only shortens it
         #expect(mac.sink.sent.isEmpty)
     }
 

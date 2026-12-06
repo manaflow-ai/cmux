@@ -160,12 +160,57 @@ final class TerminalDemoDriver {
         if selected.contains("kbclaudereal") { await keyboardOverTUI(command: "claude --real") }
         if selected.contains("kbclauderealstream") { await keyboardOverTUI(command: "claude --real --stream") }
         if selected.contains("kbshell") { await keyboardOverShell() }
+        if selected.contains("findlower") { await findThenLowerKeyboard() }
         if selected.contains("historyfling") { await historyFling() }
         mark("end")
         if let log = model.controller?.presentLog, !log.isEmpty,
            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
             try? log.joined(separator: "\n").write(to: documents.appendingPathComponent("present-log.txt"), atomically: true, encoding: .utf8)
         }
+    }
+
+    /// Find in the composer's place: opened with the keyboard up, a query typed, the keyboard
+    /// lowered and raised under it, stepped, closed; then opened with the keyboard down
+    /// (Aziz, 2026-12-04: "while find is on it replaces the composer bar until it's away").
+    private func findThenLowerKeyboard() async {
+        mark("find kb show")
+        model.controller?.focusTerminal()
+        await wait(1.5)
+        mark("find show")
+        model.showFind()
+        await wait(1.5)
+        for character in "Checking" {
+            model.findQuery.append(character)
+            model.controller?.findQueryChanged(model.findQuery)
+            await wait(0.08)
+        }
+        await wait(1)
+        mark("find lower")
+        model.toggleKeyboard()
+        await wait(2)
+        mark("find step")
+        model.findStep(forward: true)
+        await wait(0.8)
+        model.findStep(forward: true)
+        await wait(1)
+        mark("find raise")
+        model.toggleKeyboard()
+        await wait(2)
+        mark("find hide")
+        model.hideFind()
+        await wait(2)
+        mark("find kb down")
+        model.toggleKeyboard()
+        await wait(1.5)
+        mark("find show, keyboard down")
+        model.showFind()
+        await wait(2)
+        model.toggleKeyboard()
+        await wait(1.5)
+        mark("find hide 2")
+        model.hideFind()
+        await wait(1.5)
+        mark("state " + (model.controller?.debugState ?? "-"))
     }
 
     /// D1: keyboard hide and show over Codex's short document, 10 times each.
