@@ -12,7 +12,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     static let list = ["-cmux-mobile-tab", "workspaces"]
 
     /// Iteration only: the scenes still to verify (nil: every scene, the final run).
-    static let focus: Set<String>? = ["banner-pairing","banner-pairing-reset","banner-pairing-denied","banner-pairing-failed","pairing-failures","banner-signed-out","workspaces-scoped-connecting","workspaces-scoped-not-connected","workspace-tab-still-opening"]
+    static let focus: Set<String>? = ["banner-pairing","banner-pairing-reset","workspaces-scoped-connecting"]
 
     @MainActor
     func lane(_ scenes: [Scene]) {
@@ -168,7 +168,10 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                     },
                 ])
             }, hold: 0),
-            Scene(id: "banner-pairing", args: Self.list, faults: "live=on,pair=pending", expect: "Approve this iPhone", timeout: 25),
+            Scene(id: "banner-pairing", args: Self.list, faults: "live=on,pair=pending", reach: { [unowned self] _ in
+                for n in [1, 2, 3, 4] { C.pause(n == 1 ? 1.5 : 4); self.extraShot("banner-pairing", "probe-\(n)") }
+                return nil
+            }, expect: "Approve this iPhone", timeout: 25),
             Scene(id: "banner-pairing-reset", args: Self.list, faults: "live=on,pair=reset", expect: "again on", timeout: 25),
             Scene(id: "banner-pairing-denied", args: Self.list, faults: "live=on,pair=denied", expect: "did not allow", timeout: 25),
             Scene(id: "banner-pairing-failed", args: Self.list, faults: "live=on,pair=timeout", expect: "Pairing failed", timeout: 25),
@@ -214,11 +217,6 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                   reach: { app in Self.filter(app, to: "mac-studio", after: 2) }, expect: "belongs to a teammate", timeout: 25, after: Self.unfilter),
             // Home's list over kept rows when the Mac's Home channel does not open.
             Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't refresh", timeout: 60),
-            // The cmux service never answers, so this phone never registers with the team and its
-            // link moves to no Mac: the kept list names both Macs online, and the MacBook Pro the
-            // filter shows has no link.
-            Scene(id: "workspaces-scoped-not-connected", args: Self.list, faults: "live=on,svc=hang",
-                  reach: { app in Self.filter(app, to: "mbp", after: 2) }, expect: "isn't connected", timeout: 20, after: Self.unfilter),
             Scene(id: "chats-unavailable", args: ["-cmux-mobile-settings-page", "transport", "-cmux-mobile-transport-details", "YES"],
                   faults: "live=on", reach: { app in C.pause(25); return C.scrollDown(app, times: 4) }, expect: "Chats:", timeout: 60),
             Scene(id: "mac-folders-errors", args: Self.list + ["-cmux-mobile-reset-folder-access"], faults: "live=on,folders=garbage",

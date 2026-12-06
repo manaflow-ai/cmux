@@ -15,7 +15,7 @@ import Foundation
 /// that outside slow, silent or failing, so the real coordinator and screens say what they say.
 ///
 /// - `live=on`: launch from a kept snapshot (the Mac Studio and its rows); `live=fresh`: a first launch.
-/// - `link=failhang`: the first dial is refused and every redial hangs.
+/// - `link=failhang`: each Mac's first dial is refused and every redial hangs.
 /// - `link=hang|fail|drop|flap|slow:N`: the dial never answers / is refused / connects then drops
 ///   and every redial hangs / connects, drops, fails for a while and comes back / takes N seconds.
 /// - `svc=hang|fail|delete-fail`: the cmux service never answers / answers 503 (to everything, or to removals).
@@ -170,6 +170,7 @@ final class MockLiveSecrets: DeviceSecretStore, @unchecked Sendable {
 final class MockLiveDialer: MacLinkDialer, @unchecked Sendable {
     private let lock = NSLock()
     private var dials = 0
+    private var dialsPerMac: [String: Int] = [:]
     private var droppedAt: Date?
 
     func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
@@ -190,8 +191,12 @@ final class MockLiveDialer: MacLinkDialer, @unchecked Sendable {
             try await Task.sleep(for: .milliseconds(400))
             throw unreachable
         case "failhang":
-            // The first dial is refused; every redial never answers.
-            if n == 1 {
+            // Each Mac's first dial is refused; every redial never answers.
+            let first = lock.withLock { () -> Bool in
+                dialsPerMac[endpoint.macDeviceID, default: 0] += 1
+                return dialsPerMac[endpoint.macDeviceID] == 1
+            }
+            if first {
                 try await Task.sleep(for: .milliseconds(400))
                 throw unreachable
             }
