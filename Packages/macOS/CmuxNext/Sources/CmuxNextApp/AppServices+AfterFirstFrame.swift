@@ -56,7 +56,7 @@ extension AppServices {
         let memoryReporter = MemoryPressureReporter(reporter: crashReporting.reporter)
         memoryPressureReporter = memoryReporter
         // Each level once: a reading that repeats it starts no sample and sends no event (MemoryPressureEvents).
-        memoryPressureReportingObservation = memoryReporter.follow(memoryPressure) { [weak recovery = crashRecovery] _ in recovery?.contextRecorder?.actionRan() } // a level change rewrites the marker's level, footprint and peak
+        memoryPressureReportingObservation = memoryReporter.follow(memoryPressure, onLevel: { [weak recovery = crashRecovery] _ in recovery?.contextRecorder?.actionRan() }) // a level change rewrites the marker's level, footprint and peak
         memoryPressure.refresh() // the level the app runs under now (the kernel sends no event for it)
         if let run = crashRecovery.marker?.previousRun { // a jetsam kill, or an unexplained end under pressure or a high peak
             memoryReporter.reportPreviousRun(PreviousRunEnd(pid: run.pid, launched: run.launched, signal: run.signal, exception: run.exception != nil, quitting: run.quitting, context: run.context))
