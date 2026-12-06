@@ -193,6 +193,8 @@
 .github/workflows/internal-token-staging.yml
 .github/workflows/ios-app-store.yml
 .github/workflows/ios-appstore-upload.yml
+.github/workflows/ios-beta-promote.yml
+.github/workflows/ios-beta-testflight.yml
 .github/workflows/ios-cmux-testflight.yml
 .github/workflows/ios-e2e.yml
 .github/workflows/ios-fast-verdict-dispatch.yml
