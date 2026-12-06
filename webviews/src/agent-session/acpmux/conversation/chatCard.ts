@@ -28,11 +28,20 @@ class Refused extends Error {
   }
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/// Characters as a reader sees them (grapheme clusters), as Swift's `count` and the CLI count them.
+function characters(text: string): number {
+  let count = 0;
+  for (const _ of graphemes.segment(text)) count += 1;
+  return count;
+}
+
 /// `raw` as one trimmed line of 1...max characters, else undefined.
 function line(raw: unknown, max: number): string | undefined {
   if (typeof raw !== "string" || /[\n\r\v\f\u0085\u2028\u2029]/.test(raw)) return undefined;
   const text = raw.replace(/^[ \t]+|[ \t]+$/g, "");
-  return text && [...text].length <= max ? text : undefined;
+  return text && characters(text) <= max ? text : undefined;
 }
 
 function field(object: Record<string, unknown>, name: string, max: number, required: true): string;
@@ -47,7 +56,8 @@ function field(object: Record<string, unknown>, name: string, max: number, requi
   return text;
 }
 
-const plain = (text: string, extra: string) => [...text].every((c) => /[A-Za-z0-9]/.test(c) || extra.includes(c));
+const plain = (text: string, extra: string) =>
+  Array.from(text).every((c) => /[A-Za-z0-9]/.test(c) || extra.includes(c));
 
 function isSource(source: string): boolean {
   if (/[\s()]/.test(source)) return false;

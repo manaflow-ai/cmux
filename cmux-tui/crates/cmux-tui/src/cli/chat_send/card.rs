@@ -10,6 +10,7 @@
 mod tests;
 
 use serde_json::{Map, Value, json};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::super::{OutputMode, UsageError};
 
@@ -266,7 +267,8 @@ fn line(raw: &Value, max: usize) -> Option<String> {
         return None;
     }
     let text = text.trim_matches(|c: char| c == ' ' || c == '\t');
-    (!text.is_empty() && text.chars().count() <= max).then(|| text.to_owned())
+    // Characters as a reader sees them (grapheme clusters), as Swift's `count` and the webview's Intl.Segmenter.
+    (!text.is_empty() && text.graphemes(true).count() <= max).then(|| text.to_owned())
 }
 
 fn field(object: &Map<String, Value>, name: &str, max: usize) -> Result<Option<String>, String> {

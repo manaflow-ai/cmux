@@ -1,3 +1,4 @@
+import CmuxEgress
 import Foundation
 import Network
 import os
@@ -32,7 +33,7 @@ struct HomeScreenReach: Sendable {
     /// Whether `host` takes a TCP connection on the Screen Sharing port within ``timeout``.
     func answers(_ host: String) async -> Bool {
         guard let port = NWEndpoint.Port(rawValue: Self.port) else { return false }
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+        let connection = CmuxEgress.connection(host: NWEndpoint.Host(host), port: port, using: .tcp, site: "MessagesLabHome.HomeScreenReach")
         // Lock carve-out: the connection's state handler and the timeout race to resume one continuation once.
         let resumed = OSAllocatedUnfairLock(initialState: false)
         let timeout = self.timeout
