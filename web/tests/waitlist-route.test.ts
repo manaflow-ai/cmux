@@ -45,6 +45,15 @@ mock.module("node:dns", () => ({
   },
 }));
 
+// The signup list lives in our own database, not in the analytics tool.
+const storedSignups: Array<{ email: string; platforms: string[]; location: string }> = [];
+mock.module("../services/waitlist/store", () => ({
+  storeWaitlistSignup: async (row: { email: string; platforms: string[]; location: string }) => {
+    storedSignups.push(row);
+    return "stored-id";
+  },
+}));
+
 const { POST } = await import("../app/api/waitlist/route");
 
 function post(body: unknown): Request {
@@ -86,6 +95,23 @@ describe("waitlist route", () => {
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, valid: false });
+  });
+
+  test("the notify phase stores the signup in our database", async () => {
+    storedSignups.length = 0;
+    const res = await POST(
+      post({ email: "a@good.test", platforms: ["linux"], location: "hero", notify: true }),
+    );
+    expect(res.status).toBe(200);
+    expect(storedSignups).toEqual([
+      { email: "a@good.test", platforms: ["linux"], location: "hero" },
+    ]);
+  });
+
+  test("the validate phase stores nothing", async () => {
+    storedSignups.length = 0;
+    await POST(post({ email: "a@good.test", platforms: ["linux"], notify: false }));
+    expect(storedSignups).toEqual([]);
   });
 
   test("rejects a malformed payload with 400", async () => {
