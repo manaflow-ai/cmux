@@ -144,8 +144,8 @@ final class WorkspacesLargeTypeUITests: XCTestCase {
                 }
                 // A word is whole when one line, in any of its readings, holds it: a word split across
                 // two lines is in no line's reading.
-                let read = lines.flatMap { $0 }.map { Self.latin($0).replacingOccurrences(of: " ", with: "") }
-                let broken = Self.wrapWords(title).filter { word in !read.contains { $0.contains(Self.latin(word)) } }
+                let read = lines.flatMap { $0 }
+                let broken = Self.wrapWords(title).filter { word in !read.contains { Self.reads(word, in: $0) } }
                 attachImage(crop, "\(name)-row-\(title.replacingOccurrences(of: ".", with: "_"))")
                 if !broken.isEmpty {
                     XCTFail("\(name): \"\(title)\" is split inside \(broken); its row reads \(lines.compactMap(\.first))")
@@ -248,6 +248,24 @@ final class WorkspacesLargeTypeUITests: XCTestCase {
 
     static func latin(_ text: String) -> String {
         String(text.lowercased().map { lookalikes[$0] ?? $0 })
+    }
+
+    /// `word` read whole in `line`: exactly (spaces aside), or with one letter read as another in a
+    /// word of 4 or more (Vision read "cmux.com" whole as "cmix.com", 2026-12-06). A split word stays
+    /// a split: where its missing letters would be, its line reads a space, a digit or its end
+    /// ("cmu 1m", "ghost- 25m"), never a letter.
+    static func reads(_ word: String, in line: String) -> Bool {
+        let word = Array(latin(word)), line = Array(latin(line))
+        if String(line.filter { $0 != " " }).contains(String(word)) { return true }
+        guard word.count >= 4, line.count >= word.count else { return false }
+        return (0...(line.count - word.count)).contains { start in
+            var misses = 0
+            for (offset, letter) in word.enumerated() where line[start + offset] != letter {
+                guard line[start + offset].isLetter, letter.isLetter else { return false }
+                misses += 1
+            }
+            return misses <= 1
+        }
     }
 
     /// Text in an image, one string per line Vision reads, with its other readings of that line.
