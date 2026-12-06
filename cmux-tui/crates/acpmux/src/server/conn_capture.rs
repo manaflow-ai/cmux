@@ -56,13 +56,21 @@ fn stateless(method: &str) -> bool {
 }
 
 /// The connection read a request of `method`.
-pub(super) fn note_request(conn: &Conn, method: &str, params: Option<&Value>) {
+pub(super) fn note_request(
+    conn: &Conn,
+    id: &crate::rpc::Id,
+    method: &str,
+    params: Option<&mut Value>,
+) {
     if let Transport::LocalStream { movable: Some(movable), .. } = &conn.transport {
         if !stateless(method) {
-            movable.taint();
+            // A prompt runs on in the next daemon, which answers it (`prompt_carry.rs`).
+            if !super::prompt_carry::note(movable, id, method, params) {
+                movable.taint();
+            }
         } else if method == method::INITIALIZE {
             // Without the host's sender token (`sender_token.rs`), as the connection keeps it.
-            movable.note_hello(params.cloned().unwrap_or(Value::Null));
+            movable.note_hello(params.map(|p| p.clone()).unwrap_or(Value::Null));
         }
     }
 }
@@ -109,7 +117,10 @@ fn frame(conn: &Conn, movable: &Movable) -> Option<Value> {
     for (id, sub) in subs.iter() {
         let kinds = sub.filter.kinds_value();
         let plain_filter = crate::hub::EventFilter::parse(Some(&kinds)).ok()? == sub.filter;
-        if !sub.event_stream
+        // An ACP client's chat (`session/update`, as `session/prompt` attaches it): only a daemon
+        // that takes prompts reads it again so (`PARAM_PROMPTS`).
+        let acp = !sub.event_stream;
+        if (acp && !crate::daemon::listener_handover::takes_prompts())
             || !plain_filter
             || sub.remote
             || sub.remote_peer.is_some()
@@ -121,10 +132,17 @@ fn frame(conn: &Conn, movable: &Movable) -> Option<Value> {
         let cursor = conn.stream_cursors.at(id)?;
         chats.push(json!({
             "id": id, "cursor": cursor, "kinds": kinds, "hidden": sub.hidden, "idle": sub.idle,
-            "quiet": sub.quiet_hidden, "omitTb": sub.omit_time_breakdown,
+            "quiet": sub.quiet_hidden, "omitTb": sub.omit_time_breakdown, "acp": acp,
         }));
     }
-    Some(json!({"v": 1, "hello": hello, "chats": chats}))
+    drop(subs);
+    let prompts = super::prompt_carry::frame(conn, movable);
+    let acp = chats.iter().any(|c| c.get("acp") == Some(&Value::Bool(true)));
+    if prompts.is_empty() && !acp {
+        return Some(json!({"v": 1, "hello": hello, "chats": chats}));
+    }
+    // Only a daemon that asked for them reads a frame with prompts or ACP chats (`PARAM_PROMPTS`).
+    Some(json!({"v": 2, "hello": hello, "chats": chats, "prompts": prompts}))
 }
 
 /// The connection's reader parked: capture it for the next daemon. True: the connection is
@@ -139,7 +157,7 @@ pub(super) async fn capture(
         return false;
     }
     let until = tokio::time::Instant::now() + IDLE_WITHIN;
-    while !(inbound.is_empty() && conn.in_flight.is_idle()) {
+    while !(inbound.is_empty() && super::prompt_carry::settled(conn, movable)) {
         if tokio::time::Instant::now() >= until {
             movable.refuse();
             return false;
@@ -178,7 +196,7 @@ pub(super) struct Replay {
 const INIT_ID: &str = "cst1:init";
 
 pub(super) fn replay(state: &Value) -> Option<Replay> {
-    if state.get("v")?.as_u64()? != 1 {
+    if !matches!(state.get("v")?.as_u64()?, 1 | 2) {
         return None;
     }
     let mut lines = vec![
@@ -188,11 +206,11 @@ pub(super) fn replay(state: &Value) -> Option<Replay> {
     let mut expect = vec![INIT_ID.to_owned()];
     for (n, chat) in state.get("chats")?.as_array()?.iter().enumerate() {
         let cursor = chat.get("cursor")?.as_u64()?;
-        let id = format!("cst1:att:{n}:{cursor}");
         let flag = |key: &str| chat.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let id = format!("{}{n}:{cursor}", if flag("acp") { ACP_ATTACH } else { STREAM_ATTACH });
         let mut params = json!({
             "sessionId": chat.get("id")?,
-            "eventStream": true,
+            "eventStream": !flag("acp"),
             "visible": !flag("hidden"),
             "quietHidden": flag("quiet"),
             "attending": !flag("idle"),
@@ -212,24 +230,58 @@ pub(super) fn replay(state: &Value) -> Option<Replay> {
         );
         expect.push(id);
     }
+    // Not expected: their answers are the client's own.
+    lines.extend(super::prompt_carry::replay(state)?);
     Some(Replay { lines, expect })
 }
 
-/// Whether `line` is a live `_acpmux/event` the replay's pages already carried.
+/// The replay's attach of an event-stream chat, and of an ACP client's (its id's prefix).
+const STREAM_ATTACH: &str = "cst1:att:";
+const ACP_ATTACH: &str = "cst1:acp:";
+
+/// Whether `line` is a live `_acpmux/event` or `session/update` the replay's pages already
+/// carried.
 fn repeated(line: &str, through: &HashMap<String, u64>) -> bool {
-    if through.is_empty() || !line.contains(method::MUX_EVENT) {
+    if through.is_empty()
+        || !(line.contains(method::MUX_EVENT) || line.contains(method::SESSION_UPDATE))
+    {
         return false;
     }
     let Ok(note) = serde_json::from_str::<Value>(line.trim()) else {
         return false;
     };
-    if note.get("method").and_then(Value::as_str) != Some(method::MUX_EVENT) {
-        return false;
-    }
     let params = note.get("params");
+    let seq = match note.get("method").and_then(Value::as_str) {
+        Some(m) if m == method::MUX_EVENT => params.and_then(|p| p.get("seq")),
+        Some(m) if m == method::SESSION_UPDATE => params
+            .and_then(|p| p.get("_meta"))
+            .and_then(|m| m.get("acpmux"))
+            .and_then(|m| m.get("seq")),
+        _ => return false,
+    };
     let chat = params.and_then(|p| p.get("sessionId")).and_then(Value::as_str);
-    let seq = params.and_then(|p| p.get("seq")).and_then(Value::as_u64);
+    let seq = seq.and_then(Value::as_u64);
     matches!((chat.and_then(|c| through.get(c)), seq), (Some(at), Some(seq)) if seq <= *at)
+}
+
+/// A page record as the `session/update` an ACP client hears it live (`delivery.rs`), or none
+/// when it hears no such record.
+fn acp_update(event: &Value) -> Option<String> {
+    let kind = event.get("kind").and_then(Value::as_str)?;
+    let msg = event.get("msg")?;
+    if event.get("dir").and_then(Value::as_str) != Some("in")
+        || kind.ends_with(".replay")
+        || msg.get("method").and_then(Value::as_str) != Some(method::SESSION_UPDATE)
+    {
+        return None;
+    }
+    let mut params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+    params.as_object_mut()?.insert("sessionId".into(), event.get("sessionId")?.clone());
+    crate::hub::merge_mux_meta(
+        &mut params,
+        json!({"seq": event.get("seq")?, "at": event.get("at")?, "kind": kind}),
+    );
+    Some(Message::notification(method::SESSION_UPDATE, params).to_line())
 }
 
 /// A sender in front of `out`, for a restored connection: the replies to its replay never reach
@@ -282,11 +334,23 @@ pub(super) fn filter(
             if result.get("hasMore").and_then(Value::as_bool) != Some(false) {
                 return;
             }
+            let acp = id.starts_with(ACP_ATTACH);
             let mut prev = id.rsplit(':').next().and_then(|c| c.parse::<u64>().ok()).unwrap_or(0);
             for mut event in
                 result.get("events").and_then(Value::as_array).cloned().unwrap_or_default()
             {
                 let seq = event.get("seq").and_then(Value::as_u64).unwrap_or(0);
+                if acp {
+                    // As `delivery.rs` sends an ACP client the agent's updates, and nothing else.
+                    if let Some(chat) = event.get("sessionId").and_then(Value::as_str) {
+                        let at = through.entry(chat.to_owned()).or_default();
+                        *at = (*at).max(seq);
+                    }
+                    if let Some(update) = acp_update(&event) {
+                        ready.push(update);
+                    }
+                    continue;
+                }
                 if let (true, Some(obj)) = (prev > 0, event.as_object_mut()) {
                     obj.insert("prev".into(), json!(prev));
                 }

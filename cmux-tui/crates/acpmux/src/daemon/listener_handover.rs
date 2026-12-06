@@ -42,6 +42,8 @@ pub(crate) const PARAM_CONNS: &str = "handConnections";
 /// connection that said `initialize` (`server/conn_capture.rs`). A start from before this never
 /// sends it, and the old daemon then ends such a connection as before.
 pub(crate) const PARAM_INIT: &str = "handInitialized";
+/// The take-over param that says the new daemon answers prompts still running (`prompt_carry.rs`).
+pub(crate) const PARAM_PROMPTS: &str = "handPrompts";
 /// A moved connection's payload.
 const CONN: &[u8; 4] = b"conn";
 /// A moved initialized connection's payload: its descriptor, then a state frame (a 4-byte
@@ -51,6 +53,7 @@ const CONN_STATE: &[u8; 4] = b"cst1";
 const STATE_MAX: usize = 256 << 10;
 /// The successor takes initialized connections too.
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
+static PROMPTS: AtomicBool = AtomicBool::new(false);
 /// How long the new daemon waits for the old one's connections after it serves.
 // timeout: an old daemon that never closes its side; the connections it kept end with it.
 const CONNS_WITHIN: Duration = Duration::from_secs(10);
@@ -246,12 +249,18 @@ pub(crate) fn asked_conns(params: &serde_json::Value) -> bool {
     let on = |key| params.get(key).and_then(serde_json::Value::as_bool) == Some(true);
     let conns = on(PARAM_CONNS);
     INITIALIZED.store(conns && on(PARAM_INIT), Ordering::SeqCst);
+    PROMPTS.store(conns && on(PARAM_INIT) && on(PARAM_PROMPTS), Ordering::SeqCst);
     conns
 }
 
 /// Whether the daemon that takes over takes the state of initialized connections.
 pub(crate) fn takes_initialized() -> bool {
     takes_connections() && INITIALIZED.load(Ordering::SeqCst)
+}
+
+/// Whether the daemon that takes over answers prompts its connections still run (`PARAM_PROMPTS`).
+pub(crate) fn takes_prompts() -> bool {
+    takes_initialized() && PROMPTS.load(Ordering::SeqCst)
 }
 
 /// Whether the daemon that takes over asked for this one's plain connections too.
@@ -263,12 +272,18 @@ pub(crate) fn takes_connections() -> bool {
 /// The old daemon's side, at its stop: send the parked connections to the daemon that takes
 /// over, and close the side socket, which tells it there are no more. How many went.
 pub(crate) async fn hand_connections(parked: crate::server::conn_handover::Parked) -> usize {
-    let Some(stream) = SUCCESSOR.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    // A clone: the successor stays recorded while the connections settle and are captured, so
+    // [`takes_connections`] and what reads it ([`takes_prompts`]) hold until the last is sent.
+    let Some(stream) = SUCCESSOR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .and_then(|s| s.try_clone().ok())
     else {
         return 0;
     };
     // A few bytes each into the side socket's buffer, bounded by its write timeout.
-    crate::server::conn_handover::hand(parked, |fd, state| match state {
+    let handed = crate::server::conn_handover::hand(parked, |fd, state| match state {
         None => cmux_unix_socket::descriptor::send(&stream, CONN, fd.as_raw_fd()),
         Some(state) => {
             use std::io::Write as _;
@@ -282,7 +297,10 @@ pub(crate) async fn hand_connections(parked: crate::server::conn_handover::Parke
             (&stream).write_all(&frame)
         }
     })
-    .await
+    .await;
+    // Both handles closed: the next daemon reads the end of the side socket, no more come.
+    drop(SUCCESSOR.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take());
+    handed
 }
 
 /// The new daemon's side, once it serves: read the connections the old daemon sends on `side`

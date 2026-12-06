@@ -80,6 +80,7 @@ pub(crate) mod computer_use_relay;
 pub mod conn_auth;
 pub(crate) mod conn_capture;
 pub(crate) mod conn_handover;
+mod prompt_carry;
 mod connection_loop;
 #[cfg(test)]
 #[path = "connection_token_tests.rs"]
