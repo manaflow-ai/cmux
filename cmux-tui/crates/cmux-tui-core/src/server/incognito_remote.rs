@@ -19,11 +19,15 @@
 //!   on the current workspace ([`NO_CURRENT_TARGET`]);
 //! - refuses, while a workspace is incognito, every operation the
 //!   connection's own handler answers without pruning it, but the reviewed
-//!   few that answer nothing of the session's workspaces
-//!   ([`held_while_incognito`]);
+//!   few that answer nothing of the session's workspaces or whose stream is
+//!   filtered item by item ([`held_while_incognito`]);
 //! - leaves the rows that name such an object out of a reply, at any depth
 //!   (`list-workspaces`, `ids`, `list-terminals`, `list-clients`, ...);
-//! - drops the subscription events that name such an object.
+//! - drops the subscription events that name such an object, and leaves out
+//!   of every `cmux.protocol/2` stream item the rows that name one, judged
+//!   again at each item ([`StreamFilter`]), so a stream opened before a
+//!   workspace turned incognito never carries it; a stream that cannot be
+//!   pruned (a rendered sidebar) ends instead.
 //!
 //! The Mac app's own connections are not remote devices and see everything.
 //! Nothing here allows a command, operation or field: it only narrows what a
@@ -112,41 +116,82 @@ const SURFACE_LIST_KEYS: [&str; 1] = ["attached"];
 const ITEM_PREFIX: &str = "itm_w_";
 
 /// The operations of `cmux.protocol/2` a connection's own handler answers
-/// (`resource_trust.rs` `handles_resource_connection_operation`, and
-/// `session.snapshot`) that a remote device is still answered while a live
-/// workspace is incognito. Each acts on the connection's own viewer, size or
-/// requests, or on the one terminal, browser or conversation it names (which
-/// [`refuse_line`] judges first), and its answer carries none of the
-/// session's other workspaces, terminals or sidebar. Reviewed one by one:
-/// every other operation those handlers answer leaves them without
+/// (`resource_trust.rs` `handles_resource_connection_operation`) that a
+/// remote device is still answered while a live
+/// workspace is incognito: each acts on the connection itself, on what it
+/// names (which [`refuse_line`] judges first) or on a conversation, and its
+/// reply is pruned or names nothing else; or it is a stream whose every item
+/// leaves out what names a hidden object ([`StreamFilter`]). Reviewed one by
+/// one: every other operation those handlers answer leaves them without
 /// `prune_reply`, so [`held_while_incognito`] refuses it.
-const ANSWERED_WHILE_INCOGNITO: [ResourceOperation; 13] = [
+const ANSWERED_WHILE_INCOGNITO: [ResourceOperation; 26] = [
+    // Filtered item by item (`session_event_stream.rs`, `journal_stream.rs`,
+    // `conversation_events.rs`).
+    ResourceOperation::SessionEvents,
+    ResourceOperation::SessionJournalSubscribe,
+    ResourceOperation::ConversationEvents,
     ResourceOperation::TerminalAttach,
-    ResourceOperation::TerminalViewerResize,
-    ResourceOperation::TerminalViewerRelease,
     ResourceOperation::BrowserAttach,
-    ResourceOperation::BrowserViewerResize,
-    ResourceOperation::BrowserViewerRelease,
-    // Their reply, a client's snapshot, is pruned (`resource_connection.rs`).
+    // Their replies, a client's snapshot or one terminal's, are pruned
+    // (`resource_connection.rs`), as `list-clients`' is.
+    ResourceOperation::ClientList,
+    ResourceOperation::ClientGet,
+    ResourceOperation::ClientMetadataUpdate,
     ResourceOperation::ClientSizingSet,
     ResourceOperation::ClientSizingRelease,
+    ResourceOperation::ClientCellPixelsSet,
+    ResourceOperation::TerminalRendererGrantCreate,
+    ResourceOperation::TerminalViewerResize,
+    ResourceOperation::TerminalViewerRelease,
+    ResourceOperation::BrowserViewerResize,
+    ResourceOperation::BrowserViewerRelease,
+    // A client by its id; the reply is empty.
+    ResourceOperation::ClientDetach,
     ResourceOperation::RequestCancel,
     ResourceOperation::StreamCancel,
+    // A conversation's reads and writes, their replies pruned
+    // (`conversation_resource.rs`).
+    ResourceOperation::ConversationList,
+    ResourceOperation::ConversationGet,
+    ResourceOperation::ConversationHistory,
+    ResourceOperation::ConversationSearch,
     ResourceOperation::ConversationSend,
     ResourceOperation::ConversationTyping,
     ResourceOperation::ConversationDraft,
 ];
 
 /// Whether a remote device is refused `operation` while a live workspace is
-/// incognito: the connection's own handler answers it, its answer or stream
-/// leaves that handler without `prune_reply`, and it is none of
-/// [`ANSWERED_WHILE_INCOGNITO`]. Everything else is answered through
+/// incognito: the connection's own handler answers it from the session's
+/// state, its answer or stream leaves that handler without `prune_reply`,
+/// and it is none of [`ANSWERED_WHILE_INCOGNITO`]: the journal's reads and
+/// writes (but its filtered stream) and the rendered sidebar. None of them
+/// was ever answered to a phone before T45 (the old remote allowlist named
+/// seven operations, none of them). Everything else is answered through
 /// `prune_reply` (the router, `git_lane.rs`, the commands) and named objects
 /// are judged by [`Hidden::refusal`].
 pub(super) fn held_while_incognito(operation: ResourceOperation) -> bool {
-    let own_handler = super::resource_trust::handles_resource_connection_operation(operation)
-        || operation == ResourceOperation::SessionSnapshot;
-    own_handler && !ANSWERED_WHILE_INCOGNITO.contains(&operation)
+    super::resource_trust::handles_resource_connection_operation(operation)
+        && !ANSWERED_WHILE_INCOGNITO.contains(&operation)
+        && !reads_no_workspace(operation)
+}
+
+/// Whether the connection's own handler answers `operation` from a service
+/// that never reads the session's workspaces: the Cloud API (the request's
+/// own credential), the Chief's brain and registry, participant avatars,
+/// language packs, and the pairing and origin steps (which a remote device
+/// may not take: `origin_gate.rs`). Its answer names no workspace.
+fn reads_no_workspace(operation: ResourceOperation) -> bool {
+    super::cloud_api::handles(operation)
+        || super::chief_control::handles(operation)
+        || super::chief_registry_resource::handles(operation)
+        || super::participant_avatars::handles(operation)
+        || matches!(
+            operation,
+            ResourceOperation::LanguagePacksEnsure
+                | ResourceOperation::PairingRequestList
+                | ResourceOperation::PairingRequestResolve
+                | ResourceOperation::OriginConfirmationIssue
+        )
 }
 
 /// Whether the `cmux.protocol/2` operation named `operation` acts on the
@@ -450,18 +495,26 @@ impl Hidden {
     /// pruned row by row). An `ids` row names its object by `kind`, `id` and
     /// `short_id`; a sidebar item's `ref` by `kind` and `value`.
     fn row_named(&self, object: &serde_json::Map<String, Value>) -> bool {
-        let id_row = object
-            .get("kind")
-            .and_then(Value::as_str)
-            .is_some_and(|kind| REF_KINDS.contains(&kind));
-        object.iter().any(|(key, value)| {
-            ((is_target_key(key) && self.names(key, value))
-                || (id_row
-                    && matches!(key.as_str(), "id" | "short_id" | "value")
-                    && (self.names(key, value) || self.names(key, &unqualified(value)))))
-                || self.mentions_saved(value)
-                || value.as_object().is_some_and(|inner| self.row_named(inner))
-        })
+        // An `ids` row or sidebar ref names its kind in `kind`; a
+        // `session.events` change in `resource`.
+        let kinds = ["kind", "resource"].map(|key| object.get(key).and_then(Value::as_str));
+        let id_row = kinds.iter().flatten().any(|kind| REF_KINDS.contains(kind));
+        // A closed incognito workspace's late row (a delta's delete) names it
+        // by an id only this process's note of it knows.
+        let closed = kinds.contains(&Some("workspace"))
+            && object
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(crate::state::store::was_ephemeral);
+        closed
+            || object.iter().any(|(key, value)| {
+                ((is_target_key(key) && self.names(key, value))
+                    || (id_row
+                        && matches!(key.as_str(), "id" | "short_id" | "value")
+                        && (self.names(key, value) || self.names(key, &unqualified(value)))))
+                    || self.mentions_saved(value)
+                    || value.as_object().is_some_and(|inner| self.row_named(inner))
+            })
     }
 
     /// The target field and value anywhere in a request (a v2 line's
@@ -893,6 +946,10 @@ impl Hidden {
         }
     }
 }
+
+#[path = "incognito_stream.rs"]
+mod stream;
+pub(super) use stream::StreamFilter;
 
 #[cfg(test)]
 #[path = "incognito_remote_tests.rs"]

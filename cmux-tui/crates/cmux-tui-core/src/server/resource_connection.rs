@@ -298,7 +298,12 @@ pub(super) fn handle_resource_connection_message(
         }
         ResourceOperation::SessionSnapshot => {
             super::incognito_orphans::close_orphaned(mux, client);
-            let result = resource_session_snapshot(mux, client, &request.selectors);
+            let mut result = resource_session_snapshot(mux, client, &request.selectors);
+            // To a remote device, without the incognito workspaces' rows (#31210), as the
+            // snapshot `session.events` opens with.
+            if let Ok(snapshot) = &mut result {
+                super::incognito_remote::prune_reply(mux, client, snapshot);
+            }
             send_resource_response(writer, id, operation, result)
         }
         ResourceOperation::TerminalWait | ResourceOperation::TerminalWaitExit => {

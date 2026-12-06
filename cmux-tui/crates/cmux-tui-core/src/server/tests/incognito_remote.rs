@@ -456,14 +456,9 @@ fn a_remote_device_reads_an_unpruned_operation_only_while_no_workspace_is_incogn
     assert!(open.to_string().contains(&normal), "{open}");
     let private = create(&mux, &app, "private-space", true);
     for operation in [
-        "session.snapshot",
-        "client.list",
-        "conversation.list",
         "session.journal.restore.preview",
         "session.journal.checkpoint.list",
         "session.journal.segment.list",
-        "participant.avatar.get",
-        "chief.profile.list",
     ] {
         let held = read(&mux, &phone, operation, &format!("{operation}-held"));
         assert_eq!(held["ok"], false, "{operation}: {held}");
@@ -473,74 +468,361 @@ fn a_remote_device_reads_an_unpruned_operation_only_while_no_workspace_is_incogn
     }
     let mac = read(&mux, &app, "session.snapshot", "snapshot-app");
     assert_eq!(mac["ok"], true, "the Mac app's read: {mac}");
+    // A client's snapshot, the session's and a conversation list are pruned instead, as
+    // `list-clients` is.
+    for operation in ["client.list", "session.snapshot", "conversation.list"] {
+        let answered = read(&mux, &phone, operation, &format!("{operation}-answered"));
+        assert_eq!(answered["ok"], true, "{operation}: {answered}");
+        assert!(!answered.to_string().contains(&private), "{operation}: {answered}");
+    }
+    let snapshot = read(&mux, &phone, "session.snapshot", "snapshot-normal");
+    assert!(snapshot.to_string().contains(&normal), "{snapshot}");
     mux.shutdown();
 }
 
-/// T45 (review of #75512): every operation of the catalog, from a phone,
-/// while a workspace is incognito. Each one the connection's own handler
-/// answers without pruning is refused `incognito_unpruned`
-/// (`held_while_incognito`); the rest are answered as to the Mac app, and no
-/// answer names the incognito workspace.
+/// The rows `operation` lists to `conn` in workspace `workspace`.
+fn rows_in(mux: &Arc<Mux>, conn: &Conn, operation: &str, workspace: &str) -> Vec<Value> {
+    let params = json!({"machine": "current", "session": "current", "workspace": workspace});
+    let key = format!("rows-{operation}-{workspace}");
+    let request = resource_request(&key, operation, params, None);
+    assert!(handle_connection_message(mux, conn.0, &request, &conn.1, &conn.3));
+    let reply = pop_json(&conn.2);
+    let result = &reply["result"];
+    let rows = [&result["value"], &result["items"], &result["value"]["items"], result];
+    rows.into_iter().find_map(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// The ids of workspace `workspace` and of every screen, pane, tab, terminal
+/// and browser in it, as `conn` reads them.
+fn objects_of(mux: &Arc<Mux>, conn: &Conn, workspace: &str) -> Vec<String> {
+    let mut objects = vec![workspace.to_string()];
+    for operation in ["screen.list", "pane.list", "tab.list", "terminal.list", "browser.list"] {
+        let rows = rows_in(mux, conn, operation, workspace);
+        objects.extend(rows.iter().filter_map(|row| row["id"].as_str()).map(str::to_string));
+    }
+    objects
+}
+
+/// A terminal of workspace `workspace` and the tab, pane and screen that hold
+/// it, each inside the one before; None of them when it has no terminal.
+fn nested_in(mux: &Arc<Mux>, conn: &Conn, workspace: &str) -> HashMap<&'static str, String> {
+    let mut objects = HashMap::from([("workspace", workspace.to_string())]);
+    let find = |operation: &str, id: &Value| {
+        rows_in(mux, conn, operation, workspace).into_iter().find(|row| &row["id"] == id)
+    };
+    let terminals = rows_in(mux, conn, "terminal.list", workspace);
+    let Some(terminal) = terminals.into_iter().find(|row| row["tab_id"].is_string()) else {
+        return objects;
+    };
+    let tab = find("tab.list", &terminal["tab_id"]).unwrap_or_default();
+    let pane = find("pane.list", &tab["pane_id"]).unwrap_or_default();
+    let chain = [
+        ("terminal", &terminal["id"]),
+        ("tab", &terminal["tab_id"]),
+        ("pane", &tab["pane_id"]),
+        ("screen", &pane["screen_id"]),
+    ];
+    for (kind, id) in chain {
+        if let Some(id) = id.as_str() {
+            objects.insert(kind, id.to_string());
+        }
+    }
+    objects
+}
+
+/// The normal workspace's objects as the Mac app reads them now, for the next
+/// operation of the walk: a fresh normal workspace, with a second pane, when
+/// an operation before closed or emptied the last one. (A browser tab needs
+/// the app's engine, which a test session has not.)
+fn walk_targets(
+    mux: &Arc<Mux>,
+    app: &Conn,
+    normal: &mut String,
+    round: usize,
+) -> HashMap<&'static str, String> {
+    let objects = nested_in(mux, app, normal);
+    if ["screen", "pane", "tab", "terminal"].iter().all(|kind| objects.contains_key(kind)) {
+        return objects;
+    }
+    *normal = create(mux, app, &format!("normal-{round}"), false);
+    let made = v2(mux, app, "pane.create", json!({"workspace": *normal}), &format!("pane-{round}"));
+    assert_eq!(made["ok"], true, "{made}");
+    nested_in(mux, app, normal)
+}
+
+/// A well-formed value of catalog type `ty`, naming `targets` where it names
+/// an object: what the walk sends in a required field, so an operation gets
+/// past validation to its handler.
+fn sample(types: &Value, ty: &Value, targets: &HashMap<&str, String>, depth: usize) -> Value {
+    let object = |kind: &Value| {
+        kind.as_str().and_then(|kind| targets.get(kind)).map_or(json!("current"), |id| json!(id))
+    };
+    match ty["kind"].as_str().unwrap_or_default() {
+        "primitive" => match ty["name"].as_str().unwrap_or_default() {
+            "boolean" => json!(false),
+            "int32" | "uint32" | "uint16" => json!(ty["minimum"].as_u64().unwrap_or(1).max(1)),
+            "float64" => json!(1.0),
+            "decimal" => json!("1"),
+            "base64" => json!("eA=="),
+            "json" => json!({}),
+            _ => json!("x".repeat(ty["min_length"].as_u64().unwrap_or(1).max(1) as usize)),
+        },
+        "enum" => ty["values"][0].clone(),
+        "array" => Value::Array(
+            (0..ty["min_items"].as_u64().unwrap_or(0))
+                .map(|_| sample(types, &ty["items"], targets, depth + 1))
+                .collect(),
+        ),
+        "resource_id" | "selector" => object(&ty["resource"]),
+        "ref" if depth < 8 => {
+            let name = ty["name"].as_str().unwrap_or_default();
+            sample(types, &types[name], targets, depth + 1)
+        }
+        "union" => sample(types, &ty["variants"][0], targets, depth + 1),
+        "object" => Value::Object(
+            ty["fields"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(_, field)| field["required"] == true)
+                .map(|(name, field)| {
+                    (name.clone(), sample(types, &field["type"], targets, depth + 1))
+                })
+                .collect(),
+        ),
+        "map" => json!({}),
+        _ => Value::Null,
+    }
+}
+
+/// Every line `outbound` holds within `wait`.
+fn drain(outbound: &BoundedOutbound, wait: Duration) -> Vec<Value> {
+    let deadline = Instant::now() + wait;
+    let mut lines = Vec::new();
+    while Instant::now() < deadline {
+        match outbound.try_pop() {
+            Some(line) => lines.push(serde_json::from_str(&line).expect("outbound JSON")),
+            None => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    lines
+}
+
+/// What a phone is refused while a workspace is incognito, by family: the
+/// operations the connection's own handler answers from the session's state
+/// without `prune_reply` (the journal's reads and writes) and the rendered
+/// sidebar, which cannot leave a row out. None was answered to a phone before
+/// T45 (the old remote allowlist named seven operations, none of them). Named
+/// here, so the walk does not judge the refusal by its own predicate.
+const HELD_FAMILIES: [&str; 2] = ["session.journal.", "sidebar_view.attach"];
+
+/// Answered to a phone while a workspace is incognito, though in a held
+/// family or the connection's own: each acts on what it names, filters its
+/// stream item by item or has its reply pruned. The seven operations the old
+/// remote allowlist named come first: none may be held.
+const ANSWERED_WHILE_INCOGNITO: [&str; 25] = [
+    "notification.clear",
+    "sidebar_layout.get",
+    "sidebar_layout.update",
+    "workspace_group.create",
+    "workspace_group.update",
+    "workspace_group.delete",
+    "workspace.place",
+    "session.snapshot",
+    // Services that read no workspace.
+    "chief.engine.get",
+    "chief.stop",
+    "chief.profile.list",
+    "cloud.vm.networks",
+    "participant.avatar.get",
+    "language_packs.ensure",
+    "session.events",
+    "session.journal.subscribe",
+    "conversation.events",
+    "conversation.list",
+    "conversation.history",
+    "conversation.send",
+    "conversation.typing",
+    "conversation.draft",
+    "terminal.attach",
+    "terminal.renderer_grant.create",
+    "client.list",
+];
+
+/// T45 (reviews of #75512): every operation of the catalog, from a fresh
+/// phone, while a workspace is incognito, with its required fields filled and
+/// its selectors naming the normal workspace's own objects, so it reaches its
+/// handler. No reply and no stream item names any object of the incognito
+/// workspace (its screens, panes, tabs and terminals as the Mac app reads
+/// them); only operations of the [`HELD_FAMILIES`] are refused for it, and
+/// none of [`ANSWERED_WHILE_INCOGNITO`].
 #[test]
 fn a_remote_device_walks_every_catalog_operation_and_never_reaches_an_incognito_workspace() {
     let mux = test_mux();
+    mux.configure_sidebar_plugin(Some(SidebarPluginOptions {
+        command: vec!["/bin/cat".to_string()],
+        cwd: None,
+    }));
     let app = app(&mux);
+    let ensured = v2(&mux, &app, "sidebar_view.ensure", json!({"cols": 20, "rows": 4}), "ensure");
+    assert_eq!(ensured["ok"], true, "{ensured}");
     let private = create(&mux, &app, "private-space", true);
-    let normal = create(&mux, &app, "normal-space", false);
+    let made = v2(&mux, &app, "pane.create", json!({"workspace": private}), "private-pane");
+    assert_eq!(made["ok"], true, "{made}");
+    let secrets = objects_of(&mux, &app, &private);
+    assert!(secrets.len() >= 5, "the incognito workspace's objects: {secrets:?}");
+    let mut normal = String::new();
     let catalog: Value =
         serde_json::from_str(crate::packed_catalogs::RESOURCE_OPERATIONS_V2).unwrap();
-    let operations = catalog["operations"].as_object().expect("the catalog's operations");
-    let mut held = Vec::new();
-    let mut replies = HashMap::new();
-    for (name, spec) in operations {
-        let parsed = serde_json::from_value::<ResourceOperation>(json!(name));
-        let operation = parsed.unwrap_or_else(|e| panic!("{name} is no operation: {e}"));
+    let types = &catalog["types"];
+    let mut operations: Vec<_> = catalog["operations"].as_object().unwrap().iter().collect();
+    // What closes or resets the walk's own objects goes last; the session's shutdown not at all.
+    let last = |name: &str| ["close", "delete", "detach", "reset"].iter().any(|w| name.contains(w));
+    operations.retain(|(name, _)| name.as_str() != "session.shutdown");
+    operations.sort_by_key(|(name, _)| (last(name), name.to_string()));
+    let (mut held, mut unresolved, mut handled, mut phones) = (vec![], vec![], 0, vec![]);
+    for (index, (name, spec)) in operations.into_iter().enumerate() {
+        let targets = walk_targets(&mux, &app, &mut normal, index);
         let phone = phone(&mux);
         let id = format!("walk-{name}");
+        let mut params = json!({});
+        for (selector, need) in spec["params"]["selectors"].as_object().into_iter().flatten() {
+            let value = match (targets.get(selector.as_str()), selector.as_str()) {
+                (Some(id), _) => json!(id),
+                (None, "stream") => json!(format!("stream_{:032}", 90_000 + index)),
+                (None, _) if need == "required" => json!("current"),
+                _ => continue,
+            };
+            params[selector.as_str()] = value;
+        }
+        for (field, spec) in spec["params"]["fields"].as_object().into_iter().flatten() {
+            let value = match field.as_str() {
+                "stream_id" => json!(format!("stream_{:032}", index + 1)),
+                field if field.ends_with("timeout_ms") => json!("1"),
+                _ if spec["required"] == true => sample(types, &spec["type"], &targets, 0),
+                _ => continue,
+            };
+            params[field.as_str()] = value;
+        }
         let key = (spec["idempotency"] == "required").then_some(id.as_str());
-        let params = json!({"machine": "current", "session": "current"});
         let request = resource_request(&id, name, params, key);
         handle_connection_message(&mux, phone.0, &request, &phone.1, &phone.3);
-        let reply = pop_json(&phone.2);
-        let text = reply.to_string();
-        assert!(!text.contains(&private), "{name} named the incognito workspace: {text}");
-        assert!(!text.contains("private-space"), "{name} named the incognito workspace: {text}");
-        let refused = reply["error"]["details"]["reason"] == "incognito_unpruned";
-        if crate::server::incognito_remote::held_while_incognito(operation) {
-            assert!(refused && reply["ok"] == false, "{name} was answered: {text}");
-            held.push(name.as_str());
-        } else {
-            assert!(!refused, "{name} was held: {text}");
+        let lines = drain(&phone.2, Duration::from_millis(20));
+        let reply = lines.iter().find(|line| line["id"] == id.as_str()).cloned();
+        let text = serde_json::to_string(&lines).unwrap();
+        for secret in &secrets {
+            assert!(!text.contains(secret.as_str()), "{name} named {secret}: {text}");
         }
-        replies.insert(name.as_str(), reply);
+        assert!(!text.contains("private-space"), "{name} named the incognito workspace: {text}");
+        let Some(reply) = reply else {
+            phones.push((name.clone(), phone));
+            continue;
+        };
+        let code = reply["error"]["code"].as_str().unwrap_or_default();
+        if reply["error"]["details"]["reason"] == "incognito_unpruned" {
+            held.push(name.as_str());
+        } else if code.starts_with("selector.") {
+            unresolved.push(name.as_str());
+        } else {
+            // Answered, or refused by the operation's own checks of a sampled field.
+            handled += 1;
+        }
+        phones.push((name.clone(), phone));
     }
-    for operation in [
-        "session.events",
-        "session.journal.restore.preview",
-        "session.journal.checkpoint.list",
-        "session.journal.segment.list",
-        "sidebar_view.attach",
-        "client.list",
-        "conversation.history",
-        "participant.avatar.get",
-        "chief.profile.list",
-    ] {
-        assert!(held.contains(&operation), "{operation} is not held: {held:?}");
+    // What streams and late replies sent since.
+    std::thread::sleep(Duration::from_millis(300));
+    for (name, phone) in &phones {
+        let text = serde_json::to_string(&drain(&phone.2, Duration::ZERO)).unwrap();
+        for secret in &secrets {
+            assert!(!text.contains(secret.as_str()), "{name} later named {secret}: {text}");
+        }
     }
-    for operation in ["terminal.attach", "client.sizing.set", "conversation.send"] {
-        assert!(!held.contains(&operation), "{operation} is held");
+    let family = |name: &str| HELD_FAMILIES.iter().any(|family| name.starts_with(family));
+    for name in &held {
+        assert!(family(name), "{name} is held: {held:?}");
     }
-    // An operation that names no target acts on the current workspace, the incognito one: it is
-    // refused as an unknown workspace, and named, the normal one is the phone's to act on.
-    let refused = &replies["pane.create"];
-    assert_eq!(refused["error"]["code"], "selector.not_found", "{refused}");
+    for name in ANSWERED_WHILE_INCOGNITO {
+        assert!(!held.contains(&name), "{name} is held");
+    }
+    for family in HELD_FAMILIES {
+        assert!(held.iter().any(|name| name.starts_with(family)), "nothing of {family} is held");
+    }
+    // A test session has no browser engine (a browser tab is the app's), no split to name and no
+    // frontend projection: those operations alone stop at their selector.
+    let no_object = |name: &&str| {
+        name.starts_with("browser.")
+            || name.starts_with("frontend_projection.")
+            || ["column.update", "pane.split_ratio.set"].contains(name)
+    };
+    assert!(unresolved.iter().all(no_object), "unresolved selectors: {unresolved:?}");
+    assert!(handled >= 280, "only {handled} operations were answered: {unresolved:?}");
+    // An operation that names no target acts on the current workspace; the incognito one is
+    // refused as an unknown workspace.
+    let focused = v2(&mux, &app, "workspace.focus", json!({"workspace": private}), "focus-private");
+    assert_eq!(focused["ok"], true, "{focused}");
     let phone = phone(&mux);
-    let made = v2(&mux, &phone, "pane.create", json!({"workspace": normal}), "walk-pane-normal");
+    let refused = v2(&mux, &phone, "pane.create", json!({}), "walk-pane-current");
+    assert_eq!(refused["error"]["code"], "selector.not_found", "{refused}");
+    mux.shutdown();
+}
+
+/// Finding 1 of the second review of #75512: a stream a phone opened before a
+/// workspace turned incognito never carries it. `session.events` and the
+/// journal leave its rows out item by item and keep sending the normal
+/// workspaces' changes; a rendered sidebar, which cannot leave a row out,
+/// ends before its next frame.
+#[test]
+fn a_remote_devices_open_streams_never_carry_a_workspace_that_turns_incognito() {
+    let mux = test_mux();
+    mux.configure_sidebar_plugin(Some(SidebarPluginOptions {
+        command: vec!["/bin/cat".to_string()],
+        cwd: None,
+    }));
+    let app = app(&mux);
+    let normal = create(&mux, &app, "normal-space", false);
+    let ensured = v2(&mux, &app, "sidebar_view.ensure", json!({"cols": 20, "rows": 4}), "ensure");
+    assert_eq!(ensured["ok"], true, "{ensured}");
+    let sidebar = ensured["result"]["value"]["id"].as_str().unwrap().to_string();
+    let phone = phone(&mux);
+    let open = |operation: &str, stream: &str, extra: Value| {
+        let mut params = json!({"machine": "current", "session": "current", "stream_id": stream});
+        params.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let request = resource_request(&format!("open-{operation}"), operation, params, None);
+        assert!(handle_connection_message(&mux, phone.0, &request, &phone.1, &phone.3));
+    };
+    let events = "stream_00000000000000000000000000000071";
+    let journal = "stream_00000000000000000000000000000072";
+    let rendered = "stream_00000000000000000000000000000073";
+    open("session.events", events, json!({}));
+    open("session.journal.subscribe", journal, json!({"follow": true}));
+    open("sidebar_view.attach", rendered, json!({"sidebar_view": sidebar}));
+    let opened = drain(&phone.2, Duration::from_millis(300));
+    for operation in ["session.events", "session.journal.subscribe", "sidebar_view.attach"] {
+        let reply = opened.iter().find(|line| line["id"] == format!("open-{operation}"));
+        assert!(reply.is_some_and(|reply| reply["ok"] == true), "{operation}: {opened:?}");
+    }
+    // The Mac opens an incognito workspace with a pane, then a normal one.
+    let private = create(&mux, &app, "private-space", true);
+    let made = v2(&mux, &app, "pane.create", json!({"workspace": private}), "private-pane");
     assert_eq!(made["ok"], true, "{made}");
-    // The walk reached the router: a pruned read is answered, the normal workspace in it.
-    let listed = read(&mux, &phone, "workspace.list", "walk-list");
-    assert_eq!(listed["ok"], true, "{listed}");
-    assert!(listed.to_string().contains(&normal), "{listed}");
+    let secrets = objects_of(&mux, &app, &private);
+    let later = create(&mux, &app, "later-space", false);
+    let renamed =
+        v2(&mux, &app, "workspace.rename", json!({"workspace": normal, "name": "renamed"}), "rn");
+    assert_eq!(renamed["ok"], true, "{renamed}");
+    // The sidebar program draws again.
+    mux.sidebar_plugin_surface().expect("the sidebar program").write_bytes(b"x\n").unwrap();
+    let lines = drain(&phone.2, Duration::from_millis(1500));
+    let text = serde_json::to_string(&lines).unwrap();
+    for secret in &secrets {
+        assert!(!text.contains(secret.as_str()), "a stream named {secret}: {text}");
+    }
+    assert!(!text.contains("private-space"), "a stream named the incognito workspace: {text}");
+    let on = |stream: &'static str| lines.iter().filter(move |line| line["stream_id"] == stream);
+    assert!(on(events).any(|line| line.to_string().contains(&later)), "no later change: {text}");
+    assert!(on(events).any(|line| line.to_string().contains("renamed")), "no rename: {text}");
+    let end = on(rendered).find(|line| line["type"] == "stream_end");
+    assert!(end.is_some_and(|end| end["reason"] == "closed"), "the sidebar kept going: {text}");
     mux.shutdown();
 }
 
