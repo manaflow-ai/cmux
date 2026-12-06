@@ -134,3 +134,32 @@ async fn machine_call_lists_ports_and_still_refuses_unlisted_port_verbs() {
         assert_eq!(error.code, -32601);
     }
 }
+
+#[tokio::test]
+async fn machine_call_cancels_a_run_whose_asker_went_away() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Flag(Arc<AtomicBool>);
+    impl Drop for Flag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+    let dropped = Arc::new(AtomicBool::new(false));
+    let seen = dropped.clone();
+    let (near, far) = tokio::io::duplex(1024);
+    let served = tokio::spawn(serve(far, move |_method, _params| {
+        let flag = Flag(seen.clone());
+        async move {
+            let _flag = flag;
+            std::future::pending::<()>().await;
+            Ok(json!({}))
+        }
+    }));
+    let asking = tokio::spawn(ask(near, FILES_CALL, json!({}), Duration::from_secs(60)));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!dropped.load(Ordering::SeqCst));
+    asking.abort();
+    tokio::time::timeout(Duration::from_secs(5), served).await.unwrap().unwrap();
+    assert!(dropped.load(Ordering::SeqCst), "the run was not dropped when its asker went away");
+}

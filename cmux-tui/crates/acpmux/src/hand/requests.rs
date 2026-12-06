@@ -195,7 +195,13 @@ where
                         .ok_or_else(|| HandError::new("request.invalid", "argv holds only strings"))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            exec::run(&argv, &path, p.get_u64("timeout_ms")).await
+            // `spill`: a big stream stays here in a file (`hands/target.rs`).
+            let spill = p
+                .get("spill")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                .then(crate::hands::target::spill_dir);
+            exec::run_spilling(&argv, &path, p.get_u64("timeout_ms"), spill.as_deref()).await
         }
         "agent.start" => {
             // A missing work folder is made (its path passed the policy above, so it is inside the
