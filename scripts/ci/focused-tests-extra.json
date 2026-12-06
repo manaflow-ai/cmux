@@ -19,6 +19,15 @@
     {"prefix": "tests/test_outbound_hosts.py", "python": ["tests/test_cmux_next_fast_gates.py"]},
     {"prefix": "tests/test_classic_cloud_routes.py", "python": ["tests/test_cmux_next_fast_gates.py"]},
     {"prefix": "tests/guard_delta.py", "python": ["tests/test_cmux_next_fast_gates.py"]},
-    {"prefix": "webviews/src/agent-session/", "python": ["tests/test_short_timeout_guard.py"]}
+    {"prefix": "webviews/src/agent-session/", "python": ["tests/test_short_timeout_guard.py"]},
+    {"prefix": "cmux-next-ios/CmuxMobileKit/", "python": ["tests/test_ios_only_files_stay_guarded.py"]},
+    {"prefix": "cmux-next-ios/CmuxMobileKit/Tests/", "python": ["tests/test_kit_sessions_patient_liveness.py", "tests/test_ios_kit_live_test_sleeps.py"]},
+    {"prefix": "Packages/iOS/", "python": ["tests/test_ios_only_files_stay_guarded.py"]},
+    {"prefix": "Packages/Shared/", "python": ["tests/test_ios_only_files_stay_guarded.py"]},
+    {"prefix": "cmux-next-ios/", "python": ["tests/test_no_phone_only_refusals.py"]},
+    {"prefix": "Packages/iOS/", "python": ["tests/test_no_phone_only_refusals.py"]},
+    {"prefix": "Packages/macOS/CmuxNext/", "python": ["tests/test_no_phone_only_refusals.py"]},
+    {"prefix": "cmux-tui/crates/acpmux/", "python": ["tests/test_no_phone_only_refusals.py"]},
+    {"prefix": "cmux-tui/crates/cmux-tui-core/", "python": ["tests/test_no_phone_only_refusals.py"]}
   ]
 }

@@ -6,5 +6,6 @@
   "author": "step-cost lane (claude opus 5.5)",
   "owner": "step-cost lane: move the dictionary into TokenMemos (a nonisolated let, like designCore) when PaneChromeMetrics' readers take an injected resolver or DesignSettings.shared gets a nonisolated path",
   "receipt": "Review (independent Claude Opus subagent, not the author): SHIP at c1ba04eedb4c8ac8228213e0a32ce89516e46561",
-  "expiry": "2027-03-01"
+  "expiry": "2027-03-01",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

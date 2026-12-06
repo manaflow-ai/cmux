@@ -9,7 +9,7 @@ import CmuxNextTestSupport
 import Testing
 
 /// Leo, 2026-10-19: "the dragged workspaces and dragged tabs turning from glassy to solid themed is
-/// so shitty". In a translucent window a picked-up tab and the drag ghost are glass over the
+/// so poor". In a translucent window a picked-up tab and the drag ghost are glass over the
 /// window's art and tint (`WindowBackdrop.dragsOnGlass`), not a flat theme card; a lifted sidebar row
 /// is the overlay glass (`DragLiftView`) and its ghost keeps it; a window opened for a torn-off
 /// workspace or tab gets the same backdrop as the window it left.

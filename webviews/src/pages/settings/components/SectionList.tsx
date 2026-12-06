@@ -62,9 +62,13 @@ const SectionLink = createLink(function SectionAnchor({
 export const SectionList = memo(function SectionList({
   current,
   onSelect,
+  hidden = false,
 }: {
   current: string | null;
   onSelect: (section: string) => void;
+  /** Hidden while a search shows its results in its place (SettingsApp): it stays mounted, so the
+   * key that ends the search draws no list (searchKeepsList.test). */
+  hidden?: boolean;
 }) {
   const state = useSettingsState();
   const betaChips = useBetaChips();
@@ -91,13 +95,14 @@ export const SectionList = memo(function SectionList({
   // Each run of categories sits under its small header (Look and Feel, AI, ...), the layout the
   // Swift `SettingsPageLayout.sidebarSections` exports; the lead run (General, Updates) has none.
   return (
-    <nav className="section-list" aria-label={t("settingsPage.sections")}>
+    <nav className="section-list" aria-label={t("settingsPage.sections")} hidden={hidden}>
       {shownSidebarSections(state.host?.dev_build === true).map(({ section, categories }) =>
         section.collapsed ? (
           <CollapsedSection
             key={section.id}
             section={section}
             holdsCurrent={categories.some((category) => category.id === current)}
+            listHidden={hidden}
           >
             {categories.map(link)}
           </CollapsedSection>
@@ -177,15 +182,24 @@ const SectionEntry = memo(function SectionEntry({
 function CollapsedSection({
   section,
   holdsCurrent,
+  listHidden,
   children,
 }: {
   section: SidebarSection;
   holdsCurrent: boolean;
+  /** The list is hidden while a search shows; as it shows again the section opens as it would on a
+   * fresh list: open only while it holds the shown category. */
+  listHidden: boolean;
   children: ReactNode;
 }) {
   const id = useId();
   const [open, setOpen] = useState(holdsCurrent);
   const [held, setHeld] = useState(holdsCurrent);
+  const [wasHidden, setWasHidden] = useState(listHidden);
+  if (wasHidden !== listHidden) {
+    setWasHidden(listHidden);
+    if (!listHidden && open !== holdsCurrent) setOpen(holdsCurrent);
+  }
   if (held !== holdsCurrent) {
     setHeld(holdsCurrent);
     if (holdsCurrent && !open) setOpen(true);

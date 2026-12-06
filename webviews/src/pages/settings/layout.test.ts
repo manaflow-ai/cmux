@@ -81,7 +81,8 @@ test("a narrow pane stacks the categories over one column; nothing is cut off", 
 test("a narrow pane draws the categories as one pop-up button, never a sideways strip", () => {
   for (const width of [320, 480, 600]) {
     expect(computed(".section-menu", "display", width)).toBe("flex");
-    expect(computed(".sidebar-scroll:has(.section-list)", "display", width)).toBe("none");
+    expect(computed(".sidebar-scroll:has(.section-list:not([hidden]))", "display", width)).toBe("none");
+    expect(computed(".sidebar-scroll:has(.section-list)", "display", width)).toBeUndefined();
   }
   for (const width of [360, 480, 600, 1000]) {
     expect(computed(".section-list", "flex-direction", width)).not.toBe("row");
@@ -89,7 +90,7 @@ test("a narrow pane draws the categories as one pop-up button, never a sideways 
   }
   // A wide pane keeps the sidebar list and hides the button.
   expect(computed(".section-menu", "display", 1000)).toBe("none");
-  expect(computed(".sidebar-scroll:has(.section-list)", "display", 1000)).toBeUndefined();
+  expect(computed(".sidebar-scroll:has(.section-list:not([hidden]))", "display", 1000)).toBeUndefined();
 });
 
 test("a wide pane keeps the sidebar column, which scrolls in a short pane", () => {

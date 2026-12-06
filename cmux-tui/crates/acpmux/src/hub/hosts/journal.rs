@@ -32,7 +32,9 @@ impl Hub {
         // previous daemon's to answer.
         work.requests.retain(|(_, _, _, h)| h.is_none_or(|h| h <= resume_after));
         for (id, kind, _, _) in &work.requests {
-            if kind == method::SESSION_REQUEST_PERMISSION {
+            if kind == method::SESSION_REQUEST_PERMISSION
+                || kind == super::super::elicitation::METHOD
+            {
                 state.active_requests.insert(
                     super::super::permission_groups::AgentRequestKey::new(Some(incarnation), id),
                 );

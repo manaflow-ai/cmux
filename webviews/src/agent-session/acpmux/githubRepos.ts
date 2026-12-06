@@ -44,6 +44,9 @@ export type GitHubStatus = {
   /// the app is finishing GitHub's return, it connected `account`, or an organization owner has the request for `account`.
   progress?: GitHubProgress;
   account?: string;
+  /// The connection is this Mac's own GitHub login (Cloud v2, cloudV2GitHub.ts): no app of cmux's on GitHub holds
+  /// it, so nothing of GitHub's opens to choose repositories or add an organization.
+  ownLogin?: boolean;
 };
 export type GitHubProgress = "on_github" | "finishing" | "connected" | "requested";
 export type GitHubRepo = { fullName: string; private: boolean; defaultBranch: string | null };
@@ -140,6 +143,7 @@ export function githubStatusFromReply(reply: unknown): GitHubStatus {
     connecting?: unknown;
     progress?: unknown;
     account?: unknown;
+    own_login?: unknown;
   };
   const state: GitHubConnection = raw.state === "ready" || raw.state === "not_connected" ? raw.state : "unavailable";
   const reposScope = raw.repos_scope === "all" || raw.repos_scope === "selected" ? raw.repos_scope : null;
@@ -151,7 +155,11 @@ export function githubStatusFromReply(reply: unknown): GitHubStatus {
       ? raw.progress
       : undefined;
   const account = typeof raw.account === "string" && raw.account.trim() ? raw.account.trim() : undefined;
-  const where = { ...(progress ? { progress } : {}), ...(account ? { account } : {}) };
+  const where = {
+    ...(progress ? { progress } : {}),
+    ...(account ? { account } : {}),
+    ...(raw.own_login === true ? { ownLogin: true } : {}),
+  };
   if (state === "not_connected") {
     const message = typeof raw.message === "string" ? raw.message.trim() : undefined;
     return {
@@ -476,8 +484,17 @@ export function gitHubPickerStore(): GitHubPickerStore {
   return pagePicker();
 }
 
+/// The host the page's store asks: the app's (`postNative`), or Cloud v2's in front of it (cloudV2GitHub.ts
+/// `cloudV2GitHubCall`, which App.tsx routes here; it passes each call through while Cloud v2 is off).
+let routedHost: Call | undefined;
+
+/// Routes the page's store through `call` (undefined: the app's own host again).
+export function routeGitHubPicker(call: Call | undefined): void {
+  routedHost = call;
+}
+
 function pagePicker(): GitHubPickerStore {
-  if (!pageStore) pageStore = createGitHubPicker();
+  if (!pageStore) pageStore = createGitHubPicker((method, params) => (routedHost ?? postNative)(method, params));
   return pageStore;
 }
 
@@ -494,4 +511,11 @@ export function useGitHubPicker(store?: GitHubPickerStore): GitHubPicker {
     onRetry: picker.retry,
     onTakeReturned: picker.takeReturned,
   };
+}
+
+/// Whether a repository picked in the folder menu (`isCloneFolder`) becomes the chat's start folder: a chat with no
+/// session takes every pick; one whose session opened and is still empty (`unstarted`) takes it while Cloud is
+/// picked, since its first Send starts on a Cloud machine in that repository. A chat that has prompts keeps its own.
+export function cloneFolderPickKept(unsent: boolean, unstarted: boolean, cloud: boolean): boolean {
+  return unsent || (unstarted && cloud);
 }

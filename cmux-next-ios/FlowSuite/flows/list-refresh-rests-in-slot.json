@@ -1,0 +1,21 @@
+{
+  "id": "list-refresh-rests-in-slot",
+  "title": "Pull to refresh on the Workspaces list behaves as Mail's: when the finger lifts, the rows spring into a 60 pt slot and rest under the turning wheel (never under it, in light, dark, a long list, large type and a dropped link), the wheel turns at least as long as the read and at least 0.7 s after the lift, then the slot closes with the rows and the wheel riding up together",
+  "source": [
+    "regression:list-refresh-rests-in-slot"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspacesPullToRefreshTests"
+  ],
+  "ui": [
+    "PullToRefreshSlotUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefresh.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefreshModifier.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PagedList/PagedListController.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/RefreshLedger.swift",
+    "cmux-next-ios/UITests/PullToRefreshSlotUITests.swift"
+  ]
+}

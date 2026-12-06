@@ -97,6 +97,7 @@ mod fanout_encode_tests;
 #[cfg(test)]
 #[path = "fanout_row_tests.rs"]
 mod fanout_row_tests;
+mod read_grant;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
 #[path = "ephemeral_restart_tests.rs"]
@@ -211,7 +212,6 @@ mod plan_build;
 mod processes;
 mod project_new;
 mod prompt_cancel;
-mod prompt_coach;
 mod pull_request_actions;
 pub(crate) mod queue_gauge;
 mod races;
@@ -311,7 +311,13 @@ mod workflow_runs;
 mod worktrees;
 mod ws_peek;
 pub use ws_peek::Replayed as WsReplayed;
+mod ws_listener_health;
 mod ws_read_ahead;
+#[cfg(unix)]
+pub(crate) use ws_listener_health::local_addr as ws_listener_local_addr;
+#[cfg(test)]
+#[path = "ws_listener_health_tests.rs"]
+mod ws_listener_health_tests;
 mod ws_shutdown;
 pub(crate) use ws_shutdown::DRAIN_BUDGET as WS_DRAIN_BUDGET;
 pub use ws_shutdown::WsShutdown;
@@ -1700,7 +1706,26 @@ pub async fn serve_ws_gated(
     hub.web_token.set_if_unset(token);
     let handshake_slots = Arc::new(Semaphore::new(WS_HANDSHAKE_CONCURRENCY));
     let mut connections = tokio::task::JoinSet::new();
+    // A listener whose receive side was shut answers every connection with EOF, and every daemon
+    // it is handed to after this one would serve it so too: it is checked as the loop starts and
+    // after each accept, and bound again when dead (`ws_listener_health.rs`). `None` once the
+    // daemon stopped while its address was not bound yet.
+    let mut serving = Some(listener);
+    let mut dead = serving.as_ref().and_then(ws_listener_health::listener_receive_shut);
     loop {
+        if let Some(why) = dead.take() {
+            // The tailnet listener is bound by its own loop, which checks the address is still
+            // this node's (`tailnet_carrier::serve_peers`): it binds that one again.
+            if gate.is_some() {
+                anyhow::bail!("the tailnet listener {bound} can no longer receive: {why}");
+            }
+            let Some(old) = serving.take() else { break };
+            match ws_listener_health::replace(old, bound, why, &shutdown).await {
+                Some(fresh) => serving = Some(fresh),
+                None => break,
+            }
+        }
+        let Some(listener) = serving.as_ref() else { break };
         let accepted = tokio::select! {
             biased;
             () = shutdown.requested() => break,
@@ -1711,6 +1736,12 @@ pub async fn serve_ws_gated(
             _ = connections.join_next(), if !connections.is_empty() => continue,
             accepted = listener.accept() => accepted,
         };
+        dead = ws_listener_health::listener_receive_shut(listener);
+        if dead.is_some() {
+            // An accepted connection inherited the dead state: it can read nothing. Its client
+            // retries against the listener bound in this one's place.
+            continue;
+        }
         let (stream, peer) = match accepted {
             Ok(s) => s,
             Err(e) => {
@@ -1948,11 +1979,29 @@ pub async fn serve_ws_gated(
                 if auth.is_local_app(&hello) {
                     origin = Origin::LocalApp;
                     proof = ConnAuth::LocalApp;
+                    auth.pane_proved();
                 } else if auth.from_page(&hello) {
-                    // The pane read no token or another launch's: every Claude chat of this
-                    // machine refuses it (D13). Said here, so the log explains the refusal.
+                    // The pane read no token or another launch's. Served so, it was remote-origin
+                    // for its whole life and every Claude chat of this machine refused the
+                    // person's own prompt (D13; Leo, 2026-12-06, on the Mac the chat started on).
+                    // The token goes back in its file if it is not there, and the app's own pane
+                    // is closed instead: it connects again, reads the file anew, and its prompt
+                    // journal sends what was on the way. Only an app that cannot read the token at
+                    // all (`closes_unproved_pane`) is served as remote-origin, as a dev page is.
+                    let fault = auth.pane_fault(&hello);
+                    let file = auth.restore_file();
+                    let restored = file == local_app::TokenFile::Restored;
+                    if auth.from_bundled_pane(&hello) && auth.closes_unproved_pane(restored) {
+                        tracing::warn!(
+                            "a pane connection from {peer} {fault} (without this launch's LocalApp token; its file {file}): closed, so the app connects again with it"
+                        );
+                        drop(out_tx);
+                        let _ = stop.send(());
+                        let _ = writer.await;
+                        return;
+                    }
                     tracing::warn!(
-                        "a pane connection from {peer} without this launch's LocalApp token: served as remote-origin"
+                        "a pane connection from {peer} {fault} (without this launch's LocalApp token; its file {file}): served as remote-origin"
                     );
                 }
                 first = frame.map(|f| local_app::strip_token(&f));
@@ -2000,19 +2049,19 @@ pub async fn serve_ws_gated(
                 }
             });
             children.track(&reader);
-            // A rotation ends a Web or Peer connection, which presented the
-            // dashboard token; a revocation ends a paired machine's, which
-            // presented its own. Ending its read half closes `in_rx`, so
-            // `serve_connection_with` returns through its own cleanup
-            // (detach counts, fan-out task) before the writer sends Close.
-            // LocalApp also proved this launch's LocalApp token, so it stays.
+            // A rotation ends a Web or Peer connection, which presented the dashboard token; a
+            // revocation ends a paired machine's, which presented its own, a phone served as the
+            // app's pane included (`pairing::origin_of`). Ending its read half closes `in_rx`, so
+            // `serve_connection_with` returns through its own cleanup (detach counts, fan-out
+            // task) before the writer sends Close. The app's own pane (LocalApp with no device)
+            // proved this launch's LocalApp token, so it stays.
             let _open = device.as_ref().map(|d| hub.pairing.opened(&d.id));
             let ends: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
                 match &device {
                     Some(d) => Box::pin(hub.pairing.revoked(&d.id)),
                     None => Box::pin(rotated),
                 };
-            let watcher = matches!(origin, Origin::Web | Origin::Peer).then(|| {
+            let watcher = (device.is_some() || origin.web_class()).then(|| {
                 let read_half = reader.abort_handle();
                 tokio::spawn(async move {
                     ends.await;
@@ -2069,7 +2118,9 @@ pub async fn serve_ws_gated(
     }
     // Close admission before clients see 1012, so their immediate retry cannot reconnect to
     // this dying listener. Already accepted upgrades also see the latched shutdown signal.
-    ws_shutdown::close_admission(listener);
+    if let Some(listener) = serving {
+        ws_shutdown::close_admission(listener);
+    }
     shutdown.close_clients();
     if tokio::time::timeout(ws_shutdown::DRAIN_BUDGET, async {
         while connections.join_next().await.is_some() {}

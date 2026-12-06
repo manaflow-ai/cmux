@@ -5,7 +5,7 @@
 #      it: pin-cmux-tui.sh resolve-newest-published, limited to one commit), and
 #   2. it is a feat-cmux-next push (a cmux-next.yml push run exists for it).
 #      From 2026-10-26 to 2026-11-25 its Release compile was not awaited (Leo:
-#      "SKIP THE OLD FUCKING NIGHTLY BUILDS THEN WE'RE JSUT BUILDING FROM THE
+#      "Skip the old nightly builds then we're jsut building from the
 #      TIP"), so a tip that did not compile went through the whole nightly.
 #      Since 2026-11-25 the build fleet's tip check must have compiled it (or an
 #      ancestor with the same app) in Release: the precheck (precheck() below)
@@ -873,6 +873,13 @@ backfill() { # <reason>
     echo "warning: backfill: could not dispatch cmux-tui-artifacts on feat-cmux-next ($1)" >&2
   fi
 }
+
+# 0. The golden commit's tree, once per tick (the tip is the walk's first request): the tick needs one commit with
+# both a published tree and a green golden compile, and a busy branch built them for different commits
+# (ask-golden-tree.sh). Never changes this request's answer.
+if [[ -n "$origin_tip" && "$origin_tip" == "$sha" && -z "${NIGHTLY_NEXT_ASK_GOLDEN_TREE_OFF:-}" ]]; then
+  bash "$script_dir/ask-golden-tree.sh" --repo "$repo" --promoted "$promoted" || true
+fi
 
 # 1. The tree, exactly as the nightly will resolve it. Never dispatches a
 # publisher here: cmux-tui-artifacts.yml publishes every feat-cmux-next push.
