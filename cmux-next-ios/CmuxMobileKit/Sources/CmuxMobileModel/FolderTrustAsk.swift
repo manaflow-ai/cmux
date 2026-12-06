@@ -84,6 +84,13 @@ extension WorkspaceCreator {
         trustParked[placeholderID] = origin
     }
 
+    /// Task `id` was given back (to the composer or the list) for one of its agents: when another
+    /// of its agents waits on a trust question, the copy it parked is the one given back now, so
+    /// that agent's start takes only itself off it, never the copy (the given-back agent with it).
+    func keepGivenBack(_ id: UUID) {
+        if trustParked.values.contains(where: { $0.id == id }) { trustKept.insert(id) }
+    }
+
     /// `placeholderID`'s wait ended. Started (or refused with nothing given back): its agent leaves
     /// the kept copy, and the copy goes with the last one unless a refusal gave the task back
     /// (`kept`: the list or the composer holds it now, with the agents it gave back).

@@ -13,6 +13,10 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
     var refusesAlways = false
     /// These agents are refused again after Trust Folder.
     var refusesAfterTrust: Set<String> = []
+    /// These agents are refused for another reason (not trust), after `beforeOtherRefusal`.
+    var refusesOtherwise: Set<String> = []
+    var beforeOtherRefusal: (@MainActor () async -> Void)?
+    static let otherRefusal = WorkspaceCreationError("Codex isn't installed on this Mac", isForPerson: true)
 
     init(marked: Bool) {
         let ask = FolderTrustAsk(macID: "mac-studio", folder: "/Users/me/app", agent: "Claude Code", marked: marked)
@@ -30,6 +34,10 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
     func create(_ request: NewWorkspaceRequest, placeholder: Workspace) async throws -> Workspace {
         starts += 1
         requests.append(request)
+        if case .agent(let harness) = request.start, refusesOtherwise.contains(harness) {
+            await beforeOtherRefusal?()
+            throw Self.otherRefusal
+        }
         if trusted.isEmpty || refusesAlways { throw refusal }
         if case .agent(let harness) = request.start, refusesAfterTrust.contains(harness) { throw refusal }
         return placeholder
@@ -273,5 +281,50 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         #expect(creator.taskDraft.id == draft.id)
         #expect(creator.taskDraft.picks.map(\.harness) == ["codex"])
         #expect(try #require(creator.taskDrafts.entry(draft.id)).picks.map(\.harness) == ["codex"])
+    }
+
+    /// Review of #75803 at 9ea9e3e8: Claude waits on the trust question with the task parked on the
+    /// list; then Codex is refused for another reason and its task comes back (to the empty composer,
+    /// or, with another task in the composer, onto the list). Trust Folder starts Claude, and Codex's
+    /// task stays, on disk too. Before, Claude's start deleted the parked copy, which was Codex's now.
+    @Test func aTaskGivenBackForAnotherAgentStaysWhenTheWaitingOneStarts() async throws {
+        for composerBusy in [false, true] {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("trust-kept-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let drafts = TaskDraftStore(directory: folder)
+            await drafts.load()
+            let backend = TrustRefusingBackend(marked: false)
+            backend.refusesOtherwise = ["codex"]
+            var parked = false
+            backend.beforeOtherRefusal = { for _ in 0..<5_000 where !parked { await Task.yield() } }
+            let (_, creator) = make(backend, drafts: drafts)
+            let asker = Asker()
+            creator.askTrust = { await asker.ask($0) }
+            let draft = Self.twoAgentTask()
+            let made = creator.startTask(draft)
+            let other = TaskDraft(prompt: "Another task, being written")
+            if composerBusy { creator.taskDraft = other }
+            await asker.waitAsked(creator, agents: 1)
+            // Claude waits on the question; only now is Codex refused.
+            parked = true
+            for _ in 0..<5_000 where !made.contains(where: { creator.wasRefusedTask($0.id) }) { await Task.yield() }
+            #expect(made.contains { creator.wasRefusedTask($0.id) }, "\(composerBusy): Codex was refused")
+            asker.answer(true)
+            await creator.settle()
+            await drafts.flush()
+            #expect(backend.trusted.count == 1)
+            if composerBusy {
+                #expect(creator.taskDraft.id == other.id, "the person's other task stays in the composer")
+            } else {
+                #expect(creator.taskDraft.id == draft.id)
+                #expect(creator.taskDraft.picks.map(\.harness) == ["codex"])
+            }
+            #expect(drafts.entry(draft.id)?.picks.map(\.harness) == ["codex"], "\(composerBusy): Codex's task is on the list")
+            let relaunched = TaskDraftStore(directory: folder)
+            await relaunched.load()
+            let kept = try #require(relaunched.entry(draft.id), "\(composerBusy): and on disk")
+            #expect(kept.picks.map(\.harness) == ["codex"])
+            #expect(kept.prompt == "Fix the flaky upload test")
+        }
     }
 }

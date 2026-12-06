@@ -113,7 +113,9 @@ final class FolderTrustWindow {
             window.tintColor = app.tintColor
         }
         window.isHidden = false
-        window.makeKey()
+        // Locked: the app lock's window keeps the keyboard (a hardware keyboard's Return or Escape
+        // never reaches the question under it); the question gets it when the lock goes.
+        if ShellKeyWindow.mayTake(at: window.windowLevel, from: scene.keyWindow) { window.makeKey() }
     }
 
     private func appWindow(_ scene: UIWindowScene) -> UIWindow? {
@@ -122,9 +124,11 @@ final class FolderTrustWindow {
 
     private func hide() {
         guard let window else { return }
+        // The keyboard goes back only if the question had it (never taken from the app lock).
+        let hadKeyboard = window.isKeyWindow
         window.isHidden = true
         self.window = nil
-        if let scene { appWindow(scene)?.makeKey() }
+        if hadKeyboard, let scene { ShellKeyWindow.next(in: scene.windows, leaving: window)?.makeKey() }
     }
 
     private func make(_ scene: UIWindowScene, _ shell: ShellModel) -> UIWindow {
@@ -137,6 +141,26 @@ final class FolderTrustWindow {
         window.rootViewController = host
         self.window = window
         return window
+    }
+}
+
+/// Which of the shell's own windows holds the keyboard (a hardware keyboard's Return and Escape go
+/// to the key window): the app's (`.normal`), the folder trust question's (`.alert`) and the app
+/// lock's (`.alert + 1`).
+@MainActor
+enum ShellKeyWindow {
+    /// Whether a window at `level` may take the keyboard from `key`, the scene's key window now:
+    /// never from a window above it (the app lock, locked), which keeps it until it goes.
+    static func mayTake(at level: UIWindow.Level, from key: UIWindow?) -> Bool {
+        guard let key, !key.isHidden else { return true }
+        return key.windowLevel <= level
+    }
+
+    /// The window that gets the keyboard when `leaving` goes: the highest still showing of the
+    /// app's and the question's, never a system window (the keyboard's own).
+    static func next(in windows: [UIWindow], leaving: UIWindow) -> UIWindow? {
+        windows.filter { $0 !== leaving && !$0.isHidden && ($0.windowLevel == .normal || $0.windowLevel == .alert) }
+            .max { $0.windowLevel < $1.windowLevel }
     }
 }
 

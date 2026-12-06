@@ -5,6 +5,7 @@ import CmuxMobileModel
 import Foundation
 import SwiftUI
 import Testing
+import UIKit
 @testable import CmuxMobileShell
 
 /// T45 fix-forward: the Mac's folder trust question for a start it refused (New Task, New Agent
@@ -126,6 +127,36 @@ import Testing
         question.answer(true)
         question.answer(false)
         #expect(await withCheckedContinuation { question.wait($0) } == true)
+    }
+
+    func window(_ level: UIWindow.Level, shown: Bool = true) -> UIWindow {
+        let window = UIWindow(frame: .zero)
+        window.windowLevel = level
+        window.isHidden = !shown
+        return window
+    }
+
+    /// Review of #75803 at 9ea9e3e8: a question that comes while the app is locked never takes the
+    /// keyboard from the lock's window (a hardware keyboard's Return or Escape would answer the
+    /// question hidden under it); over the app's own window it takes it.
+    @Test func aQuestionNeverTakesTheKeyboardFromTheAppLock() {
+        let question = UIWindow.Level.alert
+        #expect(!ShellKeyWindow.mayTake(at: question, from: window(.alert + 1)), "locked: the lock keeps it")
+        #expect(ShellKeyWindow.mayTake(at: question, from: window(.alert + 1, shown: false)), "a lock that went")
+        #expect(ShellKeyWindow.mayTake(at: question, from: window(.normal)), "the app's window")
+        #expect(ShellKeyWindow.mayTake(at: question, from: window(.alert)), "the question before it")
+        #expect(ShellKeyWindow.mayTake(at: question, from: nil))
+    }
+
+    /// When the lock or the question goes, the keyboard goes to the question still up, else to the
+    /// app's window; never to a system window (the keyboard's own sits far above both).
+    @Test func theKeyboardGoesToTheQuestionStillUpElseTheApp() {
+        let app = window(.normal), question = window(.alert), lock = window(.alert + 1)
+        let keyboard = window(UIWindow.Level(rawValue: 10_000_000))
+        #expect(ShellKeyWindow.next(in: [app, question, lock, keyboard], leaving: lock) === question, "unlocked: the question")
+        #expect(ShellKeyWindow.next(in: [app, question, lock, keyboard], leaving: question) === app, "answered: the app")
+        question.isHidden = true
+        #expect(ShellKeyWindow.next(in: [app, question, lock, keyboard], leaving: lock) === app, "no question: the app")
     }
 }
 #endif
