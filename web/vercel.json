@@ -88,6 +88,10 @@
       "schedule": "41 4 * * *"
     },
     {
+      "path": "/api/cron/analytics-daily-rollup",
+      "schedule": "27 * * * *"
+    },
+    {
       "path": "/api/cron/billing-double-subscriptions",
       "schedule": "53 6 * * *"
     }
