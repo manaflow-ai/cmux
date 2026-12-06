@@ -484,10 +484,16 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
             Scene(id: "agentchat-edit-resend-sending", args: S.list, faults: "chat.history=seqs,fork.earlier=hang,chat.reply=short", reach: { app in
                 // The history's last prompt becomes an earlier one once a new turn has finished.
                 C.steps([{ S.openWorkspace(app) }, { S.send(app, "Check the fleet runners") },
-                         { C.pause(3); return nil }, { app.swipeDown(velocity: .slow); C.pause(1.0); return nil },
+                         { C.pause(3); return nil },
+                         { // The keyboard down, and the transcript moved down a little (the two answers' rows on screen).
+                           let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+                           start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 220)))
+                           C.pause(1.2); return nil },
                          { // The earlier turn's More: the second lowest on screen (the lowest is the new turn's).
+                           let window = app.windows.firstMatch.frame
                            let all = app.buttons.matching(NSPredicate(format: "label == 'More'")).allElementsBoundByIndex
-                               .filter { $0.isHittable && $0.frame.minY > 150 }.sorted { $0.frame.minY < $1.frame.minY }
+                               .filter { C.onScreen($0) && $0.frame.minY > 150 && $0.frame.maxY < window.maxY - 80 }
+                               .sorted { $0.frame.minY < $1.frame.minY }
                            guard all.count >= 2 else { return "no earlier turn's More (\(all.count) on screen)" }
                            return C.tap(all[all.count - 2], "an earlier turn's More") }, { C.pause(1.0); return nil },
                          { C.tap(app.buttons["Edit and Resend"].firstMatch, "Edit and Resend") },
@@ -526,7 +532,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     @MainActor
     func test_11_retry() {
         Self.retryOnly = [
-            "agentchat-queue-paused", "agentchat-subagent-offline", "agentchat-subagent-not-found", "agentchat-edit-resend-sending",
+            "agentchat-subagent-offline", "agentchat-edit-resend-sending",
         ]
         defer { Self.retryOnly = nil }
         test_2_newTask(); test_3_chooserVoiceDestination(); test_5_chatSend(); test_6_chatCards()

@@ -24,6 +24,8 @@ public final class MockAgentSession: AgentSessionSource {
     private var queued: [(id: String, text: String, attachments: [AgentAttachment])] = []
     /// `chat.reply=fail-pause`: the failed turn held the queue (acpmux `queue_paused`) until Resume.
     var faultQueueHeld = false
+    /// `chat.link=drop` happened: the Mac is out of reach (``isOffline``).
+    var faultLinkDown = false
     private var currentModel = "opus-5.5"
     private var effort = "medium"
     /// The models and effort option the demo agent reports (the scripted Mac's catalog for a chat

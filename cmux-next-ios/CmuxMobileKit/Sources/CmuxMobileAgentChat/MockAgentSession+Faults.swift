@@ -66,7 +66,7 @@ extension MockAgentSession {
 
     public var isStarting: Bool { MockFaults.mode("chat.history") == "starting" }
 
-    public var isOffline: Bool { MockFaults.mode("chat.history") == "offline" }
+    public var isOffline: Bool { MockFaults.mode("chat.history") == "offline" || faultLinkDown }
 
     /// What happens after the history landed.
     func afterFaultHistory(_ continuation: AsyncStream<AgentSessionEvent>.Continuation) {
@@ -77,6 +77,7 @@ extension MockAgentSession {
         if MockFaults.mode("chat.link") == "drop" {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(1500))
+                self.faultLinkDown = true
                 continuation.yield(.status(.disconnected))
             }
         }
