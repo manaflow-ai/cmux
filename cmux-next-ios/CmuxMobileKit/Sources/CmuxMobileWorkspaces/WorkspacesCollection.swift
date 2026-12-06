@@ -593,8 +593,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         self.layout = layout
         indicatorMode = WorkspacesIndicatorMode.current
-        jumpPagesTrial = UserDefaults.standard.string(forKey: "cmuxMobile.lengthTrial.jumpPages") ?? jumpPagesTrial
-        presizeOrderTrial = UserDefaults.standard.string(forKey: "cmuxMobile.lengthTrial.presize") ?? presizeOrderTrial
         let view = WorkspacesCollectionView(frame: .zero, collectionViewLayout: layout)
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
@@ -1027,7 +1025,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         let offset = collectionView.contentOffset.y
         var least: CGFloat?
         var row = ""
-        for (id, delta) in before.ids {
+        // The rows that were on screen. (`readingAnchor` reads the cells, and a list that moved
+        // more than a screen since its last pass, under a finger on the scroll indicator, still
+        // has the cells of rows now below the screen.)
+        let seen = before.ids.filter { $0.delta < collectionView.bounds.height }
+        guard !seen.isEmpty else { return }
+        for (id, delta) in seen {
             guard let indexPath = dataSource.indexPath(for: id),
                   let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
             let moved = (frame.minY - offset) - delta
@@ -1036,9 +1039,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         guard let least else {
             // None of the rows on screen is in the new pages: the list shows other rows now.
             pageLostCount += 1
-            restoreLog.error("a page change left none of the \(before.ids.count, privacy: .public) rows on screen listed")
+            restoreLog.error("a page change left none of the \(seen.count, privacy: .public) rows on screen listed")
             #if DEBUG
-            ListApplyProbe.shared.onPageShift?("workspaces", .infinity, "lost|rows\(before.ids.count)|\(pageNote(collectionView))")
+            ListApplyProbe.shared.onPageShift?("workspaces", .infinity, "lost|rows\(seen.count)|\(pageNote(collectionView))")
             #endif
             return
         }
@@ -1894,12 +1897,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private var selfSized: Set<String> = []
     private var roomMeasureWaits = false
     private var roomMeasureTries = 0
-    /// `length` on trial (launch arguments, until the numbers pick one of each): which pages a
-    /// jump brings (`screen`: the ones under the screen; `three`: the page under its middle and
-    /// the ones around it), and the order the heights are given to the layout in (`up`: last
-    /// item first; `down`).
-    private var jumpPagesTrial = "screen"
-    private var presizeOrderTrial = "up"
+    /// The text size and the list's width the row was last measured at (`keepRoom`).
+    private struct RowMeasureBasis: Equatable {
+        var size: UIContentSizeCategory
+        var width: CGFloat
+    }
+    private var measuredOn: RowMeasureBasis?
     /// When the list was last sent to a place (`showNow`, a jump).
     private var lastJumpAt: CFTimeInterval = -.infinity
     private var afterJumpTimer: Timer?
@@ -1945,8 +1948,13 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             if length.differs(by: 0.5) { length.commit() }
             return
         }
-        // With each change of the rows held (other pages, or rows that came or went in them).
-        if pagesMoved || rowsCame || !length.isMeasured { measureRow(next.sections, next.items, in: collectionView) }
+        // With each change of the rows held (other pages, or rows that came or went in them), and
+        // of what their heights follow (the text size, the list's width).
+        let basis = RowMeasureBasis(size: heights.textSize, width: collectionView.bounds.width)
+        if pagesMoved || rowsCame || !length.isMeasured || basis != measuredOn {
+            measureRow(next.sections, next.items, in: collectionView)
+            measuredOn = basis
+        }
         length.want(rowsBefore: next.rowsBefore, rowsAfter: next.rowsAfter)
         if pagesMoved || length.differs(by: max(1, collectionView.bounds.height)) { length.commit() }
     }
@@ -2070,8 +2078,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             }
         }
         guard !unsized.isEmpty else { return 0 }
-        // Last item first: a height moves every item after it, and those are placed already.
-        if presizeOrderTrial == "up" { unsized.reverse() }
+        // In the list's order. (Last item first, so that each height moved only items placed
+        // already, cost more a fill, not less: 6.9 against 5.8 ms, 10,000 rows, 2026-12-06.)
         let taken = layout.presize(unsized)
         presizedCount += taken
         #if DEBUG
@@ -2102,17 +2110,21 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
               collectionView.bounds.height > 0 else { return }
         let over = screenOverRoom(collectionView)
         guard over.above || over.below else { return }
+        // Sent to a place: no row held is under the screen, or the list is going from place to
+        // place (a finger on the scroll indicator, `jumpQuiet`). The offset is the finger's then,
+        // and it is what stays; otherwise the rows on screen stay where they are.
+        let sent = over.noRows || CACurrentMediaTime() - lastJumpAt < Self.jumpQuiet
         let top = collectionView.contentOffset.y, bottom = top + collectionView.bounds.height
         func page(at y: CGFloat) -> Int {
             let row = rowOfList(at: y, in: collectionView)
             return max(0, actions?.pageOfRow?(row) ?? row / WorkspacesListPages.size)
         }
         let wanted: Range<Int>
-        if over.noRows, jumpPagesTrial == "screen" {
-            // Sent to a place (a finger on the scroll indicator): the pages of the rows the screen
-            // shows there and no more. Each frame of such a finger brings other pages, and what a
-            // place costs follows the rows it brings; the pages around come once the list stays
-            // (`askForPages`, `jumpQuiet`).
+        if sent {
+            // The pages of the rows the screen shows there and no more. Each frame of a finger on
+            // the indicator brings other pages, and what a place costs follows the rows it brings
+            // (34 ms a place with the pages around it, 15 ms without, 10,000 rows, 2026-12-06);
+            // the pages around come once the list stays (`askForPages`, `jumpQuiet`).
             let first = page(at: top)
             wanted = first..<(max(first, page(at: bottom)) + 1)
         } else {
@@ -2135,16 +2147,19 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         filling = true
         defer { filling = false }
-        showNow(wanted, jump: over.noRows)
+        if !sent {
+            // The rows that stay are read from the cells, and the cells are the last pass's: the
+            // list has moved since (this runs as it scrolls, before its layout pass).
+            collectionView.layoutIfNeeded()
+        }
+        showNow(wanted, jump: sent)
         // A place at the edge of its pages (the rows end a little above or below where the measure
         // put them): the page beyond comes in the same frame.
-        guard over.noRows, let held = pageWindow else { return }
+        guard sent, let held = pageWindow else { return }
         let after = screenOverRoom(collectionView)
         guard after.above || after.below, !after.noRows else { return }
-        let now = collectionView.contentOffset.y
-        let middle = page(at: now + collectionView.bounds.height / 2)
-        let around = max(0, middle - 1)..<(middle + 2)
-        if around.lowerBound < held.lowerBound || around.upperBound > held.upperBound { showNow(around, jump: false) }
+        let more = after.above ? max(0, held.lowerBound - 1)..<held.upperBound : held.lowerBound..<(held.upperBound + 1)
+        if more != held { showNow(more, jump: true) }
     }
 
     /// `length`: no row held is under the screen: the nearest of them show, rather than nothing.
@@ -2250,19 +2265,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     /// The system's vertical scroll indicator of `view`: a private view, found by its class's
-    /// name. Read only, in DEBUG builds only (the stress bench's readout, and the reader watch,
-    /// which must not take a finger dragging it for a layout shift), and nothing else relies on it.
+    /// name. Read only, in DEBUG builds only (the stress bench's readout), and nothing relies on it.
     private static func systemIndicator(of view: UIScrollView) -> UIView? {
         view.subviews.last { $0.bounds.height > $0.bounds.width && String(describing: type(of: $0)).contains("ScrollIndicator") }
     }
 
-    /// A finger holds the system's indicator (it draws wider then: 8 pt against 3 on iOS 27),
-    /// the list's own or the proxy's.
+    /// A finger holds the proxy's indicator: the list is then moved from code, with no gesture
+    /// of its own for the reader watch to tell it by.
     private func indicatorIsHeld() -> Bool {
-        guard let view = collectionView else { return false }
-        if indicatorMode == .proxy { return proxy.isFingers }
-        guard indicatorMode != .app, view.isTracking, let own = Self.systemIndicator(of: view) else { return false }
-        return own.alpha > 0.5 && own.frame.width > 4.5
+        indicatorMode == .proxy && proxy.isFingers
     }
 
     /// The scroll indicator as it is drawn now, and where the list is among all its rows (the
@@ -2312,7 +2323,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             + " room=\(f(length.laidOut.before)),\(f(length.laidOut.after)) row=\(f(length.row))"
             + " told=\(roomToldCount) sized=\(presizedCount) fills=\(pageFillCount) jumps=\(pageJumpCount) misses=\(pageFillMissCount)"
             + " fillms=\(Int(fillMs.all)),\(Int(fillMs.model)),\(Int(fillMs.apply)),\(Int(fillMs.presize)),\(Int(fillMs.settle))"
-            + " trial=\(jumpPagesTrial),\(presizeOrderTrial)"
     }
     #endif
 
