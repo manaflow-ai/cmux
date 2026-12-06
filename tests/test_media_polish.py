@@ -402,7 +402,11 @@ class CommandTests(TempDirTest):
     def test_home_paths_are_recorded_with_a_tilde(self):
         home = str(Path.home())
         self.assertEqual(MODULE.private_path(Path(home) / "x.png"), "~/x.png")
-        self.assertEqual(MODULE.private_path(Path("/tmp/x.png")), "/tmp/x.png")
+        # A path outside the home folder is recorded as given. HOME names a folder beside it, so the path is outside
+        # the home folder wherever the temporary folder lives.
+        outside = self.dir / "x.png"
+        with unittest.mock.patch.dict("os.environ", {"HOME": str(self.dir / "home")}):
+            self.assertEqual(MODULE.private_path(outside), str(outside))
 
 
 class SbsTests(unittest.TestCase):

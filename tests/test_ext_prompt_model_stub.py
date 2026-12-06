@@ -23,10 +23,12 @@ class ModelStubMode(unittest.TestCase):
     def test_every_prompt_has_a_stub_answer_and_a_valid_script(self):
         pages = sorted(p for p in PROMPTS.glob("*.md") if p.stem != "README")
         self.assertTrue(pages)
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
         for page in pages:
             with self.subTest(page=page.stem):
                 prompt = checker["PROMPT_BLOCK"].search(page.read_text()).group(1)
-                folder = Path("/tmp/cold-x")
+                folder = Path(root.name) / "cold-x"
                 script = checker["stub_script"](page, prompt, folder)
                 model_stub.load_script_value(script)
                 steps = script["steps"]
@@ -62,10 +64,12 @@ class ModelStubMode(unittest.TestCase):
 
     def test_claude_code_gets_no_real_login(self):
         import os
+        config = tempfile.TemporaryDirectory()
+        self.addCleanup(config.cleanup)
         saved = dict(os.environ)
         os.environ.update({"CLAUDE_CODE_OAUTH_TOKEN": "real", "ANTHROPIC_API_KEY": "real"})
         try:
-            env = checker["stub_env"]("http://127.0.0.1:1", "stub-x", Path("/tmp/c"))
+            env = checker["stub_env"]("http://127.0.0.1:1", "stub-x", Path(config.name))
         finally:
             os.environ.clear()
             os.environ.update(saved)

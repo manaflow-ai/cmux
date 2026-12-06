@@ -20,18 +20,22 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 export CMUX_LAN_CACHE_SOCKET="$WORK/no-lan-socket" INIT_SUBMODULE_ATTEMPTS=1
 unset GITHUB_ACTIONS GITHUB_OUTPUT CI_CACHE_R2_NAMESPACE
 mkdir -p "$HOME"
+# After HOME and the -c pair above: the fixture's pairs follow protocol.file.allow, and its GIT_CONFIG_GLOBAL holds
+# only the opt-out (this HOME has no config). It keeps the EXIT trap set above.
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../scripts/cmux-next/tests/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # The submodule's remote: one commit on main now, a second after the seed.
-git init -q -b main "$WORK/remote"
+git_fixture_init -b main "$WORK/remote"
 echo one > "$WORK/remote/f"
 git -C "$WORK/remote" add f
 git -C "$WORK/remote" commit -qm one
 old_pin="$(git -C "$WORK/remote" rev-parse HEAD)"
 
 superproject() { # <dir> <submodule name and path> <url> <pin>
-  git init -q -b main "$1"
+  git_fixture_init -b main "$1"
   printf '[submodule "%s"]\n\tpath = %s\n\turl = %s\n' "$2" "$2" "$3" > "$1/.gitmodules"
   git -C "$1" add .gitmodules
   git -C "$1" update-index --add --cacheinfo "160000,$4,$2"

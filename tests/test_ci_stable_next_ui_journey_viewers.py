@@ -144,12 +144,16 @@ class FileTabStepTests(unittest.TestCase):
     def setUp(self):
         self._timeout = ui.VIEWER_TIMEOUT
         ui.VIEWER_TIMEOUT = 0.2
+        # The file is only named to the fake socket, never written; still a private folder, never a fixed /tmp name.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
 
     def tearDown(self):
         ui.VIEWER_TIMEOUT = self._timeout
 
     def verdict(self, journey, name, check):
-        journey.file_tab_step(name, Path(f"/tmp/stable-journey.{name}"), check)
+        journey.file_tab_step(name, self.tmp / f"stable-journey.{name}", check)
         return journey.steps[-1]
 
     def test_decoded_image_passes(self):
@@ -214,24 +218,27 @@ class CliOpenStepTests(unittest.TestCase):
     def setUp(self):
         self._timeout = ui.VIEWER_TIMEOUT
         ui.VIEWER_TIMEOUT = 0.2
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cli_file = Path(tmp.name) / "stable-journey-cli.md"
 
     def tearDown(self):
         ui.VIEWER_TIMEOUT = self._timeout
 
     def test_opened_reply_without_the_tab_fails(self):
         journey = CliOpenJourney((0, "opened [...]\nplacement focused_pane"), shows=None)
-        journey.cli_open_step(Path("/tmp/stable-journey-cli.md"))
+        journey.cli_open_step(self.cli_file)
         self.assertFalse(journey.steps[-1]["ok"])
 
     def test_tab_shown_passes_and_the_cli_names_this_apps_socket(self):
         journey = CliOpenJourney((0, "opened"), shows="stable-journey-cli.md")
-        journey.cli_open_step(Path("/tmp/stable-journey-cli.md"))
+        journey.cli_open_step(self.cli_file)
         self.assertTrue(journey.steps[-1]["ok"], journey.steps[-1])
         self.assertEqual(journey.argv[-1][:5], ("--app-socket", "/nonexistent", "open", "--focus", "true"))
 
     def test_cli_error_fails(self):
         journey = CliOpenJourney((3, "no cmux app is running"), shows="stable-journey-cli.md")
-        journey.cli_open_step(Path("/tmp/stable-journey-cli.md"))
+        journey.cli_open_step(self.cli_file)
         self.assertFalse(journey.steps[-1]["ok"])
 
 
