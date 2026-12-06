@@ -1,6 +1,9 @@
 @testable import CmuxTabsKit
 import CoreGraphics
 import Foundation
+#if os(iOS)
+import SwiftUI
+#endif
 import Testing
 
 /// The dock's landing (I22, Aziz 2026-12-03: "the tab rect ends up in the wrong place and wrong
@@ -129,4 +132,76 @@ struct QuickSlideLandingTests {
         t.frames.remove(at: 5)
         #expect(t.jumpRatio < 2.6, "\(t.jumpRatio)")
     }
+
+    #if os(iOS)
+    /// iPhone Duo's inner display, landscape, the Workspaces list shown: the page runs under the list
+    /// (320 points) and the side strip (84), its terminal in the 547-point band between. The dock's
+    /// card is that band's shape, as the grid's cards are; its stills are the whole page at the card's
+    /// scale, and the landing widens what the card shows from the band to the whole page.
+    @Test func onTheInnerDisplayTheDocksCardIsTheBand() {
+        let size = CGSize(width: 951, height: 669)
+        var g = QuickSlideGeometry(size: size, strip: .zero, count: 3, railBottom: 0, dropBottom: 0,
+                                   safeLeading: 320, safeTrailing: 84, bandCards: true)
+        #expect(g.shownMinX == 320 && g.shownWidth == 547)
+        let card = g.dockCardSize
+        #expect(card.width == 190)
+        #expect(abs(card.height / card.width - 669.0 / 547) < 0.01, "\(card)")
+        let still = g.dockStillSize
+        #expect(abs(still.width - 190 * 951.0 / 547) < 0.001 && still.height == card.height, "\(still)")
+        // The span: the band docked, the whole page landed, every edge straight between.
+        let docked = OverviewLayout.pageSpan(shownMinX: 320, shownWidth: 547, pageWidth: 951, cardward: 1)
+        let landed = OverviewLayout.pageSpan(shownMinX: 320, shownWidth: 547, pageWidth: 951, cardward: 0)
+        #expect(docked.minX == 320 && docked.width == 547 && landed.minX == 0 && landed.width == 951)
+        let half = OverviewLayout.pageSpan(shownMinX: 320, shownWidth: 547, pageWidth: 951, cardward: 0.5)
+        #expect(half.minX == 160 && half.width == 749)
+        // The list's opaque ground over the leading inset: the landing grows the card into what is
+        // seen of the page, past the list, the band's leading edge staying on the card's.
+        g.coveredLeading = 320
+        #expect(g.seenRect == CGRect(x: 320, y: 0, width: 631, height: 669))
+        let seen = OverviewLayout.pageSpan(seenMinX: 320, shownMinX: 320, shownWidth: 547, pageWidth: 951, cardward: 0)
+        #expect(seen.minX == 320 && seen.width == 631)
+        let seenHalf = OverviewLayout.pageSpan(seenMinX: 320, shownMinX: 320, shownWidth: 547, pageWidth: 951, cardward: 0.5)
+        #expect(seenHalf.minX == 320 && seenHalf.width == 589)
+        g.coveredLeading = 0
+
+        // iPhone (no band cards), even with side insets in landscape: the screen's card, the still
+        // the card's own size, as before.
+        g.bandCards = false
+        g.size = CGSize(width: 874, height: 402)
+        g.safeLeading = 62
+        g.safeTrailing = 62
+        #expect(g.shownMinX == 0 && g.shownWidth == 874)
+        #expect(g.dockCardSize == QuickSlideLanding.cardSize(screen: g.size))
+        #expect(g.dockStillSize == g.dockCardSize)
+        let portrait = QuickSlideGeometry(size: screen.size, strip: .zero, count: 3, railBottom: 0, dropBottom: 0)
+        #expect(portrait.dockCardSize == QuickSlideLanding.cardSize(screen: screen.size))
+        #expect(portrait.dockStillSize == portrait.dockCardSize)
+    }
+
+    /// The card's page pops as the phase animator it replaced did (a probe app on the iPhone Duo
+    /// simulator; iPhone, base 1a74b198): at a swap up to 1 on its spring, held for at least the
+    /// spring's duration and until the card stops moving, then back to 0.95 on the same spring.
+    @Test func theDocksPagePopsToWholeAndBackToNinetyFivePercent() {
+        let spring = DockPagePopCurve.spring
+        #expect(DockPagePopCurve.rest == 0.95)
+        #expect(spring.duration == 0.22)
+        let up = KeyframeTimeline(initialValue: DockPagePopCurve.rest) { DockPagePopCurve.keyframes(up: true) }
+        #expect(up.value(time: 0) == 0.95)
+        #expect(abs(up.value(time: 0.15) - 1) < 0.002)
+        #expect(abs(up.value(time: up.duration) - 1) < 0.0005)
+        let back = KeyframeTimeline(initialValue: CGFloat(1)) { DockPagePopCurve.keyframes(up: false) }
+        #expect(back.value(time: 0) == 1)
+        #expect(abs(back.value(time: 0.15) - 0.95) < 0.003)
+        #expect(abs(back.value(time: back.duration) - 0.95) < 0.0005)
+
+        func seconds(_ d: Duration?) -> Double? {
+            d.map { Double($0.components.seconds) + Double($0.components.attoseconds) * 1e-18 }
+        }
+        // The spring's duration from the swap, and never while the card moves.
+        #expect(abs((seconds(DockPagePopCurve.hold(after: .zero, cardMoves: false)) ?? -1) - 0.22) < 1e-9)
+        #expect(abs((seconds(DockPagePopCurve.hold(after: .milliseconds(100), cardMoves: false)) ?? -1) - 0.12) < 1e-9)
+        #expect(DockPagePopCurve.hold(after: .milliseconds(100), cardMoves: true) == nil)
+        #expect(DockPagePopCurve.hold(after: .milliseconds(700), cardMoves: false) == .zero)
+    }
+    #endif
 }
