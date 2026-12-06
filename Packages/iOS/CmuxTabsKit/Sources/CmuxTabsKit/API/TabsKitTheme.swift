@@ -96,6 +96,12 @@ public struct TabsKitTheme: Sendable {
         public var sideInset: CGFloat = 34
         /// Glass circle diameter and bar height (48).
         public var control: CGFloat = 48
+        /// The top-left circle that leaves the tab (``TabsDataSource/leave(_:)``): its symbol and
+        /// VoiceOver label. A pushed page keeps Back's chevron; a page that is the detail of a
+        /// split view (the list beside it, as on the Mac) shows the sidebar toggle instead.
+        public var exitSymbol: String = "chevron.left"
+        public var exitLabel: String = "Back"
+        public var exitHint: String = "Leaves the tab"
         /// Gap between circles and the capsule (8).
         public var gap: CGFloat = 8
         /// Extra width of the back pill when forward history exists.
@@ -144,6 +150,12 @@ public struct TabsKitTheme: Sendable {
         /// The page's Back, the grid's Back and Select's Close use it, so they stay in one place.
         public func topLeading(rowY: CGFloat, corner: CGSize) -> CGFloat {
             corner.width > 0 && corner.height > rowY ? topSideInset + corner.width : topSideInset
+        }
+
+        /// The window's top-leading corner a top row clears (`topLeading`), its first control
+        /// `topSideInset` in (`LeadingCornerRoom.cornerToClear`).
+        public func cornerToClear(_ corner: CGSize, room: CGFloat?) -> CGSize {
+            LeadingCornerRoom.cornerToClear(corner, room: room, sideInset: topSideInset)
         }
     }
 
@@ -269,9 +281,10 @@ public enum TabsKitQuickSlide: String, Sendable, Equatable, CaseIterable {
 extension EnvironmentValues {
     /// The kit's theme (`.tabsKitTheme(_:)`).
     @Entry public var tabsKitTheme = TabsKitTheme()
-    /// The screen's top-leading container corner (`GeometryProxy.containerCornerInsets`): the
-    /// iPad window controls over an iPhone app's window, empty on iPhone. `TabsView` sets it; the
-    /// top row's leading controls start past it (`ToolbarLayout.topLeading`).
+    /// The screen's top-leading container corner (`GeometryProxy.containerCornerInsets`) a top row
+    /// clears (`Metrics.cornerToClear`): the iPad window controls over an iPhone app's window, empty
+    /// on iPhone and iPhone Duo. `TabsView` sets it; the top row's leading controls start past it
+    /// (`ToolbarLayout.topLeading`).
     @Entry var tabsKitLeadingCorner: CGSize = .zero
 }
 

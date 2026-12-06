@@ -192,6 +192,22 @@ impl Hub {
             self.respond_answer(&session, &child, id, result, again).await;
             return;
         }
+        // ACP form elicitation (Antigravity's ask_question, MCP forms): asked
+        // through the same permission path (`hub/elicitation.rs`).
+        if m == super::elicitation::METHOD {
+            let result = self
+                .handle_elicitation_create(
+                    &session,
+                    params.unwrap_or(Value::Null),
+                    epoch,
+                    turn_id,
+                    Some(&id),
+                    host_incarnation.as_deref(),
+                )
+                .await;
+            self.respond_answer(&session, &child, id, result, again).await;
+            return;
+        }
         // acpmux's Claude Code backend asks whether its PreToolUse gate lets a tool call run
         // (`policy_gate.rs`).
         if m == crate::claude_stdio::TOOL_GATE {
