@@ -13,6 +13,8 @@ This pins:
 - every workflow step that applies a delta (cargo-target-delta.sh apply) restores it with the
   matched-entry prefix first and its own inputs' prefix second, from a step keyed on
   r2-cargo-target's cache-matched-key (the detector for this class: a new caller fails here).
+  A step that runs a moved script (`bash -e scripts/ci/cmux-next-steps/NAME.sh`) is read through its
+  script (tests/cmux_next_step_text.py), so a caller stays found after the move.
 
 Run: python3 tests/test_ci_cargo_delta_matched_entry.py
 Why: docs/ci/cmux-next-workflow-notes/2026-11-27-cargo-delta-matched-entry.md
@@ -20,14 +22,16 @@ Why: docs/ci/cmux-next-workflow-notes/2026-11-27-cargo-delta-matched-entry.md
 
 from __future__ import annotations
 
-import re
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from cmux_next_step_text import step_run  # noqa: E402  (a moved cmux-next.yml step's script body)
 SCRIPT = ROOT / "scripts/ci/cargo-delta-prefix.sh"
 WORKFLOWS = ROOT / ".github/workflows"
 TARGET_PREFIX = "cmux-tui-cargo-v1-x86_64-unknown-linux-musl-thin-1a2b3c4d-"
@@ -41,22 +45,6 @@ def prefix(*args: str) -> str:
     return lines[0].removeprefix("prefix=")
 
 
-STEP_SCRIPT = re.compile(r"\bscripts/ci/[A-Za-z0-9_./-]+\.sh\b")
-
-
-def step_run(step: dict) -> str:
-    """A step's `run:` with the text of each repository script it calls appended: #73893 moved cmux-next.yml's
-    inline blocks (the delta apply among them) into scripts/ci/cmux-next-steps/, so the call is one line there."""
-    run = str(step.get("run", ""))
-    for rel in STEP_SCRIPT.findall(run):
-        path = ROOT / rel
-        if path.is_file():
-            # Code lines only: a script that names the delta apply in prose (clippy-base-seed.sh restores its own
-            # entry) is not a job that runs it after an r2-cargo-target restore.
-            run += "\n" + "\n".join(ln for ln in path.read_text().splitlines() if not ln.lstrip().startswith("#"))
-    return run
-
-
 def delta_steps() -> list[tuple[str, str, list[dict]]]:
     """(workflow, job, steps) for every job with a step running cargo-target-delta.sh apply."""
     found = []
@@ -64,6 +52,7 @@ def delta_steps() -> list[tuple[str, str, list[dict]]]:
         doc = yaml.safe_load(path.read_text()) or {}
         for name, job in (doc.get("jobs") or {}).items():
             steps = (job or {}).get("steps") or []
+            # #73893 moved cmux-next.yml's "Apply the workspace delta" body to scripts/ci/cmux-next-steps/.
             if any("cargo-target-delta.sh apply" in step_run(s) for s in steps):
                 found.append((path.name, name, steps))
     return found
@@ -99,7 +88,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn("r2-cargo-ws-base", ids, "no step keys the delta to the restored entry")
                 base = steps[ids.index("r2-cargo-ws-base")]
                 self.assertLess(ids.index("r2-cargo-target"), ids.index("r2-cargo-ws-base"))
-                self.assertIn("cargo-delta-prefix.sh", step_run(base))
+                self.assertIn("cargo-delta-prefix.sh", base["run"])
                 self.assertIn("steps.r2-cargo-target.outputs.cache-matched-key", base["env"]["MATCHED"])
                 self.assertIn("steps.r2-cargo-key.outputs.target-prefix", base["env"]["TARGET_PREFIX"])
                 self.assertIn("steps.r2-cargo-key.outputs.ws-base", base["env"]["WS_BASE"])
