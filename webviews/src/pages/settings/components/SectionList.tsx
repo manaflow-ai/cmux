@@ -124,7 +124,13 @@ export const SectionList = memo(function SectionList({
   // Each run of categories sits under its small header (Look and Feel, AI, ...), the layout the
   // Swift `SettingsPageLayout.sidebarSections` exports; the lead run (General, Updates) has none.
   return (
-    <nav ref={stripRef} className="section-list" aria-label={t("settingsPage.sections")} hidden={hidden}>
+    <nav
+      ref={stripRef}
+      className="section-list"
+      aria-label={t("settingsPage.sections")}
+      hidden={hidden}
+      inert={hidden}
+    >
       {shownSidebarSections(state.host?.dev_build === true).map(({ section, categories }) =>
         section.collapsed ? (
           <CollapsedSection

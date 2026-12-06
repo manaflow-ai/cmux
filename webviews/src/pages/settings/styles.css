@@ -165,9 +165,13 @@ mark {
   gap: var(--ds-space-1);
 }
 
-/* Hidden while a search shows its results in its place (SettingsApp): no box, no reachable link. */
+/* Hidden while a search shows its results in its place (SettingsApp): its rendering is skipped and it
+   takes no room, but its layout is kept, so the key that ends the search lays out no category link
+   again, as display: none would make it (searchKeepsList.test). Inert (SectionList): no link is
+   reachable or read out. */
 .section-list[hidden] {
-  display: none;
+  content-visibility: hidden;
+  contain-intrinsic-size: 0 0;
 }
 
 /* The search rehearsal (SearchRehearsal): laid out and styled like the results, never painted, no
