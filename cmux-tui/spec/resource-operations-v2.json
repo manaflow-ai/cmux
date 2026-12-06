@@ -2666,7 +2666,7 @@
               "name": "uint32"
             }
           },
-          "description": "The workspace's persisted sidebar position, when it has one."
+          "description": "Zero-based position among this session's workspace rows in sidebar order, before filtering."
         },
         "extra": {
           "required": false,

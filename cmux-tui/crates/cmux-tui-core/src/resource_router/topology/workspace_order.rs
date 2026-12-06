@@ -8,6 +8,7 @@
 //! row, in session order.
 
 use super::*;
+use cmux_json::JsonSet as _;
 
 pub(super) fn list_workspaces(
     mux: &Arc<Mux>,
@@ -34,32 +35,36 @@ pub(super) fn list_workspaces(
     let Value::Array(mut workspaces) = listed else { return Ok(listed) };
     // Committed rows on the read-only connection, as the list itself: no
     // wait for a writer that holds the registry lock.
-    if !session_order {
-        let document_order = crate::resource_api::read_committed_registry(mux, |connection, _| {
-            crate::state::sidebar_doc_order::document_order(connection)
+    let document_order = crate::resource_api::read_committed_registry(mux, |connection, _| {
+        crate::state::sidebar_doc_order::document_order(connection)
+    })
+    .map_err(crate::resource_api::operation_failed)?;
+    if let Some(order) = document_order {
+        crate::state::sidebar_doc_order::sort_workspaces(
+            &mut workspaces,
+            "id",
+            &order,
+            crate::user_settings::NewWorkspacePlacement::current(),
+        );
+    } else if personal {
+        let order = crate::resource_api::read_committed_registry(mux, |connection, _| {
+            crate::state::sidebar_doc_legacy::workspace_order(connection)
         })
         .map_err(crate::resource_api::operation_failed)?;
-        if let Some(order) = document_order {
-            crate::state::sidebar_doc_order::sort_workspaces(
-                &mut workspaces,
-                "id",
-                &order,
-                crate::user_settings::NewWorkspacePlacement::current(),
-            );
-        } else if personal {
-            let order = crate::resource_api::read_committed_registry(mux, |connection, _| {
-                crate::state::sidebar_doc_legacy::workspace_order(connection)
-            })
-            .map_err(crate::resource_api::operation_failed)?;
-            let rank = order
-                .iter()
-                .enumerate()
-                .map(|(rank, id)| (id.as_str(), rank))
-                .collect::<HashMap<_, _>>();
-            workspaces.sort_by_key(|workspace| {
-                workspace["id"].as_str().and_then(|id| rank.get(id).copied()).unwrap_or(usize::MAX)
-            });
-        }
+        let rank = order
+            .iter()
+            .enumerate()
+            .map(|(rank, id)| (id.as_str(), rank))
+            .collect::<HashMap<_, _>>();
+        workspaces.sort_by_key(|workspace| {
+            workspace["id"].as_str().and_then(|id| rank.get(id).copied()).unwrap_or(usize::MAX)
+        });
+    }
+    for (position, workspace) in workspaces.iter_mut().enumerate() {
+        workspace.set("sidebar_position", json!(position));
+    }
+    if session_order {
+        workspaces.sort_by_key(|workspace| workspace["index"].as_u64());
     }
     if let Some(pinned) = pinned {
         workspaces.retain(|workspace| workspace["pinned"].as_bool().unwrap_or(false) == pinned);

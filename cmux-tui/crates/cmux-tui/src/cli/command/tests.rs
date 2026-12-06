@@ -201,6 +201,16 @@ fn workspace_pin_verbs_and_pinned_list_filter_use_the_workspace_state() {
     assert_eq!(operation(&listed), "workspace.list");
     assert_eq!(listed.params["pinned"], true);
     assert_eq!(listed.filter.pinned, Some(true));
+    let listed = protocol(&["workspace", "list", "--pinned", "false"]);
+    assert_eq!(listed.params["pinned"], false);
+    assert_eq!(listed.filter.pinned, Some(false));
+    assert!(
+        parse(
+            &strings(&["workspace", "list", "--pinned", "maybe"]),
+            super::super::Surface::CmuxTui
+        )
+        .is_err()
+    );
 }
 
 #[test]
