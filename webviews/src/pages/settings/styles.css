@@ -5117,3 +5117,35 @@ button.menu-disclosure {
   white-space: nowrap;
 }
 
+
+/* Cloud > Models' Claude Code setup (CloudClaudeSetup): in the page under the connections, not a dialog.
+   The provider mark, title and help line with a close button, then Step 1 (the command to copy, or
+   Connect Claude) and Step 2 (paste the token). */
+.models-claude-setup {
+  display: grid;
+  gap: var(--ds-space-4);
+  padding-block: var(--ds-space-3);
+  outline: none;
+}
+.models-claude-setup-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--ds-space-3);
+}
+.models-claude-setup-intro > .row-help {
+  margin: var(--ds-space-1) 0 0;
+  white-space: normal;
+  text-wrap: pretty;
+}
+.models-claude-step {
+  display: grid;
+  gap: var(--ds-space-2);
+  min-inline-size: 0;
+}
+.models-claude-step > .tokens-code-row {
+  margin-top: 0;
+}
+.models-claude-step > .accounts-form {
+  padding: 0;
+}

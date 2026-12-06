@@ -1,5 +1,6 @@
 import { useSearch } from "@tanstack/react-router";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { focusRoute } from "../../../ui/focusRoute";
 import { Skeleton } from "../../../ui/Skeleton";
 import { useSettingsState, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
@@ -16,6 +17,7 @@ import type { ModelConnection } from "../ops";
 import { revealRow } from "../keyboard";
 import { CLOUD_MODELS_ADD_FOCUS, CLOUD_MODELS_FOCUS, MODELS_ADD_FOCUS, type SettingsSearch } from "../router";
 import { t } from "../strings";
+import { CloudClaudeSetup } from "./ClaudeSetupTokenForm";
 import { GroupHeader } from "./GroupHeader";
 import { IncludedModelsSection } from "./IncludedModelsSection";
 import { EmptyCallout } from "./EmptyCallout";
@@ -59,7 +61,9 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const search = useSearch({ strict: false }) as SettingsSearch;
   const { open } = search;
   const fromSend = cloud && search.fromSend;
-  const family = cloud ? search.provider?.trim().toLowerCase() : undefined;
+  // A link to the Mac's Models > Add (`focus=models.add.X`) is that card's: Cloud does not open its own setup beside it.
+  const forMacAdd = !!focus?.startsWith(MODELS_ADD_FOCUS + ".");
+  const family = cloud && !forMacAdd ? search.provider?.trim().toLowerCase() : undefined;
   const machine = family === "claude" ? search.machine : undefined;
   const environment = family === "claude" ? search.environment : undefined;
   const machineName = family === "claude" && !machine ? search.machineName : undefined;
@@ -312,8 +316,30 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const existingClaude =
     setup?.id === requestedId && family === "claude" && claudeConnected && !recoverySession && !setup?.target;
   const active = setup && !existingClaude ? providerById(setup.id) : undefined;
-  const allowClaudeToken = active?.id === "claude" && !setup?.target && !visitMachine && !environment && !machineName;
+  // Cloud connects Claude one way, as Capy does: the token `claude setup-token` makes (Connect Claude
+  // runs it on this Mac; Step 2 pastes one), which every Cloud machine gets for its chats. One exception:
+  // a chat whose token Claude rejected (its card's Set it up again, `recoverySession`) still signs in on
+  // its own machine. That sign-in switches that chat over (acpmux `use_claude_machine_login`); a new token
+  // would not reach it, since a chat stays bound to the token it started with.
+  const allowClaudeToken =
+    active?.id === "claude" &&
+    (cloud ? !visitRecovery : !setup?.target && !visitMachine && !environment && !machineName);
   const allowChatGPTBrowser = active?.id === "chatgpt" && !setup?.target;
+  // Cloud's Claude setup is part of the page (steps under the connections), never a dialog.
+  const inlineClaude = cloud && available && active?.id === "claude" && !rowAction && !visitRecovery;
+  // Closing the in-page setup (its ×, Cancel, or a saved token: `close()`) puts focus back where the
+  // dialog's would go (the row or Add button). A pick that replaces it with another form keeps that form's focus.
+  const wasInlineClaude = useRef(false);
+  const closedInlineClaude = useRef(false);
+  useEffect(() => {
+    const closed = closedInlineClaude.current;
+    closedInlineClaude.current = false;
+    if (wasInlineClaude.current && !inlineClaude && closed)
+      focusRoute(returnFocus.current, "system", "Return focus from Cloud's closed Claude setup steps", {
+        preventScroll: true,
+      });
+    wasInlineClaude.current = inlineClaude;
+  }, [inlineClaude]);
   const awaitingSignIn =
     active?.id === devicePreset
       ? devicePending || locked
@@ -344,6 +370,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       trigger?.dataset.menu === `connection-${rowAction.connection.id}` &&
       !store.getSnapshot().models?.personal.connections.some((c) => c.id === rowAction.connection.id);
     returnFocus.current = trigger?.isConnected && !removingTrigger ? trigger : addButton.current;
+    closedInlineClaude.current = inlineClaude;
     setSelection((current) => (current === selection ? null : current));
     if (formError) clearError();
   };
@@ -516,6 +543,17 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 />
               </div>
             ))}
+          {inlineClaude && (
+            <CloudClaudeSetup
+              key={request}
+              state={models?.claudeToken}
+              busy={locked}
+              run={panelRun}
+              error={formError ? error : null}
+              onDone={close}
+              onCancel={dismiss}
+            />
+          )}
           {available && (
             <ModelProviderPicker
               cloud={cloud}
@@ -545,7 +583,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         devicePending={devicePending}
         claudeAttemptBlocked={(cloud && models?.cloudClaudeApprovalBusy === true) || (claudePending && !visitLogin)}
         useSettingsClaudeLogin={setup?.useSettingsClaudeLogin}
-        provider={available ? active : undefined}
+        provider={available && !inlineClaude ? active : undefined}
         models={models && cloud ? { ...models, cloudClaudeLogin: visitLogin } : (models ?? undefined)}
         busy={locked}
         setSaving={setSaving}
