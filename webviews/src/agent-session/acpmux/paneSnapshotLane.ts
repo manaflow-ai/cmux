@@ -75,6 +75,7 @@ function olderHistoryMoved(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): boolean
     drawn.rows[0]?.id !== next.rows[0]?.id ||
     drawn.canLoadOlder !== next.canLoadOlder ||
     drawn.noOlderTurns !== next.noOlderTurns ||
+    drawn.turnWindowHistory !== next.turnWindowHistory ||
     drawn.historyFrom !== next.historyFrom ||
     drawn.promptCount !== next.promptCount ||
     (drawn.earlierPrompts?.length ?? 0) !== (next.earlierPrompts?.length ?? 0)
