@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync, writeSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync, writeSync, rmSync } from "node:fs";
 import { totalmem, userInfo } from "node:os";
 import { join } from "node:path";
 import type {
@@ -1072,7 +1072,24 @@ export function projectionChanged(id: unknown): void {
 }
 
 /** Show the projected folder `b.id` as the session's folder; the path is the session's cwd. */
-export async function projectFolder(b: MachineFolderProjectRequest, api: MachineApi, fetcher: Fetcher = controlFetcher(b.id)): Promise<MachineFolderRestoreResponse> {
+
+/**
+ * Git's settings on a machine that shows a projected folder (`git config --system`, so every repository in it).
+ * - `core.checkStat` / `core.trustctime`: the index was written on the person's computer; only size and modified
+ *   time carry over, and with these git compares those and reads no file.
+ * - `core.untrackedCache false`: the cache trusts a directory's modified time to say nothing was added, and a
+ *   projected directory's does not move when the person's computer adds a file, so `git status` left out a file
+ *   made there that `ls` showed (2026-12-06; the machine image turns the cache on).
+ * - `gc.auto` / `maintenance.auto`: no repack after a commit.
+ */
+export const PROJECTED_GIT_CONFIG: readonly (readonly [string, string])[] = [
+  ["core.checkStat", "minimal"],
+  ["core.trustctime", "false"],
+  ["core.untrackedCache", "false"],
+  ["gc.auto", "0"],
+  ["maintenance.auto", "false"],
+];
+export async function projectFolder(b: MachineFolderProjectRequest, api: MachineApi, fetcher: Fetcher = controlFetcher(b.id), o: { again?: boolean } = {}): Promise<MachineFolderRestoreResponse> {
   const t0 = performance.now();
   if (process.platform !== "linux") throw new Error("a folder this big is shown from the person's computer as it is read, which needs a Linux machine");
   const id = safe(b.id);
@@ -1087,6 +1104,12 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
       `this machine cannot show a folder from the person's computer as it is read (its kernel mounts neither 9p nor NFSv4), and ${b.projection.name} is over what is copied to a machine (${FOLDER_MAX_BYTES / (1024 * 1024)} MB, ${FOLDER_MAX_FILES} files). Start the chat in a smaller folder, or on a repository cloned on the machine.`,
     );
   const me = userInfo();
+  // Shown again by an agent that started anew: what the one before left mounted has no file server behind it
+  // (every call on it waits, then fails), so it is let go of first. What the agent wrote (`upper`) is kept.
+  if (o.again) {
+    await root(["umount", "-l", dest]);
+    await root(["umount", "-l", lower]);
+  }
   const tree = new ProjectedTree(b.projection, fetcher, cache);
   const sock = join(base, "9p.sock");
   const ids = { uid: me.uid, gid: me.gid };
@@ -1098,7 +1121,8 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     throw new Error(`${what} failed: ${out.trim().split("\n").slice(-2).join(" ") || "no output"}`);
   };
   // The folder itself is listed before anything is mounted: a computer that is not answering fails the start in words.
-  await tree.children(tree.root).catch(() => fail("reading the folder from the person's computer", `the computer did not answer${tree.lastFailure ? ` (${tree.lastFailure})` : ""}`));
+  // Shown again: the computer may be away now; the folder is mounted all the same and reads once it answers.
+  await tree.children(tree.root).catch(() => (o.again ? undefined : fail("reading the folder from the person's computer", `the computer did not answer${tree.lastFailure ? ` (${tree.lastFailure})` : ""}`)));
   const low = await root(lowerMount(transport, { sock, port: nfs?.port ?? 0 }, lower));
   if (low.code !== 0) await fail(`mounting the projected folder (${transport})`, low.out);
   const ov = await root(["mount", "-t", "overlay", "overlay", "-o", `lowerdir=${lower},upperdir=${upper},workdir=${work}`, dest]);
@@ -1106,12 +1130,13 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   // A repository in the folder has an index written on the person's computer: its inode, device, owner and
   // change-time fields can never match here, and git would read every file's bytes to compare. With these two
   // settings it compares what does carry over (size and modified time), so `git status` reads no file.
-  await root(["git", "config", "--system", "core.checkStat", "minimal"]);
-  await root(["git", "config", "--system", "core.trustctime", "false"]);
   // A commit must not set off a repack: that reads every pack, gigabytes of them, through the person's computer.
-  await root(["git", "config", "--system", "gc.auto", "0"]);
-  await root(["git", "config", "--system", "maintenance.auto", "false"]);
+  for (const [key, value] of PROJECTED_GIT_CONFIG) await root(["git", "config", "--system", key, value]);
   mounted.set(b.id, { server, tree, dest, lower, transport });
+  // What it takes to show the folder again, for an agent of this machine that starts anew (`showAgain`).
+  try {
+    writeFileSync(join(base, RECORD), JSON.stringify({ sessionId: b.sessionId, id: b.id, projection: b.projection } satisfies MachineFolderProjectRequest));
+  } catch {}
   // What the kernel holds that the file server cannot reach is let go of once a change is known, a moment after
   // (`RELEASE_MS`): by then the kernel's NFS client asks about the changed directory again, so a name looked up in
   // between is not remembered as missing a second time.
@@ -1182,6 +1207,52 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   }, 5000);
   for (const t of [watch, report]) (t as { unref?: () => void }).unref?.();
   return { cwd: dest, ms: Math.round(performance.now() - t0), transport };
+}
+
+const RECORD = "request.json";
+/** No more folders than this are shown again when the agent starts (the newest ones). */
+const AGAIN_MAX = 16;
+
+/** The folders this machine showed, newest first: what each was asked to show (`request.json` beside its mounts). */
+export function projectionRecords(home: string): MachineFolderProjectRequest[] {
+  const dir = join(home, ".cloud-ts", "projection");
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const found: { at: number; b: MachineFolderProjectRequest }[] = [];
+  for (const name of names) {
+    const file = join(dir, name, RECORD);
+    try {
+      const b = JSON.parse(readFileSync(file, "utf8")) as MachineFolderProjectRequest;
+      if (typeof b?.id !== "string" || typeof b.sessionId !== "string" || typeof b.projection?.name !== "string" || safe(b.id) !== name) continue;
+      found.push({ at: statSync(file).mtimeMs, b });
+    } catch {}
+  }
+  return found.sort((x, y) => y.at - x.at).slice(0, AGAIN_MAX).map((f) => f.b);
+}
+
+/**
+ * The agent started anew (the machine woke and its agent was installed again, or it crashed): every folder it
+ * showed is a mount with nothing behind it now, where `ls` waits half a minute and fails, and the chat's harness,
+ * started there, never answers. Each is shown again where it was, with what the agent wrote in it. A folder whose
+ * chat folder is gone is left alone; one that cannot be shown again says so in the log and the others still are.
+ */
+export async function showAgain(api: MachineApi, project: (b: MachineFolderProjectRequest) => Promise<unknown> = (b) => projectFolder(b, api, undefined, { again: true }), log: (line: string) => void = console.error): Promise<number> {
+  let shown = 0;
+  for (const b of projectionRecords(api.home)) {
+    if (mounted.has(b.id)) continue;
+    if (!existsSync(join(api.chatsDir, "folders", safe(b.sessionId)))) continue;
+    try {
+      await project(b);
+      shown++;
+    } catch (e) {
+      log(`projection ${b.id}: not shown again: ${(e as Error).message}`);
+    }
+  }
+  return shown;
 }
 
 export async function unprojectAll() {
