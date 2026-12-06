@@ -9,6 +9,7 @@ import CmuxNextDesign
 import CmuxNextTabs
 import CmuxNextFocus
 import CmuxNextLayout
+import CmuxNextSettings
 import os
 
 // Tab strip intents -> daemon commands. Local-only state (selection,
@@ -118,7 +119,7 @@ extension PaneController {
     /// (NEW-TERMINAL-INHERITS-CWD).
     func newTerminalTab(cwd: String? = nil, typing text: String? = nil, typingAhead page: String? = nil, keep: Bool? = nil,
                         fromSelectedTab: Bool = false, daemonResolvesCwd: Bool = false,
-                        placementOwner: Bool = false,
+                        placementOwner: Bool = false, whenMade: (@MainActor (SurfaceID) -> Void)? = nil,
                         then: (@MainActor (SurfaceID) -> Void)? = nil) {
         drawIfOnScreen("new terminal tab")
         // Placement owns selection in Home: selecting its provisional or real tab here releases
@@ -148,11 +149,9 @@ extension PaneController {
             return
         }
         let intent = self.workspace?.beginFocusIntent()
-        // The window's keys wait until the new terminal has the keyboard (cx-wb5.76); a creation
-        // that types its own text first keeps the keys where they are.
+        // The window's keys wait until the new terminal has the keyboard (cx-wb5.76); a creation that types its own text first keeps the keys where they are.
         let window = self.workspace == nil || text != nil || page != nil ? nil : view.window
-        // The PTY starts at the grid this pane's view will fit, so the first frame is final (NewTerminalGrid).
-        let size = newTerminalSize
+        let size = newTerminalSize // the PTY starts at the grid this pane's view will fit, so the first frame is final (NewTerminalGrid)
         let command = NewTerminalTabCommand(pane: handle, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace, keep: keep))
         if text == nil, page == nil, command.isOptimistic(on: daemon) {
             return newTerminalTabNow(command, agent: agent, intent: intent, window: window,
@@ -166,6 +165,7 @@ extension PaneController {
                 var start = cwd
                 if let agent, let agentCwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(agentCwd) { start = agentCwd }
                 let created = try await connection.newTab(in: try await daemon.store.daemonTarget(handle), options: SpawnOptions(cwd: start, size: size, workspace: workspace, keep: keep)); BenchSpans.mark("daemon.newTab.returned")
+                whenMade?(created.surface) // before the text goes and the tab is selected: what its cell needs from its first frame
                 if let text { try await connection.send(created.surface, text: text) }
                 if let page {
                     try await services.newTabTypeAhead.drain(page) { try await connection.send(created.surface, text: $0) }
@@ -459,10 +459,9 @@ extension PaneController {
             let saved = daemon.store.savedTabGroups.contains { $0.openGroup?.rawValue == group.rawValue }
             return registry.makeContextMenu(for: .tabGroup, target: ActionTargetRef(kind: .tabGroup, id: group.rawValue),
                                             entries: TabGroupPinMenu.entries(saved: saved, registry: registry), customize: true).themeRows(in: view.themeScope.fullStrength)
-        case .emptyStrip:
-            // The tab bar's menu, the strip's or the vertical list's (makeTabStripMenu).
-            return registry.makeTabStripMenu(target: ActionTargetRef(kind: .pane, id: paneKey), machineID: daemon.machineID)
-                .themeRows(in: view.themeScope.fullStrength)
+        case .emptyStrip: // The tab bar's menu, the strip's or the vertical list's (makeTabStripMenu), with the address bar's layout row.
+            let menu = registry.makeTabStripMenu(target: ActionTargetRef(kind: .pane, id: paneKey), machineID: daemon.machineID)
+            return AddressBarLayoutMenuRow.add(to: menu, settings: services.settings).themeRows(in: view.themeScope.fullStrength)
         case .newTabButton:
             // The engine menu predicts a Chromium tab (ChromiumWarmup).
             services.chromiumWarmup.chromiumLikely(.newTabMenu)

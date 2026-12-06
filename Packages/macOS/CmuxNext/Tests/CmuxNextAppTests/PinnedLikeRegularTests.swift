@@ -9,7 +9,7 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// Leo 2026-11-23, ask c-b5d3e0efb6: "the close cross was gone. why was it gone? no good fucking reason. so what, you cant
+/// Leo 2026-11-23, ask c-b5d3e0efb6: "the close cross was gone. why was it gone? no good reason. so what, you cant
 /// close a pinned tab? no good reason for these limitations." Pinning only moves an item to the top: a pinned row in
 /// the sidebar (a Pinned block's workspace tile, a pinned workspace drawn as a list row) and a pinned tab in a pane's
 /// tab strip keep the x an unpinned one shows on hover, the ⋮ keeps its regular place and opens the regular workspace

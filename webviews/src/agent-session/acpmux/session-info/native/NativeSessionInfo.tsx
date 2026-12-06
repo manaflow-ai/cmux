@@ -65,7 +65,8 @@ import { copyText } from "../../conversation/clipboard";
 import { useSubagentLimitController } from "../subagentLimitStepperModel";
 import { useIMessage } from "../imessage";
 import { orderSections } from "./nativeSessionInfoModel";
-import { useSessionInfoHiddenSections } from "../../chatDisplay";
+import { useAutoCloudLab, useSessionInfoHiddenSections } from "../../chatDisplay";
+import { useCloudV2Place } from "../../cloudV2Place";
 import { useLiveSummary } from "../../liveSummary";
 import { useMachineCard, useMachineName } from "../../useMachineCard";
 import { useHeaderState } from "../../header/headerState";
@@ -369,15 +370,19 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const machineCard = useMachineCard(cardComputer, cardComputer !== undefined);
   // The machine row's menu: the composer chip's (MachineChip.tsx), from the same `pane.tabState` state and actions.
   const header = useHeaderState();
+  // Cloud v2 (cloudV2Place.ts): the row's place and move are the bridge's.
+  const v2Place = useCloudV2Place(
+    header.place,
+    summary?.sessionId,
+    useAutoCloudLab(),
+    isCloudV2Chat(summary) ? { onBridge: true, moved: summary?.cloudV2?.moved } : undefined,
+  );
   const machineHookName = useMachineName(machineNow.kind, machineNow.name).name;
   const machineTitle = v2Machine?.name || machineHookName;
   const sessionForMenu = summary?.sessionId;
   const machineMenu = useMemo(() => {
     if (!sessionForMenu) return undefined;
-    const place =
-      header.place && (!header.place.move?.session || header.place.move.session === sessionForMenu)
-        ? header.place
-        : undefined;
+    const place = v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
     const offloads = offloadsOf(header.moves);
     const cloud = props.cloud;
     // A refused move, Cancel or Retry is said in the pane, as the web row's (MachineRowMenu.tsx), never dropped.
@@ -400,7 +405,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     );
   }, [
     sessionForMenu,
-    header.place,
+    v2Place,
     header.moves,
     header.moveReasons,
     props.cloud,
