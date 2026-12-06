@@ -1,13 +1,20 @@
 {
   "version": 1,
   "counts": {
-    "verbs": 920,
-    "mcp": 835
+    "verbs": 922,
+    "mcp": 837
   },
   "nouns": [
     {
       "noun": "accounts",
       "verbs": [
+        {
+          "command": "cmux accounts create-team",
+          "title": "Create Team…",
+          "id": "accounts.createTeam",
+          "mcp": true,
+          "mcpTool": "app_accounts_create_team"
+        },
         {
           "command": "cmux accounts github-connect",
           "title": "Connect GitHub",
@@ -444,6 +451,13 @@
           "id": "agentPane.toggleSessionInfo",
           "mcp": true,
           "mcpTool": "app_agent_toggle_session_info"
+        },
+        {
+          "command": "cmux agent toggle-session-recap",
+          "title": "Session Recap",
+          "id": "agentPane.toggleSessionRecap",
+          "mcp": true,
+          "mcpTool": "app_agent_toggle_session_recap"
         },
         {
           "command": "cmux agent toggle-side-tabs",

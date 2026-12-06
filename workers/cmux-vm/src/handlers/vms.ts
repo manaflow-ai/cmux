@@ -20,6 +20,7 @@ import { cleanupForkSnapshot } from "./fork-snapshot-cleanup.ts";
 import { recoverWithdrawnImage } from "./image-recovery.ts";
 import { replayVm } from "./replay-vm.ts";
 import { retireVm } from "./retire.ts";
+import { setVmIdleTimeout } from "./idle-timeout.ts";
 import { VmInstanceIdentity } from "../api/instance-identity.ts";
 import { INSTANCE_IDENTITY_SCHEME } from "../../../../libs/vm-instance-identity/src/identity.ts";
 import { name, type Named } from "@gdp-ts/core";
@@ -152,6 +153,7 @@ interface NewVm {
   readonly idleTimeoutSeconds: number;
   readonly maxRunSeconds: number | undefined;
   readonly autoDeleteSeconds: number | undefined;
+  readonly ttlSeconds: number | undefined;
   readonly size: SizeRequest | undefined;
   /** `x-cmux-create-priority: background`: a create no one is waiting on (a spare), queued behind everyone else's. */
   readonly background?: boolean;
@@ -412,6 +414,7 @@ const createRecordedTimed = <C, S, M>(
           idleTimeoutSeconds: spec.idleTimeoutSeconds,
           ...(spec.maxRunSeconds === undefined ? {} : { maxRunSeconds: spec.maxRunSeconds }),
           ...(spec.autoDeleteSeconds === undefined ? {} : { autoDeleteSeconds: spec.autoDeleteSeconds }),
+          ...(spec.ttlSeconds === undefined ? {} : { ttlSeconds: spec.ttlSeconds }),
           ...(spec.size === undefined ? {} : { size: spec.size }),
           environment: policy.environment,
           ...(caller.value.actor.kind === "service" && policy.createsWithoutReads(caller.value.actor.serviceId) ? { withoutReads: true } : {}),
@@ -657,6 +660,8 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
       if (networkIntent !== undefined) request.push(networkIntent.fingerprint);
       // Likewise an omitted mesh: only a create that names one carries it, so a key is never replayed onto another mesh.
       if (payload.meshId !== undefined) request.push(`mesh:${payload.meshId}`);
+      // And an omitted deadline, so every create from before the field keeps its fingerprint.
+      if (payload.ttlSeconds !== undefined) request.push(`ttl:${payload.ttlSeconds}`);
       const clientFingerprint = payload.image === undefined ? undefined : yield* requestFingerprint(["createVm:client:v1", request, payload.image.id, payload.image.revision]);
       // A listed service's image create may boot the image's large snapshot, by the size it asks for.
       const sizedFor = principal.actor.kind === "service" && (yield* TenantPolicy).bootsSizedImage(principal.actor.serviceId) ? payload.resources : undefined;
@@ -673,6 +678,7 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
         idleTimeoutSeconds,
         maxRunSeconds: payload.maxRunSeconds,
         autoDeleteSeconds: payload.autoDeleteSeconds,
+        ttlSeconds: payload.ttlSeconds,
         size: payload.resources,
         ...(background ? { background: true } : {}),
         ...(deadlineAt === undefined ? {} : { deadlineAt }),
@@ -844,6 +850,8 @@ const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string 
           payload.autoDeleteSeconds ?? null,
           sortedLabels(payload.labels),
         ];
+        // Only a fork that names a deadline carries it, so every fork from before the field keeps its fingerprint.
+        if (payload.ttlSeconds !== undefined) request.push(`ttl:${payload.ttlSeconds}`);
         const limits = yield* TenantLimits;
         const generated = idempotencyKey === undefined ? yield* issueCreation(principal, "fork", payload, source.value) : undefined;
         const effectiveKey = generated?.key ?? idempotencyKey;
@@ -882,6 +890,7 @@ const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string 
               idleTimeoutSeconds,
               maxRunSeconds: payload.maxRunSeconds,
               autoDeleteSeconds: payload.autoDeleteSeconds,
+              ttlSeconds: payload.ttlSeconds,
               size: undefined,
             };
             return yield* withCreateSlot(caller, (mayCreate) =>
@@ -1120,6 +1129,8 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
       return new VmInstanceIdentity({ id: vm.value, scheme: INSTANCE_IDENTITY_SCHEME, fingerprint, ...(presence === undefined ? {} : { presence }) });
     })))
     .handle("retireVm", ({ path }) => audited("vm.retire", auditableVmId(path.vmId), retireVm(path.vmId)))
+    .handle("setVmIdleTimeout", ({ path, payload }) =>
+      audited("vm.idle_timeout", auditableVmId(path.vmId), setVmIdleTimeout(path.vmId, payload.idleTimeoutSeconds)))
     .handle("getVm", ({ path }) =>
       withOwnedVm(path.vmId, "vm:read", "read", (_caller, vm, proofs) =>
         Effect.gen(function* () {

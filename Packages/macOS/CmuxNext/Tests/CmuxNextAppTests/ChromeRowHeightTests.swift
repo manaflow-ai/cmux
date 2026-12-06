@@ -14,8 +14,8 @@ import Testing
 /// should match the workspace row height, at all density levels").
 ///
 /// Real tab strips and browser chrome keep that alignment at every preset and `sidebar.density`.
-/// Tabs follow the visible workspace row; the omnibar and its buttons scale Default's 29 pt reference,
-/// and the toolbar glyphs scale the Compact Helium calibration independently of the row-height exceptions.
+/// Tabs follow the visible workspace row; the omnibar and its buttons are a tab tall (Lawrence 2026-11-23, Lucas
+/// 2026-12-04), and the toolbar glyphs scale the Compact Helium calibration independently of the row-height exceptions.
 @MainActor @Suite(.serialized, .closesItsWindows) struct ChromeRowHeightTests {
     private func load(_ preset: DensityPreset, _ sidebar: SidebarDensity) {
         DesignSettings.shared.densityTokens = preset.tokens
@@ -96,9 +96,9 @@ import Testing
         return inkSpan(rep, pointWidth: size.width)
     }
 
-    /// Tabs follow the visible sidebar row, including sidebar settings. The omnibar and its buttons are their own
-    /// location bar, independent of the specified row-height exceptions: Helium's 28 pt at Compact, scaled by each
-    /// density, and Chrome's 34 pt at Default.
+    /// Tabs follow the visible sidebar row, including sidebar settings. The omnibar and its buttons take the tab's
+    /// height, in both address bar layouts: the density's own `omnibarHeight` (Helium's 28 pt at Compact, Chrome's 34 pt
+    /// at Default) no longer sizes the bar.
     @Test(arguments: DensityPreset.allCases, SidebarDensity.allCases)
     func tabNavigationAndOmnibarTakeTheDensitysHeights(preset: DensityPreset, sidebar: SidebarDensity) throws {
         defer { reset() }
@@ -114,9 +114,9 @@ import Testing
         let omnibar = OmnibarMetrics.current.barHeight
         let label = "\(preset) / sidebar \(sidebar): row \(row), tab \(Metrics.tabHeight), omnibar \(omnibar)"
         #expect(abs(pill.height - Metrics.tabHeight) <= 0.5, "\(label), pill \(pill.height)")
-        // The buttons are the bar's height, Compact's 28 at Default (Lucas 2026-11-18: Compact's padding).
+        // The buttons and the bar are a tab tall.
         let button = OmnibarMetrics.current.buttonSize
-        #expect(button == (preset == .cozy ? 28 : omnibar), "\(label), buttons \(button)")
+        #expect(button == Metrics.tabHeight && omnibar == Metrics.tabHeight, "\(label), buttons \(button)")
         #expect(abs(back.height - button) <= 0.5, "\(label), back button \(back.height)")
         #expect(abs(back.width - button) <= 0.5, "\(label), back button is square: \(back.width)")
         #expect(abs(bar.height - omnibar) <= 0.5, "\(label), omnibar \(bar.height)")
@@ -124,8 +124,7 @@ import Testing
         // row token (26 pt with the row fill), as `TabsFollowRowsTests` holds.
         let lift: CGFloat = preset == .compact ? 2 : 0
         #expect(abs(pill.height - (row + lift)) <= 0.5, "\(label): the tab follows the visible row")
-        let expectedBar: CGFloat = preset == .cozy ? 34 : (28 / 0.9 * CGFloat(preset.omnibarScaleFactor) * 2).rounded() / 2
-        #expect(abs(bar.height - expectedBar) <= 0.5, "\(label): the bar is Helium's 28 pt at Compact, Chrome's 34 at Default")
+        #expect(abs(bar.height - pill.height) <= 0.5, "\(label): the bar is \(bar.height) pt, the tab above it \(pill.height)")
     }
 
     @Test(arguments: DensityPreset.allCases)
