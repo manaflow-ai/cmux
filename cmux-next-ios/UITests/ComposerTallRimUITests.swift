@@ -33,7 +33,7 @@ final class ComposerTallRimUITests: XCTestCase {
     @MainActor func testTerminalComposerLight() throws { try terminal(look: "light", appearance: .light) }
     @MainActor func testTerminalComposerLargeText() throws {
         try terminal(look: "dark-ax3", appearance: .dark,
-                     extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge"])
+                     extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
     }
     @MainActor func testChiefComposerDark() throws { try chief(look: "dark", appearance: .dark) }
     @MainActor func testChiefComposerLight() throws { try chief(look: "light", appearance: .light) }
@@ -41,7 +41,7 @@ final class ComposerTallRimUITests: XCTestCase {
     /// already about 68 pt tall.
     @MainActor func testChiefComposerLargeText() throws {
         try chief(look: "dark-ax3", appearance: .dark,
-                  extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge"])
+                  extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
     }
 
     // MARK: Terminal
