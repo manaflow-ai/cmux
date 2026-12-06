@@ -917,23 +917,23 @@ private struct DockStage: View {
                     land: state.landProgress, colors: colors, probe: state.frames)
                 .allowsHitTesting(false)
             let shownMidX = g.size.width > 0 ? (g.shownMinX + g.shownWidth / 2) / g.size.width : 0.5
-            DockPreviewPage(entry: pageEntry, dimmed: pageEntry != previewEntry, still: still, preview: preview,
-                            colors: colors, probe: state.frames, shownMidX: shownMidX)
-                .equatable()
-                // One page at a time: a new tab swaps in place and pops (0.95 to 1 and back), not
-                // while the card lands.
-                .modifier(DockPagePop(entry: pageEntry, pops: !reduceMotion && target == nil, cardMoves: state.cardMoves,
-                                      anchor: UnitPoint(x: shownMidX, y: 0.5)))
-                .modifier(DockPreviewPlacement(
-                    label: DockPreviewLabel(symbol: entries.indices.contains(previewEntry) ? Self.symbol(entries[previewEntry]) : "plus",
-                                            title: Self.title(entries, previewEntry), entry: previewEntry, count: entries.count,
-                                            colors: colors),
-                    top: g.dockCardTop, size: g.size, safeLeading: g.safeLeading, safeTrailing: g.safeTrailing,
-                    shownMinX: g.shownMinX, shownWidth: g.shownWidth, seenMinX: g.coveredLeading,
-                    cardSize: g.dockCardSize, focus: state.dockFocus, open: state.dockOpen,
-                    land: state.landProgress, landFrom: state.landFrom, reduceMotion: reduceMotion,
-                    screenRadius: screenRadius, recorder: state.landRecorder))
-                .allowsHitTesting(false)
+            // One page at a time: a new tab swaps in place and pops (0.95 to 1 and back), not
+            // while the card lands.
+            DockPagePop(entry: pageEntry, pops: !reduceMotion && target == nil, cardMoves: state.cardMoves) { pop in
+                DockPreviewPage(entry: pageEntry, dimmed: pageEntry != previewEntry, still: still, preview: preview,
+                                colors: colors, probe: state.frames, shownMidX: shownMidX)
+                    .equatable()
+                    .modifier(DockPreviewPlacement(
+                        label: DockPreviewLabel(symbol: entries.indices.contains(previewEntry) ? Self.symbol(entries[previewEntry]) : "plus",
+                                                title: Self.title(entries, previewEntry), entry: previewEntry, count: entries.count,
+                                                colors: colors),
+                        top: g.dockCardTop, size: g.size, safeLeading: g.safeLeading, safeTrailing: g.safeTrailing,
+                        shownMinX: g.shownMinX, shownWidth: g.shownWidth, seenMinX: g.coveredLeading,
+                        cardSize: g.dockCardSize, pop: pop, focus: state.dockFocus, open: state.dockOpen,
+                        land: state.landProgress, landFrom: state.landFrom, reduceMotion: reduceMotion,
+                        screenRadius: screenRadius, recorder: state.landRecorder))
+            }
+            .allowsHitTesting(false)
         }
         .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
         .accessibilityHidden(true)
@@ -1151,8 +1151,9 @@ private nonisolated struct DockPreviewPage: View, Equatable {
     }
 }
 
-/// The card's page, about the middle of what the card shows: the `phaseAnimator([0.95, 1.0], trigger:
-/// entry)` it replaces, drawn frame by frame. The page rests at 0.95; when another tab's page swaps in
+/// The card page's scale, handed to `content` (the placed card, which scales its page by it about
+/// the middle of what the card shows): the `phaseAnimator([0.95, 1.0], trigger: entry)` it replaces,
+/// drawn frame by frame. The page rests at 0.95; when another tab's page swaps in
 /// (`entry` changes) it springs to 1, and back to rest once its spring has run and the card has
 /// stopped moving (`cardMoves`); a swap while it is up sends it back to rest. That is what the phase
 /// animator did under the moving card: it moved to its next phase only once the card's glide was
@@ -1169,12 +1170,18 @@ private nonisolated struct DockPreviewPage: View, Equatable {
 /// between 1 and 0.95: the page jumped (iPhone, 3 runs at 8e0c5600; the probe, every such turn);
 /// its runs started during the glide or with nothing moving were drawn. No pop (Reduce Motion, the
 /// landing): 1.
-private struct DockPagePop: ViewModifier {
+///
+/// The scale goes to the placement, not onto the page here: on iPhone Duo's inner display the card
+/// shows the page's band, and the page is cut to the band before it is scaled, so at 0.95 the card
+/// shows the band inset as the iPhone's card shows its page, not 2.5 % more page each side from
+/// under the Workspaces list or the side strip (27de267c: 11-23 page points). The band is the
+/// placement's span, which it animates.
+private struct DockPagePop<Content: View>: View {
     var entry: Int
     /// Pops at all (no Reduce Motion, not while the card lands).
     var pops: Bool
     var cardMoves: Bool
-    var anchor: UnitPoint
+    @ViewBuilder var content: (CGFloat) -> Content
     @State private var up = false
     @State private var poppedAt = ContinuousClock.now
     @State private var leg = DockPagePopCurve.Leg.resting
@@ -1186,9 +1193,9 @@ private struct DockPagePop: ViewModifier {
         var cardMoves: Bool
     }
 
-    func body(content: Content) -> some View {
+    var body: some View {
         TimelineView(.animation(minimumInterval: nil, paused: !drawing)) { context in
-            content.scaleEffect(pops ? leg.value(at: context.date) : 1, anchor: anchor)
+            content(pops ? leg.value(at: context.date) : 1)
         }
         .onChange(of: entry) {
             up.toggle()
@@ -1264,7 +1271,9 @@ enum DockPagePopCurve {
 /// `recorder` (where a landing starts, and the landing's trace). The page in it spans the band
 /// docked (`shownMinX`, `shownWidth`: iPhone Duo's inner display) and what is seen of the page
 /// landed (from `seenMinX`: past the Workspaces list, square where it meets the list), straight in
-/// between as the zoom's (`OverviewLayout.pageSpan`), so the band lands on its own place.
+/// between as the zoom's (`OverviewLayout.pageSpan`), so the band lands on its own place. The page is
+/// scaled by `pop` (`DockPagePop`) about the span's middle, cut to the span first where the span is
+/// not the whole page.
 private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Animatable {
     var label: Label
     var top: CGFloat
@@ -1275,6 +1284,8 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
     var shownWidth: CGFloat
     var seenMinX: CGFloat
     var cardSize: CGSize
+    /// The page's scale in the card (`DockPagePop`): 0.95 at rest, 1 at a pop's peak and landing.
+    var pop: CGFloat
     var focus: CGFloat
     var open: CGFloat
     var land: CGFloat
@@ -1319,8 +1330,21 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
         let span = OverviewLayout.pageSpan(seenMinX: seenMinX, shownMinX: shownMinX, shownWidth: shownWidth,
                                            pageWidth: size.width, cardward: 1 - toPage)
         let k = span.width > 0 ? r.width / span.width : 1
-        let card = content
-            .frame(width: max(1, size.width * k), height: max(1, r.height))
+        let page = content.frame(width: max(1, size.width * k), height: max(1, r.height))
+        // The span's middle, the pop's anchor: the page's middle on iPhone.
+        let anchor = UnitPoint(x: size.width > 0 ? (span.minX + span.width / 2) / size.width : 0.5, y: 0.5)
+        let card = Group {
+            // Banded (iPhone Duo's inner display; fixed for the layout, so the page keeps its identity
+            // through a landing): the page cut to the span, then scaled, so the band is inset at rest.
+            if shownMinX > 0 || shownWidth < size.width {
+                page.mask(alignment: .topLeading) {
+                    Rectangle().frame(width: max(1, span.width * k), height: max(1, r.height)).offset(x: span.minX * k)
+                }
+            } else {
+                page
+            }
+        }
+            .scaleEffect(pop, anchor: anchor)
             .offset(x: -span.minX * k)
             .frame(width: max(1, r.width), height: max(1, r.height), alignment: .topLeading)
             .overlay(alignment: .bottom) {
