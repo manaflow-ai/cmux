@@ -26,6 +26,8 @@ import Foundation
 /// - `link=unauthorized`: the service refuses the phone's token for the Mac (signed out).
 /// - `pair=pending|reset|denied|timeout|busy|rate_limited|unavailable`: the Mac asks its person
 ///   (and the phone's keys were reset), refuses this iPhone, or fails the pairing with that code.
+/// - `acpmux=stall`: the Mac's agent chats answer `initialize` and the watch, never a list read.
+/// - `seed=empty`: the kept snapshot lists the Mac Studio with no rows (`live=on`).
 /// - `net=offline` (CmuxMobileTransport): the phone reports no usable network.
 @MainActor
 enum MockLive {
@@ -54,7 +56,8 @@ enum MockLive {
                 teamID: teamID, teamName: "Manaflow",
                 macs: macs().map { MacDevice(id: $0.deviceId, name: $0.name, isOnline: true, ownerUserID: $0.ownerUserId) },
                 linkedMacID: studio,
-                workspaces: [studio: .init(workspaces: MockLiveDaemon.cached(), savedAt: saved)]
+                // `seed=empty`: the Mac Studio's kept list has no rows.
+                workspaces: [studio: .init(workspaces: MockFaults.mode("seed") == "empty" ? [] : MockLiveDaemon.cached(), savedAt: saved)]
             ), accountID: userID)
             snapshots.flush()
         }
@@ -246,6 +249,9 @@ final class MockLiveLink: MacLink, @unchecked Sendable {
             channel = MockLiveChannel(id: id) { _ in [] }
             channel.push(Data("<<not json>>".utf8))
             channel.end(nil)
+        case "acpmux" where MockFaults.mode("acpmux") != nil:
+            // The Mac's agent chats (`acpmux=stall`): ready, but a chat list read is never answered.
+            channel = MockLiveChannel(id: id, respond: MockLiveAcpmux.respond)
         case "chief" where MockFaults.mode("chief") == "fail":
             // The Mac's Home list does not open (`chief=fail`).
             throw LinkError(code: "closed", message: "The Mac closed the channel")
@@ -338,6 +344,26 @@ enum MockLivePairing {
 }
 
 /// The Mac's daemon: answers the workspace list (`daemon=mute|empty`) and every other request.
+/// The Mac's acpmux, as JSON-RPC (`acpmux=stall`): no chats; a list read goes unanswered.
+enum MockLiveAcpmux {
+    static let respond: @Sendable (Data) -> [Data] = { data in
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let method = object["method"] as? String, let id = object["id"] else { return [] }
+        let params = object["params"] as? [String: Any] ?? [:]
+        func reply(_ result: [String: Any]) -> Data {
+            (try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "result": result] as [String: Any])) ?? Data()
+        }
+        switch method {
+        case "initialize": return [reply(["protocolVersion": 1])]
+        case "_acpmux/watch": return [reply(["sessions": [Any](), "nextCursor": NSNull()])]
+        case "_acpmux/sessions" where params["pendingOnly"] != nil || params["ids"] != nil:
+            return [reply(["sessions": [Any](), "missing": [Any]()])]
+        case "_acpmux/sessions": return []
+        default: return [reply([:])]
+        }
+    }
+}
+
 enum MockLiveDaemon {
     struct Row {
         var key: String
