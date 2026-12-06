@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, openRegressions, pageStaleIssue, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
+import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, neverRan, openRegressions, pageStaleIssue, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
@@ -632,6 +632,43 @@ describe("G1 excludes a source-fenced staging skip", () => {
   })
 })
 
+describe("G1 excludes a staging deploy that never got a runner", () => {
+  // 2026-12-06 00:33Z to 02:26Z: the sweep shed every backend.yml push run while its first jobs waited about 9 min for
+  // a runner. Each left a deploy-staging job cancelled with no step, which read as a red deploy in every soak window.
+  it("cancelled with no step is no evidence; cancelled after a step ran is still red", async () => {
+    expect(neverRan("cancelled", [])).toBe(true)
+    expect(neverRan("CANCELLED", undefined)).toBe(true)
+    expect(neverRan("cancelled", [{ name: "Set up job" }])).toBe(false)
+    expect(neverRan("failure", [])).toBe(false)
+    const savedFetch = globalThis.fetch
+    const savedToken = process.env.GITHUB_TOKEN
+    process.env.GITHUB_TOKEN = "test-token"
+    const jobs = (kind: "green" | "shed" | "cut") => [
+      { name: "test", conclusion: kind === "green" ? "success" : "cancelled" },
+      { name: "migrations-push-guard", conclusion: kind === "green" ? "success" : "cancelled" },
+      { name: "deploy-staging", conclusion: kind === "green" ? "success" : "cancelled", completed_at: "2026-12-06T02:35:18Z",
+        steps: kind === "shed" ? [] : [{ name: "Smoke the API Worker; roll back on red", conclusion: kind === "green" ? "success" : "cancelled" }] },
+    ]
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith("/backend.yml/runs")) return Response.json({ workflow_runs: [{ id: 3, head_sha: "shed" }, { id: 2, head_sha: "cut" }, { id: 1, head_sha: "green" }] })
+      const id = /\/runs\/(\d+)\/jobs$/.exec(url.pathname)?.[1]
+      if (!id) throw new Error(`unexpected GitHub path ${url.pathname}`)
+      return Response.json({ jobs: jobs(id === "3" ? "shed" : id === "2" ? "cut" : "green") })
+    }) as typeof fetch
+    try {
+      expect(await stagingRuns()).toEqual([
+        { sha: "cut", at: Date.parse("2026-12-06T02:35:18Z"), green: false },
+        { sha: "green", at: Date.parse("2026-12-06T02:35:18Z"), green: true },
+      ])
+    } finally {
+      globalThis.fetch = savedFetch
+      if (savedToken === undefined) delete process.env.GITHUB_TOKEN
+      else process.env.GITHUB_TOKEN = savedToken
+    }
+  })
+})
+
 describe("G1 reads staging runs over GraphQL when the REST hour is spent", () => {
   // 2026-11-21 16:22Z: the repository token's REST hour ran out 29 minutes before its 16:51Z reset, too far to wait
   // for. GraphQL has its own hour (about 550 of 5,000 used at 16:23Z), and one query answers the run list and every
@@ -661,6 +698,8 @@ describe("G1 reads staging runs over GraphQL when the REST hour is spent", () =>
         run(6, "other", "push", "main", "SUCCESS", "SUCCESS"),
         run(5, "red", "push", "feat-cmux-next", "FAILURE", "FAILURE"),
         run(4, "skipped", "push", "feat-cmux-next", "SKIPPED", "SKIPPED"),
+        { databaseId: 3, event: "push", checkSuite: { status: "COMPLETED", branch: { name: "feat-cmux-next" }, commit: { oid: "shed" },
+          deploy: check("deploy-staging", "CANCELLED"), test: check("test", "CANCELLED"), guard: check("migrations-push-guard", "CANCELLED") } },
       ] } } } })
       throw new Error(`unexpected GitHub path ${url.pathname}`)
     }) as typeof fetch

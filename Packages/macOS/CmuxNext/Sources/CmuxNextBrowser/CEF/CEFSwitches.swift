@@ -234,8 +234,14 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         if forcesRendererAccessibility { result.append(Self.forceRendererAccessibility) }
         result.append(contentsOf: inTreeFrameSwitches)
         result.append(contentsOf: extraSwitches)
-        return result
+        return result.filter { !Self.variationsSeedFetch.contains(Self.switchName($0)) }
     }
+
+    /// The switches that turn on Chrome's Variations seed fetch in an unbranded build like ours
+    /// (`IsFetchingEnabled`, components/variations/service/variations_service.cc). No launch passes them, a
+    /// development build's extra switches included: the fetch's plain-HTTP fallback is CVE-2026-134401
+    /// (fixed in Chrome 158.0.8127.88; the pinned fork predates it), and cmux has no use for Google's field trials.
+    static let variationsSeedFetch: Set<Substring> = ["variations-server-url", "variations-insecure-server-url"]
 
     /// The in-tree frame-path switches this launch passes: none unless in-tree pages are on and the engine's fork API
     /// has draw-now (40). A divider or window drag resizes the page in a layout step on the app's main thread; with
