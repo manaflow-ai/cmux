@@ -52,7 +52,10 @@ impl Daemon {
             home.join("config.json"),
             json!({"harnesses": {"fake": {"argv": ["python3", FAKE]},
                     "liveclaude": {"argv": ["python3", FAKE_LIVE_CLAUDE], "kind": "claude-stdio",
-                        "env": {"CLAUDE_CONFIG_DIR": home.join("claude-home")}}},
+                        // A real CLI takes seconds to list: the list lands after the page
+                        // connected, so its announce is one the page hears (2 answers x 4 s,
+                        // inside the live probe's 15 s bound).
+                        "env": {"CLAUDE_CONFIG_DIR": home.join("claude-home"), "FAKE_DELAY": "4"}}},
                 "defaultHarness": "fake",
                 "permissionPolicy": "approve-all", "pool": {"debounceMs": 0}})
             .to_string(),
@@ -208,9 +211,11 @@ async fn an_idle_app_pane_gets_no_frame_in_three_minutes() {
 #[ignore = "100 s: run with --ignored"]
 async fn the_startup_probe_batch_announces_once() {
     let (_d, mut ws) = app_pane("probe").await;
-    // The start's own announce (the warm agent's harness) is not the batch's.
-    let _startup = frames_in(&mut ws, SETTLE).await;
-    let seen = frames_in(&mut ws, PAST_STARTUP_PROBE - SETTLE).await;
+    // The start's own announce (the first health check's rows, `run_health`, 0.3 s after the
+    // connection) is not the batch's; Claude Code's live list lands about 8 s after the start.
+    let first = Duration::from_secs(2);
+    let _startup = frames_in(&mut ws, first).await;
+    let seen = frames_in(&mut ws, PAST_STARTUP_PROBE - first).await;
     // The batch covered both halves: the ACP probes and Claude Code's live list (its own sub-tasks).
     let models = call(&mut ws, 90, "_acpmux/models", json!({})).await;
     assert!(
