@@ -20,10 +20,10 @@ pub mod relay;
 pub(crate) mod turn;
 #[doc(hidden)]
 pub use dpi::dropped_wireguard_datagrams;
+pub mod pq_pins;
 pub mod tailnet;
 pub mod webrtc;
 pub mod wireguard;
-pub mod pq_pins;
 pub mod wireguard_pq;
 
 /// The transport switch (PROTOCOL.md "Transport switch").

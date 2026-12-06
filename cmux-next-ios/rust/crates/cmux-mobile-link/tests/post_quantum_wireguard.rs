@@ -174,14 +174,18 @@ async fn stripped_after_an_ml_kem_link(phone_pins: bool, mac_pins: bool) -> bool
     };
     let mac_options = DialOptions { pq_pins: mac_pins.then(|| Arc::clone(&mac_record)), ..options() };
     for (round, fake) in
-        [FakeOptions::default(), FakeOptions { strip_pq_key: true, ..FakeOptions::default() }].into_iter().enumerate()
+        [FakeOptions::default(), FakeOptions { strip_pq_key: true, ..FakeOptions::default() }]
+            .into_iter()
+            .enumerate()
     {
         let server = FakeSignaling::start(fake).await;
         let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
         let echo = spawn_echo_mac(mac, mac_options.clone());
-        let phone = SignalingClient::connect(&server.base_url, "user:alice", "team", &phone_id).await.unwrap();
+        let phone =
+            SignalingClient::connect(&server.base_url, "user:alice", "team", &phone_id).await.unwrap();
         let dialed =
-            dial::connect(&phone, &mac_id, TransportKind::WireGuard, &phone_options, LinkConfig::default()).await;
+            dial::connect(&phone, &mac_id, TransportKind::WireGuard, &phone_options, LinkConfig::default())
+                .await;
         echo.abort();
         match (round, dialed) {
             (0, Ok(connected)) => {

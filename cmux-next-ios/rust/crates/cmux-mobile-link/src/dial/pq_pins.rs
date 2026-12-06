@@ -56,9 +56,9 @@ impl PqPins {
     /// HOME is the app's container), or in memory when HOME is unset.
     pub fn phone_default() -> Self {
         match std::env::var_os("HOME") {
-            Some(home) => Self::load(
-                Path::new(&home).join("Library/Application Support/cmux-mobile-link/pq-pins.json"),
-            ),
+            Some(home) => {
+                Self::load(Path::new(&home).join("Library/Application Support/cmux-mobile-link/pq-pins.json"))
+            }
             None => Self::in_memory(),
         }
     }

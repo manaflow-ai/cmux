@@ -1702,5 +1702,7 @@ async fn dial_on(
 fn phone_pq_pins() -> std::sync::Arc<cmux_mobile_link::dial::pq_pins::PqPins> {
     static PINS: std::sync::OnceLock<std::sync::Arc<cmux_mobile_link::dial::pq_pins::PqPins>> =
         std::sync::OnceLock::new();
-    std::sync::Arc::clone(PINS.get_or_init(|| std::sync::Arc::new(cmux_mobile_link::dial::pq_pins::PqPins::phone_default())))
+    std::sync::Arc::clone(
+        PINS.get_or_init(|| std::sync::Arc::new(cmux_mobile_link::dial::pq_pins::PqPins::phone_default())),
+    )
 }
