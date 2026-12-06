@@ -16,7 +16,6 @@ const { default: RootLayout } = await import("../app/layout");
 const {
   ORGANIZATION_ID,
   SOFTWARE_APPLICATION_ID,
-  applicationSameAs,
   officialProfiles,
   organizationSameAs,
 } = await import("../app/lib/site-identity");
@@ -60,7 +59,8 @@ describe("site identity JSON-LD", () => {
 
     expect(organization["@id"]).toBe(ORGANIZATION_ID);
     expect(organization.name).toBe("cmux");
-    expect(organization.legalName).toBe("Manaflow, Inc.");
+    // The legal entity is the parent, Manaflow, Inc.; cmux is its product, not a second name for it.
+    expect(organization.legalName).toBeUndefined();
     expect(organization.url).toBe("https://cmux.com");
     expect((organization.logo as Node).url).toBe("https://cmux.com/logo.png");
     expect(typeof organization.description).toBe("string");
@@ -77,9 +77,6 @@ describe("site identity JSON-LD", () => {
 
     expectProfileUrls(organization.sameAs as string[]);
     expectProfileUrls(application.sameAs as string[]);
-    for (const url of applicationSameAs) {
-      expect(organization.sameAs as string[]).toContain(url);
-    }
     for (const url of Object.values(officialProfiles)) {
       expect(organization.sameAs as string[]).toContain(url);
     }
@@ -94,6 +91,67 @@ describe("site identity JSON-LD", () => {
     expect(application.author).toEqual({ "@id": ORGANIZATION_ID });
     expect(application.publisher).toEqual({ "@id": ORGANIZATION_ID });
     expect((application.offers as Node).price).toBe("0");
+  });
+
+  test("the WebSite node is in the Organization's graph, so its publisher reference resolves", async () => {
+    const tree = await RootLayout({ children: <main>page</main> });
+    const html = renderToStaticMarkup(tree);
+    const graphs = [
+      ...html.matchAll(
+        /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g,
+      ),
+    ]
+      .map((match) => JSON.parse(match[1]) as Node)
+      .filter((block) => Array.isArray(block["@graph"]));
+    expect(graphs).toHaveLength(1);
+    const nodes = graphs[0]["@graph"] as Node[];
+    const webSite = byType(nodes, "WebSite");
+    const organization = byType(nodes, "Organization");
+
+    expect(webSite["@id"]).toBe("https://cmux.com/#website");
+    expect(webSite.url).toBe("https://cmux.com");
+    expect(webSite.publisher).toEqual({ "@id": organization["@id"] });
+    expect(typeof webSite.description).toBe("string");
+    expect((webSite.description as string).length).toBeGreaterThan(0);
+  });
+
+  test("sameAs lists only profiles we own or that are canonical for cmux, and Manaflow is the parent", async () => {
+    // Lawrence, 2026-12-02: third-party directory listings in sameAs could hurt the entity; keep only our own
+    // profiles and canonical records, and model Manaflow as the parent organization.
+    const nodes = await serverJsonLd();
+    const organization = byType(nodes, "Organization");
+    const application = byType(nodes, "SoftwareApplication");
+
+    expect(organization.sameAs).toEqual([
+      "https://x.com/cmux",
+      "https://github.com/manaflow-ai",
+      "https://github.com/manaflow-ai/cmux",
+      "https://www.linkedin.com/company/cmux-ai",
+      "https://www.youtube.com/channel/UCAa89_j-TWkrXfk9A3CbASw",
+      "https://discord.gg/xsgFEVrWCZ",
+      "https://www.reddit.com/r/cmux/",
+      "https://www.ycombinator.com/companies/cmux",
+      "https://www.crunchbase.com/organization/cmux",
+    ]);
+    expect(application.sameAs).toEqual([
+      "https://github.com/manaflow-ai/cmux",
+      "https://formulae.brew.sh/cask/cmux",
+      "https://www.npmjs.com/package/cmux",
+      "https://www.producthunt.com/products/cmux",
+    ]);
+    // cmux is not another name for Manaflow; Manaflow is its parent.
+    expect(organization.alternateName).toBeUndefined();
+    expect(organization.parentOrganization).toEqual({
+      "@type": "Organization",
+      name: "Manaflow",
+      legalName: "Manaflow, Inc.",
+      url: "https://manaflow.com",
+      sameAs: ["https://www.crunchbase.com/organization/manaflow"],
+    });
+    const everyUrl = JSON.stringify(nodes);
+    for (const removed of ["alternativeto.net", "saashub.com", "f6s.com"]) {
+      expect(everyUrl).not.toContain(removed);
+    }
   });
 
   test("a closing script tag in the data cannot end the script early", async () => {

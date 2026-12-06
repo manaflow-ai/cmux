@@ -438,6 +438,11 @@ class WorkflowBoundsTakeVersionFreeLabels(unittest.TestCase):
         self.assertEqual(runner_label_policy.VERSION_FREE_LABEL.pattern, pr_runner_pool.VERSION_FREE_LABEL.pattern)
         self.assertEqual(runner_label_policy.VERSION_FREE_LABEL.flags, pr_runner_pool.VERSION_FREE_LABEL.flags)
 
+    def test_the_literal_mac_prefix_cannot_take_a_hosted_image(self) -> None:
+        # GitHub's startsWith ignores case; `macos-26` and `macOS` still do not start with `mac-`.
+        for label in ("macos-26", "macos-latest", "macOS", "blacksmith-6vcpu-macos-26", "glaeda-runner-x"):
+            self.assertFalse(label.lower().startswith("mac-"), label)
+
     def test_the_rescue_reads_the_side_and_trusted_variables_both_ways(self) -> None:
         text = (self.WORKFLOWS / "ci-owned-pool-rescue.yml").read_text(encoding="utf-8")
         for name in ("CI_SIDE_LANE_RUNNER", "CI_LIGHT_LANE_RUNNER"):
