@@ -301,5 +301,98 @@ import SwiftUI
             #expect(!rig.source.tabs.isEmpty, "\(scene): never an empty list")
         }
     }
+
+    /// This phone closes the workspace's last tab, and the Mac closes the workspace with it (its
+    /// events can come before its answer): the person's own close, so the screen goes back once
+    /// and says nothing.
+    @Test func theLastTabThisPhoneClosesTakesItsWorkspaceQuietly() async {
+        let rig = Self.rig("ws-design", on: "t-design")
+        rig.source.closingHere.insert("t-design")
+        rig.store.noteClosed(macID: Self.mac, tabs: ["t-design": "ws-design"], workspaces: ["ws-design"])
+        Self.publish(rig.store, in: "ws-design", dropping: true)
+        rig.source.refreshTabs()
+        #expect(rig.exits.count == 1)
+        #expect(rig.store.closeNotice == nil, "the person's own close: nothing to say")
+        #expect(rig.source.closeNotice == nil)
+        // Then the Mac's answer: the close path's own leave does not pop a second screen.
+        rig.source.closingHere.remove("t-design")
+        rig.source.dropClosedTabs(["t-design"])
+        #expect(rig.exits.count == 1, "it leaves once")
+    }
+
+    /// A Mac terminal that closes on exit says its tab's close first and its program's end after:
+    /// the line already up says why, in place, and the page does not move again.
+    @Test func whyComesAfterTheCloseAndTheLineSaysItInPlace() async {
+        let rig = Self.rig()
+        rig.store.noteClosed(macID: Self.mac, tabs: ["t-zsh": "ws-cmux"], workspaces: [])
+        Self.publish(rig.store, without: ["t-zsh"])
+        rig.source.refreshTabs()
+        let first = rig.source.closeNotice
+        #expect(first?.text == "“zsh” was closed on Aziz's Mac Studio")
+        rig.store.noteClosed(macID: Self.mac, tabs: ["t-zsh": "ws-cmux"], workspaces: [], exited: ["t-zsh"])
+        rig.source.refreshTabs()
+        #expect(rig.source.closeNotice?.id == first?.id, "the same line")
+        #expect(rig.source.closeNotice?.text == "“zsh” closed when its process exited")
+        #expect(rig.source.activeTabID == "t-docs", "it does not land again")
+    }
+
+    /// Two closes in a row, each with unsent text: the one slot keeps both, then hands both to
+    /// Workspaces when the workspace goes too.
+    @Test func closesInARowKeepEveryUnsentText() async {
+        let rig = Self.rig()
+        rig.terminal.unsent["t-zsh"] = "npm run deploy"
+        rig.store.noteClosed(macID: Self.mac, tabs: ["t-zsh": "ws-cmux"], workspaces: [])
+        Self.publish(rig.store, without: ["t-zsh"])
+        rig.source.refreshTabs()
+        let landed = rig.source.activeTabID ?? ""
+        rig.terminal.unsent[landed] = "git push"
+        rig.store.noteClosed(macID: Self.mac, tabs: [landed: "ws-cmux"], workspaces: [])
+        Self.publish(rig.store, without: [landed])
+        rig.source.refreshTabs()
+        #expect(rig.source.closeNotice?.draft == "npm run deploy\n\ngit push")
+        let rest = Dictionary(uniqueKeysWithValues: (rig.store.workspace(id: "ws-cmux")?.tabs ?? []).map { ($0.id, "ws-cmux") })
+        rig.store.noteClosed(macID: Self.mac, tabs: rest, workspaces: ["ws-cmux"])
+        Self.publish(rig.store, dropping: true)
+        rig.source.refreshTabs()
+        #expect(rig.exits.count == 1)
+        #expect(rig.store.closeNotice?.subject == .workspace)
+        #expect(rig.store.closeNotice?.draft == "npm run deploy\n\ngit push", "nothing typed is dropped")
+        #expect(rig.source.closeNotice == nil, "handed on, not shown twice")
+    }
+
+    /// The Mac goes away while a notice holds unsent text: the connection's line comes first, and
+    /// the notice waits under it (the real pair's case 6 hid "offline" under a draft's notice).
+    @Test func aNoticeWaitsUnderTheLineThatSaysTheMacWentAway() async {
+        let rig = Self.rig()
+        rig.terminal.unsent["t-zsh"] = "npm run deploy"
+        rig.store.noteClosed(macID: Self.mac, tabs: ["t-zsh": "ws-cmux"], workspaces: [])
+        Self.publish(rig.store, without: ["t-zsh"])
+        rig.source.refreshTabs()
+        #expect(rig.source.closeNotice?.macID == Self.mac)
+        #expect(!rig.source.closeNoticeYields)
+        rig.store.macConnection[Self.mac] = .failed("The Mac is asleep.")
+        #expect(rig.source.closeNoticeYields)
+        #expect(rig.source.closeNotice?.draft == "npm run deploy", "kept under the connection's line")
+        rig.store.macConnection[Self.mac] = .connected
+        #expect(!rig.source.closeNoticeYields)
+    }
+
+    /// A notice's clock runs only while it can be read: not in the background, not with the
+    /// screen gone; it starts over on return.
+    @Test func aNoticesClockRunsOnlyWhileItCanBeRead() async {
+        let rig = Self.rig()
+        rig.store.noteClosed(macID: Self.mac, tabs: ["t-zsh": "ws-cmux"], workspaces: [])
+        Self.publish(rig.store, without: ["t-zsh"])
+        rig.source.refreshTabs()
+        #expect(rig.source.closeNotice?.lifetime != nil)
+        #expect(rig.source.closeNoticeClock != nil)
+        rig.source.sceneActiveChanged(false)
+        #expect(rig.source.closeNoticeClock == nil, "stopped in the background")
+        rig.source.sceneActiveChanged(true)
+        #expect(rig.source.closeNoticeClock != nil, "starts over on return")
+        rig.source.screenDisappeared()
+        #expect(rig.source.closeNoticeClock == nil, "stopped with the screen")
+        #expect(rig.source.closeNotice != nil)
+    }
 }
 #endif

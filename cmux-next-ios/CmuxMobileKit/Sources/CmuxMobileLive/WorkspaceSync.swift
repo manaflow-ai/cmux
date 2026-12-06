@@ -14,7 +14,11 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "daemon")
 @Observable
 public final class WorkspaceSync {
     public private(set) var tree: DaemonTree? {
-        didSet { tabsBySurface = nil }
+        didSet {
+            tabsBySurface = nil
+            // A program ended lately: the list without its tab may be its close (`noteExitCloses`).
+            if !exitedSurfaces.isEmpty, let oldValue, let tree { noteExitCloses(from: oldValue, to: tree) }
+        }
     }
     public private(set) var identity: String?
     /// What the Mac's daemon itself serves (its `identify` `capabilities` on this line), nil until
@@ -51,6 +55,11 @@ public final class WorkspaceSync {
     @ObservationIgnored public var onClosed: (@MainActor (DaemonCloses, Set<String>) -> Void)?
     /// Surfaces whose program ended lately (`surface-exited`), so the close that follows says why.
     @ObservationIgnored private var exitedSurfaces: [Int: Date] = [:]
+    /// Tabs a close event named lately, by surface: a `surface-exited` after it says why
+    /// (`noteExited`).
+    @ObservationIgnored private var closedByEvent: [Int: (tab: String, workspace: String, at: Date)] = [:]
+    /// How long a program's end and a close event wait for each other.
+    private static let exitPairing: TimeInterval = 30
     /// A terminal tab drew output on the Mac (`surface-output`), or (nil) any
     /// may have: the event stream started again, so output in between was not
     /// heard. Grid cards read the Mac's screen only after this.
@@ -687,7 +696,7 @@ public final class WorkspaceSync {
 
     private func receive(_ event: DaemonEvent, sequence: UInt64, from client: DaemonClient, exited: Int? = nil) {
         guard self.client === client else { return }
-        if let exited { exitedSurfaces[exited] = Date() }
+        if let exited { noteExited(exited) }
         enqueue(event, sequence: sequence)
     }
 
@@ -697,10 +706,44 @@ public final class WorkspaceSync {
         guard let onClosed, let current = pendingPublication?.tree ?? self.tree else { return }
         let closes = current.closes(of: delta)
         guard !closes.isEmpty else { return }
-        let recent = Date().addingTimeInterval(-30)
-        exitedSurfaces = exitedSurfaces.filter { $0.value > recent }
+        let now = Date()
+        forgetExits(before: now.addingTimeInterval(-Self.exitPairing))
         let exited = Set(closes.tabs.keys.filter { tab in current.surfaces[tab].map { exitedSurfaces[$0] != nil } ?? false })
+        for (tab, workspace) in closes.tabs where !exited.contains(tab) {
+            if let surface = current.surfaces[tab] { closedByEvent[surface] = (tab, workspace, now) }
+        }
         onClosed(closes, exited)
+    }
+
+    /// A program ended on the Mac (`surface-exited`). A terminal the Mac's daemon runs itself says
+    /// its tab's close first: that close is said already, and this says why (close on exit). One
+    /// the Mac hosts says this first and then lists the tree without the tab, with no close
+    /// event: the list without it says it (`noteExitCloses`).
+    private func noteExited(_ surface: Int) {
+        let now = Date()
+        forgetExits(before: now.addingTimeInterval(-Self.exitPairing))
+        if let closed = closedByEvent.removeValue(forKey: surface) {
+            onClosed?(DaemonCloses(tabs: [closed.tab: closed.workspace]), [closed.tab])
+            return
+        }
+        exitedSurfaces[surface] = now
+    }
+
+    private func forgetExits(before cutoff: Date) {
+        if !exitedSurfaces.isEmpty { exitedSurfaces = exitedSurfaces.filter { $0.value > cutoff } }
+        if !closedByEvent.isEmpty { closedByEvent = closedByEvent.filter { $0.value.at > cutoff } }
+    }
+
+    /// The tree after a program's end, in place of the one before: a tab whose program ended and
+    /// that the list no longer has closed on exit (the Mac said no close event for it), with its
+    /// workspace when that went too (its last tab).
+    private func noteExitCloses(from old: DaemonTree, to new: DaemonTree) {
+        forgetExits(before: Date().addingTimeInterval(-Self.exitPairing))
+        guard let onClosed, !exitedSurfaces.isEmpty else { return }
+        let closes = old.exitCloses(to: new, exited: Set(exitedSurfaces.keys))
+        guard !closes.isEmpty else { return }
+        for tab in closes.tabs.keys { if let surface = old.surfaces[tab] { exitedSurfaces[surface] = nil } }
+        onClosed(closes, Set(closes.tabs.keys))
     }
 
     func handle(_ event: DaemonEvent) { enqueue(event, sequence: nil) }
@@ -708,7 +751,7 @@ public final class WorkspaceSync {
     /// One line of the daemon's event stream, read as the line's task reads it (tests).
     func receiveLine(_ line: Data) {
         let event = DaemonEvent.parse(line)
-        if event == .treeChanged, let exited = DaemonEvent.exitedSurface(line) { exitedSurfaces[exited] = Date() }
+        if event == .treeChanged, let exited = DaemonEvent.exitedSurface(line) { noteExited(exited) }
         enqueue(event, sequence: nil)
     }
 

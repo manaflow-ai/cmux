@@ -75,9 +75,66 @@ import Testing
         #expect(DaemonEvent.exitedSurface(Data(#"{"event":"title-changed","surface":12,"title":"surface-exited"}"#.utf8)) == nil)
     }
 
-    /// The sync hands a close on before the list without it, with the program's end when the
-    /// Mac said it first (close on exit).
-    @MainActor @Test(.timeLimit(.minutes(1))) func theSyncSaysACloseBeforeTheListWithoutIt() async throws {
+    /// The Mac's list with surface 12 gone from w1 (`without12`), with w2 gone too
+    /// (`without12And2`: its tab, 21, ended), or with 12 moved to w2 (`moved12`).
+    static func after(_ variant: String) throws -> DaemonTree {
+        var object = try #require(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
+        var data = try #require(object["data"] as? [String: Any])
+        var workspaces = try #require(data["workspaces"] as? [[String: Any]])
+        // Tabs by surface, in each workspace's panes, rebuilt with `edit`.
+        func editTabs(_ workspace: inout [String: Any], _ edit: ([[String: Any]]) -> [[String: Any]]) {
+            let screens = (workspace["screens"] as? [[String: Any]] ?? []).map { screen -> [String: Any] in
+                var screen = screen
+                screen["panes"] = (screen["panes"] as? [[String: Any]] ?? []).map { pane -> [String: Any] in
+                    var pane = pane
+                    pane["tabs"] = edit(pane["tabs"] as? [[String: Any]] ?? [])
+                    return pane
+                }
+                return screen
+            }
+            workspace["screens"] = screens
+        }
+        let server: [String: Any] = ["surface": 12, "kind": "pty", "title": "server"]
+        editTabs(&workspaces[0]) { $0.filter { $0["surface"] as? Int != 12 } }
+        switch variant {
+        case "without12And2": workspaces.remove(at: 1)
+        case "moved12": editTabs(&workspaces[1]) { $0 + [server] }
+        default: break
+        }
+        data["workspaces"] = workspaces
+        object["data"] = data
+        return try DaemonTree(reply: JSONSerialization.data(withJSONObject: object), macID: "mac")
+    }
+
+    /// A terminal the Mac hosts closes on exit with no close event: its `surface-exited`, then a
+    /// list without its tab (review of T50: "close-on-exit ... fall back to the 10 s hold"). The
+    /// list without it says the close, and why.
+    @Test func aTabWhoseProgramEndedAndThatTheListDropsClosedOnExit() throws {
+        let before = try Self.tree()
+        let closes = before.exitCloses(to: try Self.after("without12"), exited: [12])
+        #expect(closes.tabs == ["s12": "w1"])
+        #expect(closes.workspaces.isEmpty)
+        // Its last tab's end took the workspace with it.
+        let both = before.exitCloses(to: try Self.after("without12And2"), exited: [12, 21])
+        #expect(both.tabs == ["s12": "w1", "s21": "w2"])
+        #expect(both.workspaces == ["w2"])
+    }
+
+    @Test func onlyAnEndedProgramsMissingTabIsAClose() throws {
+        let before = try Self.tree()
+        // Missing, but its program did not end: a partial list, a reconnect. Not a close.
+        #expect(before.exitCloses(to: try Self.after("without12"), exited: []).isEmpty)
+        #expect(before.exitCloses(to: try Self.after("without12"), exited: [13]).isEmpty)
+        // Ended, but the list still has it (the close has not come yet).
+        #expect(before.exitCloses(to: before, exited: [12]).isEmpty)
+        // Ended and listed in another workspace: it moved.
+        #expect(before.exitCloses(to: try Self.after("moved12"), exited: [12]).isEmpty)
+    }
+
+    /// The sync hands a close on before the list without it. A terminal the Mac's daemon runs
+    /// itself closes on exit with its close event first and `surface-exited` after (the daemon's
+    /// own order): the close is said at once, then why.
+    @MainActor @Test(.timeLimit(.minutes(1))) func theSyncSaysACloseBeforeTheListWithoutItThenWhy() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 3, rows: 3))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         await sync.bind(daemon, macID: "mac", owner: MockMacLink())
@@ -93,15 +150,37 @@ import Testing
             said.append((closes, exited))
             listedWhenSaid.append(sync.tree?.workspaces.first { $0.id == "rig-ws-2" }?.tabs.contains { $0.id == tab } ?? false)
         }
-        sync.receiveLine(Data(#"{"event":"surface-exited","surface":\#(surface)}"#.utf8))
         sync.receiveLine(Data(#"{"event":"tab-closed","workspace":2,"surface":\#(surface)}"#.utf8))
+        sync.receiveLine(Data(#"{"event":"surface-exited","surface":\#(surface),"end":{"code":0}}"#.utf8))
         sync.receiveLine(Data(#"{"event":"workspace-closed","workspace":3}"#.utf8))
         await sync.waitForUpdates()
-        #expect(said.count == 2)
+        #expect(said.count == 3)
         #expect(said.first?.0.tabs == [tab: "rig-ws-2"])
-        #expect(said.first?.1 == [tab], "the program's end said first: closed on exit")
+        #expect(said.first?.1.isEmpty == true, "said closed at once")
+        #expect(listedWhenSaid.first == true, "said while the phone's list still holds the tab")
+        #expect(said.dropFirst().first?.0.tabs == [tab: "rig-ws-2"])
+        #expect(said.dropFirst().first?.1 == [tab], "then why: its program ended (close on exit)")
         #expect(said.last?.0.workspaces == ["rig-ws-3"])
         #expect(said.last?.1.isEmpty == true)
-        #expect(listedWhenSaid.first == true, "said while the phone's list still holds the tab")
+    }
+
+    /// The order an older daemon used: the program's end first, then the tab's close.
+    @MainActor @Test(.timeLimit(.minutes(1))) func anEndSaidBeforeTheCloseSaysWhyWithIt() async throws {
+        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 3, rows: 3))
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
+        await sync.refresh()
+        await sync.waitForUpdates()
+        let tree = try #require(sync.tree)
+        let tab = try #require(tree.workspaces.first { $0.id == "rig-ws-2" }?.tabs.first).id
+        let surface = try #require(tree.surfaces[tab])
+        var said: [(DaemonCloses, Set<String>)] = []
+        sync.onClosed = { closes, exited in said.append((closes, exited)) }
+        sync.receiveLine(Data(#"{"event":"surface-exited","surface":\#(surface)}"#.utf8))
+        sync.receiveLine(Data(#"{"event":"tab-closed","workspace":2,"surface":\#(surface)}"#.utf8))
+        await sync.waitForUpdates()
+        #expect(said.count == 1)
+        #expect(said.first?.0.tabs == [tab: "rig-ws-2"])
+        #expect(said.first?.1 == [tab])
     }
 }

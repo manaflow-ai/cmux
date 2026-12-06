@@ -170,7 +170,7 @@ struct ShellView: View {
             shell.store.closeNotice = nil
             shell.toast = CmuxMobileToast(symbol: notice.symbol, text: notice.text, detail: notice.detail,
                                           action: notice.actionTitle.map { title in CmuxMobileToast.Action(title) { notice.copyDraft() } },
-                                          staysUntilDismissed: notice.lifetime == nil)
+                                          staysUntilDismissed: notice.lifetime == nil, shownFor: notice.lifetime)
         }
         // Notification taps: open now, or once the Mac's tree places the tab.
         .onChange(of: NotificationRouter.shared.pending, initial: true) { _, route in

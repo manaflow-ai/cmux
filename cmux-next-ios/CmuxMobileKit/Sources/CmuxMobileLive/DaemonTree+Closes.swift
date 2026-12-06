@@ -48,6 +48,24 @@ extension DaemonTree {
         return closes
     }
 
+    /// What closed when programs ended with no close event (a terminal the Mac hosts closes on
+    /// exit: its `surface-exited`, then a list without its tab): each tab of `exited` this tree
+    /// lists and `after` does not, and its workspace when `after` no longer lists that (its last
+    /// tab took it). A tab `after` lists anywhere moved; it did not close.
+    public func exitCloses(to after: DaemonTree, exited: Set<Int>) -> DaemonCloses {
+        var closes = DaemonCloses()
+        for surface in exited {
+            let tab = Self.tabID(surface: surface)
+            guard surfaces[tab] != nil, after.surfaces[tab] == nil else { continue }
+            let holds: (Workspace) -> Bool = { $0.tabStubs.contains { $0.id == tab } }
+            guard let owner = workspaces.first(where: holds) ?? homeWorkspaces.first(where: holds) else { continue }
+            closes.tabs[tab] = owner.id
+            let kept = after.workspaces.contains { $0.id == owner.id } || after.homeWorkspaces.contains { $0.id == owner.id }
+            if !owner.isHome, !kept { closes.workspaces.insert(owner.id) }
+        }
+        return closes
+    }
+
     /// The workspace a delta names: by its key when it has one, else by the daemon's number.
     private func workspace(handle: Int?, key: String?) -> Workspace? {
         let all = workspaces + homeWorkspaces

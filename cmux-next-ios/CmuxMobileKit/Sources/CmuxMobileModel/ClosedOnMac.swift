@@ -99,15 +99,37 @@ public struct CloseNotice: Equatable, Sendable, Identifiable {
     public var reason: Reason
     /// What the person had typed there and not sent (trimmed empty: nil).
     public var draft: String?
+    /// The Mac it closed on: while that Mac's link is down, its connection line comes first (the
+    /// notice waits under it), so a notice never hides that the Mac went away.
+    public var macID: String?
+    /// The closed tab's or workspace's id: a later word from the Mac on why (its program ended)
+    /// updates this line instead of saying it twice.
+    public var subjectID: String?
 
-    public init(subject: Subject, title: String, macName: String, reason: Reason, draft: String? = nil, id: UUID = UUID()) {
+    public init(subject: Subject, title: String, macName: String, reason: Reason, draft: String? = nil,
+                macID: String? = nil, subjectID: String? = nil, id: UUID = UUID()) {
         self.id = id
         self.subject = subject
         self.title = title
         self.macName = macName
         self.reason = reason
+        self.macID = macID
+        self.subjectID = subjectID
         let trimmed = draft?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.draft = trimmed.isEmpty ? nil : draft
+    }
+
+    /// This notice taking the place of `older` (one slot, newest wins): the older one's unsent
+    /// text comes along, so a second close in a row never drops what the first one kept.
+    public func replacing(_ older: CloseNotice?) -> CloseNotice {
+        guard let kept = older?.draft, older?.id != id else { return self }
+        var merged = self
+        if let draft, draft != kept {
+            merged.draft = kept + "\n\n" + draft
+        } else {
+            merged.draft = kept
+        }
+        return merged
     }
 
     /// The one line: where it closed and, when the Mac said, why. A nameless one reads by its kind.
@@ -175,7 +197,9 @@ extension AppStore {
         closedOnMac[macID] = ledger
         closedRevision &+= 1
         // The workspace on screen keeps its row a moment, so the list it goes back to shows the row go.
-        for id in workspaces where id == workspaceOnScreen { heldClosedRows.insert(id) }
+        if let shown = workspaceOnScreen.map(resolvedWorkspaceID) {
+            for id in workspaces where resolvedWorkspaceID(id) == shown { heldClosedRows.insert(id) }
+        }
     }
 
     /// Whether, and why, `macID`'s Mac closed tab `id`.
@@ -186,8 +210,10 @@ extension AppStore {
 
     /// The closed workspace the person was in is off screen now: its held row goes from the list
     /// (the list animates it away).
-    public func releaseClosedRow(_ id: String) {
+    public func releaseClosedRow(_ id: String, macID: String? = nil) {
         guard heldClosedRows.remove(id) != nil else { return }
-        if let index = workspaces.firstIndex(where: { $0.id == id }) { workspaces.remove(at: index) }
+        if let index = workspaces.firstIndex(where: { $0.id == id && (macID == nil || $0.macID == macID) }) {
+            workspaces.remove(at: index)
+        }
     }
 }

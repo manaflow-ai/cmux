@@ -221,7 +221,9 @@ public struct AgentChatDestinationView: View {
     /// closed, keeping what was typed (Copy Text).
     private func closed(_ shown: (workspace: Workspace, tab: WorkspaceTab), mac: String, reason: CloseNotice.Reason) {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        appStore.closeNotice = CloseNotice(subject: .tab, title: shown.tab.title, macName: mac, reason: reason, draft: surface.text)
+        // One slot: an older close's unsent text comes along (`replacing`).
+        appStore.closeNotice = CloseNotice(subject: .tab, title: shown.tab.title, macName: mac, reason: reason, draft: surface.text,
+                                           macID: shown.workspace.macID, subjectID: shown.tab.id).replacing(appStore.closeNotice)
         confirmedClosed = true
     }
 

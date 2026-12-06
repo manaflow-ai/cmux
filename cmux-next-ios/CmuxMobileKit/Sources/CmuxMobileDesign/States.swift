@@ -229,6 +229,9 @@ public struct CmuxMobileToast: Sendable, Hashable, Identifiable {
     /// It holds something the person would lose (unsent text): it stays until they act on it or
     /// dismiss it, instead of going after `lifetime`.
     public let staysUntilDismissed: Bool
+    /// How long it stays, when its caller knows better than the default (`lifetime`): a line that
+    /// says why the screen moved stays long enough to read it.
+    public let shownFor: Duration?
 
     public struct Action: Sendable, Hashable {
         public let title: String
@@ -245,16 +248,20 @@ public struct CmuxMobileToast: Sendable, Hashable, Identifiable {
     }
 
     public init(symbol: String? = nil, text: String, detail: String? = nil, action: Action? = nil,
-                staysUntilDismissed: Bool = false) {
+                staysUntilDismissed: Bool = false, shownFor: Duration? = nil) {
         self.symbol = symbol
         self.text = text
         self.detail = detail
         self.action = action
         self.staysUntilDismissed = staysUntilDismissed
+        self.shownFor = shownFor
     }
 
     /// How long it stays up: long enough to read a reason and reach its button.
-    public var lifetime: Duration { action != nil ? .seconds(8) : detail != nil ? .seconds(5) : .seconds(3) }
+    public var lifetime: Duration {
+        if let shownFor { return shownFor }
+        return action != nil ? .seconds(8) : detail != nil ? .seconds(5) : .seconds(3)
+    }
 }
 
 extension View {

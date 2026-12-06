@@ -28,9 +28,16 @@ extension WorkspaceTabsSource {
         guard hasAppearedOnScreen else { return true }
         guard let shown = workspaceSnapshot ?? published else { return true }
         let macID = shown.macID
+        noteWhyTabClosed(macID: macID)
         // (A workspace this phone created goes by the Mac's id once it has one.)
         if let cause = store.closedWorkspace(store.resolvedWorkspaceID(workspaceID), macID: macID) {
-            leave(.workspace, title: shown.title, reason: .closed(cause), shown: shown)
+            if closedHere(shown) {
+                // This phone closed its last tab, and the Mac the workspace with it: nothing to say.
+                closedLog(selectedTabID ?? "-", landing: nil)
+                exitOnce()
+            } else {
+                leave(.workspace, title: shown.title, reason: .closed(cause), shown: shown)
+            }
             return false
         }
         guard let published else {
@@ -47,7 +54,8 @@ extension WorkspaceTabsSource {
         if published.tabs.isEmpty, linked, heldGraceDone, let held = heldTab {
             heldTab = nil
             leave(notice: CloseNotice(subject: .tab, title: held.tab.title, macName: macName, reason: .gone,
-                                      draft: tabGone(held.tab.id, kind: held.tab.kind, macID: macID)), shown: shown)
+                                      draft: tabGone(held.tab.id, kind: held.tab.kind, macID: macID),
+                                      macID: macID, subjectID: held.tab.id), shown: shown)
             return false
         }
         guard let id = selectedTabID, id != Self.screenSharingTabID, !removedHere.contains(id), !closingHere.contains(id),
@@ -58,7 +66,8 @@ extension WorkspaceTabsSource {
         let draft = tabGone(id, kind: closed?.kind, macID: macID)
         // A question about the closed tab has nothing left to ask about.
         if renamingTab?.id == id { renamingTab = nil }
-        let notice = CloseNotice(subject: .tab, title: closed?.title ?? "", macName: macName, reason: .closed(cause), draft: draft)
+        let notice = CloseNotice(subject: .tab, title: closed?.title ?? "", macName: macName, reason: .closed(cause), draft: draft,
+                                 macID: macID, subjectID: id)
         heldTab = nil
         guard let next else {
             // Nothing of the workspace is left here (its last tab, on a Mac that keeps the empty
@@ -84,6 +93,32 @@ extension WorkspaceTabsSource {
             for pane in screen.panes { for tab in pane.tabIDs { panes[tab] = String(pane.id) } }
         }
         return workspace.tabs.map { ClosedTabPlace(id: $0.id, pane: panes[$0.id]) }
+    }
+
+    /// Every tab the screen shows is one this phone is closing or closed itself (its last tab's
+    /// close took the workspace with it on the Mac): the close is the person's own.
+    private func closedHere(_ shown: Workspace) -> Bool {
+        guard !closingHere.isEmpty || !removedHere.isEmpty else { return false }
+        return shown.tabs.allSatisfy { closingHere.contains($0.id) || removedHere.contains($0.id) }
+    }
+
+    /// A terminal closes on exit with its close said first and its program's end after (the
+    /// Mac's own terminals): the line already up says why now, in place, instead of a second one.
+    private func noteWhyTabClosed(macID: String) {
+        guard let notice = closeNotice, notice.subject == .tab, notice.reason == .closed(.closed),
+              let tab = notice.subjectID, store.closedTab(tab, macID: macID) == .processExited else { return }
+        closeNotice?.reason = .closed(.processExited)
+    }
+
+    /// The screen goes back to Workspaces, once: a close, the person's own last tab going and a
+    /// missing workspace can each ask in the same moment, and a second dismiss would pop the
+    /// screen under this one.
+    func exitOnce() {
+        guard !leavingClosed else { return }
+        leavingClosed = true
+        missingWorkspaceTask?.cancel()
+        missingWorkspaceTask = nil
+        exit()
     }
 
     /// A tab id the Mac lists in another of its workspaces moved there; it did not close.
@@ -134,23 +169,23 @@ extension WorkspaceTabsSource {
     /// pages let go, and the screen goes back to Workspaces, which says what closed.
     private func leave(_ subject: CloseNotice.Subject, title: String, reason: CloseNotice.Reason, shown: Workspace) {
         let draft = selectedTabID.flatMap { id in tabGone(id, kind: shown.tabs.first { $0.id == id }?.kind, macID: shown.macID) }
-        leave(notice: CloseNotice(subject: subject, title: title, macName: macName, reason: reason, draft: draft), shown: shown)
+        leave(notice: CloseNotice(subject: subject, title: title, macName: macName, reason: reason, draft: draft,
+                                  macID: shown.macID, subjectID: store.resolvedWorkspaceID(workspaceID)), shown: shown)
     }
 
     private func leave(notice: CloseNotice, shown: Workspace) {
-        var notice = notice
-        // A tab that closed a moment before (its notice still up) keeps its unsent text.
-        if notice.draft == nil, let kept = closeNotice?.draft { notice.draft = kept }
-        leavingClosed = true
-        missingWorkspaceTask?.cancel()
-        missingWorkspaceTask = nil
+        guard !leavingClosed else { return }
         closeCovers()
         dismissKeyboard()
         let others = shown.tabs.map(\.id).filter { $0 != selectedTabID }
         Task { @MainActor [weak self] in for id in others { self?.terminal.tabClosed(id) } }
         closedLog(selectedTabID ?? "-", landing: nil)
-        store.closeNotice = notice
-        exit()
+        // A tab that closed a moment before (its notice still up here, or on Workspaces) keeps
+        // its unsent text: one slot, and nothing typed is dropped from it.
+        store.closeNotice = notice.replacing(closeNotice).replacing(store.closeNotice)
+        closeNotice = nil
+        closeNoticeClock?.cancel()
+        exitOnce()
     }
 
     private func waitOutMissingWorkspace(_ shown: Workspace, linked: Bool) {
@@ -166,11 +201,7 @@ extension WorkspaceTabsSource {
             guard let self, !Task.isCancelled, !self.leavingClosed, self.store.workspace(id: self.workspaceID) == nil,
                   self.linkUp(shown.macID) else { return }
             // A workspace this phone was still creating that went says so itself.
-            if shown.tabs.contains(where: \.isProvisional) {
-                self.leavingClosed = true
-                self.exit()
-                return
-            }
+            if shown.tabs.contains(where: \.isProvisional) { return self.exitOnce() }
             self.leave(.workspace, title: shown.title, reason: .gone, shown: shown)
         }
     }
@@ -185,19 +216,36 @@ extension WorkspaceTabsSource {
         // Moved to another workspace on the Mac: not gone, and nothing to say here.
         guard let macID = workspaceSnapshot?.macID, !listedElsewhere(tab.id, macID: macID) else { return }
         let draft = tabGone(tab.id, kind: tab.kind, macID: macID)
-        show(CloseNotice(subject: .tab, title: tab.title, macName: macName, reason: .gone, draft: draft))
+        show(CloseNotice(subject: .tab, title: tab.title, macName: macName, reason: .gone, draft: draft,
+                         macID: macID, subjectID: tab.id))
     }
 
-    /// The notice over the page (the workspace's toast).
+    /// The notice over the page (the workspace's toast). One slot: a newer close takes it, with
+    /// the older one's unsent text.
     func show(_ notice: CloseNotice) {
-        closeNotice = notice
-        guard let lifetime = notice.lifetime else { return }
-        Task { @MainActor [weak self] in
-            // Its time counts from when it can be read: a close in the background waits for the app.
-            while let self, !self.sceneActive, self.closeNotice?.id == notice.id { try? await Task.sleep(for: .milliseconds(250)) }
-            try? await Task.sleep(for: lifetime)
-            if self?.closeNotice?.id == notice.id { withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { self?.closeNotice = nil } }
+        closeNotice = notice.replacing(closeNotice)
+        armCloseNoticeClock()
+    }
+
+    /// A notice with nothing to keep goes after its lifetime, counted while it can be read: the
+    /// clock stops in the background and when the screen goes, and starts over when it is back
+    /// (`sceneActiveChanged`, `opened`). One that holds unsent text has no clock.
+    func armCloseNoticeClock() {
+        closeNoticeClock?.cancel()
+        closeNoticeClock = nil
+        guard sceneActive, !leavingClosed, let notice = closeNotice, let lifetime = notice.lifetime else { return }
+        closeNoticeClock = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: lifetime) } catch { return }
+            guard let self, self.closeNotice?.id == notice.id else { return }
+            withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { self.closeNotice = nil }
         }
+    }
+
+    /// While the Mac it closed on is not linked, the connection's own line comes first over the
+    /// page (the notice waits under it): a notice never hides that the Mac went away.
+    var closeNoticeYields: Bool {
+        guard let mac = closeNotice?.macID else { return false }
+        return !linkUp(mac)
     }
 
     /// The notice as the page's top toast (``PageNotice``): Copy Text when it holds a draft; a
@@ -218,13 +266,18 @@ extension WorkspaceTabsSource {
     /// The screen left: a closed workspace's held row goes from the list now that the list
     /// shows (after the pop, so the person sees it go; at once in the background).
     func closedScreenGone() {
+        closeNoticeClock?.cancel()
+        closeNoticeClock = nil
+        // A page pushed over this one (Screens, Panes, a group's page) leaves the workspace on screen.
+        guard route == nil || leavingClosed else { return }
         let id = store.resolvedWorkspaceID(workspaceID)
         if store.workspaceOnScreen == id { store.workspaceOnScreen = nil }
         guard store.heldClosedRows.contains(id) else { return }
-        guard sceneActive else { return store.releaseClosedRow(id) }
+        let macID = workspaceSnapshot?.macID
+        guard sceneActive else { return store.releaseClosedRow(id, macID: macID) }
         Task { @MainActor [store] in
             try? await Task.sleep(for: .milliseconds(450))
-            withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { store.releaseClosedRow(id) }
+            withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { store.releaseClosedRow(id, macID: macID) }
         }
     }
 

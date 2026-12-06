@@ -87,4 +87,16 @@ import Testing
         store.replaceWorkspaces(macID: mac, with: others)
         #expect(store.workspace(id: "ws-cmux") == nil, "released for good")
     }
+
+    @Test func aNoticeTakingAnothersPlaceKeepsItsUnsentText() {
+        let first = CloseNotice(subject: .tab, title: "zsh", macName: "Mac", reason: .closed(.closed), draft: "npm run deploy")
+        let plain = CloseNotice(subject: .tab, title: "logs", macName: "Mac", reason: .closed(.closed))
+        #expect(plain.replacing(first).draft == "npm run deploy", "the older text comes along")
+        #expect(plain.replacing(first).lifetime == nil, "and so it waits for the person")
+        let second = CloseNotice(subject: .workspace, title: "cmux", macName: "Mac", reason: .closed(.closed), draft: "git push")
+        #expect(second.replacing(first).draft == "npm run deploy\n\ngit push")
+        #expect(second.replacing(second).draft == "git push", "itself: nothing twice")
+        #expect(second.replacing(nil) == second)
+        #expect(plain.replacing(CloseNotice(subject: .tab, title: "a", macName: "Mac", reason: .gone)).draft == nil)
+    }
 }

@@ -82,7 +82,8 @@ struct WorkspacesScreen: View {
 
     private struct CloseNoticeClock: Equatable {
         var id: UUID?
-        var active: Bool
+        /// Not in the background: a glance at Control Center (inactive) does not start it over.
+        var readable: Bool
     }
 
     var body: some View {
@@ -92,7 +93,11 @@ struct WorkspacesScreen: View {
     /// What closed under the person while they were in a workspace (its page went back here):
     /// shown in the list's top toast while the list is the screen.
     private var closeNotice: CloseNotice? {
-        shell.workspacesPath.isEmpty ? shell.store.closeNotice : nil
+        guard shell.workspacesPath.isEmpty, let notice = shell.store.closeNotice else { return nil }
+        // While the Mac it closed on is not linked, the connection's line comes first (the notice
+        // waits under it): a notice never hides that the Mac went away.
+        if shell.banner != nil, let mac = notice.macID, shell.store.macConnection[mac] != .connected { return nil }
+        return notice
     }
 
     private func clearCloseNotice(_ notice: CloseNotice) {
@@ -162,12 +167,17 @@ struct WorkspacesScreen: View {
                                     ?? shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil),
                                   retry: bannerAction, onDismiss: closeNoticeDismiss)
                 // Its time counts from when it can be read (a close in the background waits).
-                .task(id: CloseNoticeClock(id: closeNotice?.id, active: scenePhase == .active)) {
-                    guard scenePhase == .active, let notice = closeNotice, let lifetime = notice.lifetime else { return }
+                .task(id: CloseNoticeClock(id: closeNotice?.id, readable: scenePhase != .background)) {
+                    guard scenePhase != .background, let notice = closeNotice, let lifetime = notice.lifetime else { return }
                     try? await Task.sleep(for: lifetime)
                     guard !Task.isCancelled else { return }
                     clearCloseNotice(notice)
                 }
+        }
+        // The list is the screen again: no workspace page is up (one left under a page pushed
+        // over it, then popped to the list with it, never said so itself).
+        .onChange(of: shell.workspacesPath.isEmpty) { _, isEmpty in
+            if isEmpty { shell.store.workspaceOnScreen = nil }
         }
     }
 

@@ -113,19 +113,18 @@ extension DemoDriver {
             await openClosedStrip("t-strip-solo")
             if let model = await terminalModel("t-strip-solo") { model.demoFillComposer("git push --force-with-lease", attachments: false) }
             closedStep("waiting for the background")
-            // The UI test sends the app home; the link delivers the close while it is away. The app
-            // keeps running a moment there (as it does while its link is up), or a suspended app
-            // would never see itself go and the close would come only after it returned.
-            let running = UIApplication.shared.beginBackgroundTask(withName: "closed-background demo")
-            await waitForBackground()
-            if name == "closed-background" {
-                macCloses(tabs: ["t-strip-solo"], in: "ws-strip")
-            } else {
-                macClosesWorkspace("ws-strip")
+            // The UI test sends the app home; the link delivers the close while it is away. It
+            // comes as the app enters the background, on the main thread before the app can be
+            // suspended (a task that polls for the background may not run again until it returns).
+            let tabOnly = name == "closed-background"
+            await whenInBackground {
+                if tabOnly {
+                    macCloses(tabs: ["t-strip-solo"], in: "ws-strip")
+                } else {
+                    macClosesWorkspace("ws-strip")
+                }
+                closedStep("closed while in the background")
             }
-            closedStep("closed while in the background")
-            await pause(1.5)
-            UIApplication.shared.endBackgroundTask(running)
         case "closed-burst":
             await openClosedStrip("t-strip-solo")
             await closeAfterState()
@@ -253,9 +252,24 @@ extension DemoDriver {
         await pause(1.5)
     }
 
-    private func waitForBackground() async {
-        let deadline = Date().addingTimeInterval(40)
-        while UIApplication.shared.applicationState != .background, Date() < deadline { await pause(0.1) }
+    /// Runs `body` as the app enters the background (`didEnterBackgroundNotification`, on main),
+    /// then returns.
+    private func whenInBackground(_ body: @escaping @MainActor @Sendable () -> Void) async {
+        final class Observer: @unchecked Sendable { var token: NSObjectProtocol? }
+        let observer = Observer()
+        await withCheckedContinuation { (entered: CheckedContinuation<Void, Never>) in
+            observer.token = NotificationCenter.default.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    guard let token = observer.token else { return }
+                    observer.token = nil
+                    NotificationCenter.default.removeObserver(token)
+                    body()
+                    entered.resume()
+                }
+            }
+        }
     }
 
     // MARK: The Mac's close, as the live link delivers it
