@@ -221,6 +221,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     required init?(coder: NSCoder) { fatalError() }
 
     public override func viewDidLoad() {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open chief viewDidLoad", since: benchOpenStart) }
+        #endif
         super.viewDidLoad()
         addChild(conversation)
         conversation.view.frame = view.bounds
@@ -624,6 +628,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     }
 
     public override func viewIsAppearing(_ animated: Bool) {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open chief viewIsAppearing", since: benchOpenStart) }
+        #endif
         super.viewIsAppearing(animated)
         conversation.setBackUnreadCount(backUnreadCount)
         // The person's text size is final once the screen is in the window.
@@ -638,6 +646,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     private var isCovered = false
 
     public override func viewWillAppear(_ animated: Bool) {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open chief viewWillAppear", since: benchOpenStart) }
+        #endif
         super.viewWillAppear(animated)
         isCovered = false
         restoreCarriedComposer()
@@ -712,6 +724,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     }
 
     public override func viewDidLayoutSubviews() {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("chief viewDidLayoutSubviews", since: benchOpenStart) }
+        #endif
         super.viewDidLayoutSubviews()
         if view.window != nil, !isCovered { enableEdgePop() }
         layoutQuestionBar()

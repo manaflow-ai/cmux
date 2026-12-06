@@ -309,6 +309,10 @@ public final class ConversationViewController: UIViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     public override func viewDidLoad() {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open transcript viewDidLoad", since: benchOpenStart) }
+        #endif
         super.viewDidLoad()
         ConversationFirstUseWarmUp.start()
         if traitCollection.displayScale > 0 { ConversationTheme.displayScale = traitCollection.displayScale }
@@ -547,6 +551,10 @@ public final class ConversationViewController: UIViewController {
     }
 
     public override func viewDidLayoutSubviews() {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("transcript viewDidLayoutSubviews", since: benchOpenStart) }
+        #endif
         super.viewDidLayoutSubviews()
         keyboardDock.refresh()
         // With the keyboard up Messages insets the composer by the system
@@ -1475,8 +1483,14 @@ public final class ConversationViewController: UIViewController {
             rowMemo.appliedGeneration = generation ?? -1
             invalidateRowMetrics()
             forgetAllMessageReuseIDs()
+            #if DEBUG
+            let benchReloadStart = ConversationBenchSections.begin()
+            #endif
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
+            #if DEBUG
+            ConversationBenchSections.end("open transcript first reload", since: benchReloadStart)
+            #endif
             if !newRows.isEmpty {
                 // Also stops the bounce the empty transcript may still be
                 // running, which would otherwise carry on from the new offset
@@ -1685,6 +1699,10 @@ public final class ConversationViewController: UIViewController {
     /// back, inside this update, so nothing at the other offset is ever
     /// committed or shown, and the scroll callbacks ignore the round trip.
     private func warmCellPools() {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open transcript warmCellPools", since: benchOpenStart) }
+        #endif
         let resting = collectionView.contentOffset
         guard let y = ConversationCellPoolWarmUp.offset(
             restingY: resting.y,

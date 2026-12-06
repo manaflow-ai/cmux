@@ -88,9 +88,10 @@ Per phase:
 - **Open**: from the push to the first frame with rows in place (`openMs`).
 - **Behind**: `behindAtEnd`, the messages the bench Chief had sent that the store did not hold yet when
   the phase ended. A transcript that keeps up ends every rest at 0.
-- **Where the time went**: `sectionsMs` and `sectionCalls`, the main thread's time per section (a store
-  event, each store observer by the line that added it, the transcript's rebuild, build, diff, apply and
-  batch, the kept-history save, a live frame). `chief-bench.py --sections` prints them.
+- **Where the time went**: `sectionsMs` and `sectionCalls`, the main thread's time per section (a batch
+  of store events, each store observer by the line that added it, the transcript's rebuild, build, diff,
+  apply and batch, the kept-history save, a live frame, and on open the screen's and the transcript's
+  `viewDidLoad`, first reload and cell warm-up). `chief-bench.py --sections` prints them.
 
 A phase can also write every frame as a JSON line (`trace`): the attachment
 `chief-bench-trace-<scenario>-<phase>`.
