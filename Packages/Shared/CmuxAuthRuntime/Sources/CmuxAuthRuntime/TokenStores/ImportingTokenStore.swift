@@ -36,6 +36,9 @@ public actor ImportingTokenStore: StackAuthTokenStoreProtocol {
     private let sharesSessions: Bool
     private let forgetSources: (@Sendable () async -> Void)?
     private let sourceReadFailures: (@Sendable () async -> UInt64)?
+    /// Where adopted sessions are remembered across launches, so a sign-out in a later launch still leaves
+    /// them alive on the server (nil: this process only).
+    private let ledger: SharedSessionLedger?
     private var importTask: Task<String?, Never>?
     /// Refresh tokens of sessions this process adopted, and the ones their refreshes replaced them with.
     /// Kept for the process only, never written anywhere.
@@ -51,9 +54,13 @@ public actor ImportingTokenStore: StackAuthTokenStoreProtocol {
     ///     person signed out rather than adopting the session they signed out of. Nil for another app's.
     ///   - sourceReadFailures: The sources' failed-read count (``tokenReadFailureCount()``), when they are
     ///     stores of this app's that can fail a read: a source that could not be read is not "no session".
+    ///   - ledger: Remembers adopted sessions across launches (``SharedSessionLedger``); only with
+    ///     `sharesSessions`.
     public init(primary: any StackAuthTokenStoreProtocol, sources: [Source], sharesSessions: Bool = true,
                 forgetSources: (@Sendable () async -> Void)? = nil,
-                sourceReadFailures: (@Sendable () async -> UInt64)? = nil) {
+                sourceReadFailures: (@Sendable () async -> UInt64)? = nil,
+                ledger: SharedSessionLedger? = nil) {
+        self.ledger = sharesSessions ? ledger : nil
         self.primary = primary
         self.sources = sources
         self.sharesSessions = sharesSessions
@@ -83,14 +90,22 @@ public actor ImportingTokenStore: StackAuthTokenStoreProtocol {
                 }
             }
         }
-        if let refreshToken = await importTask?.value { adopted.insert(refreshToken) }
+        if let refreshToken = await importTask?.value, !adopted.contains(refreshToken) {
+            adopted.insert(refreshToken)
+            ledger?.record(refreshToken: refreshToken)
+        }
     }
 
     /// Whether `refreshToken` is another app's session, which a sign-out here must leave alive on the
     /// server: one this process adopted, or refreshed from one it adopted. The sources are not asked
     /// again, so a sign-out never fetches the other app's session.
     public func isShared(refreshToken: String) async -> Bool {
-        sharesSessions && adopted.contains(refreshToken)
+        guard sharesSessions else { return false }
+        return adopted.contains(refreshToken) || ledger?.contains(refreshToken: refreshToken) == true
+    }
+
+    public func reloadFromBacking() async {
+        await primary.reloadFromBacking()
     }
 
     /// The primary store's failed reads plus the sources': an import whose source read failed leaves the
@@ -138,6 +153,7 @@ public actor ImportingTokenStore: StackAuthTokenStoreProtocol {
         if adopted.contains(compareRefreshToken), let newRefreshToken, !newRefreshToken.isEmpty,
            await primary.getStoredRefreshToken() == newRefreshToken {
             adopted.insert(newRefreshToken)
+            ledger?.record(refreshToken: newRefreshToken)
         }
     }
 }
