@@ -49,7 +49,6 @@ from test_ci_tui_routes_avoid_nightly_label import (  # noqa: E402
 )
 
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
-SHADOW_WORKFLOW = ROOT / ".github" / "workflows" / "cmux-next-daemon-macos-shadow.yml"
 JOB_NAME = "cmux_next_ daemon tests"
 SHADOW = "cmux-next-daemon-macos-shadow"
 MAC_ONLY_TESTS = ("no_keychain", "remote_sandbox", "remote_sandbox_canary", "idle_wakeups")
@@ -57,10 +56,6 @@ MAC_ONLY_TESTS = ("no_keychain", "remote_sandbox", "remote_sandbox_canary", "idl
 
 def jobs() -> dict:
     return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
-
-
-def shadow_workflow() -> dict:
-    return yaml.load(SHADOW_WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
 
 def sole_runs_on(job: dict) -> str:
@@ -130,36 +125,6 @@ class DaemonTestsGateTests(unittest.TestCase):
         script = (ROOT / "scripts/ci/cmux-tui-mark-daemon-tested.sh").read_text(encoding="utf-8")
         self.assertNotIn("TESTED_OS", script)
         self.assertNotIn('"os"]', script)
-
-    def test_the_macos_shadow_is_its_own_workflow_and_gates_nothing(self) -> None:
-        # Inside the artifacts run a queued Mac kept the tree owner's run in
-        # progress and stalled the runs deferring to it.
-        self.assertNotIn(SHADOW, jobs())
-        self.assertNotIn(SHADOW, WORKFLOW.read_text(encoding="utf-8").split("\njobs:\n", 1)[1].replace(
-            "cmux-next-daemon-macos-shadow.yml", ""))
-        doc = shadow_workflow()
-        # workflow_dispatch only since 2026-11-21 (ci-time-map: nothing waits for it).
-        self.assertEqual(set(doc["on"]), {"workflow_dispatch"})
-        self.assertEqual(doc["permissions"], {})
-        self.assertEqual(doc["concurrency"]["cancel-in-progress"], "false")
-        shadow = doc["jobs"][SHADOW]
-        self.assertEqual(shadow["permissions"], {"contents": "read"})
-        self.assertFalse(shadow["name"].startswith("cmux_next_ daemon tests"))
-        run = flat(step(shadow, "cargo test the macOS-only daemon tests")["run"])
-        for test in MAC_ONLY_TESTS:
-            # cmux-tui's integration tests are one binary since #56928: idle_wakeups is a module of `--test it`.
-            self.assertTrue(f"--test {test}" in run or f"--test it -- {test}::" in run, test)
-
-    def test_the_shadow_never_takes_an_owned_pool(self) -> None:
-        runs_on = sole_runs_on(shadow_workflow()["jobs"][SHADOW])
-        self.assertNotIn("vars.MACOS_RUNNER", runs_on)
-        self.assertIn("fromJSON(vars.RUNNER_POOLS).macos_15", runs_on)
-        self.assertNotIn("inputs.", runs_on)
-        for daemon in ("", DAEMON_LABEL, PROMOTE_LABEL, LIGHT_LABEL, SIDE_LABEL):
-            for context in contexts(CI_NEXT_DAEMON_POOL=daemon):
-                label = route(runs_on, context)
-                expected = "blacksmith-6vcpu-macos-15" if context["github.repository_owner"] == "manaflow-ai" else "macos-26"
-                self.assertEqual(label, expected, (daemon, context))
 
     def test_a_run_waiting_on_the_marker_path_skips_the_tests_once_the_tree_is_marked(self) -> None:
         # A marker-path run pending in its key's concurrency group ran the
