@@ -1067,7 +1067,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             if liveApply {
                 applyLive(snapshot, anchor: anchor, travelled: travelled)
             } else {
+                if PerfTrial.anchoredApply, !animated, let anchor { aim(at: anchor, excluding: travelled, in: snapshot) }
                 dataSource.apply(snapshot, animatingDifferences: animated)
+                layout?.anchorTarget = nil
             }
             applyCount += 1
             #if DEBUG
@@ -1082,6 +1084,40 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         ListApplyProbe.shared.orderChanged("workspaces")
         #endif
         noteReorderCounts()
+    }
+
+    /// For the apply about to run, with no animation: where the offset must end for the anchor's
+    /// first row that stays listed and did not move (the one `restore` keeps) to sit where it is on
+    /// screen now. The layout gives it to UIKit as the update's end offset
+    /// (`WorkspacesListLayout.anchorTarget`), so the update lays the new rows out once, there.
+    ///
+    /// Left to itself the update keeps the old offset: with a page of rows gone from above, or one
+    /// row come in above, that offset shows other rows, the update made and filled a cell for each
+    /// of them (a screenful on a page change), and `restore` then moved the offset back and made
+    /// the cells of the rows that had been on screen all along again. On the worst-case bench that
+    /// was 18 to 31 ms of every page change under a fling, for cells nobody saw. `restore` still
+    /// runs after the apply: it finds the row in place, and moves it only when rows sized since
+    /// moved it.
+    private func aim(at anchor: ReadingAnchor, excluding moved: Set<String>, in snapshot: NSDiffableDataSourceSnapshot<String, String>) {
+        guard let layout, let collectionView, collectionView.window != nil else { return }
+        for kept in anchor.ids where !moved.contains(kept.id) {
+            guard let section = snapshot.sectionIdentifier(containingItem: kept.id),
+                  let sectionIndex = snapshot.indexOfSection(section),
+                  let item = snapshot.itemIdentifiers(inSection: section).firstIndex(of: kept.id) else { continue }
+            let indexPath = IndexPath(item: item, section: sectionIndex)
+            let delta = kept.delta
+            layout.anchorTarget = { [weak layout, weak collectionView] in
+                guard let layout, let collectionView, let frame = layout.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
+                #if DEBUG
+                ListApplyProbe.shared.count("ws.apply.aimed")
+                #endif
+                let minY = -collectionView.adjustedContentInset.top
+                let maxY = max(minY, layout.collectionViewContentSize.height - collectionView.bounds.height
+                    + collectionView.adjustedContentInset.bottom)
+                return min(max(frame.minY - delta, minY), maxY)
+            }
+            return
+        }
     }
 
     /// A live structure change, animated, with the rows on screen kept where they are (the first

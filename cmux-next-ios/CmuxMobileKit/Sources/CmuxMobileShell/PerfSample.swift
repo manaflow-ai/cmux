@@ -92,6 +92,8 @@ struct PerfSample: Codable, Equatable, Sendable {
     var modelWhole = 0
     var modelPatch = 0
     var rowBodies = 0
+    /// Snapshot applies whose end offset the row being read set (`WorkspacesListController.aim`).
+    var aimed = 0
     /// Frames in which the row being read moved without the finger (over 0.5 pt), and the most.
     var shifts = 0
     var maxShift: Double = 0

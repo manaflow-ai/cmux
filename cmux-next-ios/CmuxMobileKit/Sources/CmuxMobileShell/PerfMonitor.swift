@@ -390,6 +390,7 @@ final class PerfMonitor: NSObject {
         sample.modelWhole = counts["ws.model.whole"] ?? 0
         sample.modelPatch = counts["ws.model.patch"] ?? 0
         sample.rowBodies = counts["ws.row.body"] ?? 0
+        sample.aimed = counts["ws.apply.aimed"] ?? 0
         sample.holds = counts["ws.fastHold"] ?? 0
         sample.shifts = shifts
         sample.maxShift = Self.round1(maxShift)
