@@ -19,6 +19,9 @@ final class ExpComposerRimProbeUITests: XCTestCase {
     @MainActor func testV13() throws { try run(13, looks: [("dark", .dark)]) }
     @MainActor func testV20() throws { try run(20, looks: [("dark", .dark)]) }
     @MainActor func testV50() throws { try run(50, looks: [("dark", .dark)]) }
+    @MainActor func testDump() throws { dumpMode = true; try run(0, looks: [("dark", .dark)]) }
+
+    private var dumpMode = false
     @MainActor func testV21() throws { try run(21, looks: [("dark", .dark)]) }
 
     private var lines: [String] = []
@@ -41,7 +44,7 @@ final class ExpComposerRimProbeUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle",
-                                "-cmuxExpGlass", String(variant)]
+                                "-cmuxExpGlass", String(variant)] + (dumpMode ? ["-cmuxExpDump", "1"] : [])
         app.launch()
         defer { app.terminate() }
         let field = app.textViews["terminal.composer.field"]
@@ -91,6 +94,14 @@ final class ExpComposerRimProbeUITests: XCTestCase {
         let field = app.textViews["terminal.composer.field"].firstMatch
         let send = app.buttons["terminal.composer.send"].firstMatch
         let attach = app.buttons["terminal.composer.attach"].firstMatch
+        if dumpMode {
+            let probe = app.descendants(matching: .any)["exp.glassdump"].firstMatch
+            Thread.sleep(forTimeInterval: 1.2)
+            let note = XCTAttachment(string: (probe.value as? String) ?? "(no dump)")
+            note.name = "dump-\(name)"
+            note.lifetime = .keepAlways
+            add(note)
+        }
         lines.append("\(name) field=\(field.frame) send=\(send.frame) attach=\(attach.exists ? attach.frame : .zero) window=\(app.windows.firstMatch.frame)")
     }
 }

@@ -294,6 +294,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        #if DEBUG
+        ExpGlassDump.install(in: view) // EXPERIMENT ONLY
+        #endif
         view.backgroundColor = .clear
         #if DEBUG
         drawnStackMarker.opacity = 0

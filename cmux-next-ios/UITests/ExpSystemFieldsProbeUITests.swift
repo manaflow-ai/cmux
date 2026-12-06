@@ -73,6 +73,11 @@ final class ExpSystemFieldsProbeUITests: XCTestCase {
     func testChiefComposerEdgeHidden() throws { try chief(prefix: "chiefnoedge", extra: ["-cmuxExpChiefEdge", "1"], looks: [("dark", .dark)]) }
 
     @MainActor
+    func testChatComposerDump() throws { dumpMode = true; try chat(prefix: "chatdump", extra: ["-cmuxExpDump", "1"], looks: [("dark", .dark)]) }
+
+    private var dumpMode = false
+
+    @MainActor
     func testChatComposerUIKitGlass() throws { try chat(prefix: "chatuikit", extra: ["-cmuxExpChatGlass", "1"], looks: [("dark", .dark)]) }
 
     @MainActor
@@ -143,6 +148,14 @@ final class ExpSystemFieldsProbeUITests: XCTestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+        if dumpMode {
+            let probe = app.descendants(matching: .any)["exp.glassdump"].firstMatch
+            Thread.sleep(forTimeInterval: 1.2)
+            let note = XCTAttachment(string: (probe.value as? String) ?? "(no dump)")
+            note.name = "dump-\(name)"
+            note.lifetime = .keepAlways
+            add(note)
+        }
         var line = "\(name) window=\(app.windows.firstMatch.frame)"
         if let field, field.exists { line += " field=\(field.frame)" }
         for (index, view) in app.textViews.allElementsBoundByIndex.prefix(4).enumerated() where view.exists {
