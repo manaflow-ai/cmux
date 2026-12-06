@@ -19,6 +19,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import workflow_jobs  # noqa: E402
+from nightly_workflow_text import nightly_text  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
@@ -86,9 +87,10 @@ def main():
             environment = (workflow_jobs.environment_spec(definition) or {}).get("name")
             if name == "nightly.yml" and environment == NIGHTLY_TRACK_ENVIRONMENT:
                 # nightly.yml picks the environment per track in `decide`:
-                # release-next only for branch nightly-next, release otherwise.
-                text = open(os.path.join(WORKFLOWS, name), encoding="utf-8").read()
-                _check(NIGHTLY_TRACK_ENVIRONMENT_RULE in text,
+                # release-next only for branch nightly-next, release otherwise. decide's
+                # github-script lives in scripts/ci/nightly-steps/decide.cjs (#73996), so read
+                # the workflow with its moved steps put back inline.
+                _check(NIGHTLY_TRACK_ENVIRONMENT_RULE in nightly_text(),
                        f"{name} {job} environment is release except release-next for nightly-next")
                 continue
             if name == "nightly.yml" and environment == NIGHTLY_REF_ENVIRONMENT:
