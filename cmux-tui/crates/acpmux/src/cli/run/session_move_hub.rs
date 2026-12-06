@@ -9,7 +9,12 @@
 //! of the branch, the same path under its home, or `--cwd`), pulls the bundle from this machine
 //! over the hub carrier and imports it under its own guard. Its answer commits the move here; a
 //! refusal gives the chat back. No answer in time leaves it frozen: the move's watch asks the
-//! target (`move_forget`) and ends it either way. `--carry-changes` does not go through the hub.
+//! target (`move_forget`) and ends it either way. With `--carry-changes` the checkout's
+//! uncommitted changes are read once the branch is pushed, as over ssh, and handed to this
+//! daemon (`carry`), which pages them to the target; the target applies them in the worktree it
+//! made before it imports the chat (`hub/transfer_carry.rs`). Only a daemon here that lists
+//! `transfer-hub-carry-v1` is handed them, and only a target that takes them is sent them: an
+//! older one refuses the move by name, never drops the changes.
 
 use super::super::transfer::{Staged, refused_as};
 use super::*;
@@ -83,6 +88,9 @@ pub(super) struct Row {
     /// is restarting): `one_across_restart` sends it again on the next daemon.
     #[serde(skip)]
     daemon_gone: bool,
+    /// With `--carry-changes`: what was carried (`Carry::record`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    carried: Option<Value>,
 }
 
 impl Row {
@@ -101,6 +109,7 @@ impl Row {
             timings: None,
             env_lacking: Vec::new(),
             daemon_gone: false,
+            carried: None,
         }
     }
 
@@ -119,6 +128,7 @@ impl Row {
         outcome.there = self.there;
         outcome.error = self.error;
         outcome.env_lacking = self.env_lacking;
+        outcome.carried = self.carried;
         outcome
     }
 }
@@ -313,7 +323,8 @@ async fn steps(
     };
     let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     let home_text = home.to_string_lossy().into_owned();
-    let leave_dirty = args.leave_dirty;
+    // `--carry-changes` takes a dirty checkout: its changes go with it (`Moving::run`).
+    let leave_dirty = args.leave_dirty || args.carry_changes;
     // The history's pre-copy to the target (a hub round trip and the log's pages) runs while
     // this machine reads the folder's checkout, not after it: neither needs the other.
     let read = async {
@@ -342,14 +353,13 @@ async fn steps(
     if let Folder::Bundle { top, .. } = &planned {
         bail!("{}", no_origin_over_the_hub(top));
     }
+    // Uncommitted changes go only through a daemon here that pages them (`hub/transfer_carry.rs`).
+    let carry_ok = args.carry_changes && lists_hub_carry(src).await;
+    if let Some(why) = carry_refusal(&planned, args.carry_changes, carry_ok) {
+        bail!("{why}");
+    }
     if args.dry_run {
-        o.cwd = Some(match &planned {
-            Folder::Plain { cwd } => cwd.clone(),
-            Folder::Worktree { repo, branch, subdir, .. } => {
-                format!("a worktree of {repo} {branch}{}", sub_text(subdir))
-            }
-            Folder::Bundle { top, .. } => top.clone(),
-        });
+        o.cwd = Some(dry_run_folder(&planned, args.carry_changes));
         return Ok(());
     }
     // Pre-copied (above) when the target takes a stage over the hub: the freeze then carries
@@ -376,6 +386,7 @@ async fn steps(
         checkout: checkout.as_ref(),
         env_ask: env_ask.as_ref(),
         offer: &offer,
+        carry_ok,
     };
     let (sent, answer, timing) = match moving.run(daemon, host, staged.as_ref()).await {
         Err(e) if staged.is_some() && refused_as(&e, "transfer.unstaged") => {
@@ -387,7 +398,7 @@ async fn steps(
     let mut to_meta = json!({"host": host, "via": "hub", "daemonId": daemon,
                              "sessionId": moved.get("sessionId").cloned().unwrap_or(json!(id)),
                              "cwd": moved["cwd"]});
-    for key in ["branch", "commit", "uncommittedLeftOn"] {
+    for key in ["branch", "commit", "uncommittedLeftOn", "uncommittedCarried"] {
         if let Some(v) = sent.get(key) {
             to_meta.set(key, v.clone());
         }
@@ -423,10 +434,43 @@ async fn steps(
     o.there = moved["sessionId"].as_str().map(str::to_owned);
     o.target_session_id = o.there.clone();
     o.env_lacking = super::target_ask::lacking(moved);
+    o.carried = sent.get("uncommittedCarried").cloned();
     for line in super::secret_offer::not_taken(&offered, moved) {
         eprintln!("{}: {line}", o.name);
     }
     Ok(())
+}
+
+/// Whether the daemon here takes `carry` in `_acpmux/transfer_hub` (`hub/transfer_carry.rs`).
+/// One that does not would drop the field, and the changes with it.
+async fn lists_hub_carry(src: &Client) -> bool {
+    let Ok(status) = src.request(method::MUX_STATUS, json!({})).await else { return false };
+    status
+        .pointer("/capabilities")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| ids.iter().any(|id| id == crate::capabilities::TRANSFER_HUB_CARRY))
+}
+
+/// Why a hub move of `folder` with `--carry-changes` (`carry`) is refused before the freeze: a
+/// dirty checkout whose changes the daemon here cannot carry (`carry_ok` false).
+fn carry_refusal(folder: &Folder, carry: bool, carry_ok: bool) -> Option<String> {
+    let dirty = matches!(folder, Folder::Worktree { dirty: true, .. });
+    (carry && dirty && !carry_ok).then(|| NO_HUB_CARRY.to_owned())
+}
+
+/// Why changes do not go when the daemon here does not list `transfer-hub-carry-v1`.
+const NO_HUB_CARRY: &str = "this machine's acpmux daemon is too old to carry uncommitted changes through the team hub: restart it on this build (`acpmux daemon restart`), commit them, or move with --leave-dirty";
+
+/// What a dry run says the folder on the target would be.
+fn dry_run_folder(folder: &Folder, carry: bool) -> String {
+    match folder {
+        Folder::Plain { cwd } => cwd.clone(),
+        Folder::Worktree { repo, branch, subdir, dirty, .. } => {
+            let with = if *dirty && carry { ", with its uncommitted changes" } else { "" };
+            format!("a worktree of {repo} {branch}{}{with}", sub_text(subdir))
+        }
+        Folder::Bundle { top, .. } => top.clone(),
+    }
 }
 
 /// What op `move` asks the target about the chat's env (RFD 0181 B7): the names its first start
@@ -456,6 +500,8 @@ struct Moving<'a> {
     /// `--send-env`'s values, for the source to hold for the move: never in the `sent` this
     /// returns, only in the local request (`hub/transfer_secrets.rs`).
     offer: &'a crate::chat_secrets::Offered,
+    /// The daemon here takes `carry` ([`lists_hub_carry`]); only asked with `--carry-changes`.
+    carry_ok: bool,
 }
 
 /// The source-side timing split for one hub move. Values are milliseconds elapsed from the
@@ -594,9 +640,20 @@ impl Moving<'_> {
         host: &str,
         staged: Option<&Staged>,
     ) -> Result<(Value, Value, Timing)> {
-        let Moving { src, id, lane, args, home, home_text, cwd, checkout: before, env_ask, offer } =
-            *self;
-        let (id, leave_dirty) = (id.to_owned(), args.leave_dirty);
+        let Moving {
+            src,
+            id,
+            lane,
+            args,
+            home,
+            home_text,
+            cwd,
+            checkout: before,
+            env_ask,
+            offer,
+            carry_ok,
+        } = *self;
+        let (id, leave_dirty) = (id.to_owned(), args.leave_dirty || args.carry_changes);
         let started = std::time::Instant::now();
         let started_at = crate::store::now_ms();
         let to = json!({"hub": daemon, "host": host});
@@ -639,11 +696,13 @@ impl Moving<'_> {
             if let Some(ask) = env_ask {
                 sent.set("envAsk", ask.clone());
             }
-            // No files and no uncommitted changes go over the hub: only a clean checkout is the
+            // No files go over the hub: a clean checkout, or one whose changes go with it, is the
             // chat's own folder there, which its namespace manifest rebinds to.
-            if plan::same_folder(&folder, args.cwd.is_some(), false, false) {
+            if plan::same_folder(&folder, args.cwd.is_some(), false, args.carry_changes) {
                 sent.set("sameFolder", json!(true));
             }
+            // The changes for this daemon to page to the target: in the request only, not `sent`.
+            let mut carry = None;
             if let (Folder::Worktree { branch, dirty, .. }, Some(c)) = (&mut folder, &checkout) {
                 let (dest, commit) = tokio::task::spawn_blocking({
                     let (top, dest, lane) =
@@ -668,15 +727,37 @@ impl Moving<'_> {
                 sent.set("folder", folder_value(&folder, home, args.cwd.is_some())?);
                 sent.set("branch", json!(branch));
                 sent.set("commit", json!(commit));
-                if dirty {
+                if args.carry_changes {
+                    // Read after the freeze and the push even when the checkout looks clean, as
+                    // over ssh: `submodule.<name>.ignore` can hide work the carry must refuse.
+                    let read = tokio::task::spawn_blocking({
+                        let top = c.top.clone();
+                        move || {
+                            carry::snapshot(&|script, input| run_here(script, input), &top, true)
+                        }
+                    })
+                    .await??;
+                    carry::check_base(&read, &commit)?;
+                    // Applied whenever the daemon here pages it, as over ssh; one that cannot
+                    // is refused only for work it would drop.
+                    if carry_ok {
+                        carry = Some(carry::hub_value(&read)?);
+                    } else if !read.patch.is_empty()
+                        || !read.staged_patch.is_empty()
+                        || !read.intent_to_add.is_empty()
+                    {
+                        bail!("{NO_HUB_CARRY}");
+                    }
+                    sent.set("uncommittedCarried", read.record());
+                } else if dirty {
                     sent.set("uncommittedLeftOn", json!(crate::pairing::machine_name()));
                 }
             }
-            Ok::<Value, anyhow::Error>(sent)
+            Ok::<(Value, Option<Value>), anyhow::Error>((sent, carry))
         }
         .await;
-        let sent = match made {
-            Ok(sent) => sent,
+        let (sent, carry) = match made {
+            Ok(made) => made,
             Err(e) => {
                 super::super::transfer::abort_move(src_end, &id, &begun).await;
                 return Err(e);
@@ -686,6 +767,9 @@ impl Moving<'_> {
         let mut request = sent.clone();
         if let Some(values) = offer.to_finish() {
             request.set(crate::chat_secrets::MOVE_FIELD, values);
+        }
+        if let Some(carry) = carry {
+            request.set("carry", carry);
         }
         match src.request("_acpmux/transfer_hub", request).await {
             Ok(answer) => {

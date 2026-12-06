@@ -560,9 +560,27 @@ fi"#;
 
 /// [`APPLY_SCRIPT`]'s stdin for `carry` in `folder`, framed without shell-sized variables.
 pub(crate) fn apply_input(folder: &str, carry: &Carry) -> Result<Vec<u8>> {
-    let mut input = format!("{folder}\n{}\n", carry.base).into_bytes();
+    Ok(framed(folder, &carry.base, &archive(carry)?))
+}
+
+/// [`APPLY_SCRIPT`]'s stdin from parts: the folder, the base and [`archive`]'s bytes. A move
+/// through the team hub sends only the base and the archive; the target frames them here.
+pub(crate) fn framed(folder: &str, base: &str, archive: &[u8]) -> Vec<u8> {
+    let mut input = format!("{folder}\n{base}\n").into_bytes();
+    input.extend_from_slice(archive);
+    input
+}
+
+/// The most archive bytes a move through the team hub carries (`hub/transfer_pull.rs` pages
+/// them to the target). Past it the move refuses before the freeze ends, naming the size: commit
+/// the large files, or move with `--leave-dirty`.
+pub(crate) const HUB_MAX: usize = 32 << 20;
+
+/// The tar [`APPLY_SCRIPT`] reads after its two lines: the patches and path lists, by name.
+pub(crate) fn archive(carry: &Carry) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
     {
-        let mut archive = tar::Builder::new(&mut input);
+        let mut archive = tar::Builder::new(&mut out);
         for (name, bytes) in [
             ("staged", carry.staged_patch.as_slice()),
             ("patch", carry.patch.as_slice()),
@@ -579,7 +597,27 @@ pub(crate) fn apply_input(folder: &str, carry: &Carry) -> Result<Vec<u8>> {
         }
         archive.finish()?;
     }
-    Ok(input)
+    Ok(out)
+}
+
+/// What the CLI hands its daemon for a move through the team hub (`carry` in
+/// `_acpmux/transfer_hub`): the base, the archive in base64, its size and sha256. Refuses an archive past [`HUB_MAX`].
+pub(crate) fn hub_value(carry: &Carry) -> Result<Value> {
+    let bytes = archive(carry)?;
+    if bytes.len() > HUB_MAX {
+        bail!(
+            "its uncommitted changes are {} MiB, past the {} MiB a move through the team hub carries: commit the large files, or move with --leave-dirty",
+            bytes.len().div_ceil(1 << 20),
+            HUB_MAX >> 20
+        );
+    }
+    let sha = crate::sha256::sha256_hex(&bytes);
+    Ok(json!({
+        "base": carry.base,
+        "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
+        "bytes": bytes.len(),
+        "sha256": sha,
+    }))
 }
 
 /// The base a carry was read against must be the commit the move pushed: one that moved on

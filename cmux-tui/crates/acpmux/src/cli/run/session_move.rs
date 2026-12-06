@@ -544,9 +544,6 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         && args.host != "auto"
         && peer_ssh(&peers, &args.host).is_none()
     {
-        if args.carry_changes {
-            bail!("--carry-changes does not go through the team hub yet: commit, or --leave-dirty");
-        }
         // The hub's own reason goes in the message: "not listed" and "not read yet" need
         // different next steps, and `{}` of a context shows only the outer line.
         Some(hub::resolve(&src, &args.host).await.map_err(|e| hub::unlisted(&args.host, &e))?)
@@ -1033,6 +1030,18 @@ fn apply_carry(host: &str, there: &str, carry: &Carry) -> Result<()> {
         let host = if host.is_empty() { "this machine" } else { host };
         let last = out.stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
         bail!("its uncommitted changes did not apply in {there} on {host}: {last}");
+    }
+    Ok(())
+}
+
+/// Applies the changes a move through the team hub carried (`hub/transfer_carry.rs`): `archive`
+/// ([`carry::archive`]'s bytes, read against `base`) in the chat's new folder `there` on this
+/// machine, through [`carry::APPLY_SCRIPT`] and its base check, as [`apply_carry`] does over ssh.
+pub(crate) fn apply_carry_here(there: &str, base: &str, archive: &[u8]) -> Result<()> {
+    let out = run_here(carry::APPLY_SCRIPT, &carry::framed(there, base, archive))?;
+    if !out.ok {
+        let last = out.stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        bail!("its uncommitted changes did not apply in {there} on this machine: {last}");
     }
     Ok(())
 }
