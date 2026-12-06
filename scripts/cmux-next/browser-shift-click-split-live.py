@@ -161,6 +161,9 @@ def check_engine(engine, base):
     home, tab = found
     loaded = quiet_wait(lambda: rpc("browser.page.eval", {"tab": tab, "script": "document.readyState === 'complete' && !!document.getElementById('c')"}).get("value"), 60)
     check(bool(loaded), f"{engine}: the page loads")
+    # The page shows in its pane, as when the person clicks in it (the frames show the page, not the shell).
+    rpc("action.run", {"action": "palette.goToTab", "target": {"kind": "tab", "id": tab}, "origin": "script"})
+    quiet_wait(lambda: next((p for p in panes(workspace) if p.get("selected_tab") == tab), None), 10)
     start_panes, start_windows, start_workspaces = len(panes(workspace)), windows(), len(workspaces())
     others = lambda: [p for p in panes(workspace) if p.get("id") != home.get("id")]
     snap(f"{engine}-0-start")
