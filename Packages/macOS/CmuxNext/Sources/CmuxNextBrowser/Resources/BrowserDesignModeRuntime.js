@@ -59,6 +59,8 @@
   let editStateNeedsEmit = false;
   let overlayFrame = 0;
   let captureHidden = false;
+  // Measure (BrowserMeasureScript) is over the page: design mode's outlines, pins, dock and keys stand aside.
+  let measuring = false;
   let captureSelectionValid = true;
   let mutationEmissionFrame = 0;
   let lastMutationEmissionAt = 0;
@@ -127,7 +129,7 @@
     placeholder: "Add a comment", add: "Return to add", save: "Return to save",
     send: "Command-Return to send to agent", sending: "Sending…", sent: "Sent", answered: "Agent replied",
     failed: "Not answered", resolve: "Resolve", addButton: "Add", delete: "Delete", cancel: "Cancel",
-    saveButton: "Save", select: "Select", region: "Region", draw: "Draw", erase: "Erase", done: "Done",
+    saveButton: "Save", select: "Select", region: "Region", draw: "Draw", erase: "Erase", measure: "Measure", done: "Done",
     comment: "Comment", copy: "Copy", copyHTML: "Copy HTML", copySelector: "Copy Selector",
     selectParent: "Select Parent", copied: "Copied",
   };
@@ -1269,6 +1271,7 @@
       region: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><rect x="4.5" y="5.5" width="15" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.875" stroke-dasharray="3 2.6"></rect></svg>`,
       draw: icon(["M4.5 17.5C7 13.5 9 17 11 14S12.5 7 15 6S19 7.5 18.5 10"]),
       erase: icon(["M9 19.5H19.5", "M4.9 14.6L12.6 6.9C13.4 6.1 14.6 6.1 15.4 6.9L17.6 9.1C18.4 9.9 18.4 11.1 17.6 11.9L10.9 18.6H8.4L4.9 15.1C4.7 14.9 4.7 14.7 4.9 14.6Z"]),
+      measure: icon(["M4.5 15.5L15.5 4.5L19.5 8.5L8.5 19.5Z", "M7.5 12.5L9.5 14.5", "M10.5 9.5L12 11", "M13.5 6.5L15.5 8.5"]),
       done: icon(["M7 7L17 17", "M17 7L7 17"]),
     };
     const dock = document.createElement("div");
@@ -1315,6 +1318,9 @@
       dockButtons.set(mode, button);
       dock.append(button);
     }
+    // Measure is no mode of the dock's: it takes the page over until Escape (BrowserMeasureScript).
+    const dockMeasure = dockButton("measure", "M", requestMeasure);
+    dock.append(dockMeasure);
     const dockSeparator = document.createElement("span");
     dockSeparator.className = "sep";
     const dockCount = document.createElement("span");
@@ -1382,7 +1388,7 @@
       margin, border, padding, content, badge,
       pinLayer, pins: [], threadLayer, threadCards: [], bubble, bubbleNumber, bubbleWhat, field, bubbleHint,
       bubbleSubmit, bubbleDelete, bubbleCancel, bubbleSave,
-      dock, dockSlide, dockButtons, dockCount, dockClose, menu, menuHead, menuButtons, boxOutlines: [],
+      dock, dockSlide, dockButtons, dockMeasure, dockCount, dockClose, menu, menuHead, menuButtons, boxOutlines: [],
     };
     // The slide starts under Select without sliding there.
     dockSlide.style.transition = "none";
@@ -1547,7 +1553,7 @@
     overlay.bubble.style.display = "none";
     overlay.dock.style.display = "none";
     overlay.menu.style.display = "none";
-    overlay.shield.style.display = enabled && !captureHidden ? "block" : "none";
+    overlay.shield.style.display = enabled && !captureHidden && !measuring ? "block" : "none";
   };
 
   const place = (element, rect) => {
@@ -1862,7 +1868,7 @@
   const refreshOverlay = () => {
     if (overlayFrame) cancelAnimationFrame(overlayFrame);
     overlayFrame = 0;
-    if (!enabled || captureHidden) {
+    if (!enabled || captureHidden || measuring) {
       hideOverlay();
       return;
     }
@@ -2415,7 +2421,7 @@
   };
 
   const onPointerMove = (event) => {
-    if (!enabled || captureHidden || pendingAnnotation) return;
+    if (!enabled || captureHidden || measuring || pendingAnnotation) return;
     if (menuTarget) return;
     if (overChrome(event)) {
       if (hoveredElement) {
@@ -2552,7 +2558,7 @@
   };
 
   const onPointerLeave = () => {
-    if (!enabled || captureHidden || !hoveredElement) return;
+    if (!enabled || captureHidden || measuring || !hoveredElement) return;
     hoveredElement = null;
     scheduleOverlayRefresh();
   };
@@ -2740,7 +2746,7 @@
   // Right click in Select: react-grab's menu for the element there (Comment, Copy, Copy HTML, Copy
   // Selector, Select Parent). The page's own menu never opens while design mode is on.
   const onContextMenu = (event) => {
-    if (!enabled || captureHidden) return;
+    if (!enabled || captureHidden || measuring) return;
     if (overChrome(event)) {
       event.preventDefault();
       return;
@@ -2816,12 +2822,19 @@
       button.setAttribute("aria-label", labels[mode]);
       button.querySelector(".tip-text").textContent = labels[mode];
     }
+    overlay.dockMeasure.setAttribute("aria-label", strings.measure);
+    overlay.dockMeasure.querySelector(".tip-text").textContent = strings.measure;
     overlay.dockClose.setAttribute("aria-label", strings.done);
     overlay.dockClose.querySelector(".tip-text").textContent = strings.done;
     const count = addedReferences().length + addedRegions().length;
     overlay.dockCount.textContent = String(count);
     overlay.dockCount.toggleAttribute("data-zero", count === 0);
     overlay.shield.style.cursor = interactionMode === "select" ? "default" : interactionMode === "erase" ? "pointer" : "crosshair";
+  };
+
+  // The dock's ruler and M: cmux puts Measure over the page (BrowserMeasureScript), then `setMeasuring`.
+  const requestMeasure = () => {
+    try { handler?.postMessage({ type: "measure_requested" }); } catch (_) {}
   };
 
   const pointInBoxes = (element, x, y) => {
@@ -2957,7 +2970,7 @@
 
   let wheelWalk = 0;
   const onWheel = (event) => {
-    if (!enabled || captureHidden || !event.altKey || !hoveredElement || overChrome(event)) return;
+    if (!enabled || captureHidden || measuring || !event.altKey || !hoveredElement || overChrome(event)) return;
     event.preventDefault();
     event.stopPropagation();
     wheelWalk += event.deltaY;
@@ -2972,7 +2985,7 @@
   // selects the element. Real pointer sequences suppress the trailing click;
   // a standalone synthetic click still selects (fallback for tests/automation).
   const onPointerDown = (event) => {
-    if (!enabled || captureHidden || pendingAnnotation) return;
+    if (!enabled || captureHidden || measuring || pendingAnnotation) return;
     if (overChrome(event)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -3010,7 +3023,7 @@
   };
 
   const onPointerUp = (event) => {
-    if (!enabled || captureHidden || pendingAnnotation) return;
+    if (!enabled || captureHidden || measuring || pendingAnnotation) return;
     if (overChrome(event) && !pendingPointer) return;
     event.preventDefault();
     event.stopPropagation();
@@ -3084,7 +3097,7 @@
   };
 
   const onClickFallback = (event) => {
-    if (!enabled || captureHidden) return;
+    if (!enabled || captureHidden || measuring) return;
     if (overChrome(event)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -3097,7 +3110,7 @@
   };
 
   const blockPageGesture = (event) => {
-    if (!enabled || captureHidden) return;
+    if (!enabled || captureHidden || measuring) return;
     if (overChrome(event)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -3116,6 +3129,7 @@
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     const modes = { v: "select", r: "region", d: "draw", e: "erase" };
     if (!event.altKey && modes[key]) return setInteractionMode(modes[key]), true;
+    if (!event.altKey && key === "m") return requestMeasure(), true;
     if (key === "ArrowUp" || key === "ArrowDown") return walkHover(key === "ArrowUp");
     if (interactionMode !== "select" || !hoveredElement?.isConnected || event.altKey) return false;
     if (key === "Enter") return pickElement(hoveredElement), true;
@@ -3124,7 +3138,7 @@
   };
 
   const onKeyDown = (event) => {
-    if (!enabled || captureHidden) return;
+    if (!enabled || captureHidden || measuring) return;
     if (bubbleFocused()) return onBubbleKey(event);
     if (event.key !== "Escape") {
       if (!draft && onShortcutKey(event)) {
@@ -3266,10 +3280,10 @@
 
     // The bubble's, thread cards', dock's and menu's words in the app's language: `{placeholder, add,
     // save, send, sending, sent, answered, failed, resolve, addButton, delete, cancel, saveButton, select,
-    // region, draw, erase, done, comment, copy, copyHTML, copySelector, selectParent, copied}`.
+    // region, draw, erase, measure, done, comment, copy, copyHTML, copySelector, selectParent, copied}`.
     configure(words) {
       for (const key of ["placeholder", "add", "save", "send", "sending", "sent", "answered", "failed", "resolve",
-        "addButton", "delete", "cancel", "saveButton", "select", "region", "draw", "erase", "done", "comment", "copy",
+        "addButton", "delete", "cancel", "saveButton", "select", "region", "draw", "erase", "measure", "done", "comment", "copy",
         "copyHTML", "copySelector", "selectParent", "copied"]) {
         if (typeof words?.[key] === "string" && words[key]) strings[key] = bounded(words[key], 120);
       }
@@ -3367,6 +3381,22 @@
       return snapshot();
     },
 
+    // Measure over the page (true) or not: while it is, design mode's outlines, pins, dock and keys
+    // stand aside, and an open bubble keeps what it has.
+    setMeasuring(on) {
+      measuring = on === true;
+      if (measuring) {
+        resetPendingAnnotation(true);
+        closeMenu();
+        if (draft) finishDraft(!draft.isNew || overlay.field.value.trim().length > 0);
+        hoveredElement = null;
+        hideOverlay();
+      } else {
+        refreshOverlay();
+      }
+      return snapshot();
+    },
+
     // The dock's mode: `select`, `region`, `draw` or `erase` (anything else is `select`).
     setMode(value) {
       setInteractionMode(value);
@@ -3428,6 +3458,24 @@
       reference.comment = bounded(String(comment ?? "").trim(), maxCommentCharacters);
       reference.added = true;
       api.setThread(selector, value);
+      revision += 1;
+      emit();
+      return true;
+    },
+
+    // Measure's Copy for Agent (BrowserMeasureScript, the same world): `element` becomes an added pick whose
+    // comment is `text`, the box's numbers, so it reaches the chat as any pick does, with its crop and pin.
+    addMeasured(element, text) {
+      if (!(element instanceof Element) || element === overlayHost || overlayHost?.contains(element)) return false;
+      const baseline = baselineFor(element);
+      if (!baseline) return false;
+      let reference = selectedReferences.find((candidate) => candidate.element === element);
+      if (!reference) {
+        reference = { element, baseline, identity: identityFor(element), colorIndex: colorSequence++ };
+        selectedReferences.push(reference);
+      }
+      reference.comment = bounded(String(text ?? "").trim(), maxCommentCharacters);
+      reference.added = true;
       revision += 1;
       emit();
       return true;

@@ -21,4 +21,15 @@ extension WebKitTab {
         for pid in pids { kill(pid, SIGKILL) }
         return true
     }
+
+    /// After the process ended: the person's way out of the hung page runs in a new process, once WebKit's process-end
+    /// callback returned (a reload asked inside it started no navigation: the sad tab stayed); without one, the reload a
+    /// memory end owes runs when the page is on screen.
+    func runHungExitElseReload(owed: Bool) {
+        if let action = hungExit.take() {
+            Task { action() }
+        } else if owed, webView.window?.isVisible == true, !webView.isHiddenOrHasHiddenAncestor {
+            reloadOwedAfterExit()
+        }
+    }
 }

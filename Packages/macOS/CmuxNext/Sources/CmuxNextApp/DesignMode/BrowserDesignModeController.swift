@@ -28,6 +28,8 @@ final class BrowserDesignModeController {
     private let strings = BrowserDesignModeStrings()
     /// What each tab (by tab key) already sent, so a scroll or a repaint sends nothing.
     private var cards: [String: BrowserDesignModeCards] = [:]
+    /// Measure over design mode (CMUX-2253); its Copy for Agent is a pick, so it arrives here as one.
+    private let measure = BrowserMeasure()
     private lazy var picks = BrowserPickAnnotations(relay: services?.agentTabs.paneShared.viewerAnnotations)
     /// The comment threads sent from picks, keyed by card id; each change is drawn on its pick's page.
     private lazy var threads: BrowserCommentThreads = {
@@ -66,6 +68,7 @@ final class BrowserDesignModeController {
     /// A design mode message from `page` (`BrowserTabIntent.designMode`).
     func receive(_ message: Data, from page: any BrowserTab) {
         guard let services, let key = services.cache.key(of: page) else { return }
+        if measure.handle(message, from: page, overDesignMode: cards[key] != nil, failed: { [weak self] in self?.notice(self?.strings.couldNotStart ?? "", key) }) { return }
         if BrowserDesignModeCards.isExitRequest(message) {
             if let entry = services.cache.existingBrowser(key), entry.state.modes.designMode { toggle(entry, key: key) }
             return

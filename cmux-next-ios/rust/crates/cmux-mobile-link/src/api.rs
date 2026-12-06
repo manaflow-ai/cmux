@@ -89,6 +89,10 @@ pub struct NotifyEvent {
     /// A terminal notification that takes a typed reply (`notification-reply-v1`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replyable: Option<bool>,
+    /// How an ask shows on the phone (API 0.21.0): `quiet` while the person is at the Mac (no sound, no
+    /// banner), `ring` while away. Absent: ring, as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert: Option<String>,
 }
 
 /// One acpmux permission option (`optionId`, `name`, `kind`).

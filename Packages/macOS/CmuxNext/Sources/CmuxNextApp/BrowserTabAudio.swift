@@ -30,7 +30,8 @@ enum BrowserTabAudio {
     /// A browser tab chip's marks from its live page: its sound (``badge(_:)``), and an agent's lease on it
     /// (a breathing browser glyph while the agent drives, a dot while the person holds the tab).
     static func applyMarks(to item: inout CmuxNextTabs.TabItem, tab: String, state: BrowserTabState?, leases: BrowserAgentLeaseBoard?, store: DaemonStore?) {
-        item.audio = badge(state)
+        item.applyPage(audio: badge(state), unresponsive: state?.isUnresponsive == true, answering: state?.chatAnswer == .answering,
+                       answeredUnseen: state?.chatAnswer == .unseen)
         if let lease = leases?.lease(for: tab) { item.presence = AgentCursorPresenceColors.shared.tabPresence(of: lease, store: store) }
     }
 

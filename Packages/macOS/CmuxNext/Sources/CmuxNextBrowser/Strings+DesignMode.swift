@@ -82,6 +82,11 @@ public nonisolated struct BrowserDesignModeStrings: Sendable {
         String(localized: "browser.designMode.modeErase", defaultValue: "Erase", bundle: .localizedModule)
     }
 
+    /// The dock's button for Measure: rulers, guides and box numbers over the page (``BrowserMeasureScript``).
+    public var modeMeasure: String {
+        String(localized: "browser.designMode.modeMeasure", defaultValue: "Measure", bundle: .localizedModule)
+    }
+
     /// The dock's button that turns Annotate Page off.
     public var dockDone: String {
         String(localized: "browser.designMode.dockDone", defaultValue: "Done", bundle: .localizedModule)

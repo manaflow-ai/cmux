@@ -225,6 +225,10 @@
       "parent": "mobile.allowIPhoneConnections",
       "equals": true
     },
+    "mobile.phoneAlerts": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
     "phone.keepAwake": {
       "parent": "mobile.allowIPhoneConnections",
       "equals": true
@@ -1905,6 +1909,11 @@
               "key": "mobile.phoneFolderAccess",
               "title": "Let iPhones browse folders",
               "summary": "iPhones you allow can list and open the folders cmux can open here."
+            },
+            {
+              "key": "mobile.phoneAlerts",
+              "title": "Ring iPhone for agent questions",
+              "summary": "Questions reach your iPhone quietly while you use this Mac, and ring when you're away."
             }
           ]
         },

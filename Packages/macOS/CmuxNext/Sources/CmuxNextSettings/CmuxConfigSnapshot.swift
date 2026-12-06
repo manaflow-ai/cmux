@@ -522,13 +522,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         snapshot.diagnostics += Self.globalHotKeyDiagnostics(root) + Self.startAgentGlobalHotKeyDiagnostics(root)
             + Self.captureScreenshotGlobalHotKeyDiagnostics(root) + AgentPaneReplySetting.parse(root).1
         snapshot.diagnostics += [NewTabTemplate.parse(root).1, NewTabPosition.parse(root).1, NewTabPosition.parseButton(root).1].compactMap(\.self)
-        snapshot.take(NativeNewTabPageSetting.parse(root), \.nativeNewTabPage)
-        snapshot.take(TabOverflowSetting.parse(root), \.tabOverflow)
-        snapshot.take(TabShellIconThemeSetting.parse(root), \.tabShellIconTheme)
-        snapshot.take(VerticalTabsSetting.parse(root), \.verticalTabs)
-        snapshot.take(VerticalTabsSetting.parseExpandOnHover(root), \.verticalTabsExpandOnHover)
-        snapshot.take(LoneChatTabSetting.parse(root), \.hideLoneChatTab)
-        snapshot.take(AgentTabGroupsSetting.parse(root), \.agentTabGroups)
+        snapshot.parseTabs(root)
         let (prefixes, prefixDiagnostics) = PaletteScopePrefixes.parse(root)
         snapshot.paletteScopePrefixes = prefixes
         snapshot.diagnostics += prefixDiagnostics

@@ -33,7 +33,7 @@ public nonisolated struct BrowserDesignModeScript: Sendable {
                      "answered": words.threadAnswered, "failed": words.threadFailed, "resolve": words.threadResolve,
                      "addButton": words.commentAddButton, "delete": words.commentDelete, "cancel": words.commentCancel,
                      "saveButton": words.commentSaveButton, "select": words.modeSelect, "region": words.modeRegion,
-                     "draw": words.modeDraw, "erase": words.modeErase, "done": words.dockDone, "comment": words.menuComment,
+                     "draw": words.modeDraw, "erase": words.modeErase, "measure": words.modeMeasure, "done": words.dockDone, "comment": words.menuComment,
                      "copy": words.menuCopy, "copyHTML": words.menuCopyHTML, "copySelector": words.menuCopySelector,
                      "selectParent": words.menuSelectParent, "copied": words.copied]
         let configure = (try? JSONSerialization.data(withJSONObject: table, options: [.sortedKeys]))
@@ -77,8 +77,8 @@ public nonisolated struct BrowserDesignModeScript: Sendable {
     })();
     """
 
-    /// Turns design mode off and restores every edit; harmless when it is not on.
-    public static let disableScript = "globalThis.__cmuxDesignMode?.destroy(); true"
+    /// Turns design mode off, Measure with it, and restores every edit; harmless when it is not on.
+    public static let disableScript = BrowserMeasureScript.offScript + " globalThis.__cmuxDesignMode?.destroy(); true"
 
     /// Chromium's isolated world has no `webkit.messageHandlers`: route the runtime's
     /// `postMessage` to the DevTools binding as JSON.

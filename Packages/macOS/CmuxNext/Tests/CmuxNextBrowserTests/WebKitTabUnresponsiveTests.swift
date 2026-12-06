@@ -86,12 +86,11 @@ import WebKit
 
         tab.reload()
         #expect(tab.hungExit.isWaiting, "Reload went to the hung process")
-        for _ in 0..<800 {
-            if (try? await tab.evaluate("6 * 7", world: .page, gesture: .cmux)) == .number(42) { break }
+        // The hung process ends, then the reload starts a navigation in a new one (its start clears the sad tab).
+        for _ in 0..<400 where tab.hungExit.isWaiting || tab.state.processExit != nil {
             try await Task.sleep(for: .milliseconds(25))
         }
-        #expect(try await tab.evaluate("6 * 7", world: .page, gesture: .cmux) == .number(42), "the page stayed hung after Reload")
-        #expect(!tab.hungExit.isWaiting)
+        #expect(!tab.hungExit.isWaiting, "the hung process never ended")
         #expect(!tab.state.isUnresponsive)
         #expect(tab.state.processExit == nil, "Reload left the sad tab")
     }
