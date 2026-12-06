@@ -20135,7 +20135,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # The acpmux turn bench on a staging Cloud VM (#47017): times a PR head's turns, nothing gates on it.
             "agent-turn-cloud.yml"),
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
-            "classic-frozen-guard.yml", "labels-sync.yml",
+            "labels-sync.yml",
             "merge-freeze.yml", "pr-body-checks.yml", "cmux-next-pr-autofix-closed-cancel.yml", "cmux-next-pr-autofix.yml",
             "cmux-next-pr-closed-cancel.yml", "language-boundaries.yml",
             "required-checks-drift.yml",

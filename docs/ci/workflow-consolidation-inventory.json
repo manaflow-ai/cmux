@@ -157,7 +157,6 @@
       "owner": "frozen classic owner",
       "migration": "Retain unchanged: frozen-path contract.",
       "files": [
-        "classic-frozen-guard.yml"
       ],
       "status": "proposed; semantics and caller migration not yet proven"
     },
@@ -300,7 +299,6 @@
         "head-fail-fast.yml",
         "language-boundaries.yml",
         "merge-freeze.yml",
-        "merge-group-policy-checks.yml",
         "pr-body-checks.yml",
         "pr-checks.yml",
         "pr-pipeline.yml",
@@ -328,7 +326,6 @@
         "cmux-next-base-tier-kick.yml",
         "cmux-next-batch.yml",
         "cmux-next-compile-preflight.yml",
-        "cmux-next-daemon-macos-shadow.yml",
         "cmux-next-fast-tier-batch.yml",
         "cmux-next-fast-tier-seed.yml",
         "cmux-next-head-compile.yml",
@@ -409,7 +406,6 @@
         "cmux-vnc.yml",
         "device-hub.yml",
         "gateway-e2e.yml",
-        "internal-token-staging.yml",
         "iroh-v2.yml",
         "mux.yml",
         "presence.yml",
@@ -740,7 +736,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/classic-frozen-guard.yml",
       "area": "classic-frozen",
       "disposition": "retain",
       "telemetry_30d": "not established by this plan"
@@ -1076,7 +1071,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-next-daemon-macos-shadow.yml",
       "area": "next-build-batch",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1688,7 +1682,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/internal-token-staging.yml",
       "area": "service-validation",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1874,7 +1867,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/merge-group-policy-checks.yml",
       "area": "pr-routing-guards",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"

@@ -1761,13 +1761,6 @@ def test_cmux_next_daemon_tests_take_linux_and_the_mac_shadow_never_the_promote_
     assert "CI_OVERFLOW_LINUX" not in daemon_cells[0], daemon_cells
     assert "PROMOTE" not in daemon_cells[0], daemon_cells
     assert "cmux-next-daemon-macos-shadow" not in jobs
-    shadow_doc = yaml.load(workflow("cmux-next-daemon-macos-shadow.yml"), Loader=yaml.BaseLoader)
-    shadow_cells = workflow_jobs.runs_on_cells(shadow_doc["jobs"]["cmux-next-daemon-macos-shadow"])
-    assert shadow_cells, "cmux-next-daemon-macos-shadow: runs-on reads a matrix value nothing resolves, or is missing"
-    shadow = "\n".join(shadow_cells)
-    assert "MACOS_RUNNER_PR" not in shadow and "inputs.macos_runner" not in shadow
-    assert "vars.MACOS_RUNNER_26" not in shadow, shadow
-    assert "fromJSON(vars.RUNNER_POOLS).macos_15" in shadow, shadow
 
 
 def test_tree_publish_and_nightly_promotion_do_not_wait_for_daemon_tests() -> None:

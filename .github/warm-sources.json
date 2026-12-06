@@ -176,7 +176,6 @@
     "cmux-next-batch.yml:regen-linux": {"class": "linux-js", "warm": [], "exempt": "cold: bun or npm install and TypeScript checks or tests with no dependency cache; no warm source wired yet"},
     "cmux-next-car-guards.yml:mac": {"class": "mac-build", "warm": ["deriveddata-reuse", "actions-cache"]},
     "cmux-next-chromium-staleness.yml:staleness": {"class": "linux-js", "warm": [], "exempt": "a Python check of the pinned Chromium against Chrome stable that opens or closes an issue; compiles nothing"},
-    "cmux-next-daemon-macos-shadow.yml:cmux-next-daemon-macos-shadow": {"class": "mac-build", "warm": ["actions-cache"]},
     "cmux-next-dev-daily.yml:sign": {"class": "mac-sign", "warm": [], "exempt": "signing and notarization only: consumes the app or DMG an earlier job built, compiles nothing"},
     "cmux-next-dev-daily.yml:sign-blacksmith": {"class": "mac-sign", "warm": [], "exempt": "signing and notarization only: consumes the app or DMG an earlier job built, compiles nothing"},
     "cmux-next-dev-daily.yml:verify": {"class": "mac-sign", "warm": [], "exempt": "verification only: checks a signed app or DMG an earlier job built, compiles nothing"},
