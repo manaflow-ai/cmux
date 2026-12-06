@@ -222,6 +222,8 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            // Before the demo: WorkspacesLaunchStatesUITests reads every frame of its first load.
+            LaunchBandMeter.startIfRequested()
             MainStallWatchdog.startPingLogIfRequested()
             NewTabLiveProbe.attach(shell)
             PhoneNavRig.attach(shell)
