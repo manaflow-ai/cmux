@@ -76,13 +76,15 @@ not list.
 
 Aziz, with Lawrence and Leo, 2026-12-05: a paired iPhone must not be restricted beyond the
 Mac's initial pairing approval. Pairing (the `auth` service below: the person allows the
-phone on the Mac, or the Mac's own dev auto-approve for its own tag) is the phone's only gate.
+phone on the Mac, or the Mac's own dev auto-approve for its own tag) is the phone's only gate;
+the person's per-phone Full access switch (Settings > Devices, on by default) is their own choice
+to narrow it (T45, 2026-12-06).
 This supersedes every "a phone may not" rule further down that the Mac app's own pane may do;
 where a section below says otherwise, this section wins.
 
-- **acpmux:** a phone's own credential (`Role::Phone`) is served as the Mac app's own pane
-  (`Origin::LocalApp` with `ConnAuth::Device`, `server/pairing.rs` `origin_of`), not as a Web
-  client. So no Web folder roots (any folder of the Mac, home included), no forced asking modes
+- **acpmux:** a phone's own credential (`Role::Phone`) with Full access on is served as the Mac
+  app's own pane (`Origin::LocalApp` with `ConnAuth::Device`, `server/pairing.rs` `origin_of`), not
+  as a Web client; with it off, as a Web client under its own id. So no Web folder roots (any folder of the Mac, home included), no forced asking modes
   or asking policy (auto and bypass modes, as on the Mac), lasting grants ("Always allow",
   "switch to auto mode"), `acp.trust.set`, opencode and the codex-acp adapter, and every chat
   setting the Mac's pane can set. The phone's prompt through the local relay
@@ -94,7 +96,8 @@ where a section below says otherwise, this section wins.
   stays unix-socket only, for the phone as for the app. The person's per-chat phone visibility
   (Settings > Mobile, `SessionExposure`) is their own choice and stays.
 - **Taking it back:** removing the phone on the Mac (Settings > Mobile > Remove) revokes its
-  credential, as before.
+  credential, as before. Turning its Full access off ends its open connections, and it connects
+  again under acpmux's Web rules.
 
 ## Who the peer is
 
@@ -208,8 +211,12 @@ every resource operation, on any of the person's machines and sessions.
     token, withdraw, the inbox digest, author and provenance fields) it
     refuses the phone too, and an organization's
     `sessions.allowFullAccess = false` (`full_access_bound.rs`) binds both.
-    acpmux reads the phone's pairing record and setting again on every
-    request (`server/remote_guard/owner_phone_app.rs`).
+    acpmux serves the phone by its setting when it connects
+    (`server/pairing.rs` `origin_of`). Turning the setting off or removing
+    the phone ends its open connections at once (`Pairing::ended`), and a
+    request in the moment before the close is refused; the phone connects
+    again under the new setting. A turn it started before runs to its end,
+    as a turn the Mac app started does.
   - **Kept for it, as identity.** An allow still carries the phone's signed
     decision. A permission group's allow counts as an enrolled Mac's signed
     one-time allow of every member (`mac_approvers.rs`); "allow for this
