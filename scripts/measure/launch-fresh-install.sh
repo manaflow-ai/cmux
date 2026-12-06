@@ -21,9 +21,23 @@
 #   s   as n, the executable started directly (posix_spawn, suspended) and stopped at main: spawn_ms is the kernel's
 #       exec of the image (its signature and policy check), resume_to_main is dyld, the frameworks it links and
 #       initializers. Splits a new copy's wait between exec and dyld with no root and no prompt.
+#       On a stub that loads the framework after its main (stub_main mark), the probe splits that again at stub_main,
+#       with syspolicyd's CPU in each span.
 #   x   as n, but the first thing run on the new copy is the exec of a small separately signed bundle inside it (the
 #       smallest Chromium helper app's executable, spawned suspended and killed): spawn_ms says whether a nested
 #       bundle's first exec pays only its own check or the whole app's, which is what a small stub bundle would pay
+# What the system's check costs per property of the copy, each as s (exec to main, no prompt, no LaunchServices):
+#   u   as s, the copy quarantined as a browser download marks it (every file, as a quarantined DMG's copy has it)
+#   t   as s, the stapled notarization ticket removed (Contents/CodeResources: outside the code signature's seal, so
+#       the signature still verifies and the check must find the ticket another way)
+#   v   as s, quarantined and the ticket removed (a download whose ticket is not stapled)
+#       With no stapled ticket the system may ask Apple's ticket service online: every launch records network (online
+#       when that service answered within 3 s just before it, else offline). This harness cannot block the network
+#       (that needs root beyond the fleet's sudo), so an offline arm needs a host with no route out.
+#   r   as s, then the same copy exec'd again: the row is the second launch (first_main_start is the first's), which
+#       says whether the check is paid once per copy
+# Each launch also records the copy's size (app_kb), file count (app_files), Mach-O count (app_macho) and whether a
+# stapled ticket was there (ticket), so a run on two builds can put a cost on bundle bytes and files.
 # Every launch gets a new DMG file (q, m) or a new copy (n) and a new quarantine event, so no row reuses a check.
 # Per launch, ms from the open request: the system's "downloaded from the Internet" prompt on screen and gone (its Open
 # pressed by the console's CuaDriver at once, so a person's reading time is not in the row), the process start, `main`
@@ -63,10 +77,10 @@ main() {
     esac
   done
   [[ "$reps" =~ ^([1-9]|1[0-2])$ ]] || { echo "reps= must be 1 to 12" >&2; exit 2; }
-  [[ "$rows" =~ ^[nqmpksx](,[nqmpksx])*$ ]] || { echo "rows= takes n,q,m,p,k,s,x" >&2; exit 2; }
+  [[ "$rows" =~ ^[nqmpksxtuvr](,[nqmpksxtuvr])*$ ]] || { echo "rows= takes n,q,m,p,k,s,x,t,u,v,r" >&2; exit 2; }
   [[ "$load" =~ ^([0-9]|[12][0-9]|3[0-2])$ ]] || { echo "load= must be 0 to 32" >&2; exit 2; }
   echo "LF host $(hostname -s) chip=\"$(sysctl -n machdep.cpu.brand_string)\" macOS $(sw_vers -productVersion) session $(launchctl managername)"
-  sudo -n true 2>/dev/null && echo "LF root yes" || echo "LF root no (trace=1 needs it for fs_usage)"
+  can_trace && echo "LF root yes" || echo "LF root no (trace=1 needs sudo for /usr/bin/fs_usage)"
   xcrun swiftc -O -o "$out/launch-premain" scripts/measure/launch-premain.swift >"$out/swiftc.log" 2>&1 \
     || { echo "LF probe build failed"; cat "$out/swiftc.log"; exit 3; }
   if [[ "$dmg" == nightly ]]; then
@@ -141,10 +155,13 @@ for name in dict.fromkeys(r["row"] for r in rows):
              "prompted": sum(1 for r in runs if isinstance(r.get("prompt"), (int, float))),
              # Launches that started with an unanswered prompt of an earlier launch on screen, and that left one.
              "prompts_before": sum(1 for r in runs if r.get("prompts_before")),
-             "prompt_left": sum(1 for r in runs if r.get("prompt_left"))}
+             "prompt_left": sum(1 for r in runs if r.get("prompt_left")),
+             "online": sum(1 for r in runs if r.get("network") == "online")}
     for key in ("prompt", "prompt_gone", "start", "main", "window", "usable", "main_start",
                 "syspolicyd_ms", "xprotect_ms", "amfid_ms", "trustd_ms", "mount_ms", "prepare_checker_ms", "prewarm_ms",
-                "spawn_ms", "resume_to_main", "request_to_start"):
+                "spawn_ms", "resume_to_main", "request_to_start", "stub_main", "resume_to_stub_main", "stub_main_to_main",
+                "syspolicyd_to_stub_main", "syspolicyd_stub_to_main", "syspolicyd_to_main", "first_main_start",
+                "app_kb", "app_files", "app_macho"):
         table[key] = med([r.get(key) for r in runs])
     # The prompt's dwell (on screen to dismissed) is a person's click, not ours to cut: window, usable and main are
     # reported as measured above and again with the dwell subtracted (*_less_dwell; equal to the measured value when
@@ -236,6 +253,9 @@ quarantine() {
   xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)" "$1"
 }
 
+# A fleet host's sudoers is scoped to named commands: ask for fs_usage itself (sudo -n true is not on every list).
+can_trace() { sudo -n -l /usr/bin/fs_usage >/dev/null 2>&1; }
+
 qattr() { xattr -p com.apple.quarantine "$1" 2>/dev/null || echo none; }
 
 # cpu_delta BEFORE AFTER: the checkers' summed CPU ms between two checker_cpu readings.
@@ -268,7 +288,7 @@ first() {
   hdiutil attach "$dmgfile" -nobrowse -readonly -noautofsck -mountpoint "$mount" >/dev/null || { echo "LF attach failed $tag"; return 1; }
   local found; found="$(find "$mount" -maxdepth 1 -name '*.app' | head -1)"
   case "$name" in
-    n|p|k|s|x) dir="$OUT/copy-$tag"; mkdir -p "$dir"; ditto "$found" "$dir/$(basename "$found")" && copied_by=ditto
+    n|p|k|s|x|t|u|v|r) dir="$OUT/copy-$tag"; mkdir -p "$dir"; ditto "$found" "$dir/$(basename "$found")" && copied_by=ditto
        app="$dir/$(basename "$found")" ;;
     q) dir="$APPS/cmux-fresh-install-$RUN_ID-$tag"
        console /bin/mkdir -p "$dir"
@@ -292,14 +312,27 @@ first() {
     pkg_postinstall "$app" "$tag" >"$OUT/postinstall-$tag.log" 2>&1
     prewarm_ms=$(($(now_ms) - t_warm))
   fi
+  # The copy's properties the check may cost by, then the row's change to them (t, v: no stapled ticket; u, v:
+  # quarantined like a download's copy, every file).
+  local ticket=absent app_kb app_files app_macho
+  [[ -f "$app/Contents/CodeResources" ]] && ticket=present
+  if [[ "$name" == t || "$name" == v ]] && [[ "$ticket" == present ]]; then
+    rm -f "$app/Contents/CodeResources" && ticket=removed
+  fi
+  [[ "$name" == u || "$name" == v ]] && xattr -r -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)" "$app"
+  local network=offline
+  curl -s -o /dev/null -m 3 https://api.apple-cloudkit.com/ && network=online
+  app_kb="$(du -sk "$app" | cut -f1)"
+  app_files="$(find "$app" -type f | wc -l | tr -d ' ')"
+  app_macho="$(find "$app" -type f -perm -u+x -print0 | xargs -0 file -b 2>/dev/null | grep -c 'Mach-O')"
   # What the checkers spent while the DMG was mounted and the copy made (and pre-warmed, row p): before the open.
   local prepare_checker_ms; prepare_checker_ms="$(cpu_delta "$cpu_prepare" "$(checker_cpu)")"
   before="$(qattr "$app")"
   local fw="$app/Contents/Frameworks/CmuxNextApp.framework/CmuxNextApp" fwq
   fwq="$(qattr "$fw")"
-  local cpu_before trace_pid="" t0
+  local cpu_before trace_pid="" t0 first_main=null
   cpu_before="$(checker_cpu)"
-  if [[ "$rep" == T ]] && sudo -n true 2>/dev/null; then
+  if [[ "$rep" == T ]] && can_trace; then
     # fs_usage itself under sudo (a fleet host's sudoers allows /usr/bin/fs_usage, not a shell); the redirect stays in
     # this unprivileged shell. -t 70 ends it after the launch's 60 s bound; the plain kill below ends it sooner (sudo
     # runs with this user's real uid, so it takes the signal and passes it to fs_usage).
@@ -319,12 +352,26 @@ first() {
   t0="$(date '+%Y-%m-%d %H:%M:%S')"
   if [[ "$name" == x ]]; then
     local helper
-    helper="$(find "$app/Contents/Frameworks" -maxdepth 1 -name '* Helper*.app' | while read -r h; do
-      e="$h/Contents/MacOS/$(basename "$h" .app)"; [[ -x "$e" ]] && echo "$(stat -f %z "$e") $e"; done | sort -n | head -1 | cut -d' ' -f2-)"
+    # Anywhere under Frameworks (the stub layout nests them in a framework), each by its own CFBundleExecutable.
+    helper="$(find "$app/Contents/Frameworks" -maxdepth 6 -type d -name '* Helper*.app' -prune | while read -r h; do
+      plist="$h/Contents/Info.plist" bin=""
+      [[ -f "$plist" ]] && bin="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null || true)"
+      e="$h/Contents/MacOS/${bin:-$(basename "$h" .app)}"
+      [[ -f "$e" && -x "$e" ]] && echo "$(stat -f %z "$e") $e"; done | sort -n | head -1 | cut -d' ' -f2-)"
+    [[ -n "$helper" ]] || echo "LF x: no nested Helper app under $app/Contents/Frameworks" >&2
     line="$(console "$OUT/launch-premain" spawn "$helper" "$tag" 2>>"$OUT/probe.log" | grep '^LP-RUN ')" || rc=1
-  elif [[ "$name" == s ]]; then
+  elif [[ "$name" =~ ^[stuvr]$ ]]; then
     # The hold file exists before the spawn: the probe resumes the suspended child as soon as it has its pid.
     touch "$OUT/hold-$tag" && chmod 0666 "$OUT/hold-$tag"
+    if [[ "$name" == r ]]; then
+      # The copy's first launch, not the row's: only its main_start is kept.
+      local first_line
+      first_line="$(console "$OUT/launch-premain" exec "$app" "$OUT/home-$tag" "$tag-1" "$OUT/hold-$tag" 2>>"$OUT/probe.log" | grep '^LP-RUN ')"
+      first_main="$(printf '%s' "${first_line#LP-RUN }" | python3 -I -c 'import json,sys
+try: print(json.dumps(json.load(sys.stdin).get("main_start")))
+except ValueError: print("null")')"
+      sleep 1
+    fi
     line="$(console "$OUT/launch-premain" exec "$app" "$OUT/home-$tag" "$tag" "$OUT/hold-$tag" 2>>"$OUT/probe.log" | grep '^LP-RUN ')" || rc=1
     rm -f "$OUT/hold-$tag"
   else
@@ -346,9 +393,10 @@ for k in b: r[k + "_ms"] = int(a[k]) - int(b[k])
 r.update(row=sys.argv[1], rep=sys.argv[2] if sys.argv[2] == "T" else int(sys.argv[2]), copied_by=sys.argv[3],
          quarantine_before=sys.argv[6], quarantine_after=sys.argv[7], framework_quarantine=sys.argv[8], load=float(sys.argv[9]),
          mounted_by=sys.argv[10], mount_ms=json.loads(sys.argv[11]), prewarm_ms=json.loads(sys.argv[12]),
-         prepare_checker_ms=int(sys.argv[13]))
+         prepare_checker_ms=int(sys.argv[13]), ticket=sys.argv[14], app_kb=int(sys.argv[15]), app_files=int(sys.argv[16]),
+         app_macho=int(sys.argv[17]), first_main_start=json.loads(sys.argv[18]), network=sys.argv[19])
 print(json.dumps(r, sort_keys=True))' "$name" "$rep" "$copied_by" "$cpu_before" "$cpu_after" "$before" "$after" "$fwq" "$(load1)" \
-    "$mounted_by" "$mount_ms" "$prewarm_ms" "$prepare_checker_ms")"
+    "$mounted_by" "$mount_ms" "$prewarm_ms" "$prepare_checker_ms" "$ticket" "$app_kb" "$app_files" "$app_macho" "$first_main" "$network")"
   echo "LF-RUN $json"
   # Every process this copy left (the app, its helpers, the daemons a quit keeps), from the copy or where it ran
   # translocated.
@@ -376,7 +424,7 @@ print(json.dumps(r, sort_keys=True))' "$name" "$rep" "$copied_by" "$cpu_before" 
   fi
   # Only what this launch made: the copy (or the mount) and its DMG file.
   case "$name" in
-    n|p|k|s|x) rm -rf "$OUT/copy-$tag" "$OUT/pkgscripts-$tag" ;;
+    n|p|k|s|x|t|u|v|r) rm -rf "$OUT/copy-$tag" "$OUT/pkgscripts-$tag" ;;
     q) console /bin/rm -rf "$dir" ;;
     m) hdiutil detach "$mount" >/dev/null 2>&1 || hdiutil detach -force "$mount" >/dev/null 2>&1 ;;
   esac
