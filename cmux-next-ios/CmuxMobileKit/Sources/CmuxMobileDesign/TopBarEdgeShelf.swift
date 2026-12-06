@@ -26,38 +26,42 @@ import UIKit
 ///   ScrollEdgeElementContainerInteraction, assign the contentScrollView and the edge, then add it to the
 ///   buttonsContainerView" (WWDC25, Build a UIKit app with the new design).
 ///
-/// iOS 26 keeps the container empty and the page's own style: its pages draw their own fade under the
-/// bar there (the fleet's simulators run iOS 27.2, so this shape on iOS 26 is unverified).
+/// The same element on iOS 26 (Aziz, 2026-12-05: every hand-drawn edge replaced by the native one): the
+/// pages' iOS 26 gradient fallbacks are gone, so the container carries the element there too (the fleet's
+/// simulators and the team's phones run iOS 27, so the iOS 26 shape is unverified).
+///
+/// `edge: .bottom` is the same strip for a stack the page floats over its bottom (a chat's composer or
+/// approval panel, drawn in another layer): UIKit made no bottom edge effect for a container with no
+/// elements in it (iOS 27.2), and one on the stack's own SwiftUI host took the host's full height.
 public final class TopBarEdgeShelf: UIView {
     private let edge = UIScrollEdgeElementContainerInteraction()
 
-    public init(scrollView: UIScrollView? = nil) {
+    public init(scrollView: UIScrollView? = nil, edge rectEdge: UIRectEdge = .top) {
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
-        edge.edge = .top
+        edge.edge = rectEdge
         addInteraction(edge)
-        if #available(iOS 27, *) {
-            let element = UILabel(frame: bounds)
-            // A space: the label draws nothing.
-            element.text = " "
-            element.isAccessibilityElement = false
-            element.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            addSubview(element)
-        }
+        let element = UILabel(frame: bounds)
+        // A space: the label draws nothing.
+        element.text = " "
+        element.isAccessibilityElement = false
+        element.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(element)
         self.scrollView = scrollView
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// The scroll view whose top edge this strip shapes. On iOS 27 its top edge takes the automatic
-    /// style when it is set (after the page's own setup, which asks for `.soft` for iOS 26).
+    /// The scroll view whose edge this strip shapes. On iOS 27 a top edge takes the automatic style
+    /// when it is set (after the page's own setup, which asks for `.soft` for iOS 26); a bottom edge
+    /// keeps the page's style.
     public var scrollView: UIScrollView? {
         get { edge.scrollView }
         set {
             edge.scrollView = newValue
-            if #available(iOS 27, *) { newValue?.topEdgeEffect.style = .automatic }
+            if #available(iOS 27, *), edge.edge == .top { newValue?.topEdgeEffect.style = .automatic }
         }
     }
 }

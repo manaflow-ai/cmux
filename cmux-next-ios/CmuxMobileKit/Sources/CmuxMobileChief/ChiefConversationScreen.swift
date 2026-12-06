@@ -123,7 +123,6 @@ extension ConversationPresentationOptions {
             // The header's trailing button is Chief's page menu (Invite to cmux, the zoom).
             trailingSymbol: ChiefPageMenu.symbol,
             header: ConversationHeaderPresentation(
-                scrollEdge: .system,
                 actionAccessibilityLabel: ChiefPageMenu.title,
                 avatarAccessibilityLabel: String(localized: "Chief"),
                 avatarAccessibilityHint: String(localized: "Opens Chief's settings")

@@ -40,19 +40,21 @@ public struct LiveCallScreen: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            header
-                .padding(.top, 8)
+        Group {
             if session.hasEnded, let failure {
-                failureView(failure)
+                VStack(spacing: 0) {
+                    topChrome
+                    failureView(failure)
+                    bottomChrome
+                }
             } else {
+                // The header and the controls are the captions' bars, so the captions scrolling under
+                // them take the system's soft scroll edge (no mask drawn by hand, Aziz 2026-12-05).
                 captions
+                    .safeAreaBar(edge: .top, spacing: 0) { topChrome }
+                    .safeAreaBar(edge: .bottom, spacing: 0) { bottomChrome }
+                    .scrollEdgeEffectStyle(.soft, for: .vertical)
             }
-            if typing, session.isLive { composer }
-            controls
-                .padding(.top, 12)
-                .padding(.bottom, 8)
         }
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -67,6 +69,23 @@ public struct LiveCallScreen: View {
     }
 
     // MARK: Top
+
+    private var topChrome: some View {
+        VStack(spacing: 0) {
+            topBar
+            header
+                .padding(.top, 8)
+        }
+    }
+
+    private var bottomChrome: some View {
+        VStack(spacing: 0) {
+            if typing, session.isLive { composer }
+            controls
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+        }
+    }
 
     private var topBar: some View {
         HStack {
@@ -169,9 +188,6 @@ public struct LiveCallScreen: View {
             // The newest caption stays in view when the keyboard opens or closes.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08),
-                                         .init(color: .black, location: 0.94), .init(color: .clear, location: 1)],
-                                 startPoint: .top, endPoint: .bottom))
             // A caption growing word by word stays on the bottom through the size-change
             // anchor above; an animated scroll per word fought it (and each one ran a scroll
             // animation for every token). A new line still scrolls into view once.
