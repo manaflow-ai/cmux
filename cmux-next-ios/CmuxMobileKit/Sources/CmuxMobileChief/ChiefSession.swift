@@ -699,7 +699,8 @@ public final class ChiefSession {
     }
 
     private func refresh() {
-        let newest = store.messages.last { $0.seq != nil && !$0.isScheduled }
+        // The newest message in memory, wherever the store's window is (`newestLoaded`).
+        let newest = store.newestLoaded.last { $0.seq != nil && !$0.isScheduled }
         if newest != lastMessage {
             // A new reply from Chief replaces the streaming bubble of the live talk step.
             if let newest, newest.id != lastMessage?.id, newest.senderID == identity.chiefID,
@@ -868,7 +869,7 @@ public final class ChiefSession {
         guard store.connection == .connected, store.hasLoadedNewest, let id = conversationID else { return }
         // Messages are in seq order: the newest numbered one is near the end
         // (this runs on every store change, each keystroke and stream chunk).
-        let newest = store.messages.last { $0.seq != nil }?.seq ?? 0
+        let newest = store.newestLoaded.last { $0.seq != nil }?.seq ?? 0
         guard let seen = alertedSeq else {
             // The store says connected before its first page lands: what
             // that page brings is history, not news.
@@ -877,7 +878,7 @@ public final class ChiefSession {
         }
         guard newest > seen else { return }
         alertedSeq = newest
-        for message in store.messages where (message.seq ?? 0) > seen && message.senderID == identity.chiefID {
+        for message in store.newestLoaded where (message.seq ?? 0) > seen && message.senderID == identity.chiefID {
             onAlert?(message)
             ChiefAlerts.shared.notify(message, title: store.info?.title ?? identity.title, conversationID: id, macID: macID,
                                      preferences: preferences, visible: isVisible)

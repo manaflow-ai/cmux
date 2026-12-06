@@ -914,20 +914,43 @@ public final class ConversationViewController: UIViewController {
             liveGate.endPageHold()
             applyTranscriptChange(change)
             if case .live = change { trimAfterArrival() }
+            spendLiveFrame(after: change)
         }
+    }
+
+    /// Another person's change just applied: what arrives before the next display frame waits
+    /// for it and lands as one update (see `ConversationLiveChangeGate`), so a burst costs one
+    /// update a frame however many messages it carries.
+    private func spendLiveFrame(after change: ConversationStoreChange) {
+        switch change {
+        case .live(_, sentByMe: false), .typing: break
+        default: return
+        }
+        liveGate.spendFrame()
+        liveFrames.start { [weak self] in self?.liveFrameBegan() ?? false }
+    }
+
+    /// A display frame began after another person's change: applies what arrived since, and
+    /// returns whether the frame after is wanted (something applied in this one).
+    private func liveFrameBegan() -> Bool {
+        guard let held = liveGate.beginFrame() else { return false }
+        rebuild(change: held)
+        if case .live = held { trimAfterArrival() }
+        liveGate.spendFrame()
+        return true
     }
 
     /// Applies a transcript change, after what the live gate held.
     private func applyTranscriptChange(_ change: ConversationStoreChange) {
         if let held = liveGate.release() {
-            if change == .prepended {
+            if change == .prepended || change == .appended {
                 // An older page landed while other people's changes
                 // waited (under the finger, or behind a page being
                 // measured). The store holds both, so neither the live
                 // rows nor the page's splice match the rows on screen:
                 // one full build lands them together as a page, measured
                 // ahead, with no motion (what waited shows in place).
-                rebuild(change: .prepended, measured: nil, splice: nil, generation: nil, builtFrom: nil, fullBuild: true)
+                rebuild(change: change, measured: nil, splice: nil, generation: nil, builtFrom: nil, fullBuild: true)
                 return
             }
             rebuild(change: held)
@@ -1034,9 +1057,15 @@ public final class ConversationViewController: UIViewController {
             generation = rowMemo.generation
         }
         if measured == nil { probeSection(.build, since: probeBuild) }
-        if measured == nil, change == .prepended, measureAhead(newRows, splice: splice, generation: generation, builtFrom: builtFrom) { return }
+        if measured == nil, change == .prepended || change == .appended,
+           measureAhead(newRows, change: change, splice: splice, generation: generation, builtFrom: builtFrom) { return }
         apply(newRows, change: change, splice: splice, tail: tail, generation: generation)
         rowsBase = builtFrom
+        if change == .appended {
+            // The window's end moved: the reader follows the bottom only at the newest message.
+            isPinnedToBottom = store.isAtNewest && isNearBottom(tolerance: 44)
+        }
+        if change == .prepended || change == .appended { boundWindowSoon() }
         updateCatchUp()
         if let info = store.info, header.window != nil, !hasConfiguredHeader {
             hasConfiguredHeader = true
@@ -1048,6 +1077,7 @@ public final class ConversationViewController: UIViewController {
             header.configure(info: info, meID: store.meID, unreadCount: headerUnreadCount)
         }
         maybeLoadOlder()
+        maybeLoadNewer()
         focusComposerIfEmpty()
         if let released = releasedInsideUpdate {
             releasedInsideUpdate = nil
@@ -1058,7 +1088,7 @@ public final class ConversationViewController: UIViewController {
     /// A landed page's rows are measured off the main thread before they
     /// are applied, so the frame that shows them only places them. Returns
     /// whether the rows wait for that (the measured rows rebuild again).
-    private func measureAhead(_ newRows: [ConversationRow], splice: ConversationPrependRows?, generation: Int?, builtFrom: RowsBase) -> Bool {
+    private func measureAhead(_ newRows: [ConversationRow], change: ConversationStoreChange, splice: ConversationPrependRows?, generation: Int?, builtFrom: RowsBase) -> Bool {
         let width = collectionView.bounds.width
         let margin = layoutMargin
         guard hasPositionedInitially, width > 0 else { return false }
@@ -1109,7 +1139,7 @@ public final class ConversationViewController: UIViewController {
                 return
             }
             let held = self.liveGate.finishMeasuring()
-            self.rebuild(change: .prepended, measured: current ? newRows : nil, splice: current ? splice : nil, generation: current ? generation : nil, builtFrom: current ? builtFrom : nil)
+            self.rebuild(change: change, measured: current ? newRows : nil, splice: current ? splice : nil, generation: current ? generation : nil, builtFrom: current ? builtFrom : nil)
             // What arrived meanwhile follows the page, with its own motion
             // (or waits again, when the store had another page to measure).
             if let held, !self.liveGate.hold(held) { self.rebuild(change: held) }
@@ -1142,7 +1172,9 @@ public final class ConversationViewController: UIViewController {
     static let measureAheadMinimum = 8
     private var measureGeneration = 0
     private var liveGate = ConversationLiveChangeGate()
+    private let liveFrames = ConversationLiveFramePacer()
     private var isHeldPageLandingScheduled = false
+    private var isWindowBoundScheduled = false
     private var rebuildSerial = 0
 
     private var hasConfiguredHeader = false
@@ -1445,7 +1477,9 @@ public final class ConversationViewController: UIViewController {
                 landFlight(rowID: model.rowID, insideUpdate: true)
             }
         }
-        let wasAtBottom = isPinnedToBottom || isNearBottom()
+        // Only at the conversation's newest message is the bottom followed: a window away from
+        // it (a reader far up in history) ends at an older one.
+        let wasAtBottom = store.isAtNewest && (isPinnedToBottom || isNearBottom())
         let anchor = captureAnchor()
         #if DEBUG
         let benchBefore = benchUpdateObserver == nil ? nil : benchBubbleTops()
@@ -1996,6 +2030,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
 
     public func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         if velocity.y < 0 { maybeLoadOlder(targetOffsetY: targetContentOffset.pointee.y) }
+        if velocity.y > 0 { maybeLoadNewer(targetOffsetY: targetContentOffset.pointee.y) }
         if velocity.y != 0 { decelerationFill.flingBegan() }
         #if DEBUG
         transcriptDynamics?.dragEnded(targetOffsetY: targetContentOffset.pointee.y)
@@ -2017,7 +2052,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
 
     public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate {
-            isPinnedToBottom = isNearBottom(tolerance: 44)
+            isPinnedToBottom = store.isAtNewest && isNearBottom(tolerance: 44)
             trimHistoryIfResting()
         }
         // What arrived while the finger dragged applies at the lift.
@@ -2027,7 +2062,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     }
 
     public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        isPinnedToBottom = isNearBottom(tolerance: 44)
+        isPinnedToBottom = store.isAtNewest && isNearBottom(tolerance: 44)
         trimHistoryIfResting()
         landHeldPageIfFree()
     }
@@ -2038,7 +2073,68 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     /// change lands, since a trim resets the rows.
     func trimAfterArrival() {
         guard store.messages.count > ConversationStore.windowTrimThreshold else { return }
-        Task { @MainActor [weak self] in self?.trimHistoryIfResting() }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            // A reader in history keeps their rows: the far side of the window goes instead.
+            if self.isPinnedToBottom { self.trimHistoryIfResting() } else { self.boundWindow() }
+        }
+    }
+
+    /// Bounds the window after a page landed (``boundWindow()``), on the next turn: the
+    /// trim resets the rows, so it follows the landing.
+    func boundWindowSoon() {
+        guard store.messages.count > ConversationStore.windowTrimThreshold, !isWindowBoundScheduled else { return }
+        isWindowBoundScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isWindowBoundScheduled = false
+            self.boundWindow()
+        }
+    }
+
+    /// The window is bounded wherever the reader is (`ConversationStore.boundWindow`): for a
+    /// reader in history the side far from them leaves memory, and comes back as pages (the
+    /// newest side from the device's history) when they scroll to it. Their rows do not move:
+    /// the rows that go are hundreds of messages off screen, and the anchor holds.
+    func boundWindow() {
+        guard store.messages.count > ConversationStore.windowTrimThreshold,
+              activeFlights.isEmpty, pendingFlight == nil, replyTarget == nil, editingMessageID == nil,
+              !isSelecting, replyOverlay == nil, !liveGate.isHoldingPage else { return }
+        if isPinnedToBottom, store.isAtNewest {
+            trimHistoryIfResting()
+            return
+        }
+        guard let reader = readerMessageIndex() else { return }
+        store.boundWindow(readerIndex: reader, preserving: selectedRowIDs)
+    }
+
+    /// The index in the store's window of the first message on screen.
+    private func readerMessageIndex() -> Int? {
+        for indexPath in collectionView.indexPathsForVisibleItems.sorted(by: { $0.item < $1.item }) where indexPath.item < rows.count {
+            guard case let .message(model) = rows[indexPath.item], let index = store.messageIndex(id: model.message.id) else { continue }
+            return index
+        }
+        return nil
+    }
+
+    /// Loads the page below when the reader comes within a few screens of the end of a window
+    /// that is away from the newest messages (`ConversationStore.loadNewer`): the mirror of
+    /// ``maybeLoadOlder(targetOffsetY:)``.
+    func maybeLoadNewer(targetOffsetY: CGFloat? = nil) {
+        guard hasPositionedInitially, !store.isAtNewest, !store.isLoadingNewer else { return }
+        let fromBottom = bottomOffset.y - (targetOffsetY ?? collectionView.contentOffset.y)
+        if ConversationHistoryPrefetch.decision(distanceFromTop: fromBottom, viewport: collectionView.bounds.height) == .load {
+            store.loadNewer()
+        }
+    }
+
+    /// Shows the conversation's newest message at once, wherever the window is.
+    func jumpToNewest() {
+        store.showNewest()
+        collectionView.layoutIfNeeded()
+        collectionView.setContentOffset(bottomOffset, animated: false)
+        isPinnedToBottom = true
+        trimHistoryIfResting()
     }
 
     /// A reader who scrolled back down and rests on the newest message bounds
@@ -2077,7 +2173,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         // stops reporting it; the composer follows the finger there.
         if keyboardDragLocation != nil { followKeyboardProgress() }
         if scrollView.isTracking || scrollView.isDecelerating {
-            isPinnedToBottom = isNearBottom(tolerance: 44)
+            isPinnedToBottom = store.isAtNewest && isNearBottom(tolerance: 44)
         }
         // The scroll-to-top is over once it rests at the top (not every path
         // reports scrollViewDidScrollToTop).
@@ -2085,6 +2181,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
             isScrollingToTop = false
         }
         maybeLoadOlder()
+        maybeLoadNewer()
         // A finger that moved back below the top lets a waiting page land.
         scheduleHeldPageLanding()
         prefetchAroundVisibleRows()

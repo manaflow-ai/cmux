@@ -117,8 +117,9 @@ def check(pooled: dict) -> list[str]:
             misses.append(f"{where}: {int(m['followJumps'])} updates moved a following reader without animation (worst {m.get('followJumpMax', 0):.1f} pt)")
         if m.get("messagesMax", 0) > cap:
             misses.append(f"{where}: window held {int(m['messagesMax'])} messages (cap {cap})")
-        if m.get("keptMax", 0) > cap:
-            misses.append(f"{where}: kept-history cache held {int(m['keptMax'])} messages in memory (cap {cap})")
+        kept_cap = limits.get("keptCap", cap)
+        if m.get("keptMax", 0) > kept_cap:
+            misses.append(f"{where}: kept-history cache held {int(m['keptMax'])} messages in memory (cap {kept_cap})")
         if m.get("cpuLate60MsPerSecond", 0) > LATE_BAR:
             misses.append(f"{where}: main thread late {m['cpuLate60MsPerSecond']:.1f} ms/s at 60 Hz (target {LATE_BAR})")
         if "openMs" in m and m["openMs"] > OPEN_BAR_MS:

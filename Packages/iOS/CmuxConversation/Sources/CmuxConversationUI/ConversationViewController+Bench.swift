@@ -85,6 +85,7 @@ extension ConversationViewController {
         switch change {
         case .reset: name = "reset"
         case .prepended: name = "prepended"
+        case .appended: name = "appended"
         case .live: name = "live"
         case .typing: name = "typing"
         case .older: name = "older"
@@ -142,13 +143,19 @@ extension ConversationViewController {
     /// What the transcript holds in memory beside the store's window: measured row layouts.
     public var benchLayoutCount: Int { layoutCache.entryCount }
 
+    /// Jumps to the conversation's newest message, as a send does.
+    public func benchJumpToNewest() { jumpToNewest() }
+
+    /// Whether the store's window holds the newest message.
+    public var benchIsAtNewest: Bool { store.isAtNewest }
+
     /// Scrolls by `screens` viewports (negative: toward older messages), as a scripted reader:
     /// the bottom pin follows where the scroll ends, as it does after a finger's.
     public func benchScroll(byScreens screens: CGFloat, animated: Bool) {
         let inset = collectionView.adjustedContentInset
         let lowest = -inset.top
         let target = min(bottomOffset.y, max(lowest, collectionView.contentOffset.y + screens * collectionView.bounds.height))
-        isPinnedToBottom = target >= bottomOffset.y - 44
+        isPinnedToBottom = store.isAtNewest && target >= bottomOffset.y - 44
         collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: animated)
         if !animated, isPinnedToBottom { trimHistoryIfResting() }
     }

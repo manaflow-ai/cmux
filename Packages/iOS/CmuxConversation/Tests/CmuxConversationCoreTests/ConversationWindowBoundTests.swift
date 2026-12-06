@@ -1,0 +1,283 @@
+import Foundation
+import Testing
+@testable import CmuxConversationCore
+
+/// The window is bounded on both sides. Before, it always held the newest message and only
+/// grew upward, trimmed only for a reader resting at the bottom: a reader who went up through a
+/// long conversation held every message they passed (measured: 10,050 messages in memory after
+/// 200 pages). Now the side far from the reader leaves memory, the newest side is read back
+/// from the device's history as they come down, and what arrives meanwhile is kept aside.
+@MainActor
+@Suite(.serialized) struct ConversationWindowBoundTests {
+    static func directory() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "window-\(UUID().uuidString)")
+    }
+
+    /// A store on `total` messages with the newest `loaded` of them in its window.
+    private func store(total: Int, loaded: Int, pageSize: Int = 50, cache: ConversationTranscriptCache? = nil,
+                       clientID: String = "client-1") async throws -> (ConversationStore, ScriptedBackend) {
+        let backend = ScriptedBackend(total: total)
+        let store = ConversationStore(backend: backend, pageSize: pageSize, makeClientMessageID: { clientID })
+        if let cache { store.useTranscriptCache(cache, key: "k") }
+        store.apply(.connected(info: backend.info, meID: "me", lagged: false))
+        try await waitUntil { store.hasLoadedNewest }
+        while store.messages.count < loaded {
+            let before = store.messages.count
+            store.loadOlder()
+            try await waitUntil { store.messages.count > before }
+        }
+        return (store, backend)
+    }
+
+    private func expectIndexed(_ store: ConversationStore) {
+        for (index, message) in store.messages.enumerated() {
+            #expect(store.messageIndex(id: message.id) == index)
+        }
+    }
+
+    @Test func aReaderFarUpLetsTheNewestSideGo() async throws {
+        let (store, _) = try await store(total: 400, loaded: 300)
+        var changes: [ConversationStoreChange] = []
+        store.onChange = { changes.append($0) }
+        #expect(store.isAtNewest)
+        #expect(store.trimNewer(keepingOldest: 100))
+        #expect(store.messages.compactMap(\.seq) == Array(101...200))
+        #expect(!store.isAtNewest)
+        // The newest messages stay at hand for the list preview, alerts and the jump back.
+        #expect(store.newestLoaded.compactMap(\.seq) == Array(301...400))
+        #expect(changes.first == .reset)
+        expectIndexed(store)
+        // The older pager still works above a window that is away from the newest messages.
+        store.loadOlder()
+        try await waitUntil { store.messages.count == 150 }
+        #expect(store.messages.compactMap(\.seq) == Array(51...200))
+        expectIndexed(store)
+    }
+
+    @Test func newerPagesComeBackFromTheDeviceHistory() async throws {
+        let cache = ConversationTranscriptCache(directory: Self.directory())
+        defer { cache.removeAll() }
+        let (store, backend) = try await store(total: 400, loaded: 300, cache: cache)
+        #expect(store.trimNewer(keepingOldest: 100))
+        let asked = backend.historyCount
+        var changes: [ConversationStoreChange] = []
+        store.onChange = { changes.append($0) }
+
+        store.loadNewer()
+        #expect(store.isLoadingNewer)
+        try await waitUntil { store.messages.count == 150 }
+        #expect(store.messages.compactMap(\.seq) == Array(101...250))
+        #expect(!store.isAtNewest)
+        #expect(changes.contains(.appended))
+        expectIndexed(store)
+
+        // The page that reaches the newest messages kept aside joins them: the window holds
+        // the newest message again, each message once.
+        store.loadNewer()
+        try await waitUntil { store.messages.count == 200 }
+        store.loadNewer()
+        try await waitUntil { store.isAtNewest }
+        #expect(store.messages.compactMap(\.seq) == Array(101...400))
+        #expect(store.newestLoaded.count == store.messages.count)
+        expectIndexed(store)
+        // Every page came from the device: the server was not asked.
+        #expect(backend.historyCount == asked)
+    }
+
+    @Test func withoutDeviceHistoryNewerPagesComeFromTheServer() async throws {
+        let (store, backend) = try await store(total: 400, loaded: 300)
+        #expect(store.trimNewer(keepingOldest: 100))
+        let asked = backend.historyCount
+        store.loadNewer()
+        try await waitUntil { store.messages.count == 150 }
+        #expect(store.messages.compactMap(\.seq) == Array(101...250))
+        #expect(backend.historyCount == asked + 1)
+        store.loadNewer()
+        try await waitUntil { store.messages.count == 200 }
+        store.loadNewer()
+        try await waitUntil { store.isAtNewest }
+        #expect(store.messages.compactMap(\.seq) == Array(101...400))
+        expectIndexed(store)
+    }
+
+    @Test func whatArrivesBelowTheWindowIsKeptAsideAndTheTranscriptDoesNotChange() async throws {
+        let (store, backend) = try await store(total: 400, loaded: 300)
+        #expect(store.trimNewer(keepingOldest: 100))
+        var changes: [ConversationStoreChange] = []
+        store.onChange = { changes.append($0) }
+        store.apply(.message(backend.makeMessage(seq: 401, sender: "lc"), eventSeq: 1))
+        backend.total = 401
+        // No row changed for the reader up in history.
+        #expect(store.messages.compactMap(\.seq) == Array(101...200))
+        #expect(!changes.contains { if case .live = $0 { return true } else { return false } })
+        #expect(!changes.contains(.reset))
+        #expect(store.newestLoaded.last?.seq == 401)
+        // An edit of a message kept aside applies there.
+        var edited = backend.makeMessage(seq: 399, sender: "lc")
+        edited.text = "edited"
+        store.apply(.message(edited, eventSeq: 2))
+        #expect(store.newestLoaded.first { $0.seq == 399 }?.text == "edited")
+
+        // Coming back down, the window ends on it, once.
+        while !store.isAtNewest {
+            let before = store.messages.count
+            store.loadNewer()
+            try await waitUntil { store.messages.count > before || store.isAtNewest }
+        }
+        #expect(store.messages.compactMap(\.seq) == Array(101...401))
+        #expect(store.message(id: "m399")?.text == "edited")
+        expectIndexed(store)
+    }
+
+    @Test func anEditBetweenTheWindowAndTheNewestReachesTheDeviceCopy() async throws {
+        let cache = ConversationTranscriptCache(directory: Self.directory())
+        defer { cache.removeAll() }
+        let (store, backend) = try await store(total: 400, loaded: 300, cache: cache)
+        #expect(store.trimNewer(keepingOldest: 100))
+        // m250 is in neither the window (101...200) nor the newest kept aside (301...400).
+        var edited = backend.makeMessage(seq: 250, sender: "lc")
+        edited.text = "edited while away"
+        store.apply(.message(edited, eventSeq: 1))
+        #expect(store.message(id: "m250") == nil)
+        store.loadNewer()
+        try await waitUntil { store.messages.count == 150 }
+        #expect(store.message(id: "m250")?.text == "edited while away")
+    }
+
+    @Test func theJumpBackShowsTheNewestAtOnce() async throws {
+        let (store, _) = try await store(total: 400, loaded: 300)
+        #expect(store.trimNewer(keepingOldest: 100))
+        var changes: [ConversationStoreChange] = []
+        store.onChange = { changes.append($0) }
+        #expect(store.showNewest())
+        #expect(store.isAtNewest)
+        #expect(store.messages.compactMap(\.seq) == Array(301...400))
+        #expect(changes.first == .reset)
+        expectIndexed(store)
+        #expect(!store.showNewest())
+        // The rows above reload as pages.
+        store.loadOlder()
+        try await waitUntil { store.messages.count == 150 }
+        #expect(store.messages.compactMap(\.seq) == Array(251...400))
+    }
+
+    @Test func aSendFromFarUpLandsUnderTheNewestMessage() async throws {
+        let (store, backend) = try await store(total: 400, loaded: 300)
+        #expect(store.trimNewer(keepingOldest: 100))
+        backend.holdSend = true
+        let rowID = try #require(store.send(text: "from far up"))
+        #expect(store.isAtNewest)
+        #expect(store.messages.last?.rowID == rowID)
+        #expect(store.messages.dropLast().last?.seq == 400)
+        backend.releaseSend()
+    }
+
+    @Test func aRowThatExistsOnlyHereKeepsTheNewestSide() async throws {
+        let (store, backend) = try await store(total: 400, loaded: 300)
+        backend.failNextSend = true
+        _ = try #require(store.send(text: "not delivered"))
+        try await waitUntil { store.messages.last?.delivery?.isFailed == true }
+        // The failed send's text exists only in the window: nothing is dropped.
+        #expect(!store.trimNewer(keepingOldest: 100))
+        #expect(store.isAtNewest)
+        #expect(store.messages.count == 301)
+    }
+
+    @Test func theSideFarFromTheReaderGoes() async throws {
+        let threshold = ConversationStore.windowTrimThreshold, keep = ConversationStore.windowKeepCount
+        // A reader near the top of a window over the threshold: the newest side goes.
+        let (upper, _) = try await store(total: 3000, loaded: threshold + 100, pageSize: 100)
+        let oldest = try #require(upper.messages.first?.seq)
+        #expect(upper.boundWindow(readerIndex: 20))
+        #expect(upper.messages.count == keep)
+        #expect(upper.messages.first?.seq == oldest)
+        #expect(!upper.isAtNewest)
+        // Under the threshold nothing is trimmed.
+        #expect(!upper.boundWindow(readerIndex: 20))
+
+        // A reader near the bottom: the oldest side goes, and the window keeps the newest message.
+        let (lower, _) = try await store(total: 3000, loaded: threshold + 100, pageSize: 100)
+        #expect(lower.boundWindow(readerIndex: threshold))
+        #expect(lower.messages.count == keep)
+        #expect(lower.messages.last?.seq == 3000)
+        #expect(lower.isAtNewest)
+    }
+
+    @Test func aReaderGoingUpAndDownALongConversationStaysWithinTheBound() async throws {
+        let cache = ConversationTranscriptCache(directory: Self.directory())
+        defer { cache.removeAll() }
+        let threshold = ConversationStore.windowTrimThreshold
+        let (store, backend) = try await store(total: 6000, loaded: 100, pageSize: 100, cache: cache)
+        var most = 0
+        // Up 40 pages, bounding after each landing as the transcript does.
+        for _ in 0..<40 {
+            let before = store.messages.first?.seq
+            store.loadOlder()
+            try await waitUntil { store.messages.first?.seq != before }
+            most = max(most, store.messages.count)
+            store.boundWindow(readerIndex: 10)
+        }
+        #expect(most <= threshold + 100)
+        #expect(!store.isAtNewest)
+        #expect(store.messages.first?.seq == 1901)
+        #if DEBUG
+        // What the cache remembers of its writes follows the window, not the 4,100 messages read.
+        #expect(cache.heldMessageCount <= threshold + 100 + ConversationStore.newestKeptCount * 2
+            + ConversationTranscriptCache.writtenSlack + ConversationTranscriptCache.limit)
+        #endif
+        // And back down to the newest message, from the device's history.
+        let asked = backend.historyCount
+        while !store.isAtNewest {
+            let before = store.messages.last?.seq
+            store.loadNewer()
+            try await waitUntil { store.messages.last?.seq != before || store.isAtNewest }
+            most = max(most, store.messages.count)
+            store.boundWindow(readerIndex: store.messages.count - 10)
+        }
+        #expect(most <= threshold + 100)
+        #expect(store.messages.last?.seq == 6000)
+        #expect(backend.historyCount == asked)
+        // No gap and no repeat in what the window holds.
+        let seqs = store.messages.compactMap(\.seq)
+        #expect(seqs == Array((seqs.first ?? 0)...6000))
+        expectIndexed(store)
+    }
+
+    /// A save compares only the messages a change may have touched (the store's journal): an
+    /// edit deep in the window still reaches the disk.
+    @Test func anEditDeepInTheWindowIsSaved() async throws {
+        let directory = Self.directory()
+        let cache = ConversationTranscriptCache(directory: directory)
+        let (store, backend) = try await store(total: 100, loaded: 100, cache: cache)
+        try await waitUntil { cache.cached("k")?.messages.last?.seq == 100 }
+        var edited = backend.makeMessage(seq: 40, sender: "lc")
+        edited.text = "edited deep in the window"
+        store.apply(.message(edited, eventSeq: 1))
+        store.saveTranscript()
+        cache.flush()
+        let relaunched = ConversationTranscriptCache(directory: directory)
+        defer { relaunched.removeAll() }
+        let page = await relaunched.older("k", beforeSeq: 41, limit: 1)
+        #expect(page?.messages.first?.text == "edited deep in the window")
+    }
+}
+
+/// The device's history reads a page in either direction.
+@Suite struct ConversationHistoryNewerTests {
+    @Test func theNewerPageContinuesTheWindowInsideTheSyncedRange() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "newer-\(UUID().uuidString)")
+        let cache = ConversationTranscriptCache(directory: directory)
+        let messages = (1...40).map { ConversationMessage(id: "m\($0)", seq: $0, clientMessageID: nil, senderID: "lc",
+                                                          sentAt: Date(timeIntervalSince1970: Double($0)), text: "m\($0)") }
+        await MainActor.run { cache.save("k", info: nil, meID: "me", messages: messages) }
+        // The write that waits is part of the answer: no flush between the save and the read.
+        let page = await cache.newer("k", afterSeq: 10, limit: 5)
+        #expect(page?.compactMap(\.seq) == [11, 12, 13, 14, 15])
+        #expect(await cache.newer("k", afterSeq: 38, limit: 5)?.compactMap(\.seq) == [39, 40])
+        // Past what the device holds: nothing (the store asks the server).
+        #expect(await cache.newer("k", afterSeq: 40, limit: 5)?.isEmpty == true)
+        #expect(await cache.newer("k", afterSeq: 90, limit: 5)?.isEmpty == true)
+        #expect(await cache.newer("other", afterSeq: 1, limit: 5)?.isEmpty == true)
+        await MainActor.run { cache.removeAll() }
+    }
+}

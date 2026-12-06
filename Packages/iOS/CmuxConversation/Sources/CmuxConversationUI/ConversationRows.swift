@@ -219,7 +219,7 @@ enum ConversationRowBuilder {
         rows.reserveCapacity(store.messages.count * 2 + 3)
         appendLeadingRows(store: store, hidesLoadingRow: hidesLoadingRow, into: &rows)
         let messages = store.messages
-        let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.typingParticipantIDs, translations: store.translations)
+        let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.transcriptTypingParticipantIDs, translations: store.translations)
         let plan = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, threadBlocks: true)
         var typingPlaced = context.typingIDs.isEmpty
         for (index, original) in messages.enumerated() {
@@ -271,7 +271,7 @@ enum ConversationRowBuilder {
         var rows: [ConversationRow] = []
         rows.reserveCapacity((boundary + 1) * 2 + 1 + previous.count - keepFrom)
         appendLeadingRows(store: store, hidesLoadingRow: false, into: &rows)
-        let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.typingParticipantIDs, translations: store.translations)
+        let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.transcriptTypingParticipantIDs, translations: store.translations)
         let plan = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, limit: boundary + 1, threadBlocks: true)
         var typingPlaced = true
         for index in 0...boundary {
@@ -356,7 +356,7 @@ enum ConversationRowBuilder {
         for id in ["typing", "unavailability"] {
             if let row = index(id), row < cut { return nil }
         }
-        let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.typingParticipantIDs, translations: store.translations)
+        let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.transcriptTypingParticipantIDs, translations: store.translations)
         let plan = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, range: start..<messages.count, threadBlocks: true)
         memo?.beginPass(info: info, meID: context.meID, messageCount: messages.count)
         var rows = Array(previous[..<cut])

@@ -1046,7 +1046,8 @@ final class ScriptedBackend: ConversationBackend, @unchecked Sendable {
             return true
         }
         if shouldFail { throw ConversationBackendError(code: -32001, message: "upstream timeout") }
-        let upper = (beforeSeq ?? (total + 1)) - 1
+        // As a server does: a page never holds a message past the newest one.
+        let upper = min(total, (beforeSeq ?? (total + 1)) - 1)
         let lower = max(1, upper - limit + 1)
         guard upper >= 1 else { return ConversationHistoryPage(messages: [], hasMore: false) }
         let page = ConversationHistoryPage(
