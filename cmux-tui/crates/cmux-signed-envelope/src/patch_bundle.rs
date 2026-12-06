@@ -114,10 +114,22 @@ pub fn verify(
     base: &str,
     now: u64,
 ) -> Result<Bundle, String> {
+    verify_at(body, keys, target, base, now, None)
+}
+
+/// [`verify`] using an isolated persistent post-quantum ratchet at `ratchet_path` when provided.
+pub fn verify_at(
+    body: &[u8],
+    keys: &[Key],
+    target: &str,
+    base: &str,
+    now: u64,
+    ratchet_path: Option<&Path>,
+) -> Result<Bundle, String> {
     if body.len() > MAX_BUNDLE_BYTES {
         return Err(format!("the bundle is {} bytes, over {MAX_BUNDLE_BYTES}", body.len()));
     }
-    let bytes = crate::open(body, keys)?;
+    let bytes = crate::open_with_partners_and_ratchet(body, keys, &[], ratchet_path)?;
     let payload: Payload = serde_json::from_slice(&bytes)
         .map_err(|err| format!("the bundle payload is not a bundle: {err}"))?;
     if payload.purpose != PURPOSE {

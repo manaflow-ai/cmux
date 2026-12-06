@@ -82,7 +82,10 @@ fn update_check() -> String {
     }
 }
 
-/// One small GET with a 10 second timeout.
+/// Maximum bytes accepted for a single background-check HTTP response (flags or registry JSON).
+const MAX_HTTP_BODY_BYTES: usize = 256 * 1024;
+
+/// One small GET with a 10 second timeout and bounded body size.
 #[cfg(unix)]
 fn get(url: &str) -> Result<Vec<u8>, String> {
     // reqwest's rustls-no-provider build needs the workspace's ring provider.
@@ -93,15 +96,26 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
         .map_err(|error| format!("runtime: {error}"))?;
     let client = cmux_egress::client_builder("cmux_tui::owner_start::background_checks")
         .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("cmux-tui/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|error| format!("http client: {error}"))?;
     runtime.block_on(async {
-        let response = client.get(url).send().await.map_err(|error| error.to_string())?;
+        let mut response = client.get(url).send().await.map_err(|error| error.to_string())?;
         if !response.status().is_success() {
             return Err(format!("HTTP {}", response.status()));
         }
-        response.bytes().await.map(|bytes| bytes.to_vec()).map_err(|error| error.to_string())
+        if response.content_length().is_some_and(|len| len > MAX_HTTP_BODY_BYTES as u64) {
+            return Err(format!("response larger than {MAX_HTTP_BODY_BYTES} bytes"));
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+            if body.len().saturating_add(chunk.len()) > MAX_HTTP_BODY_BYTES {
+                return Err(format!("response larger than {MAX_HTTP_BODY_BYTES} bytes"));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body)
     })
 }
 

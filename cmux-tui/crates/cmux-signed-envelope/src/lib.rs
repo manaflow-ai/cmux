@@ -57,7 +57,7 @@ struct Signature {
 }
 
 /// Constant-time equality over byte strings (key ids and digests).
-pub(crate) fn ct_eq(left: &str, right: &str) -> bool {
+pub fn ct_eq(left: &str, right: &str) -> bool {
     verify_slices_are_equal(left.as_bytes(), right.as_bytes()).is_ok()
 }
 

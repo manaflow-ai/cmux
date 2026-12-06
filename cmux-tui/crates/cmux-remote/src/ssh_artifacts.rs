@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use cmux_signed_envelope::linux_release::Place as ReleasePlace;
+use cmux_signed_envelope::linux_release::{self, Place as ReleasePlace};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
@@ -479,8 +479,8 @@ fn release_pin(
     let refused = |why: String| {
         BootstrapError::Configuration(format!("the signed cmux-tui release file is refused: {why}"))
     };
-    let release =
-        cmux_signed_envelope::linux_release::verify(body, keys, place).map_err(refused)?;
+    let release = linux_release::verify_at(body, keys, place, Some(&cache.join("pq-ratchet.json")))
+        .map_err(refused)?;
     let file = release.binary(target, "cmux-tui").map_err(refused)?;
     let name = format!("cmux-tui-{target}");
     Ok(Some((
