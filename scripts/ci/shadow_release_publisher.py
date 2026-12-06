@@ -46,6 +46,7 @@ SHADOW_DIR = "shadow/"
 ITEM = re.compile(rb"<item\b.*?</item>", re.S)
 ITEM_SOURCE = re.compile(rb"<cmux:sourceCommit\b[^>]*>\s*([0-9a-fA-F]{40})\s*</cmux:sourceCommit>")
 ITEM_VERSION = re.compile(rb"<sparkle:version>\s*(\d+)\s*</sparkle:version>|sparkle:version=\"(\d+)\"")
+BUNDLE_BUILD = re.compile(r"-(\d+)\.dmg$")
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
@@ -110,13 +111,25 @@ def real_side(feed: bytes | None, digest_of: Callable[[str], str | None], fetch:
             "bundle_sha256": manifest["bundle_sha256"] if manifest else None}
 
 
+def bundle_build(shadow: dict | None) -> int | None:
+    """The build number in the picked bundle's name (<prefix>-<variant>-<run id><attempt>.dmg)."""
+    found = BUNDLE_BUILD.search((shadow or {}).get("bundle_name") or "")
+    return int(found.group(1)) if found else None
+
+
 def compare(shadow: dict | None, real: dict, head: str, run_id: str, at: str) -> dict:
-    if shadow is None or real["bundle_sha256"] is None:
-        match = None  # unknown: no manifest on one side
+    # The real feed's items carry no source commit, so its manifest is usually unknown; the
+    # build number (sparkle:version, the same number the bundle is named by) still says
+    # whether both sides serve the same build.
+    shadow_build = bundle_build(shadow)
+    if shadow is not None and real["bundle_sha256"] is not None:
+        match, match_by = shadow["bundle_sha256"] == real["bundle_sha256"], "bundle_sha256"
+    elif shadow_build is not None and real["build"] is not None:
+        match, match_by = shadow_build == real["build"], "build"
     else:
-        match = shadow["bundle_sha256"] == real["bundle_sha256"]
+        match, match_by = None, None  # unknown: nothing to compare on one side
     return {"schema": 1, "at": at, "run_id": run_id, "head": head, "shadow": shadow, "real": real,
-            "match": match}
+            "shadow_build": shadow_build, "match": match, "match_by": match_by}
 
 
 def shadow_feed(shadow: dict, real_feed: bytes | None) -> bytes:

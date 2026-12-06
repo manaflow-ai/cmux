@@ -17225,6 +17225,17 @@ export class AcpmuxDirectClient {
       else this.discard(sessionId);
     }
   }
+  /// A hint to Cloud v2's bridge from chat `sessionId` itself (cloudV2TypeWake.ts: `cloud_wake`): the one option,
+  /// its answer dropped. The chat's summary is not touched, so nothing on screen changes for it.
+  async cloudV2Hint(sessionId: string, configId: string, value: string): Promise<void> {
+    const ticket = await postNative<{ ticket?: string }>("transport.gesture", {
+      intent: { method: "session/set_config_option", params: { configId, value } },
+    }).then(
+      (reply) => reply?.ticket,
+      () => undefined,
+    );
+    await this.request("session/set_config_option", { sessionId, configId, value, ...gestureMeta(ticket) });
+  }
   /// Sets chat `sessionId`'s own icon in acpmux (`_acpmux/rename` `newIcon`: an agent mark id, an emoji, an SF
   /// Symbol), which every surface draws in place of its harness mark. A Cloud v2 chat takes its agent's mark
   /// (cloudV2.ts `cloudV2Icon`).
