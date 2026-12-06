@@ -584,12 +584,23 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
         // Leo's case (2026-10-21): the received message opened while the reply streams under it.
         if (scenario === "received-open" && index === 50)
           shots.push(
-            page
-              .getByRole("button", { name: "Show more" })
-              .last()
-              .click({ timeout: 2_000 })
-              .then(() => (opened = true))
-              .catch(() => {}),
+            (async () => {
+              await page
+                .locator('.cv-agentmsg[data-direction="received"] .cv-agentmsg__line')
+                .last()
+                .click({ timeout: 2_000 });
+              await page
+                .locator('.cv-agentmsg[data-direction="received"][data-open]')
+                .last()
+                .waitFor({ timeout: 2_000 });
+              opened = true;
+              // Its whole text, as the screenshot shows it ("Show less").
+              const more = page
+                .locator('.cv-agentmsg[data-direction="received"]')
+                .last()
+                .getByRole("button", { name: "Show more" });
+              if (await more.count()) await more.click({ timeout: 2_000 });
+            })().catch(() => {}),
           );
         if (scenario === "tools" && index % 30 === 10) toolCall(`pt-${turn}-${index}`);
         if (scenario === "tools" && index % 30 === 14) toolDone(`pt-${turn}-${index}`);
