@@ -15,7 +15,12 @@ path = "src/lib.rs"
 name = "cmuxd"
 path = "src/main.rs"
 
+[features]
+default = []
+ghostty = ["cmuxd-term/ghostty"]
+
 [dependencies]
+base64.workspace = true
 cmuxd-agent.workspace = true
 cmuxd-kernel.workspace = true
 cmuxd-net.workspace = true

@@ -235,6 +235,7 @@ version = "0.1.0"
 name = "cmuxd"
 version = "0.2.0"
 dependencies = [
+ "base64",
  "cmuxd-agent",
  "cmuxd-kernel",
  "cmuxd-net",

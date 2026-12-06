@@ -248,6 +248,100 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
         },
     );
 
+    let rt_dl = Arc::clone(&rt);
+    router.register_typed(
+        "terminal.delta",
+        MethodSpec::new(
+            "terminal.delta",
+            "terminal",
+            "Capture incremental dirty-row delta snapshot and cursor/mode state",
+            json!({ "type": "object", "required": ["terminal_id"] }),
+        ),
+        move |_ctx, p: TargetTerminalParams| {
+            let rt = Arc::clone(&rt_dl);
+            async move {
+                let delta = rt
+                    .terminals
+                    .delta_snapshot(&p.terminal_id)
+                    .map_err(|e| ErrorEnvelope::not_found(e.to_string()))?;
+                Ok(json!(delta))
+            }
+        },
+    );
+
+    let rt_md = Arc::clone(&rt);
+    router.register_typed(
+        "terminal.modes",
+        MethodSpec::new(
+            "terminal.modes",
+            "terminal",
+            "Query active terminal modes (alt-screen, mouse, bracketed paste, kitty keyboard)",
+            json!({ "type": "object", "required": ["terminal_id"] }),
+        ),
+        move |_ctx, p: TargetTerminalParams| {
+            let rt = Arc::clone(&rt_md);
+            async move {
+                let modes = rt
+                    .terminals
+                    .modes(&p.terminal_id)
+                    .map_err(|e| ErrorEnvelope::not_found(e.to_string()))?;
+                Ok(json!({ "terminal_id": p.terminal_id, "modes": modes }))
+            }
+        },
+    );
+
+    let rt_osc = Arc::clone(&rt);
+    router.register_typed(
+        "terminal.osc",
+        MethodSpec::new(
+            "terminal.osc",
+            "terminal",
+            "Query tracked OSC metadata (title, CWD, notifications, clipboard, OSC 133 exit)",
+            json!({ "type": "object", "required": ["terminal_id"] }),
+        ),
+        move |_ctx, p: TargetTerminalParams| {
+            let rt = Arc::clone(&rt_osc);
+            async move {
+                let osc = rt
+                    .terminals
+                    .osc_state(&p.terminal_id)
+                    .map_err(|e| ErrorEnvelope::not_found(e.to_string()))?;
+                Ok(json!({ "terminal_id": p.terminal_id, "osc": osc }))
+            }
+        },
+    );
+
+    let rt_rep = Arc::clone(&rt);
+    router.register_typed(
+        "terminal.replay",
+        MethodSpec::new(
+            "terminal.replay",
+            "terminal",
+            "Export base64 VT replay state and scrollback tail for reconnecting clients",
+            json!({ "type": "object", "required": ["terminal_id"] }),
+        ),
+        move |_ctx, p: ReadTerminalParams| {
+            let rt = Arc::clone(&rt_rep);
+            async move {
+                let (bytes, offset) = rt
+                    .terminals
+                    .vt_replay_bytes(&p.terminal_id, p.max_bytes.max(64 * 1024))
+                    .map_err(|e| ErrorEnvelope::not_found(e.to_string()))?;
+                let scrollback = rt
+                    .terminals
+                    .scrollback_tail(&p.terminal_id, 200)
+                    .unwrap_or_default();
+                Ok(json!({
+                    "terminal_id": p.terminal_id,
+                    "offset": offset,
+                    "replay_bytes": bytes.len(),
+                    "replay_text": String::from_utf8_lossy(&bytes),
+                    "scrollback_tail": scrollback
+                }))
+            }
+        },
+    );
+
     router.register_alias(
         "send",
         "terminal.write",

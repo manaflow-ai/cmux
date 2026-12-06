@@ -1,0 +1,345 @@
+//! Projections from `cmuxd-kernel` + `cmuxd-term` + `cmuxd-agent` into `CmuxNextDaemon` v12 wire JSON.
+
+use crate::runtime::DaemonRuntime;
+use cmuxd_kernel::{KernelState, SplitNode, Tab};
+use cmuxd_proto::{SplitDirection, TabKind, TerminalId};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// Metadata for v12 conversation/page tabs and client-minted IDs kept alongside kernel state.
+#[derive(Debug, Default)]
+pub struct V12Meta {
+    /// Tab numeric handle -> extra conversation ref (`agent_session` or `page`).
+    pub conversation_refs: HashMap<u64, Value>,
+    /// Tab numeric handle -> optional client-requested 32-hex terminal id override.
+    pub terminal_wire_ids: HashMap<TerminalId, String>,
+    /// Reverse lookup: wire 32-hex terminal id or `term_<n>` -> `TerminalId`.
+    pub wire_to_terminal: HashMap<String, TerminalId>,
+    /// Client-requested workspace key overrides (`ws-1` -> lowercase UUID).
+    pub workspace_keys: HashMap<String, String>,
+}
+
+impl V12Meta {
+    pub fn resolve_terminal(&self, raw: &str) -> Option<TerminalId> {
+        if let Some(tid) = self.wire_to_terminal.get(raw) {
+            return Some(tid.clone());
+        }
+        if let Some(stripped) = raw.strip_prefix("term_") {
+            return Some(TerminalId::new(format!("term-{stripped}")));
+        }
+        if raw.starts_with("term-") {
+            return Some(TerminalId::new(raw));
+        }
+        None
+    }
+}
+
+/// Capabilities advertised by `cmuxd v2` in v12 `identify` (all 7 required + core optional).
+pub const V12_CAPABILITIES: &[&str] = &[
+    // 7 required by `cmux-tui/spec/gui-capabilities.json`
+    "workspace-registry-v1",
+    "viewport-splits-v1",
+    "viewport-column-resize-v1",
+    "layout-undo-v1",
+    "view-attachment-lease-v1",
+    "view-attachment-detach-v1",
+    "attach-initial-size",
+    // Production optional capabilities implemented by cmuxd v2
+    "attach-frames-v1",
+    "shared-sizing-v1",
+    "attach-visibility-v1",
+    "subscribe-scroll-on-attach-v1",
+    "conversation-tabs-v1",
+    "agent-session-tabs-v1",
+    "conversation-tab-split-v1",
+    "page-tabs-v1",
+    "terminal-env-v1",
+    "terminal-placement-env-v1",
+    "terminal-shell-args-v1",
+    "terminal-frontend-shell-integration-v1",
+    "split-client-keys-v1",
+    "split-client-split-id-v1",
+    "split-before-v1",
+    "split-around-v1",
+    "batch-close-v1",
+    "close-reason-v1",
+    "close-workspace-if-empty-v1",
+    "terminal-reap-v1",
+    "terminal-reaper-active-v1",
+    "notification-source-v1",
+    "notification-ack-v1",
+    "terminal-last-command-v1",
+    "tab-restart-v1",
+    "workspace-metadata-v1",
+    "tab-metadata-v1",
+    "session-identity-v1",
+    "tree-selection-deltas-v1",
+];
+
+/// Extract stable non-zero numeric handle from a `cmuxd-proto` ID (`ws-1` -> `1`, etc.).
+pub fn numeric_handle(id: &str) -> u64 {
+    if let Some(n) = id.rsplit('-').next().and_then(|s| s.parse::<u64>().ok())
+        && n > 0
+    {
+        return n;
+    }
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in id.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h.max(1)
+}
+
+/// Deterministic canonical lowercase UUID for a workspace handle.
+pub fn workspace_uuid(ws_id: &str, meta: &V12Meta) -> String {
+    if let Some(existing) = meta.workspace_keys.get(ws_id) {
+        return existing.clone();
+    }
+    let h = numeric_handle(ws_id);
+    format!("00000000-0000-4000-8000-{h:012x}")
+}
+
+/// Deterministic 32-hex canonical terminal wire ID.
+pub fn terminal_wire_id(tid: &TerminalId, meta: &V12Meta) -> String {
+    if let Some(existing) = meta.terminal_wire_ids.get(tid) {
+        return existing.clone();
+    }
+    let h = numeric_handle(tid.as_str());
+    format!("{h:032x}")
+}
+
+/// Stable build identity shared between `--version --json` and `identify`.
+pub const CMUXD_BUILD_ID: &str = concat!("cmuxd-v2-", env!("CARGO_PKG_VERSION"));
+
+/// Build the `identify` response payload compatible with `cmux-daemon-conn-core::HandshakeVerdict`.
+pub fn build_v12_identify(rt: &DaemonRuntime) -> Value {
+    let rev = rt.workspace_revision();
+    let cli_path = std::env::current_exe()
+        .ok()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let host_name = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .unwrap_or_else(|_| "localhost".to_string());
+    json!({
+        "app": "cmux-tui",
+        "daemon": "cmuxd",
+        "daemon_engine": "cmuxd-v2",
+        "version": format!("{}-cmuxd-v2", env!("CARGO_PKG_VERSION")),
+        "build_commit": CMUXD_BUILD_ID,
+        "build_id": CMUXD_BUILD_ID,
+        "protocol": 12,
+        "min_protocol": 12,
+        "capabilities": V12_CAPABILITIES,
+        "session": rt.session_name,
+        "pid": std::process::id(),
+        "registry_id": rt.registry_id,
+        "session_id": rt.registry_id,
+        "machine_name": host_name,
+        "generation": rt.generation,
+        "workspace_revision": rev,
+        "lifecycle_ready": true,
+        "cli_path": cli_path,
+    })
+}
+
+/// Serialize full `DaemonTree` JSON matching `CmuxNextDaemon/Tree/DaemonTree.swift`.
+pub fn build_daemon_tree(rt: &DaemonRuntime, meta_lock: &Mutex<V12Meta>) -> Value {
+    let kernel = rt.lock_kernel();
+    let state = &kernel.state;
+    let meta = meta_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let rev = state.head_seq.0;
+
+    let mut workspaces = Vec::with_capacity(state.workspace_order.len());
+    for ws_id in &state.workspace_order {
+        let Some(ws) = state.workspaces.get(ws_id) else {
+            continue;
+        };
+        let ws_h = numeric_handle(ws.id.as_str());
+        let ws_active = state.active_workspace.as_ref() == Some(&ws.id);
+        let mut screens = Vec::with_capacity(ws.screen_order.len());
+
+        for scr_id in &ws.screen_order {
+            let Some(scr) = state.screens.get(scr_id) else {
+                continue;
+            };
+            let scr_h = numeric_handle(scr.id.as_str());
+            let mut panes = Vec::new();
+            for pane_id in scr.layout.leaves() {
+                let Some(pane) = state.panes.get(&pane_id) else {
+                    continue;
+                };
+                let pane_h = numeric_handle(pane.id.as_str());
+                let active_tab_idx = pane
+                    .active_tab
+                    .as_ref()
+                    .and_then(|at| pane.tab_order.iter().position(|t| t == at))
+                    .unwrap_or(0);
+                let mut tabs = Vec::with_capacity(pane.tab_order.len());
+                for tab_id in &pane.tab_order {
+                    if let Some(tab) = state.tabs.get(tab_id) {
+                        tabs.push(serialize_tab(tab, state, rt, &meta));
+                    }
+                }
+                panes.push(json!({
+                    "id": pane_h,
+                    "resource_id": format!("pane_{pane_h}"),
+                    "active_tab": active_tab_idx,
+                    "focused_at": rev,
+                    "tabs": tabs,
+                    "tab_groups": [],
+                    "dead": false,
+                }));
+            }
+
+            screens.push(json!({
+                "id": scr_h,
+                "resource_id": format!("screen_{scr_h}"),
+                "name": scr.title,
+                "active": ws.active_screen == scr.id,
+                "active_pane": numeric_handle(scr.active_pane.as_str()),
+                "zoomed_pane": null,
+                "layout": serialize_layout(&scr.layout, 1),
+                "layout_revision": rev,
+                "viewport_splits": [],
+                "columns": [],
+                "panes": panes,
+                "pinned": false,
+                "hidden_dividers": [],
+                "floating": [],
+            }));
+        }
+
+        workspaces.push(json!({
+            "id": ws_h,
+            "key": workspace_uuid(ws.id.as_str(), &meta),
+            "resource_id": format!("ws_{ws_h}"),
+            "name": ws.title,
+            "name_source": "user",
+            "name_revision": rev.to_string(),
+            "active": ws_active,
+            "screens": screens,
+            "pinned": false,
+            "marked_unread": false,
+            "unread_count": 0,
+            "keep_awake": false,
+            "kind": "normal",
+            "screen_groups": [],
+        }));
+    }
+
+    json!({
+        "generation": rt.generation,
+        "registry_id": rt.registry_id,
+        "workspace_revision": rev,
+        "pane_revision": rev,
+        "terminal_revision": rev,
+        "workspaces": workspaces,
+        "groups": [],
+        "saved_tab_groups": [],
+    })
+}
+
+fn serialize_layout(node: &SplitNode, next_split_id: u64) -> Value {
+    match node {
+        SplitNode::Leaf(pane_id) => json!({
+            "type": "leaf",
+            "pane": numeric_handle(pane_id.as_str()),
+        }),
+        SplitNode::Split {
+            direction,
+            ratio_bps,
+            first,
+            second,
+        } => {
+            let dir = match direction {
+                SplitDirection::Vertical => "right",
+                SplitDirection::Horizontal => "down",
+            };
+            let ratio = (f64::from(*ratio_bps) / 10_000.0).clamp(0.1, 0.9);
+            json!({
+                "type": "split",
+                "split": next_split_id,
+                "split_id": format!("split_{next_split_id}"),
+                "dir": dir,
+                "ratio": ratio,
+                "a": serialize_layout(first, next_split_id * 2),
+                "b": serialize_layout(second, next_split_id * 2 + 1),
+            })
+        }
+    }
+}
+
+fn serialize_tab(tab: &Tab, state: &KernelState, rt: &DaemonRuntime, meta: &V12Meta) -> Value {
+    let surf_h = numeric_handle(tab.id.as_str());
+    match tab.kind {
+        TabKind::Terminal => {
+            let (tid_wire, tid_res, cols, rows, alive, title, cwd) =
+                if let Some(ref tid) = tab.terminal_id {
+                    let info = rt.terminals.info(tid).ok();
+                    let osc = rt.terminals.osc_state(tid).ok();
+                    let t_h = numeric_handle(tid.as_str());
+                    let fallback_cwd = state.terminals.get(tid).map(|m| m.cwd.clone());
+                    (
+                        Some(terminal_wire_id(tid, meta)),
+                        Some(format!("term_{t_h}")),
+                        info.as_ref().map(|i| i.cols).unwrap_or(80),
+                        info.as_ref().map(|i| i.rows).unwrap_or(24),
+                        info.as_ref().map(|i| i.alive).unwrap_or(false),
+                        osc.as_ref()
+                            .and_then(|o| o.title.clone())
+                            .unwrap_or_else(|| tab.title.clone()),
+                        osc.and_then(|o| o.cwd).or(fallback_cwd),
+                    )
+                } else {
+                    (None, None, 80, 24, false, tab.title.clone(), None)
+                };
+            json!({
+                "surface": surf_h,
+                "tab_resource_id": format!("tab_{surf_h}"),
+                "terminal_id": tid_wire,
+                "terminal_resource_id": tid_res,
+                "terminal_incarnation": "1",
+                "kind": "pty",
+                "browser_source": null,
+                "name": null,
+                "title": title,
+                "title_text": title,
+                "size": { "cols": cols, "rows": rows },
+                "dead": !alive,
+                "pinned": false,
+                "cwd": cwd,
+                "terminal_state": if alive { "running" } else { "exited" },
+            })
+        }
+        TabKind::Agent | TabKind::Page => {
+            let conv = meta.conversation_refs.get(&surf_h).cloned().or_else(|| {
+                tab.agent_session_id.as_ref().map(|sid| {
+                    json!({
+                        "agent_session": {
+                            "host": format!("install:{}", rt.registry_id),
+                            "host_name": "local",
+                            "session": sid.as_str(),
+                            "harness": "claude"
+                        }
+                    })
+                })
+            });
+            json!({
+                "surface": surf_h,
+                "tab_resource_id": format!("tab_{surf_h}"),
+                "kind": "conversation",
+                "browser_source": null,
+                "name": null,
+                "title": tab.title,
+                "title_text": tab.title,
+                "size": null,
+                "dead": false,
+                "pinned": false,
+                "conversation": conv,
+            })
+        }
+    }
+}

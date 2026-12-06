@@ -34,6 +34,31 @@ public nonisolated struct CmuxDaemonV2Bridge: Sendable {
         }
     }
 
+    /// Escape hatch env var to explicitly opt back into legacy v1 (`cmux-tui`/`acpmux`) for A/B comparison.
+    public static let v1EscapeHatchKey = "CMUX_NEXT_DAEMON_V1"
+    /// Explicit path override for the `cmuxd` v2 microkernel daemon binary.
+    public static let v2BinaryOverrideKey = "CMUX_NEXT_DAEMON_V2_BIN"
+
+    /// Returns `true` when the caller explicitly requested legacy v1 via `CMUX_NEXT_DAEMON_V1=1` or `CMUX_DAEMON_V1=1`.
+    public static func isV1EscapeHatchEnabled(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        for key in [v1EscapeHatchKey, "CMUX_DAEMON_V1"] {
+            if let raw = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               raw == "1" || raw == "true" || raw == "yes" || raw == "on" {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Returns `true` when `cmuxd` v2 is the primary daemon (default on `feat-cmuxd-v2`; disabled only by `CMUX_NEXT_DAEMON_V1=1`).
+    public static func isV2PrimaryEnabled(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        !isV1EscapeHatchEnabled(environment: environment)
+    }
+
     /// Returns `true` only when `CMUX_NEXT_DAEMON_V2` or `CMUX_DAEMON_V2` is explicitly opted in.
     public static func isEnabled(
         environment: [String: String] = ProcessInfo.processInfo.environment
@@ -96,7 +121,7 @@ public nonisolated struct CmuxDaemonV2Bridge: Sendable {
         work: BackgroundWork,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) {
-        guard isEnabled(environment: environment) else { return }
+        guard isV1EscapeHatchEnabled(environment: environment), isEnabled(environment: environment) else { return }
         let sock = socketPath(environment: environment)
         let stateDir = stateDirectoryPath(environment: environment)
         let daemonBin = BundledExecutable.cmuxd(resources: resources, work: work, environment: environment)

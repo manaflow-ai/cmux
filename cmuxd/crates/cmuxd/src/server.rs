@@ -1,11 +1,13 @@
+use crate::compat_v12::serve_unified_connection;
+use crate::compat_v12::tree::V12Meta;
 use crate::handlers::build_router;
 use crate::runtime::DaemonRuntime;
 use cmuxd_net::{LocalServer, NetError, default_local_endpoint};
 use cmuxd_proto::ClientId;
-use cmuxd_rpc::{RpcContext, RpcRouter, WireMode, serve_connection};
+use cmuxd_rpc::{RpcContext, RpcRouter};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 /// Configuration for running a cross-platform `cmuxd` daemon instance.
@@ -13,6 +15,8 @@ use tokio::sync::watch;
 pub struct DaemonConfig {
     pub socket_path: PathBuf,
     pub state_dir: Option<PathBuf>,
+    pub session_name: String,
+    pub exit_with_pid: Option<u32>,
 }
 
 impl Default for DaemonConfig {
@@ -20,6 +24,8 @@ impl Default for DaemonConfig {
         Self {
             socket_path: default_socket_path(),
             state_dir: None,
+            session_name: "cmux-app".to_string(),
+            exit_with_pid: None,
         }
     }
 }
@@ -33,21 +39,24 @@ pub struct DaemonServer {
     server: LocalServer,
     runtime: Arc<DaemonRuntime>,
     router: Arc<RpcRouter>,
+    v12_meta: Arc<Mutex<V12Meta>>,
     next_client: AtomicU64,
 }
 
 impl DaemonServer {
     pub fn bind(config: DaemonConfig) -> Result<Self, NetError> {
         let server = LocalServer::bind(&config.socket_path)?;
-        let runtime = Arc::new(DaemonRuntime::new(
+        let runtime = Arc::new(DaemonRuntime::with_session(
             server.path().to_path_buf(),
             config.state_dir.as_deref(),
+            config.session_name,
         )?);
         let router = build_router(Arc::clone(&runtime));
         Ok(Self {
             server,
             runtime,
             router,
+            v12_meta: Arc::new(Mutex::new(V12Meta::default())),
             next_client: AtomicU64::new(1),
         })
     }
@@ -65,6 +74,7 @@ impl DaemonServer {
         self,
         mut shutdown: watch::Receiver<bool>,
     ) -> std::io::Result<()> {
+        let (local_tx, mut local_rx) = watch::channel(false);
         loop {
             tokio::select! {
                 _ = shutdown.changed() => {
@@ -72,13 +82,21 @@ impl DaemonServer {
                         break;
                     }
                 }
+                _ = local_rx.changed() => {
+                    if *local_rx.borrow() {
+                        break;
+                    }
+                }
                 accepted = self.server.accept_raw() => {
                     let stream = accepted?;
                     let cid = ClientId::from_counter(self.next_client.fetch_add(1, Ordering::Relaxed));
+                    let rt = Arc::clone(&self.runtime);
                     let router = Arc::clone(&self.router);
+                    let meta = Arc::clone(&self.v12_meta);
                     let ctx = RpcContext::local(cid);
+                    let tx = local_tx.clone();
                     tokio::spawn(async move {
-                        let _ = serve_connection(stream, router, ctx, WireMode::JsonLine).await;
+                        let _ = serve_unified_connection(stream, rt, router, meta, ctx, tx).await;
                     });
                 }
             }

@@ -7,7 +7,7 @@ use cmuxd_proto::{ErrorEnvelope, EventRecord, EventSeq};
 use cmuxd_term::TerminalManager;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 pub struct KernelStore {
@@ -25,11 +25,22 @@ pub struct DaemonRuntime {
     pub event_tx: broadcast::Sender<EventRecord>,
     pub socket_path: PathBuf,
     pub state_dir: Option<PathBuf>,
+    pub session_name: String,
+    pub generation: u64,
+    pub registry_id: String,
     pub started_at: Instant,
 }
 
 impl DaemonRuntime {
     pub fn new(socket_path: PathBuf, state_dir: Option<&Path>) -> std::io::Result<Self> {
+        Self::with_session(socket_path, state_dir, "cmux-app".to_string())
+    }
+
+    pub fn with_session(
+        socket_path: PathBuf,
+        state_dir: Option<&Path>,
+        session_name: String,
+    ) -> std::io::Result<Self> {
         let mut state = KernelState::new();
         let mut log = EventLog::new(4_096);
         let mut durable = None;
@@ -44,6 +55,11 @@ impl DaemonRuntime {
         let ids = seed_id_gen_from_state(&state);
         let agents = AgentEngine::open(state_dir)?;
         let (event_tx, _) = broadcast::channel(1024);
+        let generation = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| (d.as_millis() as u64).max(1))
+            .unwrap_or(1);
+        let registry_id = load_or_create_registry_id(state_dir, &session_name);
 
         Ok(Self {
             kernel: Mutex::new(KernelStore {
@@ -57,8 +73,15 @@ impl DaemonRuntime {
             event_tx,
             socket_path,
             state_dir: state_dir.map(Path::to_path_buf),
+            session_name,
+            generation,
+            registry_id,
             started_at: Instant::now(),
         })
+    }
+
+    pub fn workspace_revision(&self) -> u64 {
+        self.lock_kernel().state.head_seq.0
     }
 
     pub fn lock_kernel(&self) -> MutexGuard<'_, KernelStore> {
@@ -136,6 +159,41 @@ fn max_counter<'a, I: Iterator<Item = &'a str>>(iter: I) -> u64 {
     iter.filter_map(|s| s.rsplit('-').next()?.parse::<u64>().ok())
         .max()
         .unwrap_or(0)
+}
+
+fn load_or_create_registry_id(state_dir: Option<&Path>, session_name: &str) -> String {
+    if let Some(dir) = state_dir {
+        let path = dir.join("registry_id");
+        if let Ok(existing) = std::fs::read_to_string(&path) {
+            let trimmed = existing.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        let id = deterministic_uuid(session_name);
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(&path, &id);
+        return id;
+    }
+    deterministic_uuid(session_name)
+}
+
+fn deterministic_uuid(seed: &str) -> String {
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    for b in seed.bytes() {
+        h1 ^= u64::from(b);
+        h1 = h1.wrapping_mul(0x0100_0000_01b3);
+        h2 = h2.wrapping_mul(0x0100_0000_01b3) ^ u64::from(b);
+    }
+    format!(
+        "{:08x}-{:04x}-4{:03x}-8{:03x}-{:012x}",
+        (h1 >> 32) as u32,
+        ((h1 >> 16) & 0xffff) as u16,
+        (h1 & 0x0fff) as u16,
+        ((h2 >> 48) & 0x0fff) as u16,
+        h2 & 0xffff_ffff_ffff
+    )
 }
 
 /// Read current resident set size (RSS / Working Set) in bytes on Linux, macOS, and Windows.

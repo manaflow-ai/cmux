@@ -39,6 +39,7 @@ async fn cli_live_dispatch_and_bench_against_cmuxd() {
     let server = DaemonServer::bind(DaemonConfig {
         socket_path: sock.clone(),
         state_dir: None,
+        ..DaemonConfig::default()
     })
     .unwrap();
     let sock_str = server.socket_path().display().to_string();

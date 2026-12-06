@@ -218,7 +218,7 @@ impl PtySession for UnixPtyProcess {
         let master_fd = self.master_fd;
         let child_pid = self.child_pid;
         std::thread::Builder::new().name(name).spawn(move || {
-            let mut buf = [0u8; 8192];
+            let mut buf = [0u8; 32_768];
             let mut exit_code = None;
             loop {
                 if shutdown.load(Ordering::SeqCst) {

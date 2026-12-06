@@ -39,4 +39,18 @@ struct CmuxDaemonV2BridgeTests {
         let knobs = DaemonDiagnosticKnobs(processEnvironment: ["CMUX_NEXT_DAEMON_V2": "1"])
         #expect(knobs.daemonEnvironment == ["CMUX_DAEMON_V2": "1"])
     }
+
+    @Test func v2IsPrimaryByDefaultUnlessV1EscapeHatchSet() {
+        #expect(CmuxDaemonV2Bridge.isV2PrimaryEnabled(environment: [:]))
+        #expect(!CmuxDaemonV2Bridge.isV1EscapeHatchEnabled(environment: [:]))
+        #expect(!CmuxDaemonV2Bridge.isV2PrimaryEnabled(environment: ["CMUX_NEXT_DAEMON_V1": "1"]))
+        #expect(CmuxDaemonV2Bridge.isV1EscapeHatchEnabled(environment: ["CMUX_NEXT_DAEMON_V1": "true"]))
+        #expect(!CmuxDaemonV2Bridge.isV2PrimaryEnabled(environment: ["CMUX_DAEMON_V1": "1"]))
+    }
+
+    @Test func buildStampFileDistinguishesCmuxdAndCmuxTui() {
+        let cmuxd = URL(fileURLWithPath: "/Applications/cmux.app/Contents/Resources/bin/cmuxd")
+        #expect(DaemonLauncher.buildStampFile(beside: cmuxd).path
+            == "/Applications/cmux.app/Contents/Resources/bin/cmuxd.version.json")
+    }
 }
