@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname } from "node:path";
-import { BrowserProxy, type BrowserRoute, type Dial } from "./browser.ts";
+import { BrowserProxy, type BrowserRoute, type Dial, type Egress } from "./browser.ts";
 
 // The Cloud browser's proxy (browser.ts), as one process the bridges of a computer share.
 //
@@ -237,7 +237,7 @@ export class SharedBrowser {
 export async function serveShared(
   file: string,
   dial: Dial,
-  d: { exit: (code: number) => void; log?: (line: string) => void; pollMs?: number; idleMs?: number; now?: () => number; egress?: () => Promise<boolean> } = { exit: (code) => process.exit(code) },
+  d: { exit: (code: number) => void; log?: (line: string) => void; pollMs?: number; idleMs?: number; now?: () => number; egress?: Egress } = { exit: (code) => process.exit(code) },
 ): Promise<"served-by-another" | { port: number; check: () => Promise<void>; stop: () => void }> {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   let state = readShared(file);

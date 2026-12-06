@@ -154,23 +154,37 @@ test("the proxy carries a public host to the machine unresolved, and only where 
   expect(dialFailure(new Error("tunnels go to the machine's own ports only"))).toBe("unsupported");
 });
 
-test("the proxy asks the control plane once whether it passes hosts on; a no is asked again later", async () => {
-  let calls = 0;
-  const yes = egressAsk(async () => (calls++, { features: { netEgress: true } }));
-  expect(await yes()).toBe(true);
-  expect(await yes()).toBe(true);
-  expect(calls).toBe(1);
-  let answer: Record<string, unknown> = {};
-  const later = egressAsk(async () => ({ features: answer }), 0);
-  expect(await later()).toBe(false);
-  answer = { netEgress: true };
+test("a machine is asked once whether it takes hosts: the control plane and the machine's program must both", async () => {
+  let asks = 0;
+  const dials: string[] = [];
+  const words: Record<string, string> = { m_new: "tunnels do not go to 0.0.0.0", m_old: "tunnels go to the machine's own ports only", m_down: "machine is not connected" };
+  const dial = async (machine: string, _port: number, host?: string) => {
+    dials.push(`${machine} ${host}`);
+    throw new Error(words[machine]!);
+  };
+  const egress = egressAsk(async () => (asks++, { features: { netEgress: true } }), dial, 0);
+  expect(await egress("m_new")).toBe(true);
+  expect(await egress("m_new")).toBe(true);
+  expect(dials).toEqual(["m_new 0.0.0.0"]);
+  // A machine from before: no, and asked again later (it may be replaced by a new image under the same id).
+  expect(await egress("m_old")).toBe(false);
+  words.m_old = words.m_new!;
   await new Promise((r) => setTimeout(r, 5));
-  expect(await later()).toBe(true);
-  expect(await egressAsk(async () => Promise.reject(new Error("down")))()).toBe(false);
+  expect(await egress("m_old")).toBe(true);
+  expect(await egress("m_down")).toBe(false);
+  // A control plane that does not pass hosts on: the machine is not asked.
+  const before = dials.length;
+  expect(await egressAsk(async () => ({ features: {} }), dial)("m_new")).toBe(false);
+  expect(await egressAsk(async () => Promise.reject(new Error("down")), dial)("m_new")).toBe(false);
+  expect(dials.length).toBe(before);
 });
 
 test("end to end: the proxy, the control plane and the machine carry a named host", async () => {
-  const proxy = new BrowserProxy(streamDial({ baseUrl: app.url }), undefined, undefined, async () => true);
+  const dial = streamDial({ baseUrl: app.url });
+  const egress = egressAsk(() => fetch(`${app.url}/v1/capabilities`).then((r) => r.json()) as Promise<{ features?: Record<string, unknown> }>, dial);
+  // For real: this control plane passes hosts on and this machine takes them.
+  expect(await egress(machineId)).toBe(true);
+  const proxy = new BrowserProxy(dial, undefined, undefined, egress);
   const route = await proxy.route(machineId);
   const authority = `app.localhost:${web.port}`;
   // `*.localhost` is the machine's own; a name that is not loopback goes with its host (covered above with a fake dial).

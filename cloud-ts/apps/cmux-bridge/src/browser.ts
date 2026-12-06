@@ -82,25 +82,35 @@ export function loopbackAuthority(authority: string): { host: string; port: numb
   return a?.loopback ? { host: a.host, port: a.port } : undefined;
 }
 
+/** Whether `machineId` takes a tunnel that names a host: the Cloud browser's proxy carries every host of a tab only then. */
+export type Egress = (machineId: string) => Promise<boolean>;
+
 /**
- * Whether the control plane passes a tunnel's host on to the machine (capability `netEgress`), from `ask` (its
- * `GET /v1/capabilities`); asked once, and a "no" or a failed ask again after half a minute.
+ * Whether a tunnel to `machineId` may name a host: the control plane passes it on (capability `netEgress`, from
+ * `ask`, its `GET /v1/capabilities`) and the machine's program takes it. The machine is asked with a tunnel to
+ * 0.0.0.0, which a machine that takes hosts refuses in its own words without resolving anything, and one from
+ * before refuses as "own ports only". A yes is kept; a no, or an ask that failed, is asked again after `againMs`.
  */
-export function egressAsk(ask: () => Promise<{ features?: Record<string, unknown> }>, againMs = 30_000): () => Promise<boolean> {
-  let answer: Promise<boolean> | undefined;
-  let at = 0;
-  return () => {
-    if (answer && at && Date.now() - at >= againMs) answer = undefined;
-    if (!answer) {
-      at = 0;
-      const asked = (answer = ask()
-        .then((c) => c.features?.netEgress === true)
-        .catch(() => false));
-      void asked.then((yes) => {
-        if (!yes && answer === asked) at = Date.now();
-      });
-    }
-    return answer;
+export function egressAsk(ask: () => Promise<{ features?: Record<string, unknown> }>, dial: Dial, againMs = 30_000): Egress {
+  const answers = new Map<string, { answer: Promise<boolean>; noAt: number }>();
+  return (machineId) => {
+    const had = answers.get(machineId);
+    if (had && !(had.noAt && Date.now() - had.noAt >= againMs)) return had.answer;
+    const entry = { answer: Promise.resolve(false), noAt: 0 };
+    entry.answer = (async () => {
+      if ((await ask()).features?.netEgress !== true) return false;
+      try {
+        (await dial(machineId, 1, "0.0.0.0")).close();
+        return false;
+      } catch (e) {
+        return /tunnels do not go to/i.test(String((e as Error)?.message ?? e));
+      }
+    })().catch(() => false);
+    void entry.answer.then((yes) => {
+      if (!yes) entry.noAt = Date.now();
+    });
+    answers.set(machineId, entry);
+    return entry.answer;
   };
 }
 
@@ -153,8 +163,8 @@ export class BrowserProxy {
      * usernames that name their machine outright, so a route stays good across the bridges that come and go.
      */
     private readonly shared?: { secret: string; machine: (username: string) => string | undefined },
-    /** Whether a host that is not loopback may be dialed (the control plane passes it on). Absent: never. */
-    private readonly egress?: () => Promise<boolean>,
+    /** Whether a host that is not loopback may be dialed on a machine (`egressAsk`). Absent: never. */
+    private readonly egress?: Egress,
   ) {
     this.secret = shared?.secret ?? randomBytes(32).toString("hex");
   }
@@ -241,7 +251,7 @@ export class BrowserProxy {
       return refuse("407 Proxy Authentication Required");
     const target = connectAuthority(authority);
     if (!target) return refuse("403 Forbidden");
-    if (!target.loopback && !(await this.egress?.())) return refuse("403 Forbidden", "unsupported");
+    if (!target.loopback && !(await this.egress?.(machineId))) return refuse("403 Forbidden", "unsupported");
     let tunnel: Tunnel;
     try {
       // The host goes as the tab named it: the machine resolves it, never this computer.
