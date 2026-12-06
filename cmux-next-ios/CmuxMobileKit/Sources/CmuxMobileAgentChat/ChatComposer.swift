@@ -334,8 +334,7 @@ struct ChatComposer: View {
         // less takes the offer, and the grown draft ran outside the rounded
         // card (user report 2026-11-12, the same rule as the terminal composer).
         .fixedSize(horizontal: false, vertical: true)
-        .glassEffect(.regular, in: .rect(cornerRadius: collapsed ? ChatComposerMetrics.restHeight / 2 : ChatComposerMetrics.cardRadius,
-                                         style: .continuous))
+        .modifier(ExpChatGlass(radius: collapsed ? ChatComposerMetrics.restHeight / 2 : ChatComposerMetrics.cardRadius))
         // ChatGPT's widths: 24 pt from the screen's sides with the keyboard down, 12 pt with it up.
         .padding(.horizontal, ChatComposerMetrics.sideMargin(keyboardUp: focus.wrappedValue))
         .animation(.cmuxMobileSmooth.unlessReduceMotion, value: focus.wrappedValue)
@@ -1210,5 +1209,31 @@ struct ChatPromptSentAction {
 
 extension EnvironmentValues {
     @Entry var chatPromptSent = ChatPromptSentAction(run: {})
+}
+#endif
+
+
+#if os(iOS)
+/// EXPERIMENT ONLY (not for the PR): `-cmuxExpChatGlass 1` puts UIKit's glass behind the card.
+struct ExpChatGlass: ViewModifier {
+    let radius: CGFloat
+    func body(content: Content) -> some View {
+        if UserDefaults.standard.integer(forKey: "cmuxExpChatGlass") == 1 {
+            content.background { ExpChatUIKitGlass(cornerRadius: radius) }
+        } else {
+            content.glassEffect(.regular, in: .rect(cornerRadius: radius, style: .continuous))
+        }
+    }
+}
+
+struct ExpChatUIKitGlass: UIViewRepresentable {
+    let cornerRadius: CGFloat
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        view.layer.cornerRadius = cornerRadius
+        view.layer.cornerCurve = .continuous
+        return view
+    }
+    func updateUIView(_ view: UIVisualEffectView, context: Context) { view.layer.cornerRadius = cornerRadius }
 }
 #endif

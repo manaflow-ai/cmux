@@ -64,12 +64,19 @@ final class ExpSystemFieldsProbeUITests: XCTestCase {
     }
 
     @MainActor
-    func testChatComposer() throws {
-        for (look, appearance) in [("dark", XCUIDevice.Appearance.dark), ("light", .light)] {
+    func testChatComposer() throws { try chat(prefix: "chat", extra: [], looks: [("dark", .dark), ("light", .light)]) }
+
+    @MainActor
+    func testChatComposerUIKitGlass() throws { try chat(prefix: "chatuikit", extra: ["-cmuxExpChatGlass", "1"], looks: [("dark", .dark)]) }
+
+    @MainActor
+    private func chat(prefix: String, extra: [String], looks: [(String, XCUIDevice.Appearance)]) throws {
+        for (look0, appearance) in looks {
+            let look = prefix == "chat" ? look0 : look0
             XCUIDevice.shared.appearance = appearance
             let app = XCUIApplication()
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "kbd-chat"]
+            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "kbd-chat"] + extra
             app.launch()
             let field = app.textViews["chat.composer.field"]
             if !field.waitForExistence(timeout: 30) { app.buttons["agentChat.composer.collapsed"].firstMatch.tap() }
@@ -78,16 +85,16 @@ final class ExpSystemFieldsProbeUITests: XCTestCase {
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
             field.typeText("one")
             Thread.sleep(forTimeInterval: 1.5)
-            snap(app, "chat-\(look)-1", field: field)
+            snap(app, "\(prefix)-\(look)-1", field: field)
             field.typeText("\ntwo\nthree")
             Thread.sleep(forTimeInterval: 1.5)
-            snap(app, "chat-\(look)-3", field: field)
+            snap(app, "\(prefix)-\(look)-3", field: field)
             field.typeText((4...12).map { "\nline \($0)" }.joined())
             Thread.sleep(forTimeInterval: 1.5)
-            snap(app, "chat-\(look)-max", field: field)
+            snap(app, "\(prefix)-\(look)-max", field: field)
             field.swipeDown(velocity: .slow)
             Thread.sleep(forTimeInterval: 2)
-            snap(app, "chat-\(look)-max-scrolled", field: field)
+            snap(app, "\(prefix)-\(look)-max-scrolled", field: field)
             app.terminate()
         }
     }

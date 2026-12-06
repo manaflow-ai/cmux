@@ -74,6 +74,7 @@ struct TerminalComposer: View {
         // 2026-11-12: "whoa it go down"). With no height offered (the
         // intrinsic size) the frame is the card's own height.
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
+        .modifier(ExpGlass.Host())
         .animation(.smooth(duration: 0.3).unlessReduceMotion, value: model.attachments.count)
         .onChange(of: model.composerText) { _, _ in model.composerEdited() }
         .lazyPhotosPicker(isPresented: $model.showPhotoPicker, selection: $photoItems, maxSelectionCount: 6,
@@ -369,7 +370,21 @@ enum ExpGlass {
             case 8: content.glassEffect(.regular, in: shape)
             case 9: content.clipShape(shape).background { Color.clear.glassEffect(.regular.interactive(), in: shape) }
             case 13: content.padding(.vertical, 8).glassEffect(.regular, in: shape)
+            case 21: content.clipShape(shape).background { ExpUIKitGlass(cornerRadius: TerminalDockMetrics.fieldCornerRadius, interactive: true) }
             default: content.clipShape(shape).glassSurface(in: shape)
+            }
+        }
+    }
+}
+
+extension ExpGlass {
+    /// 20, 21: the composer's host keeps one tall height whatever the draft (the chat dock's shape).
+    struct Host: ViewModifier {
+        func body(content: Content) -> some View {
+            if ExpGlass.variant == 20 || ExpGlass.variant == 21 {
+                content.frame(height: 420, alignment: .bottom)
+            } else {
+                content
             }
         }
     }
