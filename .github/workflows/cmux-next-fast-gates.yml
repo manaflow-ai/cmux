@@ -762,7 +762,7 @@ jobs:
         id: fsr-bun-cache
         timeout-minutes: 2
         if: ${{ startsWith(runner.name, 'fsr-') && (steps.prepare.outputs.web == 'true' || steps.prepare.outputs.checks == 'true') }}
-        run: bash scripts/ci/fsr-bun-cache.sh check bun-web-lint webviews/bun.lock web/bun.lock cmux-tui/frontends/web/bun.lock
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/fsr-bun-cache.sh" check bun-web-lint webviews/bun.lock web/bun.lock cmux-tui/frontends/web/bun.lock
 
       # Restore only, on pull requests and dispatches alike: cmux-next-web-lint.yml's web-lint job saves this key on
       # each feat-cmux-next push. A pull request's own save was a copy of about 1.2 GB in that pull request's scope,
