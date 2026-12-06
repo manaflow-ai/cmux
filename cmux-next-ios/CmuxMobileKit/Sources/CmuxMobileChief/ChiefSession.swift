@@ -251,6 +251,7 @@ public final class ChiefSession {
         case let mac as ChiefDaemonBackend:
             // Its first newest page is the one the session's opening write read: the 100 newest messages
             // cross the link once per open, not twice.
+            mac.claimOpeningPageForSync()
             historySync.sync(key, cache: transcripts, pageSize: ConversationStore.macPageSize) { before, limit in
                 try await mac.syncHistoryPage(beforeSeq: before, limit: limit)
             }

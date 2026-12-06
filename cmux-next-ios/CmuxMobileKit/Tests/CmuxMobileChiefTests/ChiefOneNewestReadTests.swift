@@ -45,6 +45,7 @@ import Testing
         let channel = WriteRecordingChannel(daemon: daemon)
         let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief")
         var events = backend.events().makeAsyncIterator()
+        backend.claimOpeningPageForSync()
         try await Self.connected(&events)
         let first = try await backend.syncHistoryPage(beforeSeq: nil, limit: ChiefFirstPageTests.macPage)
         #expect(first.messages.map(\.text) == ["message 1", "message 2", "message 3"])
@@ -62,6 +63,7 @@ import Testing
         let channel = WriteRecordingChannel(daemon: daemon)
         let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief")
         var events = backend.events().makeAsyncIterator()
+        backend.claimOpeningPageForSync()
         try await Self.connected(&events)
         daemon.queueChiefMessage("Done.", deliverOn: "conversation-typing")
         await backend.setTyping(true)
@@ -71,6 +73,67 @@ import Testing
         let page = try await backend.syncHistoryPage(beforeSeq: nil, limit: ChiefFirstPageTests.macPage)
         #expect(page.messages.map(\.text) == ["Done."])
         #expect(channel.tails == [ChiefFirstPageTests.macPage, ChiefFirstPageTests.macPage])
+        backend.close()
+    }
+
+    /// A sync that starts after the opening (a later foreground's) claimed nothing: no page was kept for
+    /// it, and it reads fresh.
+    @Test func anUnclaimedOpeningPageIsNotKept() async throws {
+        let daemon = FakeDaemon()
+        daemon.queueChiefMessage("hello", deliverOn: "never")
+        let channel = WriteRecordingChannel(daemon: daemon)
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief")
+        var events = backend.events().makeAsyncIterator()
+        try await Self.connected(&events)
+        backend.claimOpeningPageForSync()
+        let page = try await backend.syncHistoryPage(beforeSeq: nil, limit: ChiefFirstPageTests.macPage)
+        #expect(page.messages.map(\.text) == ["hello"])
+        #expect(channel.tails == [ChiefFirstPageTests.macPage, ChiefFirstPageTests.macPage])
+        backend.close()
+    }
+
+    /// An image in the newest page crosses the link once per open: the store's first page and the
+    /// history sync decode the same page at once and share its read.
+    @MainActor @Test func anImageInTheNewestPageIsReadOnce() async throws {
+        let daemon = FakeDaemon()
+        _ = daemon.seedChiefPhoto(Data(count: 64))
+        for n in 1...3 { daemon.queueChiefMessage("message \(n)", deliverOn: "never") }
+        let channel = WriteRecordingChannel(daemon: daemon)
+        let cache = Self.cache()
+        defer { cache.removeAll() }
+        let session = ChiefSession(backend: ChiefOfflineBackend(), transcripts: cache)
+        session.useTranscriptAccount("user_a")
+        let sync = ChiefHistorySync()
+        session.historySync = sync
+        session.macID = "mac-A"
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief")
+        session.use(backend)
+        try await waitUntil("the first page and the synced history") {
+            session.store.hasLoadedNewest && sync.reports["mac:mac-A"] != nil
+        }
+        #expect(channel.writes.flatMap { $0 }.filter { $0 == "conversation-attachment-read" }.count == 1)
+        #expect(channel.tails == [ChiefFirstPageTests.macPage])
+        backend.close()
+    }
+
+    /// A sync replaced while it waits for the opening write (a reconnect's newer sync) stops at once and
+    /// leaves the page to its successor; the gate counts openings, so one ending wakes nobody early.
+    @Test func aCancelledWaitEndsAtOnceAndOpeningsAreCounted() async throws {
+        let gate = ChiefOpeningRead()
+        gate.begin()
+        gate.begin()
+        gate.end()
+        #expect(gate.isOpening)
+        let waiting = Task { await gate.wait() }
+        waiting.cancel()
+        await waiting.value
+        #expect(gate.isOpening)
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: WriteRecordingChannel(daemon: FakeDaemon())),
+                                         conversationID: "conv_chief")
+        backend.core.openingRead.begin()
+        let sync = Task { try await backend.syncHistoryPage(beforeSeq: nil, limit: ChiefFirstPageTests.macPage) }
+        sync.cancel()
+        await #expect(throws: CancellationError.self) { try await sync.value }
         backend.close()
     }
 

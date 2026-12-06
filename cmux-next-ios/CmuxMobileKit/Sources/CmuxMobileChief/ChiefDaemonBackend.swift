@@ -92,8 +92,16 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
         await core.takeOpeningPage(limit: limit)
     }
 
+    /// A history sync starts on this backend now (``ChiefSession/syncHistory()``): while the opening
+    /// write is on the way, its newest page is kept for that sync's first read. Without a claim the page
+    /// is not kept, so a session with no sync holds nothing and a later sync reads fresh.
+    public func claimOpeningPageForSync() {
+        core.openingRead.claim()
+    }
+
     /// The history sync's read (``ChiefSession/syncHistory()``): ``history(beforeSeq:limit:)``, except
-    /// that its first newest page is the one the opening write read, unchanged since.
+    /// that its first newest page is the one the opening write read, unchanged since, when the sync
+    /// claimed it (``claimOpeningPageForSync()``).
     public func syncHistoryPage(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
         try await core.syncHistoryPage(beforeSeq: beforeSeq, limit: limit)
     }
@@ -179,7 +187,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
         /// That page's messages and the `rev` it was read at, until the store's first load takes it.
         private var openingPage: (rev: UInt64, messages: [[String: Any]])?
         /// The same page for the history sync's first newest read (``syncHistoryPage(beforeSeq:limit:)``),
-        /// until it takes it: the sync starts with the session, and read the same 100 messages again.
+        /// kept only when a sync claimed it during the opening, until it takes it: the sync starts with the
+        /// session, and read the same 100 messages again.
         private var openingPageForSync: (rev: UInt64, messages: [[String: Any]])?
         /// The opening write while it is on the way (from ``ChiefDaemonBackend/events()`` until
         /// `connect` keeps its page, or the session fails).
@@ -287,27 +296,34 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
         }
 
         /// Reads the bytes of every attachment part not seen yet, so the
-        /// message renders from them (the owner serves no URL).
+        /// message renders from them (the owner serves no URL). A read already on the way for that file
+        /// (the store's first page and the history sync decode the same newest page at once) is shared,
+        /// so its bytes cross the link once.
         private func hydrate(_ object: [String: Any]) async {
             guard let id = conversationID else { return }
             for part in object["parts"] as? [[String: Any]] ?? [] where part["type"] as? String == "attachment" {
                 guard let hash = part["hash"] as? String, attachmentBytes[hash] == nil else { continue }
-                var data = Data()
-                var complete = false
-                while true {
-                    guard let chunk = try? await call("conversation-attachment-read", [
-                        "conversation": id, "hash": hash, "offset": data.count, "length": Self.chunkBytes,
-                    ]), let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else { break }
-                    data.append(bytes)
-                    if chunk["eof"] as? Bool ?? true || bytes.isEmpty {
-                        complete = true
-                        break
-                    }
-                }
-                // Only a whole file is kept: a read that failed partway keeps
-                // nothing, so the next time the message decodes it reads again
-                // (a kept half would draw as a broken image for good).
-                if complete, !data.isEmpty { attachmentBytes[hash] = data }
+                let read = attachmentReads[hash] ?? Task { await self.readAttachment(hash, in: id) }
+                attachmentReads[hash] = read
+                let data = await read.value
+                if attachmentReads[hash] == read { attachmentReads[hash] = nil }
+                if let data, attachmentBytes[hash] == nil { attachmentBytes[hash] = data }
+            }
+        }
+
+        /// Attachment reads on the way, by hash (``hydrate(_:)``).
+        private var attachmentReads: [String: Task<Data?, Never>] = [:]
+
+        /// One attachment's bytes, in `conversation-attachment-read` chunks; nil unless the whole file
+        /// came: a kept half would draw as a broken image for good, so the next decode reads again.
+        private func readAttachment(_ hash: String, in id: String) async -> Data? {
+            var data = Data()
+            while true {
+                guard let chunk = try? await call("conversation-attachment-read", [
+                    "conversation": id, "hash": hash, "offset": data.count, "length": Self.chunkBytes,
+                ]), let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else { return nil }
+                data.append(bytes)
+                if chunk["eof"] as? Bool ?? true || bytes.isEmpty { return data.isEmpty ? nil : data }
             }
         }
 
@@ -414,6 +430,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
         func syncHistoryPage(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
             if beforeSeq == nil {
                 await openingRead.wait()
+                // A sync replaced while it waited (a reconnect's newer one) leaves the page to its successor.
+                try Task.checkCancellation()
                 let opening = openingPageForSync
                 openingPageForSync = nil
                 if let page = await newest(limit, of: opening) { return page }
@@ -467,11 +485,18 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
 
         func run(_ continuation: AsyncStream<ConversationBackendEvent>.Continuation) async {
             self.continuation = continuation
+            var opening = true
             do {
                 // The opening page is kept (or the session failed): a sync waiting for it reads on.
-                defer { openingRead.end() }
+                defer { if opening { openingRead.end() } }
                 let id = try await resolve()
-                try await connect(id: id, lagged: false, state: await subscribeAndReadNewest(id))
+                let state = try await subscribeAndReadNewest(id)
+                if state == nil {
+                    // No page comes: a waiting sync reads its own now, not after the tail-1 fallback.
+                    opening = false
+                    openingRead.end()
+                }
+                try await connect(id: id, lagged: false, state: state)
             } catch {
                 continuation.yield(.disconnected(reason: (error as? ConversationBackendError)?.message ?? "\(error)"))
                 return
@@ -512,7 +537,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
             absorb(summary)
             // Before `.connected`: the store's first load asks for it as soon as it hears that.
             openingPage = state.map { (rev: rev, messages: $0["messages"] as? [[String: Any]] ?? []) }
-            openingPageForSync = openingPage
+            openingPageForSync = openingRead.takeClaim() ? openingPage : nil
             continuation?.yield(.connected(info: info, meID: identity.meID, lagged: lagged))
             // With receipts off the Mac's cursor lags what this phone read.
             let server = wire.readCursor(summary, of: identity.meID)
@@ -662,33 +687,55 @@ public protocol ChiefAnswerSigning: Sendable {
 }
 
 /// The opening write (`subscribe` and the newest page) while it is on the way: a reader that must not
-/// read the same page beside it waits here until the write's page is kept or the session failed.
-/// Begun synchronously by ``ChiefDaemonBackend/events()``, before the session's task runs.
+/// read the same page beside it waits here until the write's page is kept or no page comes. Begun
+/// synchronously by ``ChiefDaemonBackend/events()``, before the session's task runs; counted, since a
+/// backend may open more than once.
 final class ChiefOpeningRead: @unchecked Sendable {
     private let lock = NSLock()
-    private var reading = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var openings = 0
+    private var claimed = false
+    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
-    func begin() { lock.withLock { reading = true } }
+    func begin() { lock.withLock { openings += 1 } }
 
     func end() {
-        let woken = lock.withLock {
-            reading = false
-            defer { waiters = [] }
-            return waiters
+        let woken = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            openings = max(0, openings - 1)
+            guard openings == 0 else { return [] }
+            defer { waiters = [:] }
+            return Array(waiters.values)
         }
         for waiter in woken { waiter.resume() }
     }
 
-    /// Returns once no opening write is on the way.
+    /// Whether an opening write is on the way (tests).
+    var isOpening: Bool { lock.withLock { openings > 0 } }
+
+    /// A history sync started while an opening write is on the way: its page is kept for that sync.
+    func claim() { lock.withLock { if openings > 0 { claimed = true } } }
+
+    /// Whether a sync claimed the page that just came; the claim is used up.
+    func takeClaim() -> Bool {
+        lock.withLock {
+            defer { claimed = false }
+            return claimed
+        }
+    }
+
+    /// Returns once no opening write is on the way, or at once when the task is cancelled.
     func wait() async {
-        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
-            let now = lock.withLock {
-                guard reading else { return true }
-                waiters.append(waiter)
-                return false
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+                let now = lock.withLock { () -> Bool in
+                    guard openings > 0, !Task.isCancelled else { return true }
+                    waiters[id] = waiter
+                    return false
+                }
+                if now { waiter.resume() }
             }
-            if now { waiter.resume() }
+        } onCancel: {
+            lock.withLock { waiters.removeValue(forKey: id) }?.resume()
         }
     }
 }
