@@ -81,7 +81,7 @@ pub(super) fn run(global: &GlobalArgs, args: &[String]) -> i32 {
             return 2;
         }
     };
-    match std::process::Command::new(&tool).args(&args).status() {
+    match cmux_process::Command::new(&tool).args(&args).status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(error) => {
             eprintln!("cmux: {}: {error}", tool.display());
