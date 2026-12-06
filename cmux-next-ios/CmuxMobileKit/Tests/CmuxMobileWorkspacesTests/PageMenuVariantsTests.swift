@@ -11,7 +11,8 @@ import Testing
 /// and tab kind it measures the menu the ≡ opens beside the drawer: its rows at the top level, the
 /// rows it repeats from the drawer (and how many of those are the tab's own management rows), the
 /// taps to seven common actions, and that every action of the tab is still reachable on the phone.
-/// Each measurement is printed as one `PAGEMENU_METRIC {json}` line for the report.
+/// Each measurement is one `PAGEMENU_METRIC {json}` line of the attachment `pagemenu-metrics.txt`
+/// (also printed) for the report.
 @MainActor @Suite(.serialized) struct PageMenuVariantsTests {
     /// The terminal's own rows as the Ghostty content lists them (`GhosttyTerminalTabContent.actions`).
     @MainActor final class GhosttyLikeTerminal: TerminalTabContent {
@@ -112,16 +113,26 @@ import Testing
                       rows: top.map { $0.children.isEmpty ? $0.title : "\($0.title) ›" })
     }
 
-    /// Every variant on every kind: measured, printed, and held to its promise.
+    /// The lines, printed and kept as a test attachment (the run's evidence keeps attachments, not
+    /// the test's output).
+    func record(_ lines: [String], _ name: String) {
+        let text = lines.joined(separator: "\n")
+        print(text)
+        Testing.Attachment.record(text, named: name)
+    }
+
+    /// Every variant on every kind: measured, recorded, and held to its promise.
     @Test func everyVariantOnEveryKind() throws {
         let (_, source) = make()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
+        var lines: [String] = []
+        defer { record(lines, "pagemenu-metrics.txt") }
         for variant in PageMenuVariant.allCases {
             for (kind, id) in Self.kinds {
                 let m = try measure(variant, kind, id, source)
                 let json = try encoder.encode(m)
-                print("PAGEMENU_METRIC \(String(decoding: json, as: UTF8.self))")
+                lines.append("PAGEMENU_METRIC \(String(decoding: json, as: UTF8.self))")
                 #expect(m.allReachable, "\(variant) \(kind): a row of the tab is reachable nowhere")
                 switch variant {
                 case .full:
@@ -139,13 +150,16 @@ import Testing
     }
 
     /// Today's ≡ row by row: where else the phone offers it (the drawer, a card's long-press menu,
-    /// the palette, the web page's own ⟳). One `PAGEMENU_DUP {json}` line per kind for the report.
+    /// the palette, the web page's own ⟳). One `PAGEMENU_DUP {json}` line per kind, in the attachment
+    /// `pagemenu-dup.txt`, for the report.
     @Test func todaysRowsAndWhereElseTheyAre() throws {
         struct Row: Encodable { var title: String; var drawer: Bool; var longPress: Bool; var palette: Bool; var onScreen: Bool }
         struct Table: Encodable { var kind: String; var rows: [Row] }
         let (_, source) = make()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
+        var lines: [String] = []
+        defer { record(lines, "pagemenu-dup.txt") }
         for (kind, id) in Self.kinds {
             let kit = try #require(source.tabs.first { $0.id == id })
             source.activate(id)
@@ -160,7 +174,7 @@ import Testing
             }
             #expect(rows.allSatisfy(\.drawer), "\(kind): today's ≡ lists a row the drawer does not")
             let json = try encoder.encode(Table(kind: kind, rows: rows))
-            print("PAGEMENU_DUP \(String(decoding: json, as: UTF8.self))")
+            lines.append("PAGEMENU_DUP \(String(decoding: json, as: UTF8.self))")
         }
     }
 

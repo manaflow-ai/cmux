@@ -6,7 +6,8 @@ import XCTest
 /// web page's ≡ opens (its bottom row), the same variant's menu on an agent chat and a terminal
 /// (which have no ≡ in this layout; the DEBUG hook `-tabs-kit-demo-page-menu` opens it from the top
 /// bar), B's More submenu and C's All Actions… (the command palette). Each state is a screenshot; a
-/// `PAGEMENU_MARK` line gives each menu's opening time for the recording:
+/// `PAGEMENU_MARK` line gives each menu's opening time for the recording, and `PAGEMENU_ROWS` its
+/// rows (the attachment `pagemenu-log-<appearance>-<variant>.txt`, since the run keeps attachments):
 ///
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
 ///       --arg test --arg ui=PageMenuVariantsUITests --arg video --arg device=iPhone,17,Pro,Max \
@@ -18,6 +19,8 @@ final class PageMenuVariantsUITests: XCTestCase {
     }
 
     static let variants = ["full", "page", "submenu", "palette", "drawer"]
+    /// This walk's PAGEMENU_MARK and PAGEMENU_ROWS lines.
+    private var log: [String] = []
 
     @MainActor func testVariantsLight() { for variant in Self.variants { walk(variant, "light") } }
     @MainActor func testVariantsDark() { for variant in Self.variants { walk(variant, "dark") } }
@@ -38,7 +41,14 @@ final class PageMenuVariantsUITests: XCTestCase {
                                 // Opens the active tab's page menu as each tab settles (TabsView).
                                 "-tabs-kit-demo-page-menu"]
         app.launch()
-        defer { app.terminate() }
+        log = []
+        defer {
+            let a = XCTAttachment(string: log.joined(separator: "\n"))
+            a.name = "pagemenu-log-\(name).txt"
+            a.lifetime = .keepAlways
+            add(a)
+            app.terminate()
+        }
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "\(name): workspace row\n\(app.debugDescription)")
@@ -93,7 +103,7 @@ final class PageMenuVariantsUITests: XCTestCase {
     @MainActor
     private func capture(_ app: XCUIApplication, _ variant: String, _ name: String) {
         pause(0.8)
-        print("PAGEMENU_ROWS \(name): \(menuRows(app, variant))")
+        note("PAGEMENU_ROWS \(name): \(menuRows(app, variant))")
         shot(app, "\(name)-1-menu")
         switch variant {
         case "submenu":
@@ -103,7 +113,7 @@ final class PageMenuVariantsUITests: XCTestCase {
             let list = app.descendants(matching: .any)["tabs.pageMenu.list"].firstMatch
             XCTAssertTrue(waitFor(3) { (list.value as? String) == "More" }, "\(name): More opened its rows")
             pause(0.8)
-            print("PAGEMENU_ROWS \(name) more: \(menuRows(app, variant))")
+            note("PAGEMENU_ROWS \(name) more: \(menuRows(app, variant))")
             shot(app, "\(name)-2-more")
             let back = app.buttons["tabs.pageMenu.tabs.pageMenu.back"].firstMatch
             if back.exists {
@@ -174,7 +184,7 @@ final class PageMenuVariantsUITests: XCTestCase {
             let x = (max(f.minX, s.minX) + end) / 2
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: s.midY)).tap()
             pause(0.7)
-            print("PAGEMENU_MARK \(name) page tap toward \(id): strip=\(strip.value as? String ?? "-")")
+            note("PAGEMENU_MARK \(name) page tap toward \(id): strip=\(strip.value as? String ?? "-")")
         }
         return chip.exists && chip.isSelected
     }
@@ -188,8 +198,15 @@ final class PageMenuVariantsUITests: XCTestCase {
     }
 
     /// A line the report cuts the recording by: the wall clock when a menu is about to open.
+    @MainActor
     private func mark(_ name: String, _ kind: String) {
-        print("PAGEMENU_MARK \(name) \(kind) at \(String(format: "%.3f", Date().timeIntervalSince1970))")
+        note("PAGEMENU_MARK \(name) \(kind) at \(String(format: "%.3f", Date().timeIntervalSince1970))")
+    }
+
+    @MainActor
+    private func note(_ line: String) {
+        print(line)
+        log.append(line)
     }
 
     @MainActor
