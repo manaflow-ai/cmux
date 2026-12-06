@@ -272,12 +272,18 @@ pub(crate) fn takes_connections() -> bool {
 /// The old daemon's side, at its stop: send the parked connections to the daemon that takes
 /// over, and close the side socket, which tells it there are no more. How many went.
 pub(crate) async fn hand_connections(parked: crate::server::conn_handover::Parked) -> usize {
-    let Some(stream) = SUCCESSOR.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    // A clone: the successor stays recorded while the connections settle and are captured, so
+    // [`takes_connections`] and what reads it ([`takes_prompts`]) hold until the last is sent.
+    let Some(stream) = SUCCESSOR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .and_then(|s| s.try_clone().ok())
     else {
         return 0;
     };
     // A few bytes each into the side socket's buffer, bounded by its write timeout.
-    crate::server::conn_handover::hand(parked, |fd, state| match state {
+    let handed = crate::server::conn_handover::hand(parked, |fd, state| match state {
         None => cmux_unix_socket::descriptor::send(&stream, CONN, fd.as_raw_fd()),
         Some(state) => {
             use std::io::Write as _;
@@ -291,7 +297,10 @@ pub(crate) async fn hand_connections(parked: crate::server::conn_handover::Parke
             (&stream).write_all(&frame)
         }
     })
-    .await
+    .await;
+    // Both handles closed: the next daemon reads the end of the side socket, no more come.
+    drop(SUCCESSOR.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take());
+    handed
 }
 
 /// The new daemon's side, once it serves: read the connections the old daemon sends on `side`
