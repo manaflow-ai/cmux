@@ -633,6 +633,8 @@ public final class ChiefSession {
 
     /// The store's newest message now; ``lastMessage`` follows it.
     @ObservationIgnored private var newestMessage: ConversationMessage?
+    /// The newest message seen in the open conversation, now; `seenMessageID` follows it.
+    @ObservationIgnored private var seenNow: String?
     @ObservationIgnored private var listPublishTask: Task<Void, Never>?
     @ObservationIgnored private var listPublishedAt: ContinuousClock.Instant?
     /// While the conversation is on screen, the list hears of a new message this long after it
@@ -651,7 +653,7 @@ public final class ChiefSession {
     /// So with the conversation on screen the list is told a moment later, and at most four
     /// times a second; with it off screen, at once.
     private func publishListSoon() {
-        guard lastMessage != newestMessage || unreadCount != store.unreadCount else { return }
+        guard lastMessage != newestMessage || unreadCount != store.unreadCount || seenMessageID != seenNow else { return }
         guard isVisible else { return publishList() }
         guard listPublishTask == nil else { return }
         var wait = listPublishDelay
@@ -668,6 +670,7 @@ public final class ChiefSession {
         listPublishTask?.cancel()
         listPublishTask = nil
         listPublishedAt = ContinuousClock().now
+        if seenMessageID != seenNow { seenMessageID = seenNow }
         if lastMessage != newestMessage { lastMessage = newestMessage }
         if unreadCount != store.unreadCount {
             // Read on another device (the Mac): its alerts here are read too.
@@ -678,7 +681,8 @@ public final class ChiefSession {
 
     /// The conversation is on screen: what it shows now has been seen.
     public func markSeen() {
-        seenMessageID = newestMessage?.id
+        seenNow = newestMessage?.id
+        seenMessageID = seenNow
         guard let id = conversationID else { return }
         // Kept for the next launch (in memory only, every question seen
         // before a relaunch came back as Needs You).
@@ -785,9 +789,12 @@ public final class ChiefSession {
             lastTurnFailure = failure
             lastTurnFailureID = failure == nil ? nil : newest?.id
         }
-        if isVisible, seenMessageID != newest?.id {
-            seenMessageID = newest?.id
-            if let seen = seenMessageID, let id = conversationID, preferences.seenMessageID(id) != seen {
+        // Seen in the open conversation, and kept for the next launch at once. The list's own
+        // copy (`seenMessageID`) follows with `lastMessage`: changed here, it would draw the
+        // list again for every message, and for a moment call the message before it unseen.
+        if isVisible, seenNow != newest?.id {
+            seenNow = newest?.id
+            if let seen = seenNow, let id = conversationID, preferences.seenMessageID(id) != seen {
                 preferences.setSeenMessageID(seen, id)
             }
         }

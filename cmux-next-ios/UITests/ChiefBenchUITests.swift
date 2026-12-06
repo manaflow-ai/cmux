@@ -30,7 +30,7 @@ final class ChiefBenchUITests: ChiefBenchCase {
         shot("open-cold")
         send("close")
         pause(1.2)
-        send("begin", ["name": "open-again", "still": true])
+        send("begin", ["name": "open-again", "still": true, "trace": true])
         send("open")
         pause(2.5)
         send("end")
@@ -321,6 +321,20 @@ final class ChiefConversationBoundUITests: ChiefBenchCase {
         XCTAssertEqual(jumped["atNewest"] as? Bool, true, "the jump shows the newest messages (state \(jumped))")
         XCTAssertEqual(jumped["newest"] as? Int, jumped["head"] as? Int, "the jump ends on the conversation's newest message (state \(jumped))")
         XCTAssertEqual(jumped["pinned"] as? Bool, true, "the jump leaves the reader following the newest message (state \(jumped))")
+        // Left from far up and opened again: the conversation opens on its newest message (the
+        // store outlives the screen, and its window was still far up in history).
+        send("deep", ["pages": 44], timeout: 120)
+        let away = try XCTUnwrap(state(), "the runner's state")
+        XCTAssertEqual(away["atNewest"] as? Bool, false, "44 pages up again, the newest side left memory (state \(away))")
+        send("close")
+        pause(1.2)
+        send("open")
+        pause(2.5)
+        shot("bound-reopened")
+        let reopened = try XCTUnwrap(state(), "the runner's state")
+        XCTAssertEqual(reopened["atNewest"] as? Bool, true, "opened again, the window holds the newest messages (state \(reopened))")
+        XCTAssertEqual(reopened["newest"] as? Int, reopened["head"] as? Int, "opened again, the newest row is the conversation's newest message (state \(reopened))")
+        XCTAssertEqual(reopened["pinned"] as? Bool, true, "opened again, the reader follows the newest message (state \(reopened))")
         judge(try finish("bound"), still: [], reader: ["bound-reading"])
     }
 }

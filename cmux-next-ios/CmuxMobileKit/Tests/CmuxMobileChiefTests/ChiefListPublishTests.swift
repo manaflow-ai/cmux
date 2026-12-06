@@ -12,7 +12,7 @@ import Testing
 @Suite @MainActor struct ChiefListPublishTests {
     private func message(_ index: Int) -> ConversationMessage {
         ConversationMessage(id: "m\(index)", seq: index, clientMessageID: "chief-\(index)",
-                            senderID: "agent_mux", sentAt: Date(), text: "message \(index)")
+                            senderID: ChiefIdentity.standard.chiefID, sentAt: Date(), text: "message \(index)?")
     }
 
     @Test func aBurstInTheOpenConversationReachesTheListOnceItIsOver() async throws {
@@ -28,6 +28,8 @@ import Testing
         changes.watch {
             _ = session.lastMessage
             _ = session.unreadCount
+            // Home's row and its Needs You filter: both read what the open conversation has seen.
+            _ = session.needsYou
         }
         for index in 1...40 {
             backend.continuation.yield(.message(message(index), eventSeq: index))
@@ -44,6 +46,8 @@ import Testing
         session.isVisible = false
         #expect(session.lastMessage?.id == "m40")
         #expect(session.unreadCount == session.store.unreadCount)
+        // Every one of them was seen in the open conversation: Chief's question does not wait.
+        #expect(!session.isWaitingOnYou)
     }
 
     @Test func theOpenConversationTellsTheListAMomentLater() async throws {

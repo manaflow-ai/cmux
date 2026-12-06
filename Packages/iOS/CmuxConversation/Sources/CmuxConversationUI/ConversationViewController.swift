@@ -446,6 +446,11 @@ public final class ConversationViewController: UIViewController {
         installCatchUp()
         observeKeyboardFrames()
         installTranslation()
+        // A conversation opens on its newest message. The store can outlive its screen (a
+        // Chief's session keeps it), and a reader who left from far up in history left the
+        // window there: the next screen would open on that window's last message as if it were
+        // the newest, with the new ones arriving out of sight below it.
+        store.showNewest()
         store.claimPrimary(self) { [weak self] change in self?.storeDidChange(change) }
         store.prepareLiveMessage = { [weak self] message in self?.bubbleTextPreparation(for: message) }
         store.start()
@@ -662,7 +667,8 @@ public final class ConversationViewController: UIViewController {
         // Resting on the newest message counts as following it, whatever the
         // flag says (an interactive keyboard dismissal drags the content away
         // from the bottom mid-gesture, then settles back onto it).
-        if !collectionView.isTracking, !collectionView.isDecelerating, hasPositionedInitially, isNearBottom(tolerance: 2) {
+        // (The end of a window that is away from the newest messages is not the bottom.)
+        if !collectionView.isTracking, !collectionView.isDecelerating, hasPositionedInitially, store.isAtNewest, isNearBottom(tolerance: 2) {
             isPinnedToBottom = true
         }
         // Wherever the reader is, what sits right above the composer stays
@@ -1008,6 +1014,21 @@ public final class ConversationViewController: UIViewController {
         rebuild(change: change)
     }
 
+    /// An older page lands with no motion, the reader's rows held where they are. When other
+    /// people's messages waited behind it (`applyTranscriptChange` builds them into the page),
+    /// a reader following the newest message would be left above them, the new message under
+    /// the composer until the next arrival: they end on it, as after any arrival.
+    private func followBottomAfterPage() {
+        guard isPinnedToBottom, store.isAtNewest, hasPositionedInitially, !collectionView.isTracking,
+              !collectionView.isDecelerating, activeFlights.isEmpty, pendingFlight == nil else { return }
+        let bottom = bottomOffset
+        guard collectionView.contentOffset.y < bottom.y - 0.5 else { return }
+        UIView.performWithoutAnimation {
+            collectionView.contentOffset = bottom
+            collectionView.layoutIfNeeded()
+        }
+    }
+
     /// Whether a landed page waits now (see `ConversationPageLanding`).
     func pageLandingWaits() -> Bool {
         ConversationPageLanding.waits(
@@ -1114,7 +1135,10 @@ public final class ConversationViewController: UIViewController {
         if change == .appended {
             // The window's end moved: the reader follows the bottom only at the newest message.
             isPinnedToBottom = store.isAtNewest && isNearBottom(tolerance: 44)
+            // A reader still near the new end wants the page after it.
+            maybeLoadNewer()
         }
+        if change == .prepended { followBottomAfterPage() }
         if change == .prepended || change == .appended { boundWindowSoon() }
         updateCatchUp()
         if let info = store.info, header.window != nil, !hasConfiguredHeader {
@@ -2226,7 +2250,9 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     /// that is away from the newest messages (`ConversationStore.loadNewer`): the mirror of
     /// ``maybeLoadOlder(targetOffsetY:)``.
     func maybeLoadNewer(targetOffsetY: CGFloat? = nil) {
-        guard hasPositionedInitially, !store.isAtNewest, !store.isLoadingNewer else { return }
+        // While a landed page is measured the rows on screen are behind the store: their end is
+        // not the window's end, and asking from it would read page after page before one shows.
+        guard hasPositionedInitially, !store.isAtNewest, !store.isLoadingNewer, !liveGate.isMeasuring else { return }
         let fromBottom = bottomOffset.y - (targetOffsetY ?? collectionView.contentOffset.y)
         if ConversationHistoryPrefetch.decision(distanceFromTop: fromBottom, viewport: collectionView.bounds.height) == .load {
             store.loadNewer()

@@ -517,6 +517,10 @@ public final class ConversationStore {
         arrivedTask?.cancel()
         scheduledRefreshTask?.cancel()
         olderTask?.cancel()
+        // A page read from the device lands in no stopped store (it would save this window under
+        // the key the store that replaced this one writes).
+        newerGeneration += 1
+        newerTask?.cancel()
         newestTask?.cancel()
         localTypingTask?.cancel()
         typingExpiry.values.forEach { $0.cancel() }
@@ -527,6 +531,28 @@ public final class ConversationStore {
 
     public func message(id: String) -> ConversationMessage? {
         indexByID[id].map { messages[$0] }
+    }
+
+    /// The message with `id` for a reply's quote: from the window, else from the messages a
+    /// window row quotes that the window left behind (``showNewest()``).
+    public func quoted(id: String) -> ConversationMessage? {
+        message(id: id) ?? quotedAside[id]
+    }
+
+    /// The answer to an action on a message the window held when the action began (a tapback,
+    /// an edit, Undo Send, a vote, Keep, Notify Anyway). The window can have moved since (a
+    /// trim, a send that brought the newest messages back): a message it no longer holds is
+    /// updated where it is now, among the newest kept aside or in the device's history, and is
+    /// never added to the window. There it would sit apart from its neighbours, first at the
+    /// bottom and then as the window's oldest message, and the pages between would be skipped.
+    func applyAnswer(_ updated: ConversationMessage) {
+        if indexByID[updated.id] != nil {
+            upsert(updated)
+        } else if let index = newestKept.lastIndex(where: { $0.id == updated.id }) {
+            newestKept[index] = merged(existing: newestKept[index], incoming: updated)
+        } else if let transcriptCache, let transcriptCacheKey {
+            transcriptCache.update(transcriptCacheKey, message: updated)
+        }
     }
 
     /// Where the message with `id` sits in `messages`.
@@ -1342,6 +1368,13 @@ public final class ConversationStore {
     /// window is away from them: what arrives live joins them, and ``showNewest()`` shows them
     /// with no read. Empty while ``isAtNewest``.
     private var newestKept: [ConversationMessage] = []
+    /// Messages a window row quotes that the window left behind when it came back to the newest
+    /// messages (``showNewest()``): a reply sent from far up in history keeps its quote. Replaced
+    /// on every such return, so it never holds more than one window's replies ask for.
+    private var quotedAside: [String: ConversationMessage] = [:]
+    /// The server's Send Later list held a row the window, away from the newest messages, did
+    /// not take.
+    var scheduledRowsWait = false
     /// How many of the newest messages stay in memory beside a window that is away from them.
     public static let newestKeptCount = 100
     /// A page below the window is on its way.
@@ -1463,11 +1496,12 @@ public final class ConversationStore {
         if added.isEmpty || newestKept.isEmpty || reached + 1 >= (newestKept.first?.seq ?? 0) {
             for message in newestKept where (message.seq ?? 0) > reached && indexByID[message.id] == nil
                 && !deletedMessageIDs.contains(message.id) {
-                added.append(message)
+                added.append(absorbPoll(message))
             }
             newestKept = []
             isAtNewest = true
         }
+        let reachedNewest = isAtNewest
         let start = messages.count
         let localRowsAtEnd = messages.last?.seq == nil && !messages.isEmpty
         changingMessages(from: localRowsAtEnd ? 0 : start) { messages.append(contentsOf: added) }
@@ -1478,6 +1512,15 @@ public final class ConversationStore {
         refreshReadState()
         // A server page joins the device's history (a device page is already there).
         scheduleTranscriptSave()
+        if reachedNewest { showWaitingScheduledRows() }
+    }
+
+    /// Send Later rows the server listed while the window was away from the newest messages
+    /// (``refreshScheduled()`` left them out) are asked for again now that it is back.
+    private func showWaitingScheduledRows() {
+        guard scheduledRowsWait else { return }
+        scheduledRowsWait = false
+        refreshScheduled()
     }
 
     /// Brings the window back to the conversation's newest messages at once, for a reader who
@@ -1496,17 +1539,34 @@ public final class ConversationStore {
         olderTask = nil
         olderWanted = false
         older = .idle
-        let local = messages.filter { $0.seq == nil }
-        for message in messages where message.seq != nil {
+        // Rows that exist only here stay: an unsent or failed send, a Send Later row.
+        let local = messages.filter { $0.seq == nil || $0.isScheduled }
+        // What the rows that stay quote, read from the window before it goes.
+        var quotes: [String: ConversationMessage] = [:]
+        let staying = Set(newestKept.map(\.id))
+        for message in newestKept + local {
+            var next = message.replyToID
+            // A chain of replies is short; the bound stops a cycle in bad data.
+            for _ in 0..<64 {
+                guard let id = next, !staying.contains(id), quotes[id] == nil,
+                      let target = self.message(id: id) ?? quotedAside[id] else { break }
+                if target.seq != nil, !target.isScheduled { quotes[id] = target }
+                next = target.replyToID
+            }
+        }
+        quotedAside = quotes
+        for message in messages where message.seq != nil && !message.isScheduled {
             polls.server[message.id] = nil
             pollFailures[message.id] = nil
         }
-        messages = newestKept + local
+        // The server's poll is recorded again for the rows that come back (`absorbPoll`).
+        messages = newestKept.map { absorbPoll($0) } + local
         newestKept = []
         isAtNewest = true
         sortAndReindex()
         notify(.reset)
         refreshReadState()
+        showWaitingScheduledRows()
         return true
     }
 
@@ -1633,6 +1693,8 @@ public final class ConversationStore {
 
     /// Re-sends a failed message with the same client id (server dedupes).
     public func retry(rowID: String) {
+        // Try Again is a send made now: a window away from the newest messages comes back first.
+        showNewest()
         if message(rowID: rowID)?.isScheduled == true { return retryScheduled(rowID: rowID) }
         guard let message = message(rowID: rowID), message.delivery?.isFailed == true,
               let clientID = message.clientMessageID,
@@ -1867,7 +1929,7 @@ public final class ConversationStore {
         Task { [weak self] in
             guard let self else { return }
             if let updated = try? await self.backend.keepAudio(messageID: messageID) {
-                self.upsert(updated)
+                self.applyAnswer(updated)
                 self.notify(.live(insertedRowIDs: [], sentByMe: false))
             }
         }
@@ -1897,7 +1959,7 @@ public final class ConversationStore {
             guard let self else { return }
             do {
                 let updated = try await self.backend.notifyAnyway(messageID: messageID)
-                self.upsert(updated)
+                self.applyAnswer(updated)
             } catch {
                 guard let index = self.indexByID[messageID] else { return }
                 self.messages[index].notifiedAnyway = false
@@ -1951,7 +2013,7 @@ public final class ConversationStore {
         Task { [weak self] in
             guard let self else { return }
             if let updated = try? await self.backend.react(messageID: messageID, reaction: reaction) {
-                self.upsert(updated)
+                self.applyAnswer(updated)
                 self.notify(.live(insertedRowIDs: [], sentByMe: false))
             }
         }
@@ -1991,7 +2053,7 @@ public final class ConversationStore {
             do {
                 let updated = try await self.backend.edit(messageID: messageID, text: trimmed, textRuns: runs)
                 if self.pendingEdits[messageID]?.token == token { self.pendingEdits[messageID] = nil }
-                self.upsert(updated)
+                self.applyAnswer(updated)
             } catch {
                 // A later edit owns the row now; its own reply settles it.
                 guard let pending = self.pendingEdits[messageID], pending.token == token else { return }
@@ -2107,7 +2169,7 @@ public final class ConversationStore {
             do {
                 let updated = try await self.backend.unsend(messageID: messageID)
                 self.unsendOriginals[messageID] = nil
-                self.upsert(updated)
+                self.applyAnswer(updated)
                 if let index = self.indexByID[messageID] { self.messages[index].unsendFailed = false }
             } catch {
                 guard let index = self.indexByID[messageID], self.messages[index].isUnsent else { return }
@@ -2202,6 +2264,15 @@ public final class ConversationStore {
         catchUpMarker = nil
         catchUpCount = 0
         notify(.readState)
+    }
+
+    /// The first unread message lies below a window that is away from the newest messages:
+    /// nothing above the reader waits to be caught up on (the arrow that points up is for a
+    /// first unread message above them).
+    public var catchUpIsBelowWindow: Bool {
+        guard !isAtNewest, let marker = catchUpMarker,
+              let newest = messages.last(where: { $0.seq != nil })?.seq else { return false }
+        return marker >= newest
     }
 
     /// The first message from others after the catch-up marker, once the
@@ -2553,7 +2624,7 @@ extension ConversationStore {
                 if self.polls.pendingVotes[messageID]?[optionID]?.token == token {
                     self.polls.pendingVotes[messageID]?[optionID] = nil
                 }
-                self.upsert(updated)
+                self.applyAnswer(updated)
             } catch {
                 guard self.polls.pendingVotes[messageID]?[optionID]?.token == token else { return }
                 self.polls.pendingVotes[messageID]?[optionID] = nil
@@ -2589,7 +2660,7 @@ extension ConversationStore {
             let updated = try? await self.backend.addPollOption(messageID: messageID, text: text)
             self.polls.pendingOptions[messageID]?.removeAll { $0.id == option.id }
             if let updated {
-                self.upsert(updated)
+                self.applyAnswer(updated)
             } else {
                 self.rederivePoll(messageID: messageID)
             }

@@ -1167,7 +1167,20 @@ final class ScriptedBackend: ConversationBackend, @unchecked Sendable {
         return message
     }
 
+    /// When set, a reaction is held until it opens and then answered with the message.
+    var reactionAnswerGate: PreparationGate? { get { lock.withLock { _reactionAnswerGate } } set { lock.withLock { _reactionAnswerGate = newValue } } }
+    private var _reactionAnswerGate: PreparationGate?
+    private var _reactionsAnswered = 0
+    var reactionsAnswered: Int { lock.withLock { _reactionsAnswered } }
+
     func react(messageID: String, reaction: ConversationReaction?) async throws -> ConversationMessage {
+        if let gate = reactionAnswerGate {
+            await gate.wait()
+            var message = makeMessage(seq: Int(messageID.dropFirst()) ?? 0, sender: "lc")
+            if let reaction { message.reactions = [ConversationReactionMark(participantID: "me", reaction: reaction)] }
+            lock.withLock { _reactionsAnswered += 1 }
+            return message
+        }
         try await refuseHeldLocalAction()
         throw ConversationBackendError(code: -1, message: "unsupported")
     }

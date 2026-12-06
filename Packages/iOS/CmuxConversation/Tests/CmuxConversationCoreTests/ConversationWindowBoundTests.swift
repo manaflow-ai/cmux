@@ -189,6 +189,78 @@ import Testing
         backend.releaseSend()
     }
 
+    /// The return to the newest messages replaces the window: a reply sent from far up in
+    /// history lost its quote, because the message it answers was no longer loaded.
+    @Test func aReplySentFromFarUpKeepsItsQuote() async throws {
+        let (store, backend) = try await store(total: 400, loaded: 300)
+        #expect(store.trimNewer(keepingOldest: 100))
+        backend.holdSend = true
+        _ = try #require(store.send(text: "about that one", replyToID: "m150"))
+        #expect(store.isAtNewest)
+        #expect(store.message(id: "m150") == nil)
+        #expect(store.quoted(id: "m150")?.seq == 150)
+        // The next return keeps only what its own rows quote.
+        #expect(store.quoted(id: "m151") == nil)
+        backend.releaseSend()
+    }
+
+    /// A Send Later row made in a window far up in history sat at that window's end. Sent, it
+    /// became the newest message there, the pager took it for the window's newest, and the
+    /// messages between could no longer be reached.
+    @Test func aSendLaterRowFromFarUpSitsUnderTheNewestMessage() async throws {
+        let (store, _) = try await store(total: 400, loaded: 300)
+        #expect(store.trimNewer(keepingOldest: 100))
+        let rowID = try #require(store.scheduleSend(text: "later", at: Date().addingTimeInterval(3600)))
+        #expect(store.isAtNewest)
+        #expect(store.messages.last?.rowID == rowID)
+        #expect(store.messages.dropLast().last?.seq == 400)
+        // And the row stays through another return to the newest messages.
+        #expect(!store.showNewest())
+        #expect(store.messages.last?.rowID == rowID)
+    }
+
+    /// A tapback's answer came back after a send had replaced the window: the old message was
+    /// appended under the newest one, then sorted to the top as the window's oldest, and the
+    /// pages between it and the window were skipped.
+    @Test func anAnswerForAMessageTheWindowLeftAddsNoRow() async throws {
+        let (store, backend) = try await store(total: 400, loaded: 300)
+        #expect(store.trimNewer(keepingOldest: 100))
+        let gate = PreparationGate()
+        backend.reactionAnswerGate = gate
+        store.react(messageID: "m150", reaction: .heart)
+        #expect(store.showNewest())
+        gate.open()
+        try await waitUntil { backend.reactionsAnswered == 1 }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(store.message(id: "m150") == nil)
+        #expect(store.messages.compactMap(\.seq) == Array(301...400))
+        expectIndexed(store)
+        // A message the window still holds takes its answer as before.
+        store.react(messageID: "m350", reaction: .thumbsup)
+        try await waitUntil { backend.reactionsAnswered == 2 }
+        try await waitUntil { store.message(id: "m350")?.reactions.first?.reaction == .thumbsup }
+        #expect(store.messages.count == 100)
+    }
+
+    /// The catch-up arrow points up, at a first unread message above the reader. With the
+    /// window far up in history the unread messages are below it: the arrow showed, and a tap
+    /// on it did nothing.
+    @Test func unreadMessagesBelowTheWindowAreNotAboveTheReader() async throws {
+        let (store, backend) = try await store(total: 400, loaded: 300)
+        store.setViewing(true)
+        #expect(store.trimNewer(keepingOldest: 100))
+        #expect(!store.catchUpIsBelowWindow)
+        store.setViewing(false)
+        store.apply(.message(backend.makeMessage(seq: 401, sender: "lc"), eventSeq: 1))
+        store.setViewing(true)
+        #expect(store.catchUpMarker != nil)
+        #expect(store.catchUpTarget == nil)
+        #expect(store.catchUpIsBelowWindow)
+        // Back at the newest messages the first unread one is in the window.
+        #expect(store.showNewest())
+        #expect(!store.catchUpIsBelowWindow)
+    }
+
     @Test func aRowThatExistsOnlyHereKeepsTheNewestSide() async throws {
         let (store, backend) = try await store(total: 400, loaded: 300)
         backend.failNextSend = true
