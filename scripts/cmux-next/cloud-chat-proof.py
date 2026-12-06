@@ -333,6 +333,8 @@ def bundle_pids(bundle: str, pattern: str | None = None) -> list[int]:
 # one cmux-tui session and owner socket: a copy left by another slot or an older run serves its own state and
 # refuses this copy's ensure (server.different_state, run 46345728152, which #69129's same-path stop missed).
 PROOF_COPY_PATTERN = r"/_work/_temp/nightly/[^/]*\.app/Contents/"
+# How long `daemon stop` waits for a session owner that is still restoring (the CLI's own default is 120 s).
+OWNER_RESTORE_WAIT = 300
 
 
 def process_lines(pattern: str) -> list[str]:
@@ -1009,8 +1011,20 @@ if launchable_cleanup and SHIPPED_APP:
     # refusal says (`cmux daemon stop`), so an owner started from a binary outside any bundle goes too.
     evidence["owners_before_launch"] = process_lines("cmux-tui")
     stop_bundle(app_path, "stop leftover proof copies of the app", pattern=PROOF_COPY_PATTERN)
-    stop_code, stop_out, stop_err = cmux("daemon", "stop", timeout=30)
-    record("stop the app session's owner", 0, stop_out, stop_err, daemon_stop_exit=stop_code)
+    # An owner still restoring its session stops only once the restore ends, and the stop waits for that
+    # (`--restore-wait-seconds`, 120 s by default). Run 46680357562 prod cut that wait off at 30 s and launched
+    # anyway: the runner's /Applications NIGHTLY owner (pid 12078) was restoring, the launched copy waited on it,
+    # then read server.different_state for the whole 240 s ready wait ("8 of 9 probes timed out"). The same owner
+    # stopped in 2 s for the codex job 4 minutes later. Give the stop the restore's time, and an older CLI
+    # without the flag its default.
+    stop_words = ("daemon", "stop", "--restore-wait-seconds", str(OWNER_RESTORE_WAIT))
+    stop_code, stop_out, stop_err = cmux(*stop_words, timeout=OWNER_RESTORE_WAIT + 30)
+    if stop_code not in (0, 124) and "restore-wait-seconds" in stop_out + stop_err:
+        stop_code, stop_out, stop_err = cmux("daemon", "stop", timeout=150)
+    # A session whose owner did not stop refuses the launched copy (server.different_state): say so now.
+    record("stop the app session's owner", stop_code, stop_out, stop_err, daemon_stop_exit=stop_code)
+    if stop_code != 0:
+        finish("fail: stop the app session's owner")
 if launchable_cleanup:
     try:
         LAUNCH_STARTED = time.time()

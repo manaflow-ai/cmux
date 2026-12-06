@@ -53,7 +53,8 @@ class CloudChatProofTests(unittest.TestCase):
     def run_proof(self, *, backend_name="staging", backend=None, environment=None, wrong_bundle=False,
                   signed_in=True, reply="CLOUD_BROWSER_PROOF_OK title=Example Domain h1=Example Domain", cleanup_exit=0, app_exits=True,
                   from_folder=False, folder_reply=True, cut_off_chat=False, grant=False, login="", agent="claude",
-                  cache=False, secret_exit=0, cli_takes_login=True, shipped=False, codex_import=None):
+                  cache=False, secret_exit=0, cli_takes_login=True, shipped=False, codex_import=None,
+                  owner_stop=None):
         calls = []
         stored = {}
         codex = agent == "codex"
@@ -230,8 +231,14 @@ class CloudChatProofTests(unittest.TestCase):
                     value = {"deleted": True}
                 elif words == ["app", "quit", "--json"]:
                     value = {"quitting": True}
-                elif words == ["daemon", "stop"]:
-                    # A shipped app's launch first stops the session's owner (any NIGHTLY copy's).
+                elif words[:2] == ["daemon", "stop"]:
+                    # A shipped app's launch first stops the session's owner (any NIGHTLY copy's), waiting out
+                    # a restore past the CLI's own bound (run 46680357562 cut it off at 30 s).
+                    if owner_stop == "timeout":
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    if owner_stop == "old-cli" and len(words) > 2:
+                        return subprocess.CompletedProcess(command, 2, "", "unknown flag --restore-wait-seconds")
+                    self.assertGreater(timeout, 120, "The stop's bound must outlast the owner's restore wait")
                     value = {"stopped": False}
                 else:
                     self.fail(f"Unexpected CLI invocation: {words!r}")
@@ -292,6 +299,9 @@ class CloudChatProofTests(unittest.TestCase):
                 self.assertEqual(len(configs), 1, "The CLI and the launch read one scratch cmux.json")
                 expected_launch += ["--env", f"CMUX_NEXT_CONFIG_FILE={configs[0]}"]
                 self.assertFalse(configs[0].parent.exists(), "The proof removes its scratch cmux.json")
+            if owner_stop == "timeout":
+                self.assertEqual(launch.call_count, 0, "An owner that did not stop fails before the launch")
+                return stopped.exception.code, json.loads(evidence_path.read_text()), calls
             self.assertEqual(launch.call_count, 1)
             launch_args, launch_kwargs = launch.call_args
             # The app's own stdout and stderr go to the proof's scratch files, read only when it never answers.
@@ -363,10 +373,29 @@ class CloudChatProofTests(unittest.TestCase):
         steps = {step["step"]: step for step in evidence["steps"]}
         self.assertEqual(steps["selected backend active and signed in"]["exit"], 0)
         # Before its launch it stops the NIGHTLY session's owner, which any proof copy's left up (run 46345728152).
-        self.assertIn(["daemon", "stop"], calls)
-        self.assertLess(calls.index(["daemon", "stop"]), calls.index(["app", "identify", "--json"]))
-        self.assertIn("stop the app session's owner", steps)
+        stop = ["daemon", "stop", "--restore-wait-seconds", "300"]
+        self.assertIn(stop, calls)
+        self.assertLess(calls.index(stop), calls.index(["app", "identify", "--json"]))
+        self.assertEqual(steps["stop the app session's owner"]["exit"], 0)
         self.assertIn("owners_before_launch", evidence)
+
+    def test_a_shipped_nightly_whose_owner_did_not_stop_fails_before_its_launch(self):
+        # Run 46680357562 prod: the stop timed out on a restoring owner, the launch went on anyway and read
+        # server.different_state for the whole 240 s ready wait. Now it says why, before any launch.
+        code, evidence, calls = self.run_proof(backend_name="prod", shipped=True, owner_stop="timeout")
+        self.assertEqual(code, 1)
+        self.assertEqual(evidence["result"], "fail: stop the app session's owner")
+        steps = {step["step"]: step for step in evidence["steps"]}
+        self.assertEqual(steps["stop the app session's owner"]["exit"], 124)
+        self.assertNotIn("launch app", steps)
+        self.assertNotIn(["app", "identify", "--json"], calls)
+
+    def test_a_shipped_nightly_cli_without_the_restore_wait_flag_stops_on_its_default(self):
+        code, evidence, calls = self.run_proof(backend_name="prod", shipped=True, owner_stop="old-cli")
+        self.assertEqual(code, 0)
+        self.assertIn(["daemon", "stop"], calls)
+        steps = {step["step"]: step for step in evidence["steps"]}
+        self.assertEqual(steps["stop the app session's owner"]["exit"], 0)
 
     def test_a_shipped_nightly_caches_the_login_for_the_user_its_machine_list_names(self):
         # Run 45797490933: the shipped path read sign-in from list-machines but the cache step read `actual`,
