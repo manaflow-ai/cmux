@@ -1790,10 +1790,10 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile
         working-directory: scripts/cmux-next/release
-      # Right before the deploy: hold released, 6 h spacing, and production's backend changes are
+      # Right before the deploy: hold released, and production's backend changes are
       # in the candidate by ancestry or patch-equivalent cherry-pick (an older job never downgrades).
       # Exit 3 = hold: the job fails.
-      - name: Recheck the hold, the spacing and the lineage
+      - name: Recheck the hold and the lineage
         working-directory: .
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -1898,7 +1898,7 @@ jobs:
       - name: Smoke production after the rollback
         run: |
           curl -fsS https://cloud-api.cmux.dev/v1/health
-          echo "::warning title=cmux-api rolled back::automatic promotes hold the rolled-back commit; the next newer staging-proven commit promotes itself after the 6 h spacing. To stop that too, set CMUX_NEXT_PRODUCTION_HOLD to a hold value."
+          echo "::warning title=cmux-api rolled back::automatic promotes hold the rolled-back commit; the next newer staging-proven commit promotes itself. To stop that too, set CMUX_NEXT_PRODUCTION_HOLD to a hold value."
 
   # The Chief brain's off switch on production: the serving commit again with CHIEF_BRAIN_ENABLED "0"
   # (deploy-worker.sh CMUX_DEPLOY_CHIEF_OFF). Same code, so no lifecycle change: target=rollback turns
@@ -2106,8 +2106,8 @@ jobs:
   # quota ("You've hit your weekly limit"); rolling back on that would undo a good deploy. A stub journey red after
   # cloud-journey-ci.sh's own second run, when the newest hourly stub journey on production before the promote
   # (cloud-journey-prod.yml) was green, is the promote's red: production goes back to the version that served
-  # before it (prod-promote.ts rollback, as target=rollback), only while it still serves the promoted commit (the
-  # 6 h spacing keeps another promote out). Later automatic promotes hold that commit and take the next newer
+  # before it (prod-promote.ts rollback, as target=rollback), only while it still serves the promoted commit (a
+  # newer promote that lands first makes it refuse; it never rolls a newer commit back). Later automatic promotes hold that commit and take the next newer
   # staging-proven one. Across a Durable Object lifecycle change the rollback refuses and the job fails: fix
   # forward, or target=chief-off for the Chief brain.
   journey-production:
@@ -2202,7 +2202,7 @@ jobs:
           fi
           bun scripts/cmux-next/release/prod-promote.ts rollback --execute --wrangler backend/apps/api/node_modules/.bin/wrangler
           curl -fsS https://cloud-api.cmux.dev/v1/health
-          echo "::error title=cmux-api rolled back automatically::${CANDIDATE:0:12} turned production's stub journey red (green before it); automatic promotes hold it and take the next newer staging-proven commit after the 6 h spacing."
+          echo "::error title=cmux-api rolled back automatically::${CANDIDATE:0:12} turned production's stub journey red (green before it); automatic promotes hold it and take the next newer staging-proven commit."
           exit 1
       # The journey proves the deploy (its verdict annotation); it never rolls back. It runs on the model stub, as
       # the hourly production journey does (Leo, 2026-11-30: "id rather we just remove all the true calls to
