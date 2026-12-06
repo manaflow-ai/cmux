@@ -310,6 +310,8 @@ public nonisolated struct CloudMoveCLI: Sendable {
             var from: String, surface: UInt64, to: String, cwd: String, sync: FrozenSync?, thenSync: FrozenSync?, askFirst: Bool, vmKind: String?
             var toPid: Int32?
             var login: Bool
+            var toolWait: Int?
+            var historyLater: Int?
         }
         let stdin: Data?
         if let login {
@@ -323,7 +325,24 @@ public nonisolated struct CloudMoveCLI: Sendable {
             stdin = nil
         }
         return try await run(Call(from: from, surface: surface, to: to, cwd: cwd, sync: sync, thenSync: thenSync, askFirst: askFirst,
-                                  vmKind: vmKind, toPid: toPID, login: login != nil), stdin: stdin).answer
+                                  vmKind: vmKind, toPid: toPID, login: login != nil,
+                                  toolWait: Self.movePaceValue(UserDefaults.standard, Self.moveToolWaitKey),
+                                  historyLater: Self.movePaceValue(UserDefaults.standard, Self.moveHistoryLaterKey)), stdin: stdin).answer
+    }
+
+    /// Seconds a move waits for a running tool call (a build, a test) to end before it stops the turn: the turn then
+    /// moves at that tool boundary and goes on where the chat lands, to the agent one longer call (`--tool-wait`).
+    /// Off (0 or unset) by default: a running turn stops at once, as before.
+    public static let moveToolWaitKey = "cmux.cloud.moveToolWaitSeconds"
+
+    /// The last turns a move copies before the chat runs where it lands; the older history follows after
+    /// (`--history-later`). Off (0 or unset) by default: all of it is copied first.
+    public static let moveHistoryLaterKey = "cmux.cloud.moveHistoryLaterTurns"
+
+    /// A positive integer setting under `key`, else nil (off).
+    static func movePaceValue(_ defaults: UserDefaults, _ key: String) -> Int? {
+        let value = defaults.integer(forKey: key)
+        return value > 0 ? value : nil
     }
 
     /// `cmux link agent preflight`, before any update, copy or freeze: the machine's refusal in its own words (Rust's

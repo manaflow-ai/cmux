@@ -497,6 +497,15 @@ pub enum Call {
         /// The owner's agent login comes on stdin ([`super::login`]): `--login-stdin`.
         #[serde(default)]
         login: bool,
+        /// `--tool-wait SECS`: a running turn moves at its next tool boundary, its running call
+        /// (a build, a test) never cut, and is interrupted only past SECS (`link/agent_cli.rs`).
+        /// Absent (the app's setting off), a running turn stops at once, as before.
+        #[serde(default)]
+        tool_wait: Option<u64>,
+        /// `--history-later TURNS`: only the last TURNS turns are copied before the chat runs on
+        /// the target; the older history follows after it runs. Absent, all of it is copied first.
+        #[serde(default)]
+        history_later: Option<u64>,
     },
     /// `link agent preflight`: whether the machine would take the chat, asked before anything of
     /// the move runs ([`super::target_ask`]).
@@ -726,6 +735,18 @@ pub fn agent_move_flags_at_boundary(
     flags
 }
 
+/// `--tool-wait` and `--history-later` for a move whose app setting asks for them; zero is off.
+pub fn move_pace_flags(tool_wait: Option<u64>, history_later: Option<u64>) -> Vec<String> {
+    let mut flags = Vec::new();
+    if let Some(secs) = tool_wait.filter(|secs| *secs > 0) {
+        flags.extend(["--tool-wait".to_owned(), secs.to_string()]);
+    }
+    if let Some(turns) = history_later.filter(|turns| *turns > 0) {
+        flags.extend(["--history-later".to_owned(), turns.to_string()]);
+    }
+    flags
+}
+
 /// The invocation of `call`.
 pub fn invocation(call: &Call) -> Invocation {
     let plain =
@@ -762,6 +783,8 @@ pub fn invocation(call: &Call) -> Invocation {
             to_pid,
             interrupt,
             login,
+            tool_wait,
+            history_later,
         } => {
             let surface = surface.to_string();
             let mut args = words(&[
@@ -783,6 +806,7 @@ pub fn invocation(call: &Call) -> Invocation {
             if *login {
                 args.push(super::login::FLAG.to_owned());
             }
+            args.extend(move_pace_flags(*tool_wait, *history_later));
             plain(args)
         }
         Call::AgentMovePreflight { from, surface, to, vm_kind } => {
