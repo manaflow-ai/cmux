@@ -335,7 +335,7 @@ fn autocloud_catalog_labels_every_choice() {
 /// `cmux_tui::cli::autocloud`.
 #[tokio::test]
 async fn seeded_secrets_ride_only_where_the_platform_needs_them() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let token = "SEEDautocloudBearer-5c3a";
     let team = "SEEDautocloudTeam-e81b";

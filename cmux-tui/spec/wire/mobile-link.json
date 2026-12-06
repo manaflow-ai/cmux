@@ -498,6 +498,10 @@
     "webrtc-media": [
       "field:webrtc-offer#mediaFor"
     ],
+    "wg-pq-psk-v1": [
+      "field:wg-init#pqKey",
+      "field:wg-resp#pqCiphertext"
+    ],
     "wg-version=2": [
       "event:reach",
       "field:reach#from",

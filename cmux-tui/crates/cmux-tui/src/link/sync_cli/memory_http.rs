@@ -175,7 +175,7 @@ impl HttpHead {
         machine: bool,
         capability: Option<&str>,
     ) -> anyhow::Result<Self> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let http = cmux_egress::client_builder("cmux_tui::link::sync_cli::memory_http")
             .default_headers(cmux_build_space::headers()?)

@@ -19,7 +19,14 @@ pub struct Room {
 /// either end hearing about it; a ping that fails surfaces it.
 const KEEPALIVE: Duration = Duration::from_secs(20);
 
+/// Installs rustls's `aws-lc-rs` provider (`X25519MLKEM768` first) as the process default
+/// for both `ureq 3` and `tokio-tungstenite`.
+pub fn install_tls_provider() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 pub async fn connect(pairing: &Pairing, role: &str) -> Result<Room> {
+    install_tls_provider();
     let mut request = pairing.socket_url(role).into_client_request()?;
     request.headers_mut().insert(SECRET_HEADER, HeaderValue::from_str(&pairing.secret)?);
     let (socket, _) = tokio_tungstenite::connect_async(request).await.context("room connection")?;
@@ -57,6 +64,7 @@ pub async fn connect(pairing: &Pairing, role: &str) -> Result<Room> {
 
 /// The room's ICE servers.
 pub async fn ice_servers(pairing: &Pairing) -> Result<Vec<IceServer>> {
+    install_tls_provider();
     let url = pairing.room_url("ice", None);
     let secret = pairing.secret.clone();
     tokio::task::spawn_blocking(move || -> Result<Vec<IceServer>> {

@@ -2193,6 +2193,46 @@ The phone's link line names the path: "WireGuard direct", "WireGuard relay
 (and the same for WebRTC's TURN). cmux-mobile-host reports the path as
 `direct`, `turn`, `turn-tls`, `hop`, `https-relay` or `none` (`phone_up`, `phone_path`).
 
+## Post-quantum key exchange (`wg-pq-psk-v1`; added 2026-12-06, backward compatible)
+
+WireGuard agrees its keys with X25519 alone, so a recording of a tunnel could be opened by whoever
+breaks X25519 later. Its handshake mixes in an optional 32-byte preshared key; cmux fills it from an
+ML-KEM-1024 exchange (FIPS 203, the CNSA 2.0 parameter set), so the tunnel's keys depend on both
+X25519 and ML-KEM (`cmux-mobile-link` `dial/wireguard_pq.rs`).
+
+- `wg-init` `pqKey` (optional): the phone's ML-KEM-1024 encapsulation key for this session only,
+  base64 of 1568 bytes. A fresh key pair per dial.
+- `wg-resp` `pqCiphertext` (optional): the Mac's ML-KEM-1024 ciphertext to that key, base64 of
+  1568 bytes. Sent only when `wg-init` had `pqKey`.
+- Both sides set WireGuard's preshared key to HKDF-SHA256 (salt `cmux wireguard ml-kem-1024 psk v1`)
+  of the ML-KEM shared secret, with info = the session id's length (8 bytes, big-endian), the session
+  id, the phone's WireGuard public key and the Mac's.
+- An older phone sends no `pqKey`, and an older Mac ignores it and sends no `pqCiphertext`: the
+  tunnel is classical, as before (each side marks `wg_classical` on its dial timeline and logs it).
+  A ciphertext changed in flight gives the two sides different preshared keys, so the WireGuard
+  handshake fails; that never becomes a classical tunnel.
+- Downgrade: once a pair has linked with ML-KEM, neither side goes back. The phone records each
+  Mac that answered with `pqCiphertext`, the Mac each phone whose `pqKey` keyed a tunnel
+  (`dial/pq_pins.rs`: a JSON list of device ids, 0600, in the app's Application Support folder on
+  the phone and in cmux-mobile-host's state folder on the Mac). A recorded Mac's answer without
+  `pqCiphertext`, or a recorded phone's `wg-init` without `pqKey`, is refused (timeline mark
+  `wg_pq_downgrade_refused`), never linked classically. A pair with no record (a first link, an
+  older build) still links classically.
+- Scope: this guards against a passive recording of the tunnel ("record now, decrypt later") and,
+  with the record above, against stripping either field from a pair that used ML-KEM before.
+  Stripping or changing `pqCiphertext` fails the handshake, because the Mac already keyed its
+  tunnel with ML-KEM. Still open: an attacker on signaling at a pair's first link, who can also
+  swap the WireGuard keys, because the phone's `auth` (v1) does not cover the tunnel. Closing that
+  needs the phone's proof to cover the tunnel keys and this exchange (a follow-up).
+- Both values are public. The exchange needs signaling only to deliver them unchanged, as it does
+  for the WireGuard public keys beside them. The Worker forwards them like any other payload field
+  (a text frame stays far under its 64 KiB cap).
+
+The phone's own TLS (signaling to the mobile Worker, the WebSocket relay, the API, TURN over TLS)
+uses rustls's aws-lc-rs provider, which offers X25519MLKEM768 first. The Worker negotiates it
+(measured 2026-12-06). The WebRTC media session (browser video only) stays on DTLS with classical
+ECDHE until WebRTC stacks offer a post-quantum group.
+
 ## Starting cmux from a phone (`mac-standby-v1`; added 2026-12-04, on by default since T45)
 
 When cmux is not running on a Mac (the person quit it, it crashed, or the Mac restarted and nobody

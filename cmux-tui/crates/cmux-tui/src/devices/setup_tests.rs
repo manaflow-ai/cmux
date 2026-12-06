@@ -952,7 +952,7 @@ fn every_answer_to_allow_agents_is_a_line_and_none_is_a_fail() {
 #[cfg(unix)]
 #[test]
 fn seeded_feed_read_sends_no_credential() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     assert_eq!(super::verbs::http_get(FEED).unwrap(), b"{}");
     let sent: Vec<_> = cmux_egress::capture::requests_to("files-next.cmux.com")

@@ -710,6 +710,8 @@ async fn answer_session(
             ..Default::default()
         },
         block_udp: std::env::var_os("CMUX_MOBILE_DEV_PROXY_ONLY").is_some(),
+        // The phones that linked with ML-KEM before: a stripped pqKey from one of them is refused.
+        pq_pins: Some(mac_pq_pins()),
         ..DialOptions::default()
     };
     let connected = match dial::answer(&signaling, first, events, &options, LinkConfig::default()).await {
@@ -892,3 +894,15 @@ impl Drop for AbortTask {
 #[cfg(test)]
 #[path = "host_recovery_tests.rs"]
 mod recovery_tests;
+
+/// The Mac's record of phones that linked with ML-KEM (cmux-mobile-link dial/pq_pins.rs), in the
+/// host's state folder, read once per process.
+fn mac_pq_pins() -> std::sync::Arc<cmux_mobile_link::dial::pq_pins::PqPins> {
+    static PINS: std::sync::OnceLock<std::sync::Arc<cmux_mobile_link::dial::pq_pins::PqPins>> =
+        std::sync::OnceLock::new();
+    std::sync::Arc::clone(PINS.get_or_init(|| {
+        std::sync::Arc::new(cmux_mobile_link::dial::pq_pins::PqPins::load(
+            crate::config::default_state_dir().join("pq-pins.json"),
+        ))
+    }))
+}

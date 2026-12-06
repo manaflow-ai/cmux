@@ -139,6 +139,9 @@ if a.write_once and current is not None and current != body:
     sys.exit(a.conflict_exit_code)
 if a.replace_sha256 and (current is None or hashlib.sha256(current).hexdigest() != a.replace_sha256):
     sys.exit(a.conflict_exit_code)
+if a.key.endswith(".signed.json"):
+    open(os.path.join(state, "signed"), "wb").write(body)
+    sys.exit(0)
 if mode == "plain":
     sys.exit(9)
 open(path, "wb").write(body)
@@ -179,6 +182,9 @@ def run(current=None, race=None, channel="feat-cmux-next", **env):
                                 text=True, timeout=60)
         path = os.path.join(state, "object")
         after = open(path).read() if os.path.exists(path) else None
+        signed_path = os.path.join(state, "signed")
+        if env.get("SIGNED_OUT") and os.path.exists(signed_path):
+            shutil.copy(signed_path, env["SIGNED_OUT"])
         log = os.path.join(state, "upload.log")
         uploads = open(log).read().splitlines() if os.path.exists(log) else []
         return result, after, uploads
@@ -330,6 +336,46 @@ def main():
     result, after, uploads = run(pointer(OLD), channel="windows-feat-cmux-next", FAKE_WINDOWS="daemon")
     _check(result.returncode == 0 and commit_of(after) == OLD and not uploads,
            f"a Windows tree without acpmux is not pointed at: {uploads} {result.stdout}{result.stderr}")
+
+    # With SIGNING_KEY set, a signed hybrid envelope (.signed.json) is published beside the legacy
+    # channel file, carrying purpose cmux-acpmux-channel, bounded expires_at, and cmux-tui digests.
+    with tempfile.TemporaryDirectory() as sig_tmp:
+        ed_pem = os.path.join(sig_tmp, "ed.pem")
+        if subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", ed_pem],
+                          capture_output=True).returncode == 0:
+            der = subprocess.run(["openssl", "pkey", "-in", ed_pem, "-pubout", "-outform", "DER"],
+                                 capture_output=True, check=True).stdout
+            raw = der[-32:]
+            import base64
+            key_id = hashlib.sha256(raw).hexdigest()[:16]
+            keys_path = os.path.join(sig_tmp, "keys.json")
+            with open(keys_path, "w") as handle:
+                json.dump({"keys": [{"id": key_id, "ed25519": base64.b64encode(raw).decode()}]}, handle)
+            signed_out = os.path.join(sig_tmp, "channel.signed.json")
+            result, after, uploads = run(
+                SIGNING_KEY=open(ed_pem).read(),
+                CMUX_POINT_REPO_ROOT=ROOT,
+                CMUX_CHANNEL_KEYS=keys_path,
+                SIGNED_OUT=signed_out,
+            )
+            _check(result.returncode == 0, f"signed channel publish succeeded: {result.stdout}{result.stderr}")
+            _check("plain cmux-tui/channels/feat-cmux-next.signed.json" in uploads,
+                   f"signed channel uploaded beside legacy channel: {uploads}")
+            _check(os.path.exists(signed_out), "signed channel file written")
+            if os.path.exists(signed_out):
+                verify = subprocess.run(
+                    [sys.executable, os.path.join(ROOT, "scripts", "cmux-next", "web-ota-pointer.py"),
+                     "verify", "--pointer", signed_out, "--keys", keys_path,
+                     "--channel", "feat-cmux-next", "--purpose", "cmux-acpmux-channel"],
+                    capture_output=True, text=True,
+                )
+                _check(verify.returncode == 0, f"signed channel verifies: {verify.stdout}{verify.stderr}")
+                if verify.returncode == 0:
+                    payload = json.loads(verify.stdout)
+                    _check(payload.get("expires_at", 0) > payload.get("published_at", 0),
+                           f"signed channel carries bounded expires_at: {payload}")
+                    _check("cmux-tui-x86_64-unknown-linux-musl" in payload.get("binaries", {}),
+                           f"signed channel covers cmux-tui binary digest: {payload}")
 
     if FAILURES:
         for failure in FAILURES:

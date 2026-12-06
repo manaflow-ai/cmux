@@ -596,7 +596,7 @@ impl BlobFetchService {
     fn runtime(&self) -> Result<&tokio::runtime::Runtime, &str> {
         self.runtime
             .get_or_init(|| {
-                let _ = rustls::crypto::ring::default_provider().install_default();
+                let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
                 tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(RUNTIME_THREADS)
                     .thread_name("blob-fetch")

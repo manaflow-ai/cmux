@@ -175,7 +175,7 @@ fn tls_config(fqdn: &str, pem: &[u8]) -> Result<Arc<rustls::ServerConfig>> {
     let certs = CertificateDer::pem_slice_iter(pem).collect::<std::result::Result<Vec<_>, _>>()?;
     ensure!(!certs.is_empty(), "tailnet certificate is missing");
     let private = PrivateKeyDer::from_pem_slice(pem).context("tailnet private key is missing")?;
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let key = Arc::new(CertifiedKey::from_der(certs, private, &provider)?);
     let config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?

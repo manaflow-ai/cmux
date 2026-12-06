@@ -236,7 +236,7 @@ fn the_named_bundles_base_passes_the_gate() {
 /// A layer fetch is a bare GET of a public file: no credential, cookie or person header rides with it.
 #[test]
 fn seeded_layer_fetch_sends_no_credential() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let http = Http::with_timeout(std::time::Duration::from_secs(30)).unwrap();
     let url = "https://files.cmux.com/cmux-next-web/seeded-pr-probe/latest.json";

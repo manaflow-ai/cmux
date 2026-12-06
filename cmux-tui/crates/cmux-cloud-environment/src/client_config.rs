@@ -176,7 +176,7 @@ pub(crate) async fn resolve(
     // The selected origin itself must pass the same check even when a Rust
     // caller constructs Selection or Environment without the CLI parser.
     Environment::parse(&origin)?;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     // Short bounded fetches keep launch responsive; cache or the known-origin
     // fallback covers backend outages without mixing sign-in credentials.
     let client = cmux_egress::client_builder("cmux_cloud_environment::client_config")

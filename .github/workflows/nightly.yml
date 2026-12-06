@@ -8023,9 +8023,12 @@ jobs:
         env:
           PRIVATE_NAMES_TOKEN: ${{ steps.names-token.outputs.token }}
         run: f=.publish-tooling/scripts/ci/nightly-steps/fetch-private-names.sh; [ -f $f ] || f=${f#.publish-tooling/}; [ ! -f $f ] || bash $f
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Build and sign the release notes
         env:
           CONTENT_SIGNING_ED25519_PEM: ${{ secrets.CONTENT_SIGNING_ED25519_PEM }}
+          CONTENT_SIGNING_PQ_PEM: ${{ secrets.CONTENT_SIGNING_PQ_PEM }}
           SPAN_SINCE: ${{ steps.span.outputs.since }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/release-notes-sign.sh

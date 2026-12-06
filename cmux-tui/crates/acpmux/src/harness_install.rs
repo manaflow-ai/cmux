@@ -231,7 +231,7 @@ pub(crate) fn is_executable(path: &Path) -> bool {
 
 async fn fetch(url: &str) -> Result<String> {
     // The workspace builds reqwest with `rustls-no-provider` (as `managed_codex::install`).
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     // HTTPS only, redirects included: the body runs as bash, so no hop may be plaintext.
     let client = crate::happy_dial::http_client().https_only(true).build()?;
     let text = client.get(url).send().await?.error_for_status()?.text().await?;

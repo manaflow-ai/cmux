@@ -6,7 +6,7 @@ use base64::Engine;
 
 #[tokio::test]
 async fn the_callers_credential_rides_only_in_authorization_to_github() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let secret = "SEEDgitCacheToken-6f3d";
     let basic =

@@ -165,6 +165,7 @@ struct Installed {
     addr: SocketAddr,
     ca: CertificateDer<'static>,
     seen: Arc<Mutex<Vec<Captured>>>,
+    groups: Arc<Mutex<Vec<Option<rustls::NamedGroup>>>>,
 }
 
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
@@ -185,6 +186,11 @@ pub fn install() -> Result<(), String> {
 /// Every request captured so far, oldest first.
 pub fn requests() -> Vec<Captured> {
     INSTALLED.get().map(|installed| lock(&installed.seen).clone()).unwrap_or_default()
+}
+
+/// The negotiated TLS key-exchange group of every accepted capture connection, oldest first.
+pub fn negotiated_groups() -> Vec<Option<rustls::NamedGroup>> {
+    INSTALLED.get().map(|installed| lock(&installed.groups).clone()).unwrap_or_default()
 }
 
 /// The captured requests to `host`.
@@ -224,7 +230,7 @@ pub(crate) fn ws_redirect(host: &str) -> Option<(SocketAddr, Arc<rustls::ClientC
     let mut roots = rustls::RootCertStore::empty();
     roots.add(installed.ca.clone()).ok()?;
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .ok()?
@@ -265,7 +271,7 @@ impl Leaves {
         let cert = params.signed_by(&key, &self.issuer)?;
         let private = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
         let signing =
-            rustls::crypto::ring::default_provider().key_provider.load_private_key(private)?;
+            rustls::crypto::aws_lc_rs::default_provider().key_provider.load_private_key(private)?;
         Ok(Arc::new(CertifiedKey::new(vec![cert.der().clone()], signing)))
     }
 }
@@ -291,7 +297,7 @@ fn start() -> Result<Installed, Box<dyn std::error::Error>> {
     let ca = params.self_signed(&key)?.der().clone();
     let leaves = Leaves { issuer: Issuer::new(params, key), made: Mutex::new(HashMap::new()) };
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
@@ -303,20 +309,23 @@ fn start() -> Result<Installed, Box<dyn std::error::Error>> {
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
     let seen = Arc::new(Mutex::new(Vec::new()));
+    let groups = Arc::new(Mutex::new(Vec::new()));
     let kept = seen.clone();
+    let kept_groups = groups.clone();
     // Its own thread and runtime: it outlives each test's runtime.
     std::thread::Builder::new().name("egress-capture".into()).spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
         let Ok(runtime) = runtime else { return };
-        runtime.block_on(serve(listener, acceptor, kept));
+        runtime.block_on(serve(listener, acceptor, kept, kept_groups));
     })?;
-    Ok(Installed { addr, ca, seen })
+    Ok(Installed { addr, ca, seen, groups })
 }
 
 async fn serve(
     listener: std::net::TcpListener,
     acceptor: tokio_rustls::TlsAcceptor,
     seen: Arc<Mutex<Vec<Captured>>>,
+    groups: Arc<Mutex<Vec<Option<rustls::NamedGroup>>>>,
 ) {
     let Ok(listener) = tokio::net::TcpListener::from_std(listener) else { return };
     // One task per connection, owned by the server loop (it lives as long as the test process).
@@ -324,8 +333,11 @@ async fn serve(
     while let Ok((stream, _)) = listener.accept().await {
         let acceptor = acceptor.clone();
         let seen = seen.clone();
+        let groups = groups.clone();
         connections.spawn_named("egress-capture-connection", async move {
             let Ok(tls) = acceptor.accept(stream).await else { return };
+            let group = tls.get_ref().1.negotiated_key_exchange_group().map(|g| g.name());
+            lock(&groups).push(group);
             let host = tls.get_ref().1.server_name().unwrap_or_default().to_owned();
             let service = hyper::service::service_fn(move |request: Request<Incoming>| {
                 let host = host.clone();

@@ -1613,6 +1613,8 @@ async fn dial(
         // Read once, so the tunnel and its link agree (`dial_on`).
         aligned_keepalives: cmux_mobile_link::keepalive::aligned(),
         timeline: timeline.clone(),
+        // The Macs that answered with ML-KEM before: a classical answer from one of them is refused.
+        pq_pins: Some(phone_pq_pins()),
         ..DialOptions::default()
     };
     let attempt = dial_on(&socket, request, &options, reused).await;
@@ -1696,4 +1698,13 @@ async fn dial_on(
             }
         }
     }
+}
+
+/// The phone's record of Macs that answered with ML-KEM (cmux-mobile-link dial/pq_pins.rs), read once.
+fn phone_pq_pins() -> std::sync::Arc<cmux_mobile_link::dial::pq_pins::PqPins> {
+    static PINS: std::sync::OnceLock<std::sync::Arc<cmux_mobile_link::dial::pq_pins::PqPins>> =
+        std::sync::OnceLock::new();
+    std::sync::Arc::clone(
+        PINS.get_or_init(|| std::sync::Arc::new(cmux_mobile_link::dial::pq_pins::PqPins::phone_default())),
+    )
 }

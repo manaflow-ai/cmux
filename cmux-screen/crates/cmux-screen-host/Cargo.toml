@@ -11,12 +11,14 @@ name = "cmux-screen-host"
 path = "src/main.rs"
 
 [dependencies]
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
 cmux-screen-proto = { path = "../cmux-screen-proto" }
 libwebrtc = "0.3.52"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-ureq = "3"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 serde_json.workspace = true
 anyhow = "1"
 
@@ -24,3 +26,6 @@ anyhow = "1"
 screencapturekit = "11"
 unicode-segmentation = "1"
 core-graphics = { version = "0.25", features = ["highsierra"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["net", "io-util"] }

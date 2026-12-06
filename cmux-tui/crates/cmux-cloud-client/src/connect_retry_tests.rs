@@ -119,7 +119,7 @@ async fn a_request_sent_once_is_sent_as_the_patient_one() {
 /// client with [`super::CONNECT_TIMEOUT`] builds.
 #[tokio::test]
 async fn reqwest_calls_a_refused_connect_a_connect_error() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
@@ -134,7 +134,7 @@ async fn reqwest_calls_a_refused_connect_a_connect_error() {
 #[tokio::test]
 async fn the_patient_try_sends_the_built_request() {
     use std::io::{Read as _, Write as _};
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = std::thread::spawn(move || {

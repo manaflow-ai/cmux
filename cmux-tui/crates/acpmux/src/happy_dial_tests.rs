@@ -117,7 +117,7 @@ fn resolving_to(addresses: Vec<IpAddr>) -> V6FirstResolver {
 }
 
 async fn get(resolver: V6FirstResolver, port: u16) -> (String, Duration) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = reqwest::Client::builder().dns_resolver(resolver).no_proxy().build().unwrap();
     let started = Instant::now();
     let body = tokio::time::timeout(
