@@ -132,6 +132,10 @@ extension WorkspaceTabsSource {
         guard let workspace, let creator, workspace.screens.count > 1 else { return }
         let tabs = tabs(on: screen)
         guard await confirmClose(tabs, in: workspace) else { return }
+        // Its tabs' close events can come before the Mac's answer: this phone's own.
+        let closing = Set(tabs.map(\.id))
+        closingHere.formUnion(closing)
+        defer { closingHere.subtract(closing) }
         do {
             try await creator.backend.closeScreen(screen, in: workspace)
             dropClosedTabs(tabs.map(\.id))

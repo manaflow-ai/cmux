@@ -2140,8 +2140,8 @@ jobs:
   build-linux-retry:
     if: ${{ !cancelled() && needs.linux-retry-plan.outputs.target_set != '' }}
     needs: [tree-preflight, linux-retry-plan]
-    # Bounded at 2x the workflow p95 (29 min over 20 runs): a hung build leg stops here, not at the default 6 h.
-    timeout-minutes: 60
+    # No timeout-minutes here: a job that calls a reusable workflow with uses: cannot set it (invalid workflow).
+    # The called workflow bounds its build job (90 or 120 min).
     concurrency:
       group: cmux-tui-build-linux-retry-${{ github.run_id }}
       cancel-in-progress: false
@@ -3404,6 +3404,10 @@ jobs:
           pattern: chatmux-relay-*
           path: assets/chatmux-relay
           merge-multiple: true
+
+      # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
+      - name: Restore the Linux gnu-named copies
+        run: scripts/ci/restore-linux-gnu-copies.sh assets/cmux-tui assets/cmux-relay
 
       # Another run or attempt of the same commit may have published its Linux
       # cmux-tui and cmux-tui-hook to cmux-tui/<sha>/ first (every publisher
@@ -5486,6 +5490,10 @@ jobs:
         with:
           name: cmux-tui-aarch64-unknown-linux-musl
           path: assets/tree
+
+      # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
+      - name: Restore the Linux gnu-named copies for the tree
+        run: scripts/ci/restore-linux-gnu-copies.sh assets/tree
 
       # For its optional companions (acpmux and login prereader), which the tree carries: with this run's bytes at
       # hand, the helper step below need not read it back from R2. Optional:
