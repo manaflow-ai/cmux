@@ -1526,8 +1526,11 @@ public final class ConversationStore {
     /// Brings the window back to the conversation's newest messages at once, for a reader who
     /// jumps to the bottom or sends: the ones kept aside become the window (the rows above
     /// reload as pages). Returns whether the window changed (observers get `.reset`).
+    ///
+    /// `quoting` is the message a row about to be added answers (a reply being sent): it is
+    /// kept for that row's quote with what the returning rows quote (``quoted(id:)``).
     @discardableResult
-    public func showNewest() -> Bool {
+    public func showNewest(quoting: String? = nil) -> Bool {
         guard hasLoadedNewest, !isAtNewest else { return false }
         saveTranscript()
         newerGeneration += 1
@@ -1544,8 +1547,8 @@ public final class ConversationStore {
         // What the rows that stay quote, read from the window before it goes.
         var quotes: [String: ConversationMessage] = [:]
         let staying = Set(newestKept.map(\.id))
-        for message in newestKept + local {
-            var next = message.replyToID
+        func keepQuoted(from start: String?) {
+            var next = start
             // A chain of replies is short; the bound stops a cycle in bad data.
             for _ in 0..<64 {
                 guard let id = next, !staying.contains(id), quotes[id] == nil,
@@ -1554,6 +1557,8 @@ public final class ConversationStore {
                 next = target.replyToID
             }
         }
+        for message in newestKept + local { keepQuoted(from: message.replyToID) }
+        keepQuoted(from: quoting)
         quotedAside = quotes
         for message in messages where message.seq != nil && !message.isScheduled {
             polls.server[message.id] = nil
@@ -1645,7 +1650,7 @@ public final class ConversationStore {
         let (trimmed, runs) = ConversationRichText.trimmed(text, runs: textRuns)
         guard (!trimmed.isEmpty || !images.isEmpty || !files.isEmpty), let meID else { return nil }
         // A send lands under the newest message: a window away from it comes back first.
-        showNewest()
+        showNewest(quoting: replyToID)
         let leading = text.prefix { $0.isWhitespace || $0.isNewline }.utf16.count
         let clientID = makeClientMessageID()
         let attachments = images.enumerated().map { offset, image in
@@ -1886,7 +1891,7 @@ public final class ConversationStore {
     public func sendAudio(data: Data, info: ConversationAudioInfo, replyToID: String? = nil) -> String? {
         guard let meID, !data.isEmpty else { return nil }
         // A send lands under the newest message: a window away from it comes back first.
-        showNewest()
+        showNewest(quoting: replyToID)
         let clientID = makeClientMessageID()
         var localInfo = info
         localInfo.expiresAt = nil
@@ -2575,7 +2580,7 @@ extension ConversationStore {
         let choices = choices.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard (2...ConversationPoll.maxOptions).contains(choices.count), let meID else { return nil }
         // A send lands under the newest message: a window away from it comes back first.
-        showNewest()
+        showNewest(quoting: replyToID)
         let clientID = makeClientMessageID()
         let poll = ConversationPoll(
             question: question,

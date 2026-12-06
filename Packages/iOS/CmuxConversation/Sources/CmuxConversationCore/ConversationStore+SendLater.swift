@@ -67,7 +67,7 @@ extension ConversationStore {
         // Its row sits under the newest message, as a send's does: a window away from it comes
         // back first. (Left at the end of a window far up in history, the row became the sent
         // message there, and everything between it and the window could no longer be reached.)
-        showNewest()
+        showNewest(quoting: replyToID)
         let leading = text.prefix { $0.isWhitespace || $0.isNewline }.utf16.count
         let clientID = makeClientMessageID()
         let attachments = images.enumerated().map { offset, image in

@@ -247,6 +247,7 @@ import Testing
     /// on it did nothing.
     @Test func unreadMessagesBelowTheWindowAreNotAboveTheReader() async throws {
         let (store, backend) = try await store(total: 400, loaded: 300)
+        store.apply(.readState(ConversationReadState(lastReadSeq: 400, unreadCount: 0, headSeq: 400)))
         store.setViewing(true)
         #expect(store.trimNewer(keepingOldest: 100))
         #expect(!store.catchUpIsBelowWindow)
