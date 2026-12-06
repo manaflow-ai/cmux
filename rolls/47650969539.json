@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47650969539",
+  "recorded_at": "2026-12-06T13:21:49Z",
+  "reason": "cmux-tui 464251af2b06 changes the image's cmux-tui (pinned 21e473ac480c)",
+  "dry_run": false,
+  "cmux_tui": "464251af2b0699ad1d1ecf3480367e0ec360e620",
+  "fixes": [
+    {
+      "sha": "db8b656d8f99563aed942142c0cbca7f05b82d64",
+      "mergedAt": "2026-12-06T03:22:56-08:00",
+      "subject": "feat(sidebar): arc-style space swipes, pull past the last space to make one (#75714)"
+    },
+    {
+      "sha": "2673fa9794507083b1e47f5ea26f91afc13d3fb2",
+      "mergedAt": "2026-12-06T11:15:57Z",
+      "subject": "acpmux: handoff-gap-path1, a baseline for the app update version handoff (RFD 0082 path 1) (#75379)"
+    },
+    {
+      "sha": "0302a568710ce579bd33ad89d29158a05cf8bc85",
+      "mergedAt": "2026-12-06T03:15:04-08:00",
+      "subject": "Chief and acpmux: every session asks for interactive, nothing inherits or sends background (#74764)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T13:21:49Z",
+    "snapshot_id": "sh-37bdf01cd00246f1967782865e642d4f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47650969539): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7d9d407f78b2a56841f81f275334f99fee6b1bb9",
+    "image": "cloud-native-auto-464251af-47650969539-1",
+    "revision": "ci-47650969539-1",
+    "at": "2026-12-06T13:21:49Z"
+  },
+  "rolled_back": false
+}
