@@ -66,6 +66,13 @@ private final class RemoteSectionCancel {
         return use.cache.sections(machine: machine, key: AnyHashable(key + [use.context]), feed: use.feed, compute: compute)
     }
 
+    /// Starts a rows pass's use of the cache before its first machine, so the slots of machines that left are dropped
+    /// (and their observations with them) even when no remote machine is left to start the pass.
+    public static func start(_ use: Use?) {
+        guard let use, use.cache.pass != use.feed.passNumber else { return }
+        use.cache.begin(feed: use.feed)
+    }
+
     func sections(machine: String, key: AnyHashable, feed: SidebarRowFeed, compute: () -> [SidebarSection]) -> [SidebarSection] {
         if pass != feed.passNumber { begin(feed: feed) }
         seen.insert(machine)

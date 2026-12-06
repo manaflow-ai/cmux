@@ -29,7 +29,7 @@ struct SidebarRowsPassArmCostTests {
 
     private static func drainMain() async { for _ in 0..<80 { await Task.yield() } }
 
-    private static func tree(_ name: String, workspaces count: Int) -> DaemonTree {
+    static func tree(_ name: String, workspaces count: Int) -> DaemonTree {
         let workspaces = (0..<count).map { index -> WorkspaceSnapshot in
             let pane = PaneSnapshot(id: PaneID(rawValue: UInt64(index + 1)), tabs: [TabSnapshot(surface: SurfaceID(rawValue: UInt64(index + 1)), title: "zsh")])
             let screen = ScreenSnapshot(id: ScreenID(rawValue: UInt64(index + 1)), layout: .leaf(pane.id), panes: [pane])
@@ -43,7 +43,7 @@ struct SidebarRowsPassArmCostTests {
         return tree
     }
 
-    private static func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
+    static func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
     static func ms(_ duration: Duration) -> Double {
         Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
     }
@@ -100,17 +100,19 @@ struct SidebarRowsPassArmCostTests {
 
         /// One rows pass over every machine's sections, tracked as `SidebarSameTurn` tracks it, then the feed's fill
         /// (outside the tracking, as the app runs it).
-        func pass(cached: Bool = true) -> [SidebarRowSection] { timedPass(cached: cached).sections }
+        func pass(cached: Bool = true, context: Int = 0, onChange: @escaping @Sendable () -> Void = {}) -> [SidebarRowSection] {
+            timedPass(cached: cached, context: context, onChange: onChange).sections
+        }
 
         /// The pass with its two halves timed: the tracked sections walk, and the fill (a walk of every row, by design).
-        func timedPass(cached: Bool = true) -> (sections: [SidebarRowSection], sectionsMs: Double, fillMs: Double) {
+        func timedPass(cached: Bool = true, context: Int = 0, onChange: @escaping @Sendable () -> Void = {}) -> (sections: [SidebarRowSection], sectionsMs: Double, fillMs: Double) {
             let start = ContinuousClock.now
             let mapped = withObservationTracking {
                 feed.beginPass(inputs: [0] as [AnyHashable])
                 return SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: window.profileID,
                                               rows: feed.rowSource, listing: feed.listingSource,
-                                              remote: cached ? RemoteSectionCache.Use(feed: feed, context: 0) : nil)
-            } onChange: {}
+                                              remote: cached ? RemoteSectionCache.Use(feed: feed, context: context) : nil)
+            } onChange: onChange
             let filled = ContinuousClock.now
             let sections = feed.fill(mapped)
             return (sections, SidebarRowsPassArmCostTests.ms(filled - start), SidebarRowsPassArmCostTests.ms(.now - filled))
@@ -143,7 +145,7 @@ struct SidebarRowsPassArmCostTests {
         return Fixture(services: services, remotes: remotes, window: controller.state, controller: controller)
     }
 
-    private static func rows(_ sections: [SidebarRowSection], machine: String) -> [SidebarWorkspace] {
+    static func rows(_ sections: [SidebarRowSection], machine: String) -> [SidebarWorkspace] {
         sections.filter { if case .machine(let header) = $0.kind { header.id.rawValue == machine } else { false } }.flatMap(\.workspaces)
     }
 
@@ -213,5 +215,65 @@ struct SidebarRowsPassArmCostTests {
         _ = fixture.pass()
         _ = fixture.pass() // a pass drops the slots of machines the pass before it did not ask for
         #expect(fixture.cache.count == ids.count - 1)
+    }
+
+    final class Fired: @unchecked Sendable { var count = 0 }
+
+    /// The tracked pass wakes when one cached machine changes: its slot goes stale and the pass reads the revision.
+    @Test(.timeLimit(.minutes(3)))
+    func theRowsPassWakesWhenACachedMachineChanges() async throws {
+        let fixture = try await Self.fixture(machines: 4)
+        defer { fixture.controller.teardown(); fixture.controller.window?.close() }
+        _ = fixture.pass()
+        _ = fixture.pass() // every slot mapped and armed; this pass reuses them all
+        let fired = Fired()
+        _ = fixture.pass { fired.count += 1 }
+        #expect(fired.count == 0)
+        fixture.remotes[2].daemon.store.apply(snapshot: Self.tree("vm-2", workspaces: 3))
+        #expect(fired.count >= 1, "the rows pass did not wake for a change on a cached machine")
+        let before = fixture.cache.computations
+        let after = fixture.pass()
+        #expect(fixture.cache.computations - before == 1)
+        #expect(Self.rows(after, machine: fixture.remotes[2].daemon.machineID).count == 3)
+    }
+
+    /// A change of the pass's by-value inputs maps every machine again.
+    @Test(.timeLimit(.minutes(3)))
+    func aChangedContextMapsEveryMachineAgain() async throws {
+        let fixture = try await Self.fixture(machines: 6)
+        defer { fixture.controller.teardown(); fixture.controller.window?.close() }
+        _ = fixture.pass()
+        let before = fixture.cache.computations
+        _ = fixture.pass(context: 1)
+        #expect(fixture.cache.computations - before == 6)
+    }
+
+    /// The last remote machine leaving drops its slot (no machine is left to start the pass).
+    @Test(.timeLimit(.minutes(3)))
+    func theLastMachineLeavingDropsItsSlot() async throws {
+        let fixture = try await Self.fixture(machines: 1)
+        defer { fixture.controller.teardown(); fixture.controller.window?.close() }
+        _ = fixture.pass()
+        #expect(fixture.cache.count == 1)
+        _ = fixture.services.machines.removeSSH(fixture.remotes[0].machineID)
+        _ = fixture.pass()
+        #expect(fixture.cache.count == 0)
+    }
+
+    /// Every machine mapped again at once (an input every machine reads changed): each slot arms its own observation
+    /// inside the pass's, so this pass arms twice what the walk arms. Its cost next to the walk's, at 650 machines.
+    @Test(.timeLimit(.minutes(6)))
+    func everyMachineMappedAgainCostsAboutTheWalk() async throws {
+        let fixture = try await Self.fixture(machines: 650)
+        defer { fixture.controller.teardown(); fixture.controller.window?.close() }
+        _ = fixture.pass()
+        var all: [Double] = [], walk: [Double] = []
+        for run in 1...5 {
+            all.append(fixture.timedPass(context: run).sectionsMs)
+            walk.append(fixture.timedPass(cached: false).sectionsMs)
+        }
+        let (allMs, walkMs) = (Self.median(all), Self.median(walk))
+        print(String(format: "ROWSARM allstale machines=650 cached_ms=%.2f walk_ms=%.2f", allMs, walkMs))
+        #expect(allMs <= walkMs * 2, "every machine mapped again costs over twice the walk: \(allMs) vs \(walkMs)")
     }
 }
