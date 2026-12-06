@@ -1060,6 +1060,12 @@ enum Command {
         /// Checked under the handoff reservation, which refuses new clients.
         #[serde(default)]
         if_idle: bool,
+        /// A replacement owner's private side socket, next to the session
+        /// socket: once the handoff commits, the listening socket goes there
+        /// instead of closing, so the socket file never goes missing
+        /// (`server/takeover.rs`, RFD 0082 path 4). Older owners ignore it.
+        #[serde(default)]
+        hand_listener_to: Option<PathBuf>,
     },
     Ping,
     SetClientInfo {
@@ -3077,12 +3083,18 @@ use client_registry::{
 mod client_registry_views;
 
 mod listen;
+#[cfg(unix)]
+pub use listen::take_over_session_socket;
 pub use listen::{
     BoundSocket, PendingServer, START_LOCK_DEADLINE, SocketStartLock, bind_session_socket,
     connect_session_socket, prepare_socket_parent, remove_socket_start_lock, serve, serve_bound,
     serve_paused, socket_start_lock_path, verify_session_socket_directory,
 };
 mod restoring;
+#[cfg(unix)]
+mod takeover;
+#[cfg(unix)]
+pub use takeover::TakeOver;
 mod terminal_admission;
 #[cfg(all(test, unix))]
 use listen::still_at_path;
@@ -3268,6 +3280,12 @@ use command_dispatch::handle_command_with_cancellation;
 
 /// Remove the socket file (call on clean shutdown).
 pub fn cleanup(path: &Path) {
+    // Handed to a replacement owner (`takeover.rs`): the file is its; tell
+    // it the session is free instead.
+    #[cfg(unix)]
+    if takeover::release(path) {
+        return;
+    }
     let _ = std::fs::remove_file(path);
 }
 

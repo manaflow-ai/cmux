@@ -178,19 +178,19 @@ fn replace_owner(harness: &mut RecoveryHarness, n: usize) -> (u64, u64) {
     let identify = request(&harness.socket, serde_json::json!({"id": 10 + n, "cmd": "identify"}));
     let old = identify["pid"].as_u64().unwrap();
     let generation = identify["generation"].as_str().unwrap().to_string();
-    request(
-        &harness.socket,
-        serde_json::json!({"id": 11 + n, "cmd": "shutdown-daemon", "pid": old, "generation": generation}),
-    );
+    // The product's replacement: the new owner takes the socket over from
+    // the old one (`--take-over-from`, RFD 0082 path 4); the socket file
+    // stays and no client is refused.
     let mut daemon = harness.child.take().unwrap();
+    let mut command = harness.daemon_command();
+    command.arg("--take-over-from").arg(format!("{old}:{generation}"));
+    harness.child = Some(command.spawn().unwrap());
+    let new = harness.child.as_ref().unwrap().id() as u64;
     let deadline = Instant::now() + test_timeout(Duration::from_secs(30));
     while daemon.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline, "take-over {n}: the old owner did not exit");
         std::thread::sleep(Duration::from_millis(1));
     }
-    let _ = fs::remove_file(&harness.socket);
-    harness.child = Some(harness.daemon_command().spawn().unwrap());
-    let new = harness.child.as_ref().unwrap().id() as u64;
     (old, new)
 }
 
