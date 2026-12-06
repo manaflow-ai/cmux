@@ -262,3 +262,19 @@ test("handOverSkeleton preserves multiline <br> caret offsets into MarkdownField
   expect(writes).toEqual([{ value: "line1\nline2", start: 9, end: 9, direction: "none" }]);
   expect(win.document.activeElement).toBe(doc.querySelector("#root [contenteditable='true']"));
 });
+
+// A pane laid out or resized after the copy painted left the field (and its caret) where the prompt had been.
+test("the field follows its prompt when the window resizes", () => {
+  const { win, doc, copy } = page(PROMPT(EDITABLE));
+  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
+  expect(field.style.top).toBe("500px");
+  win.HTMLElement.prototype.getBoundingClientRect = function () {
+    return { left: 20, top: 120, width: 400, height: 48, right: 420, bottom: 168, x: 20, y: 120 } as DOMRect;
+  };
+  win.dispatchEvent(new win.Event("resize"));
+  expect(field.style.left).toBe("20px");
+  expect(field.style.top).toBe("120px");
+  expect(field.style.width).toBe("400px");
+  field.remove();
+  win.dispatchEvent(new win.Event("resize"));
+});
