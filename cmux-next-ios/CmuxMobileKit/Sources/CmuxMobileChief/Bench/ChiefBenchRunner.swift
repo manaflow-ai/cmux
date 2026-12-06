@@ -225,7 +225,8 @@ public final class ChiefBenchRunner {
     /// the run to them.
     static var limits: [String: Int] {
         // The window: its trim threshold, plus the page that lands before the trim that follows it
-        // (and the same again for a page already on its way). The kept-history copies: the window,
+        // (and the same again for a page already on its way), plus the newest messages kept aside,
+        // which join the page that reaches them. The kept-history copies: the window,
         // the newest messages kept beside it, the batch the cache lets go at a time, and the
         // snapshot a relaunch shows.
         let page = ChiefSession.shared.store.pageSize
@@ -233,8 +234,8 @@ public final class ChiefBenchRunner {
             "windowTrimThreshold": ConversationStore.windowTrimThreshold,
             "windowKeepCount": ConversationStore.windowKeepCount,
             "windowCap": ConversationStore.windowTrimThreshold,
-            "windowSlack": 2 * page,
-            "keptCap": ConversationStore.windowTrimThreshold + 2 * page + 2 * ConversationStore.newestKeptCount
+            "windowSlack": 2 * page + 2 * ConversationStore.newestKeptCount,
+            "keptCap": ConversationStore.windowTrimThreshold + 2 * page + 4 * ConversationStore.newestKeptCount
                 + ConversationTranscriptCache.writtenSlack + ConversationTranscriptCache.limit,
         ]
     }

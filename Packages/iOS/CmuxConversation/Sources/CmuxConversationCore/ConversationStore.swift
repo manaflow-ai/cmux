@@ -1296,19 +1296,27 @@ public final class ConversationStore {
         isLoadingNewer = true
         let generation = newerGeneration
         let cache = transcriptCache, key = transcriptCacheKey, limit = pageSize
+        // The last number below the newest messages kept aside: nothing to look for above it.
+        let ceiling = (newestKept.first?.seq ?? 0) - 1
         newerTask = Task { [weak self] in
             var page: [ConversationMessage] = []
             if let cache, let key { page = await cache.newer(key, afterSeq: newestSeq, limit: limit) ?? [] }
             var attempt = 0
+            var upper = newestSeq + limit
             while page.isEmpty {
                 guard let self, self.newerGeneration == generation else { return }
                 do {
                     // The server pages downward only: the page that ends `limit` numbers above
                     // the window starts at or below the window's newest message (numbers are
                     // whole), so what it holds above that message continues the window.
-                    let served = try await self.backend.history(beforeSeq: newestSeq + limit + 1, limit: limit)
+                    let served = try await self.backend.history(beforeSeq: upper + 1, limit: limit)
                     page = served.messages.filter { ($0.seq ?? 0) > newestSeq }
-                    break
+                    // A stretch of numbers the server no longer holds: the page above it
+                    // continues the window (joining the newest messages here would skip
+                    // whatever lies between).
+                    guard page.isEmpty, upper < ceiling else { break }
+                    upper += limit
+                    attempt = 0
                 } catch {
                     attempt += 1
                     guard attempt <= 4 else {

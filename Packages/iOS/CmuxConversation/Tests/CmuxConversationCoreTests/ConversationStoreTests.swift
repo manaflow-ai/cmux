@@ -997,6 +997,9 @@ final class ScriptedBackend: ConversationBackend, @unchecked Sendable {
         throw ConversationBackendError(code: -1, message: "choice refused")
     }
     var historyCount: Int { lock.withLock { _historyCount } }
+    /// Numbers with no message (the server let them go).
+    var missingSeqs: ClosedRange<Int>? { get { lock.withLock { _missingSeqs } } set { lock.withLock { _missingSeqs = newValue } } }
+    private var _missingSeqs: ClosedRange<Int>?
     func setHistoryMessage(_ message: ConversationMessage) {
         lock.withLock { _historyMessages[message.id] = message }
     }
@@ -1050,10 +1053,24 @@ final class ScriptedBackend: ConversationBackend, @unchecked Sendable {
         let upper = min(total, (beforeSeq ?? (total + 1)) - 1)
         let lower = max(1, upper - limit + 1)
         guard upper >= 1 else { return ConversationHistoryPage(messages: [], hasMore: false) }
-        let page = ConversationHistoryPage(
+        var page = ConversationHistoryPage(
             messages: (lower...upper).map { historyMessages["m\($0)"] ?? makeMessage(seq: $0, sender: $0 % 3 == 0 ? "me" : "lc") },
             hasMore: lower > 1
         )
+        if let hole = missingSeqs {
+            // Numbers the server no longer holds: the page is the `limit` messages below
+            // `beforeSeq` that exist.
+            var seqs: [Int] = []
+            var seq = upper
+            while seq >= 1, seqs.count < limit {
+                if !hole.contains(seq) { seqs.append(seq) }
+                seq -= 1
+            }
+            page = ConversationHistoryPage(
+                messages: seqs.reversed().map { historyMessages["m\($0)"] ?? makeMessage(seq: $0, sender: $0 % 3 == 0 ? "me" : "lc") },
+                hasMore: seq >= 1
+            )
+        }
         if let gate { await gate.wait() }
         return page
     }

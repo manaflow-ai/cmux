@@ -255,9 +255,24 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
             write.changed.merge(changed) { $1 }
             for id in newlyDeleted { write.changed[id] = nil }
             write.deleted.formUnion(newlyDeleted)
-            write.windows = windows
+            // Every stretch saved since the last write had no gap and is on its way to the disk
+            // with it: they add up (a window that moved on before the write still counts).
+            write.windows = Self.joined(write.windows + windows)
             write.reachedStart = reachedStart
         }
+    }
+
+    /// `ranges` with the ones that overlap or touch made one, ascending.
+    static func joined(_ ranges: [ClosedRange<Int>]) -> [ClosedRange<Int>] {
+        var joined: [ClosedRange<Int>] = []
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = joined.last, range.lowerBound <= last.upperBound + 1 {
+                joined[joined.count - 1] = last.lowerBound...max(last.upperBound, range.upperBound)
+            } else {
+                joined.append(range)
+            }
+        }
+        return joined
     }
 
     /// Stores one acknowledged message the store's window does not hold (an edit or a tapback
@@ -296,8 +311,8 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
               write.generation >= removedGeneration.withLock({ $0 }),
               let db = try? database(for: write.account) else { return }
         // Each stretch has no gap: it widens the synced range it overlaps (or starts one). The
-        // oldest stretch goes last, so a window far up in history joins the range the newest
-        // messages already widened.
+        // newest stretch goes first, so with nothing stored the range starts at the newest
+        // messages (stretches that touch were joined, so one pass finds every one that widens it).
         var range: ConversationHistoryDatabase.SyncedRange?? = nil
         var current = try? db.syncedRange(write.key)
         for window in write.windows.sorted(by: { $0.lowerBound > $1.lowerBound }) {

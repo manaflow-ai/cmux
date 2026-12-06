@@ -71,10 +71,8 @@ import Testing
         #expect(changes.contains(.appended))
         expectIndexed(store)
 
-        // The page that reaches the newest messages kept aside joins them: the window holds
-        // the newest message again, each message once.
-        store.loadNewer()
-        try await waitUntil { store.messages.count == 200 }
+        // The page that reaches the newest messages kept aside (251...300, then 301...400)
+        // joins them: the window holds the newest message again, each message once.
         store.loadNewer()
         try await waitUntil { store.isAtNewest }
         #expect(store.messages.compactMap(\.seq) == Array(101...400))
@@ -93,10 +91,29 @@ import Testing
         #expect(store.messages.compactMap(\.seq) == Array(101...250))
         #expect(backend.historyCount == asked + 1)
         store.loadNewer()
-        try await waitUntil { store.messages.count == 200 }
-        store.loadNewer()
         try await waitUntil { store.isAtNewest }
         #expect(store.messages.compactMap(\.seq) == Array(101...400))
+        expectIndexed(store)
+    }
+
+    /// A stretch of numbers the server no longer holds, longer than a page, lies below the
+    /// window: the page above it continues the window. An empty page there does not mean the
+    /// newest messages are next (joining them would skip what lies between).
+    @Test func aStretchWithNoMessagesBelowTheWindowIsPassedOver() async throws {
+        let (store, backend) = try await store(total: 600, loaded: 500)
+        #expect(store.trimNewer(keepingOldest: 100))
+        #expect(store.messages.compactMap(\.seq) == Array(101...200))
+        backend.missingSeqs = 201...330
+        store.loadNewer()
+        try await waitUntil { store.messages.count > 100 }
+        #expect(store.messages.compactMap(\.seq) == Array(101...200) + Array(331...350))
+        #expect(!store.isAtNewest)
+        while !store.isAtNewest {
+            let before = store.messages.count
+            store.loadNewer()
+            try await waitUntil { store.messages.count > before || store.isAtNewest }
+        }
+        #expect(store.messages.compactMap(\.seq) == Array(101...200) + Array(331...600))
         expectIndexed(store)
     }
 
@@ -234,7 +251,8 @@ import Testing
             most = max(most, store.messages.count)
             store.boundWindow(readerIndex: store.messages.count - 10)
         }
-        #expect(most <= threshold + 100)
+        // The page that reaches the newest messages brings the ones kept aside with it.
+        #expect(most <= threshold + 100 + ConversationStore.newestKeptCount * 2)
         #expect(store.messages.last?.seq == 6000)
         #expect(backend.historyCount == asked)
         // No gap and no repeat in what the window holds.
@@ -279,5 +297,35 @@ import Testing
         #expect(await cache.newer("k", afterSeq: 90, limit: 5)?.isEmpty == true)
         #expect(await cache.newer("other", afterSeq: 1, limit: 5)?.isEmpty == true)
         await MainActor.run { cache.removeAll() }
+    }
+
+    /// The store saves the whole window before it lets the newest side go, and again a moment
+    /// later as the reader pages on: both saves wait for one write. The stretch between the
+    /// window and the newest messages was in the first, so the device holds it without a gap.
+    /// Before, only the last save's stretches counted, the stored range stayed at the newest
+    /// messages, and every page on the way back down was read from the server.
+    @Test func aWindowThatMovedOnBeforeTheWriteStillCounts() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "newer-\(UUID().uuidString)")
+        let cache = ConversationTranscriptCache(directory: directory)
+        func messages(_ range: ClosedRange<Int>) -> [ConversationMessage] {
+            range.map { ConversationMessage(id: "m\($0)", seq: $0, clientMessageID: nil, senderID: "lc",
+                                            sentAt: Date(timeIntervalSince1970: Double($0)), text: "m\($0)") }
+        }
+        await MainActor.run {
+            cache.save("k", info: nil, meID: "me", messages: messages(101...400))
+            // The newest side left memory and an older page landed, before any write.
+            cache.save("k", info: nil, meID: "me", messages: messages(51...200), newest: messages(301...400))
+        }
+        #expect(await cache.newer("k", afterSeq: 200, limit: 50)?.compactMap(\.seq) == Array(201...250))
+        #expect(await cache.syncedRange("k")?.oldestSeq == 51)
+        #expect(await cache.syncedRange("k")?.newestSeq == 400)
+        await MainActor.run { cache.removeAll() }
+    }
+
+    @Test func stretchesThatTouchBecomeOne() {
+        #expect(ConversationTranscriptCache.joined([301...400, 51...200, 101...300]) == [51...400])
+        #expect(ConversationTranscriptCache.joined([301...400, 51...200]) == [51...200, 301...400])
+        #expect(ConversationTranscriptCache.joined([201...300, 51...200]) == [51...300])
+        #expect(ConversationTranscriptCache.joined([]).isEmpty)
     }
 }
