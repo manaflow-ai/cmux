@@ -169,6 +169,67 @@ export function gitIdentity(env: Env = process.env): GitIdentity | undefined {
   return cleanGitIdentity({ name: read("user.name"), email: read("user.email") });
 }
 
+// ---- the same reads without holding the bridge still ----
+//
+// `gh` takes about half a second a call and a start needs two or more (the accounts, then each token): read
+// with `spawnSync` they held the whole bridge still for that long, in the middle of the start. These read the
+// same things side by side, off the start's path (`GithubLogin.warm`).
+
+async function runSoon(argv: string[], env: Record<string, string>, timeoutMs: number): Promise<string | undefined> {
+  try {
+    const p = Bun.spawn(argv, { env, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const timer = setTimeout(() => p.kill(), timeoutMs);
+    const out = await new Response(p.stdout).text();
+    const code = await p.exited;
+    clearTimeout(timer);
+    return code === 0 ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function ghRunSoon(env: Env, args: string[]): Promise<string | undefined> {
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && !/^(GH|GITHUB)_(TOKEN|ENTERPRISE_TOKEN)$/.test(k)) clean[k] = v;
+  return runSoon([env.CMUX_CLOUD_V2_GH || "gh", ...args], clean, 15_000);
+}
+
+/** `ghAccounts`, with every account's token read at once. */
+export async function ghAccountsSoon(env: Env = process.env): Promise<GithubAccount[] | undefined> {
+  const listed = await ghRunSoon(env, ["auth", "status", "--json", "hosts"]);
+  let hosts: Record<string, { host?: string; login?: string; active?: boolean }[]> | undefined;
+  try {
+    hosts = listed ? (JSON.parse(listed) as { hosts?: typeof hosts }).hosts : undefined;
+  } catch {
+    hosts = undefined;
+  }
+  const asked: Promise<GithubAccount | undefined>[] = [];
+  for (const [host, list] of Object.entries(hosts ?? {})) {
+    for (const a of Array.isArray(list) ? list : []) {
+      if (!a.login || !/^[\w.-]+$/.test(host) || !/^[\w.-]+$/.test(a.login)) continue;
+      const user = a.login;
+      asked.push(ghRunSoon(env, ["auth", "token", "--hostname", host, "--user", user]).then((t) => (t?.trim() ? { host, user, token: t.trim(), active: !!a.active } : undefined)));
+    }
+  }
+  const out = (await Promise.all(asked)).filter((a): a is GithubAccount => Boolean(a));
+  if (!out.length) {
+    const token = (await ghRunSoon(env, ["auth", "token", "--hostname", "github.com"]))?.trim();
+    if (token) out.push({ host: "github.com", user: "", token, active: true });
+  }
+  return out.length ? out : undefined;
+}
+
+/** `gitIdentity`, with the name and the address read at once. */
+export async function gitIdentitySoon(env: Env = process.env): Promise<GitIdentity | undefined> {
+  const off = env.CMUX_CLOUD_V2_GIT_IDENTITY?.toLowerCase();
+  if (off === "off" || off === "0" || off === "false") return undefined;
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined) clean[k] = v;
+  const read = async (key: string) => (await runSoon([env.CMUX_CLOUD_V2_GIT || "git", "config", "--global", "--get", key], clean, 5_000))?.trim() ?? "";
+  const [name, email] = await Promise.all([read("user.name"), read("user.email")]);
+  return cleanGitIdentity({ name, email });
+}
+
 /** The token of the active github.com account: the session's login for git. */
 export const activeToken = (accounts: GithubAccount[] | undefined) =>
   (accounts?.find((a) => a.host === "github.com" && a.active) ?? accounts?.find((a) => a.host === "github.com"))?.token;
@@ -340,6 +401,9 @@ export type GithubMeta = {
   device?: { userCode: string; verificationUri: string; state: GithubDevicePoll["state"] };
 };
 
+/** How long a read of the start's GitHub field begun ahead of the start stands in for a new one. */
+export const FIELDS_FRESH_MS = 60_000;
+
 export class GithubLogin {
   /** What each thread was last sent, as a fingerprint: the token itself is never kept. */
   private readonly sent = new Map<string, string>();
@@ -366,6 +430,43 @@ export class GithubLogin {
     if (!accounts) return { github: { login: "none", ...who } };
     const token = activeToken(accounts);
     return { github: { ...(token ? { token } : {}), accounts, ...who } };
+  }
+
+  /** A read of the start's `github` field begun ahead of the start, and when: kept in this process only. */
+  private ahead: { at: number; carried: boolean; fields: Promise<GithubThreadOptions> } | undefined;
+
+  private async readFields(carried = useMyGitHubLogin(this.env)): Promise<GithubThreadOptions> {
+    const [identity, accounts] = await Promise.all([gitIdentitySoon(this.env), carried ? ghAccountsSoon(this.env) : undefined]);
+    const who = identity ? { identity } : {};
+    if (!carried) return { github: { login: "not_carried", ...who } };
+    if (!accounts) return { github: { login: "none", ...who } };
+    const token = activeToken(accounts);
+    return { github: { ...(token ? { token } : {}), accounts, ...who } };
+  }
+
+  /**
+   * Begins reading what `startFields` answers, so a start that follows within `FIELDS_FRESH_MS` does not wait
+   * for `gh`: called when a chat opens, before anything is typed. Nothing is sent and nothing is written.
+   */
+  warm(now = Date.now()): void {
+    if (this.ahead && now - this.ahead.at < FIELDS_FRESH_MS) return;
+    const carried = useMyGitHubLogin(this.env);
+    const fields = this.readFields(carried);
+    fields.catch(() => {});
+    this.ahead = { at: now, carried, fields };
+  }
+
+  /**
+   * `startFields` without holding the bridge still: the read `warm` began when it is fresh, else a new one. The
+   * setting is read again now: a login turned off since the chat opened is not carried, whatever was read ahead.
+   * A login changed on this computer since (`gh auth switch`, a new token) reaches the thread with its next
+   * prompt (`refresh`), as it does for any change made after a start.
+   */
+  startFieldsSoon(now = Date.now()): Promise<GithubThreadOptions> {
+    const ahead = this.ahead;
+    this.ahead = undefined;
+    const carried = useMyGitHubLogin(this.env);
+    return ahead && ahead.carried === carried && now - ahead.at < FIELDS_FRESH_MS ? ahead.fields.catch(() => this.readFields(carried)) : this.readFields(carried);
   }
 
   /** After the thread started with `fields`: remember what it has. */
