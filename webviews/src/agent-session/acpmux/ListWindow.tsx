@@ -106,7 +106,8 @@ function measureDrawn(
     if (size > 0 && (sizes.get(key) ?? unmeasured(learnedNow ?? learned, guess)) !== size) {
       if (!changed) changed = new Map(sizes);
       changed.set(key, size);
-    } else if (size > 0 && starts[index + 1]! - starts[index]! !== size) stale = true;
+    } else if (size > 0 && starts[index + 1]! - starts[index]! !== size && keys.known(index) !== undefined)
+      stale = true;
     firstNode = node;
     node = node.previousElementSibling as HTMLElement | null;
   }
@@ -241,7 +242,15 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
   // The entries the viewport shows, and half a viewport more each side.
   const from = top - margin - OVERSCAN * height;
   const to = top - margin + (1 + OVERSCAN) * height;
-  const { first, last } = drawnRange(starts, from, to);
+  const range = drawnRange(starts, from, to);
+  // Drawn again for the same list at the same scroll (an entry measured taller or shorter than counted, a
+  // row whose name wraps), the entries drawn stay drawn: the draw changes a spacer's height and removes no
+  // element, whose removal restyled the page a second time on the key (cmux#74194: "p" after "o").
+  const lastDraw = useRef<{ list: string; top: number; count: number; first: number; last: number }>(undefined);
+  const held = lastDraw.current;
+  const same = !newList && held?.list === listKey && held.top === top && held.count === keys.count && range.last >= 0;
+  const first = same ? Math.min(range.first, held.first) : range.first;
+  const last = same ? Math.max(range.last, held.last) : range.last;
   const extra = active >= 0 && active < keys.count && last >= 0 && (active < first || active > last) ? active : -1;
 
   useLayoutEffect(() => {
@@ -323,6 +332,9 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
         : next,
     );
   }, [scroller, scrollTo, first, last, extra, keys, sizes, learned, estimate, starts, view]);
+  useLayoutEffect(() => {
+    lastDraw.current = { list: listKey, top, count: keys.count, first, last };
+  });
   // Every drawn entry's key: a mark on drawn rows is set again only when another entry is drawn.
   const drawn = drawnKeys(keys, first, last) + (extra >= 0 ? `\u0002${keys.key(extra)}` : "");
   useLayoutEffect(() => onDrawn?.(), [drawn, onDrawn]);

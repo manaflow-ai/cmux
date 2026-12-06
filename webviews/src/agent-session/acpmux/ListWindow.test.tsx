@@ -115,7 +115,7 @@ test("places a long list's entries without asking each one for its key when no h
 /** A scroller whose scrollTop keeps what is written, and the writes. JSDOM lays nothing out: each entry is laid
  * out 20 px high (its estimate) and each spacer at its own height, from the scroller's top less its scroll,
  * so the window reads where its entries start as a browser gives it. */
-function scrolling(scroller: HTMLElement) {
+function scrolling(scroller: HTMLElement, entryHeight: (text: string) => number = () => 20) {
   const writes: number[] = [];
   let top = 0;
   const proto = dom!.window.HTMLElement.prototype;
@@ -130,7 +130,9 @@ function scrolling(scroller: HTMLElement) {
     y,
   });
   const heightOf = (node: Element) =>
-    node.getAttribute("aria-hidden") ? Number.parseFloat((node as HTMLElement).style.height) || 0 : 20;
+    node.getAttribute("aria-hidden")
+      ? Number.parseFloat((node as HTMLElement).style.height) || 0
+      : entryHeight(node.textContent ?? "");
   Object.defineProperty(proto, "offsetHeight", {
     configurable: true,
     get(this: HTMLElement) {
@@ -214,4 +216,39 @@ test("draws the active entry when the view is scrolled away from it", async () =
   expect(drawn).toContain("0");
   expect(drawn).toContain("5000");
   expect(drawn.length).toBeLessThan(200);
+});
+
+// A drawn entry measured taller than counted (a model name that wraps to two lines) draws the list again,
+// at the same place: that draw removed the last drawn entry, which no longer started in the window, and the
+// removal restyled the page a second time on the key (cmux#74194: "p" after "o").
+test("an entry measured taller than counted draws the list again removing no drawn entry", async () => {
+  const scroller = installDom();
+  scrolling(scroller, (text) => (text === "3" ? 60 : 20));
+  const removed: string[] = [];
+  const observer = new dom!.window.MutationObserver((records) => {
+    for (const record of records)
+      for (const node of record.removedNodes)
+        if (node instanceof dom!.window.HTMLElement && !node.hasAttribute("aria-hidden"))
+          removed.push(node.textContent ?? "");
+  });
+  observer.observe(scroller, { childList: true });
+  await act(async () => {
+    root = createRoot(scroller);
+    root.render(
+      <ListWindow
+        scroller={scroller}
+        keys={many(10_000)}
+        estimate={estimate}
+        active={-1}
+        listKey="o"
+        render={(index) => <div>{index}</div>}
+      />,
+    );
+  });
+  for (const record of observer.takeRecords())
+    for (const node of record.removedNodes)
+      if (node instanceof dom!.window.HTMLElement && !node.hasAttribute("aria-hidden"))
+        removed.push(node.textContent ?? "");
+  observer.disconnect();
+  expect(removed, "entries removed by the draw after the measure").toEqual([]);
 });
