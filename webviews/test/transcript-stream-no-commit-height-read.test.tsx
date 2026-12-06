@@ -17,16 +17,16 @@ const dom = new JSDOM("<!doctype html><div id=root></div>", {
 dom.window.document.documentElement.dataset.agentMotion = "off";
 
 /// Every ResizeObserver the transcript makes, with what it observes: the test delivers its entries.
-type Observed = { callback: (entries: ResizeObserverEntry[]) => void; targets: Set<Element> };
+type Observed = { callback: (entries: ResizeObserverEntry[]) => void; targets: Map<Element, ResizeObserverBoxOptions> };
 const observers: Observed[] = [];
 class RecordingResizeObserver {
   private readonly observed: Observed;
   constructor(callback: (entries: ResizeObserverEntry[]) => void) {
-    this.observed = { callback, targets: new Set() };
+    this.observed = { callback, targets: new Map() };
     observers.push(this.observed);
   }
-  observe(target: Element) {
-    this.observed.targets.add(target);
+  observe(target: Element, options?: ResizeObserverOptions) {
+    this.observed.targets.set(target, options?.box ?? "content-box");
   }
   unobserve(target: Element) {
     this.observed.targets.delete(target);
@@ -125,6 +125,14 @@ const spacerHeight = () =>
   parseFloat(dom.window.document.querySelector<HTMLElement>(".acpmux-scroll > .acpmux-spacer")!.style.height);
 const answerNode = () => dom.window.document.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${LAST}"]`)!;
 
+/// Delivers the reply's observer entry, as the browser does after a layout that resized it.
+const deliver = async () => {
+  const answer = answerNode();
+  const rowObserver = observers.find((observer) => observer.targets.has(answer));
+  expect(rowObserver).toBeDefined();
+  await act(async () => rowObserver!.callback([{ target: answer } as unknown as ResizeObserverEntry]));
+};
+
 test("streamed tokens read no row height in their commit, and place the reply as a read would", async () => {
   observers.length = 0;
   const root = createRoot(dom.window.document.getElementById("root")!);
@@ -136,13 +144,6 @@ test("streamed tokens read no row height in their commit, and place the reply as
         expanded={new Set()}
       />,
     );
-  /// Delivers the reply's observer entry, as the browser does after a layout that resized it.
-  const deliver = async () => {
-    const answer = answerNode();
-    const rowObserver = observers.find((observer) => observer.targets.has(answer));
-    expect(rowObserver).toBeDefined();
-    await act(async () => rowObserver!.callback([{ target: answer } as unknown as ResizeObserverEntry]));
-  };
   try {
     await act(async () => render(0));
     await act(nextFrame);
@@ -176,6 +177,44 @@ test("streamed tokens read no row height in their commit, and place the reply as
     expect(placed).toEqual(Array.from({ length: TOKENS }, (_, index) => heightAt(index + 1) - heightAt(0)));
     // No height read in any token's commit.
     expect(reads).toEqual(Array.from({ length: TOKENS }, () => 0));
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test.each([0, 20])("reply-room swap defers its row read and places %dpx of growth", async (growth) => {
+  observers.length = 0;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const before = transcript(0);
+  const footer = { ...row("last-footer", "turnSummary"), status: "completed", durationMs: 1_000 };
+  const after = [...before.slice(0, -1), transcript(growth > 0 ? 3 : 0).at(-1)!, row("next", "user", "Next")];
+  const render = (rows: AcpmuxRow[]) =>
+    root.render(<VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={new Set()} />);
+  try {
+    await act(async () => render([...before, footer]));
+    await act(nextFrame);
+    const answer = answerNode();
+    expect(answer.classList.contains("acpmux-row--before-footer")).toBe(true);
+    sized.set(answer, heightAt(0));
+    await deliver();
+
+    sized.set(answer, heightAt(0) + growth);
+    commitReads = 0;
+    inCommit = true;
+    try {
+      await act(async () => render(after));
+    } finally {
+      inCommit = false;
+    }
+    expect(answerNode()).toBe(answer);
+    expect(answer.classList.contains("acpmux-row--reply-room")).toBe(true);
+    expect(answer.classList.contains("acpmux-row--before-footer")).toBe(false);
+    expect(commitReads).toBe(0);
+    expect(observers.find((observer) => observer.targets.has(answer))?.targets.get(answer)).toBe("border-box");
+
+    const placed = spacerHeight();
+    await deliver();
+    expect(spacerHeight() - placed).toBe(growth);
   } finally {
     await act(async () => root.unmount());
   }
