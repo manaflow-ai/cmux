@@ -2050,7 +2050,7 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starti
   height: 12px;
   margin: 0 1px;
   background: color-mix(in srgb, var(--agent-text, currentColor) 13%, transparent);
-  transition: opacity 80ms ease-out;
+  transition: opacity var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
 }
 .nt-surface-pill:hover + .nt-surface-sep,
 .nt-surface-sep:has(+ .nt-surface-pill:hover) {
