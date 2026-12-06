@@ -199,6 +199,8 @@ jobs:
           set -euo pipefail
           mkdir -p "$DD_ROOT"
           python3 -I scripts/ci/e2e_warm_derived_data.py record "$PWD" "$DD_ROOT/input-mtimes.json"
+          # The xcframework is gitignored, so the line above skips it; the verdict replays this after an FFI miss.
+          python3 -I scripts/ci/ios_link_ffi_pin.py record cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework "$DD_ROOT/link-ffi-files.json"
 
       - name: Build the kit and the app as the verdict does
         id: built
