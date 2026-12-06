@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ChatEvent, StoredEvent } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
@@ -140,6 +140,50 @@ test("a warm session takes the thread's model, effort and mode before its first 
   expect(said(await turn(next, "!config"))).toBe("model=alpha effort=medium mode=default fast=off");
   // What the host reports for the composer is the defaults too, not the last thread's choice.
   await until(() => h.ready === 1);
+});
+
+test("a machine's ~/chats holds its one chat's folder: a warm session's own folder goes when the chat names another, and no refill makes one", async () => {
+  // The chat names its folder (a folder of the person's computer brought over, a repository): the warm session's
+  // `chat_...` folder was never a chat's, and the refill after the start makes no folder either.
+  const h = makeHost();
+  const chats = join(h.dir, "chats");
+  const listed = () => readdirSync(chats).sort();
+  h.fill(1);
+  await until(() => h.ready === 1);
+  expect(listed()).toHaveLength(1);
+  expect(listed()[0]).toStartWith("chat_");
+  const own = join(chats, "folders", "s_1", "project");
+  mkdirSync(own, { recursive: true });
+  const s = await open(h, { cwd: own });
+  expect(s.warmHit).toBe(true);
+  expect(s.session.cwd).toBe(own);
+  await until(() => h.ready === 1); // the refill: a process, no folder
+  expect(listed()).toEqual(["folders"]);
+  expect(said(await turn(s, "hello"))).toBe("hello");
+  // A fork of that chat starts in the chat's folder on the warm process: still no second chat folder.
+  const fork = await open(h, { cwd: own });
+  expect(fork.warmHit).toBe(true);
+  expect(said(await turn(fork, "again"))).toBe("again");
+  await until(() => h.ready === 1);
+  expect(listed()).toEqual(["folders"]);
+
+  // A chat that names no folder takes the warm session's folder as its own, and that is the only one.
+  const bare = makeHost();
+  bare.fill(1);
+  await until(() => bare.ready === 1);
+  const warmFolder = readdirSync(join(bare.dir, "chats"));
+  const t = await open(bare);
+  expect(t.warmHit).toBe(true);
+  expect(t.session.cwd).toBe(join(bare.dir, "chats", warmFolder[0]!));
+  await until(() => bare.ready === 1);
+  expect(readdirSync(join(bare.dir, "chats"))).toEqual(warmFolder);
+
+  // Warm sessions replaced before any chat (the machine's identity arrived) leave no folder behind.
+  const early = makeHost();
+  early.fill(1);
+  await until(() => early.ready === 1);
+  early.shutdown();
+  expect(readdirSync(join(early.dir, "chats"))).toEqual([]);
 });
 
 test("a full model id picks the harness's alias for it", async () => {
@@ -532,14 +576,55 @@ test("a start in its own folder reuses the warm process: a new session there, no
   expect(log).toContain("session/close"); // the unused warm session is freed
 });
 
-test("a start with its own env gets its own process, and leaves the warm one in the pool", async () => {
-  const h = makeHost();
+test("a start with its own env runs on the warm process where the adapter takes a session's env; elsewhere it gets its own process", async () => {
+  // Claude's adapter takes it at session/new (`_meta.claudeCode.options.env`): no spawn, no initialize.
+  const h = makeHost("", { FAKE_ACP_INIT_MS: "300" });
   h.fill(1);
   await until(() => h.ready === 1);
-  const s = await open(h, { env: { FAKE_ACP_FLAGS: "steer" } });
-  expect(s.warmHit).toBe(false);
-  expect(h.ready).toBe(1);
+  const t0 = performance.now();
+  const s = await open(h, { env: { ROUTE_TOKEN: "t", ROUTE_URL: "u" } });
+  expect(performance.now() - t0).toBeLessThan(250);
+  expect(s.warmHit).toBe(true);
   expect(said(await turn(s, "hi"))).toBe("hi");
+  const log = readFileSync(join(h.dir, "log"), "utf8").split("\n");
+  expect(log.filter((l) => l.startsWith("session-env ")).map((l) => l.split(" ")[2])).toEqual(["ROUTE_TOKEN,ROUTE_URL"]);
+  expect(log).toContain("session/close"); // the warm session it replaced is freed
+
+  // An adapter with no such field (env is fixed when it is spawned): its own process, the warm one stays.
+  const dir = newDir();
+  const codex = new AcpHost("codex", join(dir, "chats"), { ...process.env, BUN_OPTIONS: "", CLOUD_TS_CODEX_ACP: `bun ${FAKE}`, FAKE_ACP_STATE: join(dir, "state"), FAKE_ACP_LOG: join(dir, "log") });
+  hosts.push(codex);
+  codex.fill(1);
+  await until(() => codex.ready === 1);
+  const own = await open(codex, { env: { FAKE_ACP_FLAGS: "steer" } });
+  expect(own.warmHit).toBe(false);
+  expect(codex.ready).toBe(1);
+  expect(said(await turn(own, "hi"))).toBe("hi");
+  expect(readFileSync(join(dir, "log"), "utf8")).not.toContain("session-env ");
+});
+
+test("a start that arrives while the warm instance is still being made waits for it: one adapter, not two", async () => {
+  const h = makeHost("", { FAKE_ACP_INIT_MS: "300" });
+  h.fill(1);
+  expect(h.ready).toBe(0);
+  const s = await open(h, { env: { ROUTE_TOKEN: "t" } });
+  expect(s.warmHit).toBe(true);
+  expect(said(await turn(s, "hi"))).toBe("hi");
+  // The one it waited for; the refill that follows is the second, and there is no third.
+  await until(() => h.ready === 1);
+  const log = readFileSync(join(h.dir, "log"), "utf8").split("\n");
+  expect(log.filter((l) => l === "initialize").length).toBe(2);
+});
+
+test("the refill after a start waits where the machine says so, so it takes nothing from the first prompt", async () => {
+  const h = makeHost("", { CLOUD_TS_WARM_REFILL_MS: "400" });
+  h.fill(1);
+  await until(() => h.ready === 1);
+  await open(h);
+  await new Promise((r) => setTimeout(r, 150));
+  expect(readFileSync(join(h.dir, "log"), "utf8").split("\n").filter((l) => l === "initialize").length).toBe(1);
+  await until(() => h.ready === 1);
+  expect(readFileSync(join(h.dir, "log"), "utf8").split("\n").filter((l) => l === "initialize").length).toBe(2);
 });
 
 // ---------- the log ----------
