@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import CmuxNextDesign
 
 /// Pointer, drag-out, and right-click target for a downloads popup row.

@@ -1,6 +1,6 @@
-import AppKit
+public import AppKit
 import CmuxNextWakeups
-import Foundation
+public import Foundation
 
 /// Observes pasteboard writes triggered while a public web tab is active and
 /// warns the person when a ClickFix shell-command lure appears on the
@@ -51,13 +51,13 @@ public final class ClickFixClipboardObserver {
                               onFinding: @escaping @MainActor (ClickFixGuard.Finding) -> Void) {
         // Baseline at gesture start so pre-existing clipboard contents are ignored.
         lastChangeCount = pasteboard.changeCount
-        let run: @MainActor () -> Void = { [weak self] in
+        let run: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self, let finding = self.checkChange(sourceURL: sourceURL, enabled: enabled()) else { return }
             onFinding(finding)
         }
-        firstTimer.schedule(after: delay, action: run)
+        firstTimer.schedule(after: delay) { @MainActor in run() }
         if let followUp {
-            followUpTimer.schedule(after: followUp, action: run)
+            followUpTimer.schedule(after: followUp) { @MainActor in run() }
         } else {
             followUpTimer.cancel()
         }
