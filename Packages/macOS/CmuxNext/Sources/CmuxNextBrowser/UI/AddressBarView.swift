@@ -352,7 +352,7 @@ public final class AddressBarView: NSView {
         }
         benchProbe?("badges.measure") // the chip's label and each badge measured (tests count it)
         let shown = badges.arrangedSubviews.filter { !$0.isHidden }
-        let badgesWidth = shown.isEmpty ? 0 : shown.reduce(0) { $0 + $1.fittingSize.width } + badges.spacing * CGFloat(shown.count - 1)
+        let badgesWidth = shown.isEmpty ? 0 : shown.reduce(0) { $0 + $1.fittingSize.width } + shown.dropLast().reduce(0) { $0 + AnnotatePageButton.spacing(after: $1, in: badges) }
         let widths = OmnibarNarrowFit.Widths(chipLeading: OmnibarStyle.chipLeading, chipIcon: OmnibarStyle.chipSize, chipLabeled: chip.labeledWidth,
                                              textLeading: OmnibarStyle.textLeading, badges: badgesWidth, badgesInset: OmnibarStyle.badgesTrailingInset,
                                              fieldTrailingGap: OmnibarStyle.fieldTrailingGap, trailingPadding: OmnibarStyle.trailingPadding)
