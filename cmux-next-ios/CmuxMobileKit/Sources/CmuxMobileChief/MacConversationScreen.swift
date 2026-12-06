@@ -1,54 +1,63 @@
+#if os(iOS)
+import CmuxMobileDesign
+import CmuxSpinner
 import Observation
+import SwiftUI
 
-/// Home retries the owner's loader even when reconnect is unavailable (previews or a live link).
-@MainActor
-struct HomeRetryAction {
+/// A conversation of the Mac's Home list other than the Mac Chief's, over
+/// its own `chief` channel to that Mac (``MacHomeFeed/session(for:)``).
+struct MacConversationScreen: View {
+    struct SessionKey: Hashable {
+        let route: MacConversationRoute
+        let epoch: Int
+        let retry: Int
+        // First-open failures have no cached session, so reconnect need not bump the epoch.
+        let hasRows: Bool
+        let homeProblem: String?
+    }
+
+    let route: MacConversationRoute
     let feed: MacHomeFeed
+    let macID: String?
     let reconnect: ((String) async -> Void)?
-    let refresh: @MainActor () async -> Void
+    @State private var loader = MacConversationLoader()
+    /// The conversation as this phone last saw it, while its channel opens (``MacHomeFeed/keptSession(for:)``).
+    @State private var kept: ChiefSession?
 
-    /// `refresh` defaults to the feed's ``MacHomeFeed/reload()``: the retry ends when the read answers.
-    init(feed: MacHomeFeed, reconnect: ((String) async -> Void)? = nil, refresh: (@MainActor () async -> Void)? = nil) {
-        self.feed = feed
-        self.reconnect = reconnect
-        self.refresh = refresh ?? { await feed.reload() }
+    /// The kept conversation, once it has a message to show: never an empty conversation for
+    /// one that has messages (the user, 2026-11-09).
+    private var shownKept: ChiefSession? {
+        guard let kept, kept.lastMessage != nil else { return nil }
+        return kept
     }
 
-    func retry(macID: String?, reconnectNeeded: Bool) async {
-        if reconnectNeeded, let macID { await reconnect?(macID) }
-        guard !Task.isCancelled else { return }
-        await refresh()
-    }
-}
-
-/// One Home retry at a time. A retry asked for while one runs (a pull to refresh while Home's own
-/// retry on arriving still dials the Mac) starts nothing: it waits for the running one and ends with
-/// it, so the pull's wheel turns until the Mac has answered instead of shrinking away at once (Aziz,
-/// 2026-12-05: Mail's refresh holds while it connects and checks). Cancelling the retry that started
-/// it cancels the work; one that only waits stops waiting.
-@MainActor
-final class HomeRetryRun {
-    private var running: Task<Void, Never>?
-    /// Times `run` started work (tests).
-    private(set) var started = 0
-
-    var isRunning: Bool { running != nil }
-
-    /// Returns when the running retry ends (at once with none).
-    func waitForRunning() async {
-        await running?.value
-    }
-
-    func run(_ work: @escaping @MainActor () async -> Void) async {
-        if let running {
-            await running.value
-            return
+    var body: some View {
+        Group {
+            // One branch for the kept and the live session: the screen stays as it goes live.
+            // A failed first open shows the conversation too (its title, what this phone kept and
+            // the composer) under its bar's "Not connected" and Try Again, never a full-screen error.
+            if let session = loader.session ?? shownKept {
+                ChiefConversationScreen(session: session)
+            } else {
+                CmuxSpinner(role: .page).accessibilityIdentifier("home.conversation.loading")
+            }
         }
-        started += 1
-        let task = Task { @MainActor in await work() }
-        running = task
-        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        running = nil
+        // Owned by the screen: a retry button disappearing cannot cancel the load it requested.
+        .task(id: SessionKey(route: route, epoch: feed.sessionEpoch, retry: loader.retryID,
+                             hasRows: feed.rows != nil, homeProblem: feed.problem)) {
+            if loader.session == nil { kept = feed.keptSession(for: route, orEmpty: true) }
+            // A dropped link keeps the open conversation on screen with its bar's Try Again
+            // (CMUX-30), never a full-screen error over the transcript and the composer.
+            await loader.load({ try await feed.session(for: route) }, fallback: kept, tryAgain: { [loader, feed, macID, reconnect] in
+                Task { @MainActor in
+                    await loader.retry(macID: macID, reconnect: reconnect, refresh: { await feed.refresh() })
+                }
+            })
+        }
+        .onChange(of: loader.isStale) { _, stale in
+            guard stale else { return }
+            AccessibilityNotification.Announcement(MacConversationLoader.staleTitle).post()
+        }
     }
 }
 
@@ -131,3 +140,4 @@ final class MacConversationLoader {
         session.status = nil
     }
 }
+#endif
