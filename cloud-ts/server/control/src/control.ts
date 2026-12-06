@@ -1326,6 +1326,29 @@ export class Control {
   }
 
   /**
+   * The person is about to use this thread (they are writing its next prompt): a machine that sleeps is woken now,
+   * so it is up when the prompt is sent. Answered at once, with nothing waited for; the wake is the one a prompt
+   * would ask for (`threadLink`: one at a time for each machine), and a wake that fails is the prompt's to say.
+   */
+  wakeThread(threadId: string): { machineId?: string; asked: boolean } {
+    const t = this.threads.get(threadId);
+    if (!t) throw new Error(`no thread ${threadId}`);
+    const m = t.machineId ? this.machines.get(t.machineId) : undefined;
+    if (!m) return { asked: false };
+    const l = this.links.get(m.id);
+    // Awake and heard from: nothing to do. A machine being made or coming back is on its way already.
+    const asleep = m.state === "paused" || ((m.state === "ready" || m.state === "busy") && this.o.driver.capabilities.pausesIdle === true && (!l || this.linkQuiet(m.id, l)));
+    if (!asleep) return { machineId: m.id, asked: false };
+    this.rt.waitUntil(
+      this.threadLink(t).then(
+        () => {},
+        (e) => this.log(`thread ${t.id}: not woken for typing: ${(e as Error).message}`),
+      ),
+    );
+    return { machineId: m.id, asked: true };
+  }
+
+  /**
    * Changes a thread's model, effort, mode or another harness setting mid-thread. The record
    * keeps what was asked for; the machine answers with a `config` event (what is in effect,
    * also on `thread.options`) or an `error` event when the harness refused.
