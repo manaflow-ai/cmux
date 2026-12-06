@@ -176,6 +176,12 @@ struct WorkspaceColorFillTests {
         }
         #expect(try alpha(rest, 0) > alpha(rest, 2), "stronger at the lit top than at the bottom")
         #expect(try alpha(selected, 1) > alpha(rest, 1), "selection steps the wash up")
+        let gray = WorkspaceRowView.badgeBackdrop(nil)
+        #expect(rest.badgeBackdropColor(nil) != gray, "the badge's ring takes the tint, not a gray halo")
+        #expect(plain.badgeBackdropColor(nil) == gray)
+        selected.runsIntoCard = true
+        selected.updateLayer()
+        #expect(selected.glassLayer?.isHidden == true, "a row that runs into the card (flush-goo) draws no wash across the join")
         var options = SidebarLayoutOptions()
         options.colorIndicator = .leftRail
         rest.configure(colored, row: SidebarRow(key: .workspace(colored.id), y: 0, height: 28, section: .pinned, group: nil,

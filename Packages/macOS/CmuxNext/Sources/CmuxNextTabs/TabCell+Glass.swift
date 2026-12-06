@@ -16,12 +16,16 @@ extension TabCell {
         (glass.cornerRadius, glass.maskedCorners, glass.cornerCurve) =
             (backgroundLayer.cornerRadius, backgroundLayer.maskedCorners, backgroundLayer.cornerCurve)
         glass.frame = pill
+        glass.isHidden = runsIntoCard
     }
 
     /// Colors the tint for the tab's state (theme-scoped, from `applyColors`): it steps up on hover and when selected,
     /// as a colored row's does.
     func applyGlass() {
         guard let tint = item.tint, let glass = glassLayer else { return }
+        // A selected tab that runs into the content card (flush-goo) reads as part of the card: no tint and no hairline
+        // across the join, as its own fill gives way to the card's.
+        glass.isHidden = runsIntoCard
         let step = GroupColor.glassStep(selected: fillsSelection, softSelected: isMultiSelected, hovered: isHovered)
         // The cell's tree is flipped (its geometry runs top-down): a gradient's unit y of 1 is its visual top.
         GroupColor.paintGlass(glass, color: tint.glassRGB(tokens: themeScope.tokens).nsColor, alpha: GroupColor.glassAlpha * step, top: 1)
@@ -30,7 +34,8 @@ extension TabCell {
     private func makeGlass() -> CAGradientLayer {
         let glass = CAGradientLayer()
         glass.actions = Self.noActions.merging(["colors": NSNull(), "locations": NSNull(), "borderColor": NSNull(),
-                                                "borderWidth": NSNull()]) { own, _ in own }
+                                                "borderWidth": NSNull(), "startPoint": NSNull(), "endPoint": NSNull(),
+                                                "cornerRadius": NSNull(), "maskedCorners": NSNull(), "hidden": NSNull()]) { own, _ in own }
         layer.insertSublayer(glass, above: backgroundLayer) // over the pill's own fill, under the icon and title
         glassLayer = glass
         // A new tint takes its colors now, inside the cell's theme.

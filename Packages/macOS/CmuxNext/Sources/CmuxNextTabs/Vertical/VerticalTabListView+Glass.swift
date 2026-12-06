@@ -9,7 +9,8 @@ extension VerticalTabListView {
     func drawGlass(_ item: TabItem, in frame: CGRect, selected: Bool, hovered: Bool, alpha: CGFloat) {
         guard let token = item.tint else { return }
         let color = token.glassColor.usingColorSpace(.sRGB) ?? token.glassColor
-        let a = GroupColor.glassAlpha * GroupColor.glassStep(selected: selected, hovered: hovered) * alpha
+        let multi = model.multiSelection.isMultiple && model.multiSelection.contains(item.id)
+        let a = GroupColor.glassAlpha * GroupColor.glassStep(selected: selected, softSelected: multi, hovered: hovered) * alpha
         let lit = color.blended(withFraction: 0.45, of: .white) ?? color
         let shape = NSBezierPath(roundedRect: frame, xRadius: metrics.cornerRadius, yRadius: metrics.cornerRadius)
         NSGradient(colors: [lit.withAlphaComponent(min(1, a * 1.9)), color.withAlphaComponent(min(1, a * 1.35)),
