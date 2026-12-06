@@ -14,8 +14,7 @@
   ],
   "ui": [
     "ChiefTabUITests",
-    "TabBarVisibilityUITests",
-    "HomeNewMessageUITests"
+    "TabBarVisibilityUITests"
   ],
   "paths": [
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefHome.swift",
@@ -30,7 +29,6 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver.swift",
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationHeaderPresentation.swift",
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationHeaderView.swift",
-    "cmux-next-ios/UITests/ChiefTabUITests.swift",
-    "cmux-next-ios/UITests/HomeNewMessageUITests.swift"
+    "cmux-next-ios/UITests/ChiefTabUITests.swift"
   ]
 }

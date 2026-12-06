@@ -193,6 +193,42 @@ final class ChiefTabUITests: XCTestCase {
         attach(app, "chief-new-message")
     }
 
+    /// New Message with the main Chief under To: (the Mac's Chief, with no Cloud Chief) keeps its blank
+    /// page: the root under the sheet already draws that conversation, and a second copy would take its
+    /// updates. Its send closes the sheet and lands on the root, where the message shows.
+    @MainActor
+    func testNewMessageToTheMainChiefSendsOnTheRoot() {
+        let app = launch(["-cmux-mobile-demo", "new-message-mac-only"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.openNewMessageFromChief(), "New Message from the Chief tab's menu\n\(app.debugDescription)")
+        let to = app.textFields["conversation.compose.to"]
+        to.tap()
+        let main = app.cells["conversation.compose.suggestion.chief:mac"]
+        if !main.waitForExistence(timeout: 5) { to.typeText("Chief") }
+        XCTAssertTrue(main.waitForExistence(timeout: 5), "the main Chief's row\n\(app.debugDescription)")
+        main.tap()
+        pause(1.5)
+        XCTAssertFalse(app.descendants(matching: .any)["conversation.compose.existing"].exists,
+                       "no second copy of the root's conversation under To:\n\(app.debugDescription)")
+        attach(app, "chief-new-message-main-blank")
+        let field = app.inNewMessage(.textView, "conversation.composer.text")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "New Message's message field\n\(app.debugDescription)")
+        let draft = "Chief tab check: from New Message"
+        field.tap()
+        field.typeText(draft)
+        app.inNewMessage(.button, "conversation.composer.send").tap()
+        let agree = app.alerts.buttons["Agree and Send"].firstMatch
+        if agree.waitForExistence(timeout: 2) { agree.tap() }
+        XCTAssertTrue(to.waitForNonExistence(timeout: 10), "the sheet closes after the send\n\(app.debugDescription)")
+        let messages = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "conversation.message."))
+        let mine = messages.matching(NSPredicate(format: "label CONTAINS %@", draft)).firstMatch
+        XCTAssertTrue(mine.waitForExistence(timeout: 10), "the message shows on the root\n\(app.debugDescription)")
+        XCTAssertTrue(app.descendants(matching: .any)["chief.teams"].firstMatch.exists,
+                      "the send lands on the root: nothing is pushed over it\n\(app.debugDescription)")
+        pause(1)
+        attach(app, "chief-new-message-main-sent")
+    }
+
     /// The Mac's other Chiefs (subchiefs) and its other conversations stay reachable from the root:
     /// the "…" menu lists the other Chiefs inline and a Conversations submenu, and a pick opens that
     /// conversation over Chief (the Mac's list as New Message's demo seeds it: Builder, Reviewer,
