@@ -576,6 +576,26 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
         return card.waitForExistence(timeout: 10) ? nil : "the long look shows no approval card"
     }
 
+    /// The approval card's own Deny (the system action below it is a Deny too). The card's buttons carry the
+    /// card's identifier in the springboard's tree, their own one elsewhere.
+    @MainActor
+    static func cardDeny(_ springboard: XCUIApplication) -> XCUIElement {
+        let own = springboard.descendants(matching: .any)["cmux.push.option.deny"].firstMatch
+        if own.exists { return own }
+        return springboard.buttons.matching(NSPredicate(format: "identifier == 'cmux.push.approval' AND label == 'Deny'")).firstMatch
+    }
+
+    /// Waits (briefly, polling) for the long look's card to show `text`: the card says it a moment before cmux opens.
+    @MainActor
+    static func cardSays(_ springboard: XCUIApplication, _ text: String) -> String? {
+        let el = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch
+        for _ in 0..<40 {
+            if el.exists { return nil }
+            pause(0.1)
+        }
+        return "the card never said '\(text)'"
+    }
+
     @MainActor
     func testNotifications() {
         let push = ["CMUX_MOBILE_DEV_SERVICE_PUSH": ApprovalNotificationCaptureUITests.permissionPush()]
@@ -586,27 +606,27 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                   reach: { [unowned self] app in
                       if let miss = Self.longLook(app) { self.keepTree("content-sending-miss"); return miss }
                       self.keepTree("content-sending-longlook")
-                      let deny = springboard.descendants(matching: .any)["cmux.push.option.deny"].firstMatch
+                      let deny = Self.cardDeny(springboard)
                       guard deny.exists else { return "no Deny on the approval card" }
                       deny.tap()
-                      return nil
+                      return Self.cardSays(springboard, "Opening cmux to send")
                   }, hold: 0),
             // The hand-over to cmux fails (`push.handover=fail`, left in the App Group for the extension): the
             // card says so in its own words, then opens cmux.
             Scene(id: "notif-content-failure", env: push, faults: "push.account=mock,push.handover=fail",
                   reach: { [unowned self] app in
                       if let miss = Self.longLook(app) { self.keepTree("content-failure-miss"); return miss }
-                      let deny = springboard.descendants(matching: .any)["cmux.push.option.deny"].firstMatch
+                      let deny = Self.cardDeny(springboard)
                       guard deny.exists else { return "no Deny on the approval card" }
                       deny.tap()
-                      return nil
+                      return Self.cardSays(springboard, "Couldn't hand this to cmux")
                   }, hold: 0),
             // The long look's system Deny (a background action): cmux in mock mode has no way to the Mac, so the
             // reply is not sent and cmux posts its own notice with Retry.
             Scene(id: "notif-reply-not-sent", env: push, faults: "push.account=mock",
                   reach: { [unowned self] app in
                       if let miss = Self.longLook(app) { return miss }
-                      let system = springboard.buttons.matching(NSPredicate(format: "label == 'Deny' AND identifier != 'cmux.push.option.deny'")).firstMatch
+                      let system = springboard.buttons.matching(NSPredicate(format: "label == 'Deny' AND identifier != 'cmux.push.option.deny' AND identifier != 'cmux.push.approval'")).firstMatch
                       guard system.waitForExistence(timeout: 4) else { self.keepTree("reply-not-sent-no-action"); return "no system Deny action" }
                       system.tap()
                       let notice = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "Couldn't reach")).firstMatch
