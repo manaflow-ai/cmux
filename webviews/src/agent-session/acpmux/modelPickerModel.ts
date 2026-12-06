@@ -108,6 +108,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
         pickable: true,
         ...(entry.notInstalled ? { notInstalled: true } : {}),
         ...(entry.top ? { top: entry.top } : {}),
+        ...(entry.mark ? { mark: entry.mark } : {}),
       };
       result.push(next);
       byName.set(key, { choice: next, sources });

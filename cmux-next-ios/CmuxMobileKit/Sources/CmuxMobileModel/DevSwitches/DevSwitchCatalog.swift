@@ -47,5 +47,7 @@ extension DevSwitches {
         .workspacesLiveCull,
         .workspacesRowDisk,
         .workspacesRowWindow,
+        .tabsContentPaging,
+        .onboardingPermissions,
     ]
 }

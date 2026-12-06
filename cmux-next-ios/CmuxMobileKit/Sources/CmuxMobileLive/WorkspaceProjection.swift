@@ -256,7 +256,7 @@ public actor WorkspaceProjection {
             case .notification:
                 // The event carries text, but unread markers live in the snapshot.
                 throw ProjectionError.needsSnapshot
-            case .other, .surfaceOutput:
+            case .other, .surfaceOutput, .macStarting:
                 return nil
             case .treeChanged, .resubscribe:
                 throw ProjectionError.needsSnapshot

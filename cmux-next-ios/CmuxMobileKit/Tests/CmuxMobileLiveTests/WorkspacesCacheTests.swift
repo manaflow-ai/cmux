@@ -203,7 +203,7 @@ enum CacheFixture {
         #expect(store.macData["m1"]?.count == 5_000)
 
         // The rest joins below without moving the first screen.
-        for _ in 0..<5_000 where store.workspaces.count < 5_000 { try? await Task.sleep(for: .milliseconds(1)) }
+        try await waitUntil("the rest of the cached rows") { store.workspaces.count >= 5_000 }
         #expect(store.workspaces.count == 5_000)
         #expect(CacheFixture.firstScreenIDs(store.workspaces, 40) == CacheFixture.firstScreenIDs(painted, 40))
         #expect(store.macDataPhase("m1").isStale)
