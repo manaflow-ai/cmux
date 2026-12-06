@@ -507,3 +507,42 @@ fn a_failed_project_opens_no_chat() {
     apply(&plan(), &[], &mut Ledger::new(), &mut cloud, &local(), &mut |_| {});
     assert!(!cloud.calls.iter().any(|c| c.starts_with("first-chat")), "{:?}", cloud.calls);
 }
+
+/// `--only` takes a key, its path written out or a unique machine name; anything else is refused
+/// instead of quietly running only the machine-wide carry (RFD 0173, measured on a real host).
+#[test]
+fn resolve_only_takes_key_path_or_name_and_refuses_the_rest() {
+    let plan = plan();
+    let home = Some("/Users/me");
+    let ok = |words: &[&str]| {
+        let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+        resolve_only(&plan, &words, home)
+    };
+    assert_eq!(ok(&[]), Ok(vec![]));
+    assert_eq!(ok(&["~/code/app"]), Ok(vec!["~/code/app".to_owned()]));
+    assert_eq!(ok(&["/Users/me/code/app/"]), Ok(vec!["~/code/app".to_owned()]));
+    assert_eq!(ok(&["app", "~/code/app"]), Ok(vec!["~/code/app".to_owned()]));
+    assert_eq!(ok(&["off"]), Ok(vec!["~/code/off".to_owned()]));
+    let err = ok(&["nope"]).unwrap_err();
+    assert!(err.contains("--only nope") && err.contains("~/code/app, ~/code/off"), "{err}");
+
+    let mut twins = plan.clone();
+    twins.projects[1].name = "app".into();
+    let words = vec!["app".to_owned()];
+    let err = resolve_only(&twins, &words, home).unwrap_err();
+    assert!(err.contains("2 projects") && err.contains("~/code/off"), "{err}");
+}
+
+/// The dry run shows what the limited apply runs: that project's steps and the machine-wide carry.
+#[test]
+fn selected_steps_is_what_a_limited_apply_runs() {
+    let mut plan = plan();
+    plan.projects[1].checked = true;
+    let all = plan.steps().len();
+    let only = vec!["~/code/off".to_owned()];
+    let picked = selected_steps(&plan, &only);
+    assert!(picked.len() < all);
+    assert_eq!(picked.len(), step_count(&plan, &only));
+    assert!(picked.iter().all(|s| matches!(step_project(s), "~/code/off" | MACHINE_WIDE)));
+    assert!(picked.iter().any(|s| step_project(s) == "~/code/off"));
+}
