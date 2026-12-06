@@ -145,6 +145,16 @@ fn entry_ino(_: &std::fs::DirEntry) -> u64 {
     0
 }
 
+/// Tests: the directory entries every listing read, all folders together (`bg_folder_bench.rs`).
+#[cfg(test)]
+static LISTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Tests: the directory entries listed so far, all folders together.
+#[cfg(test)]
+pub(super) fn listed_total() -> u64 {
+    LISTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Lists `dir` once, keeping what `prev` read of records that had ended.
 fn scan(dir: &Path, prev: Option<&BgFolder>) -> BgFolder {
     let looked = std::time::SystemTime::now();
@@ -163,6 +173,8 @@ fn scan(dir: &Path, prev: Option<&BgFolder>) -> BgFolder {
     };
     let mut folder = BgFolder { stamp, ..BgFolder::default() };
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        #[cfg(test)]
+        LISTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Ok(name) = entry.file_name().into_string() else { continue };
         if let Some(id) = name.strip_suffix(".json") {
             let ino = entry_ino(&entry);

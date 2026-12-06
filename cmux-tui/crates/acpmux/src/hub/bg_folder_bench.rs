@@ -10,7 +10,10 @@
 //! `tick`, an idle look over every chat (`Hub::bg_running_count`, as `sessions_at_work` and
 //! `in_use` do); `list`, the coordinator's `_acpmux/bg/list` (`Hub::bg_list`); and the same after
 //! a new task's record lands (`list_after_start`); and the bytes of a list's reply, whole
-//! (`list_reply_bytes`) and narrowed to the running tasks or one id (`BgListFilter`).
+//! (`list_reply_bytes`) and narrowed to the running tasks or one id (`BgListFilter`). `busy`:
+//! 8 threads tick every chat, as row builds do (`Hub::row_inputs`), for `ACPMUX_BG_BENCH_BUSY_MS`
+//! (default 3,000) while the coordinator's folder changes every 400 ms, as a busy chat's runners
+//! change it; it counts the directory entries listed per look.
 
 use super::*;
 
@@ -164,5 +167,51 @@ fn bg_folder_bench() {
         crate::bg_run::write_record(&dir, &record).unwrap();
         list() - n
     });
+    busy(&hub, &sessions, &dir, env("ACPMUX_BG_BENCH_BUSY_MS", 3_000) as u64, files);
     drop(held);
+}
+
+/// The `busy` leg: looks from 8 threads while one folder keeps changing.
+fn busy(hub: &Hub, sessions: &[Arc<Session>], dir: &std::path::Path, ms: u64, files: usize) {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+    let looks = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let listed0 = super::bg_folder::listed_total();
+    let (cpu0, wall0) = (cpu_now(), std::time::Instant::now());
+    let mut changes = 0usize;
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                while !stop.load(Relaxed) {
+                    for session in sessions {
+                        hub.bg_running_count(session);
+                    }
+                    looks.fetch_add(sessions.len(), Relaxed);
+                }
+            });
+        }
+        while wall0.elapsed() < std::time::Duration::from_millis(ms) {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let record = crate::bg_run::Record {
+                id: format!("bg-busy{changes:06}"),
+                generation: "g".into(),
+                started_at: u64::MAX,
+                ended_at: Some(1),
+                ..Default::default()
+            };
+            crate::bg_run::write_record(dir, &record).unwrap();
+            changes += 1;
+        }
+        stop.store(true, Relaxed);
+    });
+    let looks = looks.load(Relaxed).max(1);
+    let listed = super::bg_folder::listed_total() - listed0;
+    println!(
+        "BG_FOLDER_BENCH busy chats={} files={files} ms={ms} changes={changes} looks={looks} \
+         entries_listed={listed} entries_per_look={:.2} cpu_ms={:.0} cpu_us_per_look={:.2}",
+        sessions.len(),
+        listed as f64 / looks as f64,
+        (cpu_now() - cpu0).as_secs_f64() * 1000.0,
+        (cpu_now() - cpu0).as_secs_f64() * 1e6 / looks as f64,
+    );
 }
