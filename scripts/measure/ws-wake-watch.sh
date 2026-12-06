@@ -21,7 +21,7 @@ done
 echo $P > "$D/pid"; echo launched > "$D/state"; sleep 240
 ps -axo pid,ppid,comm > "$D/ps.txt"
 lsof -nP -p $P > "$D/lsof-app.txt" 2>&1
-for q in $(pgrep -f 'acpmux|cmux-tui'); do echo "== $q $(ps -o comm= -p $q)"; lsof -nP -a -p $q -i -U 2>/dev/null; done > "$D/lsof-daemons.txt"
+for q in $(pgrep -f 'acpmux|cmux-tui'); do echo "== $q $(ps -o comm= -p $q)"; lsof -nP -a -p $q -i 2>/dev/null; lsof -nP -a -p $q -U 2>/dev/null; done > "$D/lsof-daemons.txt"
 # The peer of each of the app's loopback TCP connections: every listener and every local TCP connection, with
 # its process (the app's WebSocket peers are local servers).
 lsof -nP -iTCP -sTCP:LISTEN > "$D/lsof-listen.txt" 2>&1
