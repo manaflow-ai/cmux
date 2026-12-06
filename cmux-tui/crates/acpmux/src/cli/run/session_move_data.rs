@@ -390,7 +390,9 @@ fn endpoint(ssh: Option<&str>, path: &str, sender: bool) -> Result<Endpoint> {
         // arbitrary inherited fd numbers surviving that exec. Private named pipes
         // connect the remote shell to SSH stdio without descriptor inheritance.
         let bridge_path = bridge.as_deref().context("lane-data receiver bridge is absent")?;
-        let relay = r#"sh -c 'cat < "$ACPMUX_MOVE_RSYNC_BRIDGE/from-source" & pump=$!; cat > "$ACPMUX_MOVE_RSYNC_BRIDGE/to-source"; rc=$?; kill "$pump" 2>/dev/null || :; wait "$pump" 2>/dev/null || :; exit "$rc"' sh"#;
+        // Sender EOF must end the remote shell: rsync waits for this child before
+        // closing its input, so waiting for client EOF instead creates a cycle.
+        let relay = r#"sh -c 'exec 5<&0; cat <&5 > "$ACPMUX_MOVE_RSYNC_BRIDGE/to-source" & pump=$!; exec 5<&-; cat < "$ACPMUX_MOVE_RSYNC_BRIDGE/from-source"; rc=$?; kill "$pump" 2>/dev/null || :; wait "$pump" 2>/dev/null || :; exit "$rc"' sh"#;
         format!(
             r#"set -eu
 umask 077
@@ -749,6 +751,7 @@ mod endpoint_lifecycle_tests {
     }
     #[tokio::test]
     async fn copy_accepts_source_and_bridge_paths_with_spaces_and_apostrophes() {
+        // The sender exits first; completion must not wait for the client to close stdin.
         let source = tempfile::Builder::new().prefix("source with ' quote ").tempdir().unwrap();
         let target = tempfile::Builder::new().prefix("target with ' quote ").tempdir().unwrap();
         let from = std::fs::canonicalize(source.path()).unwrap();
