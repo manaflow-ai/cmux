@@ -115,7 +115,7 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertIn("branches: [feat-cmux-next]", workflow)
         self.assertIn("statuses: write", workflow)
 
-    def test_the_golden_commit_asks_for_its_own_tree_before_and_after_its_compile(self):
+    def test_the_green_golden_commit_asks_for_its_own_tree(self):
         # 2026-12-06: the tree build and this compile each kept one run and one pending, so they settled on
         # different commits and the tick, which needs both on one commit, promoted nothing for 8 h.
         import yaml  # noqa: PLC0415
@@ -125,20 +125,18 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertEqual(job["permissions"].get("actions"), "write")
         names = [step.get("name", "") for step in job["steps"]]
         asks = [i for i, step in enumerate(job["steps"]) if "cmux-tui-tree-request.yml" in step.get("run", "")]
-        compile_at = names.index("Release compile (the nightly's Xcode, defines and settings)")
-        self.assertEqual(len(asks), 2, names)
-        self.assertLess(asks[0], compile_at)
-        self.assertGreater(asks[1], compile_at)
-        for i in asks:
-            step = job["steps"][i]
-            self.assertIn('-f commit="$BUILD_SHA"', step["run"])
-            self.assertIn("--ref feat-cmux-next", step["run"])
-            self.assertIn("refs/heads/feat-cmux-next", step["if"])  # never from a PR branch's proof dispatch
-            self.assertTrue(step.get("continue-on-error"))  # a refused request never reds the compile
-        self.assertIn("steps.compile.outcome == 'success'", job["steps"][asks[1]]["if"])
-        request = (ROOT / ".github/workflows/cmux-tui-tree-request.yml").read_text()
-        self.assertIn("group: cmux-tui-tree-request-${{ inputs.commit", request)
-
+        self.assertEqual(len(asks), 1, names)
+        self.assertGreater(asks[0], names.index("Release compile (the nightly's Xcode, defines and settings)"))
+        step = job["steps"][asks[0]]
+        self.assertIn('-f commit="$BUILD_SHA"', step["run"])
+        self.assertIn("--ref feat-cmux-next", step["run"])
+        self.assertIn("steps.compile.outcome == 'success'", step["if"])
+        self.assertIn("refs/heads/feat-cmux-next", step["if"])  # never from a PR branch's proof dispatch
+        self.assertTrue(step.get("continue-on-error"))  # a refused request never reds the compile
+        request = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-tree-request.yml").read_text())
+        # One group per commit that never cancels the running request: a later ask waits behind it.
+        self.assertIn("inputs.commit", request["concurrency"]["group"])
+        self.assertIs(request["concurrency"]["cancel-in-progress"], False)
 
 if __name__ == "__main__":
     unittest.main()
