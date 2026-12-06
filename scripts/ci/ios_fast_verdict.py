@@ -49,6 +49,7 @@ ios fast verdict jobs (405 of 2154 Mac min) rebuilt a head whose verdict had alr
 
     python3 scripts/ci/ios_fast_verdict.py plan [--paths-file FILE] [--root DIR]
     python3 scripts/ci/ios_fast_verdict.py status STATE DESCRIPTION   (env REPO, SHA, TOKENS; red only when no post landed)
+    python3 scripts/ci/ios_fast_verdict.py red-gate   (the no-verdict description naming the red fast gate; env TOKENS)
 
 prints the plan as JSON and, under GitHub Actions, writes `run`, `plan` and `summary` to $GITHUB_OUTPUT. With no
 --paths-file it diffs HEAD^1..HEAD (the merge commit); no merge commit plans nothing, since the full matrix runs.
@@ -419,6 +420,58 @@ def post_status(state: str, description: str, repo: str, sha: str, tokens: list[
     return False
 
 
+FAST_GATES_PREFIX = "cmux-next fast gates / "
+GATE_UNREAD = "could not check which"
+
+
+def red_gate(repo: str, run_id: str, attempt: str, tokens: list[str], fetch=None) -> str:
+    """The first red fast gate of this run (its job name without FAST_GATES_PREFIX, never a fail-fast job), for the
+    "No verdict: fast gate 'X' failed" status. Each token in order (the cmux-bot App's first): a refusal (a rate
+    limit, a 5xx, a network error) moves to the next. When none answers it returns GATE_UNREAD, so the status says
+    the gate could not be checked; an answer that names no red gate returns "unnamed".
+
+    Before, `gh api ... || true` on the job's GITHUB_TOKEN kept gh's stdout on a refusal, and the status read
+    "No verdict: fast gate '{ "message": "API rate limit exceeded for installation. If ' failed" (cmux#71008,
+    #70859, 2026-12-01)."""
+    url = (f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+
+    def default_fetch(token: str) -> tuple[int, str]:
+        req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
+                                                   "Authorization": f"Bearer {token}",
+                                                   "X-GitHub-Api-Version": "2022-11-28"})
+        status, answer, _ = gh_http.request(req, 20, log=_quiet)
+        return status, answer if isinstance(answer, str) else answer.decode("utf-8", "replace")
+
+    fetch = fetch or default_fetch
+    for token in tokens:
+        try:
+            status, answer = fetch(token)
+        except Exception as e:  # noqa: BLE001 - the next token
+            print(f"red gate: job list refused ({type(e).__name__}: {e})", file=sys.stderr)
+            continue
+        if status != 200:
+            print(f"red gate: job list refused (HTTP {status}: {answer[:200]!r})", file=sys.stderr)
+            continue
+        try:
+            jobs = json.loads(answer).get("jobs") or []
+        except (ValueError, AttributeError):
+            print(f"red gate: job list unreadable ({answer[:200]!r})", file=sys.stderr)
+            continue
+        for job in jobs:
+            name = str(job.get("name") or "")
+            if job.get("conclusion") == "failure" and name.startswith(FAST_GATES_PREFIX) and "fail-fast" not in name:
+                return name[len(FAST_GATES_PREFIX):][:60]
+        return "unnamed"
+    return GATE_UNREAD
+
+
+def red_gate_description(gate: str) -> str:
+    if gate == GATE_UNREAD:
+        return ("No verdict: a fast gate failed (GitHub did not answer which: could not check), so the iOS build "
+                "did not start; rerun it")
+    return f"No verdict: fast gate '{gate}' failed, so the iOS build did not start; rerun it"
+
+
 def diff_paths() -> list[str] | None:
     try:
         subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD^2"], check=True, capture_output=True)
@@ -438,7 +491,15 @@ def main(argv: list[str] | None = None) -> int:
     st = sub.add_parser("status")
     st.add_argument("state", choices=("pending", "success", "failure", "error"))
     st.add_argument("description")
+    sub.add_parser("red-gate", help="print the no-verdict description naming the run's red fast gate "
+                                    "(env REPO, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, TOKENS)")
     args = parser.parse_args(argv)
+    if args.cmd == "red-gate":
+        tokens = [t for t in os.environ.get("TOKENS", "").split() if t]
+        gate = red_gate(os.environ.get("REPO", ""), os.environ.get("GITHUB_RUN_ID", ""),
+                        os.environ.get("GITHUB_RUN_ATTEMPT", "1"), tokens) if tokens else GATE_UNREAD
+        print(red_gate_description(gate))
+        return 0
     if args.cmd == "status":
         repo, sha = os.environ.get("REPO", ""), os.environ.get("SHA", "")
         tokens = [t for t in os.environ.get("TOKENS", "").split() if t]
