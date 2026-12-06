@@ -8,11 +8,15 @@
     "CmuxMobileLiveTests/WorkspacesPullTests",
     "CmuxMobileLiveTests/WorkspaceSyncListRunsTests"
   ],
+  "ui": [
+    "PullToRefreshSlotUITests"
+  ],
   "paths": [
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ListRuns.swift",
-    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Screens.swift"
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Screens.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+OfflineReasons.swift"
   ]
 }
