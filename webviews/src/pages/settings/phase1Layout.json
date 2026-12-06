@@ -1407,11 +1407,6 @@
               "summary": "Enable Vim normal-mode editing inside the chat composer."
             },
             {
-              "key": "agentPane.display.promptCoach",
-              "title": "Prompt coach",
-              "summary": "Suggest a stronger opening prompt after chats with many corrections."
-            },
-            {
               "key": "agentPane.attachmentView",
               "title": "Attachment View",
               "summary": "How pictures and files show in the composer and in sent messages."
