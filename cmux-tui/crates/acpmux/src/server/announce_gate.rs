@@ -11,7 +11,8 @@
 //! hide the next change of chat B. The payload is compared in a stable form: object keys sorted,
 //! so two payloads built in a different key order still compare equal. Only an identical payload
 //! is dropped; anything else goes and becomes the new last one. A connection is new state: a
-//! reconnect hears everything again.
+//! reconnect hears everything again, and so does a connection after any request it sends (a
+//! request can ask for state again). Row streams (`STREAMS`) and nudges (`NUDGES`) always pass.
 //!
 //! Bounded: past [`MAX_KEYS`] identities the memory is cleared (the next announce of each goes
 //! through once), so a connection that watches many chats never grows it without end.
@@ -37,10 +38,22 @@ const IDENTITY: &[&str] = &["sessionId", "chatId", "chat_id", "window", "peer", 
 /// (`hub/model_probe.rs` `ProbeBatch`, `model_lists` `changed`).
 const NUDGES: &[&str] = &["_acpmux/harnesses_changed", "_acpmux/start_mode_changed"];
 
+/// Row streams: each notice is a row or a diff of a list the client asked to follow, under that
+/// list's own protocol (revisions, patches, a full resend on reopen), not a state announce. Two
+/// equal notices there can be two different facts (one row of two peers, a window's full resend
+/// after a reopen), so the gate never drops one: `tests/chats_window_owned.rs` and
+/// `tests/god_daemon.rs`'s attach flood failed when it did.
+const STREAMS: &[&str] = &[
+    "_acpmux/session_changed",
+    "_acpmux/chat_changed",
+    "_acpmux/chats_window_changed",
+    "_acpmux/peer_rows_changed",
+];
+
 /// A notification the gate covers: a state announce (`*_changed`, `*.changed`) that carries its
 /// state.
 pub(super) fn covers(method: &str) -> bool {
-    method.ends_with("changed") && !NUDGES.contains(&method)
+    method.ends_with("changed") && !NUDGES.contains(&method) && !STREAMS.contains(&method)
 }
 
 #[derive(Default)]
@@ -49,6 +62,12 @@ pub(super) struct AnnounceGate {
 }
 
 impl AnnounceGate {
+    /// Forgets what this connection was told: after its request, the next announce of each
+    /// thing goes through once.
+    pub(super) fn forget(&self) {
+        self.last.lock_or_recover().clear();
+    }
+
     /// Whether `method` with `params` says something this connection was not last told about the
     /// same thing; records it when it does. Any other method always passes.
     pub(super) fn fresh(&self, method: &str, params: Option<&Value>) -> bool {

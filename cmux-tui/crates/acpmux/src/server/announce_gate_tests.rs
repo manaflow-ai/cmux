@@ -37,17 +37,43 @@ fn key_order_does_not_make_a_payload_new() {
 }
 
 #[test]
-fn rows_are_compared_with_their_own_last_state_only() {
+fn announces_are_compared_with_their_own_last_state_only() {
     let gate = AnnounceGate::default();
-    let a = json!({"kind": "activity", "chat": {"id": "A", "preview": "hi"}});
-    let b = json!({"kind": "activity", "chat": {"id": "B", "preview": "hi"}});
-    assert!(gate.fresh("_acpmux/chat_changed", Some(&a)));
-    assert!(gate.fresh("_acpmux/chat_changed", Some(&b)), "chat B hidden by chat A");
-    assert!(!gate.fresh("_acpmux/chat_changed", Some(&a)), "chat A's repeat went out");
-    let s1 = json!({"sessionId": "s1", "state": "idle"});
-    let s2 = json!({"sessionId": "s2", "state": "idle"});
-    assert!(gate.fresh("_acpmux/session_changed", Some(&s1)));
-    assert!(gate.fresh("_acpmux/session_changed", Some(&s2)));
+    let a = json!({"peer": "A", "state": "online"});
+    let b = json!({"peer": "B", "state": "online"});
+    assert!(gate.fresh("_acpmux/peer_state_changed", Some(&a)));
+    assert!(gate.fresh("_acpmux/peer_state_changed", Some(&b)), "peer B hidden by peer A");
+    assert!(!gate.fresh("_acpmux/peer_state_changed", Some(&a)), "peer A's repeat went out");
+}
+
+/// A row stream's equal notices can be two facts (one row of two peers, a window's full resend
+/// after a reopen): never dropped.
+#[test]
+fn row_streams_are_never_dropped() {
+    let gate = AnnounceGate::default();
+    let window = json!({"window": "a", "revision": 1, "full": true, "rows": []});
+    let row = json!({"sessionId": "s1", "state": "idle"});
+    for m in [
+        "_acpmux/chats_window_changed",
+        "_acpmux/session_changed",
+        "_acpmux/chat_changed",
+        "_acpmux/peer_rows_changed",
+    ] {
+        let p = if m.contains("window") { &window } else { &row };
+        assert!(gate.fresh(m, Some(p)));
+        assert!(gate.fresh(m, Some(p)), "{m} repeat dropped");
+    }
+}
+
+/// A request can ask for state again: after one, the next announce goes through.
+#[test]
+fn a_request_lets_the_next_announce_through() {
+    let gate = AnnounceGate::default();
+    let note = json!({"peer": "mini", "state": "online"});
+    assert!(gate.fresh("_acpmux/peer_state_changed", Some(&note)));
+    assert!(!gate.fresh("_acpmux/peer_state_changed", Some(&note)));
+    gate.forget();
+    assert!(gate.fresh("_acpmux/peer_state_changed", Some(&note)), "dropped after a request");
 }
 
 #[test]
@@ -64,7 +90,7 @@ fn other_methods_and_empty_announces() {
 fn the_memory_is_bounded() {
     let gate = AnnounceGate::default();
     for i in 0..(MAX_KEYS + 10) {
-        assert!(gate.fresh("_acpmux/chat_changed", Some(&json!({"chatId": i.to_string()}))));
+        assert!(gate.fresh("_acpmux/peer_state_changed", Some(&json!({"peer": i.to_string()}))));
     }
     assert!(gate.last.lock_or_recover().len() <= MAX_KEYS);
 }
