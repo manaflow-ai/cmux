@@ -439,6 +439,15 @@
   border-radius: var(--ds-radius-sm);
   background: color-mix(in srgb, var(--agent-muted) 24%, transparent);
 }
+/* A pending prompt past the rail's bound (PENDING_CARD_MS): the words say so and offer Retry, in the
+   line's place, so the card never stays a blank line. */
+.acpmux-minimap__failed {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  color: var(--agent-muted);
+  font-weight: normal;
+}
 /* Its words arriving under the open card fade in where the line was: opacity only, no slide. */
 @media (prefers-reduced-motion: no-preference) {
   .acpmux-minimap__card[data-arrived] :where(.acpmux-minimap__prompt, .acpmux-minimap__reply) {
