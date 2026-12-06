@@ -15,16 +15,39 @@ bots and direct pushes. Unreadable answers refuse too.
 
 `check` exits 1 on a refusal; .github/workflows/classic-deploy-guard.yml then runs `cancel`, which cancels the
 Vercel production deployment of that commit while it is still queued or building, and docs-channels.yml does not
-deploy. The pull request checks (classic-api-guard, classic-frozen-guard) judge a change before merge; this one
+deploy. When `check` passes a push, the workflow runs `ensure`: Vercel's Git integration skipped most main pushes
+from 2026-11-22, so with no Vercel production deployment of the push after a few minutes, `ensure` creates it from
+Git. The pull request checks (classic-api-guard, classic-frozen-guard) judge a change before merge; this one
 judges the commit that is about to ship.
 
 The range is everything since the last deploy this guard passed (this workflow's last green push run), not only
 the push: a refused commit stays on main after its deployment is cancelled, so the next push would ship it too.
-It stays refused until its pull request gets the label: a later revert does not clear it, because a path's
-name alone cannot show its content is gone (a rename carries it on under another name). Before the first green
-run the baseline is `deploy_guard.seed_baseline` (the commit this guard landed in), so refusals can never move
-it forward. A push that does not contain the baseline (a history rewrite) is refused, since its commits cannot
-all be listed.
+It stays refused until its pull request gets the label, or until production serves it: a later revert does not
+clear it, because a path's name alone cannot show its content is gone (a rename carries it on under another name).
+Before the first green run the baseline is `deploy_guard.seed_baseline` (the commit this guard landed in), so
+refusals can never move it forward.
+
+A commit production already serves has shipped, so the baseline moves up to the live production deployment's
+commit when that commit is on main strictly between the green baseline and the push (2026-12-02, run 46811508130:
+refused commits that were already live on cmux.com cancelled every later push, an approved teammate merge
+included). The live commit is read from Vercel (`deploy_guard.production_domain`); when it cannot be read, is not
+READY, was deployed from an edited tree, belongs to another Vercel project, is not older than the push, or is not
+newer than the green baseline, the green baseline stays. Anyone who can set it can deploy production directly, so
+trusting it grants nothing new; it also means a hand deploy of a main commit approves every commit up to it (a CLI
+deploy names its checkout's commit, prebuilt or not). While the live commit's own push run has not finished (it may
+still refuse it), the green baseline stays. Accepted trade-off: a refused commit whose deploy went live before the
+cancel step reached it passes the next push unless production is rolled back first (the cancel step's failure says
+so).
+
+The docs role (docs-channels.yml) judges from its own last green docs-channels run (`--baseline-workflow`), which a
+green push run cannot move, and reads the same live cmux.com commit: what classic production serves is approved for
+the docs projects too, which build the same tree. So the docs projects never get a commit that is neither approved
+nor already served by cmux.com; served includes a hand deploy and a refused commit that went live before its cancel
+(the trade-off above holds for the docs projects too). Without that read (2026-11-15 to 2026-12-02) the docs role
+judged every commit since the seed, and refused commits production had long served blocked every docs deploy for
+good; one, d421b4bf6c6d, was a direct push that no label can approve.
+
+A push that does not contain the baseline (a history rewrite) is refused, since its commits cannot all be listed.
 
 Leo, 2026-11-04: "apparently the api if we change it it'll auto deploy so we wanna make extra sure we dont change
 it for clasisc".
@@ -191,14 +214,17 @@ def _http_error_detail(exc: urllib.error.HTTPError) -> tuple[str, float | None]:
 
 
 def _request(url: str, token: str | None, method: str = "GET", accept: str = "application/vnd.github+json",
-             timeout: float = 30, sleep: Callable[[float], None] = time.sleep) -> object:
+             timeout: float = 30, sleep: Callable[[float], None] = time.sleep, body: object = None) -> object:
     headers = {"Accept": accept, "User-Agent": "classic-deploy-guard"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    data = b"" if method == "PATCH" else None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode()
     waited, retries = 0.0, 0
     while True:
-        request = urllib.request.Request(url, method=method, headers=headers,
-                                         data=b"" if method == "PATCH" else None)
+        request = urllib.request.Request(url, method=method, headers=headers, data=data)
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read() or b"null")
@@ -218,8 +244,9 @@ class GitHub:
     def __init__(self, repo: str, token: str | None, request: Callable[..., object] | None = None):
         self.repo, self.token, self.request = repo, token, request
 
-    def get(self, path: str) -> object:
-        return (self.request or _request)(f"{GITHUB_API}/repos/{self.repo}/{path}", self.token)
+    def get(self, path: str, sleep: Callable[[float], None] | None = None) -> object:
+        return (self.request or _request)(f"{GITHUB_API}/repos/{self.repo}/{path}", self.token,
+                                          **({"sleep": sleep} if sleep else {}))
 
     def baseline(self, workflow: str, branch: str) -> str | None:
         """The commit of WORKFLOW's last green push run on BRANCH: the last deploy the guard let through. Every
@@ -229,6 +256,17 @@ class GitHub:
             raise Unreadable(f"{workflow}'s runs returned no object")
         listed = runs.get("workflow_runs") or []
         return listed[0].get("head_sha") if listed else None
+
+    def precedes(self, older: str, newer: str, wait: bool = True) -> bool:
+        """OLDER is a strict ancestor of NEWER (compare OLDER...NEWER is ahead). WAIT=False: give up on a rate limit."""
+        compare = self.get(f"compare/{older}...{newer}?per_page=1", sleep=None if wait else _no_wait)
+        return isinstance(compare, dict) and compare.get("status") == "ahead"
+
+    def run_going(self, workflow: str, sha: str) -> bool:
+        """A push run of WORKFLOW for SHA has not finished, or none is listed yet (it may still refuse SHA)."""
+        runs = self.get(f"actions/workflows/{workflow}/runs?head_sha={sha}&event=push", sleep=_no_wait)
+        listed = runs.get("workflow_runs") if isinstance(runs, dict) else None
+        return not listed or any(run.get("status") != "completed" for run in listed)  # none listed: not yet
 
     def commits(self, before: str, after: str) -> list[str]:
         """The commits from BEFORE to AFTER, oldest first, all of them (compare pages past its 250-commit answer).
@@ -335,6 +373,67 @@ class GitFiles:
         return [line for line in out.splitlines() if line]
 
 
+def deployment_commit(deployment: dict) -> str | None:
+    """The commit a Vercel deployment names: githubCommitSha from the Git integration, or gitCommitSha from
+    `vercel deploy` run in a checkout (the CLI sets only that one). The first well-formed one wins."""
+    meta = deployment.get("meta") or {}
+    for key in ("githubCommitSha", "gitCommitSha"):
+        sha = str(meta.get(key) or "")
+        if re.fullmatch(r"[0-9a-f]{40}", sha):
+            return sha
+    return None
+
+
+def live_production_sha(config: dict, token: str, team: str, request: Callable[..., object] | None = None,
+                        target: dict | None = None) -> str | None:
+    """The commit the production domain serves now (its READY production deployment), or None. TARGET: one of
+    deploy_guard.ensure_projects ({project, domain}); default the guarded cmux.com."""
+    guarded = config["deploy_guard"]
+    target = target or {"project": guarded["vercel_project"], "domain": guarded["production_domain"]}
+    domain = target["domain"]
+    url = f"{VERCEL_API}/v13/deployments/{domain}?{urllib.parse.urlencode({'teamId': team})}"
+    if request:
+        live = request(url, token, accept="application/json")
+    else:  # no rate-limit wait: the green baseline is the answer at once, and the cancel step must not be delayed
+        live = _request(url, token, accept="application/json", timeout=10, sleep=_no_wait)
+    if not isinstance(live, dict) or live.get("target") != "production":
+        return None
+    if live.get("name") != target["project"]:
+        return None  # the domain moved to another project: its commit says nothing about classic's deploys
+    if (live.get("readyState") or live.get("state")) != "READY":
+        return None
+    meta = live.get("meta") or {}
+    if any(str(meta.get(key, "")).lower() in ("1", "true") for key in ("gitDirty", "githubCommitDirty")):
+        return None  # deployed from an edited tree: it does not serve the commit it names
+    return deployment_commit(live)
+
+
+def _no_wait(seconds: float) -> None:
+    raise Unreadable(f"rate limited for {seconds:.0f} s")
+
+
+def live_baseline(config: dict, github: "GitHub", base: str, after: str) -> tuple[str, str | None]:
+    """BASE, or the live production commit when it is later than BASE and earlier than AFTER. (base, notice)
+
+    Never AFTER itself: a push whose own deploy went live before this read is still judged."""
+    token, team = os.environ.get("VERCEL_TOKEN"), os.environ.get("VERCEL_ORG_ID")
+    if not token or not team:
+        return base, None
+    try:
+        live = live_production_sha(config, token, team)
+        if not live or live == base:
+            return base, None
+        if github.precedes(base, live, wait=False) and github.precedes(live, after, wait=False):
+            if github.run_going(WORKFLOW, live):
+                return base, (f"production serves {live[:12]}, whose own guard run has not finished; "
+                              f"judging from {base[:12]}")
+            return live, (f"{live[:12]} is live in production ({config['deploy_guard']['production_domain']}), "
+                          f"after {base[:12]}: production approved its commits, so they are not judged again")
+        return base, f"production serves {live[:12]}, which is not between {base[:12]} and {after[:12]} on main"
+    except Exception as exc:  # noqa: BLE001  (the green baseline is the stricter answer)
+        return base, f"the live production commit could not be read ({exc}); judging from {base[:12]}"
+
+
 def cancel_deploy(config: dict, sha: str, token: str, team: str, wait_s: float, step_s: float = 15,
                   request: Callable[..., object] | None = None, sleep: Callable[[float], None] = time.sleep,
                   clock: Callable[[], float] = time.monotonic) -> tuple[int, list[str]]:
@@ -352,7 +451,7 @@ def cancel_deploy(config: dict, sha: str, token: str, team: str, wait_s: float, 
     while True:
         listed = request(f"{VERCEL_API}/v6/deployments?{query}", token, accept="application/json")
         deployments = [d for d in (listed or {}).get("deployments", [])
-                       if (d.get("meta") or {}).get("githubCommitSha") == sha]
+                       if deployment_commit(d) == sha]
         live = [d for d in deployments if (d.get("state") or d.get("readyState")) == "READY"]
         pending = [d for d in deployments if (d.get("state") or d.get("readyState")) in CANCELLABLE]
         for d in pending:
@@ -361,7 +460,8 @@ def cancel_deploy(config: dict, sha: str, token: str, team: str, wait_s: float, 
             out.append(f"::notice::Cancelled Vercel production deployment {d.get('url') or d['uid']} of {sha[:12]}")
         if live:
             out.append(f"::error::{sha[:12]} went live on Vercel ({live[0].get('url')}) before the guard could "
-                       "cancel it; roll it back by hand (Vercel Instant Rollback)")
+                       "cancel it; roll it back by hand (Vercel Instant Rollback) now: once a later push run "
+                       "passes while production serves it, the guard does not judge it again")
             return 1, out
         if pending:
             return 0, out
@@ -376,6 +476,100 @@ def cancel_deploy(config: dict, sha: str, token: str, team: str, wait_s: float, 
         sleep(step_s)
 
 
+def ensure_deploy(config: dict, sha: str, token: str, team: str, repo_id: int, serving: Callable[[], str | None],
+                  precedes: Callable[[str, str], bool], wait_s: float, covering_head: Callable[[], str | None],
+                  branch: str = "main",
+                  count_cancelled: bool = True, step_s: float = 15, request: Callable[..., object] | None = None,
+                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
+                  project: str | None = None) -> tuple[int, list[str]]:
+    """Make sure Vercel builds the push SHA the guard just approved, in PROJECT (default the guarded cmux).
+
+    From 2026-11-22 Vercel's Git integration created no deployment at all for about two of three main pushes, in
+    both projects linked to main; closing an open pull request whose head was main (#50837) and reconnecting the
+    Git links did not bring them back (#72717). This waits up to WAIT_S for Vercel's own production deployment of
+    SHA. Any state counts, a CANCELED one (the ignore step's skip) too, except with COUNT_CANCELLED false: a re-run,
+    where it may be this guard's own cancel of a refused run approved since. An ERROR one is a warning.
+
+    With none, it creates the same build Vercel would: production, from Git, ref BRANCH at SHA, so the ignore step
+    and the migration gate (a read-only wait) run as usual. It creates nothing when cmux.com already serves SHA or a
+    newer commit (that would roll production back), or while a production build of a newer commit is under way (it
+    holds SHA; if its own guard refuses it, the next approved push carries SHA), or when BRANCH moved past SHA to a
+    head with its own guard push run (COVERING_HEAD): that run deploys the head, so two builds never race to finish
+    in the wrong order. ensure_all runs this for every project in deploy_guard.ensure_projects."""
+    request = request or _request
+    project = project or config["deploy_guard"]["vercel_project"]
+    query = urllib.parse.urlencode({"projectId": project, "teamId": team, "target": "production", "limit": 50})
+    state = lambda d: d.get("state") or d.get("readyState")  # noqa: E731
+    deadline = clock() + wait_s
+    while True:
+        deployments = (request(f"{VERCEL_API}/v6/deployments?{query}", token, accept="application/json")
+                       or {}).get("deployments", [])
+        ours = [d for d in deployments if deployment_commit(d) == sha and (count_cancelled or state(d) != "CANCELED")]
+        if ours:
+            d = ours[0]
+            if state(d) == "ERROR":
+                return 0, [f"::warning::Vercel's production build of {sha[:12]} in {project} failed "
+                           f"({d.get('uid')}); {project} does not have it"]
+            return 0, [f"::notice::Vercel made its own {project} production deployment of {sha[:12]}: {d.get('uid')} "
+                       f"({state(d)}{', skipped or cancelled' if state(d) == 'CANCELED' else ''})"]
+        if clock() >= deadline:
+            break
+        sleep(step_s)
+    try:
+        live = serving()
+    except Unreadable:
+        live = None  # Vercel's own integration builds every push whatever production serves
+    if live and (live == sha or precedes(sha, live)):
+        return 0, [f"::notice::{project} already serves {live[:12]}, which holds {sha[:12]}"]
+    newer = [d for d in deployments if state(d) in CANCELLABLE and deployment_commit(d) not in (None, sha)
+             and precedes(sha, deployment_commit(d))]
+    if newer:
+        return 0, [f"::notice::No Vercel deployment of {sha[:12]} within {int(wait_s)} s, but a production build of "
+                   f"the newer {deployment_commit(newer[0])[:12]} is under way ({newer[0].get('uid')}); it holds it"]
+    head = covering_head()
+    if head:
+        return 0, [f"::notice::No Vercel deployment of {sha[:12]} within {int(wait_s)} s, but {branch} moved on to "
+                   f"{head[:12]}, whose own guard run deploys it"]
+    body = {"name": project, "project": project, "target": "production",
+            "gitSource": {"type": "github", "repoId": repo_id, "ref": branch, "sha": sha}}
+    created = request(f"{VERCEL_API}/v13/deployments?{urllib.parse.urlencode({'teamId': team})}", token,
+                      method="POST", accept="application/json", body=body) or {}
+    return 0, [f"::notice::Vercel made no {project} deployment of {sha[:12]} within {int(wait_s)} s; created "
+               f"{created.get('id')} (https://{created.get('url')}) from {branch} at {sha[:12]}"]
+
+
+def ensure_all(config: dict, sha: str, token: str, team: str, repo_id: int, serving: Callable[[dict], str | None],
+               precedes: Callable[[str, str], bool], wait_s: float, covering_head: Callable[[], str | None],
+               branch: str = "main", count_cancelled: bool = True, step_s: float = 15,
+               request: Callable[..., object] | None = None, sleep: Callable[[float], None] = time.sleep,
+               clock: Callable[[], float] = time.monotonic) -> tuple[int, list[str]]:
+    """ensure_deploy for every project in deploy_guard.ensure_projects (cmux.com, then cmux-staging, whose production
+    target also follows main, as it did when Vercel's Git integration deployed main: an approved main push replaces a
+    hand deploy there). One WAIT_S window from the start covers all of them: a project gets what is left of it. The
+    newer-head check is read once, so every project decides on the same answer. COUNT_CANCELLED applies only to the
+    guarded project (the only one the guard cancels in). A failure in one project does not stop the next."""
+    code, out = 0, []
+    deadline = clock() + wait_s
+    head: list[str | None] = []
+
+    def covering_once() -> str | None:
+        if not head:
+            head.append(covering_head())
+        return head[0]
+
+    guarded = config["deploy_guard"]["vercel_project"]
+    for target in config["deploy_guard"]["ensure_projects"]:
+        try:
+            one, lines = ensure_deploy(config, sha, token, team, repo_id, lambda t=target: serving(t), precedes,
+                                       max(0.0, deadline - clock()), covering_once, branch,
+                                       count_cancelled or target["project"] != guarded, step_s, request, sleep,
+                                       clock, project=target["project"])
+        except Exception as exc:  # noqa: BLE001
+            one, lines = 1, [f"::warning::Could not make sure {target['project']} deploys {sha[:12]} ({exc})"]
+        code, out = max(code, one), out + lines
+    return code, out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -385,12 +579,22 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--before", default="")
     check.add_argument("--after", required=True)
     check.add_argument("--branch", default="main")
+    check.add_argument("--baseline-workflow", default=WORKFLOW,
+                       help="whose last green push run is the baseline: this workflow for the push run, "
+                            "docs-channels.yml for the docs role (a green push run has not deployed the docs "
+                            "projects); both then skip what cmux.com serves when VERCEL_TOKEN is set")
     check.add_argument("--baseline", choices=("auto", "before"), default="auto",
                        help="auto: judge every commit since this workflow's last green push run (else the seed "
                             "baseline); before: a dry run of --after alone")
     cancel = sub.add_parser("cancel", help="cancel the Vercel production deployment of --sha")
     cancel.add_argument("--sha", required=True)
     cancel.add_argument("--wait", type=float, default=300)
+    ensure = sub.add_parser("ensure", help="make sure Vercel deploys the approved push --sha to production")
+    ensure.add_argument("--repo", required=True)
+    ensure.add_argument("--repo-id", type=int, required=True, help="the GitHub repository id Vercel builds from")
+    ensure.add_argument("--sha", required=True)
+    ensure.add_argument("--branch", default="main")
+    ensure.add_argument("--wait", type=float, default=180)
     args = parser.parse_args(argv)
     config = load_config(args.config)
 
@@ -399,10 +603,18 @@ def main(argv: list[str] | None = None) -> int:
         base = args.before
         try:
             if args.baseline == "auto":
-                approved = github.baseline(WORKFLOW, args.branch)
-                base = approved or config["deploy_guard"]["seed_baseline"]
-                print(f"::notice::Judging every commit since {base[:12]}, "
-                      + ("the last deploy this guard passed" if approved else "the seed baseline (no green run yet)"))
+                seed = config["deploy_guard"]["seed_baseline"]
+                approved = github.baseline(args.baseline_workflow, args.branch)
+                if approved and args.baseline_workflow != WORKFLOW and approved != seed \
+                        and not github.precedes(seed, approved):
+                    approved = None  # a green docs run from before this guard judged nothing
+                base = approved or seed
+                print(f"::notice::The last deploy this guard passed is {base[:12]}"
+                      + ("" if approved else " (the seed baseline: no green run yet)"))
+                base, note = live_baseline(config, github, base, args.after)
+                if note:
+                    print(f"::notice::{note}")
+                print(f"::notice::Judging every commit since {base[:12]}")
                 commits = github.commits(base, args.after)
             else:
                 commits = [args.after]  # a dry run of one commit
@@ -429,6 +641,32 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     token, team = os.environ.get("VERCEL_TOKEN"), os.environ.get("VERCEL_ORG_ID")
+    if args.command == "ensure":
+        if not token or not team:
+            print(f"::error::VERCEL_TOKEN and VERCEL_ORG_ID are needed to make sure {args.sha[:12]} deploys")
+            return 1
+        github = GitHub(args.repo, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
+        try:
+            def covering_head() -> str | None:
+                head = str(((github.get(f"git/ref/heads/{args.branch}", sleep=_no_wait) or {}).get("object")
+                            or {}).get("sha") or "")
+                if not re.fullmatch(r"[0-9a-f]{40}", head) or head == args.sha \
+                        or not github.precedes(args.sha, head, wait=False):
+                    return None
+                runs = github.get(f"actions/workflows/{WORKFLOW}/runs?head_sha={head}&event=push", sleep=_no_wait)
+                return head if isinstance(runs, dict) and runs.get("workflow_runs") else None
+
+            code, lines = ensure_all(
+                config, args.sha, token, team, args.repo_id,
+                lambda target: live_production_sha(config, token, team, target=target),
+                lambda a, b: github.precedes(a, b, wait=False), args.wait, covering_head, args.branch,
+                count_cancelled=os.environ.get("GITHUB_RUN_ATTEMPT", "1") == "1")
+        except Exception as exc:  # noqa: BLE001
+            print(f"::warning::Could not make sure Vercel deploys {args.sha[:12]} ({exc}); production may not have it")
+            return 1
+        for line in lines:
+            print(line)
+        return code
     if not token or not team:
         print("::error::VERCEL_TOKEN and VERCEL_ORG_ID are needed to cancel the deployment; it was not cancelled")
         return 1

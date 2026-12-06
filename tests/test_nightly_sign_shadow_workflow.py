@@ -47,9 +47,9 @@ ADMIT_COMMAND = (
 )
 # Literal labels only (no variable moves the job): a fork the hosted image; a first attempt the
 # one-job JIT nightly VM (cmux-gcp-nightly-jit-x64: ephemeral, no ingress, deleted after its job),
-# so the nightly's sign path does not queue behind vendor pools; a re-run Blacksmith Linux.
+# so the nightly's sign path does not queue behind vendor pools; a re-run the one-job secret JIT VM.
 LINUX_RUNNER = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                "github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }}")
+                "github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}")
 # The shared GitHub API call log hook (#49486): BASH_ENV loads the checkout's env.sh, else the same files at a pinned commit.
 API_CALL_LOG_ENV = "scripts/ci/api_call_log/env.sh"
 API_CALL_LOG_URL = re.compile(r"^https://raw\.githubusercontent\.com/manaflow-ai/cmux/[0-9a-f]{40}/scripts/ci/api_call_log/\$x$")
@@ -213,7 +213,7 @@ def check_nightly_producer() -> None:
         "sha256=${digest} publish=${NIGHTLY_SHOULD_PUBLISH} fast=${NIGHTLY_FAST_BUILD}"
     )
     check(echo in run, "nightly.yml must record the digest in the format the admit tool parses")
-    check(record_step["env"].get("NIGHTLY_SHOULD_PUBLISH") == "${{ needs.decide.outputs.should_publish }}",
+    check(record_step["env"].get("NIGHTLY_SHOULD_PUBLISH") == "${{ (needs.decide-main.outputs.should_publish || needs.decide.outputs.should_publish) }}",
           "nightly.yml must record decide's should_publish")
     sample = "variant=arm64 artifact=cmux-nightly-prepared-app-arm64-cc2280f sha256=" + "a" * 64 + " publish=true fast=false"
     check(bool(nightly_sign_admit.DIGEST_MESSAGE.match(sample)), "the admit tool must parse the recorded format")
