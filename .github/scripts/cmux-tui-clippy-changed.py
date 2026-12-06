@@ -588,6 +588,8 @@ def acpmux_shard_features(command: list[str], text: list[str]) -> list[str] | No
             item = json.loads(line)
         except ValueError:
             continue
+        if item.get("reason") != "compiler-artifact":
+            continue
         if artifact_package(str(item.get("package_id", ""))) == "acpmux":
             if found is None:
                 found = set()
@@ -704,7 +706,8 @@ def ratchet_scope(packages: list[str], skipped: list[str]) -> list[str]:
     if handoff is None or not handoff.is_file():
         return packages
     seeded = handoff.read_text(encoding="utf-8", errors="replace").strip()
-    handoff.unlink(missing_ok=True)
+    if os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP") != "1":
+        handoff.unlink(missing_ok=True)
     if seeded == "hack":
         print(f"cmux-tui-clippy-changed: the clippy step linted this target as the selection plus {HACK} (its base "
               "seed): the panic ratchet lints the same resolve", flush=True)

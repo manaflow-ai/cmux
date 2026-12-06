@@ -482,6 +482,34 @@ class ClippyChangedTests(unittest.TestCase):
     def test_acpmux_lib_test_command_rejects_inverted_arg_order(self) -> None:
         self.assertIsNone(MODULE.acpmux_lib_test_command(["cargo", "clippy", "--all-targets", "-p", "acpmux"], False))
 
+    def test_acpmux_shard_features_ignores_non_artifact_json_and_ratchet_scope_respects_keep(self) -> None:
+        # A compiler-message mentioning "compiler-artifact" in rendered text must not fool feature extraction.
+        fake_msg = json.dumps({
+            "reason": "compiler-message",
+            "package_id": "path+file:///w/cmux-tui/crates/acpmux#acpmux@1.0.0",
+            "message": {"rendered": 'note: "compiler-artifact"'},
+        })
+        self.assertIsNone(MODULE.acpmux_shard_features(["cargo", "clippy", "-p", "acpmux", "-p", "pkg-c"], [fake_msg]))
+
+        # CMUX_CLIPPY_SEED_MARKER_KEEP=1 keeps .cmux-clippy-workspace-scope alive across a -j1 ratchet retry.
+        target = self.tmp / "keep-scope-target"
+        target.mkdir()
+        scope_file = target / MODULE.SEED_SCOPE
+        scope_file.write_text("hack\n")
+        old_target = os.environ.get("CARGO_TARGET_DIR")
+        old_keep = os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP")
+        os.environ["CARGO_TARGET_DIR"] = str(target)
+        os.environ["CMUX_CLIPPY_SEED_MARKER_KEEP"] = "1"
+        try:
+            self.assertEqual(MODULE.ratchet_scope(["-p", "pkg-a"], []), ["-p", "pkg-a", "-p", MODULE.HACK])
+            self.assertTrue(scope_file.is_file())
+            os.environ.pop("CMUX_CLIPPY_SEED_MARKER_KEEP", None)
+            self.assertEqual(MODULE.ratchet_scope(["-p", "pkg-a"], []), ["-p", "pkg-a", "-p", MODULE.HACK])
+            self.assertFalse(scope_file.is_file())
+        finally:
+            os.environ.pop("CARGO_TARGET_DIR", None) if old_target is None else os.environ.__setitem__("CARGO_TARGET_DIR", old_target)
+            os.environ.pop("CMUX_CLIPPY_SEED_MARKER_KEEP", None) if old_keep is None else os.environ.__setitem__("CMUX_CLIPPY_SEED_MARKER_KEEP", old_keep)
+
     def test_the_autofix_is_not_tried_past_the_job_budget(self) -> None:
         self.change("cmux-tui/crates/b/src/lib.rs")
         started = int(__import__("time").time()) - 35 * 60  # 5 of the job's 40 min left: less than the reserve
