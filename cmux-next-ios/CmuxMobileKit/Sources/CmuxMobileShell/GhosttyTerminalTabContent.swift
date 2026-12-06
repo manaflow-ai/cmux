@@ -524,6 +524,20 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         _ = self.host(for: tab, in: workspace)
     }
 
+    func unsentText(for id: String) -> String? {
+        guard let draft = hosts[id]?.model.draftToKeep, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return draft
+    }
+
+    /// The Mac closed the tab: its host goes at once (its session stops: the size claim is
+    /// released, the attach, liveness and reattach end), with its kept draft.
+    func tabClosed(_ id: String) {
+        if let macID = hostMacs[id] { drafts?.clear(ComposerDraftStore.key(macID: macID, tabID: id)) }
+        release(id)
+        slots[id] = nil
+        cardViews[id] = nil
+    }
+
     /// Drops a tab's host: its Mac attach stops, its frames go.
     private func release(_ id: String) {
         let key = hostFrameKeys.removeValue(forKey: id)

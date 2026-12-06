@@ -577,11 +577,21 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // UI tests read every page's dock as it is laid out (`-cmux-dock-probe`, TerminalTabDockUITests).
         TerminalDockProbe.register(self)
         #endif
-        // The bottom soft edge follows the composer like a system toolbar.
-        let edge = UIScrollEdgeElementContainerInteraction()
-        edge.scrollView = scrollView
-        edge.edge = .bottom
-        bottomStack.addInteraction(edge)
+        // The bottom soft edge follows the dock like a system toolbar. On iOS 26 through a shelf
+        // behind the dock's rows over the same rect (BottomEdgeShelf), not the dock: glass in a scroll
+        // edge container takes the edge's own glass style, which there drew a draft taller than about
+        // 70 pt lighter with a bright rim (ComposerTallRimUITests). On iOS 27 the dock is the
+        // container (BottomEdgeShelf.isNeeded).
+        if let edgeShelf = BottomEdgeShelf.bottomEdge(following: bottomStack, of: scrollView) {
+            edgeShelf.translatesAutoresizingMaskIntoConstraints = false
+            bottomStack.insertSubview(edgeShelf, at: 0)
+            NSLayoutConstraint.activate([
+                edgeShelf.topAnchor.constraint(equalTo: bottomStack.topAnchor),
+                edgeShelf.bottomAnchor.constraint(equalTo: bottomStack.bottomAnchor),
+                edgeShelf.leadingAnchor.constraint(equalTo: bottomStack.leadingAnchor),
+                edgeShelf.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor),
+            ])
+        }
 
         // The joystick's thumb while dragged, above the key bar's clip.
         let thumb = UIHostingController(rootView: JoystickThumbOverlay(engine: model.joystickEngine))
@@ -814,6 +824,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         surface.onEvent = { [weak self] event in self?.surfaceEvent(event) }
         surface.onShownChange = { [weak self] shown in self?.pageShownChanged(shown) }
+        // Output that waited for the surface's first size goes now (`pumpOutput`).
+        surface.onFirstSize = { [weak self] in self?.scheduleOutput() }
         surface.onPresent = { [weak self] in
             guard let self else { return }
             self.measured("present") { self.surfacePresented() }
@@ -1665,6 +1677,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Held for the keyboard: no display link meanwhile (`keyboardStopped`
         // schedules again).
         if replayHold.holding { return }
+        // Not sized yet: its first size schedules again (`pumpOutput`).
+        if !surface.hasSize { return }
         if feedsHidden { return armHiddenFeed() }
         if pacer.canFeed(at: CACurrentMediaTime()) {
             pumpOutput()
@@ -1738,6 +1752,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// until the page is seen, and once it is, what it shows is current.
     private func pumpOutput(catchUp: Bool = false) {
         outputCounts.pumps += 1
+        // Not before Ghostty has the surface's size: its terminal is at the placeholder grid
+        // (36 x 12 on a phone) until then, and a mirror's resize keeps the rows parsed there
+        // (Claude Code's screen stayed wrapped in that block, Aziz 2026-12-05). The output
+        // waits here, under backpressure, and the row shift is worked out at the real grid;
+        // the first size schedules it (`TerminalSurfaceView.onFirstSize`).
+        guard surface.hasSize else {
+            stopOutputLink()
+            return
+        }
         // The Mac's redraw waits for the keyboard to stop (`replayHold`).
         if replayHold.holding { return }
         if !catchUp, !pacer.canFeed(at: CACurrentMediaTime()) {
@@ -1759,6 +1782,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 // The Mac's grid changed: a resize the phone sent before is answered.
                 if TerminalResizeSettle.Size(columns: columns, rows: rows) != sentGridBefore { sentGridBefore = nil }
                 syncHostGrid()
+                #if DEBUG
+                probeGrids()
+                #endif
             case .hostGridOwner(let name):
                 hostGridOwner = name
             case .bytes(let data):
@@ -2519,7 +2545,55 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             }
         }
         applyHostGridNote()
+        #if DEBUG
+        probeGrids()
+        #endif
     }
+
+    #if DEBUG
+    /// `-cmux-edge-probe`: the grids of the page on screen (TerminalNarrowGridUITests): the
+    /// mirror's columns (`termMirror`, the size Ghostty was given `termGhostty`, the grid its
+    /// terminal parses at `termGrid`), the phone's grid
+    /// (`termPhone`), the Mac's grid drawn (`termHost`), the last size sent (`termSent`), the
+    /// mirror's share of the page's width in percent (`termWidthPct`), a held still over the
+    /// screen (`termFreeze`), the grid the screen's last frame says it was laid out at
+    /// (`termContent`, the mock Mac's "laid out at CxR" line) and the lengths of the rules on
+    /// the screen's rows (`termRules`: one, the mirror's width, when the screen is whole), and
+    /// the output batches that reached the surface before Ghostty had its size (`termEarly`).
+    /// Read every 0.5 s while the probe is on, so a reading is never older than that.
+    func probeGrids() {
+        guard EdgeSwipeProbe.enabled else { return }
+        if probeTimer == nil {
+            probeTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.probeGrids() }
+            }
+        }
+        guard view.window != nil, model.pageShown else { return }
+        let rows = surface.debugActiveRows()
+        if let row = rows.last(where: { $0.contains("laid out at ") }), let range = row.range(of: "laid out at ") {
+            EdgeSwipeProbe.set("termContent", String(row[range.upperBound...].prefix { $0.isNumber || $0 == "x" }))
+        }
+        // Each row's run of a full-screen app's rule (`─`): one length, the grid's, when the
+        // screen was drawn at the mirror's width; two (a rule wrapped) when it was not.
+        let rules = Set(rows.map { $0.filter { $0 == "─" }.count }.filter { $0 > 0 }).sorted()
+        EdgeSwipeProbe.set("termRules", rules.isEmpty ? "-" : rules.map(String.init).joined(separator: ","))
+        EdgeSwipeProbe.set("termFreeze", freezeView == nil ? "0" : "1")
+        let layout = hostLayout
+        EdgeSwipeProbe.set("termMirror", "\(layout.columns)")
+        EdgeSwipeProbe.set("termGhostty", "\(surface.grid.columns)x\(surface.grid.rows)")
+        EdgeSwipeProbe.set("termEarly", "\(surface.debugFeedsBeforeSize)")
+        EdgeSwipeProbe.set("termGrid", "\(surface.terminalGrid.columns)x\(surface.terminalGrid.rows)")
+        EdgeSwipeProbe.set("termPhone", "\(layout.phoneColumns)x\(tuiRows)")
+        EdgeSwipeProbe.set("termHost", "\(appliedHostColumns.map(String.init) ?? "-")x\(appliedHostRows.map(String.init) ?? "-")")
+        EdgeSwipeProbe.set("termSent", sentGrid.map { "\($0.columns)x\($0.rows)" } ?? "-")
+        let width = view.bounds.width - 2 * Self.sidePadding
+        EdgeSwipeProbe.set("termWidthPct", width > 0 ? "\(Int((layout.surfaceWidth / width * 100).rounded()))" : "-")
+    }
+    #endif
+
+    #if DEBUG
+    private var probeTimer: Timer?
+    #endif
 
     private var maxOffsetY: CGFloat {
         TerminalDocumentLayout.bottomOffset(contentHeight: scrollView.contentSize.height, viewportHeight: scrollView.bounds.height,

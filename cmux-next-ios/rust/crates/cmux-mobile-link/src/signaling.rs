@@ -521,6 +521,10 @@ async fn open_socket(
     if let crate::egress::Via::Proxy(hop) = via {
         tracing::info!(%hop, host, "signaling through the proxy");
     }
+    // Nagle off: offers, answers and candidates are small messages sent in
+    // bursts, and each one behind an unacknowledged one waited for its ACK,
+    // which stretches the dial.
+    let _ = tcp.set_nodelay(true);
     let connector = if secure {
         let config = crate::egress::tls::client_config(&egress.trust).map_err(SignalingError::Connect)?;
         tokio_tungstenite::Connector::Rustls(config)
