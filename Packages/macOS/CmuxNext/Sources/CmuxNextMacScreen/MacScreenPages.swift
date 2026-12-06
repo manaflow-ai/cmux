@@ -47,6 +47,8 @@ public struct MacScreenTabEvents {
     /// over the machine's own route, where that machine decides (Leo, 2026-11-29: "we should be able to
     /// just send commands to the remote machine by default").
     public var openTerminal: (_ target: MacScreenTerminalTarget, _ command: String?) -> Void = { _, _ in }
+    /// A person clicked Allow Screen Sharing for the daemon that reported a missing macOS grant.
+    public var openGrant: ((String, HubScreenShare.Grant) -> Void)?
 
     public init() {}
 }
@@ -626,6 +628,7 @@ public final class MacScreenPages {
         actions.openDeviceInNewTab = { [weak self] id, scope in self?.openDeviceInNewTab(id, scope: scope, from: key) }
         actions.signIn = { [weak self] in self?.events.signIn() }
         actions.signInBackend = signInBackend
+        actions.openGrant = events.openGrant
         actions.shareThisMac = { [weak self] in self?.shareThisMac() }
         // In the tab's theme scope: Settings > Appearance changes show at once. The page fills the tab.
         return MacScreenHomeView(host: host, actions: actions, systemShortcuts: systemShortcuts, devices: MacScreenHomeDevices(pages: self))

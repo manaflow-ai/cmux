@@ -50,17 +50,22 @@ public struct HubScreenShare: Codable, Sendable, Equatable {
     /// Keep the raw names so a newly introduced grant does not hide the entire status on older viewers.
     public let missing: [String]
 
-    public init(state: State, missing: [String] = []) {
+    /// The authenticated discovery route to the daemon that made this report.
+    public let daemonId: String?
+
+    public init(state: State, missing: [String] = [], daemonId: String? = nil) {
         self.state = state
         self.missing = missing
+        self.daemonId = daemonId
     }
 
-    enum CodingKeys: String, CodingKey { case state, missing }
+    enum CodingKeys: String, CodingKey { case state, missing, daemonId }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         state = try c.decode(State.self, forKey: .state)
         missing = c.lenient([String].self, .missing) ?? []
+        daemonId = c.lenient(String.self, .daemonId).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

@@ -362,10 +362,11 @@ extension MacScreenHomeView {
             let label = MacScreenText(Self.grantTitle(device.screenShare), font: MacScreenType.caption, ink: \.secondary)
             label.setAccessibilityIdentifier("macScreen.home.missingGrant.\(device.name)")
             views.append(label)
-            if let openGrant = actions.openGrant, let grant = Self.firstMacGrant(device.screenShare) {
+            if let openGrant = actions.openGrant, let daemonId = device.screenShare?.daemonId,
+               let grant = Self.firstMacGrant(device.screenShare) {
                 views.append(MacScreenButton(L.t("macScreen.home.allowOnDevice", "Allow Screen Sharing…"), compact: true,
                                              id: "macScreen.home.openGrant.\(device.name)") {
-                    openGrant(device.id, grant)
+                    openGrant(daemonId, grant)
                 })
             }
         case .notInstalled:
