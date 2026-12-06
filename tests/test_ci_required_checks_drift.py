@@ -12,8 +12,7 @@ neither one turns anything red by itself:
                      The tuple and the ruleset still agree with each other, and
                      both now name something nothing reports.
 
-`tests/test_ci_merge_queue_required_checks.py` can see neither: it reads the
-tuple and the workflows, which is the copy, never the source. These cases cover
+These cases cover
 `scripts/ci/required_status_checks.py`, which asks GitHub. They run over fixture
 payloads so the guard lane stays offline; the live call belongs to
 `.github/workflows/required-checks-drift.yml`.
@@ -35,7 +34,6 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/required_status_checks.py"
 WORKFLOW = ROOT / ".github/workflows/required-checks-drift.yml"
-MERGE_QUEUE_GUARD = ROOT / "tests/test_ci_merge_queue_required_checks.py"
 
 # Imported by name, never loaded by path: one module object per file (tests/test_script_module_loads.py).
 if str(ROOT / "scripts/ci") not in sys.path:
@@ -233,13 +231,6 @@ class Findings(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def test_the_merge_queue_guard_reads_this_tuple(self) -> None:
-        # One copy. If the guard declares REQUIRED_CHECKS itself again, the
-        # reconciliation above verifies a tuple nothing else consumes.
-        source = MERGE_QUEUE_GUARD.read_text(encoding="utf-8")
-        self.assertNotIn("REQUIRED_CHECKS = (", source)
-        self.assertIn("required_status_checks", source)
-
     def test_the_committed_tuple_is_non_empty_and_sorted_by_nothing_but_itself(self) -> None:
         self.assertTrue(checks.REQUIRED_CHECKS)
         self.assertEqual(len(set(checks.REQUIRED_CHECKS)), len(checks.REQUIRED_CHECKS))

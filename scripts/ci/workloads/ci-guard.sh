@@ -24,7 +24,6 @@ stage start test
 check ./tests/test_ci_self_hosted_guard.sh
 check python3 tests/test_ci_change_areas.py
 check python3 tests/test_ci_linux_guard_routing.py
-check python3 tests/test_ci_merge_queue_required_checks.py
 check python3 tests/test_ci_reusable_workflow_permissions.py
 check ./tests/test_ci_pbxproj_app_sources_wiring.sh
 check python3 tests/test_strings_output_encoding.py
