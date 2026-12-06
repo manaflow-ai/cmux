@@ -299,6 +299,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if let page = titles.page(tab) {
             item.title = page.title
             item.icon = page.icon
+            // A file or folder tab's hover card names its full path (its title is the file's name or heading).
+            if let path = services.pages.documentPath(of: tab) { item.subtitle = daemon.isLocal ? (path as NSString).abbreviatingWithTildeInPath : path }
         } else if let mark = titles.chatMark(tab) { item.icon = mark }
         // A Home tab dots while any Home conversation is unread, as the sidebar's Home item counts them.
         if HomeService.isHomeTab(page: tab.page, app: tab.appTab?.app), !services.home.unreadConversations.isEmpty { item.isUnread = true }
