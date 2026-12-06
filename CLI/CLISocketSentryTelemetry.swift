@@ -65,8 +65,13 @@ final class CLISocketSentryTelemetry {
     private let sentryPolicy: CLISocketSentryPolicy
     private let buildIdentityPolicy: SentryBuildIdentityPolicy
     /// The app's own telemetry choice, managed policy and `DO_NOT_TRACK`
-    /// (``CLITelemetryConsent``). Read once per CLI process.
-    private let telemetryConsented: Bool
+    /// (``CLITelemetryConsent``). Read on the first report this process would
+    /// send, so commands that never report skip the preference read.
+    private lazy var telemetryConsented: Bool = CLITelemetryConsent(
+        appBundleIdentifier: appBundleIdentifier,
+        environment: processEnv
+    ).allowsReports
+    private let appBundleIdentifier: String?
     private var pendingBreadcrumbs: [PendingBreadcrumb] = []
 
 #if canImport(Sentry)
@@ -148,17 +153,11 @@ final class CLISocketSentryTelemetry {
         // CLI's hardcoded DSN intact. Only a build that identifies as cmux
         // may report to it (Sentry issue CMUXTERM-MACOS-1RZF).
         let appBundleIdentifier = Self.currentSentryBundleIdentifier(environment: processEnv)
+        self.appBundleIdentifier = appBundleIdentifier
         self.buildIdentityPolicy = SentryBuildIdentityPolicy(
             bundleIdentifier: appBundleIdentifier,
             trustedBaseBundleIdentifier: SocketPathMarkerFiles.stableBundleIdentifier
         )
-        // Turning "Send anonymous telemetry" off in the app stops the CLI's
-        // reports too; skip the preference read when nothing would be sent.
-        self.telemetryConsented = !disabledByEnv && buildIdentityPolicy.allowsTelemetry
-            && CLITelemetryConsent(
-                appBundleIdentifier: appBundleIdentifier,
-                environment: processEnv
-            ).allowsReports
     }
 
     /// `cmux hooks enqueue` fails open by design: every failure becomes the
@@ -197,6 +196,9 @@ final class CLISocketSentryTelemetry {
         let errorDescription = classification.errorDescription
         let cliErrorMetadata = classification.metadata
         guard !classification.isExpected else { return }
+        // Turning "Send anonymous telemetry" off in the app stops the CLI's
+        // reports too. Breadcrumbs stay in memory and leave only with a report.
+        guard telemetryConsented else { return }
         let fingerprintKind = Self.fingerprintKind(
             for: classificationError ?? error,
             message: errorDescription,
@@ -268,7 +270,7 @@ final class CLISocketSentryTelemetry {
     }
 
     private var shouldEmit: Bool {
-        !disabledByEnv && buildIdentityPolicy.allowsTelemetry && telemetryConsented
+        !disabledByEnv && buildIdentityPolicy.allowsTelemetry
     }
 
     /// Returns whether a failure is expected and should skip telemetry work.

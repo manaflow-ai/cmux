@@ -83,4 +83,8 @@ struct CLITelemetryConsentTests {
 
         #expect(consent(defaults).allowsReports)
     }
+
+    @Test func unknownAppSendsNothing() {
+        #expect(!CLITelemetryConsent(appBundleIdentifier: nil, environment: [:]).allowsReports)
+    }
 }

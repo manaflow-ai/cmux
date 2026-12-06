@@ -32,10 +32,13 @@ public struct CLITelemetryConsent: Sendable {
     }
 
     /// Resolves consent for the app with `bundleIdentifier`, reading that
-    /// app's preference domain. Falls back to the CLI's own domain when the
-    /// app is unknown.
+    /// app's preference domain. An unknown app sends nothing: its choice
+    /// cannot be read, so it is treated as off.
     public init(appBundleIdentifier bundleIdentifier: String?, environment: [String: String]) {
-        let appDefaults = bundleIdentifier.flatMap { UserDefaults(suiteName: $0) } ?? .standard
+        guard let appDefaults = bundleIdentifier.flatMap({ UserDefaults(suiteName: $0) }) else {
+            allowsReports = false
+            return
+        }
         self.init(
             appDefaults: appDefaults,
             policy: ManagedDevicePolicy(
