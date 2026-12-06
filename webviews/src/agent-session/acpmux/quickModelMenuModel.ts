@@ -734,6 +734,8 @@ export type ModelList = {
   known(index: number): string | undefined;
   /** Every entry `known` gives a key for, in order (ListWindow `knownIndices`). */
   knownIndices(): readonly number[];
+  /** Where an entry's kind can change (ListWindow `estimateBreaks`): each heading and the row after it. */
+  estimateBreaks(): readonly number[];
   row(row: number): QuickModel | undefined;
   entryOfRow(row: number): number;
   /** The first row `test` passes; with `family`, only groups that list that route are read. With `holds` (true
@@ -751,6 +753,9 @@ const rowKey = (model: QuickModel) => `${model.family}\u0000${model.id}`;
 /// list again on the key that showed it (cmux#74194).
 export const MODEL_LIST_ESTIMATES = { firstHeading: 23, heading: 27, row: 28 } as const;
 
+/// A tab's rows: one kind, from the first.
+const ONE_KIND: readonly number[] = [0];
+
 /// A tab's rows, made already.
 export function plainModelList(rows: readonly QuickModel[]): ModelList {
   let twins: Set<QuickModel> | undefined;
@@ -763,6 +768,7 @@ export function plainModelList(rows: readonly QuickModel[]): ModelList {
     key: (index) => rowKey(rows[index]!),
     known: (index) => rowKey(rows[index]!),
     knownIndices: () => (all ??= Array.from({ length: rows.length }, (_, index) => index)),
+    estimateBreaks: () => ONE_KIND,
     row: (row) => rows[row],
     entryOfRow: (row) => row,
     findRow: (test) => rows.findIndex(test),
@@ -810,6 +816,7 @@ export function searchModelList(groups: readonly QuickSearchListGroup[]): ModelL
     return { model: group.row(inGroup), row: rowStart[at]! + inGroup };
   };
   const headingKey = (group: QuickSearchListGroup) => `group\u0000${group.id}`;
+  let breaks: number[] | undefined;
   return {
     count: entries,
     rowCount,
@@ -825,6 +832,7 @@ export function searchModelList(groups: readonly QuickSearchListGroup[]): ModelL
       const model = groups[at]!.made(index - headingAt[at]! - 1);
       return model && rowKey(model);
     },
+    estimateBreaks: () => (breaks ??= headingAt.flatMap((heading) => [heading, heading + 1])),
     knownIndices() {
       // Each heading, and each group's rows made so far (a group without `madeIndices` is read row by row).
       const out: number[] = [];

@@ -1258,6 +1258,10 @@ test("search groups made on read list what searchGroups lists", async () => {
   const list = searchModelList(groups);
   expect(list.count).toBe(eager.length + found.length - 1);
   expect([...Array(list.count).keys()].filter((index) => list.heading(index)).length).toBe(eager.length);
+  // An entry's kind changes only at a break (ListWindow `estimateBreaks`): a heading and the row after it.
+  const breaks = new Set(list.estimateBreaks());
+  for (let index = 1; index < list.count; index++)
+    if (list.heading(index) !== list.heading(index - 1)) expect(breaks.has(index), `entry ${index}`).toBe(true);
   expect(groups.map((group) => group.made(0))).toEqual(groups.map(() => undefined));
   const first = eager[0]!.rows[0]!;
   expect(list.key(1)).toBe(`${first.family}\u0000${first.id}`);

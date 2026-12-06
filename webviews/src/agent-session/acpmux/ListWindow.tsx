@@ -21,6 +21,11 @@ export type WindowKeys = {
   /** Optional: every entry `known` gives a key for, in increasing order (any other gives undefined), so
    * placing a search's 10,000 entries reads the few made, not each one (cmux#74194). */
   knownIndices?(): readonly number[];
+  /** Optional: the entries whose estimate can differ from the entry's before them, in increasing order; any
+   * other entry has the estimate of the entry before it. Placing a search's 10,000 entries then asks
+   * `estimate` for these few, not for each one (cmux#74194: a call and a group lookup per entry were most
+   * of the placing on each key). */
+  estimateBreaks?(): readonly number[];
 };
 
 export type ListWindowProps = {
@@ -138,7 +143,21 @@ function placeEntries(
   let next = 0;
   let lastGuess = Number.NaN;
   let lastHeight = 0;
+  const guessed = (guess: number) => {
+    if (guess !== lastGuess) {
+      lastGuess = guess;
+      lastHeight = unmeasured(learned, guess);
+    }
+  };
+  // With breaks, the estimate is read at each break (a measured entry there too, so the entries after it
+  // count their own kind's), and kept until the next one.
+  const breaks = keys.estimateBreaks?.();
+  let nextBreak = 0;
   for (let index = 0; index < keys.count; index++) {
+    if (breaks) {
+      while (nextBreak < breaks.length && breaks[nextBreak]! < index) nextBreak += 1;
+      if (index === 0 || breaks[nextBreak] === index) guessed(estimate(index));
+    }
     let key: string | undefined;
     if (at[index]! < reach) key = keys.key(index);
     else if (anySize) {
@@ -150,11 +169,7 @@ function placeEntries(
     }
     let height = key === undefined ? undefined : sizes.get(key);
     if (height === undefined) {
-      const guess = estimate(index);
-      if (guess !== lastGuess) {
-        lastGuess = guess;
-        lastHeight = unmeasured(learned, guess);
-      }
+      if (!breaks) guessed(estimate(index));
       height = lastHeight;
     }
     at[index + 1] = at[index]! + height;

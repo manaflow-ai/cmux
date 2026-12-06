@@ -112,6 +112,54 @@ test("places a long list's entries without asking each one for its key when no h
   expect(asked, `entries of ${count} asked whether they were made`).toBeLessThan(count / 10);
 });
 
+// A search's list is a few headings, each followed by its rows: each key placed its 10,000 entries asking the
+// estimate of each one (a call and a group lookup per entry, cmux#74194). With the places where an entry's
+// kind can change, the estimate is read there and the list is placed the same.
+test("places a long list reading the estimate only where an entry's kind can change, at the same places", async () => {
+  const count = 10_000;
+  const heading = (index: number) => index % 1_000 === 0;
+  let asked = 0;
+  const estimateOf = (index: number) => {
+    asked += 1;
+    return heading(index) ? 27 : 20;
+  };
+  const breaks = Array.from({ length: count / 1_000 }, (_, at) => [at * 1_000, at * 1_000 + 1]).flat();
+  const page = installDom();
+  const spacers = async (keys: WindowKeys) => {
+    const scroller = page.ownerDocument.createElement("div");
+    page.append(scroller);
+    await act(async () => {
+      root = createRoot(scroller);
+      root.render(
+        <ListWindow
+          scroller={scroller}
+          keys={keys}
+          estimate={estimateOf}
+          active={-1}
+          listKey="op"
+          render={(index) => <div>{index}</div>}
+        />,
+      );
+    });
+    const heights = [...scroller.children]
+      .filter((child) => child.hasAttribute("aria-hidden"))
+      .map((child) => (child as HTMLElement).style.height);
+    await act(async () => root!.unmount());
+    root = undefined;
+    return heights;
+  };
+  const keys: WindowKeys = {
+    count,
+    key: (index) => `entry ${index}`,
+    known: (index) => (index < 60 ? `entry ${index}` : undefined),
+  };
+  const each = await spacers(keys);
+  asked = 0;
+  const broken = await spacers({ ...keys, estimateBreaks: () => breaks });
+  expect(asked, `estimates read for ${count} entries`).toBeLessThan(200);
+  expect(broken, "the spacers' heights").toEqual(each);
+});
+
 /** A scroller whose scrollTop keeps what is written, and the writes. JSDOM lays nothing out: each entry is laid
  * out 20 px high (its estimate) and each spacer at its own height, from the scroller's top less its scroll,
  * so the window reads where its entries start as a browser gives it. */
