@@ -73,7 +73,7 @@ extension ConversationViewController {
         let width = collectionView.bounds.width
         for indexPath in collectionView.indexPathsForVisibleItems where indexPath.item < rows.count {
             guard case let .message(model) = rows[indexPath.item], let frame = layout.frame(at: indexPath.item) else { continue }
-            let content = layoutCache.layout(for: model, width: width, margin: layoutMargin).contentFrame
+            let content = layoutCache.layout(for: model, width: width, margins: transcriptMargins).contentFrame
             tops[model.rowID] = frame.minY + content.minY - offset
         }
         return tops
@@ -162,7 +162,7 @@ extension ConversationViewController {
             }
             guard let cell = cell as? MessageCell, let model = cell.model else { continue }
             let place = drawnFrame(cell.layer)
-            let content = layoutCache.layout(for: model, width: width, margin: layoutMargin).contentFrame
+            let content = layoutCache.layout(for: model, width: width, margins: transcriptMargins).contentFrame
             // Where the bubble is drawn: its row's frame, the scroll, and any offset on top of
             // the layout (a glide's transform, a dynamics lag).
             let lift = cell.layer.sublayerTransform.m42 + cell.contentView.transform.ty
