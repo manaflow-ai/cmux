@@ -111,7 +111,7 @@ struct BrowserSettingsPage: View {
         } header: {
             Text("Sign-ins from Macs")
         } footer: {
-            Text("A Mac's page that opens on this iPhone can bring your sign-in for its site: the cookies and site data from the Mac's browser, kept here up to 24 hours. Each Mac keeps its own choice. On the Mac, Share Cookies and Site Data on iPhone must be on.")
+            Text("A Mac's page that opens on this iPhone can bring your sign-in for its site: the cookies and site data from the Mac's browser, kept here until they expire, as on the Mac. Each Mac keeps its own choice. On the Mac, Share Cookies and Site Data on iPhone must be on.")
         }
     }
 
