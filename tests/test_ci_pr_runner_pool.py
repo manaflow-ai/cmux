@@ -4494,39 +4494,24 @@ class E2EQueueRounds(unittest.TestCase):
 
 
 class IrohReleaseGateWiring(unittest.TestCase):
-    """iroh-release-gate.yml offers its Tailscale job to the owned Macs."""
+    """iroh-release-gate.yml's Tailscale job asks only for a Mac; the CI controller places it (RFD 0106 step 8).
 
-    BLACKSMITH = "(vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15)"
+    The `runner` picker job (e2e_runner_pool.py over a routing token) is gone: no job reads runner state to
+    choose a label for another (CI v2 R2)."""
 
     def setUp(self):
         self.jobs = yaml.safe_load((WORKFLOWS / "iroh-release-gate.yml").read_text())["jobs"]
 
-    def test_the_tailscale_job_takes_an_owned_pick_on_attempt_1_only(self):
+    def test_the_tailscale_job_asks_for_cmux_mac_and_no_picker_runs(self):
+        self.assertNotIn("runner", self.jobs)
         job = self.jobs["tailscale-version-skew"]
-        self.assertEqual(job["needs"], ["resolve-ref", "runner"])
-        # A failed or skipped runner job leaves the Blacksmith expression.
+        self.assertEqual(job["needs"], ["resolve-ref"])
         self.assertEqual(job["if"], "${{ !cancelled() && needs.resolve-ref.result == 'success' }}")
-        self.assertEqual(runs_on_of(job), "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
-                                         "(github.run_attempt == 1 && needs.runner.outputs.label || "
-                                         f"{self.BLACKSMITH}) }}}}")
-        self.assertEqual(env_of(job)["CMUX_CI_XCODE_APP"],
-                         "${{ github.run_attempt == 1 && needs.runner.outputs.label != '' && "
-                         f"vars.CMUX_CI_XCODE_APP_PR || {MACOS_15_POOL_XCODE} }}}}")
+        self.assertEqual(runs_on_of(job), "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}")
+        self.assertNotIn("CMUX_CI_XCODE_APP", env_of(job))
         names = [step.get("name") for step in job["steps"]]
+        self.assertLess(names.index("Select Xcode"), names.index("Run deterministic version-skew gate"))
         self.assertLess(names.index("Take this Mac's gui token"), names.index("Run deterministic version-skew gate"))
-
-    def test_the_picker_offers_only_owned_labels_of_trusted_first_attempts(self):
-        runner = self.jobs["runner"]
-        pool = next(step for step in runner["steps"] if step.get("id") == "pool")
-        for word in ("github.run_attempt == 1", "vars.CI_PR_POOL_OWNED == '1'",
-                     "needs.resolve-ref.outputs.trusted_ref == 'true'"):
-            self.assertIn(word, pool["if"])
-        self.assertIn("python3 scripts/ci/e2e_runner_pool.py", pool["run"])
-        self.assertNotIn("--queue-rounds", pool["run"])
-        self.assertIn("glaeda-*) ;;", pool["run"])
-        self.assertTrue(janitor.may_hold_owned_pool(
-            {"run_attempt": 1, "event": "workflow_dispatch", "path": ".github/workflows/iroh-release-gate.yml",
-             "head_repository": {"id": 1}, "repository": {"id": 1}}, []))
 
 
 class IOSWiring(unittest.TestCase):
