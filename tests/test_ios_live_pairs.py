@@ -257,5 +257,26 @@ class FleetNode(unittest.TestCase):
                                  capture_output=True, text=True, check=True).stdout.strip()
             self.assertEqual(Path(out).name, "node-24.22.1")
 
+
+class PairPhoneSetupDone(unittest.TestCase):
+    """host.sh install_and_launch: a pair's phone launches with setup done. A pair's phone is a fresh install signed
+    in at launch, which drops the plist's setupComplete, so every relaunch and swap opened on setup's intro over the
+    shell (cmux28 and cmux13s-mac-mini pair 1, 2026-12-05: phone.png showed the intro, not the paired app)."""
+
+    def test_a_pairs_phone_launch_says_setup_is_done(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("install_and_launch() {"):]
+        body = body[:body.index("\n}\n")]
+        guard = body.index('[[ -z "$pair" ]] || setup=(-cmuxMobile.setupComplete YES)')
+        launch = body.index('launch "$udid" "$bundle_id" ${setup[@]+"${setup[@]}"}')
+        self.assertLess(guard, launch)
+        self.assertLess(launch, body.index('${launch_args[@]+"${launch_args[@]}"}', launch), "the caller's arguments last")
+
+    def test_the_e2e_pairing_launches_say_setup_is_done(self):
+        text = (ROOT / "scripts" / "ci" / "cmux_next_pair_e2e.py").read_text()
+        self.assertEqual(text.count('"-cmux-mobile-settings-page", "devices"] + SETUP_DONE'), 2)
+        self.assertNotIn('"-cmux-mobile-settings-page", "devices"],', text)
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
