@@ -151,9 +151,10 @@ async function term(f: Record<string, string | true>) {
   let machineId = typeof f.machine === "string" ? f.machine : undefined;
   let threadId = typeof f.thread === "string" ? f.thread : undefined;
   // The first second shows nothing; a lookup that takes longer says it connects.
+  let shown: string | undefined;
   const early = setInterval(() => {
     const line = run ? undefined : termStatus(undefined, Date.now() - started);
-    if (line && tty) process.stdout.write(`\r\x1b[2K\x1b[2m${line}\x1b[0m`);
+    if (line && tty) process.stdout.write(`\r\x1b[2K\x1b[2m${(shown = line)}\x1b[0m`);
   }, 500);
   try {
     if (typeof f.session === "string") threadId = new SessionStore(o.statePath).get(f.session)?.threadId;
@@ -172,7 +173,9 @@ async function term(f: Record<string, string | true>) {
   );
   // `--clear`: a host that types this command into a shell (twice, when the shell was still starting) has it
   // on the screen; wipe the screen and its scrollback just before the machine's first bytes, on a real terminal.
-  run = runTerm({ io, send: (m) => live.send(m), machineId, newTermId, threadId, wipe: termWipes(f, tty) });
+  // `--run COMMAND`: typed for the person once the shell answers; the shell stays for more.
+  // The line drawn while the chat was looked up is handed on: the shell's first bytes erase it.
+  run = runTerm({ io, send: (m) => live.send(m), machineId, newTermId, threadId, wipe: termWipes(f, tty), run: typeof f.run === "string" && f.run.trim() ? f.run : undefined, shown });
   const ticking = run;
   // Whether the machine sleeps, to say that it wakes at once. Asked beside the open, never before it: only a hint.
   void client
@@ -190,6 +193,12 @@ async function term(f: Record<string, string | true>) {
       exit(0);
     }, 5000);
   });
+  // A closed tab hangs this program up: the shell on the machine is told before it goes, not only by the socket.
+  for (const sig of ["SIGHUP", "SIGTERM"] as const)
+    process.on(sig, () => {
+      live.send({ op: "term.close", termId });
+      setTimeout(() => exit(0), 150);
+    });
 }
 
 export async function main(argv: string[]) {

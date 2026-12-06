@@ -652,9 +652,13 @@ export function cloudV2Terminal(summary: { harness?: string; cloudV2?: CloudV2Me
 /// the machine's shell. `text` is the same for an App that knows no `argv` (it types it: the local shell clears its
 /// login lines and becomes the command). Undefined for any other chat and for a v2 chat whose machine has no shell
 /// to open yet.
+///
+/// `command`: what the person typed to run there (a New Tab page's Run in Terminal). The bridge types it into the
+/// machine's shell once it answers (`term --run`), and the shell stays.
 export function cloudV2TerminalOpen(
   summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
   machineName: string,
+  command?: string,
 ):
   | {
       kind: "terminal";
@@ -663,15 +667,26 @@ export function cloudV2TerminalOpen(
       machine: { id: string; name: string; argv?: string[] };
     }
   | undefined {
-  const command = cloudV2Terminal(summary);
-  if (!command) return undefined;
+  const terminal = cloudV2Terminal(summary);
+  if (!terminal) return undefined;
+  const typed = command?.trim();
+  const run = typed ? ["--run", typed] : [];
   const argv = summary?.cloudV2?.terminalArgv;
   return {
     kind: "terminal",
-    text: `clear; exec ${command}`,
+    text: `clear; exec ${terminal}${typed ? ` --run ${shellQuote(typed)}` : ""}`,
     run: true,
-    machine: { id: summary?.cloudV2?.machineId || "cloud", name: machineName, ...(argv?.length ? { argv } : {}) },
+    machine: {
+      id: summary?.cloudV2?.machineId || "cloud",
+      name: machineName,
+      ...(argv?.length ? { argv: [...argv, ...run] } : {}),
+    },
   };
+}
+
+/// One word for a POSIX shell, whatever it holds.
+function shellQuote(word: string): string {
+  return `'${word.replaceAll("'", `'\\''`)}'`;
 }
 
 /// A v2 chat's Cloud browser, as `tab.open`'s params: a browser tab beside the chat whose localhost is the chat's
@@ -768,15 +783,17 @@ export const CLOUD_V2_TOOL_COMMANDS = {
   browser: "cloudBrowser",
 } as const;
 
-/// The App's `cloudTool:terminal|<session>` or `cloudTool:browser|<session>|<url>`: the tool, the chat it is for and
-/// a browser's web address. Undefined for any other command and for a malformed one.
+/// The App's `cloudTool:terminal|<session>[|<command>]` or `cloudTool:browser|<session>[|<url>]`: the tool, the chat
+/// it is for, and a browser's web address or the command a terminal runs first (a New Tab page's Run in Terminal;
+/// it may hold `|`, and is the rest of the text). Undefined for any other command and for a malformed one.
 export function cloudV2ToolCommand(
   name: string,
-): { tool: "terminal" | "browser"; sessionId: string; url?: string } | undefined {
+): { tool: "terminal" | "browser"; sessionId: string; url?: string; run?: string } | undefined {
   const prefix = "cloudTool:";
   if (!name.startsWith(prefix)) return undefined;
   const [tool, sessionId, ...rest] = name.slice(prefix.length).split("|");
   if ((tool !== "terminal" && tool !== "browser") || !sessionId) return undefined;
   const url = rest.join("|");
-  return tool === "browser" && /^https?:\/\//i.test(url) ? { tool, sessionId, url } : { tool, sessionId };
+  if (tool === "terminal") return url.trim() ? { tool, sessionId, run: url.trim() } : { tool, sessionId };
+  return /^https?:\/\//i.test(url) ? { tool, sessionId, url } : { tool, sessionId };
 }

@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import type { ToControl } from "@cloud-ts/protocol";
 import { terminalArgv } from "../apps/cmux-bridge/src/config.ts";
-import { TERM_GIVE_UP_MS, TERM_WIPE, type TermIo, runTerm, termStatus } from "../apps/cmux-bridge/src/term.ts";
+import { TERM_GIVE_UP_MS, TERM_REJOIN_MS, TERM_REJOIN_QUIET_MS, TERM_WIPE, type TermIo, runTerm, termStatus } from "../apps/cmux-bridge/src/term.ts";
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 
-function harness(o: { tty?: boolean; state?: "paused" | "ready"; wipe?: boolean } = {}) {
+function harness(o: { tty?: boolean; state?: "paused" | "ready"; wipe?: boolean; run?: string; shown?: string } = {}) {
   const sent: ToControl[] = [];
   let screen = "";
   const errs: string[] = [];
@@ -13,7 +13,7 @@ function harness(o: { tty?: boolean; state?: "paused" | "ready"; wipe?: boolean 
   let size = { cols: 80, rows: 24 };
   let n = 0;
   const io: TermIo = { tty: o.tty ?? true, out: (d) => (screen += typeof d === "string" ? d : Buffer.from(d).toString()), err: (l) => errs.push(l), size: () => size, exit: (c) => exits.push(c) };
-  const run = runTerm({ io, send: (m) => sent.push(m), machineId: "m_1", newTermId: () => `t_${++n}`, threadId: "th_1", state: o.state, wipe: o.wipe });
+  const run = runTerm({ io, send: (m) => sent.push(m), machineId: "m_1", newTermId: () => `t_${++n}`, threadId: "th_1", state: o.state, wipe: o.wipe, run: o.run, shown: o.shown });
   return { run, sent, errs, exits, screen: () => screen, resizeTo: (cols: number, rows: number) => (size = { cols, rows }) };
 }
 
@@ -102,7 +102,7 @@ test("a machine that never answers is given up on, and Ctrl-C gives the wait up"
   expect(c.exits).toEqual([130]);
 });
 
-test("a socket that drops while the machine wakes opens the terminal again; one that drops later says the connection was lost", () => {
+test("a socket that drops while the machine wakes opens the terminal again under a new id", () => {
   const h = harness({ state: "paused" });
   h.run.socket("open");
   h.run.socket("closed");
@@ -112,8 +112,107 @@ test("a socket that drops while the machine wakes opens the terminal again; one 
   h.run.message({ op: "term.data", termId: "t_1", data: b64("old") });
   expect(h.screen()).not.toContain("old");
   h.run.message({ op: "term.data", termId: "t_2", data: b64("$ ") });
+  expect(h.screen()).toContain("$ ");
+});
+
+/** A terminal whose shell has answered. */
+function running() {
+  const h = harness();
+  h.run.socket("open");
+  h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
+  h.sent.length = 0;
+  return h;
+}
+const input = (termId: string, text: string) => ({ op: "term.input" as const, termId, data: b64(text) });
+
+test("a socket that closes under a running terminal: the next one opens the same terminal again, and keys wait until it is back", () => {
+  const h = running();
+  h.run.tick(60_000);
   h.run.socket("closed");
+  expect(h.screen()).not.toContain("Cloud terminal:");
+  h.run.input(Buffer.from("ls\n"));
+  h.run.resize();
+  expect(h.sent).toEqual([]);
+  h.run.socket("open");
+  // The same id: the shell the machine still runs, not a new one.
+  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1" }]);
+  h.sent.length = 0;
+  // Nothing says the terminal is back, so each tick changes the size and sets it back: the shell repaints.
+  h.run.tick(60_500);
+  expect(h.sent).toEqual([
+    { op: "term.resize", termId: "t_1", cols: 80, rows: 23 },
+    { op: "term.resize", termId: "t_1", cols: 80, rows: 24 },
+  ]);
+  h.sent.length = 0;
+  h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
+  expect(h.sent).toEqual([{ op: "term.resize", termId: "t_1", cols: 80, rows: 24 }, input("t_1", "ls\n")]);
+  h.sent.length = 0;
+  h.run.tick(61_000);
+  h.run.input(Buffer.from("x"));
+  expect(h.sent).toEqual([input("t_1", "x")]);
+  expect(h.exits).toEqual([]);
+});
+
+test("a terminal opened again under a program that prints nothing gets its keys after a while", () => {
+  const h = running();
+  h.run.tick(1000);
+  h.run.socket("closed");
+  h.run.socket("open");
+  h.run.input(Buffer.from("q"));
+  h.run.tick(1000 + TERM_REJOIN_QUIET_MS - 1);
+  expect(h.sent).not.toContainEqual(input("t_1", "q"));
+  h.run.tick(1000 + TERM_REJOIN_QUIET_MS);
+  expect(h.sent.slice(-2)).toEqual([{ op: "term.resize", termId: "t_1", cols: 80, rows: 24 }, input("t_1", "q")]);
+});
+
+test("a socket that stays away ends the terminal, and one that closes twice opens it twice", () => {
+  const h = running();
+  h.run.tick(1000);
+  h.run.socket("closed");
+  h.run.socket("open");
+  h.run.socket("closed");
+  h.run.tick(2000);
+  h.run.socket("open");
+  expect(h.sent.filter((m) => m.op === "term.open").map((m) => (m as { termId: string }).termId)).toEqual(["t_1", "t_1"]);
+  h.run.socket("closed");
+  h.run.tick(2000 + TERM_REJOIN_MS - 1);
+  expect(h.screen()).not.toContain("Cloud terminal:");
+  h.run.tick(2000 + TERM_REJOIN_MS);
   expect(h.screen()).toContain("Cloud terminal: the connection to the Cloud machine was lost");
+});
+
+test("the socket that went still holds the id: the terminal opens under a new one; any other error ends it", () => {
+  const h = running();
+  h.run.socket("closed");
+  h.run.socket("open");
+  h.run.message({ op: "error", message: "terminal id taken" });
+  expect(h.sent.at(-1)).toEqual({ op: "term.open", machineId: "m_1", termId: "t_2", cols: 80, rows: 24, threadId: "th_1" });
+  expect(h.screen()).not.toContain("Cloud terminal:");
+  h.run.message({ op: "term.data", termId: "t_2", data: b64("new$ ") });
+  expect(h.screen()).toContain("new$ ");
+  h.run.message({ op: "error", message: "no machine" });
+  expect(h.screen()).toContain("Cloud terminal: no machine");
+});
+
+test("--run: the command is typed once the shell answers, after the keys that waited, and never again", () => {
+  const h = harness({ run: "ls -la" });
+  h.run.socket("open");
+  h.run.input(Buffer.from("a"));
+  h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
+  expect(h.sent.slice(-3)).toEqual([{ op: "term.resize", termId: "t_1", cols: 80, rows: 24 }, input("t_1", "a"), input("t_1", "ls -la\n")]);
+  h.sent.length = 0;
+  h.run.message({ op: "term.data", termId: "t_1", data: b64("out") });
+  h.run.socket("closed");
+  h.run.socket("open");
+  h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
+  expect(h.sent).not.toContainEqual(input("t_1", "ls -la\n"));
+});
+
+test("a status line drawn before the terminal started is erased by the shell's first bytes", () => {
+  const h = harness({ shown: "Connecting to the Cloud machine…" });
+  h.run.socket("open");
+  h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
+  expect(h.screen()).toBe("\r\x1b[2K$ ");
 });
 
 test("the terminal as argv: env sets the settings unquoted, no --clear, and a command of the person's own has none", () => {
