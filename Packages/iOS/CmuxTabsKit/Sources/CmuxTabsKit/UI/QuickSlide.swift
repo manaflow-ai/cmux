@@ -1128,9 +1128,54 @@ private nonisolated struct DockPreviewPage: View, Equatable {
         .opacity(dimmed ? 0.55 : 1)
         .animation(.easeOut(duration: 0.12), value: dimmed)
         // One page at a time: a new tab swaps in place and pops (0.95 to 1) on a spring.
-        .phaseAnimator(reduceMotion || !pops ? [1.0] : [0.95, 1.0], trigger: entry) { page, scale in
-            page.scaleEffect(scale, anchor: UnitPoint(x: shownMidX, y: 0.5))
-        } animation: { _ in .spring(response: 0.22, dampingFraction: 0.8) }
+        .modifier(DockPagePop(entry: entry, pops: !reduceMotion && pops, anchor: UnitPoint(x: shownMidX, y: 0.5)))
+    }
+}
+
+/// The pop of the card's page when another tab's page swaps in (`entry` changes): 0.95 to 1 on a
+/// spring, about the middle of what the card shows. Its scale is worked out in a body on every frame
+/// (`DockPopScale`, animatable), never animated by SwiftUI as the scale effect's own value, as a
+/// `phaseAnimator` did: animated that way, the page kept its place on screen while the card moved on
+/// under the finger, cut at the card's old edge with the dim showing beside it, and slid into the card
+/// once the card stopped (iPhone Duo, 40 frames of one slide, by up to 59 points).
+private struct DockPagePop: ViewModifier {
+    var entry: Int
+    /// Pops at all (no Reduce Motion, not while the card lands).
+    var pops: Bool
+    var anchor: UnitPoint
+    /// Pops so far: each runs from the count before it to the new one.
+    @State private var count: Double = 0
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(DockPopScale(value: count, target: count, active: pops, anchor: anchor))
+            .onChange(of: entry) {
+                guard pops else { return }
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) { count += 1 }
+            }
+    }
+}
+
+/// The pop's scale in one frame: 0.95 as the newest pop starts (`value` one short of `target`), 1 as
+/// it lands (a spring's overshoot a hair past it). Nonisolated: `Animatable` is a nonisolated protocol;
+/// only the body runs on the main actor.
+nonisolated struct DockPopScale: ViewModifier, Animatable {
+    var value: Double
+    var target: Double
+    var active: Bool
+    var anchor: UnitPoint
+
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+
+    static func scale(value: Double, target: Double) -> CGFloat {
+        0.95 + 0.05 * CGFloat(max(0, 1 - (target - value)))
+    }
+
+    @MainActor func body(content: Content) -> some View {
+        content.scaleEffect(active ? Self.scale(value: value, target: target) : 1, anchor: anchor)
     }
 }
 

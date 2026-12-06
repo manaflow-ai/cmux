@@ -190,7 +190,8 @@ public struct TerminalTabCard: View {
                 let content = prefersFrame ? chosen.preferringFrame(hasSnapshot: model.snapshot != nil, started: started) : chosen
                 switch content {
                 case .connecting:
-                    TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot)
+                    TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot,
+                                           leading: insets.leading, trailing: insets.trailing)
                 case .screenText:
                     TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
                                            pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil,
@@ -232,7 +233,11 @@ public struct TerminalTabCard: View {
                     }
                     .font(.system(size: 13, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.9))
-                    .padding(.horizontal, 12)
+                    // Where the page's rows start: between the side insets (iPhone Duo's Workspaces list
+                    // and side strip), which is the part of the page a card of its band shows. At 12 pt
+                    // from the page's edge the prompt sat under the list and the dock's card was black.
+                    .padding(.leading, 12 + insets.leading)
+                    .padding(.trailing, 12 + insets.trailing)
                     .padding(.top, insets.top + 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
