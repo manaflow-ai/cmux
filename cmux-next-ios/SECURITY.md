@@ -126,11 +126,15 @@ every resource operation, on any of the person's machines and sessions.
   (`ios-device:<phone deviceId>`).
 - The daemon keeps incognito workspaces from a remote device
   (`incognito_remote.rs`): a request that names one, or its sidebar item,
-  gets the unknown-object answer; replies and events leave them out; and
-  while one is open, an operation whose answer the daemon does not prune
-  (session snapshot, event and journal subscriptions, the sidebar view,
-  client and conversation reads) is refused (`incognito_unpruned`). With
-  no incognito workspace those are answered as for the Mac app.
+  gets the unknown-object answer; replies leave them out (session snapshot,
+  client and conversation reads included); and events and stream items
+  (session events, the journal's stream, conversation events) are filtered
+  one by one, judged again as the tree changes (`incognito_stream.rs`), so
+  a stream opened before a workspace turned incognito never carries it. A
+  rendered sidebar cannot leave one workspace out, so it ends (`closed`)
+  while one is open, and the journal's other reads and writes and
+  `session.shutdown` are refused (`incognito_unpruned`). With no incognito
+  workspace those are answered as for the Mac app.
 - `conversation-agent-token`, `conversation-bind` and `page-credential` are
   refused: the first two would let the phone speak as an agent, the third
   mints a page's credential for this Mac's loopback listener.
