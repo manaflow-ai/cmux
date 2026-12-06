@@ -62,6 +62,11 @@ APP_TOKEN_EXEMPT = {
         "reads the tested DMG back from R2 with the nightly-next R2 keys and uploads the variant artifact; "
         "it writes nothing to a release and sends no github.token"
     ),
+    "shadow-release-publisher": (
+        "the RFD 0217 shadow pick (#75046): reads git and the manifest store with the nightly-next R2 keys and "
+        "writes only nightly-next/shadow/ in R2; it makes no GitHub API call, writes nothing to a release and "
+        "sends no github.token"
+    ),
 }
 RELEASE_APP_SECRETS = ("CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY")
 # nightly-next-one builds before it publishes: its build steps' gh calls already wait through a rate limit
