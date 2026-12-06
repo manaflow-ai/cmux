@@ -125,6 +125,10 @@ class IosLiveBuildSlots(unittest.TestCase):
         (repo / "scripts" / "live-code").mkdir(parents=True)
         (repo / "scripts" / "ci" / "cmux-next-ios-sim.sh").write_text(FAKE_SIM)
         (repo / "scripts" / "live-code" / "ios-sim.sh").write_text(FAKE_LIVE)
+        # The iPhone app's live code watcher, which has_live_code also looks for (#74190): without it phone-build
+        # refuses with "this base has no live code".
+        (repo / "cmux-next-ios" / "App").mkdir(parents=True)
+        (repo / "cmux-next-ios" / "App" / "LiveCode.swift").write_text("enum LiveCodeRedraw {}\n")
         genv = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
                     GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         mirror = self.tmp / "fleet-git" / "cmux.git"
@@ -469,6 +473,9 @@ class IosLiveDiskCap(unittest.TestCase):
         # The supervisor starts a trim under the mark at most every 10 min (logs/trim.stamp): none here, but in the trim
         # tests, so a background trim never races the others (it would take a free slot's test-dd).
         (self.root / "logs" / "trim.stamp").touch()
+        # Four slots whatever the machine running the test has: slot_cap otherwise clamps the count to one per 4 cores
+        # and 12 GiB, and a small Linux CI runner held only slot 1.
+        (self.root / "host.own.conf").write_text("slots=4\n")
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
         for name, text in (("df", FAKE_DF), ("lsof", FAKE_LSOF), ("launchctl", FAKE_LAUNCHCTL)):
